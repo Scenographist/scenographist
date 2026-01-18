@@ -204,7 +204,7 @@ export default function Dashboard() {
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
           <div className="flex items-center gap-2">
-            <div className="relative flex-1 flex items-center gap-2 rounded-[32px] border bg-background p-2">
+            <div className="relative flex-1 flex items-center gap-2 rounded-[32px] border bg-background p-1">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -262,27 +262,27 @@ export default function Dashboard() {
               </DropdownMenuContent>
             </DropdownMenu>
             
-            <Textarea
-              ref={textareaRef}
-              placeholder="Describe your scenography vision..."
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-[10px]"
-              rows={1}
-              data-testid="textarea-message"
-            />
+              <Textarea
+                ref={textareaRef}
+                placeholder="Describe your scenography vision..."
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={handleKeyDown}
+                className="min-h-[38px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-[7px]"
+                rows={1}
+                data-testid="textarea-message"
+              />
             
             <div className="flex items-center gap-1 shrink-0">
               <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
                 <PopoverTrigger asChild>
                   <Button 
                     variant="outline" 
-                    className="rounded-full h-10 w-10 sm:h-auto sm:w-auto sm:px-4 px-0 flex items-center justify-center gap-2"
+                    className="rounded-full h-8 w-8 sm:h-9 sm:w-auto sm:px-4 px-0 flex items-center justify-center gap-2"
                     data-testid="button-tier-selector"
                   >
-                    <TierIcon className="h-4 w-4 shrink-0" />
-                    <span className="capitalize hidden sm:inline">{chatType}</span>
+                    <TierIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="capitalize hidden sm:inline text-xs">{chatType}</span>
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent 
@@ -345,13 +345,13 @@ export default function Dashboard() {
                 size="icon"
                 disabled={!message.trim() || createProjectMutation.isPending}
                 onClick={handleSubmit}
-                className="rounded-full h-10 w-10 shrink-0"
+                className="rounded-full h-8 w-8 shrink-0"
                 data-testid="button-send"
               >
                 {createProjectMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Send className="h-4 w-4" />
+                  <Send className="h-3.5 w-3.5" />
                 )}
               </Button>
             </div>
