@@ -2,7 +2,6 @@ import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import logoImage from "@assets/logo-light@2x_1768752514901.webp";
 import {
-  Plus,
   Settings,
   HelpCircle,
   ChevronDown,
@@ -20,6 +19,7 @@ import {
   History,
   FolderKanban,
   LayoutGrid,
+  Map as MapIcon,
 } from "lucide-react";
 import {
   Sidebar,
@@ -111,7 +111,7 @@ export function AppSidebar() {
               <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/projects/new"}>
                   <Link href="/projects/new" data-testid="link-new-project">
-                    <Plus className="h-4 w-4" />
+                    <MapIcon className="h-4 w-4" />
                     <span>New Project</span>
                   </Link>
                 </SidebarMenuButton>

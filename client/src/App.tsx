@@ -7,7 +7,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { Plus } from "lucide-react";
+import { Map as MapIcon } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -57,7 +57,7 @@ function App() {
                       className="gap-2 rounded-full h-10 sm:h-auto px-4"
                       data-testid="button-new-project-header"
                     >
-                      <Plus className="h-4 w-4" />
+                      <MapIcon className="h-4 w-4" />
                       <span className="hidden sm:inline">New Project</span>
                     </Button>
                   </Link>
