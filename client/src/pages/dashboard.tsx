@@ -204,7 +204,7 @@ export default function Dashboard() {
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
           <div className="flex items-center gap-2">
-            <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background p-1 h-10">
+            <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -264,7 +264,7 @@ export default function Dashboard() {
             
               <Textarea
                 ref={textareaRef}
-                placeholder="Describe your scenography vision..."
+                placeholder="Describe your vision..."
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 onKeyDown={handleKeyDown}
