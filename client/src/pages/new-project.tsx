@@ -187,7 +187,7 @@ export default function NewProject() {
                 <Badge
                   key={key}
                   variant={category === key ? "default" : "outline"}
-                  className="cursor-pointer px-3 py-1.5 gap-1.5"
+                  className="cursor-pointer px-3 py-1.5 gap-1.5 rounded-full"
                   onClick={() => setCategory(key)}
                   data-testid={`badge-category-${key}`}
                 >
@@ -207,7 +207,7 @@ export default function NewProject() {
               placeholder="Project title (optional)"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="text-sm"
+              className="text-sm rounded-xl"
               data-testid="input-project-title"
             />
             
@@ -377,7 +377,7 @@ export default function NewProject() {
             </Sheet>
           </div>
           
-          <div className="relative flex items-end gap-2 rounded-lg border bg-background p-2">
+          <div className="relative flex items-end gap-2 rounded-2xl border bg-background p-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -451,7 +451,7 @@ export default function NewProject() {
                 <PopoverTrigger asChild>
                   <Button 
                     variant="outline" 
-                    className="gap-2 pr-2"
+                    className="gap-2 pr-2 rounded-xl"
                     data-testid="button-tier-selector"
                   >
                     <TierIcon className="h-4 w-4" />
@@ -519,6 +519,7 @@ export default function NewProject() {
                 size="icon"
                 disabled={!message.trim() || createProjectMutation.isPending}
                 onClick={handleSubmit}
+                className="rounded-xl"
                 data-testid="button-send"
               >
                 {createProjectMutation.isPending ? (

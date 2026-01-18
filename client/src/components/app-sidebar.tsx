@@ -97,7 +97,7 @@ export function AppSidebar() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder="Search"
-                className="pl-9 bg-muted/50 border-0"
+                className="pl-9 bg-muted/50 border-0 rounded-xl"
                 data-testid="input-search"
               />
             </div>
