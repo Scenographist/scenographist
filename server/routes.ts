@@ -4,6 +4,22 @@ import { storage } from "./storage";
 import { insertProjectSchema } from "@shared/schema";
 import { z } from "zod";
 
+const messageSchema = z.object({
+  content: z.string().min(1, "Message content is required"),
+  attachments: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    type: z.enum(["image", "cad", "pdf", "other"]),
+    size: z.number(),
+    url: z.string(),
+  })).optional(),
+});
+
+const updateProjectSchema = z.object({
+  title: z.string().optional(),
+  status: z.enum(["draft", "active", "completed"]).optional(),
+}).passthrough();
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -45,12 +61,16 @@ export async function registerRoutes(
 
   app.patch("/api/projects/:id", async (req, res) => {
     try {
-      const project = await storage.updateProject(req.params.id, req.body);
+      const validatedData = updateProjectSchema.parse(req.body);
+      const project = await storage.updateProject(req.params.id, validatedData);
       if (!project) {
         return res.status(404).json({ error: "Project not found" });
       }
       res.json(project);
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
       res.status(500).json({ error: "Failed to update project" });
     }
   });
@@ -82,6 +102,7 @@ export async function registerRoutes(
 
   app.post("/api/projects/:id/messages", async (req, res) => {
     try {
+      const validatedData = messageSchema.parse(req.body);
       const project = await storage.getProject(req.params.id);
       if (!project) {
         return res.status(404).json({ error: "Project not found" });
@@ -90,8 +111,8 @@ export async function registerRoutes(
       const userMessage = await storage.createMessage({
         projectId: req.params.id,
         role: "user",
-        content: req.body.content,
-        attachments: req.body.attachments,
+        content: validatedData.content,
+        attachments: validatedData.attachments,
       });
 
       const aiResponse = generateMockAIResponse(project.chatType, req.body.content);

@@ -47,6 +47,23 @@ export const categoryInfo: Record<ProjectCategory, { name: string; icon: string 
   "architecture-concept": { name: "Architecture Concept", icon: "Building2" },
 };
 
+export const styleOptions = [
+  "minimalist",
+  "dramatic",
+  "industrial",
+  "contemporary",
+  "futuristic",
+  "cyberpunk",
+  "organic",
+  "sustainable",
+  "classical",
+  "art-deco",
+  "brutalist",
+  "immersive",
+  "dynamic",
+  "abstract",
+];
+
 export interface DesignIntent {
   styles: string[];
   mood: string;
