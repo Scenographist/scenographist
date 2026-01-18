@@ -24,17 +24,17 @@
   --sidebar: 220 14% 96%;
   --sidebar-foreground: 220 14% 30%;
   --sidebar-border: 220 13% 88%;
-  --sidebar-primary: 217 91% 60%;
+  --sidebar-primary: 174 62% 47%;
   --sidebar-primary-foreground: 0 0% 100%;
   --sidebar-accent: 220 14% 92%;
   --sidebar-accent-foreground: 220 14% 25%;
-  --sidebar-ring: 217 91% 60%;
+  --sidebar-ring: 174 62% 47%;
 
   --popover: 0 0% 100%;
   --popover-foreground: 220 14% 20%;
   --popover-border: 220 13% 91%;
 
-  --primary: 217 91% 60%;
+  --primary: 174 62% 47%;
   --primary-foreground: 0 0% 100%;
 
   --secondary: 220 14% 96%;
@@ -116,17 +116,17 @@
   --sidebar: 220 15% 6%;
   --sidebar-foreground: 210 20% 85%;
   --sidebar-border: 220 13% 15%;
-  --sidebar-primary: 217 91% 60%;
+  --sidebar-primary: 174 62% 47%;
   --sidebar-primary-foreground: 0 0% 100%;
   --sidebar-accent: 220 15% 15%;
   --sidebar-accent-foreground: 210 20% 93%;
-  --sidebar-ring: 217 91% 60%;
+  --sidebar-ring: 174 62% 47%;
 
   --popover: 220 15% 11%;
   --popover-foreground: 210 20% 93%;
   --popover-border: 220 13% 18%;
 
-  --primary: 217 91% 60%;
+  --primary: 174 62% 47%;
   --primary-foreground: 0 0% 100%;
 
   --secondary: 220 15% 18%;
