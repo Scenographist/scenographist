@@ -24,9 +24,13 @@ import {
   HardDrive,
   Cloud,
   SlidersHorizontal,
+  Settings2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Popover,
@@ -43,11 +47,26 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { categoryInfo, chatTypeInfo } from "@shared/schema";
-import type { ProjectCategory, ChatType, Project } from "@shared/schema";
+import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
+import type { ProjectCategory, ChatType, DesignIntent, SpatialConstraints, Project } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -68,10 +87,18 @@ export default function Dashboard() {
   const { toast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   
   const [message, setMessage] = useState("");
   const [category, setCategory] = useState<ProjectCategory>("set-design");
   const [chatType, setChatType] = useState<ChatType>("concept");
+  const [designIntent, setDesignIntent] = useState<DesignIntent>({
+    styles: [],
+    mood: "",
+    colorPalette: "",
+    budgetLevel: "medium",
+  });
+  const [spatialConstraints, setSpatialConstraints] = useState<SpatialConstraints>({});
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -88,12 +115,10 @@ export default function Dashboard() {
         category,
         chatType,
         designIntent: {
-          styles: [],
-          mood: message,
-          colorPalette: "",
-          budgetLevel: "medium",
+          ...designIntent,
+          mood: designIntent.mood || message,
         },
-        spatialConstraints: {},
+        spatialConstraints,
       });
       return response.json() as Promise<Project>;
     },
@@ -132,6 +157,15 @@ export default function Dashboard() {
       e.preventDefault();
       handleSubmit();
     }
+  };
+
+  const toggleStyle = (style: string) => {
+    setDesignIntent((prev) => ({
+      ...prev,
+      styles: prev.styles.includes(style)
+        ? prev.styles.filter((s) => s !== style)
+        : [...prev.styles, style],
+    }));
   };
 
   const TierIcon = chatTypeIcons[chatType];
@@ -324,15 +358,176 @@ export default function Dashboard() {
             </div>
           </div>
           
-            <Button
-              variant="outline"
-              size="icon"
-              className="rounded-full h-10 w-10 shrink-0"
-              data-testid="button-parameters"
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-            </Button>
-          </div>
+          <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
+            <SheetTrigger asChild>
+              <Button 
+                variant="outline" 
+                size="icon" 
+                className="rounded-full h-10 w-10 shrink-0"
+                data-testid="button-parameters"
+              >
+                <Settings2 className="h-4 w-4" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent className="w-80 sm:w-96">
+              <SheetHeader>
+                <SheetTitle>Project Settings</SheetTitle>
+              </SheetHeader>
+              <ScrollArea className="h-[calc(100vh-100px)] pr-4">
+                <div className="space-y-6 py-4">
+                  <div className="space-y-2">
+                    <Label>Category</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
+                        const Icon = categoryIcons[key];
+                        return (
+                          <Button
+                            key={key}
+                            variant={category === key ? "default" : "outline"}
+                            className="justify-start gap-2"
+                            onClick={() => setCategory(key)}
+                            data-testid={`button-category-${key}`}
+                          >
+                            <Icon className="h-4 w-4" />
+                            <span className="truncate">{info.name}</span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  
+                  <Separator />
+                  
+                  <div className="space-y-2">
+                    <Label>Design Style</Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {styleOptions.map((style) => (
+                        <Badge
+                          key={style}
+                          variant={designIntent.styles.includes(style) ? "default" : "outline"}
+                          className="cursor-pointer capitalize text-xs"
+                          onClick={() => toggleStyle(style)}
+                          data-testid={`badge-style-${style}`}
+                        >
+                          {style}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="colorPalette">Color Palette</Label>
+                    <Input
+                      id="colorPalette"
+                      placeholder="e.g., Deep blues, warm golds"
+                      value={designIntent.colorPalette}
+                      onChange={(e) =>
+                        setDesignIntent((prev) => ({ ...prev, colorPalette: e.target.value }))
+                      }
+                      data-testid="input-color-palette"
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label>Budget Level</Label>
+                    <Select
+                      value={designIntent.budgetLevel}
+                      onValueChange={(value: "low" | "medium" | "high" | "unlimited") =>
+                        setDesignIntent((prev) => ({ ...prev, budgetLevel: value }))
+                      }
+                    >
+                      <SelectTrigger data-testid="select-budget">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="low">Low</SelectItem>
+                        <SelectItem value="medium">Medium</SelectItem>
+                        <SelectItem value="high">High</SelectItem>
+                        <SelectItem value="unlimited">Unlimited</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  
+                  <Separator />
+                  
+                  <div className="space-y-2">
+                    <Label>Spatial Constraints (optional)</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <Label className="text-xs text-muted-foreground">Width (m)</Label>
+                        <Input
+                          type="number"
+                          placeholder="0"
+                          value={spatialConstraints.width || ""}
+                          onChange={(e) =>
+                            setSpatialConstraints((prev) => ({
+                              ...prev,
+                              width: e.target.value ? parseFloat(e.target.value) : undefined,
+                            }))
+                          }
+                          data-testid="input-width"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs text-muted-foreground">Depth (m)</Label>
+                        <Input
+                          type="number"
+                          placeholder="0"
+                          value={spatialConstraints.depth || ""}
+                          onChange={(e) =>
+                            setSpatialConstraints((prev) => ({
+                              ...prev,
+                              depth: e.target.value ? parseFloat(e.target.value) : undefined,
+                            }))
+                          }
+                          data-testid="input-depth"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs text-muted-foreground">Height (m)</Label>
+                        <Input
+                          type="number"
+                          placeholder="0"
+                          value={spatialConstraints.height || ""}
+                          onChange={(e) =>
+                            setSpatialConstraints((prev) => ({
+                              ...prev,
+                              height: e.target.value ? parseFloat(e.target.value) : undefined,
+                            }))
+                          }
+                          data-testid="input-height"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs text-muted-foreground">Capacity</Label>
+                        <Input
+                          type="number"
+                          placeholder="0"
+                          value={spatialConstraints.audienceCapacity || ""}
+                          onChange={(e) =>
+                            setSpatialConstraints((prev) => ({
+                              ...prev,
+                              audienceCapacity: e.target.value ? parseInt(e.target.value) : undefined,
+                            }))
+                          }
+                          data-testid="input-capacity"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <Button 
+                    className="w-full" 
+                    onClick={() => setSettingsOpen(false)}
+                    data-testid="button-close-settings"
+                  >
+                    Done
+                  </Button>
+                </div>
+              </ScrollArea>
+            </SheetContent>
+          </Sheet>
+        </div>
           
           <p className="text-xs text-center text-muted-foreground">
             AI-powered scenography for set design, architecture, and film visualization
