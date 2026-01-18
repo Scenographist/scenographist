@@ -54,10 +54,10 @@ function App() {
                   <Link href="/dashboard">
                     <Button 
                       variant="outline" 
-                      className="gap-2 rounded-full h-10 sm:h-auto px-4"
+                      className="gap-2 rounded-full h-10 w-10 sm:h-auto sm:w-auto px-0 sm:px-4"
                       data-testid="button-new-project-header"
                     >
-                      <MapIcon className="h-4 w-4" />
+                      <MapIcon className="h-4 w-4 shrink-0" />
                       <span className="hidden sm:inline">New Project</span>
                     </Button>
                   </Link>
