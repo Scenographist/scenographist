@@ -50,11 +50,14 @@ function App() {
               <AppSidebar />
               <div className="flex flex-col flex-1 min-w-0">
                 <header className="flex items-center justify-between px-4 py-2 border-b shrink-0 h-14">
-                  <SidebarTrigger data-testid="button-sidebar-toggle">
+                  <SidebarTrigger data-testid="button-sidebar-toggle" className="md:hidden">
                     <Button variant="ghost" size="icon" className="rounded-none hover:bg-transparent px-0 w-8 h-8">
                       <Menu className="h-6 w-6 stroke-[2.5]" />
                     </Button>
                   </SidebarTrigger>
+                  <div className="hidden md:block">
+                    <SidebarTrigger data-testid="button-sidebar-toggle" />
+                  </div>
                   <Link href="/projects/new">
                     <Button 
                       variant="outline" 
