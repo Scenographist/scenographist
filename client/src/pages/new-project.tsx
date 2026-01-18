@@ -202,18 +202,169 @@ export default function NewProject() {
       
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
-          <div className="flex gap-2">
-            <Input
-              placeholder="Project title (optional)"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="text-sm rounded-xl"
-              data-testid="input-project-title"
-            />
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 flex items-center gap-2 rounded-[32px] border bg-background p-2">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0"
+                    data-testid="button-attach"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-64 p-2">
+                  <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                    <FileUp className="h-4 w-4" />
+                    <span>Upload a file</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                    <Type className="h-4 w-4" />
+                    <span>Add text content</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                    <PenTool className="h-4 w-4" />
+                    <span>Draw a sketch</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                    <HardDrive className="h-4 w-4" />
+                    <span>Connect Google Drive</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                    <Cloud className="h-4 w-4" />
+                    <span>Connect Microsoft OneDrive</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
+                      <Clock className="h-4 w-4" />
+                      <span>Recent</span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuItem className="cursor-pointer">Recent Project 1</DropdownMenuItem>
+                      <DropdownMenuItem className="cursor-pointer">Recent Project 2</DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
+                      <FolderKanban className="h-4 w-4" />
+                      <span>Projects</span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuItem className="cursor-pointer">All Projects</DropdownMenuItem>
+                      <DropdownMenuItem className="cursor-pointer">Shared with me</DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              
+              <Textarea
+                ref={textareaRef}
+                placeholder="Describe your scenography vision..."
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={handleKeyDown}
+                className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-[10px]"
+                rows={1}
+                data-testid="textarea-message"
+              />
+              
+              <div className="flex items-center gap-1 shrink-0">
+                <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
+                  <PopoverTrigger asChild>
+                    <Button 
+                      variant="outline" 
+                      className="gap-2 pr-2 rounded-full"
+                      data-testid="button-tier-selector"
+                    >
+                      <TierIcon className="h-4 w-4" />
+                      <span className="capitalize">{chatType}</span>
+                      <ChevronUp className={`h-3 w-3 transition-transform ${tierPopoverOpen ? "" : "rotate-180"}`} />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent 
+                    align="end" 
+                    className="w-80 p-0"
+                    data-testid="popover-tier-options"
+                  >
+                    <div className="p-2 space-y-1">
+                      {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
+                        ([key, info]) => {
+                          const Icon = chatTypeIcons[key];
+                          return (
+                            <button
+                              key={key}
+                              className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
+                                chatType === key ? "bg-accent" : ""
+                              }`}
+                              onClick={() => {
+                                setChatType(key);
+                                setTierPopoverOpen(false);
+                              }}
+                              data-testid={`option-tier-${key}`}
+                            >
+                              <Icon className="h-5 w-5 mt-0.5 shrink-0" />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-medium">{info.name}</span>
+                                  {chatType === key && (
+                                    <Check className="h-4 w-4 text-primary" />
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  {info.description}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                    <Separator />
+                    <div className="p-3">
+                      <div className="flex items-center justify-between p-2 rounded-md bg-muted">
+                        <div className="flex items-center gap-2">
+                          <Users className="h-4 w-4" />
+                          <div>
+                            <p className="text-sm font-medium">Production</p>
+                            <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
+                          </div>
+                        </div>
+                        <Button size="sm" variant="default" data-testid="button-upgrade">
+                          Upgrade
+                        </Button>
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+                
+                <Button
+                  size="icon"
+                  disabled={!message.trim() || createProjectMutation.isPending}
+                  onClick={handleSubmit}
+                  className="rounded-full h-10 w-10 shrink-0"
+                  data-testid="button-send"
+                >
+                  {createProjectMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
             
             <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
               <SheetTrigger asChild>
-                <Button variant="outline" size="icon" data-testid="button-settings">
+                <Button 
+                  variant="outline" 
+                  size="icon" 
+                  className="rounded-full h-10 w-10 shrink-0"
+                  data-testid="button-settings"
+                >
                   <Settings2 className="h-4 w-4" />
                 </Button>
               </SheetTrigger>
@@ -375,160 +526,6 @@ export default function NewProject() {
                 </ScrollArea>
               </SheetContent>
             </Sheet>
-          </div>
-          
-          <div className="relative flex items-center gap-2 rounded-[32px] border bg-background p-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0"
-                  data-testid="button-attach"
-                >
-                  <Paperclip className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64 p-2">
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <FileUp className="h-4 w-4" />
-                  <span>Upload a file</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <Type className="h-4 w-4" />
-                  <span>Add text content</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <PenTool className="h-4 w-4" />
-                  <span>Draw a sketch</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <HardDrive className="h-4 w-4" />
-                  <span>Connect Google Drive</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <Cloud className="h-4 w-4" />
-                  <span>Connect Microsoft OneDrive</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
-                    <Clock className="h-4 w-4" />
-                    <span>Recent</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuItem className="cursor-pointer">Recent Project 1</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer">Recent Project 2</DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
-                    <FolderKanban className="h-4 w-4" />
-                    <span>Projects</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuItem className="cursor-pointer">All Projects</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer">Shared with me</DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            
-            <Textarea
-              ref={textareaRef}
-              placeholder="Describe your scenography vision..."
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-[10px]"
-              rows={1}
-              data-testid="textarea-message"
-            />
-            
-            <div className="flex items-center gap-1 shrink-0">
-              <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
-                <PopoverTrigger asChild>
-                  <Button 
-                    variant="outline" 
-                    className="gap-2 pr-2 rounded-full"
-                    data-testid="button-tier-selector"
-                  >
-                    <TierIcon className="h-4 w-4" />
-                    <span className="capitalize">{chatType}</span>
-                    <ChevronUp className={`h-3 w-3 transition-transform ${tierPopoverOpen ? "" : "rotate-180"}`} />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent 
-                  align="end" 
-                  className="w-80 p-0"
-                  data-testid="popover-tier-options"
-                >
-                  <div className="p-2 space-y-1">
-                    {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
-                      ([key, info]) => {
-                        const Icon = chatTypeIcons[key];
-                        return (
-                          <button
-                            key={key}
-                            className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
-                              chatType === key ? "bg-accent" : ""
-                            }`}
-                            onClick={() => {
-                              setChatType(key);
-                              setTierPopoverOpen(false);
-                            }}
-                            data-testid={`option-tier-${key}`}
-                          >
-                            <Icon className="h-5 w-5 mt-0.5 shrink-0" />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium">{info.name}</span>
-                                {chatType === key && (
-                                  <Check className="h-4 w-4 text-primary" />
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                {info.description}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      }
-                    )}
-                  </div>
-                  <Separator />
-                  <div className="p-3">
-                    <div className="flex items-center justify-between p-2 rounded-md bg-muted">
-                      <div className="flex items-center gap-2">
-                        <Users className="h-4 w-4" />
-                        <div>
-                          <p className="text-sm font-medium">Production</p>
-                          <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
-                        </div>
-                      </div>
-                      <Button size="sm" variant="default" data-testid="button-upgrade">
-                        Upgrade
-                      </Button>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
-              
-              <Button
-                size="icon"
-                disabled={!message.trim() || createProjectMutation.isPending}
-                onClick={handleSubmit}
-                className="rounded-full h-10 w-10 shrink-0"
-                data-testid="button-send"
-              >
-                {createProjectMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
-              </Button>
-            </div>
           </div>
           
           <p className="text-xs text-center text-muted-foreground">
