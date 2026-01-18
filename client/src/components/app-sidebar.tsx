@@ -8,11 +8,16 @@ import {
   Settings,
   HelpCircle,
   ChevronDown,
+  ChevronUp,
   Clapperboard,
   Theater,
   Film,
   Home,
   Building2,
+  FolderOpen,
+  ListTodo,
+  Sparkles,
+  LogOut,
 } from "lucide-react";
 import {
   Sidebar,
@@ -36,6 +41,12 @@ import {
 } from "@/components/ui/collapsible";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import type { Project, ProjectCategory } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
@@ -188,36 +199,71 @@ export function AppSidebar() {
 
       <SidebarFooter className="p-2">
         <SidebarSeparator className="mb-2" />
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton asChild>
-              <Link href="/settings" data-testid="link-settings">
-                <Settings className="h-4 w-4" />
-                <span>Settings</span>
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              className="flex items-center gap-3 w-full px-2 py-2 rounded-md hover-elevate cursor-pointer"
+              data-testid="button-user-menu"
+            >
+              <Avatar className="h-8 w-8">
+                <AvatarFallback className="bg-primary text-primary-foreground text-xs">
+                  {mockUser.avatar}
+                </AvatarFallback>
+              </Avatar>
+              <div className="flex flex-col min-w-0 flex-1 text-left">
+                <span className="text-sm font-medium truncate">{mockUser.name}</span>
+                <span className="text-xs text-muted-foreground truncate">{mockUser.email}</span>
+              </div>
+              <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent 
+            side="top" 
+            align="start" 
+            className="w-56 p-1"
+            data-testid="popover-user-menu"
+          >
+            <div className="space-y-1">
+              <Link href="/settings">
+                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-settings">
+                  <Settings className="h-4 w-4" />
+                  Settings
+                </button>
               </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton asChild>
-              <Link href="/help" data-testid="link-help">
-                <HelpCircle className="h-4 w-4" />
-                <span>Help & Support</span>
+              <Link href="/tasks">
+                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-tasks">
+                  <ListTodo className="h-4 w-4" />
+                  Tasks
+                </button>
               </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-        <SidebarSeparator className="my-2" />
-        <div className="flex items-center gap-3 px-2 py-2">
-          <Avatar className="h-8 w-8">
-            <AvatarFallback className="bg-primary text-primary-foreground text-xs">
-              {mockUser.avatar}
-            </AvatarFallback>
-          </Avatar>
-          <div className="flex flex-col min-w-0">
-            <span className="text-sm font-medium truncate">{mockUser.name}</span>
-            <span className="text-xs text-muted-foreground truncate">{mockUser.email}</span>
-          </div>
-        </div>
+              <Link href="/files">
+                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-files">
+                  <FolderOpen className="h-4 w-4" />
+                  Files
+                </button>
+              </Link>
+              <Link href="/knowledge-base">
+                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-knowledge">
+                  <Sparkles className="h-4 w-4" />
+                  Knowledge Base
+                </button>
+              </Link>
+              <Link href="/help">
+                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-help">
+                  <HelpCircle className="h-4 w-4" />
+                  Help
+                </button>
+              </Link>
+              
+              <Separator className="my-1" />
+              
+              <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left text-destructive" data-testid="menu-signout">
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
       </SidebarFooter>
     </Sidebar>
   );
