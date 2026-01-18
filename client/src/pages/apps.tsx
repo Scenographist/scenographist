@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 const categories = [
   { id: "all", name: "All", icon: LayoutGrid },
   { id: "images", name: "Images", icon: ImageIcon },
-  { id: "video", name: "Video", icon: Video },
+  { id: "video", name: "Videos", icon: Video },
   { id: "cad", name: "CAD", icon: Box },
 ];
 
