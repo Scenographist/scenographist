@@ -2,8 +2,6 @@ import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import logoImage from "@assets/logo-light@2x_1768752514901.webp";
 import {
-  LayoutDashboard,
-  FolderKanban,
   Plus,
   Settings,
   HelpCircle,
@@ -18,6 +16,9 @@ import {
   ListTodo,
   Sparkles,
   LogOut,
+  Search,
+  History,
+  FolderKanban,
 } from "lucide-react";
 import {
   Sidebar,
@@ -33,7 +34,7 @@ import {
   SidebarSeparator,
 } from "@/components/ui/sidebar";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Collapsible,
   CollapsibleContent,
@@ -57,18 +58,6 @@ const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: s
   "architecture-concept": Building2,
 };
 
-const mainNavItems = [
-  {
-    title: "Dashboard",
-    url: "/dashboard",
-    icon: LayoutDashboard,
-  },
-  {
-    title: "Projects",
-    url: "/projects",
-    icon: FolderKanban,
-  },
-];
 
 const mockUser = {
   id: "user-1",
@@ -103,45 +92,47 @@ export function AppSidebar() {
 
       <SidebarContent>
         <SidebarGroup>
+          <SidebarGroupContent className="px-2">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search"
+                className="pl-9 bg-muted/50 border-0"
+                data-testid="input-search"
+              />
+            </div>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {mainNavItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={location === item.url || (item.url === "/projects" && location.startsWith("/projects"))}
-                  >
-                    <Link href={item.url} data-testid={`link-nav-${item.title.toLowerCase()}`}>
-                      <item.icon className="h-4 w-4" />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location === "/projects/new"}>
+                  <Link href="/projects/new" data-testid="link-new-project">
+                    <Plus className="h-4 w-4" />
+                    <span>New Project</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location === "/files"}>
+                  <Link href="/files" data-testid="link-files">
+                    <FolderOpen className="h-4 w-4" />
+                    <span>Files</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarSeparator />
-
-        <SidebarGroup>
-          <SidebarGroupContent className="px-2">
-            <Link href="/projects/new">
-              <Button className="w-full gap-2" data-testid="button-new-project">
-                <Plus className="h-4 w-4" />
-                New Project
-              </Button>
-            </Link>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-
         <Collapsible defaultOpen className="group/collapsible">
           <SidebarGroup>
             <SidebarGroupLabel asChild>
-              <CollapsibleTrigger className="flex w-full items-center gap-2 px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-                Recent Projects
+              <CollapsibleTrigger className="flex w-full items-center gap-2 px-2 py-1.5 text-sm font-medium hover:text-foreground">
+                <FolderKanban className="h-4 w-4" />
+                Projects
                 <ChevronDown className="ml-auto h-4 w-4 transition-transform group-data-[state=open]/collapsible:rotate-180" />
               </CollapsibleTrigger>
             </SidebarGroupLabel>
@@ -151,7 +142,7 @@ export function AppSidebar() {
                   {isLoading ? (
                     [1, 2, 3].map((i) => (
                       <SidebarMenuItem key={i}>
-                        <div className="flex items-center gap-2 px-2 py-1.5">
+                        <div className="flex items-center gap-2 px-2 py-1.5 ml-4">
                           <Skeleton className="h-4 w-4 rounded" />
                           <Skeleton className="h-4 flex-1" />
                         </div>
@@ -159,42 +150,58 @@ export function AppSidebar() {
                     ))
                   ) : recentProjects.length === 0 ? (
                     <SidebarMenuItem>
-                      <div className="px-2 py-4 text-center text-sm text-muted-foreground">
+                      <div className="px-2 py-4 text-center text-sm text-muted-foreground ml-4">
                         No projects yet
                       </div>
                     </SidebarMenuItem>
                   ) : (
-                    recentProjects.map((project) => {
-                      const Icon = categoryIcons[project.category];
-                      return (
-                        <SidebarMenuItem key={project.id}>
-                          <SidebarMenuButton
-                            asChild
-                            isActive={location === `/projects/${project.id}`}
-                            className="justify-between"
-                          >
-                            <Link href={`/projects/${project.id}`} data-testid={`link-project-${project.id}`}>
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <>
+                      {recentProjects.map((project) => {
+                        const Icon = categoryIcons[project.category];
+                        return (
+                          <SidebarMenuItem key={project.id}>
+                            <SidebarMenuButton
+                              asChild
+                              isActive={location === `/projects/${project.id}`}
+                              className="ml-4"
+                            >
+                              <Link href={`/projects/${project.id}`} data-testid={`link-project-${project.id}`}>
                                 <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                                 <span className="truncate">{project.title}</span>
-                              </div>
-                              <Badge
-                                variant={project.status === "active" ? "default" : "secondary"}
-                                className="text-[10px] px-1.5 py-0 shrink-0"
-                              >
-                                {project.chatType}
-                              </Badge>
-                            </Link>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      );
-                    })
+                              </Link>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                      <SidebarMenuItem>
+                        <SidebarMenuButton asChild className="ml-4 text-muted-foreground">
+                          <Link href="/projects" data-testid="link-see-all-projects">
+                            <span>See all</span>
+                          </Link>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    </>
                   )}
                 </SidebarMenu>
               </SidebarGroupContent>
             </CollapsibleContent>
           </SidebarGroup>
         </Collapsible>
+
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location === "/history"}>
+                  <Link href="/history" data-testid="link-history">
+                    <History className="h-4 w-4" />
+                    <span>History</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
       </SidebarContent>
 
       <SidebarFooter className="p-2">
