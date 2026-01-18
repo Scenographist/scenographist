@@ -19,7 +19,7 @@ import {
   History,
   FolderKanban,
   LayoutGrid,
-  Map as MapIcon,
+  PenLine,
 } from "lucide-react";
 import {
   Sidebar,
@@ -111,7 +111,7 @@ export function AppSidebar() {
               <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/projects/new"}>
                   <Link href="/projects/new" data-testid="link-new-project">
-                    <MapIcon className="h-4 w-4" />
+                    <PenLine className="h-4 w-4" />
                     <span>New Project</span>
                   </Link>
                 </SidebarMenuButton>
