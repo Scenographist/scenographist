@@ -49,19 +49,18 @@ function App() {
             <div className="flex h-screen w-full">
               <AppSidebar />
               <div className="flex flex-col flex-1 min-w-0">
-                <header className="flex items-center justify-between px-4 py-2 border-b shrink-0 h-14">
+                <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
                   <SidebarTrigger data-testid="button-sidebar-toggle" className="md:hidden">
-                    <Button variant="ghost" size="icon" className="rounded-none hover:bg-transparent px-0 w-8 h-8">
-                      <Menu className="h-6 w-6 stroke-[2.5]" />
-                    </Button>
+                    <Menu className="h-6 w-6 stroke-[2.5]" />
                   </SidebarTrigger>
                   <div className="hidden md:block">
-                    <SidebarTrigger data-testid="button-sidebar-toggle" />
+                    <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
                   </div>
                   <Link href="/projects/new">
                     <Button 
                       variant="outline" 
-                      className="gap-2 rounded-full h-10 w-10 sm:h-auto sm:w-auto px-0 sm:px-4"
+                      size="icon"
+                      className="gap-2 rounded-full sm:size-auto sm:px-4"
                       data-testid="button-new-project-header"
                     >
                       <PenLine className="h-4 w-4 shrink-0" />
