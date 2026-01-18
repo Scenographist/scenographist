@@ -23,6 +23,7 @@ import {
   ChevronRight,
   HardDrive,
   Cloud,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -168,7 +169,8 @@ export default function Dashboard() {
       
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
-          <div className="relative flex items-center gap-2 rounded-[32px] border bg-background p-2">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 flex items-center gap-2 rounded-[32px] border bg-background p-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -320,6 +322,16 @@ export default function Dashboard() {
                 )}
               </Button>
             </div>
+          </div>
+          
+            <Button
+              variant="outline"
+              size="icon"
+              className="rounded-full h-10 w-10 shrink-0"
+              data-testid="button-parameters"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </Button>
           </div>
           
           <p className="text-xs text-center text-muted-foreground">
