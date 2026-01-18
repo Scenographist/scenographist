@@ -278,11 +278,11 @@ export default function Dashboard() {
                 <PopoverTrigger asChild>
                   <Button 
                     variant="outline" 
-                    className="gap-2 pr-2 rounded-full"
+                    className="gap-2 pr-2 rounded-full h-10 w-10 sm:h-auto sm:w-auto"
                     data-testid="button-tier-selector"
                   >
                     <TierIcon className="h-4 w-4" />
-                    <span className="capitalize">{chatType}</span>
+                    <span className="capitalize hidden sm:inline">{chatType}</span>
                     <ChevronUp className={`h-3 w-3 transition-transform ${tierPopoverOpen ? "" : "rotate-180"}`} />
                   </Button>
                 </PopoverTrigger>
