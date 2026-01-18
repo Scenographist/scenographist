@@ -51,8 +51,8 @@ function App() {
               <div className="flex flex-col flex-1 min-w-0">
                 <header className="flex items-center justify-between px-4 py-2 border-b shrink-0 h-14">
                   <SidebarTrigger data-testid="button-sidebar-toggle">
-                    <Button variant="ghost" size="icon" className="rounded-full">
-                      <Menu className="h-5 w-5" />
+                    <Button variant="ghost" size="icon" className="rounded-none hover:bg-transparent px-0 w-8 h-8">
+                      <Menu className="h-6 w-6 stroke-[2.5]" />
                     </Button>
                   </SidebarTrigger>
                   <Link href="/projects/new">
