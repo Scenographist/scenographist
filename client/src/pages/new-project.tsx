@@ -1,26 +1,40 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useMutation } from "@tanstack/react-query";
 import {
-  ArrowLeft,
-  ArrowRight,
+  Send,
+  ChevronUp,
   Check,
+  Paperclip,
+  Sparkles,
+  Box,
+  Users,
+  Settings2,
+  X,
+  Loader2,
   Clapperboard,
   Theater,
   Film,
   Home,
   Building2,
-  Sparkles,
-  Box,
-  Users,
-  Loader2,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import {
   Select,
   SelectContent,
@@ -28,6 +42,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
@@ -41,20 +57,22 @@ const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: s
   "architecture-concept": Building2,
 };
 
-const steps = [
-  { id: 1, name: "Category", description: "Select project type" },
-  { id: 2, name: "Design Intent", description: "Define style and mood" },
-  { id: 3, name: "Spatial", description: "Set dimensions" },
-  { id: 4, name: "Chat Type", description: "Choose plan" },
-  { id: 5, name: "Review", description: "Confirm details" },
-];
+const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
+  concept: Sparkles,
+  studio: Box,
+  production: Users,
+};
 
 export default function NewProject() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const [currentStep, setCurrentStep] = useState(1);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  
+  const [message, setMessage] = useState("");
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<ProjectCategory | "">("");
+  const [category, setCategory] = useState<ProjectCategory>("set-design");
   const [chatType, setChatType] = useState<ChatType>("concept");
   const [designIntent, setDesignIntent] = useState<DesignIntent>({
     styles: [],
@@ -64,19 +82,38 @@ export default function NewProject() {
   });
   const [spatialConstraints, setSpatialConstraints] = useState<SpatialConstraints>({});
 
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 200)}px`;
+    }
+  }, [message]);
+
   const createProjectMutation = useMutation({
     mutationFn: async () => {
+      const projectTitle = title.trim() || message.slice(0, 50) || "Untitled Project";
       const response = await apiRequest("POST", "/api/projects", {
-        title,
+        title: projectTitle,
         category,
         chatType,
-        designIntent,
+        designIntent: {
+          ...designIntent,
+          mood: designIntent.mood || message,
+        },
         spatialConstraints,
       });
       return response.json() as Promise<Project>;
     },
-    onSuccess: (project) => {
+    onSuccess: async (project) => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      
+      if (message.trim()) {
+        await apiRequest("POST", `/api/projects/${project.id}/messages`, {
+          content: message,
+        });
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", project.id, "messages"] });
+      }
+      
       toast({
         title: "Project created",
         description: `${project.title} has been created successfully.`,
@@ -92,34 +129,15 @@ export default function NewProject() {
     },
   });
 
-  const canProceed = () => {
-    switch (currentStep) {
-      case 1:
-        return category !== "" && title.trim() !== "";
-      case 2:
-        return designIntent.styles.length > 0 && designIntent.mood.trim() !== "";
-      case 3:
-        return true;
-      case 4:
-        return chatType !== "";
-      case 5:
-        return true;
-      default:
-        return false;
-    }
+  const handleSubmit = () => {
+    if (!message.trim()) return;
+    createProjectMutation.mutate();
   };
 
-  const handleNext = () => {
-    if (currentStep < 5) {
-      setCurrentStep((prev) => prev + 1);
-    } else {
-      createProjectMutation.mutate();
-    }
-  };
-
-  const handleBack = () => {
-    if (currentStep > 1) {
-      setCurrentStep((prev) => prev - 1);
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
     }
   };
 
@@ -132,348 +150,324 @@ export default function NewProject() {
     }));
   };
 
+  const TierIcon = chatTypeIcons[chatType];
+
   return (
-    <div className="flex-1 overflow-auto">
-      <div className="p-6 max-w-4xl mx-auto space-y-8">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setLocation("/projects")}
-            data-testid="button-back-to-projects"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Create New Project</h1>
+    <div className="flex flex-col h-full">
+      <div className="flex-1 flex flex-col items-center justify-center p-6">
+        <div className="max-w-2xl w-full text-center space-y-6">
+          <div className="space-y-2">
+            <h1 className="text-3xl font-semibold tracking-tight">Start a new project</h1>
             <p className="text-muted-foreground">
-              Set up your scenography project in a few steps
+              Describe your scenography vision and let AI help bring it to life
             </p>
           </div>
-        </div>
-
-        <div className="flex items-center justify-between">
-          {steps.map((step, idx) => (
-            <div key={step.id} className="flex items-center">
-              <div className="flex flex-col items-center">
-                <div
-                  className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
-                    currentStep > step.id
-                      ? "bg-primary text-primary-foreground"
-                      : currentStep === step.id
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground"
-                  }`}
+          
+          <div className="flex flex-wrap justify-center gap-2">
+            {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
+              const Icon = categoryIcons[key];
+              return (
+                <Badge
+                  key={key}
+                  variant={category === key ? "default" : "outline"}
+                  className="cursor-pointer px-3 py-1.5 gap-1.5"
+                  onClick={() => setCategory(key)}
+                  data-testid={`badge-category-${key}`}
                 >
-                  {currentStep > step.id ? (
-                    <Check className="h-4 w-4" />
-                  ) : (
-                    step.id
-                  )}
-                </div>
-                <span className="text-xs mt-2 text-center hidden sm:block">
-                  {step.name}
-                </span>
-              </div>
-              {idx < steps.length - 1 && (
-                <div
-                  className={`w-12 sm:w-24 h-0.5 mx-2 ${
-                    currentStep > step.id ? "bg-primary" : "bg-muted"
-                  }`}
-                />
-              )}
-            </div>
-          ))}
+                  <Icon className="h-3 w-3" />
+                  {info.name}
+                </Badge>
+              );
+            })}
+          </div>
         </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{steps[currentStep - 1].name}</CardTitle>
-            <CardDescription>{steps[currentStep - 1].description}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {currentStep === 1 && (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="title">Project Title</Label>
-                  <Input
-                    id="title"
-                    placeholder="Enter project title..."
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    data-testid="input-project-title"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>Category</Label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {(Object.entries(categoryInfo) as [ProjectCategory, { name: string; icon: string }][]).map(
-                      ([key, info]) => {
-                        const Icon = categoryIcons[key];
-                        return (
-                          <Card
-                            key={key}
-                            className={`cursor-pointer hover-elevate ${
-                              category === key ? "ring-2 ring-primary" : ""
-                            }`}
-                            onClick={() => setCategory(key)}
-                            data-testid={`card-category-${key}`}
+      </div>
+      
+      <div className="border-t bg-background p-4">
+        <div className="max-w-3xl mx-auto space-y-3">
+          <div className="flex gap-2">
+            <Input
+              placeholder="Project title (optional)"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="text-sm"
+              data-testid="input-project-title"
+            />
+            
+            <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
+              <SheetTrigger asChild>
+                <Button variant="outline" size="icon" data-testid="button-settings">
+                  <Settings2 className="h-4 w-4" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent className="w-80 sm:w-96">
+                <SheetHeader>
+                  <SheetTitle>Project Settings</SheetTitle>
+                </SheetHeader>
+                <ScrollArea className="h-[calc(100vh-100px)] pr-4">
+                  <div className="space-y-6 py-4">
+                    <div className="space-y-2">
+                      <Label>Category</Label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
+                          const Icon = categoryIcons[key];
+                          return (
+                            <Button
+                              key={key}
+                              variant={category === key ? "default" : "outline"}
+                              className="justify-start gap-2"
+                              onClick={() => setCategory(key)}
+                              data-testid={`button-category-${key}`}
+                            >
+                              <Icon className="h-4 w-4" />
+                              <span className="truncate">{info.name}</span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    
+                    <Separator />
+                    
+                    <div className="space-y-2">
+                      <Label>Design Style</Label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {styleOptions.map((style) => (
+                          <Badge
+                            key={style}
+                            variant={designIntent.styles.includes(style) ? "default" : "outline"}
+                            className="cursor-pointer capitalize text-xs"
+                            onClick={() => toggleStyle(style)}
+                            data-testid={`badge-style-${style}`}
                           >
-                            <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
-                              <Icon className="h-8 w-8 text-muted-foreground" />
-                              <span className="text-sm font-medium">{info.name}</span>
-                            </CardContent>
-                          </Card>
+                            {style}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      <Label htmlFor="colorPalette">Color Palette</Label>
+                      <Input
+                        id="colorPalette"
+                        placeholder="e.g., Deep blues, warm golds"
+                        value={designIntent.colorPalette}
+                        onChange={(e) =>
+                          setDesignIntent((prev) => ({ ...prev, colorPalette: e.target.value }))
+                        }
+                        data-testid="input-color-palette"
+                      />
+                    </div>
+                    
+                    <div className="space-y-2">
+                      <Label>Budget Level</Label>
+                      <Select
+                        value={designIntent.budgetLevel}
+                        onValueChange={(value: "low" | "medium" | "high" | "unlimited") =>
+                          setDesignIntent((prev) => ({ ...prev, budgetLevel: value }))
+                        }
+                      >
+                        <SelectTrigger data-testid="select-budget">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="low">Low</SelectItem>
+                          <SelectItem value="medium">Medium</SelectItem>
+                          <SelectItem value="high">High</SelectItem>
+                          <SelectItem value="unlimited">Unlimited</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    
+                    <Separator />
+                    
+                    <div className="space-y-2">
+                      <Label>Spatial Constraints (optional)</Label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Width (m)</Label>
+                          <Input
+                            type="number"
+                            placeholder="0"
+                            value={spatialConstraints.width || ""}
+                            onChange={(e) =>
+                              setSpatialConstraints((prev) => ({
+                                ...prev,
+                                width: e.target.value ? parseFloat(e.target.value) : undefined,
+                              }))
+                            }
+                            data-testid="input-width"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Depth (m)</Label>
+                          <Input
+                            type="number"
+                            placeholder="0"
+                            value={spatialConstraints.depth || ""}
+                            onChange={(e) =>
+                              setSpatialConstraints((prev) => ({
+                                ...prev,
+                                depth: e.target.value ? parseFloat(e.target.value) : undefined,
+                              }))
+                            }
+                            data-testid="input-depth"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Height (m)</Label>
+                          <Input
+                            type="number"
+                            placeholder="0"
+                            value={spatialConstraints.height || ""}
+                            onChange={(e) =>
+                              setSpatialConstraints((prev) => ({
+                                ...prev,
+                                height: e.target.value ? parseFloat(e.target.value) : undefined,
+                              }))
+                            }
+                            data-testid="input-height"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Capacity</Label>
+                          <Input
+                            type="number"
+                            placeholder="0"
+                            value={spatialConstraints.audienceCapacity || ""}
+                            onChange={(e) =>
+                              setSpatialConstraints((prev) => ({
+                                ...prev,
+                                audienceCapacity: e.target.value ? parseInt(e.target.value) : undefined,
+                              }))
+                            }
+                            data-testid="input-capacity"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    
+                    <Button 
+                      className="w-full" 
+                      onClick={() => setSettingsOpen(false)}
+                      data-testid="button-close-settings"
+                    >
+                      Done
+                    </Button>
+                  </div>
+                </ScrollArea>
+              </SheetContent>
+            </Sheet>
+          </div>
+          
+          <div className="relative flex items-end gap-2 rounded-lg border bg-background p-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              data-testid="button-attach"
+            >
+              <Paperclip className="h-4 w-4" />
+            </Button>
+            
+            <Textarea
+              ref={textareaRef}
+              placeholder="Describe your scenography vision..."
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2"
+              rows={1}
+              data-testid="textarea-message"
+            />
+            
+            <div className="flex items-center gap-1 shrink-0">
+              <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
+                <PopoverTrigger asChild>
+                  <Button 
+                    variant="outline" 
+                    className="gap-2 pr-2"
+                    data-testid="button-tier-selector"
+                  >
+                    <TierIcon className="h-4 w-4" />
+                    <span className="capitalize">{chatType}</span>
+                    <ChevronUp className={`h-3 w-3 transition-transform ${tierPopoverOpen ? "" : "rotate-180"}`} />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent 
+                  align="end" 
+                  className="w-80 p-0"
+                  data-testid="popover-tier-options"
+                >
+                  <div className="p-2 space-y-1">
+                    {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
+                      ([key, info]) => {
+                        const Icon = chatTypeIcons[key];
+                        return (
+                          <button
+                            key={key}
+                            className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
+                              chatType === key ? "bg-accent" : ""
+                            }`}
+                            onClick={() => {
+                              setChatType(key);
+                              setTierPopoverOpen(false);
+                            }}
+                            data-testid={`option-tier-${key}`}
+                          >
+                            <Icon className="h-5 w-5 mt-0.5 shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium">{info.name}</span>
+                                {chatType === key && (
+                                  <Check className="h-4 w-4 text-primary" />
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground mt-0.5">
+                                {info.description}
+                              </p>
+                            </div>
+                          </button>
                         );
                       }
                     )}
                   </div>
-                </div>
-              </>
-            )}
-
-            {currentStep === 2 && (
-              <>
-                <div className="space-y-2">
-                  <Label>Style (select multiple)</Label>
-                  <div className="flex flex-wrap gap-2">
-                    {styleOptions.map((style) => (
-                      <Badge
-                        key={style}
-                        variant={designIntent.styles.includes(style) ? "default" : "outline"}
-                        className="cursor-pointer capitalize"
-                        onClick={() => toggleStyle(style)}
-                        data-testid={`badge-style-${style}`}
-                      >
-                        {style}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="mood">Mood Keywords</Label>
-                  <Textarea
-                    id="mood"
-                    placeholder="Describe the mood and atmosphere..."
-                    value={designIntent.mood}
-                    onChange={(e) =>
-                      setDesignIntent((prev) => ({ ...prev, mood: e.target.value }))
-                    }
-                    data-testid="textarea-mood"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="colorPalette">Color Palette</Label>
-                  <Input
-                    id="colorPalette"
-                    placeholder="e.g., Deep blues, warm golds, muted grays"
-                    value={designIntent.colorPalette}
-                    onChange={(e) =>
-                      setDesignIntent((prev) => ({ ...prev, colorPalette: e.target.value }))
-                    }
-                    data-testid="input-color-palette"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="budget">Budget Level</Label>
-                  <Select
-                    value={designIntent.budgetLevel}
-                    onValueChange={(value: "low" | "medium" | "high" | "unlimited") =>
-                      setDesignIntent((prev) => ({ ...prev, budgetLevel: value }))
-                    }
-                  >
-                    <SelectTrigger data-testid="select-budget">
-                      <SelectValue placeholder="Select budget level" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="low">Low</SelectItem>
-                      <SelectItem value="medium">Medium</SelectItem>
-                      <SelectItem value="high">High</SelectItem>
-                      <SelectItem value="unlimited">Unlimited</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-
-            {currentStep === 3 && (
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="width">Width (m)</Label>
-                  <Input
-                    id="width"
-                    type="number"
-                    placeholder="0"
-                    value={spatialConstraints.width || ""}
-                    onChange={(e) =>
-                      setSpatialConstraints((prev) => ({
-                        ...prev,
-                        width: e.target.value ? parseFloat(e.target.value) : undefined,
-                      }))
-                    }
-                    data-testid="input-width"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="depth">Depth (m)</Label>
-                  <Input
-                    id="depth"
-                    type="number"
-                    placeholder="0"
-                    value={spatialConstraints.depth || ""}
-                    onChange={(e) =>
-                      setSpatialConstraints((prev) => ({
-                        ...prev,
-                        depth: e.target.value ? parseFloat(e.target.value) : undefined,
-                      }))
-                    }
-                    data-testid="input-depth"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="height">Height (m)</Label>
-                  <Input
-                    id="height"
-                    type="number"
-                    placeholder="0"
-                    value={spatialConstraints.height || ""}
-                    onChange={(e) =>
-                      setSpatialConstraints((prev) => ({
-                        ...prev,
-                        height: e.target.value ? parseFloat(e.target.value) : undefined,
-                      }))
-                    }
-                    data-testid="input-height"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="capacity">Audience Capacity</Label>
-                  <Input
-                    id="capacity"
-                    type="number"
-                    placeholder="Optional"
-                    value={spatialConstraints.audienceCapacity || ""}
-                    onChange={(e) =>
-                      setSpatialConstraints((prev) => ({
-                        ...prev,
-                        audienceCapacity: e.target.value
-                          ? parseInt(e.target.value)
-                          : undefined,
-                      }))
-                    }
-                    data-testid="input-capacity"
-                  />
-                </div>
-              </div>
-            )}
-
-            {currentStep === 4 && (
-              <div className="grid gap-4">
-                {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
-                  ([key, info]) => (
-                    <Card
-                      key={key}
-                      className={`cursor-pointer hover-elevate ${
-                        chatType === key ? "ring-2 ring-primary" : ""
-                      }`}
-                      onClick={() => setChatType(key)}
-                      data-testid={`card-chattype-${key}`}
-                    >
-                      <CardContent className="p-6">
-                        <div className="flex items-start gap-4">
-                          <div className="w-12 h-12 rounded-md bg-muted flex items-center justify-center shrink-0">
-                            {key === "concept" && <Sparkles className="h-6 w-6" />}
-                            {key === "studio" && <Box className="h-6 w-6" />}
-                            {key === "production" && <Users className="h-6 w-6" />}
-                          </div>
-                          <div className="flex-1">
-                            <div className="flex items-center gap-2 mb-1">
-                              <h3 className="font-semibold">{info.name}</h3>
-                              {key === "production" && (
-                                <Badge variant="default">Recommended</Badge>
-                              )}
-                            </div>
-                            <p className="text-sm text-muted-foreground mb-3">
-                              {info.description}
-                            </p>
-                            <ul className="space-y-1">
-                              {info.features.map((feature, idx) => (
-                                <li
-                                  key={idx}
-                                  className="text-sm text-muted-foreground flex items-center gap-2"
-                                >
-                                  <Check className="h-3 w-3 text-primary" />
-                                  {feature}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
+                  <Separator />
+                  <div className="p-3">
+                    <div className="flex items-center justify-between p-2 rounded-md bg-muted">
+                      <div className="flex items-center gap-2">
+                        <Users className="h-4 w-4" />
+                        <div>
+                          <p className="text-sm font-medium">Production</p>
+                          <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
                         </div>
-                      </CardContent>
-                    </Card>
-                  )
+                      </div>
+                      <Button size="sm" variant="default" data-testid="button-upgrade">
+                        Upgrade
+                      </Button>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
+              
+              <Button
+                size="icon"
+                disabled={!message.trim() || createProjectMutation.isPending}
+                onClick={handleSubmit}
+                data-testid="button-send"
+              >
+                {createProjectMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
                 )}
-              </div>
-            )}
-
-            {currentStep === 5 && (
-              <div className="space-y-6">
-                <div className="rounded-lg bg-muted p-4 font-mono text-sm overflow-auto max-h-96">
-                  <pre>
-                    {JSON.stringify(
-                      {
-                        title,
-                        category,
-                        chatType,
-                        designIntent,
-                        spatialConstraints,
-                      },
-                      null,
-                      2
-                    )}
-                  </pre>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  Review your project settings above. Click "Start Chat" to create your project
-                  and begin designing with AI.
-                </p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <div className="flex justify-between">
-          <Button
-            variant="outline"
-            onClick={handleBack}
-            disabled={currentStep === 1 || createProjectMutation.isPending}
-            data-testid="button-prev-step"
-          >
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Back
-          </Button>
-          <Button
-            onClick={handleNext}
-            disabled={!canProceed() || createProjectMutation.isPending}
-            data-testid="button-next-step"
-          >
-            {createProjectMutation.isPending ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                Creating...
-              </>
-            ) : currentStep === 5 ? (
-              <>
-                Start Chat
-                <Sparkles className="h-4 w-4 ml-2" />
-              </>
-            ) : (
-              <>
-                Next
-                <ArrowRight className="h-4 w-4 ml-2" />
-              </>
-            )}
-          </Button>
+              </Button>
+            </div>
+          </div>
+          
+          <p className="text-xs text-center text-muted-foreground">
+            AI-powered scenography for set design, architecture, and film visualization
+          </p>
         </div>
       </div>
     </div>

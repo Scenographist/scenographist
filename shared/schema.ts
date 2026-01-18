@@ -147,10 +147,10 @@ export const insertProjectSchema = z.object({
   category: z.enum(["set-design", "stage-design", "film-scenography", "interior-design", "architecture-concept"]),
   chatType: z.enum(["concept", "studio", "production"]),
   designIntent: z.object({
-    styles: z.array(z.string()).min(1, "Select at least one style"),
-    mood: z.string().min(1, "Mood is required"),
-    colorPalette: z.string(),
-    budgetLevel: z.enum(["low", "medium", "high", "unlimited"]),
+    styles: z.array(z.string()).default([]),
+    mood: z.string().default(""),
+    colorPalette: z.string().default(""),
+    budgetLevel: z.enum(["low", "medium", "high", "unlimited"]).default("medium"),
   }),
   spatialConstraints: z.object({
     width: z.number().optional(),
