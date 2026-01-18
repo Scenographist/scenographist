@@ -1,0 +1,150 @@
+Absolutely! Here’s a polished, Replit-ready prompt for your Scenographist dashboard UI project, rewritten for clarity, structure, and emphasis on your requirements, keeping it actionable for a senior full-stack engineer:
+
+---
+
+**Replit Prompt: Scenographist Dashboard UI (MVP)**
+
+You are a **senior full-stack engineer** tasked with building a professional **frontend dashboard MVP** for **Scenographist.com**, an AI-powered scenography platform for set design, architecture, interior, and film pre-visualization. The dashboard UI should resemble the **Grok chat interface**, with projects, chat boxes, drag-and-drop files, and version management. Use the **Scenographist color palette** for styling.
+
+---
+
+### **Project Details**
+
+* **Project name:** Scenographist
+* **Domain:** AI-powered scenography, set design, architecture, interior, film pre-visualization
+* **Goal:** Build a clean, professional SaaS interface for designers to manage AI-generated concepts, renders, videos, and CAD outputs.
+* **Target users:** Designers, scenographers, architects, film pre-vis teams
+
+---
+
+### **Chat Types**
+
+Each project opens a chat box with the following types:
+
+1. **Concept** – Unlimited Image Renders, Basic Video, Limited CAD
+2. **Studio** – Unlimited High-Fidelity Images, Unlimited SD Video/Animations, Full CAD Imports/Exports
+3. **Production** – Unlimited Image Renders, Team Collaboration, Custom Features
+
+Each chat box contains conversations, sources, and files (drag-and-drop support for images and CAD formats).
+
+---
+
+### **Tech Stack (Mandatory)**
+
+* **Framework:** Next.js (App Router)
+* **Language:** TypeScript
+* **Styling:** Tailwind CSS
+* **UI Components:** shadcn/ui
+* **Animations:** Framer Motion (subtle only)
+* **Icons:** lucide-react
+* **State:** React hooks only (no Redux)
+* **Auth:** Mock auth (placeholder)
+* **Backend calls:** Mocked API responses (JSON)
+
+> **Important:** Do not introduce other frameworks or libraries unless explicitly requested.
+
+---
+
+### **Routes to Implement**
+
+1. `/dashboard` – Overview page
+2. `/projects` – Projects list
+3. `/projects/new` – Create new concept (multi-step form)
+4. `/projects/[id]` – Project detail page
+
+---
+
+### **Route Details**
+
+#### **/dashboard (Overview)**
+
+* Header: Scenographist logo (text), user avatar (mock)
+* Cards: Total projects, Active concepts, Renders generated
+* CTA: "Create New Concept"
+* Recent projects list
+
+---
+
+#### **/projects (Projects List)**
+
+* Table or card grid
+* Each project displays:
+
+  * Title
+  * Category (Set Design, Architecture, etc.)
+  * Status (Draft / Generated)
+  * Last updated
+* Click navigates to project detail
+
+---
+
+#### **/projects/new (Create Concept)**
+
+**Multi-step form:**
+
+1. **Category** – Set Design, Stage Design, Film Scenography, Interior Design, Architecture Concept
+2. **Design Intent** – Style (multi-select), Mood keywords, Color palette (text input), Budget level
+3. **Spatial Constraints** – Width, Depth, Height, Audience capacity (optional)
+4. **Review** – Show structured JSON preview, "Generate Concept" button
+
+---
+
+#### **/projects/[id] (Project Detail)**
+
+**Tabs:** Overview | AI Concepts | CAD Output | Versions
+
+* **Overview:** Project metadata, Parameters summary
+* **AI Concepts:** Grid of generated renders, each showing prompt and copy button
+* **CAD Output:** Download DXF button (mock), Geometry description text
+* **Versions:** Version history list, timestamp, model version, restore button (mock)
+
+---
+
+### **Design Guidelines**
+
+* Minimal, architectural, professional
+* Neutral palette (grays, off-white, subtle accents)
+* No playful UI, no emojis, no gradient overload
+
+---
+
+### **Data Handling**
+
+* Use **mock JSON data** for projects, AI outputs, MJ prompts
+* Centralize mock data in `/lib/mockData.ts`
+* Structure data for easy replacement by real API calls later
+
+---
+
+### **Code Quality Rules**
+
+* Reusable components
+* Clean folder structure
+* Comment complex components
+* No inline Tailwind chaos
+* Components must be readable and scalable
+
+---
+
+### **Output Expectation**
+
+* Fully navigable dashboard
+* Clean, professional UI
+* Mock backend (no real API required)
+* Ready to be connected to real API later
+
+---
+
+**Instructions:**
+
+1. Scaffold the Next.js project with the given tech stack.
+2. Implement routes `/dashboard`, `/projects`, `/projects/new`, `/projects/[id]`.
+3. Build components step by step, following the design and code quality guidelines.
+4. Integrate chat box functionality with project files and conversations, using drag-and-drop support.
+5. Mock data should allow switching between Concept, Studio, and Production chat types.
+
+---
+
+If you want, I can **also rewrite this into a concise Replit “AI Code Generator” prompt** that you can literally paste into Replit and have it start scaffolding components automatically, including folder structure, pages, and mock data.
+
+Do you want me to do that?

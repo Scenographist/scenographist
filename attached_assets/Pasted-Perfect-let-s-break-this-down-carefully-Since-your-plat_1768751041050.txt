@@ -1,0 +1,115 @@
+Perfect — let’s break this down carefully. Since your platform is **Scenographist.com**, the UI isn’t just a dashboard; it’s a **workspace for creative and technical professionals** (architects, set designers, engineers). Their needs go beyond “click a button to generate an image.” You need **a structured, workflow-oriented interface** that supports design thinking, iteration, collaboration, and technical outputs. Here’s a detailed breakdown:
+
+---
+
+## **1. Project-Centric Workflow**
+
+Each project should be the **central organizing unit**, because designers and engineers think in terms of projects, not isolated files.
+
+**Project structure should include:**
+
+* **Project metadata:** Title, category (set design, interior, architecture, film pre-vis), client (optional), team members, deadlines.
+* **Parameters / Design brief:** Style, mood, spatial constraints, budget, audience capacity.
+* **Chat / Discussion:** Conversations related to ideas, prompts, references.
+* **Files / References:** Drag-and-drop images, CAD files, 3D models, PDFs.
+* **AI outputs:** Images, videos, animations, CAD outputs (versions).
+* **Version history:** Every iteration tracked, with the ability to restore or compare.
+
+---
+
+## **2. Designers & Architects Need Visual Workspaces**
+
+Unlike a standard chat interface, your UI should allow **visual exploration and iteration**:
+
+* **Grid / Canvas View:** For generated images, 3D models, and CAD previews.
+* **File Previews:** Quick view for images, thumbnails for CAD/3D, playable previews for videos.
+* **Drag-and-Drop Organization:** Designers often gather reference images or CAD models; they need to organize and categorize them.
+* **Annotations & Comments:** Ability to mark up images or models (optional for MVP, but a plus).
+* **Export Options:** High-res renders, DXF/DWG exports, PDF mood boards.
+
+---
+
+## **3. Multi-Modal AI Outputs**
+
+You already mentioned Concept / Studio / Production chat types. For clarity:
+
+| Chat Type  | Image        | Video / Animations | CAD / 3D Models        | Collaboration                 |
+| ---------- | ------------ | ------------------ | ---------------------- | ----------------------------- |
+| Concept    | Unlimited    | Basic (low-res)    | Limited CAD import     | Single user                   |
+| Studio     | Unlimited HF | Unlimited SD       | Full CAD import/export | Single or small team          |
+| Production | Unlimited    | Team collaboration | Full CAD import/export | Team with permissions / roles |
+
+**UI considerations:**
+
+* Tabbed outputs: Image, Video, CAD, AI Prompt
+* Filtering / Sorting by type, resolution, date, or version
+* Copy prompt / download / regenerate options
+
+---
+
+## **4. CAD & 3D Considerations for Engineers**
+
+Engineers or technical architects need:
+
+* **Spatial Parameters Panel:** Width, depth, height, seating capacity, clearance, structural elements.
+* **CAD previews:** 2D and 3D views; toggle wireframe vs. rendered
+* **Import/Export:** DXF, DWG, OBJ, STL (start with mock files for MVP)
+* **Version control:** Each design iteration needs version history and rollback
+
+---
+
+## **5. Collaboration / Team Needs**
+
+Even if MVP is single-user, structure the UI for future **team collaboration**:
+
+* User avatars, roles, permissions (view/edit)
+* Comment threads tied to outputs
+* Shared folders / project libraries
+* Notifications (optional MVP)
+
+---
+
+## **6. Dashboard Organization**
+
+Your `/dashboard` should summarize everything at a glance:
+
+* **Projects Overview:** Recent projects, active concepts, progress tracker
+* **Metrics / KPIs:** Renders generated, outputs downloaded, team activity
+* **Quick Actions:** Create new project, regenerate AI output, import CAD
+
+---
+
+## **7. Interaction Patterns**
+
+Architects, designers, and engineers expect **low friction and fast iteration**:
+
+* Contextual action buttons near the outputs
+* Drag-and-drop files directly into chats or projects
+* Click-to-expand previews
+* Copy-paste prompts for AI reproducibility
+* Clear feedback when AI outputs are generated
+
+---
+
+## **8. Optional but Helpful Enhancements**
+
+Even for MVP, consider including:
+
+* **Color palette and material library:** Designers want to quickly assign materials/colors to CAD or images
+* **Mood boards:** Collate references alongside AI outputs
+* **Search / Filter across projects:** By category, status, or team member
+* **Responsive layout:** Large screens for CAD, smaller screens for quick previews
+
+---
+
+✅ **In short:** The UI isn’t just a chat + dashboard — it’s a **design hub**:
+
+* Central project management
+* AI concept generation (image, video, CAD)
+* File management & previews
+* Version control
+* Collaboration-ready structure
+
+If you want, I can **draw a suggested folder & component structure for the frontend**, optimized for all these workflows, so your Replit project is **fully organized for architects, designers, and engineers** from the start.
+
+Do you want me to do that next?

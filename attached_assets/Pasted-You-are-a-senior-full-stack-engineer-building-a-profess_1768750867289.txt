@@ -1,0 +1,169 @@
+You are a senior full-stack engineer building a professional SaaS dashboard inspired by the Grok chat UI, adapted for AI-powered scenography creation.
+
+Project name: Scenographist
+Domain: AI-powered scenography, set design, architecture, interior, film pre-visualization.
+
+Your task is to build the FRONTEND dashboard MVP, modeled after the Grok chat interface. The overall UI should mimic Grok's clean, conversational layout: a sidebar for projects, where selecting a project opens a central chat box for interactions. Each chat box contains threaded conversations (user prompts and AI responses), a sources panel (for referenced designs, prompts, or assets), and a files section supporting drag-and-drop uploads of images and CAD formats (e.g., DXF, OBJ). Use the same color coding as scenographist.com—primarily neutral grays (#4B5563, #9CA3AF), off-whites (#F9FAFB), and subtle blue accents (#3B82F6) for interactive elements—ensuring a professional, architectural aesthetic. Mention and implement this color scheme explicitly in your Tailwind config and components.
+
+The dashboard focuses on creating scenography images, videos, 3D and 2D CAD concepts and designs via chat-based interactions. Include a chat box with selectable chat types that determine feature access:
+
+Chat types:
+- Concept: Unlimited Image Renders, Basic Video & Limited CAD
+- Studio: Unlimited High-Fidelity Images, Unlimited SD Video/Animations, Full CAD Imports/Exports
+- Production: Unlimited Image Renders, Team Collaboration & Custom Features
+
+Users select a chat type when starting a new project, which gates mock API responses accordingly (e.g., limit CAD options in Concept mode).
+
+-----------------------------------
+TECH STACK (MANDATORY)
+-----------------------------------
+
+- Framework: Next.js (App Router)
+- Language: TypeScript
+- Styling: Tailwind CSS (extend with scenographist.com colors: grays #4B5563/#9CA3AF, off-whites #F9FAFB, blues #3B82F6)
+- UI Components: shadcn/ui
+- Animations: Framer Motion (subtle only, e.g., for chat message transitions)
+- Icons: lucide-react
+- State: React hooks only (no Redux)
+- Auth: mock auth (placeholder)
+- Backend calls: mocked API responses (JSON)
+
+DO NOT introduce other frameworks or libraries unless explicitly requested.
+
+-----------------------------------
+DASHBOARD GOAL
+-----------------------------------
+
+Provide users with a clean, professional workspace inspired by Grok chat to:
+- Create and manage AI design projects via conversational chats
+- Generate and view scenography images, videos, 3D/2D CAD concepts
+- Manage conversation threads, sources, and uploaded files
+- Download outputs (renders, videos, CAD files)
+
+This is NOT a marketing website.
+This is a professional design tool interface with a chat-centric flow.
+
+-----------------------------------
+ROUTES TO IMPLEMENT
+-----------------------------------
+
+/dashboard
+/projects
+/projects/new
+/projects/[id]
+
+-----------------------------------
+/dashboard (Overview)
+-----------------------------------
+
+- Sidebar (like Grok's project list): List of recent projects, user avatar (mock), and Scenographist logo (text) at top.
+- Central area: Overview cards showing:
+  - Total projects
+  - Active concepts
+  - Renders generated
+- "Create New Project" primary CTA (opens /projects/new)
+- Recent projects previews (thumbnails or summaries)
+
+-----------------------------------
+/projects (Projects List)
+-----------------------------------
+
+- Sidebar: Full list of projects in a scrollable panel.
+- Central area: Grid or list view of projects, each as a card:
+  - Title
+  - Category (Set Design, Architecture, etc.)
+  - Chat type (Concept/Studio/Production)
+  - Status (Draft / Generated)
+  - Last updated
+- Clicking a project navigates to /projects/[id], opening its chat box.
+
+-----------------------------------
+/projects/new (Create New Project)
+-----------------------------------
+
+Multi-step form to initialize a project, ending with chat type selection:
+
+STEP 1 — Category
+- Select category:
+  - Set Design
+  - Stage Design
+  - Film Scenography
+  - Interior Design
+  - Architecture Concept
+
+STEP 2 — Design Intent
+- Style (multi-select)
+- Mood keywords
+- Color palette (text input)
+- Budget level
+
+STEP 3 — Spatial Constraints
+- Width (m)
+- Depth (m)
+- Height (m)
+- Audience capacity (optional)
+
+STEP 4 — Chat Type
+- Select from: Concept, Studio, Production (with descriptions as above)
+
+STEP 5 — Review
+- Show structured JSON preview of inputs
+- "Start Chat" button (creates project and redirects to /projects/[id])
+
+-----------------------------------
+/projects/[id] (Project Detail)
+-----------------------------------
+
+- Sidebar: Project list (with current highlighted), plus sources panel (list of referenced prompts/assets) and files section (drag-and-drop zone for images/CAD, with mock uploads displayed).
+- Central chat box: Conversational interface like Grok:
+  - Threaded messages (user inputs for prompts, AI responses with generated concepts)
+  - Input bar at bottom for prompting AI (e.g., "Generate a 3D CAD variant")
+  - Gated by chat type: Mock responses limit features (e.g., no full CAD export in Concept)
+- Tabs above chat (or integrated panels):
+  - Overview: Project metadata, parameters summary
+  - AI Concepts: Grid of generated renders/videos (placeholders), each with prompt copy button
+  - CAD Output: Geometry description, download buttons (mock DXF/OBJ)
+  - Versions: History list with timestamps, model versions, restore button (mock)
+
+-----------------------------------
+DESIGN GUIDELINES
+-----------------------------------
+
+- Minimal and architectural, mirroring Grok's clean chat layout.
+- Professional: Neutral palette from scenographist.com (grays, off-whites, subtle blues).
+- No playful UI, emojis, or gradient overloads.
+- Chat messages: Subtle animations for new responses.
+- Drag-and-drop: Highlight drop zones with blue accents.
+
+-----------------------------------
+DATA HANDLING
+-----------------------------------
+
+- Use mock JSON data for:
+  - Projects
+  - Chat conversations
+  - AI outputs (images/videos/CAD)
+  - Prompts
+- Structure data so it can later be replaced by real API calls (e.g., mock chat responses based on chat type).
+- Centralize mock data in a /lib/mockData.ts file, including chat type configurations.
+
+-----------------------------------
+CODE QUALITY RULES
+-----------------------------------
+
+- Use reusable components (e.g., ChatMessage, SidebarProjectItem).
+- Clean folder structure: /components/chat, /components/sidebar, etc.
+- Comment complex components (e.g., chat logic, drag-and-drop handlers).
+- No inline Tailwind chaos: Use className props and utility classes.
+- Components must be readable and scalable.
+
+-----------------------------------
+OUTPUT EXPECTATION
+-----------------------------------
+
+- Fully navigable dashboard with chat-like interactions.
+- Clean UI matching Grok's structure but themed for scenographist.com.
+- No backend required; all mocked.
+- Ready to be connected to real API later.
+
+Start by scaffolding the project, then implement routes and components step by step.
