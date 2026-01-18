@@ -1,8 +1,10 @@
 import { useState, useRef, useCallback } from "react";
-import { Send, Paperclip, Image, Box, X, Upload } from "lucide-react";
+import { Send, Paperclip, Image, Box, X, Upload, Wand2, Zap, Crown, Loader2, Check, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import type { ChatType, FileAttachment } from "@shared/schema";
 import { chatTypeInfo } from "@shared/schema";
 
@@ -12,12 +14,21 @@ interface ChatInputProps {
   disabled?: boolean;
 }
 
+const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
+  concept: Wand2,
+  studio: Zap,
+  production: Crown,
+};
+
 export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps) {
   const [message, setMessage] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [attachments, setAttachments] = useState<FileAttachment[]>([]);
+  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const TierIcon = chatTypeIcons[chatType];
 
   const handleSubmit = () => {
     if (message.trim() || attachments.length > 0) {
@@ -87,11 +98,10 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
   };
 
   const chatFeatures = chatTypeInfo[chatType];
-  const cadEnabled = chatType !== "concept";
 
   return (
     <div
-      className={`border-t p-4 ${isDragging ? "drop-zone-active" : ""}`}
+      className={`border-t bg-background p-4 ${isDragging ? "drop-zone-active" : ""}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -105,44 +115,47 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
         </div>
       )}
 
-      {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-3">
-          {attachments.map((attachment) => (
-            <div
-              key={attachment.id}
-              className="flex items-center gap-2 bg-muted rounded-md px-3 py-1.5 text-sm"
-            >
-              {attachment.type === "image" && <Image className="h-3 w-3" />}
-              {attachment.type === "cad" && <Box className="h-3 w-3" />}
-              <span className="truncate max-w-32">{attachment.name}</span>
-              <span className="text-muted-foreground text-xs">
-                ({formatFileSize(attachment.size)})
-              </span>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-5 w-5"
-                onClick={() => removeAttachment(attachment.id)}
+      <div className="max-w-3xl mx-auto space-y-3">
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {attachments.map((attachment) => (
+              <div
+                key={attachment.id}
+                className="flex items-center gap-2 bg-muted rounded-full px-3 py-1.5 text-sm"
+                data-testid={`attachment-${attachment.id}`}
               >
-                <X className="h-3 w-3" />
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
+                {attachment.type === "image" && <Image className="h-3 w-3" />}
+                {attachment.type === "cad" && <Box className="h-3 w-3" />}
+                <span className="truncate max-w-32">{attachment.name}</span>
+                <span className="text-muted-foreground text-xs">
+                  ({formatFileSize(attachment.size)})
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="rounded-full"
+                  onClick={() => removeAttachment(attachment.id)}
+                  data-testid={`button-remove-attachment-${attachment.id}`}
+                >
+                  <X className="h-3 w-3" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
 
-      <div className="flex gap-3 items-end">
-        <div className="flex-1 relative">
-          <Textarea
-            ref={textareaRef}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={`Describe your ${chatFeatures.name.toLowerCase()} design...`}
-            className="min-h-[52px] max-h-32 resize-none pr-12"
+        <div className="relative flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="shrink-0 rounded-full"
+            onClick={() => fileInputRef.current?.click()}
             disabled={disabled}
-            data-testid="textarea-chat-input"
-          />
+            data-testid="button-attach-file"
+          >
+            <Paperclip className="h-4 w-4" />
+          </Button>
+          
           <input
             ref={fileInputRef}
             type="file"
@@ -151,35 +164,106 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
             onChange={handleFileSelect}
             className="hidden"
           />
-        </div>
-
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => fileInputRef.current?.click()}
+          
+          <Textarea
+            ref={textareaRef}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Describe your vision..."
+            className="min-h-[32px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-sm"
+            rows={1}
             disabled={disabled}
-            data-testid="button-attach-file"
-          >
-            <Paperclip className="h-4 w-4" />
-          </Button>
-          <Button
-            onClick={handleSubmit}
-            disabled={disabled || (!message.trim() && attachments.length === 0)}
-            data-testid="button-send-message"
-          >
-            <Send className="h-4 w-4" />
-          </Button>
+            data-testid="textarea-chat-input"
+          />
+          
+          <div className="flex items-center gap-1 shrink-0">
+            <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
+              <PopoverTrigger asChild>
+                <Button 
+                  variant="outline" 
+                  className="rounded-full px-0 sm:px-3 flex items-center justify-center gap-1.5"
+                  size="sm"
+                  data-testid="button-tier-selector"
+                >
+                  <TierIcon className="h-4 w-4 shrink-0" />
+                  <span className="capitalize hidden sm:inline text-[11px] font-medium">{chatType}</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent 
+                align="end" 
+                className="w-80 p-0"
+                data-testid="popover-tier-options"
+              >
+                <div className="p-2 space-y-1">
+                  {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
+                    ([key, info]) => {
+                      const Icon = chatTypeIcons[key];
+                      return (
+                        <button
+                          key={key}
+                          className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
+                            chatType === key ? "bg-accent" : ""
+                          }`}
+                          onClick={() => {
+                            setTierPopoverOpen(false);
+                          }}
+                          data-testid={`option-tier-${key}`}
+                        >
+                          <Icon className="h-5 w-5 mt-0.5 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium">{info.name}</span>
+                              {chatType === key && (
+                                <Check className="h-4 w-4 text-primary" />
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {info.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+                <Separator />
+                <div className="p-3">
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-md bg-muted">
+                    <div className="flex items-center gap-2">
+                      <Users className="h-4 w-4" />
+                      <div>
+                        <p className="text-sm font-medium">Production</p>
+                        <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
+                      </div>
+                    </div>
+                    <Button size="sm" variant="default" data-testid="button-upgrade">
+                      Upgrade
+                    </Button>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+            
+            <Button
+              size="icon"
+              disabled={disabled || (!message.trim() && attachments.length === 0)}
+              onClick={handleSubmit}
+              className="rounded-full shrink-0"
+              data-testid="button-send-message"
+            >
+              {disabled ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
         </div>
-      </div>
-
-      <div className="flex items-center gap-2 mt-2 text-xs text-muted-foreground">
-        <Badge variant="outline" className="text-xs">
-          {chatFeatures.name}
-        </Badge>
-        {!cadEnabled && (
-          <span>CAD export limited in Concept mode</span>
-        )}
+        
+        <p className="text-xs text-center text-muted-foreground">
+          AI-powered scenography for set design, architecture, and film visualization
+        </p>
       </div>
     </div>
   );
