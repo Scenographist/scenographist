@@ -7,7 +7,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { PenLine } from "lucide-react";
+import { PenLine, Menu } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -50,7 +50,11 @@ function App() {
               <AppSidebar />
               <div className="flex flex-col flex-1 min-w-0">
                 <header className="flex items-center justify-between px-4 py-2 border-b shrink-0 h-14">
-                  <SidebarTrigger data-testid="button-sidebar-toggle" />
+                  <SidebarTrigger data-testid="button-sidebar-toggle">
+                    <Button variant="ghost" size="icon" className="md:hidden">
+                      <Menu className="h-5 w-5" />
+                    </Button>
+                  </SidebarTrigger>
                   <Link href="/projects/new">
                     <Button 
                       variant="outline" 
