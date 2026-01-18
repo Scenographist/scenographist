@@ -17,6 +17,13 @@ import {
   Film,
   Home,
   Building2,
+  FileUp,
+  Type,
+  PenTool,
+  Clock,
+  FolderKanban,
+  HardDrive,
+  Cloud,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +35,16 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+} from "@/components/ui/dropdown-menu";
 import {
   Sheet,
   SheetContent,
@@ -361,14 +378,62 @@ export default function NewProject() {
           </div>
           
           <div className="relative flex items-end gap-2 rounded-lg border bg-background p-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0"
-              data-testid="button-attach"
-            >
-              <Paperclip className="h-4 w-4" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="shrink-0"
+                  data-testid="button-attach"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64 p-2">
+                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                  <FileUp className="h-4 w-4" />
+                  <span>Upload a file</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                  <Type className="h-4 w-4" />
+                  <span>Add text content</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                  <PenTool className="h-4 w-4" />
+                  <span>Draw a sketch</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                  <HardDrive className="h-4 w-4" />
+                  <span>Connect Google Drive</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
+                  <Cloud className="h-4 w-4" />
+                  <span>Connect Microsoft OneDrive</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
+                    <Clock className="h-4 w-4" />
+                    <span>Recent</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem className="cursor-pointer">Recent Project 1</DropdownMenuItem>
+                    <DropdownMenuItem className="cursor-pointer">Recent Project 2</DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
+                    <FolderKanban className="h-4 w-4" />
+                    <span>Projects</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem className="cursor-pointer">All Projects</DropdownMenuItem>
+                    <DropdownMenuItem className="cursor-pointer">Shared with me</DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </DropdownMenuContent>
+            </DropdownMenu>
             
             <Textarea
               ref={textareaRef}
