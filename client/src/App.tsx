@@ -51,7 +51,7 @@ function App() {
               <div className="flex flex-col flex-1 min-w-0">
                 <header className="flex items-center justify-between px-4 py-2 border-b shrink-0 h-14">
                   <SidebarTrigger data-testid="button-sidebar-toggle" />
-                  <Link href="/dashboard">
+                  <Link href="/projects/new">
                     <Button 
                       variant="outline" 
                       className="gap-2 rounded-full h-10 w-10 sm:h-auto sm:w-auto px-0 sm:px-4"
