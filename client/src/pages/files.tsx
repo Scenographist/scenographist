@@ -121,7 +121,7 @@ export default function FilesPage() {
                 <TabsTrigger value="images" className="rounded-full text-xs" data-testid="tab-images">Images</TabsTrigger>
                 <TabsTrigger value="videos" className="rounded-full text-xs" data-testid="tab-videos">Videos</TabsTrigger>
                 <TabsTrigger value="documents" className="rounded-full text-xs" data-testid="tab-documents">Docs</TabsTrigger>
-                <TabsTrigger value="cad" className="rounded-full text-xs" data-testid="tab-cad">CAD</TabsTrigger>
+                <TabsTrigger value="cad" className="rounded-full text-xs" data-testid="tab-cad">3D & CAD</TabsTrigger>
               </TabsList>
             </Tabs>
             

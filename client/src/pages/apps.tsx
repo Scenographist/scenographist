@@ -8,7 +8,7 @@ const categories = [
   { id: "all", name: "All", icon: LayoutGrid },
   { id: "images", name: "Images", icon: ImageIcon },
   { id: "video", name: "Videos", icon: Video },
-  { id: "cad", name: "CAD", icon: Box },
+  { id: "cad", name: "3D & CAD", icon: Box },
 ];
 
 export default function AppsPage() {
