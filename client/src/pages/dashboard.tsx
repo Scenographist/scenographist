@@ -168,7 +168,7 @@ export default function Dashboard() {
       
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
-          <div className="relative flex items-end gap-2 rounded-2xl border bg-background p-2">
+          <div className="relative flex items-center gap-2 rounded-2xl border bg-background p-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
