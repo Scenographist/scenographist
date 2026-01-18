@@ -1,0 +1,107 @@
+To enable users to add modules to their projects in the Scenographist dashboard, we'll extend the existing MVP structure. This feature allows users to configure third-party API integrations (e.g., for image/video/3D/CAD generation via providers like OpenAI, Leonardo AI, or Meshy) by inputting their own API keys and parameters. Billing/consumption is handled directly by the third-party (no proxy billing through your app), reducing your liability. Outputs from these APIs will integrate seamlessly into the chat UI as responses (e.g., embedded images, video players, downloadable CAD files, or previews), gated by the project's chat type (e.g., limit video quality in "Concept" mode).
+
+This implementation prioritizes security: API keys are never stored or used in the frontend. Instead, we'll use Next.js API routes to proxy requests server-side. For the MVP, we'll mock the proxy logic and storage (e.g., using in-memory or local storage), but structure it for easy replacement with a real database (e.g., Vercel Postgres or Supabase) and encryption. Based on best practices, keys should be encrypted (e.g., using crypto libraries), validated, and rate-limited to prevent abuse.
+
+### UI Additions
+Add a "Modules" tab or panel in `/projects/[id]` (Project Detail) to manage integrations. This fits alongside existing tabs (Overview, AI Concepts, CAD Output, Versions). Use shadcn/ui for forms and dialogs.
+
+- **Modules Panel**: A collapsible section in the sidebar (next to sources/files) or a dedicated tab. Displays a list of configured modules with status (e.g., "Active" if key validated).
+  - "Add Module" button opens a modal form.
+  - Each module card shows: Provider name, last used, edit/delete buttons.
+  - Drag-and-drop support? Optional, but could allow reordering for priority in multi-module workflows.
+
+- **Add/Edit Module Modal** (using shadcn/ui Dialog):
+  - Step 1: Select Provider from dropdown (pre-populated list: OpenAI DALL·E, Leonardo AI, Meshy AI, Tripo AI, Zoo.Dev, etc.). Include descriptions (e.g., "For image renders" or "For 3D CAD").
+  - Step 2: Input Fields (dynamic based on provider):
+    - API Key (required, masked input).
+    - Other Params (e.g., model version, base URL if custom, rate limits).
+    - Test Button: Sends a mock/test request to validate the key (e.g., via proxy API route).
+  - Step 3: Review & Save: Show JSON preview of config; warn about direct third-party billing.
+  - Gating: Limit advanced providers (e.g., full CAD exports) to "Studio" or "Production" chat types.
+
+- **Chat Integration**:
+  - In the chat input bar, add a selector for "Use Module" (dropdown of configured modules) when prompting for generations (e.g., "Generate image with OpenAI").
+  - Outputs: On successful API call, display in chat responses with Framer Motion transitions (e.g., image embeds, video players via <video> tags, CAD download links). Use placeholders for mocks.
+  - Error Handling: Show inline errors (e.g., "Invalid key" or "Rate limit exceeded") without exposing details.
+
+- **Dashboard/Projects List Updates**:
+  - In /dashboard and /projects, add a column/badge for "Modules Configured" per project to indicate integrations.
+
+Implementation Tip: Create `/components/modules/ModuleConfigModal.tsx` and `/components/modules/ModuleCard.tsx`. Use React hooks like `useState` for form state and `useEffect` for fetching mock configs.
+
+### Backend Additions (Using Next.js API Routes)
+Since the original stack is Next.js with mocked APIs, add server-side routes in `/app/api/` to handle proxying. This keeps keys secure—frontend sends prompts/params to your API, which retrieves the user's key (from storage), makes the third-party call, and returns the output. For MVP, mock the third-party responses; later, replace with real `fetch` calls.
+
+- **Data Storage**:
+  - Centralize in `/lib/mockData.ts` for MVP: Add a `modules` array per project (e.g., `{ provider: 'OpenAI', apiKey: 'mock-sk-123', params: { model: 'dall-e-3' } }`).
+  - For real: Use a secure DB. Encrypt keys server-side (e.g., with Node.js `crypto` module; key from env var). Best practice: Use AES-256 encryption and never log keys.
+  - Per-user/per-project scoping: Tie modules to project ID and mock user ID.
+
+- **New API Routes**:
+  - `/app/api/modules/route.ts`: CRUD for modules (POST to add, GET to list, PUT to update, DELETE to remove).
+    - Example POST handler (TypeScript):
+      ```ts
+      import { NextRequest, NextResponse } from 'next/server';
+      import { encrypt } from '@/lib/encryption'; // Mock encryption util
+
+      export async function POST(req: NextRequest) {
+        const { projectId, provider, apiKey, params } = await req.json();
+        // Validate inputs (e.g., using zod)
+        const encryptedKey = encrypt(apiKey); // Store encrypted
+        // Mock save to DB
+        mockData.projects[projectId].modules.push({ provider, encryptedKey, params });
+        return NextResponse.json({ success: true });
+      }
+      ```
+  - `/app/api/generate/[provider]/route.ts`: Proxy for generations (dynamic route).
+    - Handler decrypts key, calls third-party API, returns output.
+    - Example (for OpenAI image gen):
+      ```ts
+      import { NextRequest, NextResponse } from 'next/server';
+      import { decrypt } from '@/lib/encryption';
+
+      export async function POST(req: NextRequest, { params }: { params: { provider: string } }) {
+        const { projectId, prompt, chatType } = await req.json();
+        // Fetch module config from mock/DB
+        const module = getModule(projectId, params.provider);
+        if (!module) return NextResponse.json({ error: 'Module not configured' }, { status: 400 });
+
+        const apiKey = decrypt(module.encryptedKey);
+        // Gate by chatType (e.g., if chatType === 'Concept', limit resolution)
+        // Mock third-party call
+        const mockOutput = { imageUrl: 'https://placeholder.com/generated-image' }; // Replace with real fetch
+        // Real: const response = await fetch('https://api.openai.com/v1/images/generations', { headers: { Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ prompt }) });
+        return NextResponse.json(mockOutput);
+      }
+      ```
+    - Security: Add rate limiting (e.g., via `next-rate-limit`), input validation (zod), and auth checks (extend mock auth).
+
+- **Encryption Util** (`/lib/encryption.ts`):
+  - Simple mock for MVP:
+    ```ts
+    import crypto from 'crypto';
+    const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'secret-key'; // From .env
+
+    export function encrypt(text: string): string {
+      const cipher = crypto.createCipher('aes-256-cbc', ENCRYPTION_KEY);
+      return cipher.update(text, 'utf8', 'hex') + cipher.final('hex');
+    }
+
+    export function decrypt(encrypted: string): string {
+      const decipher = crypto.createDecipher('aes-256-cbc', ENCRYPTION_KEY);
+      return decipher.update(encrypted, 'hex', 'utf8') + decipher.final('utf8');
+    }
+    ```
+  - Best practice: Use a key management service (e.g., AWS KMS) for production.
+
+- **Frontend Calls**:
+  - From chat box or modules modal, use `fetch('/api/generate/openai', { method: 'POST', body: JSON.stringify({ prompt }) })`.
+  - Handle responses: Update chat state with outputs (e.g., add message with image embed).
+
+### Additional Best Practices
+- **Security**: Follow Next.js data security guide—proxy all external calls, never send keys to client. Validate/sanitize all inputs to prevent injection. For production, audit for PCI-like compliance if keys involve billing.
+- **User Experience**: Include disclaimers in modals (e.g., "You are responsible for third-party costs"). Add usage logs in project overview (mocked consumption stats).
+- **Scalability**: For real backend, integrate queues (e.g., Upstash QStash) for async generations. Monitor for abuse with analytics.
+- **Testing**: Mock invalid keys/errors. Ensure outputs render correctly in chat (e.g., use Tailwind for responsive embeds).
+
+This keeps the MVP frontend-focused but adds minimal backend for functionality. Update your Tailwind config if needed for new UI elements (e.g., blue accents for module CTAs). If you need code snippets for specific components or full route files, let me know!

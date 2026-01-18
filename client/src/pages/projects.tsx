@@ -1,0 +1,267 @@
+import { useState } from "react";
+import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Plus,
+  Search,
+  Grid3X3,
+  List,
+  Filter,
+  Clapperboard,
+  Theater,
+  Film,
+  Home,
+  Building2,
+  Loader2,
+} from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { categoryInfo, chatTypeInfo } from "@shared/schema";
+import type { Project, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+
+const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
+  "set-design": Clapperboard,
+  "stage-design": Theater,
+  "film-scenography": Film,
+  "interior-design": Home,
+  "architecture-concept": Building2,
+};
+
+const statusColors: Record<ProjectStatus, string> = {
+  draft: "bg-muted text-muted-foreground",
+  active: "bg-primary/10 text-primary",
+  completed: "bg-accent/10 text-accent",
+};
+
+export default function Projects() {
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const { data: projects = [], isLoading } = useQuery<Project[]>({
+    queryKey: ["/api/projects"],
+  });
+
+  const filteredProjects = projects.filter((project) => {
+    const matchesSearch = project.title.toLowerCase().includes(search.toLowerCase());
+    const matchesCategory = categoryFilter === "all" || project.category === categoryFilter;
+    const matchesStatus = statusFilter === "all" || project.status === statusFilter;
+    return matchesSearch && matchesCategory && matchesStatus;
+  });
+
+  const formatDate = (dateStr: string) => {
+    const date = new Date(dateStr);
+    return date.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex-1 overflow-auto">
+        <div className="p-6 max-w-7xl mx-auto space-y-6">
+          <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+            <div>
+              <Skeleton className="h-8 w-32 mb-2" />
+              <Skeleton className="h-4 w-64" />
+            </div>
+            <Skeleton className="h-10 w-32" />
+          </div>
+          <div className="flex gap-4">
+            <Skeleton className="h-10 flex-1" />
+            <Skeleton className="h-10 w-44" />
+            <Skeleton className="h-10 w-36" />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <Card key={i}>
+                <CardContent className="pt-6">
+                  <Skeleton className="h-24 w-full" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-auto">
+      <div className="p-6 max-w-7xl mx-auto space-y-6">
+        <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
+            <p className="text-muted-foreground">
+              Manage and organize your scenography projects
+            </p>
+          </div>
+          <Link href="/projects/new">
+            <Button className="gap-2" data-testid="button-new-project">
+              <Plus className="h-4 w-4" />
+              New Project
+            </Button>
+          </Link>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-4">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search projects..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-10"
+              data-testid="input-search-projects"
+            />
+          </div>
+          <div className="flex gap-2">
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="w-[180px]" data-testid="select-category-filter">
+                <Filter className="h-4 w-4 mr-2" />
+                <SelectValue placeholder="Category" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Categories</SelectItem>
+                {Object.entries(categoryInfo).map(([key, info]) => (
+                  <SelectItem key={key} value={key}>
+                    {info.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-[140px]" data-testid="select-status-filter">
+                <SelectValue placeholder="Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="draft">Draft</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="completed">Completed</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="flex border rounded-md">
+              <Button
+                variant={viewMode === "grid" ? "secondary" : "ghost"}
+                size="icon"
+                onClick={() => setViewMode("grid")}
+                data-testid="button-view-grid"
+              >
+                <Grid3X3 className="h-4 w-4" />
+              </Button>
+              <Button
+                variant={viewMode === "list" ? "secondary" : "ghost"}
+                size="icon"
+                onClick={() => setViewMode("list")}
+                data-testid="button-view-list"
+              >
+                <List className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {filteredProjects.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-16 text-center">
+            <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
+              <Search className="h-8 w-8 text-muted-foreground" />
+            </div>
+            <h3 className="text-lg font-medium mb-2">No projects found</h3>
+            <p className="text-muted-foreground mb-4">
+              {projects.length === 0
+                ? "Create your first project to get started"
+                : "Try adjusting your search or filters"}
+            </p>
+            <Link href="/projects/new">
+              <Button>Create New Project</Button>
+            </Link>
+          </div>
+        ) : viewMode === "grid" ? (
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {filteredProjects.map((project) => {
+              const Icon = categoryIcons[project.category];
+              return (
+                <Link key={project.id} href={`/projects/${project.id}`}>
+                  <Card
+                    className="hover-elevate cursor-pointer h-full"
+                    data-testid={`card-project-${project.id}`}
+                  >
+                    <CardContent className="pt-6">
+                      <div className="flex items-start justify-between gap-4 mb-4">
+                        <div className="w-12 h-12 rounded-md bg-muted flex items-center justify-center">
+                          <Icon className="h-6 w-6 text-muted-foreground" />
+                        </div>
+                        <Badge className={statusColors[project.status]}>
+                          {project.status}
+                        </Badge>
+                      </div>
+                      <h3 className="font-semibold mb-1">{project.title}</h3>
+                      <p className="text-sm text-muted-foreground mb-4">
+                        {categoryInfo[project.category].name}
+                      </p>
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <Badge variant="outline">
+                          {chatTypeInfo[project.chatType].name}
+                        </Badge>
+                        <span>Updated {formatDate(project.updatedAt)}</span>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </Link>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {filteredProjects.map((project) => {
+              const Icon = categoryIcons[project.category];
+              return (
+                <Link key={project.id} href={`/projects/${project.id}`}>
+                  <Card
+                    className="hover-elevate cursor-pointer"
+                    data-testid={`card-project-${project.id}`}
+                  >
+                    <CardContent className="py-4 flex items-center gap-4">
+                      <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center shrink-0">
+                        <Icon className="h-5 w-5 text-muted-foreground" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h3 className="font-medium truncate">{project.title}</h3>
+                        <p className="text-sm text-muted-foreground">
+                          {categoryInfo[project.category].name}
+                        </p>
+                      </div>
+                      <Badge variant="outline" className="shrink-0">
+                        {chatTypeInfo[project.chatType].name}
+                      </Badge>
+                      <Badge className={`shrink-0 ${statusColors[project.status]}`}>
+                        {project.status}
+                      </Badge>
+                      <span className="text-sm text-muted-foreground shrink-0">
+                        {formatDate(project.updatedAt)}
+                      </span>
+                    </CardContent>
+                  </Card>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

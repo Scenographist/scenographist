@@ -1,16 +1,207 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { insertProjectSchema } from "@shared/schema";
+import { z } from "zod";
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  
+  app.get("/api/projects", async (req, res) => {
+    try {
+      const projects = await storage.getProjects();
+      res.json(projects);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch projects" });
+    }
+  });
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  app.get("/api/projects/:id", async (req, res) => {
+    try {
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      res.json(project);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch project" });
+    }
+  });
+
+  app.post("/api/projects", async (req, res) => {
+    try {
+      const validatedData = insertProjectSchema.parse(req.body);
+      const project = await storage.createProject(validatedData);
+      res.status(201).json(project);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create project" });
+    }
+  });
+
+  app.patch("/api/projects/:id", async (req, res) => {
+    try {
+      const project = await storage.updateProject(req.params.id, req.body);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      res.json(project);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update project" });
+    }
+  });
+
+  app.delete("/api/projects/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteProject(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete project" });
+    }
+  });
+
+  app.get("/api/projects/:id/messages", async (req, res) => {
+    try {
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const messages = await storage.getMessages(req.params.id);
+      res.json(messages);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch messages" });
+    }
+  });
+
+  app.post("/api/projects/:id/messages", async (req, res) => {
+    try {
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+
+      const userMessage = await storage.createMessage({
+        projectId: req.params.id,
+        role: "user",
+        content: req.body.content,
+        attachments: req.body.attachments,
+      });
+
+      const aiResponse = generateMockAIResponse(project.chatType, req.body.content);
+      const assistantMessage = await storage.createMessage({
+        projectId: req.params.id,
+        role: "assistant",
+        content: aiResponse.content,
+        outputs: aiResponse.outputs,
+      });
+
+      await storage.updateProject(req.params.id, { status: "active" });
+
+      res.status(201).json({
+        userMessage,
+        assistantMessage,
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to send message" });
+    }
+  });
+
+  app.get("/api/projects/:id/versions", async (req, res) => {
+    try {
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const versions = await storage.getVersions(req.params.id);
+      res.json(versions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch versions" });
+    }
+  });
+
+  app.post("/api/projects/:id/versions", async (req, res) => {
+    try {
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const version = await storage.createVersion(req.params.id, req.body.description);
+      res.status(201).json(version);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create version" });
+    }
+  });
 
   return httpServer;
+}
+
+function generateMockAIResponse(chatType: string, userContent: string) {
+  const responses = {
+    concept: {
+      content: `I've analyzed your request and generated initial concept renders. These visualizations capture the essence of your design vision. In Concept mode, I'm focusing on unlimited image renders to help you explore ideas quickly.\n\nNote: Full CAD export is limited in this mode. Consider upgrading to Studio for complete CAD capabilities.`,
+      outputs: [
+        {
+          id: `out-${Date.now()}`,
+          type: "image" as const,
+          url: "https://images.unsplash.com/photo-1497366216548-37526070297c?w=800&q=80",
+          prompt: userContent.slice(0, 100),
+          resolution: "2048x2048",
+        },
+      ],
+    },
+    studio: {
+      content: `I've generated high-fidelity renders and prepared CAD outputs based on your specifications. The Studio plan allows for unlimited HD images and full CAD import/export capabilities.\n\nYou can download DXF and OBJ files from the CAD tab.`,
+      outputs: [
+        {
+          id: `out-${Date.now()}`,
+          type: "image" as const,
+          url: "https://images.unsplash.com/photo-1497366216548-37526070297c?w=800&q=80",
+          prompt: userContent.slice(0, 100),
+          resolution: "4096x4096",
+        },
+        {
+          id: `out-${Date.now() + 1}`,
+          type: "cad" as const,
+          url: "/mock/model.dxf",
+          prompt: "3D model export",
+          format: "DXF",
+        },
+      ],
+    },
+    production: {
+      content: `Your Production-tier request has been processed with priority. I've created comprehensive outputs including high-resolution renders, animation previews, and full CAD models. Team collaboration features are enabled for this project.\n\nAll assets are ready for download and sharing with your team.`,
+      outputs: [
+        {
+          id: `out-${Date.now()}`,
+          type: "image" as const,
+          url: "https://images.unsplash.com/photo-1497366216548-37526070297c?w=800&q=80",
+          prompt: userContent.slice(0, 100),
+          resolution: "8192x8192",
+        },
+        {
+          id: `out-${Date.now() + 1}`,
+          type: "video" as const,
+          url: "/mock/walkthrough.mp4",
+          prompt: "Camera walkthrough animation",
+          format: "MP4",
+        },
+        {
+          id: `out-${Date.now() + 2}`,
+          type: "cad" as const,
+          url: "/mock/model.obj",
+          prompt: "Full 3D model with materials",
+          format: "OBJ",
+        },
+      ],
+    },
+  };
+
+  return responses[chatType as keyof typeof responses] || responses.concept;
 }
