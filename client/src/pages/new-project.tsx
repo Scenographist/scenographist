@@ -203,13 +203,13 @@ export default function NewProject() {
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
           <div className="flex items-center gap-2">
-            <div className="relative flex-1 flex items-center gap-2 rounded-[32px] border bg-background p-2">
+            <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="shrink-0"
+                    className="shrink-0 h-8 w-8 rounded-full"
                     data-testid="button-attach"
                   >
                     <Paperclip className="h-4 w-4" />
@@ -263,11 +263,11 @@ export default function NewProject() {
               
               <Textarea
                 ref={textareaRef}
-                placeholder="Describe your scenography vision..."
+                placeholder="Describe your vision..."
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 onKeyDown={handleKeyDown}
-                className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-[10px]"
+                className="min-h-[32px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-sm"
                 rows={1}
                 data-testid="textarea-message"
               />
@@ -277,12 +277,11 @@ export default function NewProject() {
                   <PopoverTrigger asChild>
                     <Button 
                       variant="outline" 
-                      className="gap-2 pr-2 rounded-full"
+                      className="rounded-full h-8 w-8 sm:h-8 sm:w-auto sm:px-3 px-0 flex items-center justify-center gap-1.5"
                       data-testid="button-tier-selector"
                     >
-                      <TierIcon className="h-4 w-4" />
-                      <span className="capitalize">{chatType}</span>
-                      <ChevronUp className={`h-3 w-3 transition-transform ${tierPopoverOpen ? "" : "rotate-180"}`} />
+                      <TierIcon className="h-4 w-4 shrink-0" />
+                      <span className="capitalize hidden sm:inline text-[11px] font-medium">{chatType}</span>
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent 
@@ -345,7 +344,7 @@ export default function NewProject() {
                   size="icon"
                   disabled={!message.trim() || createProjectMutation.isPending}
                   onClick={handleSubmit}
-                  className="rounded-full h-10 w-10 shrink-0"
+                  className="rounded-full h-8 w-8 shrink-0"
                   data-testid="button-send"
                 >
                   {createProjectMutation.isPending ? (
