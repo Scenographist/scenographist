@@ -1,24 +1,34 @@
-import { Link } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useRef, useEffect } from "react";
+import { useLocation } from "wouter";
+import { useMutation } from "@tanstack/react-query";
 import {
-  FolderKanban,
-  Image,
+  Send,
+  ChevronUp,
+  Check,
+  Paperclip,
   Sparkles,
-  Plus,
-  ArrowRight,
+  Box,
+  Users,
+  Loader2,
   Clapperboard,
   Theater,
   Film,
   Home,
   Building2,
-  Loader2,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo } from "@shared/schema";
-import type { Project, ProjectCategory, ChatType } from "@shared/schema";
+import type { ProjectCategory, ChatType, Project } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -28,216 +38,226 @@ const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: s
   "architecture-concept": Building2,
 };
 
-const statusColors: Record<string, string> = {
-  draft: "bg-muted text-muted-foreground",
-  active: "bg-primary/10 text-primary",
-  completed: "bg-accent/10 text-accent",
+const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
+  concept: Sparkles,
+  studio: Box,
+  production: Users,
 };
 
 export default function Dashboard() {
-  const { data: projects = [], isLoading } = useQuery<Project[]>({
-    queryKey: ["/api/projects"],
+  const [, setLocation] = useLocation();
+  const { toast } = useToast();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
+  
+  const [message, setMessage] = useState("");
+  const [category, setCategory] = useState<ProjectCategory>("set-design");
+  const [chatType, setChatType] = useState<ChatType>("concept");
+
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 200)}px`;
+    }
+  }, [message]);
+
+  const createProjectMutation = useMutation({
+    mutationFn: async () => {
+      const projectTitle = message.slice(0, 50) || "Untitled Project";
+      const response = await apiRequest("POST", "/api/projects", {
+        title: projectTitle,
+        category,
+        chatType,
+        designIntent: {
+          styles: [],
+          mood: message,
+          colorPalette: "",
+          budgetLevel: "medium",
+        },
+        spatialConstraints: {},
+      });
+      return response.json() as Promise<Project>;
+    },
+    onSuccess: async (project) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      
+      if (message.trim()) {
+        await apiRequest("POST", `/api/projects/${project.id}/messages`, {
+          content: message,
+        });
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", project.id, "messages"] });
+      }
+      
+      toast({
+        title: "Project created",
+        description: `${project.title} has been created successfully.`,
+      });
+      setLocation(`/projects/${project.id}`);
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to create project. Please try again.",
+        variant: "destructive",
+      });
+    },
   });
 
-  const activeProjects = projects.filter((p) => p.status === "active");
-  const totalRenders = 47;
-  const recentProjects = projects.slice(0, 4);
-
-  const stats = [
-    {
-      title: "Total Projects",
-      value: projects.length,
-      icon: FolderKanban,
-      change: "+2 this week",
-    },
-    {
-      title: "Active Concepts",
-      value: activeProjects.length,
-      icon: Sparkles,
-      change: "3 in progress",
-    },
-    {
-      title: "Renders Generated",
-      value: totalRenders,
-      icon: Image,
-      change: "+12 today",
-    },
-  ];
-
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
+  const handleSubmit = () => {
+    if (!message.trim()) return;
+    createProjectMutation.mutate();
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex-1 overflow-auto">
-        <div className="p-6 max-w-7xl mx-auto space-y-8">
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-8 w-48" />
-            <Skeleton className="h-4 w-96" />
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  const TierIcon = chatTypeIcons[chatType];
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex-1 flex flex-col items-center justify-center p-6">
+        <div className="max-w-2xl w-full text-center space-y-6">
+          <div className="space-y-2">
+            <h1 className="text-3xl font-semibold tracking-tight">What can I help you design?</h1>
+            <p className="text-muted-foreground">
+              Describe your scenography vision and let AI bring it to life
+            </p>
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
-            {[1, 2, 3].map((i) => (
-              <Card key={i}>
-                <CardHeader className="pb-2">
-                  <Skeleton className="h-4 w-24" />
-                </CardHeader>
-                <CardContent>
-                  <Skeleton className="h-8 w-16 mb-1" />
-                  <Skeleton className="h-3 w-20" />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            {[1, 2, 3, 4].map((i) => (
-              <Card key={i}>
-                <CardContent className="pt-6">
-                  <Skeleton className="h-20 w-full" />
-                </CardContent>
-              </Card>
-            ))}
+          
+          <div className="flex flex-wrap justify-center gap-2">
+            {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
+              const Icon = categoryIcons[key];
+              return (
+                <Badge
+                  key={key}
+                  variant={category === key ? "default" : "outline"}
+                  className="cursor-pointer px-3 py-1.5 gap-1.5"
+                  onClick={() => setCategory(key)}
+                  data-testid={`badge-category-${key}`}
+                >
+                  <Icon className="h-3 w-3" />
+                  {info.name}
+                </Badge>
+              );
+            })}
           </div>
         </div>
       </div>
-    );
-  }
-
-  return (
-    <div className="flex-1 overflow-auto">
-      <div className="p-6 max-w-7xl mx-auto space-y-8">
-        <div className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground">
-            Welcome back. Here's an overview of your scenography projects.
-          </p>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          {stats.map((stat) => (
-            <Card key={stat.title}>
-              <CardHeader className="flex flex-row items-center justify-between gap-4 pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">
-                  {stat.title}
-                </CardTitle>
-                <stat.icon className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold">{stat.value}</div>
-                <p className="text-xs text-muted-foreground mt-1">{stat.change}</p>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold">Quick Actions</h2>
-            <p className="text-sm text-muted-foreground">Start a new project or continue working</p>
-          </div>
-          <Link href="/projects/new">
-            <Button className="gap-2" data-testid="button-create-project">
-              <Plus className="h-4 w-4" />
-              Create New Project
+      
+      <div className="border-t bg-background p-4">
+        <div className="max-w-3xl mx-auto space-y-3">
+          <div className="relative flex items-end gap-2 rounded-lg border bg-background p-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              data-testid="button-attach"
+            >
+              <Paperclip className="h-4 w-4" />
             </Button>
-          </Link>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          {Object.entries(chatTypeInfo).map(([key, info]) => (
-            <Card key={key} className="hover-elevate cursor-pointer">
-              <Link href={`/projects/new?type=${key}`}>
-                <CardContent className="pt-6">
-                  <div className="flex items-center gap-3 mb-3">
-                    <Badge variant={key === "production" ? "default" : "secondary"}>
-                      {info.name}
-                    </Badge>
-                  </div>
-                  <p className="text-sm text-muted-foreground mb-4">{info.description}</p>
-                  <ul className="space-y-1">
-                    {info.features.slice(0, 3).map((feature, idx) => (
-                      <li key={idx} className="text-xs text-muted-foreground flex items-center gap-2">
-                        <span className="w-1 h-1 rounded-full bg-primary" />
-                        {feature}
-                      </li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </Link>
-            </Card>
-          ))}
-        </div>
-
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Recent Projects</h2>
-            <Link href="/projects">
-              <Button variant="ghost" size="sm" className="gap-1" data-testid="link-view-all-projects">
-                View all
-                <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-          </div>
-
-          {recentProjects.length === 0 ? (
-            <Card>
-              <CardContent className="py-12 text-center">
-                <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
-                  <FolderKanban className="h-6 w-6 text-muted-foreground" />
-                </div>
-                <h3 className="font-medium mb-2">No projects yet</h3>
-                <p className="text-sm text-muted-foreground mb-4">
-                  Create your first scenography project to get started
-                </p>
-                <Link href="/projects/new">
-                  <Button>Create Project</Button>
-                </Link>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {recentProjects.map((project) => {
-                const Icon = categoryIcons[project.category];
-                return (
-                  <Link key={project.id} href={`/projects/${project.id}`}>
-                    <Card className="hover-elevate cursor-pointer h-full" data-testid={`card-project-${project.id}`}>
-                      <CardContent className="pt-6">
-                        <div className="flex items-start justify-between gap-4 mb-3">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center">
-                              <Icon className="h-5 w-5 text-muted-foreground" />
-                            </div>
-                            <div>
-                              <h3 className="font-medium">{project.title}</h3>
-                              <p className="text-sm text-muted-foreground">
-                                {categoryInfo[project.category].name}
+            
+            <Textarea
+              ref={textareaRef}
+              placeholder="Describe your scenography vision..."
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2"
+              rows={1}
+              data-testid="textarea-message"
+            />
+            
+            <div className="flex items-center gap-1 shrink-0">
+              <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
+                <PopoverTrigger asChild>
+                  <Button 
+                    variant="outline" 
+                    className="gap-2 pr-2"
+                    data-testid="button-tier-selector"
+                  >
+                    <TierIcon className="h-4 w-4" />
+                    <span className="capitalize">{chatType}</span>
+                    <ChevronUp className={`h-3 w-3 transition-transform ${tierPopoverOpen ? "" : "rotate-180"}`} />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent 
+                  align="end" 
+                  className="w-80 p-0"
+                  data-testid="popover-tier-options"
+                >
+                  <div className="p-2 space-y-1">
+                    {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
+                      ([key, info]) => {
+                        const Icon = chatTypeIcons[key];
+                        return (
+                          <button
+                            key={key}
+                            className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
+                              chatType === key ? "bg-accent" : ""
+                            }`}
+                            onClick={() => {
+                              setChatType(key);
+                              setTierPopoverOpen(false);
+                            }}
+                            data-testid={`option-tier-${key}`}
+                          >
+                            <Icon className="h-5 w-5 mt-0.5 shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium">{info.name}</span>
+                                {chatType === key && (
+                                  <Check className="h-4 w-4 text-primary" />
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground mt-0.5">
+                                {info.description}
                               </p>
                             </div>
-                          </div>
-                          <Badge className={statusColors[project.status]}>
-                            {project.status}
-                          </Badge>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                  <Separator />
+                  <div className="p-3">
+                    <div className="flex items-center justify-between p-2 rounded-md bg-muted">
+                      <div className="flex items-center gap-2">
+                        <Users className="h-4 w-4" />
+                        <div>
+                          <p className="text-sm font-medium">Production</p>
+                          <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
                         </div>
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <Badge variant="outline" className="text-xs">
-                              {chatTypeInfo[project.chatType].name}
-                            </Badge>
-                          </span>
-                          <span>Updated {formatDate(project.updatedAt)}</span>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </Link>
-                );
-              })}
+                      </div>
+                      <Button size="sm" variant="default" data-testid="button-upgrade">
+                        Upgrade
+                      </Button>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
+              
+              <Button
+                size="icon"
+                disabled={!message.trim() || createProjectMutation.isPending}
+                onClick={handleSubmit}
+                data-testid="button-send"
+              >
+                {createProjectMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </Button>
             </div>
-          )}
+          </div>
+          
+          <p className="text-xs text-center text-muted-foreground">
+            AI-powered scenography for set design, architecture, and film visualization
+          </p>
         </div>
       </div>
     </div>
