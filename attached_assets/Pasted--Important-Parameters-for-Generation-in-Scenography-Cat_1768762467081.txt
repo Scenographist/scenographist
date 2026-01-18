@@ -1,0 +1,136 @@
+### Important Parameters for Generation in Scenography Categories
+
+For your scenographist.com app, the right sidebar should serve as a dynamic input panel for users to customize generations of **images** (e.g., concept art, renders), **videos** (e.g., animated walkthroughs, lighting simulations), **3D models** (e.g., OBJ/GLB files for virtual sets), and **CAD files** (e.g., STEP/STL for buildable prototypes). This works for both **new projects** (starting from scratch) and **existing projects** (iterating on uploaded references or prior generations).
+
+To make it user-friendly:
+- Use collapsible sections or tabs in the sidebar for each asset type (Images, Videos, 3D, CAD).
+- Include defaults for quick starts, but allow overrides.
+- For existing projects, auto-populate parameters from project metadata (e.g., pull style from previous gens).
+- Add a "Generate" button per type, with options for API selection (e.g., from your earlier list like WaveSpeedAI for multi-modal).
+- Validate inputs (e.g., ensure dimensions are numeric) to avoid API errors.
+
+I've organized **key parameters** by category (Stage Design, Film Scenography, etc.), focusing on those that drive high-quality, relevant outputs. These are derived from best practices in AI generation for creative spatial design—emphasizing narrative, atmosphere, functionality, and technical specs. Common parameters are listed first, then category-specific ones.
+
+#### Common Parameters (Across All Categories and Asset Types)
+These form the core of any prompt and should be at the top of the sidebar for easy access:
+- **Description/Prompt Text**: Detailed textual input (e.g., "A futuristic theater stage with holographic projections and modular seating"). Required; textarea field.
+- **Style/Theme**: Artistic influence (e.g., "Minimalist, Steampunk, Baroque"). Dropdown or tags; affects aesthetics.
+- **Mood/Atmosphere**: Emotional tone (e.g., "Eerie, Vibrant, Serene"). Slider or checkboxes.
+- **Color Palette**: Primary colors/hex codes (e.g., "#FF0000 dominant red"). Color picker tool.
+- **Dimensions/Scale**: Size specs (e.g., "10m x 5m stage"). Numeric fields; crucial for 3D/CAD realism.
+- **Lighting**: Type and intensity (e.g., "Spotlights from above, warm ambient"). Dropdown (Natural, Dramatic, etc.).
+- **Materials/Textures**: Surfaces (e.g., "Wood, Metal, Fabric"). Multi-select; important for photorealism in images/3D.
+- **Perspective/View**: Camera angle (e.g., "Bird's eye, First-person walkthrough"). For videos/3D: duration (seconds) or frames.
+- **Resolution/Quality**: Output specs (e.g., "4K for images/videos, High-poly for 3D"). Dropdown (Low/Med/High).
+- **References**: Uploads or URLs (e.g., existing images for image-to-image). File uploader; auto-integrate into prompts for existing projects.
+- **Iterations/Variations**: Number of outputs (e.g., 3 variants). Numeric; with seed for reproducibility.
+- **API-Specific Controls**: Model selection (e.g., FLUX for images), aspect ratio (e.g., 16:9), negative prompts (e.g., "Avoid clutter").
+
+For new projects: Start with blanks or templates. For existing: Pre-fill from project history.
+
+#### Category-Specific Parameters
+Tailor these to each design type—use radio buttons or a category selector in the sidebar to show/hide relevant fields.
+
+- **Stage Design** (Theatrical/performance-focused; emphasize modularity and audience interaction):
+  - Audience Layout: Seating arrangement (e.g., "Thrust stage, 500 seats").
+  - Props/Elements: Key objects (e.g., "Trap doors, rotating platforms").
+  - Performance Integration: Actor paths/movement (e.g., "Central ramp for entrances").
+  - Sound/Tech Specs: Integration points (e.g., "Speaker placements, projection mapping").
+  - For Videos: Animation of scene changes/transitions.
+  - For 3D/CAD: Export with rigging for simulations (e.g., movable parts).
+
+- **Film Scenography** (Cinematic/narrative-driven; focus on camera flow and storytelling):
+  - Scene Narrative: Plot context (e.g., "Post-apocalyptic chase sequence").
+  - Camera Movements: Paths (e.g., "Dolly zoom, overhead pan").
+  - Set Dressing: Details for immersion (e.g., "Weathered props, practical effects").
+  - Time of Day/Effects: (e.g., "Night with fog, rain simulation").
+  - For Videos: Frame rate, clip length (e.g., 30s teaser).
+  - For 3D/CAD: Camera-ready exports (e.g., with LOD for rendering).
+
+- **Interior Design** (Functional living/working spaces; prioritize ergonomics and flow):
+  - Room Type/Function: (e.g., "Living room, office").
+  - Furniture/Fixtures: Specific items (e.g., "Sofa, lighting fixtures").
+  - Spatial Flow: Traffic patterns (e.g., "Open plan, zoning for privacy").
+  - Sustainability: Eco-materials (e.g., "Recycled wood, energy-efficient").
+  - For Videos: Virtual tours/walkthroughs.
+  - For 3D/CAD: Parametric adjustments (e.g., resizable elements for client tweaks).
+
+- **Architecture Concept** (Structural/big-picture; emphasize form, site integration):
+  - Building Type: (e.g., "Museum, residential tower").
+  - Site Context: Environment (e.g., "Urban lot, mountainous terrain").
+  - Structural Elements: (e.g., "Cantilever beams, green roofs").
+  - Zoning/Regulations: Constraints (e.g., "Height limits, accessibility").
+  - For Videos: Fly-through animations.
+  - For 3D/CAD: BIM-compatible exports (e.g., with layers for construction phases).
+
+### Structuring for Replit Prompt
+
+Assuming you're building this in Replit (e.g., a web app with HTML/JS for the sidebar, Node.js/Python for API calls), structure your **prompt generation** logic to compile sidebar inputs into a well-formatted string for API requests. This ensures consistent, high-quality outputs from tools like WaveSpeedAI, Stability AI, or Zoo.
+
+#### Key Principles for Prompt Structure
+- **Modular & Templated**: Use string templates in code to insert parameters dynamically—avoids hallucinations and ensures control.
+- **Descriptive & Specific**: Start broad (overall vision), then layer details (parameters).
+- **Asset-Type Optimized**: Tailor phrasing for images (static visuals), videos (motion/duration), 3D (geometry/meshes), CAD (precise engineering).
+- **Length Control**: Keep under 200-400 tokens for efficiency; use bullet-point style in prompts for clarity.
+- **Error Handling**: In Replit code, validate params before building prompt (e.g., if no description, prompt user).
+- **For Existing Projects**: Append "Refine based on [reference description]" or use image-to-X modes.
+
+#### Example Prompt Structure in Replit Code
+Use Python (common in Replit) for backend prompt building. Here's a code snippet you can adapt:
+
+```python
+# In your Replit app (e.g., app.py or utils.py)
+def build_prompt(category, asset_type, params):
+    # params: dict from sidebar form (e.g., {'description': 'Futuristic stage', 'style': 'Minimalist', ...})
+    
+    base_template = """
+Generate a {asset_type} for {category}:
+- Description: {description}
+- Style/Theme: {style}
+- Mood: {mood}
+- Colors: {color_palette}
+- Dimensions: {dimensions}
+- Lighting: {lighting}
+- Materials: {materials}
+"""
+    
+    # Add category-specific sections
+    if category == 'Stage Design':
+        base_template += """
+- Audience: {audience_layout}
+- Props: {props}
+- Performance: {performance_integration}
+"""
+    elif category == 'Film Scenography':
+        base_template += """
+- Narrative: {scene_narrative}
+- Camera: {camera_movements}
+- Effects: {time_effects}
+"""
+    # ... Add for other categories similarly
+    
+    # Asset-type tweaks
+    if asset_type == 'video':
+        base_template += "\nAnimate with duration {duration}s, smooth transitions."
+    elif asset_type == '3d':
+        base_template += "\nOutput as 3D model with high detail, export in GLB format."
+    elif asset_type == 'cad':
+        base_template += "\nPrecise CAD with measurements, export in STEP for manufacturing."
+    
+    # Include references if existing project
+    if 'references' in params:
+        base_template += "\nBase on reference: {references}"
+    
+    # Fill and return
+    prompt = base_template.format(asset_type=asset_type, category=category, **params)
+    return prompt.strip()
+
+# Usage in API call (e.g., to WaveSpeedAI)
+import requests
+prompt = build_prompt('Stage Design', 'image', user_params_dict)
+response = requests.post('https://api.wavespeed.ai/generate', json={'prompt': prompt, 'model': 'FLUX'})
+```
+
+This structure keeps prompts concise yet detailed. Test in Replit's console, then integrate with frontend (e.g., via Flask/Express). For front-end sidebar, use HTML forms with JS to send data to backend.
+
+If you need full Replit code examples or tweaks for specific APIs, share more details about your stack! 🚀
