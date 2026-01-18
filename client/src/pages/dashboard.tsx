@@ -232,7 +232,7 @@ export default function Dashboard() {
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2"
+              className="min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-[10px]"
               rows={1}
               data-testid="textarea-message"
             />
