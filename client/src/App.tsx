@@ -13,6 +13,7 @@ import Projects from "@/pages/projects";
 import NewProject from "@/pages/new-project";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
+import FilesPage from "@/pages/files";
 
 function Router() {
   return (
@@ -25,6 +26,7 @@ function Router() {
       <Route path="/projects/new" component={NewProject} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/apps" component={AppsPage} />
+      <Route path="/files" component={FilesPage} />
       <Route component={NotFound} />
     </Switch>
   );
