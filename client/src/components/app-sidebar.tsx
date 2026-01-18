@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import logoImage from "@assets/logo-light@2x_1768752514901.webp";
 import {
   LayoutDashboard,
   FolderKanban,
@@ -79,9 +80,11 @@ export function AppSidebar() {
       <SidebarHeader className="p-4">
         <Link href="/dashboard">
           <div className="flex items-center gap-3 cursor-pointer" data-testid="link-logo">
-            <div className="w-8 h-8 rounded-md bg-accent flex items-center justify-center">
-              <span className="text-accent-foreground font-bold text-lg">S</span>
-            </div>
+            <img 
+              src={logoImage} 
+              alt="Scenographist" 
+              className="w-8 h-8 object-contain"
+            />
             <span className="font-semibold text-lg tracking-tight">Scenographist</span>
           </div>
         </Link>
