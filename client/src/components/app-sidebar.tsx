@@ -19,6 +19,7 @@ import {
   Search,
   History,
   FolderKanban,
+  LayoutGrid,
 } from "lucide-react";
 import {
   Sidebar,
@@ -120,6 +121,14 @@ export function AppSidebar() {
                   <Link href="/files" data-testid="link-files">
                     <FolderOpen className="h-4 w-4" />
                     <span>Files</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location === "/apps"}>
+                  <Link href="/apps" data-testid="link-apps">
+                    <LayoutGrid className="h-4 w-4" />
+                    <span>Apps</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
