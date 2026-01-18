@@ -5,7 +5,6 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { AppSidebar } from "@/components/app-sidebar";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
@@ -14,6 +13,7 @@ import NewProject from "@/pages/new-project";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
+import SettingsPage from "@/pages/settings";
 
 function Router() {
   return (
@@ -27,6 +27,7 @@ function Router() {
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/apps" component={AppsPage} />
       <Route path="/files" component={FilesPage} />
+      <Route path="/settings" component={SettingsPage} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -48,7 +49,6 @@ function App() {
               <div className="flex flex-col flex-1 min-w-0">
                 <header className="flex items-center justify-between px-4 py-2 border-b shrink-0 h-14">
                   <SidebarTrigger data-testid="button-sidebar-toggle" />
-                  <ThemeToggle />
                 </header>
                 <main className="flex-1 overflow-hidden flex flex-col">
                   <Router />
