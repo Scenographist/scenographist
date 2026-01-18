@@ -168,7 +168,7 @@ export default function Dashboard() {
       
       <div className="border-t bg-background p-4">
         <div className="max-w-3xl mx-auto space-y-3">
-          <div className="relative flex items-center gap-2 rounded-2xl border bg-background p-2">
+          <div className="relative flex items-center gap-2 rounded-[32px] border bg-background p-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -242,7 +242,7 @@ export default function Dashboard() {
                 <PopoverTrigger asChild>
                   <Button 
                     variant="outline" 
-                    className="gap-2 pr-2 rounded-xl"
+                    className="gap-2 pr-2 rounded-full"
                     data-testid="button-tier-selector"
                   >
                     <TierIcon className="h-4 w-4" />
@@ -310,7 +310,7 @@ export default function Dashboard() {
                 size="icon"
                 disabled={!message.trim() || createProjectMutation.isPending}
                 onClick={handleSubmit}
-                className="rounded-xl"
+                className="rounded-full h-10 w-10 shrink-0"
                 data-testid="button-send"
               >
                 {createProjectMutation.isPending ? (
