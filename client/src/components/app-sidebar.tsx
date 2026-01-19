@@ -252,11 +252,11 @@ export function AppSidebar() {
                       {hasMoreProjects && (
                         <SidebarMenuItem>
                           <SidebarMenuButton 
-                            className="ml-0 text-muted-foreground"
+                            className="ml-0 text-muted-foreground hover:text-foreground h-8"
                             onClick={() => setVisibleCount(prev => prev + 5)}
-                            data-testid="button-see-more-projects"
+                            data-testid="button-see-all-projects"
                           >
-                            <span>See more</span>
+                            <span className="text-xs font-medium">See all</span>
                           </SidebarMenuButton>
                         </SidebarMenuItem>
                       )}
@@ -356,11 +356,11 @@ export function AppSidebar() {
                   {hasMoreProjects && (
                     <SidebarMenuItem>
                       <SidebarMenuButton 
-                        className="ml-0 text-muted-foreground mt-1 cursor-pointer" 
+                        className="ml-0 text-muted-foreground hover:text-foreground h-8" 
                         data-testid="button-see-all-history"
                         onClick={() => setVisibleCount(prev => prev + 5)}
                       >
-                        <span className="ml-2">See all</span>
+                        <span className="text-xs font-medium ml-2">See all</span>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                   )}
