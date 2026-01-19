@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertProjectSchema, insertTaskSchema } from "@shared/schema";
 import { z } from "zod";
+import { rateLimit, securityHeaders, sanitizeBody } from "./middleware/security";
 
 const users: Map<string, { id: string; email: string; name: string; password: string }> = new Map();
 users.set("g@g.com", { id: "dev-user", email: "g@g.com", name: "Dev User", password: "g" });
@@ -28,7 +29,10 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   
-  app.post("/api/auth/login", (req, res) => {
+  app.use(securityHeaders);
+  app.use(sanitizeBody);
+  
+  app.post("/api/auth/login", rateLimit("auth"), (req, res) => {
     const { email, password } = req.body;
     
     const user = users.get(email);
@@ -39,7 +43,7 @@ export async function registerRoutes(
     res.json({ user: { id: user.id, email: user.email, name: user.name } });
   });
 
-  app.post("/api/auth/register", (req, res) => {
+  app.post("/api/auth/register", rateLimit("auth"), (req, res) => {
     const { email, password, name } = req.body;
     
     if (users.has(email)) {
@@ -189,10 +193,11 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/chats/:chatId/messages", async (req, res) => {
+  app.post("/api/chats/:chatId/messages", rateLimit("messages"), async (req, res) => {
     try {
+      const chatId = String(req.params.chatId);
       const validatedData = messageSchema.parse(req.body);
-      const chat = await storage.getProjectChat(req.params.chatId);
+      const chat = await storage.getProjectChat(chatId);
       if (!chat) {
         return res.status(404).json({ error: "Chat not found" });
       }
@@ -204,7 +209,7 @@ export async function registerRoutes(
 
       const userMessage = await storage.createMessage({
         projectId: chat.projectId,
-        chatId: req.params.chatId,
+        chatId,
         role: "user",
         content: validatedData.content,
         attachments: validatedData.attachments,
@@ -213,7 +218,7 @@ export async function registerRoutes(
       const aiResponse = generateMockAIResponse(project.chatType, req.body.content);
       const assistantMessage = await storage.createMessage({
         projectId: chat.projectId,
-        chatId: req.params.chatId,
+        chatId,
         role: "assistant",
         content: aiResponse.content,
         outputs: aiResponse.outputs,
