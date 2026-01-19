@@ -1,12 +1,13 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useMemo } from "react";
 import { Send, Paperclip, Image, Box, X, Upload, Wand2, Zap, Crown, Loader2, Check, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import type { ChatType, FileAttachment } from "@shared/schema";
 import { chatTypeInfo } from "@shared/schema";
+import { sanitizeInput, sanitizeFileName } from "@/lib/sanitize";
+import { LIMITS } from "@/lib/constants";
 
 interface ChatInputProps {
   chatType: ChatType;
@@ -30,13 +31,15 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
 
   const TierIcon = chatTypeIcons[chatType];
 
-  const handleSubmit = () => {
-    if (message.trim() || attachments.length > 0) {
-      onSendMessage(message, attachments.length > 0 ? attachments : undefined);
+  const handleSubmit = useCallback(() => {
+    const trimmed = message.trim();
+    if (trimmed || attachments.length > 0) {
+      const sanitizedMessage = sanitizeInput(trimmed).slice(0, LIMITS.MAX_MESSAGE_LENGTH);
+      onSendMessage(sanitizedMessage, attachments.length > 0 ? attachments : undefined);
       setMessage("");
       setAttachments([]);
     }
-  };
+  }, [message, attachments, onSendMessage]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -69,16 +72,20 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
     }
   };
 
-  const handleFiles = (files: File[]) => {
-    const newAttachments: FileAttachment[] = files.map((file) => ({
+  const handleFiles = useCallback((files: File[]) => {
+    const validFiles = files
+      .filter(file => file.size <= LIMITS.MAX_FILE_SIZE_MB * 1024 * 1024)
+      .slice(0, LIMITS.MAX_FILES_PER_UPLOAD);
+    
+    const newAttachments: FileAttachment[] = validFiles.map((file) => ({
       id: `file-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      name: file.name,
+      name: sanitizeFileName(file.name),
       type: getFileType(file),
       size: file.size,
       url: URL.createObjectURL(file),
     }));
-    setAttachments((prev) => [...prev, ...newAttachments]);
-  };
+    setAttachments((prev) => [...prev, ...newAttachments].slice(0, LIMITS.MAX_FILES_PER_UPLOAD));
+  }, []);
 
   const getFileType = (file: File): FileAttachment["type"] => {
     if (file.type.startsWith("image/")) return "image";

@@ -8,7 +8,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
 import { PenLine, Menu } from "lucide-react";
-import { useState, createContext, useContext } from "react";
+import { useState, useEffect, useCallback, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -21,6 +21,7 @@ import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
+import { AUTH } from "@/lib/constants";
 
 interface User {
   id: string;
@@ -31,12 +32,39 @@ interface User {
 interface AuthContextType {
   user: User | null;
   logout: () => void;
+  isLoading: boolean;
 }
 
-const AuthContext = createContext<AuthContextType>({ user: null, logout: () => {} });
+const AuthContext = createContext<AuthContextType>({ user: null, logout: () => {}, isLoading: true });
 
 export function useAppAuth() {
   return useContext(AuthContext);
+}
+
+function getStoredUser(): User | null {
+  try {
+    const stored = sessionStorage.getItem(AUTH.SESSION_KEY);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored);
+    if (parsed.expiry && Date.now() > parsed.expiry) {
+      sessionStorage.removeItem(AUTH.SESSION_KEY);
+      return null;
+    }
+    return parsed.user || null;
+  } catch {
+    return null;
+  }
+}
+
+function storeUser(user: User | null): void {
+  if (user) {
+    sessionStorage.setItem(
+      AUTH.SESSION_KEY,
+      JSON.stringify({ user, expiry: Date.now() + AUTH.TOKEN_EXPIRY_MS })
+    );
+  } else {
+    sessionStorage.removeItem(AUTH.SESSION_KEY);
+  }
 }
 
 function Router() {
@@ -101,22 +129,42 @@ function AuthenticatedApp() {
 
 function AppContent() {
   const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const handleLogin = (loggedInUser: User) => {
+  useEffect(() => {
+    const storedUser = getStoredUser();
+    if (storedUser) {
+      setUser(storedUser);
+    }
+    setIsLoading(false);
+  }, []);
+
+  const handleLogin = useCallback((loggedInUser: User) => {
     setUser(loggedInUser);
-  };
+    storeUser(loggedInUser);
+  }, []);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     setUser(null);
-    fetch("/api/logout", { method: "POST" });
-  };
+    storeUser(null);
+    queryClient.clear();
+    fetch("/api/logout", { method: "POST" }).catch(() => {});
+  }, []);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-pulse text-muted-foreground">Loading...</div>
+      </div>
+    );
+  }
 
   if (!user) {
     return <LoginPage onLogin={handleLogin} />;
   }
 
   return (
-    <AuthContext.Provider value={{ user, logout: handleLogout }}>
+    <AuthContext.Provider value={{ user, logout: handleLogout, isLoading }}>
       <TooltipProvider>
         <AuthenticatedApp />
         <Toaster />
