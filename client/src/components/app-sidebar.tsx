@@ -192,14 +192,6 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={location === "/files"}>
-                  <Link href="/files" data-testid="link-files">
-                    <FolderOpen className="h-4 w-4" />
-                    <span>Files</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/apps"}>
                   <Link href="/apps" data-testid="link-apps">
                     <LayoutGrid className="h-4 w-4" />
@@ -416,12 +408,6 @@ export function AppSidebar() {
                 <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-tasks">
                   <ListTodo className="h-4 w-4" />
                   Tasks
-                </button>
-              </Link>
-              <Link href="/files">
-                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-files">
-                  <FolderOpen className="h-4 w-4" />
-                  Files
                 </button>
               </Link>
               <a href="https://docs.scenographist.com" target="_blank" rel="noopener noreferrer">
