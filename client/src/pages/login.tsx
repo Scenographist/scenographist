@@ -4,6 +4,148 @@ import { Separator } from "@/components/ui/separator";
 import { Mail } from "lucide-react";
 import { SiGoogle, SiX } from "react-icons/si";
 import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
+import { useEffect, useRef } from "react";
+
+interface Point {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  baseX: number;
+  baseY: number;
+}
+
+function PolygonBackground() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pointsRef = useRef<Point[]>([]);
+  const animationRef = useRef<number>(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      initPoints();
+    };
+
+    const initPoints = () => {
+      const points: Point[] = [];
+      const cols = 12;
+      const rows = 8;
+      const cellWidth = canvas.width / cols;
+      const cellHeight = canvas.height / rows;
+
+      for (let i = 0; i <= cols; i++) {
+        for (let j = 0; j <= rows; j++) {
+          const x = i * cellWidth + (Math.random() - 0.5) * cellWidth * 0.5;
+          const y = j * cellHeight + (Math.random() - 0.5) * cellHeight * 0.5;
+          points.push({
+            x,
+            y,
+            baseX: x,
+            baseY: y,
+            vx: (Math.random() - 0.5) * 0.3,
+            vy: (Math.random() - 0.5) * 0.3,
+          });
+        }
+      }
+      pointsRef.current = points;
+    };
+
+    const draw = () => {
+      if (!ctx || !canvas) return;
+      
+      ctx.fillStyle = "hsl(220, 20%, 8%)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const points = pointsRef.current;
+      const cols = 12;
+      const rows = 8;
+
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++) {
+          const idx = i * (rows + 1) + j;
+          const p1 = points[idx];
+          const p2 = points[idx + 1];
+          const p3 = points[idx + rows + 1];
+          const p4 = points[idx + rows + 2];
+
+          if (p1 && p2 && p3) {
+            const brightness = 15 + Math.sin(Date.now() * 0.001 + i + j) * 5;
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.lineTo(p3.x, p3.y);
+            ctx.closePath();
+            ctx.fillStyle = `hsla(175, 60%, ${brightness}%, 0.4)`;
+            ctx.fill();
+            ctx.strokeStyle = `hsla(175, 70%, ${brightness + 10}%, 0.2)`;
+            ctx.lineWidth = 0.5;
+            ctx.stroke();
+          }
+
+          if (p2 && p3 && p4) {
+            const brightness = 12 + Math.cos(Date.now() * 0.0008 + i - j) * 4;
+            ctx.beginPath();
+            ctx.moveTo(p2.x, p2.y);
+            ctx.lineTo(p4.x, p4.y);
+            ctx.lineTo(p3.x, p3.y);
+            ctx.closePath();
+            ctx.fillStyle = `hsla(180, 55%, ${brightness}%, 0.35)`;
+            ctx.fill();
+            ctx.strokeStyle = `hsla(180, 65%, ${brightness + 8}%, 0.15)`;
+            ctx.lineWidth = 0.5;
+            ctx.stroke();
+          }
+        }
+      }
+
+      points.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+
+        const dx = p.x - p.baseX;
+        const dy = p.y - p.baseY;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const maxDist = 30;
+
+        if (dist > maxDist) {
+          p.vx -= dx * 0.01;
+          p.vy -= dy * 0.01;
+        }
+
+        p.vx += (Math.random() - 0.5) * 0.02;
+        p.vy += (Math.random() - 0.5) * 0.02;
+        p.vx *= 0.99;
+        p.vy *= 0.99;
+      });
+
+      animationRef.current = requestAnimationFrame(draw);
+    };
+
+    resize();
+    window.addEventListener("resize", resize);
+    draw();
+
+    return () => {
+      window.removeEventListener("resize", resize);
+      cancelAnimationFrame(animationRef.current);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="fixed inset-0 -z-10"
+      data-testid="canvas-polygon-bg"
+    />
+  );
+}
 
 export default function LoginPage() {
   const handleLogin = () => {
@@ -11,8 +153,9 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-sm p-8">
+    <div className="min-h-screen flex items-center justify-center p-4 relative">
+      <PolygonBackground />
+      <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
         <div className="text-center mb-8">
           <div className="flex items-center justify-center mx-auto mb-4">
             <img 
