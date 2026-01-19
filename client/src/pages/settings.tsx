@@ -4,7 +4,6 @@ import {
   User,
   Palette,
   Settings2,
-  Sliders,
   Database,
   X,
   Sun,
@@ -16,6 +15,10 @@ import {
   CreditCard,
   HardDrive,
   RefreshCw,
+  Sparkles,
+  Box,
+  Users,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -26,6 +29,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Progress } from "@/components/ui/progress";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -33,17 +37,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useTheme } from "@/components/theme-provider";
-import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 
-type SettingsTab = "account" | "appearance" | "behavior" | "customize" | "data";
+type SettingsTab = "account" | "appearance" | "behavior" | "data";
 
 const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "account", label: "Account", icon: User },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "behavior", label: "Behavior", icon: Settings2 },
-  { id: "customize", label: "Customize", icon: Sliders },
   { id: "data", label: "Data Controls", icon: Database },
 ];
 
@@ -56,6 +65,65 @@ const colorPresets = [
   { name: "Cyan", primary: "189 94% 43%", accent: "186 94% 41%" },
   { name: "Orange", primary: "25 95% 53%", accent: "21 90% 48%" },
   { name: "Slate", primary: "215 20% 65%", accent: "215 25% 27%" },
+];
+
+const languages = [
+  { code: "en", name: "English", native: "English" },
+  { code: "es", name: "Spanish", native: "Español" },
+  { code: "fr", name: "French", native: "Français" },
+  { code: "de", name: "German", native: "Deutsch" },
+  { code: "it", name: "Italian", native: "Italiano" },
+  { code: "pt", name: "Portuguese", native: "Português" },
+  { code: "zh", name: "Chinese", native: "中文" },
+  { code: "ja", name: "Japanese", native: "日本語" },
+  { code: "ko", name: "Korean", native: "한국어" },
+  { code: "ar", name: "Arabic", native: "العربية" },
+];
+
+const plans = [
+  {
+    id: "concept",
+    name: "Concept",
+    price: "Free",
+    description: "For exploring and experimenting",
+    icon: Sparkles,
+    features: [
+      "Unlimited image renders",
+      "Basic video generation",
+      "Limited CAD exports",
+      "Community support",
+    ],
+  },
+  {
+    id: "studio",
+    name: "Studio",
+    price: "$29/mo",
+    description: "For professional designers",
+    icon: Box,
+    features: [
+      "High-fidelity images",
+      "Unlimited SD video",
+      "Full CAD export suite",
+      "Priority support",
+      "Advanced rendering",
+    ],
+    popular: true,
+  },
+  {
+    id: "production",
+    name: "Production",
+    price: "$99/mo",
+    description: "For teams and studios",
+    icon: Users,
+    features: [
+      "Everything in Studio",
+      "Team collaboration",
+      "Custom integrations",
+      "Dedicated support",
+      "API access",
+      "White-label options",
+    ],
+  },
 ];
 
 function isValidHSL(value: string): boolean {
@@ -84,11 +152,18 @@ export default function SettingsPage() {
   const [customPrimary, setCustomPrimary] = useState("");
   const [customAccent, setCustomAccent] = useState("");
   const [interfaceDensity, setInterfaceDensity] = useState<"compact" | "default" | "comfortable">("default");
+  const [selectedLanguage, setSelectedLanguage] = useState("en");
+  const [currentPlan, setCurrentPlan] = useState("concept");
 
   useEffect(() => {
     const storedPreset = localStorage.getItem("color-preset");
     const storedCustomPrimary = localStorage.getItem("custom-primary");
     const storedCustomAccent = localStorage.getItem("custom-accent");
+    const storedLanguage = localStorage.getItem("language");
+    
+    if (storedLanguage) {
+      setSelectedLanguage(storedLanguage);
+    }
     
     if (storedCustomPrimary || storedCustomAccent) {
       if (storedCustomPrimary) {
@@ -187,6 +262,44 @@ export default function SettingsPage() {
     });
   };
 
+  const handleLanguageChange = (code: string) => {
+    setSelectedLanguage(code);
+    localStorage.setItem("language", code);
+    const lang = languages.find(l => l.code === code);
+    toast({
+      title: "Language Updated",
+      description: `Language changed to ${lang?.name || code}`,
+    });
+  };
+
+  const handleUpgradePlan = (planId: string) => {
+    if (planId === currentPlan) return;
+    
+    const plan = plans.find(p => p.id === planId);
+    
+    if (planId === "concept") {
+      setCurrentPlan(planId);
+      toast({
+        title: "Plan Changed",
+        description: "You've switched to the Concept (Free) plan.",
+      });
+      return;
+    }
+    
+    toast({
+      title: "Redirecting to Payment",
+      description: `You'll be redirected to complete your ${plan?.name} subscription...`,
+    });
+    
+    setTimeout(() => {
+      setCurrentPlan(planId);
+      toast({
+        title: "Plan Upgraded",
+        description: `You're now on the ${plan?.name} plan. (Demo - Stripe integration pending)`,
+      });
+    }, 1500);
+  };
+
   const renderTabContent = () => {
     switch (activeTab) {
       case "account":
@@ -210,20 +323,81 @@ export default function SettingsPage() {
             
             <Separator />
             
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
                 <Shield className="h-5 w-5 text-muted-foreground" />
-                <span>Get Scenographist Pro</span>
+                <Label className="text-base font-medium">Subscription Plans</Label>
               </div>
-              <Button data-testid="button-upgrade-plan">Upgrade</Button>
+              
+              <div className="grid gap-4">
+                {plans.map((plan) => {
+                  const Icon = plan.icon;
+                  const isCurrentPlan = plan.id === currentPlan;
+                  return (
+                    <div
+                      key={plan.id}
+                      className={`relative rounded-lg border p-4 ${
+                        isCurrentPlan ? "border-primary bg-primary/5" : ""
+                      }`}
+                      data-testid={`plan-card-${plan.id}`}
+                    >
+                      {plan.popular && (
+                        <Badge className="absolute -top-2 right-4" data-testid="badge-popular">
+                          Popular
+                        </Badge>
+                      )}
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex items-start gap-3">
+                          <div className="rounded-lg bg-muted p-2">
+                            <Icon className="h-5 w-5" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h3 className="font-semibold">{plan.name}</h3>
+                              {isCurrentPlan && (
+                                <Badge variant="outline" className="text-xs">
+                                  Current
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-sm text-muted-foreground">{plan.description}</p>
+                            <p className="text-lg font-bold mt-1">{plan.price}</p>
+                          </div>
+                        </div>
+                        <Button
+                          variant={isCurrentPlan ? "outline" : "default"}
+                          disabled={isCurrentPlan}
+                          onClick={() => handleUpgradePlan(plan.id)}
+                          data-testid={`button-plan-${plan.id}`}
+                        >
+                          {isCurrentPlan ? "Current Plan" : "Upgrade"}
+                        </Button>
+                      </div>
+                      <div className="mt-4 grid grid-cols-2 gap-2">
+                        {plan.features.map((feature, idx) => (
+                          <div key={idx} className="flex items-center gap-2 text-sm text-muted-foreground">
+                            <Check className="h-3 w-3 text-primary" />
+                            {feature}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
+            
+            <Separator />
             
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-3">
                 <CreditCard className="h-5 w-5 text-muted-foreground" />
-                <span>Subscription</span>
+                <div>
+                  <span className="font-medium">Billing & Payment</span>
+                  <p className="text-sm text-muted-foreground">Manage payment methods and invoices</p>
+                </div>
               </div>
-              <Button variant="outline" data-testid="button-manage-subscription">
+              <Button variant="outline" data-testid="button-manage-billing">
                 Manage
               </Button>
             </div>
@@ -235,9 +409,24 @@ export default function SettingsPage() {
                 <Languages className="h-5 w-5 text-muted-foreground" />
                 <span>Language</span>
               </div>
-              <Button variant="outline" data-testid="button-change-language">
-                Change
-              </Button>
+              <Select value={selectedLanguage} onValueChange={handleLanguageChange}>
+                <SelectTrigger className="w-48" data-testid="select-language">
+                  <SelectValue placeholder="Select language" />
+                </SelectTrigger>
+                <SelectContent>
+                  {languages.map((lang) => (
+                    <SelectItem 
+                      key={lang.code} 
+                      value={lang.code}
+                      data-testid={`select-language-${lang.code}`}
+                    >
+                      <span className="flex items-center gap-2">
+                        {lang.name} <span className="text-muted-foreground">({lang.native})</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             
             <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -255,124 +444,43 @@ export default function SettingsPage() {
       case "appearance":
         return (
           <div className="space-y-6">
-            <ToggleGroup 
-              type="single" 
-              value={theme}
-              onValueChange={(value) => value && setTheme(value as "light" | "dark" | "system")}
-              className="grid grid-cols-3 gap-3"
-            >
-              <ToggleGroupItem 
-                value="light" 
-                className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                data-testid="button-theme-light"
+            <div className="space-y-3">
+              <Label className="text-base font-medium">Theme</Label>
+              <ToggleGroup 
+                type="single" 
+                value={theme}
+                onValueChange={(value) => value && setTheme(value as "light" | "dark" | "system")}
+                className="grid grid-cols-3 gap-3"
               >
-                <Sun className="h-5 w-5" />
-                <span className="text-sm">Light</span>
-              </ToggleGroupItem>
-              <ToggleGroupItem 
-                value="dark"
-                className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                data-testid="button-theme-dark"
-              >
-                <Moon className="h-5 w-5" />
-                <span className="text-sm">Dark</span>
-              </ToggleGroupItem>
-              <ToggleGroupItem 
-                value="system"
-                className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                data-testid="button-theme-system"
-              >
-                <Monitor className="h-5 w-5" />
-                <span className="text-sm">System</span>
-              </ToggleGroupItem>
-            </ToggleGroup>
-            
-            <Separator />
-            
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Wrap Long Lines For Code Blocks By Default</p>
-              </div>
-              <Switch
-                checked={wrapLongLines}
-                onCheckedChange={setWrapLongLines}
-                data-testid="switch-wrap-lines"
-              />
-            </div>
-            
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Show Conversation Previews in History</p>
-              </div>
-              <Switch
-                checked={showConversationPreviews}
-                onCheckedChange={setShowConversationPreviews}
-                data-testid="switch-conversation-previews"
-              />
-            </div>
-            
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Enable Starry Background</p>
-              </div>
-              <Switch
-                checked={enableStarryBackground}
-                onCheckedChange={setEnableStarryBackground}
-                data-testid="switch-starry-background"
-              />
-            </div>
-          </div>
-        );
-        
-      case "behavior":
-        return (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1 pr-4">
-                <p className="font-medium">Improve the Model</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  By allowing your data to be used for training our models, you help enhance your own experience and improve the quality of the model for all users.
-                </p>
-              </div>
-              <Switch
-                checked={improveModel}
-                onCheckedChange={setImproveModel}
-                data-testid="switch-improve-model"
-              />
+                <ToggleGroupItem 
+                  value="light" 
+                  className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  data-testid="button-theme-light"
+                >
+                  <Sun className="h-5 w-5" />
+                  <span className="text-sm">Light</span>
+                </ToggleGroupItem>
+                <ToggleGroupItem 
+                  value="dark"
+                  className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  data-testid="button-theme-dark"
+                >
+                  <Moon className="h-5 w-5" />
+                  <span className="text-sm">Dark</span>
+                </ToggleGroupItem>
+                <ToggleGroupItem 
+                  value="system"
+                  className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  data-testid="button-theme-system"
+                >
+                  <Monitor className="h-5 w-5" />
+                  <span className="text-sm">System</span>
+                </ToggleGroupItem>
+              </ToggleGroup>
             </div>
             
             <Separator />
             
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1 pr-4">
-                <p className="font-medium">Personalize with your conversation history</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Allow Scenographist to remember details from your previous conversations. You can delete individual conversations to forget the associated details.
-                </p>
-              </div>
-              <Switch
-                checked={personalizeWithHistory}
-                onCheckedChange={setPersonalizeWithHistory}
-                data-testid="switch-personalize-history"
-              />
-            </div>
-            
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1 pr-4">
-                <p className="font-medium">Allow chat link sharing</p>
-              </div>
-              <Switch
-                checked={allowChatSharing}
-                onCheckedChange={setAllowChatSharing}
-                data-testid="switch-chat-sharing"
-              />
-            </div>
-          </div>
-        );
-        
-      case "customize":
-        return (
-          <div className="space-y-6">
             <div className="space-y-3">
               <Label className="text-base font-medium">Color Theme</Label>
               <p className="text-sm text-muted-foreground">
@@ -474,6 +582,41 @@ export default function SettingsPage() {
             
             <Separator />
             
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="font-medium">Wrap Long Lines For Code Blocks By Default</p>
+              </div>
+              <Switch
+                checked={wrapLongLines}
+                onCheckedChange={setWrapLongLines}
+                data-testid="switch-wrap-lines"
+              />
+            </div>
+            
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="font-medium">Show Conversation Previews in History</p>
+              </div>
+              <Switch
+                checked={showConversationPreviews}
+                onCheckedChange={setShowConversationPreviews}
+                data-testid="switch-conversation-previews"
+              />
+            </div>
+            
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="font-medium">Enable Starry Background</p>
+              </div>
+              <Switch
+                checked={enableStarryBackground}
+                onCheckedChange={setEnableStarryBackground}
+                data-testid="switch-starry-background"
+              />
+            </div>
+            
+            <Separator />
+            
             <Button 
               variant="outline" 
               className="w-full gap-2"
@@ -483,6 +626,52 @@ export default function SettingsPage() {
               <RefreshCw className="h-4 w-4" />
               Reset to Defaults
             </Button>
+          </div>
+        );
+        
+      case "behavior":
+        return (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex-1 pr-4">
+                <p className="font-medium">Improve the Model</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  By allowing your data to be used for training our models, you help enhance your own experience and improve the quality of the model for all users.
+                </p>
+              </div>
+              <Switch
+                checked={improveModel}
+                onCheckedChange={setImproveModel}
+                data-testid="switch-improve-model"
+              />
+            </div>
+            
+            <Separator />
+            
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex-1 pr-4">
+                <p className="font-medium">Personalize with your conversation history</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Allow Scenographist to remember details from your previous conversations. You can delete individual conversations to forget the associated details.
+                </p>
+              </div>
+              <Switch
+                checked={personalizeWithHistory}
+                onCheckedChange={setPersonalizeWithHistory}
+                data-testid="switch-personalize-history"
+              />
+            </div>
+            
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex-1 pr-4">
+                <p className="font-medium">Allow chat link sharing</p>
+              </div>
+              <Switch
+                checked={allowChatSharing}
+                onCheckedChange={setAllowChatSharing}
+                data-testid="switch-chat-sharing"
+              />
+            </div>
           </div>
         );
         
@@ -596,7 +785,7 @@ export default function SettingsPage() {
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && handleClose()}>
       <DialogContent 
-        className="max-w-3xl max-h-[80vh] p-0 gap-0 flex overflow-hidden"
+        className="max-w-3xl max-h-[80vh] p-0 gap-0 flex overflow-hidden [&>button]:hidden"
         data-testid="settings-modal"
       >
         <div className="w-56 border-r bg-muted/30 p-4 shrink-0">
