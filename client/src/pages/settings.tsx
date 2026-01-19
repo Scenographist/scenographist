@@ -454,27 +454,27 @@ export default function SettingsPage() {
               >
                 <ToggleGroupItem 
                   value="light" 
-                  className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  className="flex flex-col gap-1 h-auto py-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground no-default-hover-elevate no-default-active-elevate"
                   data-testid="button-theme-light"
                 >
                   <Sun className="h-5 w-5" />
-                  <span className="text-sm">Light</span>
+                  <span className="text-xs">Light</span>
                 </ToggleGroupItem>
                 <ToggleGroupItem 
                   value="dark"
-                  className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  className="flex flex-col gap-1 h-auto py-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground no-default-hover-elevate no-default-active-elevate"
                   data-testid="button-theme-dark"
                 >
                   <Moon className="h-5 w-5" />
-                  <span className="text-sm">Dark</span>
+                  <span className="text-xs">Dark</span>
                 </ToggleGroupItem>
                 <ToggleGroupItem 
                   value="system"
-                  className="flex flex-col gap-2 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  className="flex flex-col gap-1 h-auto py-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground no-default-hover-elevate no-default-active-elevate"
                   data-testid="button-theme-system"
                 >
                   <Monitor className="h-5 w-5" />
-                  <span className="text-sm">System</span>
+                  <span className="text-xs">System</span>
                 </ToggleGroupItem>
               </ToggleGroup>
             </div>
