@@ -191,8 +191,9 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
                 </Button>
               </PopoverTrigger>
               <PopoverContent 
-                align="end" 
-                className="w-80 p-0"
+                align="center" 
+                side="top"
+                className="w-[calc(100vw-2rem)] sm:w-80 p-0"
                 data-testid="popover-tier-options"
               >
                 <div className="p-2 space-y-1">
