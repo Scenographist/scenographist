@@ -58,14 +58,38 @@ function PolygonBackground() {
     };
 
     const colors = [
-      "rgba(126, 237, 192, 0.6)",  // Light mint
-      "rgba(42, 74, 74, 0.8)",     // Dark teal
-      "rgba(74, 128, 128, 0.7)",   // Medium teal
-      "rgba(90, 144, 144, 0.65)",  // Lighter teal
-      "rgba(106, 191, 176, 0.6)",  // Light teal/seafoam
-      "rgba(142, 237, 200, 0.55)", // Very light mint
-      "rgba(74, 138, 133, 0.7)",   // Medium-dark teal
+      "rgba(126, 237, 192, 0.4)",  // Light mint
+      "rgba(42, 74, 74, 0.6)",     // Dark teal
+      "rgba(74, 128, 128, 0.5)",   // Medium teal
+      "rgba(90, 144, 144, 0.45)",  // Lighter teal
+      "rgba(106, 191, 176, 0.4)",  // Light teal/seafoam
+      "rgba(142, 237, 200, 0.35)", // Very light mint
+      "rgba(74, 138, 133, 0.5)",   // Medium-dark teal
     ];
+
+    const initPoints = () => {
+      const points: Point[] = [];
+      const cols = 12;
+      const rows = 8;
+      const cellWidth = canvas.width / cols;
+      const cellHeight = canvas.height / rows;
+
+      for (let i = 0; i <= cols; i++) {
+        for (let j = 0; j <= rows; j++) {
+          const x = i * cellWidth + (Math.random() - 0.5) * cellWidth * 0.5;
+          const y = j * cellHeight + (Math.random() - 0.5) * cellHeight * 0.5;
+          points.push({
+            x,
+            y,
+            baseX: x,
+            baseY: y,
+            vx: (Math.random() - 0.5) * 0.1, // Reduced initial velocity
+            vy: (Math.random() - 0.5) * 0.1, // Reduced initial velocity
+          });
+        }
+      }
+      pointsRef.current = points;
+    };
 
     const draw = () => {
       if (!ctx || !canvas) return;
@@ -76,7 +100,6 @@ function PolygonBackground() {
       const points = pointsRef.current;
       const cols = 12;
       const rows = 8;
-      const time = Date.now() * 0.001;
 
       for (let i = 0; i < cols; i++) {
         for (let j = 0; j < rows; j++) {
@@ -87,7 +110,7 @@ function PolygonBackground() {
           const p4 = points[idx + rows + 2];
 
           if (p1 && p2 && p3) {
-            const colorIdx = Math.floor((Math.sin(time + i * 0.5 + j * 0.3) + 1) * 3.5) % colors.length;
+            const colorIdx = (i + j) % colors.length; // Static color based on position
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(p2.x, p2.y);
@@ -95,13 +118,13 @@ function PolygonBackground() {
             ctx.closePath();
             ctx.fillStyle = colors[colorIdx];
             ctx.fill();
-            ctx.strokeStyle = "rgba(126, 237, 192, 0.15)";
+            ctx.strokeStyle = "rgba(126, 237, 192, 0.05)";
             ctx.lineWidth = 0.5;
             ctx.stroke();
           }
 
           if (p2 && p3 && p4) {
-            const colorIdx = Math.floor((Math.cos(time * 0.8 + i * 0.4 - j * 0.2) + 1) * 3.5) % colors.length;
+            const colorIdx = (i + j + 1) % colors.length; // Static color based on position
             ctx.beginPath();
             ctx.moveTo(p2.x, p2.y);
             ctx.lineTo(p4.x, p4.y);
@@ -109,7 +132,7 @@ function PolygonBackground() {
             ctx.closePath();
             ctx.fillStyle = colors[colorIdx];
             ctx.fill();
-            ctx.strokeStyle = "rgba(90, 144, 144, 0.1)";
+            ctx.strokeStyle = "rgba(90, 144, 144, 0.05)";
             ctx.lineWidth = 0.5;
             ctx.stroke();
           }
@@ -126,14 +149,14 @@ function PolygonBackground() {
         const maxDist = 30;
 
         if (dist > maxDist) {
-          p.vx -= dx * 0.01;
-          p.vy -= dy * 0.01;
+          p.vx -= dx * 0.002; // Reduced force
+          p.vy -= dy * 0.002; // Reduced force
         }
 
-        p.vx += (Math.random() - 0.5) * 0.02;
-        p.vy += (Math.random() - 0.5) * 0.02;
-        p.vx *= 0.99;
-        p.vy *= 0.99;
+        p.vx += (Math.random() - 0.5) * 0.005; // Reduced noise
+        p.vy += (Math.random() - 0.5) * 0.005; // Reduced noise
+        p.vx *= 0.995; // Increased dampening
+        p.vy *= 0.995; // Increased dampening
       });
 
       animationRef.current = requestAnimationFrame(draw);
