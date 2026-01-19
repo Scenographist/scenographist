@@ -383,7 +383,7 @@ export default function Dashboard() {
                           <Button
                             key={key}
                             variant={category === key ? "default" : "outline"}
-                            className="justify-start gap-2"
+                            className="justify-start gap-2 rounded-full"
                             onClick={() => setCategory(key)}
                             data-testid={`button-category-${key}`}
                           >
