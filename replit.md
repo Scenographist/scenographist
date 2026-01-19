@@ -39,10 +39,27 @@ client/
 server/
 ├── routes.ts            # API routes
 ├── storage.ts           # In-memory storage
+├── middleware/
+│   └── security.ts      # Rate limiting, security headers, input sanitization
 └── index.ts
 shared/
 └── schema.ts            # TypeScript types and schemas
 ```
+
+## Security Features
+
+- **Rate Limiting**: Auth endpoints (10 req/min), messages (30 req/min), default (100 req/min)
+- **Security Headers**: X-Frame-Options, X-XSS-Protection, X-Content-Type-Options, Referrer-Policy
+- **Input Sanitization**: Client-side (sanitize.ts) and server-side (sanitizeBody middleware)
+- **XSS Protection**: Script tag removal, javascript: protocol blocking
+- **Error Boundaries**: Graceful error handling prevents app crashes
+- **Session Persistence**: 24-hour auth session with secure storage
+
+## File Limits
+
+- Max message length: 10,000 characters
+- Max file size: 50 MB
+- Max files per upload: 10
 
 ## Routes
 
