@@ -32,7 +32,7 @@ export default function AppsPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search apps"
-              className="pl-9 rounded-xl border-muted bg-muted/30 focus-visible:ring-1"
+              className="pl-9 rounded-full border-muted bg-muted/30 focus-visible:ring-1"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
