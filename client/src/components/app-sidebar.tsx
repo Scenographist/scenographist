@@ -152,7 +152,6 @@ export function AppSidebar() {
               alt="Scenographist" 
               className="w-8 h-8 object-contain"
             />
-            <span className="font-semibold text-lg tracking-tight">Scenographist</span>
           </div>
         </Link>
       </SidebarHeader>
