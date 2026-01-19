@@ -90,6 +90,15 @@ export function AppSidebar() {
     queryKey: ["/api/projects"],
   });
 
+  const deleteProjectMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/projects/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+    },
+  });
+
   const renameMutation = useMutation({
     mutationFn: async ({ id, title }: { id: string; title: string }) => {
       const response = await apiRequest("PATCH", `/api/projects/${id}`, { title });
@@ -341,7 +350,16 @@ export function AppSidebar() {
                                     <Pin className="h-4 w-4" />
                                     <span>Pin</span>
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem className="gap-2 text-destructive cursor-pointer">
+                                  <DropdownMenuItem 
+                                    className="gap-2 text-destructive cursor-pointer"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (window.confirm("Are you sure you want to delete this project?")) {
+                                        deleteProjectMutation.mutate(project.id);
+                                      }
+                                    }}
+                                  >
                                     <Trash2 className="h-4 w-4" />
                                     <span>Delete</span>
                                   </DropdownMenuItem>
