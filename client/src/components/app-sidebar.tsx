@@ -175,6 +175,14 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location === "/draw"}>
+                  <Link href="/draw" data-testid="link-draw">
+                    <PenTool className="h-4 w-4" />
+                    <span>Draw</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/voice"}>
                   <Link href="/voice" data-testid="link-voice">
                     <AudioLines className="h-4 w-4" />
