@@ -228,7 +228,6 @@ export function AppSidebar() {
                   .sort((a, b) => new Date(b.updatedAt || b.createdAt || "").getTime() - new Date(a.updatedAt || a.createdAt || "").getTime())
                   .slice(0, 5)
                   .map((project) => {
-                    const Icon = categoryIcons[project.category];
                     return (
                       <SidebarMenuItem key={`recent-${project.id}`}>
                         <SidebarMenuButton
@@ -236,12 +235,13 @@ export function AppSidebar() {
                           isActive={location === `/projects/${project.id}`}
                         >
                           <Link href={`/projects/${project.id}`} data-testid={`link-recent-chat-${project.id}`}>
-                            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <div className="flex flex-col min-w-0">
                               <span className="truncate text-sm font-medium">{project.title}</span>
-                              <span className="truncate text-[10px] text-muted-foreground">
-                                {project.lastMessage || "Start a conversation..."}
-                              </span>
+                              {project.lastMessage && (
+                                <span className="truncate text-[10px] text-muted-foreground">
+                                  {project.lastMessage}
+                                </span>
+                              )}
                             </div>
                           </Link>
                         </SidebarMenuButton>
