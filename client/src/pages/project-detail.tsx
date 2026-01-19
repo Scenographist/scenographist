@@ -104,7 +104,6 @@ export default function ProjectDetail() {
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
@@ -480,82 +479,6 @@ export default function ProjectDetail() {
               <Share className="h-4 w-4" />
               Share
             </Button>
-            <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
-              <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" data-testid="button-settings">
-                  <Pencil className="h-4 w-4" />
-                </Button>
-              </SheetTrigger>
-              <SheetContent className="w-80 sm:w-96">
-                <SheetHeader>
-                  <SheetTitle className="flex items-center gap-2">
-                    <Settings2 className="h-5 w-5" />
-                    Parameters
-                  </SheetTitle>
-                </SheetHeader>
-                <ScrollArea className="h-[calc(100vh-100px)] pr-4">
-                  <div className="space-y-6 py-4">
-                    <div className="space-y-2">
-                      <Label className="flex items-center gap-2">
-                        <Cuboid className="h-4 w-4" />
-                        Generation Mode
-                      </Label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(Object.entries(generationModeIcons) as [GenerationMode, React.ComponentType<{ className?: string }>][]).map(([mode, Icon]) => (
-                          <Button
-                            key={mode}
-                            variant={generationModes.includes(mode) ? "default" : "outline"}
-                            className="justify-start gap-2 rounded-full"
-                            onClick={() => toggleGenerationMode(mode)}
-                            data-testid={`sidebar-mode-${mode}`}
-                          >
-                            <Icon className="h-4 w-4" />
-                            <span className="capitalize">{mode === "3d" ? "3D" : mode === "cad" ? "CAD" : mode}</span>
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label>Category</Label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
-                          const Icon = categoryIcons[key];
-                          return (
-                            <Button
-                              key={key}
-                              variant={project.category === key ? "default" : "outline"}
-                              size="sm"
-                              className="justify-start gap-2 rounded-full"
-                              data-testid={`button-category-${key}`}
-                            >
-                              <Icon className="h-3 w-3" />
-                              <span className="truncate text-xs">{info.name}</span>
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label>Design Style</Label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {styleOptions.map((style) => (
-                          <Badge
-                            key={style}
-                            variant={project.designIntent.styles.includes(style) ? "default" : "outline"}
-                            className="cursor-pointer capitalize text-xs rounded-full"
-                            data-testid={`badge-style-${style}`}
-                          >
-                            {style}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </ScrollArea>
-              </SheetContent>
-            </Sheet>
           </div>
         </div>
 
