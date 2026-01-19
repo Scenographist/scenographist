@@ -352,6 +352,7 @@ export default function DrawPage() {
           <Button
             variant="outline"
             size="sm"
+            className="rounded-full"
             onClick={() => generateFromSketch("vector")}
             disabled={isGenerating || actions.length === 0}
             data-testid="button-generate-vector"
@@ -361,6 +362,7 @@ export default function DrawPage() {
           </Button>
           <Button
             size="sm"
+            className="rounded-full"
             onClick={() => generateFromSketch("image")}
             disabled={isGenerating || actions.length === 0}
             data-testid="button-generate-image"
