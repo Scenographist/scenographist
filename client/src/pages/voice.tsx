@@ -118,7 +118,7 @@ export default function VoicePage() {
           <p className="text-muted-foreground italic">
             The stage is dark.<br />
             Your words are the first light.<br />
-            Begin the scene whenever you're ready, darling.
+            Begin the scene whenever you're ready.
           </p>
           
           {transcript && (
