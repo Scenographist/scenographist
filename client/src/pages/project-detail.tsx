@@ -83,7 +83,7 @@ export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
   const projectId = params?.id;
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState("chat");
+  const [activeTab, setActiveTab] = useState("chats");
   const [chatLayout, setChatLayout] = useState<"standard" | "compact" | "focused">("standard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   
@@ -981,50 +981,12 @@ export default function ProjectDetail() {
           <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
             <div className="border-b px-4 shrink-0">
               <TabsList className="h-11">
-                <TabsTrigger value="chat" data-testid="tab-chat">Chat</TabsTrigger>
                 <TabsTrigger value="chats" data-testid="tab-chats">Chats</TabsTrigger>
                 <TabsTrigger value="outputs" data-testid="tab-outputs">AI Outputs</TabsTrigger>
                 <TabsTrigger value="cad" data-testid="tab-cad">CAD</TabsTrigger>
                 <TabsTrigger value="versions" data-testid="tab-versions">Versions</TabsTrigger>
               </TabsList>
             </div>
-
-            <TabsContent value="chat" className="flex-1 flex flex-col overflow-hidden m-0">
-              <ScrollArea className="flex-1 p-4">
-                <div className={`space-y-6 max-w-3xl mx-auto ${chatLayout === 'compact' ? 'space-y-2' : ''}`}>
-                  {messagesLoading ? (
-                    [1, 2, 3].map((i) => (
-                      <Skeleton key={i} className="h-24 w-full" />
-                    ))
-                  ) : messages.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-16 text-center">
-                      <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
-                        <Icon className="h-8 w-8 text-muted-foreground" />
-                      </div>
-                      <h3 className="text-lg font-medium mb-2">Start designing</h3>
-                      <p className="text-muted-foreground max-w-sm">
-                        Describe your vision and let AI generate concepts, renders, and CAD outputs for your {categoryInfo[project.category].name.toLowerCase()} project.
-                      </p>
-                    </div>
-                  ) : (
-                    messages.map((message) => (
-                      <ChatMessage key={message.id} message={message} layout={chatLayout} />
-                    ))
-                  )}
-                  {sendMessageMutation.isPending && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span className="text-sm">Generating response...</span>
-                    </div>
-                  )}
-                </div>
-              </ScrollArea>
-              <ChatInput
-                chatType={project.chatType}
-                onSendMessage={handleSendMessage}
-                disabled={sendMessageMutation.isPending}
-              />
-            </TabsContent>
 
             <TabsContent value="chats" className="flex-1 flex flex-col overflow-hidden m-0">
               <div className="flex-1 flex">
