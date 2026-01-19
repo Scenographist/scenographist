@@ -288,6 +288,7 @@ export default function Dashboard() {
                 <PopoverContent 
                   align="center" 
                   side="top"
+                  sideOffset={8}
                   className="w-[calc(100vw-2rem)] sm:w-80 p-0"
                   data-testid="popover-tier-options"
                 >
