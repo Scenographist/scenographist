@@ -1,0 +1,182 @@
+You are a senior full-stack engineer building a production-ready web app called "Scenographist – Chat Architect".
+
+GOAL:
+Build a Grok-style chat interface that allows users to compose structured AI prompts using a right sidebar of parameters. When users click parameter controls, shortcode tokens are automatically injected into the chat input. The system parses these tokens into JSON and routes generation requests to mock providers for image, video, 3D, and CAD.
+
+TECH STACK:
+- Frontend: React + Tailwind
+- Backend: Node.js + Express (or Next.js API routes)
+- State: Local state + simple store
+- No authentication required for MVP
+- Clean modular architecture
+
+CORE FEATURES:
+
+1) CHAT UI
+- Center chat panel styled similar to Grok chat UI
+- Message history
+- Chat input textarea fixed at bottom
+- Send button
+- Tokens appear inline inside the chat input
+
+2) RIGHT SIDEBAR – PARAMETER CONTROLS
+
+Create a collapsible right sidebar with the following controls:
+
+A) Generation Mode (multi-select buttons)
+- Image
+- Video
+- 3D
+- CAD
+Inject token:
+[mode:image]
+[mode:video]
+[mode:3d]
+[mode:cad]
+or combined: [mode:image+3d]
+
+B) Category (single-select pills)
+- Set Design
+- Stage Design
+- Film Scenography
+- Interior Design
+- Architecture Concept
+Inject token:
+[category:set_design]
+[category:stage_design]
+[category:film_scenography]
+[category:interior_design]
+[category:architecture_concept]
+
+C) Design Style (multi-select chips)
+- Minimalist, Dramatic, Industrial, Contemporary, Futuristic, Cyberpunk,
+  Organic, Sustainable, Classical, Art-Deco, Brutalist, Immersive, Dynamic, Abstract
+Inject token:
+[style:minimalist,dramatic]
+
+D) Color Palette (text input)
+Inject token:
+[color:deep_blues,warm_golds]
+
+E) Budget Level (dropdown)
+- Low
+- Medium
+- High
+Inject token:
+[budget:medium]
+
+F) Spatial Constraints (number inputs)
+- Width (m)
+- Depth (m)
+- Height (m)
+- Capacity
+Inject token:
+[space:width=12,depth=18,height=6,capacity=250]
+
+G) Camera / View (dropdown)
+- wide_shot, isometric, top_view, eye_level, aerial, orthographic
+Inject token:
+[camera:wide_shot]
+
+H) Lighting Mood (dropdown)
+- natural, dramatic, volumetric, neon, studio, low_key, high_key
+Inject token:
+[lighting:volumetric]
+
+I) Materials (multi-select)
+- concrete, glass, wood, steel, fabric, led, biomaterial
+Inject token:
+[materials:concrete,glass]
+
+J) Output Settings (dynamic by mode)
+
+If mode includes image:
+[output:image_res=4k]
+[output:aspect=16:9]
+
+If mode includes video:
+[output:duration=10s]
+[output:fps=24]
+
+If mode includes 3d:
+[output:file=glb]
+[output:scale=meters]
+
+If mode includes cad:
+[output:file=dwg]
+[output:units=mm]
+
+3) TOKEN INJECTION ENGINE
+
+Implement a function:
+- Inserts or updates tokens in the chat input
+- If token already exists → replace it
+- If not → prepend it
+- Supports multi-value merging for multi-select controls
+
+Example behavior:
+Input:
+"Create a sci-fi lab"
+
+User clicks Style = Minimalist
+Result:
+[style:minimalist]
+Create a sci-fi lab
+
+4) TOKEN PARSER
+
+When user clicks Send:
+- Parse all tokens into structured JSON
+- Remove tokens from natural language prompt
+- Output parsed JSON in console for debugging
+
+Example parse result:
+
+{
+  mode: ["image", "3d"],
+  category: "film_scenography",
+  style: ["minimalist", "industrial"],
+  budget: "medium",
+  space: { width: 20, depth: 30, height: 8 },
+  lighting: "volumetric",
+  materials: ["concrete", "glass"],
+  output: { image_res: "4k" }
+}
+
+5) GENERATION ROUTER (MOCK)
+
+Based on mode:
+- image → mockImageGenerator()
+- video → mockVideoGenerator()
+- 3d → mock3DGenerator()
+- cad → mockCADGenerator()
+
+Each returns a fake preview card in the chat:
+- Image → placeholder image
+- Video → placeholder video
+- 3D → model card
+- CAD → file card
+
+6) UI QUALITY
+- Clean spacing
+- Modern minimal aesthetic
+- Responsive layout
+- Sidebar collapsible
+- Highlight active selections
+- Token visibility in input
+- No broken states
+
+7) DELIVERABLES
+- Fully runnable Replit project
+- Clear folder structure
+- Comments in code
+- README with run instructions
+
+IMPORTANT:
+- Do not over-engineer.
+- Keep everything readable and hackable.
+- Focus on functionality first.
+- Mock all generation APIs.
+
+Start by scaffolding the project and building the UI layout first, then wire logic.
+
