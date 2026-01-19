@@ -415,12 +415,12 @@ export function AppSidebar() {
                   Files
                 </button>
               </Link>
-              <Link href="/knowledge-base">
+              <a href="https://docs.scenographist.com" target="_blank" rel="noopener noreferrer">
                 <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-knowledge">
                   <Sparkles className="h-4 w-4" />
                   Knowledge Base
                 </button>
-              </Link>
+              </a>
               <Link href="/help">
                 <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left" data-testid="menu-help">
                   <HelpCircle className="h-4 w-4" />
