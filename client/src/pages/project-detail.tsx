@@ -83,7 +83,7 @@ export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
   const projectId = params?.id;
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState("chats");
+  const [activeTab, setActiveTab] = useState("history");
   const [chatLayout, setChatLayout] = useState<"standard" | "compact" | "focused">("standard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   
@@ -981,99 +981,65 @@ export default function ProjectDetail() {
           <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
             <div className="border-b px-4 shrink-0">
               <TabsList className="h-11">
-                <TabsTrigger value="chats" data-testid="tab-chats">Chats</TabsTrigger>
+                <TabsTrigger value="history" data-testid="tab-history">History</TabsTrigger>
                 <TabsTrigger value="outputs" data-testid="tab-outputs">AI Outputs</TabsTrigger>
                 <TabsTrigger value="cad" data-testid="tab-cad">CAD</TabsTrigger>
                 <TabsTrigger value="versions" data-testid="tab-versions">Versions</TabsTrigger>
               </TabsList>
             </div>
 
-            <TabsContent value="chats" className="flex-1 flex flex-col overflow-hidden m-0">
-              <div className="flex-1 flex overflow-hidden">
-                <div className="w-64 border-r bg-muted/30 p-4 space-y-6 shrink-0 overflow-y-auto">
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2">
-                      Channels
-                    </h3>
-                    <div className="space-y-1">
-                      {["general-design", "asset-generation", "spatial-layout"].map((channel) => (
+            <TabsContent value="history" className="flex-1 flex flex-col overflow-hidden m-0">
+              <div className="flex-1 flex flex-col overflow-hidden bg-background">
+                <ScrollArea className="flex-1 p-6">
+                  <div className="max-w-4xl mx-auto space-y-8">
+                    <div className="flex items-center justify-between border-b pb-4">
+                      <div>
+                        <h2 className="text-2xl font-bold tracking-tight">Project History</h2>
+                        <p className="text-sm text-muted-foreground">Timeline of your conversation for {project.title}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
                         <Button 
-                          key={channel}
-                          variant="ghost" 
-                          className="w-full justify-start gap-3 px-2 py-1.5 h-auto text-sm"
+                          variant={chatLayout === "standard" ? "secondary" : "ghost"}
+                          size="sm" 
+                          className="gap-2"
+                          onClick={() => setChatLayout("standard")}
                         >
-                          <div className={`w-2 h-2 rounded-full ${channel === 'general-design' ? 'bg-blue-500' : channel === 'asset-generation' ? 'bg-teal-500' : 'bg-purple-500'}`} />
-                          <span className="truncate"># {channel}</span>
+                          <Layers className="h-4 w-4" />
+                          Standard
                         </Button>
+                        <Button 
+                          variant={chatLayout === "compact" ? "secondary" : "ghost"}
+                          size="sm" 
+                          className="gap-2"
+                          onClick={() => setChatLayout("compact")}
+                        >
+                          <ListTodo className="h-4 w-4" />
+                          Compact
+                        </Button>
+                        <Button 
+                          variant={chatLayout === "focused" ? "secondary" : "ghost"}
+                          size="sm" 
+                          className="gap-2"
+                          onClick={() => setChatLayout("focused")}
+                        >
+                          <Eye className="h-4 w-4" />
+                          Focused
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className={`space-y-6 ${chatLayout === 'compact' ? 'space-y-2' : ''}`}>
+                      {messages.map((message) => (
+                        <ChatMessage key={message.id} message={message} layout={chatLayout} />
                       ))}
                     </div>
                   </div>
-
-                  <Separator />
-
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2">
-                      Layouts
-                    </h3>
-                    <div className="grid grid-cols-1 gap-1">
-                      <Button 
-                        variant={chatLayout === "standard" ? "secondary" : "ghost"}
-                        size="sm" 
-                        className="justify-start gap-2"
-                        onClick={() => setChatLayout("standard")}
-                      >
-                        <Layers className="h-4 w-4" />
-                        Standard
-                      </Button>
-                      <Button 
-                        variant={chatLayout === "compact" ? "secondary" : "ghost"}
-                        size="sm" 
-                        className="justify-start gap-2"
-                        onClick={() => setChatLayout("compact")}
-                      >
-                        <ListTodo className="h-4 w-4" />
-                        Compact
-                      </Button>
-                      <Button 
-                        variant={chatLayout === "focused" ? "secondary" : "ghost"}
-                        size="sm" 
-                        className="justify-start gap-2"
-                        onClick={() => setChatLayout("focused")}
-                      >
-                        <Eye className="h-4 w-4" />
-                        Focused
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex-1 flex flex-col overflow-hidden bg-background">
-                  <ScrollArea className="flex-1 p-6">
-                    <div className="max-w-4xl mx-auto space-y-8">
-                      <div className="flex items-center justify-between border-b pb-4">
-                        <div>
-                          <h2 className="text-2xl font-bold tracking-tight"># general-design</h2>
-                          <p className="text-sm text-muted-foreground">Collaboration space for {project.title}</p>
-                        </div>
-                        <Button variant="outline" size="sm" className="gap-2">
-                          <Users className="h-4 w-4" />
-                          <span>8 Members</span>
-                        </Button>
-                      </div>
-
-                      <div className={`space-y-6 ${chatLayout === 'compact' ? 'space-y-2' : ''}`}>
-                        {messages.map((message) => (
-                          <ChatMessage key={message.id} message={message} layout={chatLayout} />
-                        ))}
-                      </div>
-                    </div>
-                  </ScrollArea>
-                  <ChatInput
-                    chatType={project.chatType}
-                    onSendMessage={handleSendMessage}
-                    disabled={sendMessageMutation.isPending}
-                  />
-                </div>
+                </ScrollArea>
+                <ChatInput
+                  chatType={project.chatType}
+                  onSendMessage={handleSendMessage}
+                  disabled={sendMessageMutation.isPending}
+                />
               </div>
             </TabsContent>
 
