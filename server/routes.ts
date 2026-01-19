@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { insertProjectSchema, insertTaskSchema } from "@shared/schema";
 import { z } from "zod";
 import { rateLimit, securityHeaders, sanitizeBody } from "./middleware/security";
+import { stripeService } from "./stripeService";
 
 const users: Map<string, { id: string; email: string; name: string; password: string }> = new Map();
 users.set("g@g.com", { id: "dev-user", email: "g@g.com", name: "Dev User", password: "g" });
@@ -405,4 +406,107 @@ function generateMockAIResponse(chatType: string, userContent: string) {
   };
 
   return responses[chatType as keyof typeof responses] || responses.concept;
+}
+
+export function registerStripeRoutes(app: Express) {
+  app.get("/api/stripe/publishable-key", async (req, res) => {
+    try {
+      const publishableKey = await stripeService.getPublishableKey();
+      res.json({ publishableKey });
+    } catch (error) {
+      console.error("Failed to get publishable key:", error);
+      res.status(500).json({ error: "Failed to get Stripe configuration" });
+    }
+  });
+
+  app.get("/api/stripe/products", async (req, res) => {
+    try {
+      const products = await stripeService.listProductsWithPrices();
+      
+      const productsMap = new Map();
+      for (const row of products) {
+        if (!productsMap.has(row.product_id)) {
+          productsMap.set(row.product_id, {
+            id: row.product_id,
+            name: row.product_name,
+            description: row.product_description,
+            active: row.product_active,
+            metadata: row.product_metadata,
+            prices: []
+          });
+        }
+        if (row.price_id) {
+          productsMap.get(row.product_id).prices.push({
+            id: row.price_id,
+            unit_amount: row.unit_amount,
+            currency: row.currency,
+            recurring: row.recurring,
+            active: row.price_active,
+          });
+        }
+      }
+      
+      res.json({ data: Array.from(productsMap.values()) });
+    } catch (error) {
+      console.error("Failed to list products:", error);
+      res.status(500).json({ error: "Failed to fetch products" });
+    }
+  });
+
+  app.get("/api/stripe/prices", async (req, res) => {
+    try {
+      const prices = await stripeService.listPrices();
+      res.json({ data: prices });
+    } catch (error) {
+      console.error("Failed to list prices:", error);
+      res.status(500).json({ error: "Failed to fetch prices" });
+    }
+  });
+
+  app.post("/api/stripe/checkout", async (req, res) => {
+    try {
+      const { priceId, email } = req.body;
+      
+      if (!priceId) {
+        return res.status(400).json({ error: "Price ID is required" });
+      }
+
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      
+      const session = await stripeService.createCheckoutSession(
+        null,
+        priceId,
+        `${baseUrl}/checkout/success`,
+        `${baseUrl}/checkout/cancel`,
+        email
+      );
+
+      res.json({ url: session.url });
+    } catch (error) {
+      console.error("Failed to create checkout session:", error);
+      res.status(500).json({ error: "Failed to create checkout session" });
+    }
+  });
+
+  app.post("/api/stripe/portal", async (req, res) => {
+    try {
+      const { customerId } = req.body;
+      
+      if (!customerId) {
+        return res.status(400).json({ error: "Customer ID is required" });
+      }
+
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      
+      const session = await stripeService.createCustomerPortalSession(
+        customerId,
+        `${baseUrl}/projects`
+      );
+
+      res.json({ url: session.url });
+    } catch (error) {
+      console.error("Failed to create portal session:", error);
+      res.status(500).json({ error: "Failed to create billing portal session" });
+    }
+  });
 }

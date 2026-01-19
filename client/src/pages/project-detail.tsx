@@ -175,6 +175,29 @@ export default function ProjectDetail() {
     },
   });
 
+  const { data: stripeProducts } = useQuery<{ data: Array<{ id: string; name: string; prices: Array<{ id: string; unit_amount: number; currency: string; recurring: any }> }> }>({
+    queryKey: ["/api/stripe/products"],
+  });
+
+  const checkoutMutation = useMutation({
+    mutationFn: async (priceId: string) => {
+      const response = await apiRequest("POST", "/api/stripe/checkout", { priceId });
+      return response.json();
+    },
+    onSuccess: (data: { url: string }) => {
+      if (data.url) {
+        window.location.href = data.url;
+      }
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to start checkout. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
@@ -665,8 +688,30 @@ export default function ProjectDetail() {
                                 <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
                               </div>
                             </div>
-                            <Button size="sm" variant="default" data-testid="button-upgrade">
-                              Upgrade
+                            <Button 
+                              size="sm" 
+                              variant="default" 
+                              data-testid="button-upgrade"
+                              disabled={checkoutMutation.isPending}
+                              onClick={() => {
+                                const productionProduct = stripeProducts?.data?.find(p => p.name?.toLowerCase().includes('production'));
+                                const priceId = productionProduct?.prices?.[0]?.id || stripeProducts?.data?.[0]?.prices?.[0]?.id;
+                                if (priceId) {
+                                  checkoutMutation.mutate(priceId);
+                                } else {
+                                  toast({
+                                    title: "No subscription plans available",
+                                    description: "Please configure subscription products in Stripe.",
+                                    variant: "destructive",
+                                  });
+                                }
+                              }}
+                            >
+                              {checkoutMutation.isPending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                "Upgrade"
+                              )}
                             </Button>
                           </div>
                         </div>
