@@ -69,7 +69,7 @@ import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
-import type { Project, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, DesignIntent, SpatialConstraints } from "@shared/schema";
+import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, DesignIntent, SpatialConstraints } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -86,6 +86,7 @@ export default function ProjectDetail() {
   const [activeTab, setActiveTab] = useState("history");
   const [chatLayout, setChatLayout] = useState<"standard" | "compact" | "focused">("standard");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   
   const [generationParams, setGenerationParams] = useState({
     lighting: "natural",
@@ -138,9 +139,14 @@ export default function ProjectDetail() {
     enabled: !!projectId,
   });
 
-  const { data: messages = [], isLoading: messagesLoading } = useQuery<ChatMessageType[]>({
-    queryKey: ["/api/projects", projectId, "messages"],
+  const { data: projectChats = [], isLoading: chatsLoading } = useQuery<ProjectChat[]>({
+    queryKey: ["/api/projects", projectId, "chats"],
     enabled: !!projectId,
+  });
+
+  const { data: messages = [], isLoading: messagesLoading } = useQuery<ChatMessageType[]>({
+    queryKey: ["/api/chats", selectedChatId, "messages"],
+    enabled: !!selectedChatId,
   });
 
   const { data: versions = [] } = useQuery<ProjectVersion[]>({
@@ -148,16 +154,35 @@ export default function ProjectDetail() {
     enabled: !!projectId,
   });
 
+  const createChatMutation = useMutation({
+    mutationFn: async (title: string) => {
+      const response = await apiRequest("POST", `/api/projects/${projectId}/chats`, { title });
+      return response.json();
+    },
+    onSuccess: (newChat: ProjectChat) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
+      setSelectedChatId(newChat.id);
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to create chat. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
   const sendMessageMutation = useMutation({
     mutationFn: async ({ content, attachments }: { content: string; attachments?: FileAttachment[] }) => {
-      const response = await apiRequest("POST", `/api/projects/${projectId}/messages`, {
+      const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
       });
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "messages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
     },
     onError: () => {
@@ -988,58 +1013,143 @@ export default function ProjectDetail() {
               </TabsList>
             </div>
 
-            <TabsContent value="history" className="flex-1 flex flex-col overflow-hidden m-0">
-              <div className="flex-1 flex flex-col overflow-hidden bg-background">
-                <ScrollArea className="flex-1 p-6">
-                  <div className="max-w-4xl mx-auto space-y-8">
-                    <div className="flex items-center justify-between border-b pb-4">
-                      <div>
-                        <h2 className="text-2xl font-bold tracking-tight">Project History</h2>
-                        <p className="text-sm text-muted-foreground">Timeline of your conversation for {project.title}</p>
+            <TabsContent value="history" className="flex-1 flex overflow-hidden m-0">
+              <div className="w-64 border-r bg-muted/30 flex flex-col shrink-0">
+                <div className="p-3 border-b flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">Chats</h3>
+                  <Button 
+                    size="sm" 
+                    variant="ghost"
+                    className="gap-1"
+                    onClick={() => createChatMutation.mutate("New Chat")}
+                    disabled={createChatMutation.isPending}
+                    data-testid="button-new-chat"
+                  >
+                    {createChatMutation.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <>
+                        <span className="text-lg leading-none">+</span>
+                        New
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <ScrollArea className="flex-1">
+                  <div className="p-2 space-y-1">
+                    {chatsLoading ? (
+                      <div className="space-y-2 p-2">
+                        <Skeleton className="h-10 w-full" />
+                        <Skeleton className="h-10 w-full" />
+                        <Skeleton className="h-10 w-full" />
                       </div>
-                      <div className="flex items-center gap-2">
+                    ) : projectChats.length === 0 ? (
+                      <div className="text-center py-8 text-muted-foreground text-sm">
+                        <p>No chats yet</p>
+                        <p className="mt-1">Click "+ New" to start a conversation</p>
+                      </div>
+                    ) : (
+                      projectChats.map((chat) => (
+                        <Button
+                          key={chat.id}
+                          variant={selectedChatId === chat.id ? "secondary" : "ghost"}
+                          className="w-full justify-start text-left h-auto py-2 px-3"
+                          onClick={() => setSelectedChatId(chat.id)}
+                          data-testid={`chat-item-${chat.id}`}
+                        >
+                          <div className="flex flex-col items-start min-w-0 w-full">
+                            <span className="truncate w-full font-medium">{chat.title}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(chat.updatedAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                        </Button>
+                      ))
+                    )}
+                  </div>
+                </ScrollArea>
+              </div>
+
+              <div className="flex-1 flex flex-col overflow-hidden bg-background">
+                {selectedChatId ? (
+                  <>
+                    <div className="border-b px-4 py-3 flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold">
+                          {projectChats.find(c => c.id === selectedChatId)?.title || "Chat"}
+                        </h3>
+                      </div>
+                      <div className="flex items-center gap-1">
                         <Button 
                           variant={chatLayout === "standard" ? "secondary" : "ghost"}
                           size="sm" 
-                          className="gap-2"
                           onClick={() => setChatLayout("standard")}
                         >
                           <Layers className="h-4 w-4" />
-                          Standard
                         </Button>
                         <Button 
                           variant={chatLayout === "compact" ? "secondary" : "ghost"}
                           size="sm" 
-                          className="gap-2"
                           onClick={() => setChatLayout("compact")}
                         >
                           <ListTodo className="h-4 w-4" />
-                          Compact
                         </Button>
                         <Button 
                           variant={chatLayout === "focused" ? "secondary" : "ghost"}
                           size="sm" 
-                          className="gap-2"
                           onClick={() => setChatLayout("focused")}
                         >
                           <Eye className="h-4 w-4" />
-                          Focused
                         </Button>
                       </div>
                     </div>
-
-                    <div className={`space-y-6 ${chatLayout === 'compact' ? 'space-y-2' : ''}`}>
-                      {messages.map((message) => (
-                        <ChatMessage key={message.id} message={message} layout={chatLayout} />
-                      ))}
+                    <ScrollArea className="flex-1 p-4">
+                      <div className={`space-y-6 max-w-4xl mx-auto ${chatLayout === 'compact' ? 'space-y-2' : ''}`}>
+                        {messagesLoading ? (
+                          <div className="space-y-4">
+                            <Skeleton className="h-20 w-full" />
+                            <Skeleton className="h-32 w-full" />
+                          </div>
+                        ) : messages.length === 0 ? (
+                          <div className="text-center py-16 text-muted-foreground">
+                            <p>No messages yet</p>
+                            <p className="text-sm mt-1">Start typing to begin the conversation</p>
+                          </div>
+                        ) : (
+                          messages.map((message) => (
+                            <ChatMessage key={message.id} message={message} layout={chatLayout} />
+                          ))
+                        )}
+                      </div>
+                    </ScrollArea>
+                    <ChatInput
+                      chatType={project.chatType}
+                      onSendMessage={handleSendMessage}
+                      disabled={sendMessageMutation.isPending}
+                    />
+                  </>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground">
+                    <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
+                      <History className="h-8 w-8" />
                     </div>
+                    <h3 className="text-lg font-medium mb-2">Select a chat</h3>
+                    <p className="text-sm text-center max-w-xs">
+                      Choose a chat from the list or create a new one to start a conversation
+                    </p>
+                    <Button
+                      className="mt-4"
+                      onClick={() => createChatMutation.mutate("New Chat")}
+                      disabled={createChatMutation.isPending}
+                      data-testid="button-create-first-chat"
+                    >
+                      {createChatMutation.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                      ) : null}
+                      Create New Chat
+                    </Button>
                   </div>
-                </ScrollArea>
-                <ChatInput
-                  chatType={project.chatType}
-                  onSendMessage={handleSendMessage}
-                  disabled={sendMessageMutation.isPending}
-                />
+                )}
               </div>
             </TabsContent>
 

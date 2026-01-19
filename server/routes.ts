@@ -87,29 +87,88 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/projects/:id/messages", async (req, res) => {
+  app.get("/api/projects/:id/chats", async (req, res) => {
     try {
       const project = await storage.getProject(req.params.id);
       if (!project) {
         return res.status(404).json({ error: "Project not found" });
       }
-      const messages = await storage.getMessages(req.params.id);
+      const chats = await storage.getProjectChats(req.params.id);
+      res.json(chats);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch chats" });
+    }
+  });
+
+  app.post("/api/projects/:id/chats", async (req, res) => {
+    try {
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const chat = await storage.createProjectChat({
+        projectId: req.params.id,
+        title: req.body.title || "New Chat",
+      });
+      res.status(201).json(chat);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create chat" });
+    }
+  });
+
+  app.patch("/api/chats/:chatId", async (req, res) => {
+    try {
+      const chat = await storage.updateProjectChat(req.params.chatId, req.body);
+      if (!chat) {
+        return res.status(404).json({ error: "Chat not found" });
+      }
+      res.json(chat);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update chat" });
+    }
+  });
+
+  app.delete("/api/chats/:chatId", async (req, res) => {
+    try {
+      const deleted = await storage.deleteProjectChat(req.params.chatId);
+      if (!deleted) {
+        return res.status(404).json({ error: "Chat not found" });
+      }
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete chat" });
+    }
+  });
+
+  app.get("/api/chats/:chatId/messages", async (req, res) => {
+    try {
+      const chat = await storage.getProjectChat(req.params.chatId);
+      if (!chat) {
+        return res.status(404).json({ error: "Chat not found" });
+      }
+      const messages = await storage.getMessages(req.params.chatId);
       res.json(messages);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch messages" });
     }
   });
 
-  app.post("/api/projects/:id/messages", async (req, res) => {
+  app.post("/api/chats/:chatId/messages", async (req, res) => {
     try {
       const validatedData = messageSchema.parse(req.body);
-      const project = await storage.getProject(req.params.id);
+      const chat = await storage.getProjectChat(req.params.chatId);
+      if (!chat) {
+        return res.status(404).json({ error: "Chat not found" });
+      }
+      
+      const project = await storage.getProject(chat.projectId);
       if (!project) {
         return res.status(404).json({ error: "Project not found" });
       }
 
       const userMessage = await storage.createMessage({
-        projectId: req.params.id,
+        projectId: chat.projectId,
+        chatId: req.params.chatId,
         role: "user",
         content: validatedData.content,
         attachments: validatedData.attachments,
@@ -117,13 +176,14 @@ export async function registerRoutes(
 
       const aiResponse = generateMockAIResponse(project.chatType, req.body.content);
       const assistantMessage = await storage.createMessage({
-        projectId: req.params.id,
+        projectId: chat.projectId,
+        chatId: req.params.chatId,
         role: "assistant",
         content: aiResponse.content,
         outputs: aiResponse.outputs,
       });
 
-      await storage.updateProject(req.params.id, { status: "active" });
+      await storage.updateProject(chat.projectId, { status: "active" });
 
       res.status(201).json({
         userMessage,

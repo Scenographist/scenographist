@@ -100,9 +100,23 @@ export interface InsertProject {
   lastMessage?: string;
 }
 
+export interface ProjectChat {
+  id: string;
+  projectId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InsertProjectChat {
+  projectId: string;
+  title: string;
+}
+
 export interface ChatMessage {
   id: string;
   projectId: string;
+  chatId: string;
   role: "user" | "assistant";
   content: string;
   attachments?: FileAttachment[];
@@ -112,6 +126,7 @@ export interface ChatMessage {
 
 export interface InsertChatMessage {
   projectId: string;
+  chatId: string;
   role: "user" | "assistant";
   content: string;
   attachments?: FileAttachment[];

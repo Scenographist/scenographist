@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Project, type InsertProject, type ChatMessage, type InsertChatMessage, type ProjectVersion, type Task, type InsertTask, type Sprint } from "@shared/schema";
+import { type User, type InsertUser, type Project, type InsertProject, type ProjectChat, type InsertProjectChat, type ChatMessage, type InsertChatMessage, type ProjectVersion, type Task, type InsertTask, type Sprint } from "@shared/schema";
 import { randomUUID } from "crypto";
 
 export interface IStorage {
@@ -12,7 +12,13 @@ export interface IStorage {
   updateProject(id: string, updates: Partial<Project>): Promise<Project | undefined>;
   deleteProject(id: string): Promise<boolean>;
   
-  getMessages(projectId: string): Promise<ChatMessage[]>;
+  getProjectChats(projectId: string): Promise<ProjectChat[]>;
+  getProjectChat(chatId: string): Promise<ProjectChat | undefined>;
+  createProjectChat(chat: InsertProjectChat): Promise<ProjectChat>;
+  updateProjectChat(id: string, updates: Partial<ProjectChat>): Promise<ProjectChat | undefined>;
+  deleteProjectChat(id: string): Promise<boolean>;
+  
+  getMessages(chatId: string): Promise<ChatMessage[]>;
   createMessage(message: InsertChatMessage): Promise<ChatMessage>;
   
   getVersions(projectId: string): Promise<ProjectVersion[]>;
@@ -31,6 +37,7 @@ export interface IStorage {
 export class MemStorage implements IStorage {
   private users: Map<string, User>;
   private projects: Map<string, Project>;
+  private projectChats: Map<string, ProjectChat>;
   private messages: Map<string, ChatMessage[]>;
   private versions: Map<string, ProjectVersion[]>;
   private tasks: Map<string, Task>;
@@ -39,6 +46,7 @@ export class MemStorage implements IStorage {
   constructor() {
     this.users = new Map();
     this.projects = new Map();
+    this.projectChats = new Map();
     this.messages = new Map();
     this.versions = new Map();
     this.tasks = new Map();
@@ -156,10 +164,57 @@ export class MemStorage implements IStorage {
 
     seedProjects.forEach((p) => this.projects.set(p.id, p));
 
-    this.messages.set("proj-1", [
+    const seedChats: ProjectChat[] = [
+      {
+        id: "chat-1",
+        projectId: "proj-1",
+        title: "Initial Stage Concepts",
+        createdAt: "2026-01-15T10:30:00Z",
+        updatedAt: "2026-01-15T10:35:00Z",
+      },
+      {
+        id: "chat-2",
+        projectId: "proj-1",
+        title: "Lighting Design Ideas",
+        createdAt: "2026-01-16T09:00:00Z",
+        updatedAt: "2026-01-16T11:30:00Z",
+      },
+      {
+        id: "chat-3",
+        projectId: "proj-1",
+        title: "Props and Furniture",
+        createdAt: "2026-01-17T14:00:00Z",
+        updatedAt: "2026-01-17T15:45:00Z",
+      },
+      {
+        id: "chat-4",
+        projectId: "proj-2",
+        title: "Loft Layout Discussion",
+        createdAt: "2026-01-10T09:00:00Z",
+        updatedAt: "2026-01-10T10:30:00Z",
+      },
+      {
+        id: "chat-5",
+        projectId: "proj-3",
+        title: "Chase Scene Environment",
+        createdAt: "2026-01-05T15:20:00Z",
+        updatedAt: "2026-01-05T15:28:00Z",
+      },
+      {
+        id: "chat-6",
+        projectId: "proj-3",
+        title: "Neon Signage Designs",
+        createdAt: "2026-01-12T10:00:00Z",
+        updatedAt: "2026-01-12T12:00:00Z",
+      },
+    ];
+    seedChats.forEach((c) => this.projectChats.set(c.id, c));
+
+    this.messages.set("chat-1", [
       {
         id: "msg-1",
         projectId: "proj-1",
+        chatId: "chat-1",
         role: "user",
         content: "Generate a minimal stage design for Hamlet with strong vertical elements and dramatic lighting.",
         createdAt: "2026-01-15T10:32:00Z",
@@ -167,6 +222,7 @@ export class MemStorage implements IStorage {
       {
         id: "msg-2",
         projectId: "proj-1",
+        chatId: "chat-1",
         role: "assistant",
         content: "I've generated several concept renders for your Hamlet stage design. The designs feature tall monolithic structures that create a sense of isolation and psychological depth. The lighting scheme uses sharp contrasts with pools of light against deep shadows.",
         outputs: [
@@ -189,10 +245,11 @@ export class MemStorage implements IStorage {
       },
     ]);
 
-    this.messages.set("proj-3", [
+    this.messages.set("chat-5", [
       {
         id: "msg-5",
         projectId: "proj-3",
+        chatId: "chat-5",
         role: "user",
         content: "Create a cyberpunk cityscape interior for a chase scene. Needs multiple levels and escape routes.",
         createdAt: "2026-01-05T15:22:00Z",
@@ -200,6 +257,7 @@ export class MemStorage implements IStorage {
       {
         id: "msg-6",
         projectId: "proj-3",
+        chatId: "chat-5",
         role: "assistant",
         content: "Here are the initial concepts for your cyberpunk chase scene set. I've incorporated multi-level platforms, neon signage, and various escape routes including fire escapes and maintenance tunnels.",
         outputs: [
@@ -459,8 +517,49 @@ export class MemStorage implements IStorage {
     return this.projects.delete(id);
   }
 
-  async getMessages(projectId: string): Promise<ChatMessage[]> {
-    return this.messages.get(projectId) || [];
+  async getProjectChats(projectId: string): Promise<ProjectChat[]> {
+    return Array.from(this.projectChats.values())
+      .filter(chat => chat.projectId === projectId)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }
+
+  async getProjectChat(chatId: string): Promise<ProjectChat | undefined> {
+    return this.projectChats.get(chatId);
+  }
+
+  async createProjectChat(insertChat: InsertProjectChat): Promise<ProjectChat> {
+    const id = `chat-${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const chat: ProjectChat = {
+      ...insertChat,
+      id,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.projectChats.set(id, chat);
+    return chat;
+  }
+
+  async updateProjectChat(id: string, updates: Partial<ProjectChat>): Promise<ProjectChat | undefined> {
+    const chat = this.projectChats.get(id);
+    if (!chat) return undefined;
+    
+    const updated: ProjectChat = {
+      ...chat,
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+    this.projectChats.set(id, updated);
+    return updated;
+  }
+
+  async deleteProjectChat(id: string): Promise<boolean> {
+    this.messages.delete(id);
+    return this.projectChats.delete(id);
+  }
+
+  async getMessages(chatId: string): Promise<ChatMessage[]> {
+    return this.messages.get(chatId) || [];
   }
 
   async createMessage(insertMessage: InsertChatMessage): Promise<ChatMessage> {
@@ -471,9 +570,11 @@ export class MemStorage implements IStorage {
       createdAt: new Date().toISOString(),
     };
     
-    const projectMessages = this.messages.get(insertMessage.projectId) || [];
-    projectMessages.push(message);
-    this.messages.set(insertMessage.projectId, projectMessages);
+    const chatMessages = this.messages.get(insertMessage.chatId) || [];
+    chatMessages.push(message);
+    this.messages.set(insertMessage.chatId, chatMessages);
+    
+    await this.updateProjectChat(insertMessage.chatId, {});
     
     return message;
   }
