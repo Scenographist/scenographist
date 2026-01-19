@@ -27,7 +27,7 @@ function Router() {
       </Route>
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/projects" component={Projects} />
-      <Route path="/projects/new" component={NewProject} />
+      <Route path="/projects/new" component={Dashboard} />
       <Route path="/projects/:id" component={ProjectDetail} />
       <Route path="/apps" component={AppsPage} />
       <Route path="/files" component={FilesPage} />

@@ -175,9 +175,9 @@ export default function Dashboard() {
       <div className="flex-1 flex flex-col items-center justify-center p-6">
         <div className="max-w-2xl w-full text-center space-y-6">
           <div className="space-y-2">
-            <h1 className="text-3xl font-semibold tracking-tight">What can I help you design?</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">Start a new project</h1>
             <p className="text-muted-foreground">
-              Describe your scenography vision and let AI bring it to life
+              Describe your scenography vision and let AI help bring it to life
             </p>
           </div>
           
