@@ -195,8 +195,8 @@ function KanbanColumn({ status, tasks, onStatusChange }: { status: TaskStatus; t
   const totalPoints = columnTasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
 
   return (
-    <div className="flex-1 min-w-[280px] max-w-[320px] flex flex-col">
-      <div className="flex items-center justify-between gap-2 px-2 py-3 border-b">
+    <div className="flex-1 min-w-full sm:min-w-[280px] sm:max-w-[320px] flex flex-col">
+      <div className="flex items-center justify-between gap-2 px-2 py-3 border-b bg-background/50 sticky top-0 z-10">
         <div className="flex items-center gap-2">
           {statusIcons[status]}
           <span className="font-medium text-sm">{taskStatusInfo[status].name}</span>
@@ -652,13 +652,13 @@ export default function TasksPage() {
       </div>
 
       {view === "kanban" ? (
-        <div className="flex-1 overflow-x-auto">
+        <div className="flex-1 overflow-y-auto sm:overflow-x-auto">
           <DndContext 
             sensors={sensors}
             collisionDetection={closestCenter}
             onDragEnd={handleDragEnd}
           >
-            <div className="flex gap-3 p-4 min-w-max h-full">
+            <div className="flex flex-col sm:flex-row gap-6 sm:gap-3 p-4 min-w-full sm:min-w-max h-full">
               {statusColumns.map((status) => (
                 <KanbanColumn
                   key={status}
