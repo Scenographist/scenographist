@@ -1,5 +1,21 @@
 import { useState, useRef, useEffect } from "react";
-import { AudioLines, Paperclip, Square, Sparkles, ChevronDown } from "lucide-react";
+import { AudioLines, Paperclip, Square, Sparkles, ChevronDown, Check, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
+import { chatTypeInfo } from "@shared/schema";
+import type { ChatType } from "@shared/schema";
 
 declare global {
   interface Window {
@@ -16,20 +32,22 @@ interface SpeechRecognitionEvent {
 interface SpeechRecognitionErrorEvent {
   error: string;
 }
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 
 export default function VoicePage() {
   const [isRecording, setIsRecording] = useState(false);
   const [transcript, setTranscript] = useState("");
-  const [selectedModel, setSelectedModel] = useState("Auto");
+  const [selectedChatType, setSelectedChatType] = useState<ChatType>("concept");
+  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const recognitionRef = useRef<any>(null);
+
+  const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
+    concept: Sparkles,
+    studio: Sparkles,
+    production: Sparkles,
+  };
+
+  const TierIcon = chatTypeIcons[selectedChatType];
+  const chatFeatures = chatTypeInfo[selectedChatType];
 
   useEffect(() => {
     if (typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) {
@@ -137,25 +155,75 @@ export default function VoicePage() {
               data-testid="textarea-voice-transcript"
             />
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="rounded-full h-8 px-3 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" data-testid="dropdown-model-select">
-                  <Sparkles className="h-4 w-4" />
-                  {selectedModel}
+            <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
+              <PopoverTrigger asChild>
+                <Button 
+                  variant="outline" 
+                  className="rounded-full h-8 px-3 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" 
+                  data-testid="button-tier-selector"
+                >
+                  <TierIcon className="h-4 w-4 shrink-0" />
+                  <span className="capitalize">{selectedChatType}</span>
                   <ChevronDown className="h-3 w-3" />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {models.map((model) => (
-                  <DropdownMenuItem
-                    key={model}
-                    onClick={() => setSelectedModel(model)}
-                  >
-                    {model}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </PopoverTrigger>
+              <PopoverContent 
+                align="center" 
+                side="top"
+                sideOffset={8}
+                className="w-80 p-0"
+                data-testid="popover-tier-options"
+              >
+                <div className="p-2 space-y-1">
+                  {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
+                    ([key, info]) => {
+                      const Icon = chatTypeIcons[key];
+                      return (
+                        <button
+                          key={key}
+                          className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
+                            selectedChatType === key ? "bg-accent" : ""
+                          }`}
+                          onClick={() => {
+                            setSelectedChatType(key);
+                            setTierPopoverOpen(false);
+                          }}
+                          data-testid={`option-tier-${key}`}
+                        >
+                          <Icon className="h-5 w-5 mt-0.5 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium">{info.name}</span>
+                              {selectedChatType === key && (
+                                <Check className="h-4 w-4 text-primary" />
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {info.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+                <Separator />
+                <div className="p-3">
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-md bg-muted">
+                    <div className="flex items-center gap-2">
+                      <Users className="h-4 w-4" />
+                      <div>
+                        <p className="text-sm font-medium">Production</p>
+                        <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
+                      </div>
+                    </div>
+                    <Button size="sm" variant="default" data-testid="button-upgrade">
+                      Upgrade
+                    </Button>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
 
             <Button
               size="icon"
