@@ -149,7 +149,7 @@ export function AppSidebar() {
               </CollapsibleTrigger>
             </SidebarGroupLabel>
             <CollapsibleContent>
-              <SidebarGroupContent>
+              <SidebarGroupContent className="relative ml-4 border-l border-muted/30">
                 <SidebarMenu>
                   {isLoading ? (
                     [1, 2, 3].map((i) => (
@@ -162,7 +162,7 @@ export function AppSidebar() {
                     ))
                   ) : visibleProjects.length === 0 ? (
                     <SidebarMenuItem>
-                      <div className="px-2 py-4 text-center text-sm text-muted-foreground ml-4">
+                      <div className="px-2 py-4 text-center text-sm text-muted-foreground">
                         No projects yet
                       </div>
                     </SidebarMenuItem>
@@ -175,11 +175,11 @@ export function AppSidebar() {
                             <SidebarMenuButton
                               asChild
                               isActive={location === `/projects/${project.id}`}
-                              className="ml-4"
+                              className="ml-0"
                             >
                               <Link href={`/projects/${project.id}`} data-testid={`link-project-${project.id}`}>
                                 <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                                <span className="truncate">{project.title}</span>
+                                <span className="truncate ml-[-4px]">{project.title}</span>
                               </Link>
                             </SidebarMenuButton>
                           </SidebarMenuItem>
@@ -188,7 +188,7 @@ export function AppSidebar() {
                       {hasMoreProjects && (
                         <SidebarMenuItem>
                           <SidebarMenuButton 
-                            className="ml-4 text-muted-foreground"
+                            className="ml-0 text-muted-foreground"
                             onClick={() => setVisibleCount(prev => prev + 5)}
                             data-testid="button-see-more-projects"
                           >
@@ -206,7 +206,7 @@ export function AppSidebar() {
 
         <SidebarGroup>
           <SidebarGroupLabel>Recent Chats</SidebarGroupLabel>
-          <SidebarGroupContent>
+          <SidebarGroupContent className="relative ml-4 border-l border-muted/30">
             <SidebarMenu>
               {isLoading ? (
                 [1, 2, 3].map((i) => (
@@ -235,7 +235,7 @@ export function AppSidebar() {
                           isActive={location === `/projects/${project.id}`}
                         >
                           <Link href={`/projects/${project.id}`} data-testid={`link-recent-chat-${project.id}`}>
-                            <div className="flex flex-col min-w-0">
+                            <div className="flex flex-col min-w-0 ml-2">
                               <span className="truncate text-sm font-medium">{project.title}</span>
                               {project.lastMessage && (
                                 <span className="truncate text-[10px] text-muted-foreground">
