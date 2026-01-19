@@ -1077,60 +1077,62 @@ export default function ProjectDetail() {
               </div>
             </TabsContent>
 
-            <TabsContent value="outputs" className="flex-1 overflow-auto m-0 p-4">
-              {allOutputs.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-center">
-                  <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
-                    <Image className="h-8 w-8 text-muted-foreground" />
+            <TabsContent value="outputs" className="flex-1 overflow-auto m-0">
+              <div className="max-w-5xl mx-auto p-4">
+                {allOutputs.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
+                      <Image className="h-8 w-8 text-muted-foreground" />
+                    </div>
+                    <h3 className="text-lg font-medium mb-2">No outputs yet</h3>
+                    <p className="text-muted-foreground">
+                      Start a conversation to generate AI outputs
+                    </p>
                   </div>
-                  <h3 className="text-lg font-medium mb-2">No outputs yet</h3>
-                  <p className="text-muted-foreground">
-                    Start a conversation to generate AI outputs
-                  </p>
-                </div>
-              ) : (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-w-5xl mx-auto">
-                  {allOutputs.map((output) => (
-                    <Card key={output.id} className="overflow-hidden">
-                      <div className="aspect-video bg-muted relative">
-                        {output.type === "image" && (
-                          <img
-                            src={output.url}
-                            alt={output.prompt}
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                        {output.type !== "image" && (
-                          <div className="flex items-center justify-center h-full">
-                            <Box className="h-12 w-12 text-muted-foreground" />
-                          </div>
-                        )}
-                        <Badge className="absolute top-2 right-2">
-                          {output.type.toUpperCase()}
-                        </Badge>
-                      </div>
-                      <CardContent className="p-3">
-                        <p className="text-sm text-muted-foreground truncate">
-                          {output.prompt}
-                        </p>
-                        <div className="flex items-center justify-between mt-2">
-                          <span className="text-xs text-muted-foreground">
-                            {output.resolution || output.format}
-                          </span>
-                          <Button variant="ghost" size="sm">
-                            <Download className="h-3 w-3 mr-1" />
-                            Download
-                          </Button>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-w-5xl mx-auto">
+                    {allOutputs.map((output) => (
+                      <Card key={output.id} className="overflow-hidden">
+                        <div className="aspect-video bg-muted relative">
+                          {output.type === "image" && (
+                            <img
+                              src={output.url}
+                              alt={output.prompt}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                          {output.type !== "image" && (
+                            <div className="flex items-center justify-center h-full">
+                              <Box className="h-12 w-12 text-muted-foreground" />
+                            </div>
+                          )}
+                          <Badge className="absolute top-2 right-2">
+                            {output.type.toUpperCase()}
+                          </Badge>
                         </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              )}
+                        <CardContent className="p-3">
+                          <p className="text-sm text-muted-foreground truncate">
+                            {output.prompt}
+                          </p>
+                          <div className="flex items-center justify-between mt-2">
+                            <span className="text-xs text-muted-foreground">
+                              {output.resolution || output.format}
+                            </span>
+                            <Button variant="ghost" size="sm">
+                              <Download className="h-3 w-3 mr-1" />
+                              Download
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </div>
             </TabsContent>
 
-            <TabsContent value="cad" className="flex-1 overflow-auto m-0 p-4">
-              <div className="max-w-3xl mx-auto space-y-6">
+            <TabsContent value="cad" className="flex-1 overflow-auto m-0">
+              <div className="max-w-3xl mx-auto p-4 space-y-6">
                 <Card className="border-none shadow-none bg-transparent">
                   <CardHeader className="px-0 pt-0">
                     <CardTitle className="text-lg flex items-center gap-2">
@@ -1218,8 +1220,8 @@ export default function ProjectDetail() {
               </div>
             </TabsContent>
 
-            <TabsContent value="versions" className="flex-1 overflow-auto m-0 p-4">
-              <div className="max-w-3xl mx-auto space-y-4">
+            <TabsContent value="versions" className="flex-1 overflow-auto m-0">
+              <div className="max-w-3xl mx-auto p-4 space-y-4">
                 {versions.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-16 text-center">
                     <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
