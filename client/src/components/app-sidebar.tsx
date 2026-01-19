@@ -22,6 +22,10 @@ import {
   LayoutGrid,
   PenLine,
   AudioLines,
+  MoreVertical,
+  Pencil,
+  Pin,
+  Trash2,
 } from "lucide-react";
 import {
   Sidebar,
@@ -51,6 +55,12 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { Project, ProjectCategory } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
@@ -79,6 +89,32 @@ export function AppSidebar() {
 
   const visibleProjects = projects.slice(0, visibleCount);
   const hasMoreProjects = projects.length > visibleCount;
+
+  // Group projects for "History" section
+  const groupedProjects = projects.reduce((acc, project) => {
+    const date = new Date(project.updatedAt || project.createdAt || "");
+    const now = new Date();
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+
+    let group = "January"; // Default based on screenshot
+    if (date.toDateString() === now.toDateString()) {
+      group = "Today";
+    } else if (date.toDateString() === yesterday.toDateString()) {
+      group = "Yesterday";
+    } else if (date.getMonth() === 0) {
+      group = "January";
+    } else {
+      group = date.toLocaleString('default', { month: 'long' });
+    }
+
+    if (!acc[group]) acc[group] = [];
+    acc[group].push(project);
+    return acc;
+  }, {} as Record<string, Project[]>);
+
+  // Define group order
+  const groupOrder = ["Today", "Yesterday", "January"]; // Simplified based on screenshots
 
   return (
     <Sidebar>
@@ -214,13 +250,16 @@ export function AppSidebar() {
         </Collapsible>
 
         <SidebarGroup>
-          <SidebarGroupLabel>Recent Chats</SidebarGroupLabel>
+          <SidebarGroupLabel className="flex items-center gap-2">
+            <History className="h-4 w-4" />
+            History
+          </SidebarGroupLabel>
           <SidebarGroupContent className="relative ml-4 border-l border-muted/30">
             <SidebarMenu>
               {isLoading ? (
                 [1, 2, 3].map((i) => (
                   <SidebarMenuItem key={i}>
-                    <div className="flex items-center gap-2 px-2 py-1.5">
+                    <div className="flex items-center gap-2 px-2 py-1.5 ml-4">
                       <Skeleton className="h-4 w-4 rounded" />
                       <Skeleton className="h-4 flex-1" />
                     </div>
@@ -228,35 +267,70 @@ export function AppSidebar() {
                 ))
               ) : projects.length === 0 ? (
                 <SidebarMenuItem>
-                  <div className="px-2 py-4 text-center text-sm text-muted-foreground">
-                    No recent chats
+                  <div className="px-2 py-4 text-center text-sm text-muted-foreground ml-4">
+                    No history yet
                   </div>
                 </SidebarMenuItem>
               ) : (
-                projects
-                  .sort((a, b) => new Date(b.updatedAt || b.createdAt || "").getTime() - new Date(a.updatedAt || a.createdAt || "").getTime())
-                  .slice(0, 5)
-                  .map((project) => {
+                <>
+                  {groupOrder.map((groupName) => {
+                    const groupItems = groupedProjects[groupName];
+                    if (!groupItems?.length) return null;
+
                     return (
-                      <SidebarMenuItem key={`recent-${project.id}`}>
-                        <SidebarMenuButton
-                          asChild
-                          isActive={location === `/projects/${project.id}`}
-                        >
-                          <Link href={`/projects/${project.id}`} data-testid={`link-recent-chat-${project.id}`}>
-                            <div className="flex flex-col min-w-0 ml-2">
-                              <span className="truncate text-sm font-medium">{project.title}</span>
-                              {project.lastMessage && (
-                                <span className="truncate text-[10px] text-muted-foreground">
-                                  {project.lastMessage}
-                                </span>
-                              )}
+                      <div key={groupName} className="space-y-1 mt-2">
+                        <div className="px-4 py-1.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                          {groupName}
+                        </div>
+                        {groupItems.slice(0, groupName === "January" ? 8 : 5).map((project) => (
+                          <SidebarMenuItem key={`history-${project.id}`}>
+                            <div className="group/item flex items-center pr-2">
+                              <SidebarMenuButton
+                                asChild
+                                isActive={location === `/projects/${project.id}`}
+                                className="flex-1 ml-0"
+                              >
+                                <Link href={`/projects/${project.id}`} data-testid={`link-history-${project.id}`}>
+                                  <span className="truncate ml-2">{project.title}</span>
+                                </Link>
+                              </SidebarMenuButton>
+
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <button 
+                                    className="p-1 opacity-0 group-hover/item:opacity-100 transition-opacity hover:bg-muted rounded"
+                                    data-testid={`button-history-menu-${project.id}`}
+                                  >
+                                    <MoreVertical className="h-3.5 w-3.5 text-muted-foreground" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-40">
+                                  <DropdownMenuItem className="gap-2">
+                                    <Pencil className="h-4 w-4" />
+                                    <span>Rename</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem className="gap-2">
+                                    <Pin className="h-4 w-4" />
+                                    <span>Pin</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem className="gap-2 text-destructive">
+                                    <Trash2 className="h-4 w-4" />
+                                    <span>Delete</span>
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
                             </div>
-                          </Link>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
+                          </SidebarMenuItem>
+                        ))}
+                      </div>
                     );
-                  })
+                  })}
+                  <SidebarMenuItem>
+                    <SidebarMenuButton className="ml-0 text-muted-foreground mt-1" data-testid="button-see-all-history">
+                      <span className="ml-2">See all</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </>
               )}
             </SidebarMenu>
           </SidebarGroupContent>
