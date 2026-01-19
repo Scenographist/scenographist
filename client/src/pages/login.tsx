@@ -241,7 +241,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   };
 
   const handleSocialLogin = (provider: string) => {
-    if (provider === "Google") {
+    if (provider === "Google" || provider === "X") {
       window.location.href = "/api/login";
       return;
     }
