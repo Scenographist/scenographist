@@ -39,6 +39,10 @@ client/
 server/
 ├── routes.ts            # API routes
 ├── storage.ts           # In-memory storage
+├── stripeClient.ts      # Stripe credential management
+├── stripeService.ts     # Stripe service layer
+├── webhookHandlers.ts   # Stripe webhook processing
+├── seed-products.ts     # Script to create Stripe products
 ├── middleware/
 │   └── security.ts      # Rate limiting, security headers, input sanitization
 └── index.ts
@@ -73,6 +77,17 @@ shared/
 1. **Concept** - Unlimited image renders, basic video, limited CAD
 2. **Studio** - High-fidelity images, unlimited SD video, full CAD
 3. **Production** - Team collaboration, custom features, priority support
+
+## Stripe Integration
+
+- **Subscription Plans**: Concept ($19/mo), Studio ($49/mo), Production ($99/mo)
+- **Checkout Flow**: Upgrade button triggers Stripe Checkout session
+- **Webhook Route**: `/api/stripe/webhook` - handles payment events (registered before express.json)
+- **Products API**: `/api/stripe/products` - lists available subscription products
+- **Portal API**: `/api/stripe/portal` - redirects to Stripe billing portal
+- **Sync**: stripe-replit-sync manages schema and data synchronization
+
+To create/recreate products: `npx tsx server/seed-products.ts`
 
 ## Design System
 
