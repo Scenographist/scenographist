@@ -22,6 +22,7 @@ import {
   FolderKanban,
   LayoutGrid,
   PenLine,
+  PenTool,
   AudioLines,
   MoreVertical,
   Pencil,
