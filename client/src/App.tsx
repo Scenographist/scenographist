@@ -7,7 +7,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { PenLine, Menu } from "lucide-react";
+import { PenLine, Menu, Home } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -60,15 +60,15 @@ function App() {
                   <div className="hidden md:block">
                     <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
                   </div>
-                  <Link href="/projects/new">
+                  <Link href="/dashboard">
                     <Button 
                       variant="outline" 
                       size="default"
                       className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
-                      data-testid="button-new-project-header"
+                      data-testid="button-home-header"
                     >
-                      <PenLine className="h-4 w-4 shrink-0" />
-                      <span className="hidden sm:inline">New Project</span>
+                      <Home className="h-4 w-4 shrink-0" />
+                      <span className="hidden sm:inline text-sm">Home</span>
                     </Button>
                   </Link>
                 </header>
