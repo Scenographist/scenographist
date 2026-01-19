@@ -88,6 +88,16 @@ export function AppSidebar() {
     queryKey: ["/api/projects"],
   });
 
+  const renameMutation = useMutation({
+    mutationFn: async ({ id, title }: { id: string; title: string }) => {
+      const response = await apiRequest("PATCH", `/api/projects/${id}`, { title });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+    },
+  });
+
   const filteredProjects = projects.filter(project => 
     project.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
@@ -312,15 +322,24 @@ export function AppSidebar() {
                                   </button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-40">
-                                  <DropdownMenuItem className="gap-2">
+                                  <DropdownMenuItem 
+                                    className="gap-2 cursor-pointer"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const newTitle = window.prompt("Enter new project title:", project.title);
+                                      if (newTitle && newTitle !== project.title) {
+                                        renameMutation.mutate({ id: project.id, title: newTitle });
+                                      }
+                                    }}
+                                  >
                                     <Pencil className="h-4 w-4" />
                                     <span>Rename</span>
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem className="gap-2">
+                                  <DropdownMenuItem className="gap-2 cursor-pointer">
                                     <Pin className="h-4 w-4" />
                                     <span>Pin</span>
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem className="gap-2 text-destructive">
+                                  <DropdownMenuItem className="gap-2 text-destructive cursor-pointer">
                                     <Trash2 className="h-4 w-4" />
                                     <span>Delete</span>
                                   </DropdownMenuItem>
