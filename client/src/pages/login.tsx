@@ -1,8 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Sparkles, Mail } from "lucide-react";
+import { Mail } from "lucide-react";
 import { SiGoogle, SiX } from "react-icons/si";
+import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
 
 export default function LoginPage() {
   const handleLogin = () => {
@@ -13,10 +14,14 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-background p-4">
       <Card className="w-full max-w-sm p-8">
         <div className="text-center mb-8">
-          <div className="w-12 h-12 rounded-lg bg-primary flex items-center justify-center mx-auto mb-4">
-            <Sparkles className="h-6 w-6 text-primary-foreground" />
+          <div className="flex items-center justify-center mx-auto mb-4">
+            <img 
+              src={logoUrl} 
+              alt="Scenographist Logo" 
+              className="h-16 w-auto"
+              data-testid="img-logo"
+            />
           </div>
-          <h1 className="text-2xl font-semibold">Scenographist</h1>
           <p className="text-sm text-muted-foreground mt-1">Sign in to continue</p>
         </div>
 
