@@ -82,16 +82,21 @@ const mockUser = {
 export function AppSidebar() {
   const [location] = useLocation();
   const [visibleCount, setVisibleCount] = useState(5);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const { data: projects = [], isLoading } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
 
-  const visibleProjects = projects.slice(0, visibleCount);
-  const hasMoreProjects = projects.length > visibleCount;
+  const filteredProjects = projects.filter(project => 
+    project.title.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const visibleProjects = filteredProjects.slice(0, visibleCount);
+  const hasMoreProjects = filteredProjects.length > visibleCount;
 
   // Group projects for "History" section
-  const groupedProjects = projects.reduce((acc, project) => {
+  const groupedProjects = filteredProjects.reduce((acc, project) => {
     const date = new Date(project.updatedAt || project.createdAt || "");
     const now = new Date();
     const yesterday = new Date(now);
@@ -140,6 +145,8 @@ export function AppSidebar() {
                 placeholder="Search"
                 className="pl-9 bg-muted/50 border-0 rounded-full"
                 data-testid="input-search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
           </SidebarGroupContent>
