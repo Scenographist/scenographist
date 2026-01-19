@@ -546,19 +546,19 @@ export default function ProjectDetail() {
             </div>
           )}
           
-          <div className="border-t bg-background p-4">
+          <div className="bg-background p-4 pt-0">
             <div className="max-w-3xl mx-auto">
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background px-2 py-2">
+              <div className="flex items-center gap-3">
+                <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background px-4 py-1.5 min-h-[52px]">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="shrink-0 rounded-full"
+                        className="shrink-0 rounded-full h-8 w-8 hover:bg-muted"
                         data-testid="button-attach"
                       >
-                        <Paperclip className="h-4 w-4" />
+                        <Paperclip className="h-4 w-5" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-64 p-2">
@@ -609,22 +609,22 @@ export default function ProjectDetail() {
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    className="resize-none border-0 focus-visible:ring-0 text-sm font-mono flex-1"
+                    className="resize-none border-0 focus-visible:ring-0 text-sm font-mono flex-1 bg-transparent py-2.5 min-h-[40px]"
                     rows={1}
                     data-testid="textarea-message"
                   />
                   
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
                       <PopoverTrigger asChild>
                         <Button 
                           variant="outline" 
                           size="sm"
-                          className="rounded-full flex items-center justify-center gap-1.5"
+                          className="rounded-full flex items-center justify-center gap-1.5 h-9 px-4 border-muted-foreground/20 hover:bg-muted"
                           data-testid="button-tier-selector"
                         >
-                          <TierIcon className="h-4 w-4 shrink-0" />
-                          <span className="capitalize hidden sm:inline text-xs font-medium">{project.chatType}</span>
+                          <TierIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="capitalize hidden sm:inline text-xs font-semibold">{project.chatType}</span>
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent 
@@ -677,7 +677,7 @@ export default function ProjectDetail() {
                       size="icon"
                       disabled={!message.trim() || sendMessageMutation.isPending}
                       onClick={handleSubmit}
-                      className="rounded-full shrink-0"
+                      className="rounded-full shrink-0 h-8 w-8 bg-accent/20 text-accent hover:bg-accent/30 border-0"
                       data-testid="button-send"
                     >
                       {sendMessageMutation.isPending ? (
@@ -694,10 +694,10 @@ export default function ProjectDetail() {
                     <Button 
                       variant="outline" 
                       size="icon" 
-                      className="rounded-full shrink-0"
+                      className="rounded-full shrink-0 h-10 w-10 border-muted-foreground/20 hover:bg-muted"
                       data-testid="button-parameters"
                     >
-                      <Settings2 className="h-4 w-4" />
+                      <Settings2 className="h-5 w-5" />
                     </Button>
                   </SheetTrigger>
                   <SheetContent className="w-80 sm:w-96">
@@ -750,6 +750,9 @@ export default function ProjectDetail() {
                   </SheetContent>
                 </Sheet>
               </div>
+              <p className="text-[10px] text-muted-foreground text-center mt-2 font-medium tracking-tight">
+                AI-powered scenography for set design, architecture, and film visualization
+              </p>
             </div>
           </div>
         </div>
