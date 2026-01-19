@@ -313,41 +313,6 @@ export default function ProjectDetail() {
 
                     <SettingsTabsContent value="assets" className="space-y-4 mt-0">
                       <Accordion type="multiple" defaultValue={["images"]} className="w-full">
-                        <AccordionItem value="uploads">
-                          <AccordionTrigger className="text-sm py-2" data-testid="accordion-uploads">
-                            <div className="flex items-center gap-2">
-                              <Upload className="h-4 w-4" />
-                              Uploads
-                            </div>
-                          </AccordionTrigger>
-                          <AccordionContent className="space-y-3 pt-2">
-                            <div 
-                              className="border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center gap-2 hover:bg-muted/50 transition-colors cursor-pointer"
-                              onClick={() => document.getElementById('sidebar-file-upload')?.click()}
-                              data-testid="sidebar-upload-zone"
-                            >
-                              <Upload className="h-8 w-8 text-muted-foreground" />
-                              <div className="text-center">
-                                <p className="text-sm font-medium">Upload a file</p>
-                                <p className="text-xs text-muted-foreground">Drag and drop or click to browse</p>
-                              </div>
-                              <input 
-                                id="sidebar-file-upload"
-                                type="file" 
-                                className="hidden" 
-                                onChange={(e) => {
-                                  if (e.target.files && e.target.files.length > 0) {
-                                    toast({
-                                      title: "File Uploaded",
-                                      description: `${e.target.files[0].name} has been added to your project assets.`,
-                                    });
-                                  }
-                                }}
-                              />
-                            </div>
-                          </AccordionContent>
-                        </AccordionItem>
-
                         <AccordionItem value="images">
                           <AccordionTrigger className="text-sm py-2" data-testid="accordion-images">
                             <div className="flex items-center gap-2">
