@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import logoImage from "@assets/logo-light@2x_1768752514901.webp";
@@ -69,12 +70,14 @@ const mockUser = {
 
 export function AppSidebar() {
   const [location] = useLocation();
+  const [visibleCount, setVisibleCount] = useState(5);
 
   const { data: projects = [], isLoading } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
 
-  const recentProjects = projects.slice(0, 5);
+  const visibleProjects = projects.slice(0, visibleCount);
+  const hasMoreProjects = projects.length > visibleCount;
 
   return (
     <Sidebar>
@@ -157,7 +160,7 @@ export function AppSidebar() {
                         </div>
                       </SidebarMenuItem>
                     ))
-                  ) : recentProjects.length === 0 ? (
+                  ) : visibleProjects.length === 0 ? (
                     <SidebarMenuItem>
                       <div className="px-2 py-4 text-center text-sm text-muted-foreground ml-4">
                         No projects yet
@@ -165,7 +168,7 @@ export function AppSidebar() {
                     </SidebarMenuItem>
                   ) : (
                     <>
-                      {recentProjects.map((project) => {
+                      {visibleProjects.map((project) => {
                         const Icon = categoryIcons[project.category];
                         return (
                           <SidebarMenuItem key={project.id}>
@@ -182,13 +185,17 @@ export function AppSidebar() {
                           </SidebarMenuItem>
                         );
                       })}
-                      <SidebarMenuItem>
-                        <SidebarMenuButton asChild className="ml-4 text-muted-foreground">
-                          <Link href="/projects" data-testid="link-see-all-projects">
-                            <span>See all</span>
-                          </Link>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
+                      {hasMoreProjects && (
+                        <SidebarMenuItem>
+                          <SidebarMenuButton 
+                            className="ml-4 text-muted-foreground"
+                            onClick={() => setVisibleCount(prev => prev + 5)}
+                            data-testid="button-see-more-projects"
+                          >
+                            <span>See more</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      )}
                     </>
                   )}
                 </SidebarMenu>
