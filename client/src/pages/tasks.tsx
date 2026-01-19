@@ -4,13 +4,8 @@ import {
   Plus,
   LayoutGrid,
   List,
-  Filter,
   Search,
-  ChevronDown,
   Calendar,
-  User,
-  Tag,
-  Clock,
   AlertCircle,
   CheckCircle2,
   Circle,
@@ -22,15 +17,16 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -404,6 +400,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Create New Task</DialogTitle>
+          <DialogDescription>Add a new task to your project backlog.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 pt-4">
           <div className="space-y-2">
@@ -513,7 +510,7 @@ export default function TasksPage() {
 
   const filteredTasks = tasks.filter((task) =>
     task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    task.description.toLowerCase().includes(searchQuery.toLowerCase())
+    (task.description ?? "").toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   if (tasksLoading) {
