@@ -241,6 +241,10 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   };
 
   const handleSocialLogin = (provider: string) => {
+    if (provider === "Google") {
+      window.location.href = "/api/login";
+      return;
+    }
     toast({
       title: "Coming Soon",
       description: `${provider} login will be available soon.`,
