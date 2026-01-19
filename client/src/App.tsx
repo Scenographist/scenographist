@@ -43,7 +43,7 @@ function Router() {
   return (
     <Switch>
       <Route path="/">
-        <Redirect to="/dashboard" />
+        <Redirect to="/projects/new" />
       </Route>
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/projects" component={Projects} />
