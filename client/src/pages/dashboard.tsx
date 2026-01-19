@@ -86,6 +86,36 @@ export default function Dashboard() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+
+    const files = Array.from(e.dataTransfer.files);
+    const imageFiles = files.filter(file => file.type.startsWith('image/'));
+
+    if (imageFiles.length > 0) {
+      toast({
+        title: "Images detected",
+        description: `You dropped ${imageFiles.length} image(s). File upload functionality is being integrated.`,
+      });
+    }
+  };
+
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   
@@ -201,7 +231,12 @@ export default function Dashboard() {
         </div>
       </div>
       
-      <div className="border-t bg-background p-4">
+      <div 
+        className={`border-t bg-background p-4 transition-colors ${isDragging ? 'bg-accent/50 ring-2 ring-primary ring-inset' : ''}`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
         <div className="max-w-3xl mx-auto space-y-3">
           <div className="flex items-center gap-2">
             <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
