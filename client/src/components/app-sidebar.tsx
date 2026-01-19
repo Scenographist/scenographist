@@ -352,11 +352,17 @@ export function AppSidebar() {
                       </div>
                     );
                   })}
-                  <SidebarMenuItem>
-                    <SidebarMenuButton className="ml-0 text-muted-foreground mt-1" data-testid="button-see-all-history">
-                      <span className="ml-2">See all</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  {hasMoreProjects && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton 
+                        className="ml-0 text-muted-foreground mt-1 cursor-pointer" 
+                        data-testid="button-see-all-history"
+                        onClick={() => setVisibleCount(prev => prev + 5)}
+                      >
+                        <span className="ml-2">See all</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
                 </>
               )}
             </SidebarMenu>
