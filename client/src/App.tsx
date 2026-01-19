@@ -20,7 +20,6 @@ import SettingsPage from "@/pages/settings";
 import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
-import LandingPage from "@/pages/landing";
 
 function Router() {
   return (
@@ -93,9 +92,18 @@ function AppContent() {
     );
   }
 
+  if (!isAuthenticated) {
+    window.location.href = "/api/login";
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
   return (
     <TooltipProvider>
-      {isAuthenticated ? <AuthenticatedApp /> : <LandingPage />}
+      <AuthenticatedApp />
       <Toaster />
     </TooltipProvider>
   );
