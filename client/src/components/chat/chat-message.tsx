@@ -8,9 +8,10 @@ import type { ChatMessage as ChatMessageType, AIOutput } from "@shared/schema";
 
 interface ChatMessageProps {
   message: ChatMessageType;
+  layout?: "standard" | "compact" | "focused";
 }
 
-export function ChatMessage({ message }: ChatMessageProps) {
+export function ChatMessage({ message, layout = "standard" }: ChatMessageProps) {
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
 
   const isUser = message.role === "user";
@@ -39,6 +40,21 @@ export function ChatMessage({ message }: ChatMessageProps) {
         return <Box className="h-4 w-4" />;
     }
   };
+
+  if (layout === "compact") {
+    return (
+      <div className={`flex gap-3 py-1 px-2 hover:bg-muted/30 rounded-md transition-colors ${isUser ? "flex-row-reverse" : ""}`}>
+        <div className="flex-1 min-w-0">
+          <div className={`flex items-baseline gap-2 ${isUser ? "flex-row-reverse" : ""}`}>
+            <span className="text-[10px] font-bold uppercase tracking-tighter text-muted-foreground shrink-0">{isUser ? "You" : "AI"}</span>
+            <div className={`text-sm leading-snug break-words ${isUser ? "text-right" : ""}`}>
+              {message.content}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
