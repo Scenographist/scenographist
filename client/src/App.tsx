@@ -17,6 +17,7 @@ import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
 import TasksPage from "@/pages/tasks";
+import VoicePage from "@/pages/voice";
 
 function Router() {
   return (
@@ -32,6 +33,7 @@ function Router() {
       <Route path="/files" component={FilesPage} />
       <Route path="/settings" component={SettingsPage} />
       <Route path="/tasks" component={TasksPage} />
+      <Route path="/voice" component={VoicePage} />
       <Route component={NotFound} />
     </Switch>
   );
