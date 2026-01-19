@@ -158,14 +158,14 @@ export default function VoicePage() {
 
             <Button
               size="icon"
-              className={`shrink-0 rounded-full ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-foreground hover:bg-foreground/90"}`}
+              className={`shrink-0 rounded-full ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-primary hover:bg-primary/90"}`}
               onClick={toggleRecording}
               data-testid="button-voice-record"
             >
               {isRecording ? (
                 <Square className="h-4 w-4 text-white" />
               ) : (
-                <AudioLines className="h-4 w-4 text-background" />
+                <AudioLines className="h-4 w-4 text-primary-foreground" />
               )}
             </Button>
           </div>
