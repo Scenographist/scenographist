@@ -7,7 +7,8 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { PenLine, Menu, Home } from "lucide-react";
+import { PenLine, Menu, Loader2 } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -19,6 +20,7 @@ import SettingsPage from "@/pages/settings";
 import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
+import LandingPage from "@/pages/landing";
 
 function Router() {
   return (
@@ -41,47 +43,69 @@ function Router() {
   );
 }
 
-function App() {
+function AuthenticatedApp() {
   const sidebarStyle = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
   };
 
   return (
+    <SidebarProvider style={sidebarStyle as React.CSSProperties}>
+      <div className="flex h-screen w-full">
+        <AppSidebar />
+        <div className="flex flex-col flex-1 min-w-0">
+          <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
+            <SidebarTrigger data-testid="button-sidebar-toggle" className="md:hidden">
+              <Menu className="h-6 w-6 stroke-[2.5]" />
+            </SidebarTrigger>
+            <div className="hidden md:block">
+              <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
+            </div>
+            <Link href="/projects/new">
+              <Button 
+                variant="outline" 
+                size="default"
+                className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
+                data-testid="button-new-project-header"
+              >
+                <PenLine className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline text-sm">New Project</span>
+              </Button>
+            </Link>
+          </header>
+          <main className="flex-1 overflow-hidden flex flex-col">
+            <Router />
+          </main>
+        </div>
+      </div>
+    </SidebarProvider>
+  );
+}
+
+function AppContent() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  return (
+    <TooltipProvider>
+      {isAuthenticated ? <AuthenticatedApp /> : <LandingPage />}
+      <Toaster />
+    </TooltipProvider>
+  );
+}
+
+function App() {
+  return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <TooltipProvider>
-          <SidebarProvider style={sidebarStyle as React.CSSProperties}>
-            <div className="flex h-screen w-full">
-              <AppSidebar />
-              <div className="flex flex-col flex-1 min-w-0">
-                <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
-                  <SidebarTrigger data-testid="button-sidebar-toggle" className="md:hidden">
-                    <Menu className="h-6 w-6 stroke-[2.5]" />
-                  </SidebarTrigger>
-                  <div className="hidden md:block">
-                    <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
-                  </div>
-                  <Link href="/projects/new">
-                    <Button 
-                      variant="outline" 
-                      size="default"
-                      className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
-                      data-testid="button-new-project-header"
-                    >
-                      <PenLine className="h-4 w-4 shrink-0" />
-                      <span className="hidden sm:inline text-sm">New Project</span>
-                    </Button>
-                  </Link>
-                </header>
-                <main className="flex-1 overflow-hidden flex flex-col">
-                  <Router />
-                </main>
-              </div>
-            </div>
-          </SidebarProvider>
-          <Toaster />
-        </TooltipProvider>
+        <AppContent />
       </ThemeProvider>
     </QueryClientProvider>
   );
