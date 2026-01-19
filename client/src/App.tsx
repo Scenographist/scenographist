@@ -22,6 +22,7 @@ import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
 import { AUTH } from "@/lib/constants";
+import { ErrorBoundary } from "@/components/error-boundary";
 
 interface User {
   id: string;
@@ -69,22 +70,24 @@ function storeUser(user: User | null): void {
 
 function Router() {
   return (
-    <Switch>
-      <Route path="/">
-        <Redirect to="/projects/new" />
-      </Route>
-      <Route path="/dashboard" component={Dashboard} />
-      <Route path="/projects" component={Projects} />
-      <Route path="/projects/new" component={Dashboard} />
-      <Route path="/projects/:id" component={ProjectDetail} />
-      <Route path="/apps" component={AppsPage} />
-      <Route path="/files" component={FilesPage} />
-      <Route path="/settings" component={SettingsPage} />
-      <Route path="/tasks" component={TasksPage} />
-      <Route path="/voice" component={VoicePage} />
-      <Route path="/draw" component={DrawPage} />
-      <Route component={NotFound} />
-    </Switch>
+    <ErrorBoundary>
+      <Switch>
+        <Route path="/">
+          <Redirect to="/projects/new" />
+        </Route>
+        <Route path="/dashboard" component={Dashboard} />
+        <Route path="/projects" component={Projects} />
+        <Route path="/projects/new" component={Dashboard} />
+        <Route path="/projects/:id" component={ProjectDetail} />
+        <Route path="/apps" component={AppsPage} />
+        <Route path="/files" component={FilesPage} />
+        <Route path="/settings" component={SettingsPage} />
+        <Route path="/tasks" component={TasksPage} />
+        <Route path="/voice" component={VoicePage} />
+        <Route path="/draw" component={DrawPage} />
+        <Route component={NotFound} />
+      </Switch>
+    </ErrorBoundary>
   );
 }
 
