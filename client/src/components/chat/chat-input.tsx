@@ -144,11 +144,11 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
           </div>
         )}
 
-        <div className="relative flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
+        <div className="relative flex items-start gap-2 rounded-[28px] border bg-background p-1.5 min-h-[44px]">
           <Button
             variant="ghost"
             size="icon"
-            className="shrink-0 rounded-full"
+            className="shrink-0 rounded-full mt-0.5"
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled}
             data-testid="button-attach-file"
@@ -165,19 +165,27 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
             className="hidden"
           />
           
-          <Textarea
-            ref={textareaRef}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Describe your vision..."
-            className="min-h-[32px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-sm w-full"
-            rows={1}
-            disabled={disabled}
-            data-testid="textarea-chat-input"
-          />
+          <div className="flex-1 min-w-0 py-1.5">
+            <Textarea
+              ref={textareaRef}
+              value={message}
+              onChange={(e) => {
+                setMessage(e.target.value);
+                if (textareaRef.current) {
+                  textareaRef.current.style.height = "auto";
+                  textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
+                }
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder="Describe your vision..."
+              className="min-h-[24px] max-h-[400px] resize-none border-0 focus-visible:ring-0 p-0 text-sm w-full bg-transparent overflow-y-auto"
+              rows={1}
+              disabled={disabled}
+              data-testid="textarea-chat-input"
+            />
+          </div>
           
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 mt-auto mb-0.5">
             <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
               <PopoverTrigger asChild>
                 <Button 
