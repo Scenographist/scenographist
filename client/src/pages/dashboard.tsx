@@ -363,8 +363,10 @@ export default function Dashboard() {
         <div className="max-w-2xl w-full text-center space-y-6">
           <div className="space-y-2">
             <h1 className="text-3xl font-semibold tracking-tight">Start a new project</h1>
-            <p className="text-muted-foreground">
-              Describe your scenography vision and let AI help bring it to life
+            <p className="text-muted-foreground whitespace-pre-line">
+              The first mark on the infinite black canvas…{"\n"}
+              is yours.{"\n"}
+              What form shall emerge from the silence?
             </p>
           </div>
           
