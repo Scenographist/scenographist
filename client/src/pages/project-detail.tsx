@@ -96,10 +96,13 @@ const generationModeIcons: Record<GenerationMode, React.ComponentType<{ classNam
   cad: FileCode,
 };
 
+import { useAppAuth } from "@/App";
+
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
   const projectId = params?.id;
   const { toast } = useToast();
+  const { setHeaderActions } = useAppAuth();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
@@ -229,6 +232,57 @@ export default function ProjectDetail() {
   const allOutputs = messages
     .filter((m) => m.outputs && m.outputs.length > 0)
     .flatMap((m) => m.outputs!);
+
+  useEffect(() => {
+    if (project) {
+      setHeaderActions({
+        title: project.title,
+        onTitleClick: () => setResourcesSidebarOpen(prev => !prev),
+        rightElement: (
+          <div className="flex items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" data-testid="button-more-options">
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-pin">
+                  <Pin className="h-4 w-4" />
+                  <span>Pin</span>
+                </DropdownMenuItem>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="gap-3 cursor-pointer" data-testid="menu-move-to-project">
+                    <FolderInput className="h-4 w-4" />
+                    <span>Move to Project</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-1">Hamlet Stage Design</DropdownMenuItem>
+                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-2">Sci-Fi Film Set</DropdownMenuItem>
+                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-3">Modern Loft Interior</DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-unshare">
+                  <UserMinus className="h-4 w-4" />
+                  <span>Unshare Chat</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
+                  <Trash2 className="h-4 w-4" />
+                  <span>Delete Chat</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button size="sm" className="gap-2" data-testid="button-share">
+              <Share className="h-4 w-4" />
+              Share
+            </Button>
+          </div>
+        )
+      });
+    }
+    return () => setHeaderActions({});
+  }, [project, setHeaderActions, resourcesSidebarOpen]);
 
   if (projectLoading) {
     return (
@@ -427,61 +481,6 @@ export default function ProjectDetail() {
       )}
       
       <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="border-b px-4 py-2 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-2 rounded-full"
-              onClick={() => setResourcesSidebarOpen(!resourcesSidebarOpen)}
-              data-testid="button-project-title"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span className="font-medium truncate max-w-[200px]">{project.title}</span>
-            </Button>
-          </div>
-          
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" data-testid="button-more-options">
-                  <MoreHorizontal className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-pin">
-                  <Pin className="h-4 w-4" />
-                  <span>Pin</span>
-                </DropdownMenuItem>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-3 cursor-pointer" data-testid="menu-move-to-project">
-                    <FolderInput className="h-4 w-4" />
-                    <span>Move to Project</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-1">Hamlet Stage Design</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-2">Sci-Fi Film Set</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-3">Modern Loft Interior</DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-unshare">
-                  <UserMinus className="h-4 w-4" />
-                  <span>Unshare Chat</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
-                  <Trash2 className="h-4 w-4" />
-                  <span>Delete Chat</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button size="sm" className="gap-2" data-testid="button-share">
-              <Share className="h-4 w-4" />
-              Share
-            </Button>
-          </div>
-        </div>
-
         <div className="flex-1 flex flex-col overflow-hidden">
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">

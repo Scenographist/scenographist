@@ -30,13 +30,27 @@ interface User {
   name: string;
 }
 
+interface HeaderActions {
+  title?: string;
+  onTitleClick?: () => void;
+  rightElement?: ReactNode;
+}
+
 interface AuthContextType {
   user: User | null;
   logout: () => void;
   isLoading: boolean;
+  headerActions: HeaderActions;
+  setHeaderActions: (actions: HeaderActions) => void;
 }
 
-const AuthContext = createContext<AuthContextType>({ user: null, logout: () => {}, isLoading: true });
+const AuthContext = createContext<AuthContextType>({ 
+  user: null, 
+  logout: () => {}, 
+  isLoading: true,
+  headerActions: {},
+  setHeaderActions: () => {}
+});
 
 export function useAppAuth() {
   return useContext(AuthContext);
@@ -96,6 +110,7 @@ function AuthenticatedApp() {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
   };
+  const { headerActions } = useAppAuth();
 
   return (
     <SidebarProvider style={sidebarStyle as React.CSSProperties}>
@@ -103,23 +118,43 @@ function AuthenticatedApp() {
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
           <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
-            <SidebarTrigger data-testid="button-sidebar-toggle" className="md:hidden">
-              <Menu className="h-6 w-6 stroke-[2.5]" />
-            </SidebarTrigger>
-            <div className="hidden md:block">
-              <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
+            <div className="flex items-center gap-2">
+              <SidebarTrigger data-testid="button-sidebar-toggle" className="md:hidden">
+                <Menu className="h-6 w-6 stroke-[2.5]" />
+              </SidebarTrigger>
+              <div className="hidden md:block">
+                <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
+              </div>
+              
+              {headerActions.title && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-2 rounded-full h-9 px-4 ml-2"
+                  onClick={headerActions.onTitleClick}
+                  data-testid="button-header-project-title"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span className="font-medium truncate max-w-[200px]">{headerActions.title}</span>
+                </Button>
+              )}
             </div>
-            <Link href="/projects/new">
-              <Button 
-                variant="outline" 
-                size="default"
-                className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
-                data-testid="button-new-project-header"
-              >
-                <PenLine className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline text-sm">New Project</span>
-              </Button>
-            </Link>
+
+            <div className="flex items-center gap-2">
+              {headerActions.rightElement || (
+                <Link href="/projects/new">
+                  <Button 
+                    variant="outline" 
+                    size="default"
+                    className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
+                    data-testid="button-new-project-header"
+                  >
+                    <PenLine className="h-4 w-4 shrink-0" />
+                    <span className="hidden sm:inline text-sm">New Project</span>
+                  </Button>
+                </Link>
+              )}
+            </div>
           </header>
           <main className="flex-1 overflow-hidden flex flex-col">
             <Router />
@@ -133,6 +168,7 @@ function AuthenticatedApp() {
 function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [headerActions, setHeaderActions] = useState<HeaderActions>({});
 
   useEffect(() => {
     const storedUser = getStoredUser();
@@ -167,7 +203,7 @@ function AppContent() {
   }
 
   return (
-    <AuthContext.Provider value={{ user, logout: handleLogout, isLoading }}>
+    <AuthContext.Provider value={{ user, logout: handleLogout, isLoading, headerActions, setHeaderActions }}>
       <TooltipProvider>
         <AuthenticatedApp />
         <Toaster />
