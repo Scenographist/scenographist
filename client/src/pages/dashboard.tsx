@@ -90,7 +90,7 @@ export default function Dashboard() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   
   const [message, setMessage] = useState("");
-  const [category, setCategory] = useState<ProjectCategory>("set-design");
+  const [category, setCategory] = useState<ProjectCategory | null>(null);
   const [chatType, setChatType] = useState<ChatType>("concept");
   const [designIntent, setDesignIntent] = useState<DesignIntent>({
     styles: [],
@@ -112,7 +112,7 @@ export default function Dashboard() {
       const projectTitle = message.slice(0, 50) || "Untitled Project";
       const response = await apiRequest("POST", "/api/projects", {
         title: projectTitle,
-        category,
+        category: category || "set-design",
         chatType,
         designIntent: {
           ...designIntent,
@@ -189,7 +189,7 @@ export default function Dashboard() {
                   key={key}
                   variant={category === key ? "default" : "outline"}
                   className="cursor-pointer px-3 py-1.5 gap-1.5 rounded-full"
-                  onClick={() => setCategory(key)}
+                  onClick={() => setCategory(prev => prev === key ? null : key)}
                   data-testid={`badge-category-${key}`}
                 >
                   <Icon className="h-3 w-3" />
