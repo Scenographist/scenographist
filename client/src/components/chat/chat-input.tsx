@@ -185,7 +185,7 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
               }}
               onKeyDown={handleKeyDown}
               placeholder="Describe your vision..."
-              className="min-h-[24px] max-h-[400px] resize-none border-0 focus-visible:ring-0 p-0 text-sm w-full bg-transparent overflow-y-auto"
+              className="min-h-[24px] max-h-[400px] resize-none border-0 focus-visible:ring-0 focus-visible:ring-offset-0 p-0 text-sm w-full bg-transparent overflow-y-auto shadow-none"
               rows={1}
               disabled={disabled}
               data-testid="textarea-chat-input"

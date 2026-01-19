@@ -632,7 +632,7 @@ export default function ProjectDetail() {
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    className="resize-none border-0 focus-visible:ring-0 text-sm font-mono flex-1 bg-transparent py-2.5 min-h-[40px]"
+                    className="resize-none border-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-sm font-mono flex-1 bg-transparent py-2.5 min-h-[40px] shadow-none"
                     rows={1}
                     data-testid="textarea-message"
                   />
