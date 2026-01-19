@@ -1,0 +1,65 @@
+You are a Staff Software Engineer and Security Architect.
+
+TASK:
+Audit and refactor this entire codebase to improve:
+- Code quality and readability
+- Performance and rendering efficiency
+- Security and input safety
+- Maintainability and scalability
+- UX responsiveness
+
+OBJECTIVES:
+
+1) CODE CLEANUP
+- Remove dead code, duplicated logic, unused imports.
+- Normalize naming conventions and file structure.
+- Extract reusable components and hooks.
+- Add clear comments where logic is complex.
+- Enforce consistent formatting.
+
+2) PERFORMANCE OPTIMIZATION
+- Reduce unnecessary React re-renders.
+- Use memoization where appropriate.
+- Optimize state updates.
+- Avoid unnecessary DOM updates.
+- Improve load time and bundle size.
+- Lazy load heavy components.
+- Debounce expensive operations.
+- Avoid blocking UI thread.
+
+3) SECURITY HARDENING
+- Sanitize all user input (especially chat input and tokens).
+- Prevent XSS and injection risks.
+- Validate all parsed tokens strictly.
+- Escape rendered content.
+- Avoid unsafe dangerouslySetInnerHTML.
+- Ensure no secrets are exposed in frontend.
+- Add basic rate limiting or throttling logic if applicable.
+- Validate file handling logic.
+
+4) ARCHITECTURE IMPROVEMENTS
+- Improve separation of concerns (UI / state / parsing / routing).
+- Create clear services for token parsing and generators.
+- Centralize constants and schemas.
+- Add lightweight typing (JSDoc or TypeScript if feasible).
+
+5) UX & RELIABILITY
+- Ensure UI never freezes on large prompts.
+- Add graceful error handling and fallbacks.
+- Add loading states and disabled states.
+- Improve mobile responsiveness.
+- Prevent invalid UI states.
+
+6) OUTPUT
+- Refactor the code directly.
+- Explain major changes briefly in comments or README.
+- Ensure the app still runs correctly after refactor.
+- Do not remove features.
+
+IMPORTANT:
+- Keep the app simple and hackable.
+- Avoid overengineering or premature abstractions.
+- Favor clarity over cleverness.
+- Do not introduce unnecessary dependencies.
+
+Proceed with a full audit and refactor.
