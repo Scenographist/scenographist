@@ -115,8 +115,10 @@ export default function VoicePage() {
             <AudioLines className="h-8 w-8 text-primary" />
           </div>
           <h1 className="text-2xl font-semibold">Voice Input</h1>
-          <p className="text-muted-foreground">
-            Click the voice button below to start speaking. Your voice will be converted to text in real-time.
+          <p className="text-muted-foreground italic">
+            The stage is dark.<br />
+            Your words are the first light.<br />
+            Begin the scene whenever you're ready, darling.
           </p>
           
           {transcript && (
