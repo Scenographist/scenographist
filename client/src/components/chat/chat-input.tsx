@@ -182,11 +182,11 @@ export function ChatInput({ chatType, onSendMessage, disabled }: ChatInputProps)
               <PopoverTrigger asChild>
                 <Button 
                   variant="outline" 
-                  className="rounded-full size-8 sm:h-8 sm:w-auto sm:px-3 px-0 flex items-center justify-center gap-1.5"
+                  className="rounded-full size-8 shrink-0 flex items-center justify-center p-0"
                   data-testid="button-tier-selector"
                 >
                   <TierIcon className="h-4 w-4 shrink-0" />
-                  <span className="capitalize hidden sm:inline text-[11px] font-medium">{chatType}</span>
+                  <span className="capitalize hidden sm:hidden text-[11px] font-medium">{chatType}</span>
                 </Button>
               </PopoverTrigger>
               <PopoverContent 
