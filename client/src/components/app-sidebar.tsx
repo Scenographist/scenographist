@@ -121,6 +121,14 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location === "/voice"}>
+                  <Link href="/voice" data-testid="link-voice">
+                    <AudioLines className="h-4 w-4" />
+                    <span>Voice</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/files"}>
                   <Link href="/files" data-testid="link-files">
                     <FolderOpen className="h-4 w-4" />
@@ -133,14 +141,6 @@ export function AppSidebar() {
                   <Link href="/apps" data-testid="link-apps">
                     <LayoutGrid className="h-4 w-4" />
                     <span>Apps</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={location === "/voice"}>
-                  <Link href="/voice" data-testid="link-voice">
-                    <AudioLines className="h-4 w-4" />
-                    <span>Voice</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
