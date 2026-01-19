@@ -283,10 +283,6 @@ export default function NewProject() {
                     <span>Upload a file</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                    <Type className="h-4 w-4" />
-                    <span>Add text content</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
                     <PenTool className="h-4 w-4" />
                     <span>Draw a sketch</span>
                   </DropdownMenuItem>
