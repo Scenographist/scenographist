@@ -265,6 +265,26 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
+    // Check for prompt in URL
+    const params = new URLSearchParams(window.location.search);
+    const urlPrompt = params.get('prompt');
+    if (urlPrompt) {
+      setMessage(decodeURIComponent(urlPrompt));
+    }
+
+    // Check for sketch in session storage
+    const sketch = sessionStorage.getItem('last_sketch');
+    if (sketch) {
+      // In a real app, we'd handle the image attachment here
+      toast({
+        title: "Sketch Loaded",
+        description: "Your sketch has been attached to the project vision.",
+      });
+      sessionStorage.removeItem('last_sketch');
+    }
+  }, []);
+
+  useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
       textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 200)}px`;

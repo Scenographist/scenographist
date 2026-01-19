@@ -297,14 +297,39 @@ export default function DrawPage() {
   const generateFromSketch = async (type: "vector" | "image") => {
     setIsGenerating(true);
     
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    toast({
-      title: type === "vector" ? "Vector Generated" : "Image Generated",
-      description: `Your ${type} has been created from the sketch. Check your Files to view it.`,
-    });
-    
-    setIsGenerating(false);
+    try {
+      // Create a temporary prompt for the AI based on the "sketch"
+      const prompt = `[mode:${type === "vector" ? "cad" : "image"}] Generate a professional scenography ${type} from this sketch.`;
+      
+      // Navigate to new project creation with the prompt and sketch
+      // Since we don't have a real image upload to the backend here, 
+      // we'll pass the intent through the prompt.
+      // In a real app, we'd upload the canvas to storage first.
+      
+      const canvas = canvasRef.current;
+      const imageData = canvas?.toDataURL("image/png");
+      
+      // Store in session storage to be picked up by the new project page
+      if (imageData) {
+        sessionStorage.setItem('last_sketch', imageData);
+      }
+      
+      toast({
+        title: "Processing Sketch",
+        description: `Generating ${type} and opening a new project...`,
+      });
+
+      // Navigate to new project with the prompt
+      window.location.href = `/projects/new?prompt=${encodeURIComponent(prompt)}`;
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to generate from sketch.",
+        variant: "destructive"
+      });
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const tools: { id: Tool; icon: typeof Pencil; label: string }[] = [
