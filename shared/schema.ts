@@ -161,3 +161,74 @@ export const insertProjectSchema = z.object({
 });
 
 export type InsertProjectSchema = z.infer<typeof insertProjectSchema>;
+
+export type TaskStatus = "backlog" | "todo" | "in-progress" | "review" | "done";
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+
+export interface Task {
+  id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  projectId?: string;
+  sprintId?: string;
+  assignee?: string;
+  dueDate?: string;
+  tags: string[];
+  storyPoints?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InsertTask {
+  title: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  projectId?: string;
+  sprintId?: string;
+  assignee?: string;
+  dueDate?: string;
+  tags?: string[];
+  storyPoints?: number;
+}
+
+export interface Sprint {
+  id: string;
+  name: string;
+  goal?: string;
+  startDate: string;
+  endDate: string;
+  status: "planning" | "active" | "completed";
+}
+
+export const insertTaskSchema = z.object({
+  title: z.string().min(1, "Title is required"),
+  description: z.string().default(""),
+  status: z.enum(["backlog", "todo", "in-progress", "review", "done"]).default("backlog"),
+  priority: z.enum(["low", "medium", "high", "urgent"]).default("medium"),
+  projectId: z.string().optional(),
+  sprintId: z.string().optional(),
+  assignee: z.string().optional(),
+  dueDate: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  storyPoints: z.number().optional(),
+});
+
+export type InsertTaskSchema = z.infer<typeof insertTaskSchema>;
+
+export const taskStatusInfo: Record<TaskStatus, { name: string; color: string }> = {
+  backlog: { name: "Backlog", color: "secondary" },
+  todo: { name: "To Do", color: "outline" },
+  "in-progress": { name: "In Progress", color: "default" },
+  review: { name: "Review", color: "secondary" },
+  done: { name: "Done", color: "secondary" },
+};
+
+export const taskPriorityInfo: Record<TaskPriority, { name: string; color: string }> = {
+  low: { name: "Low", color: "secondary" },
+  medium: { name: "Medium", color: "outline" },
+  high: { name: "High", color: "default" },
+  urgent: { name: "Urgent", color: "destructive" },
+};
