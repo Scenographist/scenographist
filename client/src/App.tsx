@@ -60,15 +60,15 @@ function App() {
                   <div className="hidden md:block">
                     <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
                   </div>
-                  <Link href="/dashboard">
+                  <Link href="/projects/new">
                     <Button 
                       variant="outline" 
                       size="default"
                       className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
-                      data-testid="button-home-header"
+                      data-testid="button-new-project-header"
                     >
-                      <Home className="h-4 w-4 shrink-0" />
-                      <span className="hidden sm:inline text-sm">Home</span>
+                      <PenLine className="h-4 w-4 shrink-0" />
+                      <span className="hidden sm:inline text-sm">New Project</span>
                     </Button>
                   </Link>
                 </header>
