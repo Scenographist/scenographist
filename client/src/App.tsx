@@ -60,7 +60,7 @@ function App() {
                     <Button 
                       variant="outline" 
                       size="sm"
-                      className="gap-2 rounded-full"
+                      className="gap-2 rounded-full size-9 sm:size-auto sm:px-4"
                       data-testid="button-new-project-header"
                     >
                       <PenLine className="h-4 w-4 shrink-0" />
