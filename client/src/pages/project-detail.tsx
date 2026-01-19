@@ -1077,62 +1077,84 @@ export default function ProjectDetail() {
 
             <TabsContent value="cad" className="flex-1 overflow-auto m-0 p-4">
               <div className="max-w-3xl mx-auto space-y-6">
-                <Card>
-                  <CardHeader>
+                <Card className="border-none shadow-none bg-transparent">
+                  <CardHeader className="px-0 pt-0">
                     <CardTitle className="text-lg flex items-center gap-2">
                       <Box className="h-5 w-5" />
                       CAD Outputs
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-4">
+                  <CardContent className="space-y-6 px-0">
                     {project.chatType === "concept" ? (
-                      <div className="text-center py-8">
+                      <div className="text-center py-12 rounded-xl border-2 border-dashed bg-muted/30">
                         <p className="text-muted-foreground mb-4">
                           Full CAD export is limited in Concept mode.
                         </p>
-                        <Badge variant="outline">
+                        <Badge variant="outline" className="rounded-full">
                           Upgrade to Studio or Production for full CAD
                         </Badge>
                       </div>
                     ) : (
                       <>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <Card className="hover-elevate cursor-pointer">
-                            <CardContent className="p-4 flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center">
-                                <FileText className="h-5 w-5" />
+                        <div className="grid gap-3">
+                          <Card className="hover-elevate cursor-pointer rounded-2xl overflow-hidden border-none bg-muted/50">
+                            <CardContent className="p-4 flex items-center gap-4">
+                              <div className="w-12 h-12 rounded-xl bg-background flex items-center justify-center shadow-sm">
+                                <FileText className="h-6 w-6 text-primary" />
                               </div>
                               <div className="flex-1 min-w-0">
-                                <p className="font-medium truncate">stage-model.dxf</p>
-                                <p className="text-xs text-muted-foreground">DXF Format</p>
+                                <p className="font-semibold truncate text-base">stage-model.dxf</p>
+                                <p className="text-xs text-muted-foreground">DXF Format • 2.4 MB</p>
                               </div>
-                              <Button variant="ghost" size="icon">
+                              <Button variant="outline" size="icon" className="rounded-full h-10 w-10">
                                 <Download className="h-4 w-4" />
                               </Button>
                             </CardContent>
                           </Card>
-                          <Card className="hover-elevate cursor-pointer">
-                            <CardContent className="p-4 flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center">
-                                <Box className="h-5 w-5" />
+                          
+                          <Card className="hover-elevate cursor-pointer rounded-2xl overflow-hidden border-none bg-muted/50">
+                            <CardContent className="p-4 flex items-center gap-4">
+                              <div className="w-12 h-12 rounded-xl bg-background flex items-center justify-center shadow-sm">
+                                <Box className="h-6 w-6 text-primary" />
                               </div>
                               <div className="flex-1 min-w-0">
-                                <p className="font-medium truncate">stage-model.obj</p>
-                                <p className="text-xs text-muted-foreground">OBJ Format</p>
+                                <p className="font-semibold truncate text-base">stage-model.obj</p>
+                                <p className="text-xs text-muted-foreground">OBJ Format • 5.1 MB</p>
                               </div>
-                              <Button variant="ghost" size="icon">
+                              <Button variant="outline" size="icon" className="rounded-full h-10 w-10">
                                 <Download className="h-4 w-4" />
                               </Button>
                             </CardContent>
                           </Card>
                         </div>
-                        <Separator />
-                        <div>
-                          <h4 className="font-medium mb-2">Geometry Description</h4>
-                          <div className="rounded-md bg-muted p-4 font-mono text-sm">
-                            <p>Dimensions: {project.spatialConstraints.width || 0}m x {project.spatialConstraints.depth || 0}m x {project.spatialConstraints.height || 0}m</p>
-                            <p>Elements: 12 structural components</p>
-                            <p>Materials: Wood, Metal, Fabric</p>
+
+                        <div className="space-y-3 pt-2">
+                          <div className="flex items-center gap-2">
+                            <History className="h-4 w-4 text-muted-foreground" />
+                            <h4 className="font-semibold text-sm">Geometry Description</h4>
+                          </div>
+                          <div className="rounded-2xl bg-muted/50 p-5 space-y-3 border-none">
+                            <div className="grid grid-cols-2 gap-4">
+                              <div>
+                                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold mb-1">Dimensions</p>
+                                <p className="text-sm font-medium">{project.spatialConstraints.width || 0}m x {project.spatialConstraints.depth || 0}m x {project.spatialConstraints.height || 0}m</p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold mb-1">Structure</p>
+                                <p className="text-sm font-medium">12 structural components</p>
+                              </div>
+                            </div>
+                            <Separator className="bg-background/50" />
+                            <div>
+                              <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold mb-1">Primary Materials</p>
+                              <div className="flex flex-wrap gap-1.5 mt-1">
+                                {["Wood", "Metal", "Fabric"].map(m => (
+                                  <Badge key={m} variant="secondary" className="rounded-full text-[10px] py-0 px-2 h-5 bg-background">
+                                    {m}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </>
