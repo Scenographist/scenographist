@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Project, type InsertProject, type ChatMessage, type InsertChatMessage, type ProjectVersion } from "@shared/schema";
+import { type User, type InsertUser, type Project, type InsertProject, type ChatMessage, type InsertChatMessage, type ProjectVersion, type Task, type InsertTask, type Sprint } from "@shared/schema";
 import { randomUUID } from "crypto";
 
 export interface IStorage {
@@ -17,6 +17,15 @@ export interface IStorage {
   
   getVersions(projectId: string): Promise<ProjectVersion[]>;
   createVersion(projectId: string, description: string): Promise<ProjectVersion>;
+  
+  getTasks(): Promise<Task[]>;
+  getTask(id: string): Promise<Task | undefined>;
+  createTask(task: InsertTask): Promise<Task>;
+  updateTask(id: string, updates: Partial<Task>): Promise<Task | undefined>;
+  deleteTask(id: string): Promise<boolean>;
+  
+  getSprints(): Promise<Sprint[]>;
+  getSprint(id: string): Promise<Sprint | undefined>;
 }
 
 export class MemStorage implements IStorage {
@@ -24,12 +33,16 @@ export class MemStorage implements IStorage {
   private projects: Map<string, Project>;
   private messages: Map<string, ChatMessage[]>;
   private versions: Map<string, ProjectVersion[]>;
+  private tasks: Map<string, Task>;
+  private sprints: Map<string, Sprint>;
 
   constructor() {
     this.users = new Map();
     this.projects = new Map();
     this.messages = new Map();
     this.versions = new Map();
+    this.tasks = new Map();
+    this.sprints = new Map();
     
     this.seedData();
   }
@@ -247,6 +260,145 @@ export class MemStorage implements IStorage {
         description: "Added walkthrough video",
       },
     ]);
+
+    const seedSprints: Sprint[] = [
+      {
+        id: "sprint-1",
+        name: "Sprint 1 - Foundation",
+        goal: "Complete initial design concepts for all active projects",
+        startDate: "2026-01-13T00:00:00Z",
+        endDate: "2026-01-27T00:00:00Z",
+        status: "active",
+      },
+      {
+        id: "sprint-2",
+        name: "Sprint 2 - Refinement",
+        goal: "Finalize CAD exports and high-fidelity renders",
+        startDate: "2026-01-27T00:00:00Z",
+        endDate: "2026-02-10T00:00:00Z",
+        status: "planning",
+      },
+    ];
+    seedSprints.forEach((s) => this.sprints.set(s.id, s));
+
+    const seedTasks: Task[] = [
+      {
+        id: "task-1",
+        title: "Review Hamlet lighting concepts",
+        description: "Review the initial lighting concepts and provide feedback on dramatic shadows",
+        status: "in-progress",
+        priority: "high",
+        projectId: "proj-1",
+        sprintId: "sprint-1",
+        assignee: "Alex Chen",
+        dueDate: "2026-01-20T00:00:00Z",
+        tags: ["lighting", "review"],
+        storyPoints: 3,
+        createdAt: "2026-01-15T10:00:00Z",
+        updatedAt: "2026-01-18T14:00:00Z",
+      },
+      {
+        id: "task-2",
+        title: "Export CAD files for stage model",
+        description: "Generate DXF and OBJ exports for the Hamlet stage model",
+        status: "todo",
+        priority: "medium",
+        projectId: "proj-1",
+        sprintId: "sprint-1",
+        assignee: "Alex Chen",
+        dueDate: "2026-01-22T00:00:00Z",
+        tags: ["cad", "export"],
+        storyPoints: 2,
+        createdAt: "2026-01-16T09:00:00Z",
+        updatedAt: "2026-01-16T09:00:00Z",
+      },
+      {
+        id: "task-3",
+        title: "Finalize cyberpunk neon palette",
+        description: "Select final neon color palette for the chase scene set",
+        status: "review",
+        priority: "high",
+        projectId: "proj-3",
+        sprintId: "sprint-1",
+        assignee: "Jordan Lee",
+        dueDate: "2026-01-19T00:00:00Z",
+        tags: ["color", "design"],
+        storyPoints: 2,
+        createdAt: "2026-01-14T11:00:00Z",
+        updatedAt: "2026-01-18T16:00:00Z",
+      },
+      {
+        id: "task-4",
+        title: "Create walkthrough animation",
+        description: "Generate a 60-second walkthrough animation for client presentation",
+        status: "todo",
+        priority: "urgent",
+        projectId: "proj-3",
+        sprintId: "sprint-1",
+        assignee: "Jordan Lee",
+        dueDate: "2026-01-21T00:00:00Z",
+        tags: ["animation", "video"],
+        storyPoints: 5,
+        createdAt: "2026-01-17T08:00:00Z",
+        updatedAt: "2026-01-17T08:00:00Z",
+      },
+      {
+        id: "task-5",
+        title: "Research sustainable materials",
+        description: "Research eco-friendly materials for the sustainable pavilion project",
+        status: "done",
+        priority: "medium",
+        projectId: "proj-4",
+        sprintId: "sprint-1",
+        assignee: "Sam Rivera",
+        tags: ["research", "materials"],
+        storyPoints: 3,
+        createdAt: "2026-01-10T10:00:00Z",
+        updatedAt: "2026-01-15T12:00:00Z",
+      },
+      {
+        id: "task-6",
+        title: "Update loft interior mood board",
+        description: "Add new industrial inspiration images to the mood board",
+        status: "backlog",
+        priority: "low",
+        projectId: "proj-2",
+        tags: ["mood-board", "inspiration"],
+        storyPoints: 1,
+        createdAt: "2026-01-12T14:00:00Z",
+        updatedAt: "2026-01-12T14:00:00Z",
+      },
+      {
+        id: "task-7",
+        title: "Client meeting preparation",
+        description: "Prepare presentation materials for the concert stage concept review",
+        status: "todo",
+        priority: "high",
+        projectId: "proj-5",
+        sprintId: "sprint-1",
+        assignee: "Alex Chen",
+        dueDate: "2026-01-23T00:00:00Z",
+        tags: ["meeting", "presentation"],
+        storyPoints: 2,
+        createdAt: "2026-01-18T09:00:00Z",
+        updatedAt: "2026-01-18T09:00:00Z",
+      },
+      {
+        id: "task-8",
+        title: "Fix 3D model texture mapping",
+        description: "Resolve texture stretching issues on curved surfaces",
+        status: "in-progress",
+        priority: "medium",
+        projectId: "proj-1",
+        sprintId: "sprint-1",
+        assignee: "Sam Rivera",
+        tags: ["3d", "bug-fix"],
+        storyPoints: 3,
+        createdAt: "2026-01-17T15:00:00Z",
+        updatedAt: "2026-01-18T11:00:00Z",
+      },
+    ];
+    seedTasks.forEach((t) => this.tasks.set(t.id, t));
   }
 
   async getUser(id: string): Promise<User | undefined> {
@@ -345,6 +497,63 @@ export class MemStorage implements IStorage {
     this.versions.set(projectId, projectVersions);
     
     return version;
+  }
+
+  async getTasks(): Promise<Task[]> {
+    return Array.from(this.tasks.values()).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+  }
+
+  async getTask(id: string): Promise<Task | undefined> {
+    return this.tasks.get(id);
+  }
+
+  async createTask(insertTask: InsertTask): Promise<Task> {
+    const id = `task-${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const task: Task = {
+      id,
+      title: insertTask.title,
+      description: insertTask.description || "",
+      status: insertTask.status || "backlog",
+      priority: insertTask.priority || "medium",
+      projectId: insertTask.projectId,
+      sprintId: insertTask.sprintId,
+      assignee: insertTask.assignee,
+      dueDate: insertTask.dueDate,
+      tags: insertTask.tags || [],
+      storyPoints: insertTask.storyPoints,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.tasks.set(id, task);
+    return task;
+  }
+
+  async updateTask(id: string, updates: Partial<Task>): Promise<Task | undefined> {
+    const task = this.tasks.get(id);
+    if (!task) return undefined;
+    
+    const updated: Task = {
+      ...task,
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+    this.tasks.set(id, updated);
+    return updated;
+  }
+
+  async deleteTask(id: string): Promise<boolean> {
+    return this.tasks.delete(id);
+  }
+
+  async getSprints(): Promise<Sprint[]> {
+    return Array.from(this.sprints.values());
+  }
+
+  async getSprint(id: string): Promise<Sprint | undefined> {
+    return this.sprints.get(id);
   }
 }
 
