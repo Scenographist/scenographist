@@ -57,15 +57,26 @@ function PolygonBackground() {
       pointsRef.current = points;
     };
 
+    const colors = [
+      "rgba(126, 237, 192, 0.6)",  // Light mint
+      "rgba(42, 74, 74, 0.8)",     // Dark teal
+      "rgba(74, 128, 128, 0.7)",   // Medium teal
+      "rgba(90, 144, 144, 0.65)",  // Lighter teal
+      "rgba(106, 191, 176, 0.6)",  // Light teal/seafoam
+      "rgba(142, 237, 200, 0.55)", // Very light mint
+      "rgba(74, 138, 133, 0.7)",   // Medium-dark teal
+    ];
+
     const draw = () => {
       if (!ctx || !canvas) return;
       
-      ctx.fillStyle = "hsl(220, 20%, 8%)";
+      ctx.fillStyle = "#1a2f2f";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       const points = pointsRef.current;
       const cols = 12;
       const rows = 8;
+      const time = Date.now() * 0.001;
 
       for (let i = 0; i < cols; i++) {
         for (let j = 0; j < rows; j++) {
@@ -76,29 +87,29 @@ function PolygonBackground() {
           const p4 = points[idx + rows + 2];
 
           if (p1 && p2 && p3) {
-            const brightness = 15 + Math.sin(Date.now() * 0.001 + i + j) * 5;
+            const colorIdx = Math.floor((Math.sin(time + i * 0.5 + j * 0.3) + 1) * 3.5) % colors.length;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(p2.x, p2.y);
             ctx.lineTo(p3.x, p3.y);
             ctx.closePath();
-            ctx.fillStyle = `hsla(175, 60%, ${brightness}%, 0.4)`;
+            ctx.fillStyle = colors[colorIdx];
             ctx.fill();
-            ctx.strokeStyle = `hsla(175, 70%, ${brightness + 10}%, 0.2)`;
+            ctx.strokeStyle = "rgba(126, 237, 192, 0.15)";
             ctx.lineWidth = 0.5;
             ctx.stroke();
           }
 
           if (p2 && p3 && p4) {
-            const brightness = 12 + Math.cos(Date.now() * 0.0008 + i - j) * 4;
+            const colorIdx = Math.floor((Math.cos(time * 0.8 + i * 0.4 - j * 0.2) + 1) * 3.5) % colors.length;
             ctx.beginPath();
             ctx.moveTo(p2.x, p2.y);
             ctx.lineTo(p4.x, p4.y);
             ctx.lineTo(p3.x, p3.y);
             ctx.closePath();
-            ctx.fillStyle = `hsla(180, 55%, ${brightness}%, 0.35)`;
+            ctx.fillStyle = colors[colorIdx];
             ctx.fill();
-            ctx.strokeStyle = `hsla(180, 65%, ${brightness + 8}%, 0.15)`;
+            ctx.strokeStyle = "rgba(90, 144, 144, 0.1)";
             ctx.lineWidth = 0.5;
             ctx.stroke();
           }
