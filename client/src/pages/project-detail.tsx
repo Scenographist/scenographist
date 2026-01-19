@@ -305,9 +305,9 @@ export default function ProjectDetail() {
                     : "border-transparent text-muted-foreground"
                 }`}
                 onClick={() => setResourcesTab("sources")}
-                data-testid="tab-sources"
+                data-testid="tab-resources"
               >
-                Sources
+                Resources
               </Button>
             </div>
           </div>
