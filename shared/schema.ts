@@ -86,6 +86,7 @@ export interface Project {
   status: ProjectStatus;
   designIntent: DesignIntent;
   spatialConstraints: SpatialConstraints;
+  lastMessage?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -96,6 +97,7 @@ export interface InsertProject {
   chatType: ChatType;
   designIntent: DesignIntent;
   spatialConstraints: SpatialConstraints;
+  lastMessage?: string;
 }
 
 export interface ChatMessage {

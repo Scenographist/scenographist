@@ -205,16 +205,50 @@ export function AppSidebar() {
         </Collapsible>
 
         <SidebarGroup>
+          <SidebarGroupLabel>Recent Chats</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={location === "/history"}>
-                  <Link href="/history" data-testid="link-history">
-                    <History className="h-4 w-4" />
-                    <span>History</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {isLoading ? (
+                [1, 2, 3].map((i) => (
+                  <SidebarMenuItem key={i}>
+                    <div className="flex items-center gap-2 px-2 py-1.5">
+                      <Skeleton className="h-4 w-4 rounded" />
+                      <Skeleton className="h-4 flex-1" />
+                    </div>
+                  </SidebarMenuItem>
+                ))
+              ) : projects.length === 0 ? (
+                <SidebarMenuItem>
+                  <div className="px-2 py-4 text-center text-sm text-muted-foreground">
+                    No recent chats
+                  </div>
+                </SidebarMenuItem>
+              ) : (
+                projects
+                  .sort((a, b) => new Date(b.updatedAt || b.createdAt || "").getTime() - new Date(a.updatedAt || a.createdAt || "").getTime())
+                  .slice(0, 5)
+                  .map((project) => {
+                    const Icon = categoryIcons[project.category];
+                    return (
+                      <SidebarMenuItem key={`recent-${project.id}`}>
+                        <SidebarMenuButton
+                          asChild
+                          isActive={location === `/projects/${project.id}`}
+                        >
+                          <Link href={`/projects/${project.id}`} data-testid={`link-recent-chat-${project.id}`}>
+                            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <div className="flex flex-col min-w-0">
+                              <span className="truncate text-sm font-medium">{project.title}</span>
+                              <span className="truncate text-[10px] text-muted-foreground">
+                                {project.lastMessage || "Start a conversation..."}
+                              </span>
+                            </div>
+                          </Link>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
