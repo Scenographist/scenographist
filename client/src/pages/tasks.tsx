@@ -1,6 +1,23 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
   Plus,
   LayoutGrid,
   List,
@@ -69,6 +86,23 @@ const statusIcons: Record<TaskStatus, React.ReactNode> = {
 };
 
 function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: string, status: TaskStatus) => void }) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging
+  } = useSortable({ id: task.id });
+
+  const style = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : 1,
+    position: 'relative' as const,
+    zIndex: isDragging ? 50 : 1,
+  };
+
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return null;
     const date = new Date(dateStr);
@@ -85,7 +119,14 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
   const dueInfo = formatDate(task.dueDate);
 
   return (
-    <Card className="hover-elevate cursor-pointer rounded-xl border-none bg-muted/50 mb-2" data-testid={`card-task-${task.id}`}>
+    <Card 
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      className="hover-elevate cursor-pointer rounded-xl border-none bg-muted/50 mb-2" 
+      data-testid={`card-task-${task.id}`}
+    >
       <CardContent className="p-3 space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -168,15 +209,20 @@ function KanbanColumn({ status, tasks, onStatusChange }: { status: TaskStatus; t
         )}
       </div>
       <ScrollArea className="flex-1 p-2">
-        {columnTasks.length === 0 ? (
-          <div className="text-center py-8 text-sm text-muted-foreground">
-            No tasks
-          </div>
-        ) : (
-          columnTasks.map((task) => (
-            <TaskCard key={task.id} task={task} onStatusChange={onStatusChange} />
-          ))
-        )}
+        <SortableContext 
+          items={columnTasks.map(t => t.id)} 
+          strategy={verticalListSortingStrategy}
+        >
+          {columnTasks.length === 0 ? (
+            <div className="text-center py-8 text-sm text-muted-foreground">
+              No tasks
+            </div>
+          ) : (
+            columnTasks.map((task) => (
+              <TaskCard key={task.id} task={task} onStatusChange={onStatusChange} />
+            ))
+          )}
+        </SortableContext>
       </ScrollArea>
     </div>
   );
@@ -479,6 +525,13 @@ export default function TasksPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const { toast } = useToast();
 
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
   const { data: tasks = [], isLoading: tasksLoading } = useQuery<Task[]>({
     queryKey: ["/api/tasks"],
   });
@@ -506,6 +559,23 @@ export default function TasksPage() {
 
   const handleStatusChange = (id: string, status: TaskStatus) => {
     updateTaskMutation.mutate({ id, status });
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+
+    const taskId = active.id as string;
+    const overId = over.id as string;
+
+    // In a multi-column Kanban, we usually want to know the target column.
+    // If dropped over a task, the target status is that task's status.
+    const activeTask = tasks.find(t => t.id === taskId);
+    const overTask = tasks.find(t => t.id === overId);
+
+    if (activeTask && overTask && activeTask.status !== overTask.status) {
+      handleStatusChange(taskId, overTask.status);
+    }
   };
 
   const filteredTasks = tasks.filter((task) =>
@@ -583,16 +653,22 @@ export default function TasksPage() {
 
       {view === "kanban" ? (
         <div className="flex-1 overflow-x-auto">
-          <div className="flex gap-3 p-4 min-w-max h-full">
-            {statusColumns.map((status) => (
-              <KanbanColumn
-                key={status}
-                status={status}
-                tasks={filteredTasks}
-                onStatusChange={handleStatusChange}
-              />
-            ))}
-          </div>
+          <DndContext 
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={handleDragEnd}
+          >
+            <div className="flex gap-3 p-4 min-w-max h-full">
+              {statusColumns.map((status) => (
+                <KanbanColumn
+                  key={status}
+                  status={status}
+                  tasks={filteredTasks}
+                  onStatusChange={handleStatusChange}
+                />
+              ))}
+            </div>
+          </DndContext>
         </div>
       ) : (
         <ScrollArea className="flex-1">
