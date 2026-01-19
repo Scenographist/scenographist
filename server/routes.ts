@@ -5,7 +5,7 @@ import { insertProjectSchema, insertTaskSchema } from "@shared/schema";
 import { z } from "zod";
 
 const users: Map<string, { id: string; email: string; name: string; password: string }> = new Map();
-users.set("g@g.com", { id: "dev-user", email: "g@g.com", name: "Dev User", password: "" });
+users.set("g@g.com", { id: "dev-user", email: "g@g.com", name: "Dev User", password: "g" });
 
 const messageSchema = z.object({
   content: z.string().min(1, "Message content is required"),
@@ -30,11 +30,6 @@ export async function registerRoutes(
   
   app.post("/api/auth/login", (req, res) => {
     const { email, password } = req.body;
-    
-    if (email === "g@g.com") {
-      const user = users.get("g@g.com")!;
-      return res.json({ user: { id: user.id, email: user.email, name: user.name } });
-    }
     
     const user = users.get(email);
     if (!user || user.password !== password) {
