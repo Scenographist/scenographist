@@ -116,29 +116,30 @@ export default function VoicePage() {
         </div>
       </div>
 
-      <div className="p-4 border-t">
-        <div className="max-w-3xl mx-auto">
-          <div className="relative flex items-center gap-2 p-2 bg-muted/50 rounded-full border">
+      <div className="p-4 border-t bg-background">
+        <div className="max-w-3xl mx-auto space-y-3">
+          <div className="relative flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
             <Button
               variant="ghost"
               size="icon"
               className="shrink-0 rounded-full"
               data-testid="button-attach-voice"
             >
-              <Paperclip className="h-5 w-5 text-muted-foreground" />
+              <Paperclip className="h-4 w-4 text-muted-foreground" />
             </Button>
 
             <Textarea
               placeholder="What do you want to know?"
-              className="flex-1 min-h-[40px] max-h-[120px] resize-none border-0 bg-transparent focus-visible:ring-0 py-2 text-sm"
+              className="flex-1 min-h-[32px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-sm bg-transparent"
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
+              rows={1}
               data-testid="textarea-voice-transcript"
             />
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="gap-1 text-muted-foreground rounded-full" data-testid="dropdown-model-select">
+                <Button variant="outline" className="rounded-full h-8 px-3 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" data-testid="dropdown-model-select">
                   <Sparkles className="h-4 w-4" />
                   {selectedModel}
                   <ChevronDown className="h-3 w-3" />
@@ -158,7 +159,7 @@ export default function VoicePage() {
 
             <Button
               size="icon"
-              className={`shrink-0 rounded-full ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-primary hover:bg-primary/90"}`}
+              className={`shrink-0 rounded-full size-8 ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-primary hover:bg-primary/90"}`}
               onClick={toggleRecording}
               data-testid="button-voice-record"
             >
@@ -169,6 +170,9 @@ export default function VoicePage() {
               )}
             </Button>
           </div>
+          <p className="text-xs text-center text-muted-foreground">
+            AI-powered scenography for set design, architecture, and film visualization
+          </p>
         </div>
       </div>
     </div>
