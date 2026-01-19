@@ -1,0 +1,607 @@
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import {
+  Plus,
+  LayoutGrid,
+  List,
+  Filter,
+  Search,
+  ChevronDown,
+  Calendar,
+  User,
+  Tag,
+  Clock,
+  AlertCircle,
+  CheckCircle2,
+  Circle,
+  Timer,
+  Eye,
+  MoreHorizontal,
+  GripVertical,
+  Target,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Progress } from "@/components/ui/progress";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { Task, Sprint, TaskStatus, TaskPriority } from "@shared/schema";
+import { taskStatusInfo, taskPriorityInfo } from "@shared/schema";
+
+const statusColumns: TaskStatus[] = ["backlog", "todo", "in-progress", "review", "done"];
+
+const priorityIcons: Record<TaskPriority, React.ReactNode> = {
+  low: <Circle className="h-3 w-3 text-muted-foreground" />,
+  medium: <Timer className="h-3 w-3 text-yellow-500" />,
+  high: <AlertCircle className="h-3 w-3 text-orange-500" />,
+  urgent: <AlertCircle className="h-3 w-3 text-destructive" />,
+};
+
+const statusIcons: Record<TaskStatus, React.ReactNode> = {
+  backlog: <Circle className="h-4 w-4 text-muted-foreground" />,
+  todo: <Circle className="h-4 w-4 text-blue-500" />,
+  "in-progress": <Timer className="h-4 w-4 text-yellow-500" />,
+  review: <Eye className="h-4 w-4 text-purple-500" />,
+  done: <CheckCircle2 className="h-4 w-4 text-green-500" />,
+};
+
+function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: string, status: TaskStatus) => void }) {
+  const formatDate = (dateStr?: string) => {
+    if (!dateStr) return null;
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diff = date.getTime() - now.getTime();
+    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
+    
+    if (days < 0) return { text: "Overdue", color: "text-destructive" };
+    if (days === 0) return { text: "Today", color: "text-orange-500" };
+    if (days === 1) return { text: "Tomorrow", color: "text-yellow-500" };
+    return { text: date.toLocaleDateString("en-US", { month: "short", day: "numeric" }), color: "text-muted-foreground" };
+  };
+
+  const dueInfo = formatDate(task.dueDate);
+
+  return (
+    <Card className="hover-elevate cursor-pointer rounded-xl border-none bg-muted/50 mb-2" data-testid={`card-task-${task.id}`}>
+      <CardContent className="p-3 space-y-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {priorityIcons[task.priority]}
+            <span className="font-medium text-sm truncate">{task.title}</span>
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="shrink-0 size-6" data-testid={`button-task-menu-${task.id}`}>
+                <MoreHorizontal className="h-3 w-3" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {statusColumns.map((status) => (
+                <DropdownMenuItem 
+                  key={status} 
+                  onClick={() => onStatusChange(task.id, status)}
+                  className="gap-2"
+                >
+                  {statusIcons[status]}
+                  Move to {taskStatusInfo[status].name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        
+        {task.description && (
+          <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
+        )}
+        
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {task.storyPoints && (
+              <Badge variant="secondary" className="rounded-full text-[10px] py-0 px-2 h-5">
+                {task.storyPoints} SP
+              </Badge>
+            )}
+            {task.tags.slice(0, 2).map((tag) => (
+              <Badge key={tag} variant="outline" className="rounded-full text-[10px] py-0 px-2 h-5">
+                {tag}
+              </Badge>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-xs shrink-0">
+            {dueInfo && (
+              <span className={`flex items-center gap-1 ${dueInfo.color}`}>
+                <Calendar className="h-3 w-3" />
+                {dueInfo.text}
+              </span>
+            )}
+            {task.assignee && (
+              <div className="w-5 h-5 rounded-full bg-primary/20 flex items-center justify-center text-[10px] font-medium">
+                {task.assignee.split(" ").map(n => n[0]).join("")}
+              </div>
+            )}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function KanbanColumn({ status, tasks, onStatusChange }: { status: TaskStatus; tasks: Task[]; onStatusChange: (id: string, status: TaskStatus) => void }) {
+  const columnTasks = tasks.filter((t) => t.status === status);
+  const totalPoints = columnTasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+
+  return (
+    <div className="flex-1 min-w-[280px] max-w-[320px] flex flex-col">
+      <div className="flex items-center justify-between gap-2 px-2 py-3 border-b">
+        <div className="flex items-center gap-2">
+          {statusIcons[status]}
+          <span className="font-medium text-sm">{taskStatusInfo[status].name}</span>
+          <Badge variant="secondary" className="rounded-full text-xs ml-1">
+            {columnTasks.length}
+          </Badge>
+        </div>
+        {totalPoints > 0 && (
+          <span className="text-xs text-muted-foreground">{totalPoints} pts</span>
+        )}
+      </div>
+      <ScrollArea className="flex-1 p-2">
+        {columnTasks.length === 0 ? (
+          <div className="text-center py-8 text-sm text-muted-foreground">
+            No tasks
+          </div>
+        ) : (
+          columnTasks.map((task) => (
+            <TaskCard key={task.id} task={task} onStatusChange={onStatusChange} />
+          ))
+        )}
+      </ScrollArea>
+    </div>
+  );
+}
+
+function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
+  const activeSprint = sprints.find((s) => s.status === "active");
+  const sprintTasks = activeSprint ? tasks.filter((t) => t.sprintId === activeSprint.id) : [];
+  
+  const completedTasks = sprintTasks.filter((t) => t.status === "done");
+  const totalPoints = sprintTasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+  const completedPoints = completedTasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+  const progress = totalPoints > 0 ? (completedPoints / totalPoints) * 100 : 0;
+
+  const formatDate = (dateStr: string) => {
+    return new Date(dateStr).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  };
+
+  const getDaysRemaining = () => {
+    if (!activeSprint) return 0;
+    const end = new Date(activeSprint.endDate);
+    const now = new Date();
+    return Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+  };
+
+  if (!activeSprint) {
+    return (
+      <div className="flex flex-col items-center justify-center py-16 text-center">
+        <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
+          <Target className="h-8 w-8 text-muted-foreground" />
+        </div>
+        <h3 className="text-lg font-medium mb-2">No active sprint</h3>
+        <p className="text-muted-foreground max-w-sm">
+          Create a new sprint to start tracking your work
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 p-4">
+      <Card className="border-none bg-gradient-to-br from-primary/10 to-primary/5">
+        <CardContent className="p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+            <div>
+              <h2 className="text-xl font-semibold">{activeSprint.name}</h2>
+              {activeSprint.goal && (
+                <p className="text-sm text-muted-foreground mt-1">{activeSprint.goal}</p>
+              )}
+            </div>
+            <div className="flex items-center gap-4 text-sm">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-muted-foreground" />
+                <span>{formatDate(activeSprint.startDate)} - {formatDate(activeSprint.endDate)}</span>
+              </div>
+              <Badge variant="outline" className="rounded-full">
+                {getDaysRemaining()} days left
+              </Badge>
+            </div>
+          </div>
+          
+          <div className="space-y-2">
+            <div className="flex justify-between text-sm">
+              <span className="text-muted-foreground">Sprint Progress</span>
+              <span className="font-medium">{completedPoints} / {totalPoints} story points</span>
+            </div>
+            <Progress value={progress} className="h-2" />
+          </div>
+          
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6">
+            {statusColumns.slice(1).map((status) => {
+              const count = sprintTasks.filter((t) => t.status === status).length;
+              return (
+                <div key={status} className="text-center">
+                  <div className="text-2xl font-bold">{count}</div>
+                  <div className="text-xs text-muted-foreground flex items-center justify-center gap-1">
+                    {statusIcons[status]}
+                    {taskStatusInfo[status].name}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="space-y-3">
+        <h3 className="font-semibold flex items-center gap-2">
+          <List className="h-4 w-4" />
+          Sprint Backlog
+        </h3>
+        {sprintTasks.length === 0 ? (
+          <Card className="border-dashed">
+            <CardContent className="py-8 text-center text-muted-foreground">
+              No tasks in this sprint yet
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-2">
+            {sprintTasks.map((task) => (
+              <Card key={task.id} className="hover-elevate cursor-pointer" data-testid={`card-sprint-task-${task.id}`}>
+                <CardContent className="p-4 flex items-center gap-4">
+                  <div className="shrink-0">
+                    {statusIcons[task.status]}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium truncate">{task.title}</span>
+                      {priorityIcons[task.priority]}
+                    </div>
+                    {task.description && (
+                      <p className="text-sm text-muted-foreground truncate">{task.description}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {task.storyPoints && (
+                      <Badge variant="secondary" className="rounded-full">
+                        {task.storyPoints} SP
+                      </Badge>
+                    )}
+                    {task.assignee && (
+                      <div className="w-6 h-6 rounded-full bg-primary/20 flex items-center justify-center text-xs font-medium">
+                        {task.assignee.split(" ").map(n => n[0]).join("")}
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        <h3 className="font-semibold flex items-center gap-2">
+          <Circle className="h-4 w-4 text-muted-foreground" />
+          Product Backlog
+        </h3>
+        {tasks.filter((t) => !t.sprintId).length === 0 ? (
+          <Card className="border-dashed">
+            <CardContent className="py-8 text-center text-muted-foreground">
+              All tasks are assigned to sprints
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-2">
+            {tasks.filter((t) => !t.sprintId).map((task) => (
+              <Card key={task.id} className="hover-elevate cursor-pointer opacity-75" data-testid={`card-backlog-task-${task.id}`}>
+                <CardContent className="p-4 flex items-center gap-4">
+                  <GripVertical className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium truncate">{task.title}</span>
+                      {priorityIcons[task.priority]}
+                    </div>
+                  </div>
+                  {task.storyPoints && (
+                    <Badge variant="outline" className="rounded-full shrink-0">
+                      {task.storyPoints} SP
+                    </Badge>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState<TaskPriority>("medium");
+  const [status, setStatus] = useState<TaskStatus>("backlog");
+  const { toast } = useToast();
+
+  const createMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/tasks", {
+        title,
+        description,
+        priority,
+        status,
+        tags: [],
+      });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+      setOpen(false);
+      setTitle("");
+      setDescription("");
+      setPriority("medium");
+      setStatus("backlog");
+      onSuccess();
+      toast({
+        title: "Task created",
+        description: "Your new task has been added.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to create task.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button className="gap-2 rounded-full" data-testid="button-create-task">
+          <Plus className="h-4 w-4" />
+          <span className="hidden sm:inline">New Task</span>
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Create New Task</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4 pt-4">
+          <div className="space-y-2">
+            <Label>Title</Label>
+            <Input
+              placeholder="Task title..."
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              data-testid="input-task-title"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Description</Label>
+            <Textarea
+              placeholder="Add a description..."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="resize-none"
+              data-testid="input-task-description"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Priority</Label>
+              <Select value={priority} onValueChange={(v) => setPriority(v as TaskPriority)}>
+                <SelectTrigger data-testid="select-task-priority">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(["low", "medium", "high", "urgent"] as TaskPriority[]).map((p) => (
+                    <SelectItem key={p} value={p} className="capitalize">
+                      <div className="flex items-center gap-2">
+                        {priorityIcons[p]}
+                        {taskPriorityInfo[p].name}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select value={status} onValueChange={(v) => setStatus(v as TaskStatus)}>
+                <SelectTrigger data-testid="select-task-status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {statusColumns.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      <div className="flex items-center gap-2">
+                        {statusIcons[s]}
+                        {taskStatusInfo[s].name}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <Button
+            className="w-full rounded-full"
+            onClick={() => createMutation.mutate()}
+            disabled={!title.trim() || createMutation.isPending}
+            data-testid="button-submit-task"
+          >
+            {createMutation.isPending ? "Creating..." : "Create Task"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export default function TasksPage() {
+  const [view, setView] = useState<"kanban" | "scrum">("kanban");
+  const [searchQuery, setSearchQuery] = useState("");
+  const { toast } = useToast();
+
+  const { data: tasks = [], isLoading: tasksLoading } = useQuery<Task[]>({
+    queryKey: ["/api/tasks"],
+  });
+
+  const { data: sprints = [] } = useQuery<Sprint[]>({
+    queryKey: ["/api/sprints"],
+  });
+
+  const updateTaskMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: TaskStatus }) => {
+      const response = await apiRequest("PATCH", `/api/tasks/${id}`, { status });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to update task.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleStatusChange = (id: string, status: TaskStatus) => {
+    updateTaskMutation.mutate({ id, status });
+  };
+
+  const filteredTasks = tasks.filter((task) =>
+    task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    task.description.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  if (tasksLoading) {
+    return (
+      <div className="flex-1 overflow-hidden flex flex-col">
+        <div className="border-b px-4 py-3 flex items-center justify-between gap-4">
+          <Skeleton className="h-8 w-32" />
+          <Skeleton className="h-9 w-28" />
+        </div>
+        <div className="flex-1 p-4 flex gap-4 overflow-x-auto">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="w-72 shrink-0">
+              <Skeleton className="h-8 w-full mb-4" />
+              <Skeleton className="h-24 w-full mb-2" />
+              <Skeleton className="h-24 w-full mb-2" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-hidden flex flex-col">
+      <div className="border-b px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl font-semibold">Tasks</h1>
+          <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")} className="hidden sm:block">
+            <TabsList className="h-8">
+              <TabsTrigger value="kanban" className="text-xs gap-1.5 px-3" data-testid="tab-kanban">
+                <LayoutGrid className="h-3 w-3" />
+                Kanban
+              </TabsTrigger>
+              <TabsTrigger value="scrum" className="text-xs gap-1.5 px-3" data-testid="tab-scrum">
+                <Target className="h-3 w-3" />
+                Scrum
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 sm:flex-initial sm:w-64">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search tasks..."
+              className="pl-9 rounded-full"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              data-testid="input-search-tasks"
+            />
+          </div>
+          <CreateTaskDialog onSuccess={() => {}} />
+        </div>
+      </div>
+
+      <div className="sm:hidden border-b px-4 py-2">
+        <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")}>
+          <TabsList className="w-full grid grid-cols-2">
+            <TabsTrigger value="kanban" className="gap-1.5" data-testid="tab-kanban-mobile">
+              <LayoutGrid className="h-4 w-4" />
+              Kanban
+            </TabsTrigger>
+            <TabsTrigger value="scrum" className="gap-1.5" data-testid="tab-scrum-mobile">
+              <Target className="h-4 w-4" />
+              Scrum
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+
+      {view === "kanban" ? (
+        <div className="flex-1 overflow-x-auto">
+          <div className="flex gap-3 p-4 min-w-max h-full">
+            {statusColumns.map((status) => (
+              <KanbanColumn
+                key={status}
+                status={status}
+                tasks={filteredTasks}
+                onStatusChange={handleStatusChange}
+              />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <ScrollArea className="flex-1">
+          <SprintView tasks={filteredTasks} sprints={sprints} />
+        </ScrollArea>
+      )}
+    </div>
+  );
+}
