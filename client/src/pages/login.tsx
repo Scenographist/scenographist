@@ -27,36 +27,6 @@ function PolygonBackground() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-      initPoints();
-    };
-
-    const initPoints = () => {
-      const points: Point[] = [];
-      const cols = 12;
-      const rows = 8;
-      const cellWidth = canvas.width / cols;
-      const cellHeight = canvas.height / rows;
-
-      for (let i = 0; i <= cols; i++) {
-        for (let j = 0; j <= rows; j++) {
-          const x = i * cellWidth + (Math.random() - 0.5) * cellWidth * 0.5;
-          const y = j * cellHeight + (Math.random() - 0.5) * cellHeight * 0.5;
-          points.push({
-            x,
-            y,
-            baseX: x,
-            baseY: y,
-            vx: (Math.random() - 0.5) * 0.3,
-            vy: (Math.random() - 0.5) * 0.3,
-          });
-        }
-      }
-      pointsRef.current = points;
-    };
-
     const colors = [
       "rgba(126, 237, 192, 0.4)",  // Light mint
       "rgba(42, 74, 74, 0.6)",     // Dark teal
@@ -83,12 +53,18 @@ function PolygonBackground() {
             y,
             baseX: x,
             baseY: y,
-            vx: (Math.random() - 0.5) * 0.1, // Reduced initial velocity
-            vy: (Math.random() - 0.5) * 0.1, // Reduced initial velocity
+            vx: (Math.random() - 0.5) * 0.1,
+            vy: (Math.random() - 0.5) * 0.1,
           });
         }
       }
       pointsRef.current = points;
+    };
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      initPoints();
     };
 
     const draw = () => {
@@ -110,7 +86,7 @@ function PolygonBackground() {
           const p4 = points[idx + rows + 2];
 
           if (p1 && p2 && p3) {
-            const colorIdx = (i + j) % colors.length; // Static color based on position
+            const colorIdx = (i + j) % colors.length;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(p2.x, p2.y);
@@ -124,7 +100,7 @@ function PolygonBackground() {
           }
 
           if (p2 && p3 && p4) {
-            const colorIdx = (i + j + 1) % colors.length; // Static color based on position
+            const colorIdx = (i + j + 1) % colors.length;
             ctx.beginPath();
             ctx.moveTo(p2.x, p2.y);
             ctx.lineTo(p4.x, p4.y);
@@ -149,14 +125,14 @@ function PolygonBackground() {
         const maxDist = 30;
 
         if (dist > maxDist) {
-          p.vx -= dx * 0.002; // Reduced force
-          p.vy -= dy * 0.002; // Reduced force
+          p.vx -= dx * 0.002;
+          p.vy -= dy * 0.002;
         }
 
-        p.vx += (Math.random() - 0.5) * 0.005; // Reduced noise
-        p.vy += (Math.random() - 0.5) * 0.005; // Reduced noise
-        p.vx *= 0.995; // Increased dampening
-        p.vy *= 0.995; // Increased dampening
+        p.vx += (Math.random() - 0.5) * 0.005;
+        p.vy += (Math.random() - 0.5) * 0.005;
+        p.vx *= 0.995;
+        p.vy *= 0.995;
       });
 
       animationRef.current = requestAnimationFrame(draw);
