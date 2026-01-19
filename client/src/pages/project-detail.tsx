@@ -273,7 +273,7 @@ export default function ProjectDetail() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button size="sm" className="gap-2" data-testid="button-share">
+            <Button size="sm" className="gap-2 rounded-full" data-testid="button-share">
               <Share className="h-4 w-4" />
               Share
             </Button>
