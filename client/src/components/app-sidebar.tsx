@@ -80,11 +80,11 @@ export function AppSidebar() {
     <Sidebar>
       <SidebarHeader className="p-4">
         <Link href="/dashboard">
-          <div className="flex flex-col items-center gap-2 cursor-pointer" data-testid="link-logo">
+          <div className="flex items-center gap-3 cursor-pointer" data-testid="link-logo">
             <img 
               src={logoImage} 
               alt="Scenographist" 
-              className="w-10 h-10 object-contain"
+              className="w-8 h-8 object-contain"
             />
             <span className="font-semibold text-lg tracking-tight">Scenographist</span>
           </div>
