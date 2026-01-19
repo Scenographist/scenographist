@@ -7,8 +7,8 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { PenLine, Menu, Loader2 } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
+import { PenLine, Menu } from "lucide-react";
+import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -21,6 +21,23 @@ import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
+
+interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+interface AuthContextType {
+  user: User | null;
+  logout: () => void;
+}
+
+const AuthContext = createContext<AuthContextType>({ user: null, logout: () => {} });
+
+export function useAppAuth() {
+  return useContext(AuthContext);
+}
 
 function Router() {
   return (
@@ -83,25 +100,28 @@ function AuthenticatedApp() {
 }
 
 function AppContent() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const [user, setUser] = useState<User | null>(null);
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const handleLogin = (loggedInUser: User) => {
+    setUser(loggedInUser);
+  };
 
-  if (!isAuthenticated) {
-    return <LoginPage />;
+  const handleLogout = () => {
+    setUser(null);
+    fetch("/api/logout", { method: "POST" });
+  };
+
+  if (!user) {
+    return <LoginPage onLogin={handleLogin} />;
   }
 
   return (
-    <TooltipProvider>
-      <AuthenticatedApp />
-      <Toaster />
-    </TooltipProvider>
+    <AuthContext.Provider value={{ user, logout: handleLogout }}>
+      <TooltipProvider>
+        <AuthenticatedApp />
+        <Toaster />
+      </TooltipProvider>
+    </AuthContext.Provider>
   );
 }
 

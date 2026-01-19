@@ -1,10 +1,13 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Mail } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Mail, ArrowLeft } from "lucide-react";
 import { SiGoogle, SiX } from "react-icons/si";
 import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useToast } from "@/hooks/use-toast";
 
 interface Point {
   x: number;
@@ -28,13 +31,13 @@ function PolygonBackground() {
     if (!ctx) return;
 
     const colors = [
-      "rgba(126, 237, 192, 0.4)",  // Light mint
-      "rgba(42, 74, 74, 0.6)",     // Dark teal
-      "rgba(74, 128, 128, 0.5)",   // Medium teal
-      "rgba(90, 144, 144, 0.45)",  // Lighter teal
-      "rgba(106, 191, 176, 0.4)",  // Light teal/seafoam
-      "rgba(142, 237, 200, 0.35)", // Very light mint
-      "rgba(74, 138, 133, 0.5)",   // Medium-dark teal
+      "rgba(126, 237, 192, 0.4)",
+      "rgba(42, 74, 74, 0.6)",
+      "rgba(74, 128, 128, 0.5)",
+      "rgba(90, 144, 144, 0.45)",
+      "rgba(106, 191, 176, 0.4)",
+      "rgba(142, 237, 200, 0.35)",
+      "rgba(74, 138, 133, 0.5)",
     ];
 
     const initPoints = () => {
@@ -157,15 +160,253 @@ function PolygonBackground() {
   );
 }
 
-export default function LoginPage() {
-  const handleLogin = () => {
-    window.location.href = "/api/login";
+type AuthMode = "select" | "email-login" | "email-register";
+
+interface LoginPageProps {
+  onLogin: (user: { id: string; email: string; name: string }) => void;
+}
+
+export default function LoginPage({ onLogin }: LoginPageProps) {
+  const [mode, setMode] = useState<AuthMode>("select");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const { toast } = useToast();
+
+  const handleEmailLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        onLogin(data.user);
+      } else {
+        const error = await res.json();
+        toast({
+          title: "Login failed",
+          description: error.message || "Invalid credentials",
+          variant: "destructive",
+        });
+      }
+    } catch {
+      toast({
+        title: "Error",
+        description: "Something went wrong. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative">
-      <PolygonBackground />
-      <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
+  const handleEmailRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, name }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        onLogin(data.user);
+      } else {
+        const error = await res.json();
+        toast({
+          title: "Registration failed",
+          description: error.message || "Could not create account",
+          variant: "destructive",
+        });
+      }
+    } catch {
+      toast({
+        title: "Error",
+        description: "Something went wrong. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSocialLogin = (provider: string) => {
+    toast({
+      title: "Coming Soon",
+      description: `${provider} login will be available soon.`,
+    });
+  };
+
+  const renderContent = () => {
+    if (mode === "email-login") {
+      return (
+        <>
+          <button 
+            onClick={() => setMode("select")}
+            className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4"
+            data-testid="button-back"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </button>
+          
+          <div className="text-center mb-6">
+            <img 
+              src={logoUrl} 
+              alt="Scenographist Logo" 
+              className="h-12 w-auto mx-auto mb-3"
+              data-testid="img-logo"
+            />
+            <h2 className="text-lg font-semibold">Welcome back</h2>
+            <p className="text-sm text-muted-foreground">Sign in to your account</p>
+          </div>
+
+          <form onSubmit={handleEmailLogin} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                data-testid="input-email"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                data-testid="input-password"
+              />
+            </div>
+            <Button 
+              type="submit" 
+              className="w-full" 
+              disabled={isLoading}
+              data-testid="button-submit-login"
+            >
+              {isLoading ? "Signing in..." : "Sign In"}
+            </Button>
+          </form>
+
+          <p className="text-sm text-center text-muted-foreground mt-4">
+            Don't have an account?{" "}
+            <button 
+              onClick={() => setMode("email-register")}
+              className="text-primary hover:underline"
+              data-testid="link-register"
+            >
+              Create one
+            </button>
+          </p>
+        </>
+      );
+    }
+
+    if (mode === "email-register") {
+      return (
+        <>
+          <button 
+            onClick={() => setMode("select")}
+            className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4"
+            data-testid="button-back"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </button>
+          
+          <div className="text-center mb-6">
+            <img 
+              src={logoUrl} 
+              alt="Scenographist Logo" 
+              className="h-12 w-auto mx-auto mb-3"
+              data-testid="img-logo"
+            />
+            <h2 className="text-lg font-semibold">Create account</h2>
+            <p className="text-sm text-muted-foreground">Get started with Scenographist</p>
+          </div>
+
+          <form onSubmit={handleEmailRegister} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="name">Full Name</Label>
+              <Input
+                id="name"
+                type="text"
+                placeholder="Your name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                data-testid="input-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                data-testid="input-email"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                placeholder="Create a password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                data-testid="input-password"
+              />
+            </div>
+            <Button 
+              type="submit" 
+              className="w-full" 
+              disabled={isLoading}
+              data-testid="button-submit-register"
+            >
+              {isLoading ? "Creating account..." : "Create Account"}
+            </Button>
+          </form>
+
+          <p className="text-sm text-center text-muted-foreground mt-4">
+            Already have an account?{" "}
+            <button 
+              onClick={() => setMode("email-login")}
+              className="text-primary hover:underline"
+              data-testid="link-login"
+            >
+              Sign in
+            </button>
+          </p>
+        </>
+      );
+    }
+
+    return (
+      <>
         <div className="text-center mb-8">
           <div className="flex items-center justify-center mx-auto mb-4">
             <img 
@@ -182,7 +423,7 @@ export default function LoginPage() {
           <Button 
             variant="outline" 
             className="w-full gap-3 h-11" 
-            onClick={handleLogin}
+            onClick={() => handleSocialLogin("Google")}
             data-testid="button-login-google"
           >
             <SiGoogle className="h-4 w-4" />
@@ -192,7 +433,7 @@ export default function LoginPage() {
           <Button 
             variant="outline" 
             className="w-full gap-3 h-11" 
-            onClick={handleLogin}
+            onClick={() => handleSocialLogin("X")}
             data-testid="button-login-x"
           >
             <SiX className="h-4 w-4" />
@@ -209,7 +450,7 @@ export default function LoginPage() {
           <Button 
             variant="outline" 
             className="w-full gap-3 h-11" 
-            onClick={handleLogin}
+            onClick={() => setMode("email-login")}
             data-testid="button-login-email"
           >
             <Mail className="h-4 w-4" />
@@ -220,6 +461,15 @@ export default function LoginPage() {
         <p className="text-xs text-center text-muted-foreground mt-6">
           By continuing, you agree to our Terms of Service and Privacy Policy
         </p>
+      </>
+    );
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center p-4 relative">
+      <PolygonBackground />
+      <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
+        {renderContent()}
       </Card>
     </div>
   );
