@@ -13,7 +13,9 @@ Scenographist is a professional SaaS dashboard that provides designers, scenogra
 - **Routing**: wouter
 - **State Management**: React hooks + TanStack Query
 - **Backend**: Express.js
-- **Storage**: In-memory (MemStorage)
+- **Database**: PostgreSQL (Neon-backed via Replit)
+- **Authentication**: Replit Auth with OIDC (Google, GitHub, X/Twitter, Apple, Email)
+- **Storage**: In-memory (MemStorage) for projects, PostgreSQL for auth
 
 ## Project Structure
 
@@ -39,16 +41,38 @@ client/
 server/
 ├── routes.ts            # API routes
 ├── storage.ts           # In-memory storage
+├── db.ts                # PostgreSQL database connection
 ├── stripeClient.ts      # Stripe credential management
 ├── stripeService.ts     # Stripe service layer
 ├── webhookHandlers.ts   # Stripe webhook processing
 ├── seed-products.ts     # Script to create Stripe products
 ├── middleware/
 │   └── security.ts      # Rate limiting, security headers, input sanitization
+├── replit_integrations/
+│   └── auth/            # Replit Auth OIDC integration
+│       ├── replitAuth.ts
+│       ├── storage.ts
+│       ├── routes.ts
+│       └── index.ts
 └── index.ts
 shared/
 └── schema.ts            # TypeScript types and schemas
 ```
+
+## Authentication
+
+Replit Auth integration with OIDC provides:
+- **Social Login**: Google, GitHub, X/Twitter, Apple
+- **Email Login**: Standard email-based authentication
+- **Session Storage**: PostgreSQL-backed sessions (1-week TTL)
+- **User Persistence**: User data stored in PostgreSQL users table
+- **Auto Token Refresh**: Automatic refresh of expired tokens
+
+Auth Routes:
+- `/api/login` - Initiates OIDC authentication flow
+- `/api/callback` - OIDC callback handler
+- `/api/logout` - Destroys session and redirects to home
+- `/api/auth/user` - Returns authenticated user data
 
 ## Security Features
 
