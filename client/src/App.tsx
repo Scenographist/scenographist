@@ -8,7 +8,8 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
 import { PenLine, Menu, Sparkles } from "lucide-react";
-import { useState, createContext, useContext, ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -75,7 +76,7 @@ function AuthenticatedApp() {
   const { headerActions } = useAppContext();
 
   return (
-    <SidebarProvider style={sidebarStyle as React.CSSProperties}>
+    <SidebarProvider style={sidebarStyle as CSSProperties}>
       <div className="flex h-screen w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
