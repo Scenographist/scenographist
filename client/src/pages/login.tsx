@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { SiGoogle, SiGithub, SiX, SiApple } from "react-icons/si";
+import { SiGoogle, SiX } from "react-icons/si";
 import { Mail } from "lucide-react";
 import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
 import { useEffect, useRef } from "react";
@@ -179,34 +179,34 @@ export default function LoginPage() {
 
         <div className="space-y-3">
           <Button 
-            className="w-full gap-3 h-12" 
+            variant="outline"
+            className="w-full gap-3 h-12 bg-white hover:bg-gray-50 text-gray-900 border-gray-300" 
             onClick={handleLogin}
-            data-testid="button-login-replit"
+            data-testid="button-login-google"
           >
-            Sign in with Replit
+            <SiGoogle className="h-5 w-5 text-[#4285F4]" />
+            Continue with Google
           </Button>
           
-          <p className="text-xs text-center text-muted-foreground pt-2">
-            Supports Google, GitHub, X/Twitter, Apple, and Email
-          </p>
-        </div>
-
-        <div className="flex justify-center gap-4 mt-6 pt-4 border-t border-border/50">
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <SiGoogle className="h-4 w-4" />
-          </div>
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <SiGithub className="h-4 w-4" />
-          </div>
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <SiX className="h-4 w-4" />
-          </div>
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <SiApple className="h-4 w-4" />
-          </div>
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <Mail className="h-4 w-4" />
-          </div>
+          <Button 
+            variant="outline"
+            className="w-full gap-3 h-12 bg-black hover:bg-gray-900 text-white border-black" 
+            onClick={handleLogin}
+            data-testid="button-login-x"
+          >
+            <SiX className="h-5 w-5" />
+            Continue with X
+          </Button>
+          
+          <Button 
+            variant="outline"
+            className="w-full gap-3 h-12" 
+            onClick={handleLogin}
+            data-testid="button-login-email"
+          >
+            <Mail className="h-5 w-5" />
+            Continue with Email
+          </Button>
         </div>
 
         <p className="text-xs text-center text-muted-foreground mt-6">
