@@ -61,18 +61,22 @@ shared/
 
 ## Authentication
 
-Replit Auth integration with OIDC provides:
-- **Social Login**: Google, GitHub, X/Twitter, Apple
-- **Email Login**: Standard email-based authentication
-- **Session Storage**: PostgreSQL-backed sessions (1-week TTL)
+Native authentication system with multiple providers:
+- **Email/Password**: Registration and login with bcrypt password hashing (12 rounds)
+- **Google OAuth**: Sign in with Google using passport-google-oauth20
+- **X/Twitter OAuth**: Sign in with X using passport-twitter
+- **Session Storage**: PostgreSQL-backed sessions (1-week TTL via connect-pg-simple)
 - **User Persistence**: User data stored in PostgreSQL users table
-- **Auto Token Refresh**: Automatic refresh of expired tokens
 
 Auth Routes:
-- `/api/login` - Initiates OIDC authentication flow
-- `/api/callback` - OIDC callback handler
-- `/api/logout` - Destroys session and redirects to home
-- `/api/auth/user` - Returns authenticated user data
+- `POST /api/auth/register` - Register new user with email/password
+- `POST /api/auth/login` - Login with email/password
+- `GET /api/auth/google` - Initiate Google OAuth flow
+- `GET /api/auth/google/callback` - Google OAuth callback
+- `GET /api/auth/twitter` - Initiate X/Twitter OAuth flow
+- `GET /api/auth/twitter/callback` - X/Twitter OAuth callback
+- `GET /api/auth/user` - Returns authenticated user data
+- `POST /api/logout` - Destroys session and logs out user
 
 ## Security Features
 
