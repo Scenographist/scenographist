@@ -6,8 +6,6 @@ import { z } from "zod";
 import { rateLimit, securityHeaders, sanitizeBody } from "./middleware/security";
 import { stripeService } from "./stripeService";
 
-const users: Map<string, { id: string; email: string; name: string; password: string }> = new Map();
-users.set("g@g.com", { id: "dev-user", email: "g@g.com", name: "Dev User", password: "g" });
 
 const messageSchema = z.object({
   content: z.string().min(1, "Message content is required"),
@@ -32,40 +30,7 @@ export async function registerRoutes(
   
   app.use(securityHeaders);
   app.use(sanitizeBody);
-  
-  app.post("/api/auth/login", rateLimit("auth"), (req, res) => {
-    const { email, password } = req.body;
-    
-    const user = users.get(email);
-    if (!user || user.password !== password) {
-      return res.status(401).json({ message: "Invalid email or password" });
-    }
-    
-    res.json({ user: { id: user.id, email: user.email, name: user.name } });
-  });
 
-  app.post("/api/auth/register", rateLimit("auth"), (req, res) => {
-    const { email, password, name } = req.body;
-    
-    if (users.has(email)) {
-      return res.status(400).json({ message: "Email already registered" });
-    }
-    
-    const id = `user-${Date.now()}`;
-    const newUser = { id, email, name, password };
-    users.set(email, newUser);
-    
-    res.json({ user: { id, email, name } });
-  });
-
-  app.get("/api/auth/me", (req, res) => {
-    res.status(401).json({ message: "Not authenticated" });
-  });
-
-  app.post("/api/logout", (req, res) => {
-    res.json({ success: true });
-  });
-  
   app.get("/api/projects", async (req, res) => {
     try {
       const projects = await storage.getProjects();

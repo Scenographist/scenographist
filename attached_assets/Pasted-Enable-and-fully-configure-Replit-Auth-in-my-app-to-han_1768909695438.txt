@@ -1,0 +1,36 @@
+Enable and fully configure Replit Auth in my app to handle user login and registration, with a focus on enabling X (Twitter) as a social login provider alongside other options like Google, GitHub, Apple, and Email.
+
+Based on my current setup (in-memory MemStorage for user data, express-session for sessions, PostgreSQL via DATABASE_URL for Stripe sync, and basic Replit Auth already in use but not fully leveraged for persistence or social logins):
+
+Goals:
+- Migrate all user data and authentication from in-memory storage to persistent PostgreSQL storage using the existing DATABASE_URL (Neon Postgres).
+- Use Replit Auth as the primary authentication system (OpenID Connect) for seamless login and implicit registration.
+- Enable multiple login providers: Specifically include X (Twitter) for social login, plus Google, GitHub, Apple, and Email (with password-based registration for Email if needed).
+- Let Replit Auth automatically create and manage a 'users' table in PostgreSQL for persistent user data (e.g., id, name, email, profile_image, etc.) on first login/registration via any provider.
+- Replace all in-memory user lookups/storage (from MemStorage) with database queries tied to the Replit user ID.
+- Store express-session data in PostgreSQL (use connect-pg-simple or a similar database-backed session store for persistence across restarts).
+- Extend the users table if needed for custom fields (e.g., add columns for username, preferences as JSONB, role, created_at, last_login).
+- For X/Twitter login: Ensure the OAuth flow is handled by Replit Auth (no custom code needed for /auth/twitter or /callback; Replit manages the central OAuth app for X).
+- Handle registration implicitly: First-time sign-in with X (or any provider) creates the user record in the DB.
+- If a user logs in with X and later with another provider, link accounts if possible via email or Replit ID.
+- Keep the Stripe integration unchanged and separate from user auth.
+- Add or update routes/middleware:
+  - / (home): Public page with login buttons for all enabled providers (including "Sign in with X").
+  - Protected /dashboard: Requires login, displays persistent user info (e.g., "Welcome [name]", email, profile pic from DB).
+  - /logout: Logs out the user and redirects to home.
+- Use best practices: Connection pooling, prepared statements, error handling, flash messages for auth errors.
+- Make the login page customizable with my app's branding if possible.
+- Ensure session persistence: After restart, users stay logged in if session is valid.
+
+Steps for you (Replit Agent):
+1. Confirm DATABASE_URL is connected and accessible.
+2. Install any missing packages (e.g., pg, connect-pg-simple; express-session should already be there).
+3. Enable/configure Replit Auth in the workspace (via Tools/Auth section or code) with the specified providers, ensuring X is activated.
+4. Create/update the users table schema in PostgreSQL (let Replit Auth auto-sync on login).
+5. Refactor all auth-related code/middleware to use DB queries instead of in-memory objects.
+6. Update session store to be database-backed.
+7. Handle any existing prototype data migration (e.g., one-time seed script if needed, or ignore since it's in-memory).
+8. Generate/update UI components (e.g., login page with provider buttons, dashboard).
+9. Add tests for login flows: Simulate X login, check DB for user row, restart repl, verify persistence.
+
+Generate all code changes step-by-step, show diffs where possible, and explain each part. After completion, provide instructions on testing (e.g., log in with X, check DB via Replit explorer).
