@@ -78,7 +78,7 @@ router.get(
   "/api/auth/google/callback",
   passport.authenticate("google", { failureRedirect: "/login?error=google_failed" }),
   (req: Request, res: Response) => {
-    res.redirect("/");
+    res.redirect("/dashboard");
   }
 );
 
@@ -88,7 +88,7 @@ router.get(
   "/api/auth/twitter/callback",
   passport.authenticate("twitter", { failureRedirect: "/login?error=twitter_failed" }),
   (req: Request, res: Response) => {
-    res.redirect("/");
+    res.redirect("/dashboard");
   }
 );
 
