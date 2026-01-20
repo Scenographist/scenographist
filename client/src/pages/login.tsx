@@ -1,9 +1,13 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { SiGoogle, SiX } from "react-icons/si";
-import { Mail } from "lucide-react";
+import { Mail, Loader2 } from "lucide-react";
 import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation } from "wouter";
+import { apiRequest } from "@/lib/queryClient";
 
 interface Point {
   x: number;
@@ -157,9 +161,166 @@ function PolygonBackground() {
 }
 
 export default function LoginPage() {
-  const handleLogin = () => {
-    window.location.href = "/api/login";
+  const [, setLocation] = useLocation();
+  const [isEmailMode, setIsEmailMode] = useState(false);
+  const [isRegisterMode, setIsRegisterMode] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleGoogleLogin = () => {
+    window.location.href = "/api/auth/google";
   };
+
+  const handleTwitterLogin = () => {
+    window.location.href = "/api/auth/twitter";
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setIsLoading(true);
+
+    try {
+      const endpoint = isRegisterMode ? "/api/auth/register" : "/api/auth/login";
+      const body = isRegisterMode 
+        ? { email, password, firstName, lastName }
+        : { email, password };
+      
+      await apiRequest("POST", endpoint, body);
+      
+      setLocation("/");
+      window.location.reload();
+    } catch (err: any) {
+      setError(err.message || "Authentication failed");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (isEmailMode) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 relative">
+        <PolygonBackground />
+        <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
+          <div className="text-center mb-6">
+            <div className="flex items-center justify-center mx-auto mb-4">
+              <img 
+                src={logoUrl} 
+                alt="Scenographist Logo" 
+                className="h-12 w-auto"
+                data-testid="img-logo"
+              />
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {isRegisterMode ? "Create your account" : "Sign in with email"}
+            </p>
+          </div>
+
+          <form onSubmit={handleEmailSubmit} className="space-y-4">
+            {isRegisterMode && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="firstName">First name</Label>
+                  <Input
+                    id="firstName"
+                    type="text"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    placeholder="John"
+                    data-testid="input-first-name"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="lastName">Last name</Label>
+                  <Input
+                    id="lastName"
+                    type="text"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder="Doe"
+                    data-testid="input-last-name"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                required
+                data-testid="input-email"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                required
+                minLength={8}
+                data-testid="input-password"
+              />
+              {isRegisterMode && (
+                <p className="text-xs text-muted-foreground">Minimum 8 characters</p>
+              )}
+            </div>
+
+            {error && (
+              <p className="text-sm text-destructive" data-testid="text-error">{error}</p>
+            )}
+
+            <Button 
+              type="submit" 
+              className="w-full" 
+              disabled={isLoading}
+              data-testid="button-submit-email"
+            >
+              {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isRegisterMode ? "Create Account" : "Sign In"}
+            </Button>
+          </form>
+
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              onClick={() => setIsRegisterMode(!isRegisterMode)}
+              className="text-sm text-muted-foreground hover:text-foreground"
+              data-testid="button-toggle-mode"
+            >
+              {isRegisterMode 
+                ? "Already have an account? Sign in" 
+                : "Don't have an account? Register"}
+            </button>
+          </div>
+
+          <div className="mt-4 pt-4 border-t border-border/50">
+            <Button
+              type="button"
+              variant="ghost"
+              className="w-full"
+              onClick={() => setIsEmailMode(false)}
+              data-testid="button-back"
+            >
+              Back to all sign in options
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 relative">
@@ -181,7 +342,7 @@ export default function LoginPage() {
           <Button 
             variant="outline"
             className="w-full gap-3 h-12 bg-white hover:bg-gray-50 text-gray-900 border-gray-300" 
-            onClick={handleLogin}
+            onClick={handleGoogleLogin}
             data-testid="button-login-google"
           >
             <SiGoogle className="h-5 w-5 text-[#4285F4]" />
@@ -191,7 +352,7 @@ export default function LoginPage() {
           <Button 
             variant="outline"
             className="w-full gap-3 h-12 bg-black hover:bg-gray-900 text-white border-black" 
-            onClick={handleLogin}
+            onClick={handleTwitterLogin}
             data-testid="button-login-x"
           >
             <SiX className="h-5 w-5" />
@@ -201,7 +362,7 @@ export default function LoginPage() {
           <Button 
             variant="outline"
             className="w-full gap-3 h-12" 
-            onClick={handleLogin}
+            onClick={() => setIsEmailMode(true)}
             data-testid="button-login-email"
           >
             <Mail className="h-5 w-5" />
