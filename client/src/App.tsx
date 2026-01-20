@@ -8,7 +8,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
 import { PenLine, Menu, Sparkles } from "lucide-react";
-import { useState, useEffect, useCallback, createContext, useContext, ReactNode } from "react";
+import { useState, createContext, useContext, ReactNode } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
@@ -21,14 +21,8 @@ import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
-import { AUTH } from "@/lib/constants";
 import { ErrorBoundary } from "@/components/error-boundary";
-
-interface User {
-  id: string;
-  email: string;
-  name: string;
-}
+import { useAuth } from "@/hooks/use-auth";
 
 interface HeaderActions {
   title?: string;
@@ -36,50 +30,18 @@ interface HeaderActions {
   rightElement?: ReactNode;
 }
 
-interface AuthContextType {
-  user: User | null;
-  logout: () => void;
-  isLoading: boolean;
+interface AppContextType {
   headerActions: HeaderActions;
   setHeaderActions: (actions: HeaderActions) => void;
 }
 
-const AuthContext = createContext<AuthContextType>({ 
-  user: null, 
-  logout: () => {}, 
-  isLoading: true,
+const AppContext = createContext<AppContextType>({ 
   headerActions: {},
   setHeaderActions: () => {}
 });
 
-export function useAppAuth() {
-  return useContext(AuthContext);
-}
-
-function getStoredUser(): User | null {
-  try {
-    const stored = sessionStorage.getItem(AUTH.SESSION_KEY);
-    if (!stored) return null;
-    const parsed = JSON.parse(stored);
-    if (parsed.expiry && Date.now() > parsed.expiry) {
-      sessionStorage.removeItem(AUTH.SESSION_KEY);
-      return null;
-    }
-    return parsed.user || null;
-  } catch {
-    return null;
-  }
-}
-
-function storeUser(user: User | null): void {
-  if (user) {
-    sessionStorage.setItem(
-      AUTH.SESSION_KEY,
-      JSON.stringify({ user, expiry: Date.now() + AUTH.TOKEN_EXPIRY_MS })
-    );
-  } else {
-    sessionStorage.removeItem(AUTH.SESSION_KEY);
-  }
+export function useAppContext() {
+  return useContext(AppContext);
 }
 
 function Router() {
@@ -110,7 +72,7 @@ function AuthenticatedApp() {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
   };
-  const { headerActions } = useAppAuth();
+  const { headerActions } = useAppContext();
 
   return (
     <SidebarProvider style={sidebarStyle as React.CSSProperties}>
@@ -166,29 +128,8 @@ function AuthenticatedApp() {
 }
 
 function AppContent() {
-  const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const { user, isLoading, isAuthenticated } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
-
-  useEffect(() => {
-    const storedUser = getStoredUser();
-    if (storedUser) {
-      setUser(storedUser);
-    }
-    setIsLoading(false);
-  }, []);
-
-  const handleLogin = useCallback((loggedInUser: User) => {
-    setUser(loggedInUser);
-    storeUser(loggedInUser);
-  }, []);
-
-  const handleLogout = useCallback(() => {
-    setUser(null);
-    storeUser(null);
-    queryClient.clear();
-    fetch("/api/logout", { method: "POST" }).catch(() => {});
-  }, []);
 
   if (isLoading) {
     return (
@@ -198,17 +139,17 @@ function AppContent() {
     );
   }
 
-  if (!user) {
-    return <LoginPage onLogin={handleLogin} />;
+  if (!isAuthenticated) {
+    return <LoginPage />;
   }
 
   return (
-    <AuthContext.Provider value={{ user, logout: handleLogout, isLoading, headerActions, setHeaderActions }}>
+    <AppContext.Provider value={{ headerActions, setHeaderActions }}>
       <TooltipProvider>
         <AuthenticatedApp />
         <Toaster />
       </TooltipProvider>
-    </AuthContext.Provider>
+    </AppContext.Provider>
   );
 }
 

@@ -96,13 +96,13 @@ const generationModeIcons: Record<GenerationMode, React.ComponentType<{ classNam
   cad: FileCode,
 };
 
-import { useAppAuth } from "@/App";
+import { useAppContext } from "@/App";
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
   const projectId = params?.id;
   const { toast } = useToast();
-  const { setHeaderActions } = useAppAuth();
+  const { setHeaderActions } = useAppContext();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
