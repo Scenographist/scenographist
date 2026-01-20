@@ -94,10 +94,14 @@ export function setupPassport() {
             const email = profile.emails?.[0]?.value?.toLowerCase();
             const googleId = profile.id;
 
+            const conditions = [eq(users.googleId, googleId)];
+            if (email) {
+              conditions.push(eq(users.email, email));
+            }
             let [user] = await db
               .select()
               .from(users)
-              .where(or(eq(users.googleId, googleId), email ? eq(users.email, email) : undefined));
+              .where(conditions.length > 1 ? or(...conditions) : conditions[0]);
 
             if (user) {
               if (!user.googleId) {
@@ -157,10 +161,14 @@ export function setupPassport() {
             const email = profile.emails?.[0]?.value?.toLowerCase();
             const twitterId = profile.id;
 
+            const conditions = [eq(users.twitterId, twitterId)];
+            if (email) {
+              conditions.push(eq(users.email, email));
+            }
             let [user] = await db
               .select()
               .from(users)
-              .where(or(eq(users.twitterId, twitterId), email ? eq(users.email, email) : undefined));
+              .where(conditions.length > 1 ? or(...conditions) : conditions[0]);
 
             if (user) {
               if (!user.twitterId) {

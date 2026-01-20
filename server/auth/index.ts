@@ -6,12 +6,13 @@ import { setupPassport } from "./passport";
 import { authRouter } from "./routes";
 
 export function getSession() {
-  const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
+  const sessionTtlSeconds = 7 * 24 * 60 * 60; // 1 week in seconds
+  const sessionTtlMs = sessionTtlSeconds * 1000; // 1 week in milliseconds for cookie
   const pgStore = connectPg(session);
   const sessionStore = new pgStore({
     conString: process.env.DATABASE_URL,
     createTableIfMissing: false,
-    ttl: sessionTtl,
+    ttl: sessionTtlSeconds, // connect-pg-simple expects seconds
     tableName: "sessions",
   });
   
@@ -23,7 +24,7 @@ export function getSession() {
     cookie: {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      maxAge: sessionTtl,
+      maxAge: sessionTtlMs, // cookie maxAge expects milliseconds
       sameSite: "lax",
     },
   });
