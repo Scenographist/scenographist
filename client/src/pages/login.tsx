@@ -191,8 +191,7 @@ export default function LoginPage() {
         : { email, password };
       
       await apiRequest("POST", endpoint, body);
-      
-      window.location.href = "/dashboard";
+      window.location.replace("/dashboard");
     } catch (err: any) {
       setError(err.message || "Authentication failed");
     } finally {
