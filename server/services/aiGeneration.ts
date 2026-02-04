@@ -1,0 +1,339 @@
+import axios from "axios";
+
+export interface GenerationRequest {
+  prompt: string;
+  mode: "Image" | "Video" | "3D" | "CAD";
+  category: string;
+  styles: string[];
+  colorPalette: string;
+  budgetLevel: "Low" | "Medium" | "High" | "Unlimited";
+  cameraView?: string;
+  lightingMood?: string;
+  materials?: string[];
+  spatial?: {
+    width?: number;
+    depth?: number;
+    height?: number;
+    capacity?: number;
+  };
+}
+
+export interface GenerationResult {
+  success: boolean;
+  mode: string;
+  result?: {
+    url?: string;
+    base64?: string;
+    format?: string;
+    refinedPrompt?: string;
+  };
+  error?: string;
+}
+
+function buildCombinedPrompt(request: GenerationRequest): string {
+  const parts: string[] = [];
+  
+  parts.push(`Generate a ${request.mode.toLowerCase()} for ${request.category}`);
+  
+  if (request.styles.length > 0) {
+    parts.push(`in ${request.styles.join(", ")} style`);
+  }
+  
+  if (request.colorPalette) {
+    parts.push(`with ${request.colorPalette} color palette`);
+  }
+  
+  if (request.budgetLevel) {
+    parts.push(`at ${request.budgetLevel} budget level`);
+  }
+  
+  if (request.lightingMood) {
+    parts.push(`with ${request.lightingMood} lighting`);
+  }
+  
+  if (request.cameraView) {
+    parts.push(`from ${request.cameraView} camera angle`);
+  }
+  
+  if (request.materials && request.materials.length > 0) {
+    parts.push(`using materials: ${request.materials.join(", ")}`);
+  }
+  
+  if (request.spatial) {
+    const spatialParts: string[] = [];
+    if (request.spatial.width) spatialParts.push(`${request.spatial.width}m wide`);
+    if (request.spatial.depth) spatialParts.push(`${request.spatial.depth}m deep`);
+    if (request.spatial.height) spatialParts.push(`${request.spatial.height}m high`);
+    if (request.spatial.capacity) spatialParts.push(`capacity for ${request.spatial.capacity} people`);
+    if (spatialParts.length > 0) {
+      parts.push(`with dimensions: ${spatialParts.join(", ")}`);
+    }
+  }
+  
+  parts.push(`\n\nUser request: ${request.prompt}`);
+  
+  return parts.join(" ");
+}
+
+async function refinePromptWithGPT(combinedPrompt: string): Promise<string> {
+  const openaiKey = process.env.OPENAI_API_KEY;
+  
+  if (!openaiKey) {
+    console.log("OpenAI API key not configured, using original prompt");
+    return combinedPrompt;
+  }
+  
+  try {
+    const response = await axios.post(
+      "https://api.openai.com/v1/chat/completions",
+      {
+        model: "gpt-4o",
+        messages: [
+          {
+            role: "system",
+            content: "You are an expert scenographer and design prompt engineer. Refine the given design prompt to be more detailed, evocative, and suitable for AI image/video/3D generation. Add specific details about ambiance, textures, lighting qualities, spatial relationships, and atmosphere. Keep it under 500 words. Output only the refined prompt, no explanations."
+          },
+          {
+            role: "user",
+            content: combinedPrompt
+          }
+        ],
+        temperature: 0.7,
+        max_tokens: 800
+      },
+      {
+        headers: {
+          "Authorization": `Bearer ${openaiKey}`,
+          "Content-Type": "application/json"
+        }
+      }
+    );
+    
+    return response.data.choices[0]?.message?.content || combinedPrompt;
+  } catch (error: any) {
+    console.error("GPT refinement error:", error.response?.data || error.message);
+    return combinedPrompt;
+  }
+}
+
+async function generateImage(refinedPrompt: string): Promise<GenerationResult> {
+  const hfToken = process.env.HUGGING_FACE_TOKEN;
+  
+  if (!hfToken) {
+    return {
+      success: false,
+      mode: "Image",
+      error: "Hugging Face token not configured"
+    };
+  }
+  
+  try {
+    const response = await axios.post(
+      "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0",
+      { inputs: refinedPrompt },
+      {
+        headers: {
+          "Authorization": `Bearer ${hfToken}`,
+          "Content-Type": "application/json"
+        },
+        responseType: "arraybuffer",
+        timeout: 120000
+      }
+    );
+    
+    const base64 = Buffer.from(response.data).toString("base64");
+    const dataUrl = `data:image/png;base64,${base64}`;
+    
+    return {
+      success: true,
+      mode: "Image",
+      result: {
+        base64: dataUrl,
+        format: "png",
+        refinedPrompt
+      }
+    };
+  } catch (error: any) {
+    console.error("Image generation error:", error.response?.data?.toString() || error.message);
+    
+    if (error.response?.status === 503) {
+      return {
+        success: false,
+        mode: "Image",
+        error: "Model is loading, please try again in a few seconds"
+      };
+    }
+    
+    return {
+      success: false,
+      mode: "Image",
+      error: error.message || "Image generation failed"
+    };
+  }
+}
+
+async function generateVideo(refinedPrompt: string): Promise<GenerationResult> {
+  const hfToken = process.env.HUGGING_FACE_TOKEN;
+  
+  if (!hfToken) {
+    return {
+      success: false,
+      mode: "Video",
+      error: "Hugging Face token not configured"
+    };
+  }
+  
+  try {
+    const response = await axios.post(
+      "https://api-inference.huggingface.co/models/stabilityai/stable-video-diffusion-img2vid-xt",
+      { inputs: refinedPrompt },
+      {
+        headers: {
+          "Authorization": `Bearer ${hfToken}`,
+          "Content-Type": "application/json"
+        },
+        responseType: "arraybuffer",
+        timeout: 180000
+      }
+    );
+    
+    const base64 = Buffer.from(response.data).toString("base64");
+    const dataUrl = `data:video/mp4;base64,${base64}`;
+    
+    return {
+      success: true,
+      mode: "Video",
+      result: {
+        base64: dataUrl,
+        format: "mp4",
+        refinedPrompt
+      }
+    };
+  } catch (error: any) {
+    console.error("Video generation error:", error.response?.data?.toString() || error.message);
+    
+    return {
+      success: false,
+      mode: "Video",
+      error: "Video generation is experimental. Try Image mode for best results."
+    };
+  }
+}
+
+async function generateCAD(refinedPrompt: string): Promise<GenerationResult> {
+  const zooKey = process.env.ZOO_CAD_API_KEY;
+  
+  if (!zooKey) {
+    return {
+      success: false,
+      mode: "CAD",
+      error: "Zoo.dev CAD API key not configured"
+    };
+  }
+  
+  try {
+    const response = await axios.post(
+      "https://api.zoo.dev/ai/text-to-cad",
+      {
+        prompt: refinedPrompt,
+        output_format: "stl"
+      },
+      {
+        headers: {
+          "Authorization": `Bearer ${zooKey}`,
+          "Content-Type": "application/json"
+        },
+        timeout: 180000
+      }
+    );
+    
+    return {
+      success: true,
+      mode: "CAD",
+      result: {
+        url: response.data.output_url || response.data.url,
+        format: "stl",
+        refinedPrompt
+      }
+    };
+  } catch (error: any) {
+    console.error("CAD generation error:", error.response?.data || error.message);
+    
+    return {
+      success: false,
+      mode: "CAD",
+      error: "CAD generation failed. The Zoo.dev API may be unavailable."
+    };
+  }
+}
+
+async function generate3D(refinedPrompt: string): Promise<GenerationResult> {
+  const hfToken = process.env.HUGGING_FACE_TOKEN;
+  
+  if (!hfToken) {
+    return {
+      success: false,
+      mode: "3D",
+      error: "Hugging Face token not configured"
+    };
+  }
+  
+  try {
+    const response = await axios.post(
+      "https://api-inference.huggingface.co/models/openai/point-e",
+      { inputs: refinedPrompt },
+      {
+        headers: {
+          "Authorization": `Bearer ${hfToken}`,
+          "Content-Type": "application/json"
+        },
+        timeout: 180000
+      }
+    );
+    
+    return {
+      success: true,
+      mode: "3D",
+      result: {
+        url: response.data.url,
+        format: "ply",
+        refinedPrompt
+      }
+    };
+  } catch (error: any) {
+    console.error("3D generation error:", error.response?.data || error.message);
+    
+    return {
+      success: false,
+      mode: "3D",
+      error: "3D generation is experimental. Try Image mode for best results."
+    };
+  }
+}
+
+export async function generateContent(request: GenerationRequest): Promise<GenerationResult> {
+  const combinedPrompt = buildCombinedPrompt(request);
+  
+  console.log("Combined prompt:", combinedPrompt.substring(0, 200) + "...");
+  
+  const refinedPrompt = await refinePromptWithGPT(combinedPrompt);
+  
+  console.log("Refined prompt:", refinedPrompt.substring(0, 200) + "...");
+  
+  switch (request.mode) {
+    case "Image":
+      return generateImage(refinedPrompt);
+    case "Video":
+      return generateVideo(refinedPrompt);
+    case "CAD":
+      return generateCAD(refinedPrompt);
+    case "3D":
+      return generate3D(refinedPrompt);
+    default:
+      return {
+        success: false,
+        mode: request.mode,
+        error: `Unknown generation mode: ${request.mode}`
+      };
+  }
+}

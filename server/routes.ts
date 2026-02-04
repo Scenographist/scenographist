@@ -5,6 +5,7 @@ import { insertProjectSchema, insertTaskSchema } from "@shared/schema";
 import { z } from "zod";
 import { rateLimit, securityHeaders, sanitizeBody } from "./middleware/security";
 import { stripeService } from "./stripeService";
+import { generateContent, type GenerationRequest } from "./services/aiGeneration";
 
 
 const messageSchema = z.object({
@@ -23,6 +24,24 @@ const updateProjectSchema = z.object({
   status: z.enum(["draft", "active", "completed"]).optional(),
 }).passthrough();
 
+const generateSchema = z.object({
+  prompt: z.string().min(1, "Prompt is required"),
+  mode: z.enum(["Image", "Video", "3D", "CAD"]),
+  category: z.string().default("Set Design"),
+  styles: z.array(z.string()).default([]),
+  colorPalette: z.string().default(""),
+  budgetLevel: z.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium"),
+  cameraView: z.string().optional(),
+  lightingMood: z.string().optional(),
+  materials: z.array(z.string()).optional(),
+  spatial: z.object({
+    width: z.number().optional(),
+    depth: z.number().optional(),
+    height: z.number().optional(),
+    capacity: z.number().optional(),
+  }).optional(),
+});
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -30,6 +49,39 @@ export async function registerRoutes(
   
   app.use(securityHeaders);
   app.use(sanitizeBody);
+
+  app.get("/api/health", (req, res) => {
+    res.json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  app.post("/api/generate", rateLimit("messages"), async (req, res) => {
+    try {
+      const validatedData = generateSchema.parse(req.body);
+      
+      console.log(`Generation request: mode=${validatedData.mode}, prompt="${validatedData.prompt.substring(0, 50)}..."`);
+      
+      const result = await generateContent(validatedData as GenerationRequest);
+      
+      if (result.success) {
+        res.json(result);
+      } else {
+        res.status(500).json(result);
+      }
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ 
+          success: false, 
+          error: "Validation failed", 
+          details: error.errors 
+        });
+      }
+      console.error("Generation error:", error);
+      res.status(500).json({ 
+        success: false, 
+        error: error.message || "Generation failed" 
+      });
+    }
+  });
 
   app.get("/api/projects", async (req, res) => {
     try {
