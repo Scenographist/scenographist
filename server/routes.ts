@@ -65,6 +65,18 @@ export async function registerRoutes(
       if (result.success) {
         res.json(result);
       } else {
+        const errorMsg = result.error?.toLowerCase() || "";
+        
+        if (errorMsg.includes("loading") || errorMsg.includes("503")) {
+          return res.status(503).json({ ...result, retryable: true });
+        }
+        if (errorMsg.includes("not configured") || errorMsg.includes("token")) {
+          return res.status(503).json({ ...result, retryable: false });
+        }
+        if (errorMsg.includes("quota") || errorMsg.includes("rate limit")) {
+          return res.status(429).json({ ...result, retryable: true });
+        }
+        
         res.status(500).json(result);
       }
     } catch (error: any) {
@@ -369,16 +381,25 @@ async function generateAIResponse(chatType: string, userContent: string, project
     return generateMockAIResponse(chatType, userContent);
   }
   
+  const normalizeBudgetLevel = (level: string | undefined): "Low" | "Medium" | "High" | "Unlimited" => {
+    if (!level) return "Medium";
+    const normalized = level.toLowerCase();
+    if (normalized === "low") return "Low";
+    if (normalized === "high") return "High";
+    if (normalized === "unlimited") return "Unlimited";
+    return "Medium";
+  };
+  
   try {
     const result = await generateContent({
       prompt: userContent,
       mode: "Image",
       category: project?.category || "Set Design",
-      styles: project?.designIntent?.styles || [],
-      colorPalette: project?.designIntent?.colorPalette || "",
-      budgetLevel: (project?.designIntent?.budgetLevel?.charAt(0).toUpperCase() + project?.designIntent?.budgetLevel?.slice(1)) as any || "Medium",
+      styles: Array.isArray(project?.designIntent?.styles) ? project.designIntent.styles : [],
+      colorPalette: typeof project?.designIntent?.colorPalette === "string" ? project.designIntent.colorPalette : "",
+      budgetLevel: normalizeBudgetLevel(project?.designIntent?.budgetLevel),
       cameraView: undefined,
-      lightingMood: project?.designIntent?.mood || undefined,
+      lightingMood: typeof project?.designIntent?.mood === "string" ? project.designIntent.mood : undefined,
       materials: undefined,
       spatial: project?.spatialConstraints,
     });

@@ -127,49 +127,62 @@ async function generateImage(refinedPrompt: string): Promise<GenerationResult> {
     };
   }
   
-  try {
-    const response = await axios.post(
-      "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0",
-      { inputs: refinedPrompt },
-      {
-        headers: {
-          "Authorization": `Bearer ${hfToken}`,
-          "Content-Type": "application/json"
-        },
-        responseType: "arraybuffer",
-        timeout: 120000
-      }
-    );
-    
-    const base64 = Buffer.from(response.data).toString("base64");
-    const dataUrl = `data:image/png;base64,${base64}`;
-    
-    return {
-      success: true,
-      mode: "Image",
-      result: {
-        base64: dataUrl,
-        format: "png",
-        refinedPrompt
-      }
-    };
-  } catch (error: any) {
-    console.error("Image generation error:", error.response?.data?.toString() || error.message);
-    
-    if (error.response?.status === 503) {
+  const models = [
+    "black-forest-labs/FLUX.1-schnell",
+    "stabilityai/stable-diffusion-xl-base-1.0",
+    "runwayml/stable-diffusion-v1-5"
+  ];
+  
+  let lastError: any;
+  
+  for (const model of models) {
+    try {
+      console.log(`Trying image model: ${model}`);
+      const response = await axios.post(
+        `https://router.huggingface.co/hf-inference/models/${model}`,
+        { inputs: refinedPrompt },
+        {
+          headers: {
+            "Authorization": `Bearer ${hfToken}`,
+            "Content-Type": "application/json",
+            "Accept": "image/png"
+          },
+          responseType: "arraybuffer",
+          timeout: 120000
+        }
+      );
+      
+      const base64 = Buffer.from(response.data).toString("base64");
+      const dataUrl = `data:image/png;base64,${base64}`;
+      
+      console.log(`Successfully generated image with ${model}`);
       return {
-        success: false,
+        success: true,
         mode: "Image",
-        error: "Model is loading, please try again in a few seconds"
+        result: {
+          base64: dataUrl,
+          format: "png",
+          refinedPrompt
+        }
       };
+    } catch (error: any) {
+      lastError = error;
+      console.error(`Model ${model} failed:`, error.response?.data?.toString() || error.message);
+      
+      if (error.response?.status === 503) {
+        console.log(`Model ${model} is loading, trying next...`);
+        continue;
+      }
+      
+      continue;
     }
-    
-    return {
-      success: false,
-      mode: "Image",
-      error: error.message || "Image generation failed"
-    };
   }
+  
+  return {
+    success: false,
+    mode: "Image",
+    error: lastError?.message || "Image generation failed with all models"
+  };
 }
 
 async function generateVideo(refinedPrompt: string): Promise<GenerationResult> {
@@ -185,12 +198,13 @@ async function generateVideo(refinedPrompt: string): Promise<GenerationResult> {
   
   try {
     const response = await axios.post(
-      "https://api-inference.huggingface.co/models/stabilityai/stable-video-diffusion-img2vid-xt",
+      "https://router.huggingface.co/hf-inference/models/stabilityai/stable-video-diffusion-img2vid-xt",
       { inputs: refinedPrompt },
       {
         headers: {
           "Authorization": `Bearer ${hfToken}`,
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "Accept": "video/mp4, application/json"
         },
         responseType: "arraybuffer",
         timeout: 180000
@@ -280,12 +294,13 @@ async function generate3D(refinedPrompt: string): Promise<GenerationResult> {
   
   try {
     const response = await axios.post(
-      "https://api-inference.huggingface.co/models/openai/point-e",
+      "https://router.huggingface.co/hf-inference/models/openai/point-e",
       { inputs: refinedPrompt },
       {
         headers: {
           "Authorization": `Bearer ${hfToken}`,
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "Accept": "application/json"
         },
         timeout: 180000
       }
