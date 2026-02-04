@@ -181,7 +181,9 @@ Real AI-powered content generation using multiple services:
 - `POST /api/animate` - Image-to-video animation (Scenographist "Animate" feature)
   - Request body: `{ imageBase64, animationDescription, duration?, fps? }`
   - Response: `{ success, mode: "Video", result?: { base64, format: "mp4", refinedPrompt } }`
-  - Uses Hugging Face Stable Video Diffusion with fallback models
+  - Uses FFmpeg zoompan filter for procedural Ken Burns-style animations (zoom, pan effects)
+  - Parses description to detect effect type: "zoom in", "zoom out", "pan left", "pan right", or "ken-burns" (default)
+  - Note: True AI image-to-video requires dedicated GPU endpoints (Replicate, Runway ML, etc.)
 - `POST /api/iterate` - Design iteration/refinement (Scenographist "Reiterate" feature)
   - Request body: `{ projectId, basePrompt, changes, mode?, category?, styles[], budgetLevel? }`
   - Response: `{ success, mode, result, iteration: { basePrompt, changes, timestamp }, version? }`

@@ -371,106 +371,45 @@ export async function generateContent(request: GenerationRequest): Promise<Gener
 }
 
 export async function animateImage(request: AnimateRequest): Promise<GenerationResult> {
-  const hfToken = process.env.HUGGING_FACE_TOKEN;
-  
-  if (!hfToken) {
-    return {
-      success: false,
-      mode: "Video",
-      error: "Hugging Face token not configured"
-    };
-  }
-  
   try {
-    const refinedDescription = await refinePromptWithGPT(
-      `Create a subtle, cinematic animation: ${request.animationDescription}. Add gentle camera movement, subtle environmental motion (like breeze, light shifts, or ambient movement), and atmospheric effects.`
-    );
-    
-    console.log("Animating image with description:", refinedDescription.substring(0, 100) + "...");
+    console.log("Creating procedural animation with FFmpeg...");
+    console.log(`Animation description: ${request.animationDescription.substring(0, 100)}...`);
     console.log(`Animation settings: duration=${request.duration}s, fps=${request.fps}`);
     
-    // Note: Hugging Face Inference API does not support image-to-video directly.
-    // Image-to-video models require dedicated GPU endpoints.
-    // Falling back to text-to-video generation based on the refined prompt.
-    console.log("Using text-to-video generation as fallback (image-to-video requires GPU endpoints)");
+    // Import the video animation service dynamically
+    const { createAnimatedVideo } = await import('./videoAnimation');
     
-    // Try text-to-video models available on HF Inference
-    const textToVideoModels = [
-      "ByteDance/AnimateDiff-Lightning",
-      "damo-vilab/text-to-video-ms-1.7b"
-    ];
+    const animationResult = await createAnimatedVideo({
+      imageBase64: request.imageBase64,
+      description: request.animationDescription,
+      duration: request.duration || 5,
+      fps: request.fps || 24
+    });
     
-    let lastError: any;
-    
-    for (const model of textToVideoModels) {
-      try {
-        console.log(`Trying text-to-video model: ${model}`);
-        
-        const response = await axios.post(
-          `https://router.huggingface.co/hf-inference/models/${model}`,
-          {
-            inputs: refinedDescription,
-            parameters: {
-              num_frames: Math.min(Math.round((request.duration || 5) * 8), 24),
-              fps: 8
-            }
-          },
-          {
-            headers: {
-              "Authorization": `Bearer ${hfToken}`,
-              "Content-Type": "application/json",
-              "Accept": "video/mp4, application/json"
-            },
-            responseType: "arraybuffer",
-            timeout: 300000
-          }
-        );
-        
-        const base64Video = Buffer.from(response.data).toString("base64");
-        const dataUrl = `data:video/mp4;base64,${base64Video}`;
-        
-        console.log(`Successfully generated video with ${model}`);
-        return {
-          success: true,
-          mode: "Video",
-          result: {
-            base64: dataUrl,
-            format: "mp4",
-            refinedPrompt: refinedDescription
-          }
-        };
-      } catch (error: any) {
-        lastError = error;
-        const errorData = error.response?.data;
-        let errorMsg = error.message;
-        if (errorData) {
-          try {
-            const parsed = JSON.parse(Buffer.from(errorData).toString());
-            errorMsg = parsed.error || parsed.message || error.message;
-          } catch { }
+    if (animationResult.success && animationResult.videoBase64) {
+      console.log("Animation created successfully");
+      return {
+        success: true,
+        mode: "Video",
+        result: {
+          base64: animationResult.videoBase64,
+          format: "mp4",
+          refinedPrompt: animationResult.message || `Animated: ${request.animationDescription}`
         }
-        console.error(`Model ${model} failed:`, errorMsg);
-        
-        if (error.response?.status === 503 || error.response?.status === 429) {
-          console.log(`Model ${model} is loading or rate limited, trying next...`);
-          continue;
-        }
-        continue;
-      }
+      };
+    } else {
+      return {
+        success: false,
+        mode: "Video",
+        error: animationResult.error || "Animation failed"
+      };
     }
-    
-    // If all text-to-video models fail, return informative error
-    return {
-      success: false,
-      mode: "Video",
-      error: "Video generation is temporarily unavailable. Image-to-video requires dedicated GPU infrastructure. Please try again later or use the 'Video' mode in a new generation request."
-    };
   } catch (error: any) {
     console.error("Animation error:", error.message);
     return {
       success: false,
       mode: "Video",
-      error: error.message || "Animation failed"
+      error: error.message || "Animation failed. FFmpeg may not be available."
     };
   }
 }
