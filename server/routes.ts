@@ -22,6 +22,7 @@ const messageSchema = z.object({
 const updateProjectSchema = z.object({
   title: z.string().optional(),
   status: z.enum(["draft", "active", "completed"]).optional(),
+  instructions: z.string().optional(),
 }).passthrough();
 
 const generateSchema = z.object({

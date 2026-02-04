@@ -69,9 +69,19 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
+import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
@@ -115,6 +125,24 @@ export default function ProjectDetail() {
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [generationModes, setGenerationModes] = useState<GenerationMode[]>(["image"]);
   const [pendingAttachments, setPendingAttachments] = useState<FileAttachment[]>([]);
+  
+  // Lightbox state
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxItem, setLightboxItem] = useState<{ url: string; name: string; type: string } | null>(null);
+  
+  // Edit project state
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editInstructions, setEditInstructions] = useState("");
+  
+  // Share dialog state
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  
+  // Selected parameters for prompt insertion
+  const [selectedStyles, setSelectedStyles] = useState<string[]>([]);
+  
+  // Uploaded files for Resources
+  const [uploadedFiles, setUploadedFiles] = useState<FileAttachment[]>([]);
 
   const { data: project, isLoading: projectLoading } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
@@ -202,6 +230,39 @@ export default function ProjectDetail() {
     },
   });
 
+  const updateProjectMutation = useMutation({
+    mutationFn: async ({ title, instructions }: { title: string; instructions: string }) => {
+      const response = await apiRequest("PATCH", `/api/projects/${projectId}`, { title, instructions });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      setEditDialogOpen(false);
+      toast({ title: "Project updated", description: "Your changes have been saved." });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update project.", variant: "destructive" });
+    },
+  });
+
+  // Load uploaded files from localStorage on mount
+  useEffect(() => {
+    if (projectId) {
+      const stored = localStorage.getItem(`project_${projectId}_uploaded_files`) || "[]";
+      setUploadedFiles(JSON.parse(stored));
+    }
+  }, [projectId]);
+
+  // Initialize edit form when project loads
+  useEffect(() => {
+    if (project) {
+      setEditTitle(project.title);
+      setEditInstructions(project.instructions || "");
+      setSelectedStyles(project.designIntent?.styles || []);
+    }
+  }, [project]);
+
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
@@ -243,8 +304,6 @@ export default function ProjectDetail() {
     const maxSize = 50 * 1024 * 1024;
     const maxFiles = 10;
     
-    const newAttachments: FileAttachment[] = [];
-    
     for (let i = 0; i < Math.min(files.length, maxFiles - pendingAttachments.length); i++) {
       const file = files[i];
       
@@ -264,13 +323,22 @@ export default function ProjectDetail() {
                         file.name.endsWith(".dxf") || file.name.endsWith(".dwg") || file.name.endsWith(".stl") ? "cad" as const : 
                         file.type === "application/pdf" ? "pdf" as const : "other" as const;
         
-        setPendingAttachments(prev => [...prev, {
+        const newAttachment: FileAttachment = {
           id: `file-${Date.now()}-${i}`,
           name: file.name,
           type: fileType,
           size: file.size,
           url: base64,
-        }]);
+        };
+        
+        setPendingAttachments(prev => [...prev, newAttachment]);
+        
+        // Also add to uploaded files for Resources section
+        setUploadedFiles(prev => {
+          const updated = [...prev, newAttachment];
+          localStorage.setItem(`project_${projectId}_uploaded_files`, JSON.stringify(updated));
+          return updated;
+        });
       };
       reader.readAsDataURL(file);
     }
@@ -278,6 +346,39 @@ export default function ProjectDetail() {
     if (event.target) {
       event.target.value = "";
     }
+  };
+  
+  const openLightbox = (item: { url: string; name: string; type: string }) => {
+    setLightboxItem(item);
+    setLightboxOpen(true);
+  };
+  
+  const handleDownload = (url: string, name: string) => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+  };
+  
+  const handleShare = () => {
+    const shareUrl = window.location.href;
+    navigator.clipboard.writeText(shareUrl);
+    toast({ title: "Link copied", description: "Project link copied to clipboard." });
+    setShareDialogOpen(false);
+  };
+  
+  const toggleStyle = (style: string) => {
+    setSelectedStyles(prev => 
+      prev.includes(style) ? prev.filter(s => s !== style) : [...prev, style]
+    );
+  };
+  
+  const insertParametersToPrompt = () => {
+    const modeText = generationModes.map(m => m === "3d" ? "3D" : m.toUpperCase()).join(", ");
+    const styleText = selectedStyles.join(", ");
+    const paramText = `[Mode: ${modeText}]${styleText ? ` [Style: ${styleText}]` : ""} `;
+    setMessage(prev => paramText + prev);
+    toast({ title: "Parameters inserted", description: "Parameters added to your prompt." });
   };
   
   const removeAttachment = (id: string) => {
@@ -371,7 +472,12 @@ export default function ProjectDetail() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button size="sm" className="gap-2 rounded-full" data-testid="button-share">
+            <Button 
+              size="sm" 
+              className="gap-2 rounded-full" 
+              data-testid="button-share"
+              onClick={() => setShareDialogOpen(true)}
+            >
               <Share className="h-4 w-4" />
               Share
             </Button>
@@ -426,7 +532,12 @@ export default function ProjectDetail() {
               <Settings className="h-4 w-4 text-muted-foreground" />
               <span className="text-sm font-medium">Instructions</span>
             </div>
-            <Button variant="ghost" size="icon" data-testid="button-edit-instructions">
+            <Button 
+              variant="ghost" 
+              size="icon" 
+              data-testid="button-edit-instructions"
+              onClick={() => setEditDialogOpen(true)}
+            >
               <Pencil className="h-4 w-4" />
             </Button>
           </div>
@@ -520,37 +631,25 @@ export default function ProjectDetail() {
                         return (
                           <div 
                             key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate"
+                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer"
                             data-testid={`output-item-${output.id}`}
+                            onClick={() => output.url && openLightbox({ url: output.url, name: fileName, type: output.type })}
                           >
                             <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
                             <span className="flex-1 text-sm truncate">{fileName}</span>
                             {output.url && (
-                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button 
-                                  size="icon" 
-                                  variant="ghost" 
-                                  className="h-6 w-6"
-                                  onClick={() => window.open(output.url, "_blank")}
-                                  data-testid={`output-view-${output.id}`}
-                                >
-                                  <Image className="h-3 w-3" />
-                                </Button>
-                                <Button 
-                                  size="icon" 
-                                  variant="ghost"
-                                  className="h-6 w-6"
-                                  onClick={() => {
-                                    const link = document.createElement("a");
-                                    link.href = output.url;
-                                    link.download = fileName;
-                                    link.click();
-                                  }}
-                                  data-testid={`output-download-${output.id}`}
-                                >
-                                  <FileUp className="h-3 w-3 rotate-180" />
-                                </Button>
-                              </div>
+                              <Button 
+                                size="icon" 
+                                variant="ghost"
+                                className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDownload(output.url, fileName);
+                                }}
+                                data-testid={`output-download-${output.id}`}
+                              >
+                                <Download className="h-3 w-3" />
+                              </Button>
                             )}
                           </div>
                         );
@@ -564,52 +663,76 @@ export default function ProjectDetail() {
                 <div className="space-y-2">
                   <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Human Outputs</h4>
                   {(() => {
-                    // Try localStorage first (persistent), then sessionStorage (fallback)
                     const stored = localStorage.getItem(`project_${projectId}_human_outputs`) || sessionStorage.getItem(`project_${projectId}_human_outputs`) || "[]";
                     const humanOutputs = JSON.parse(stored) as Array<{ id: string; name: string; type: string; url: string }>;
                     if (humanOutputs.length === 0) {
-                      return <p className="text-sm text-muted-foreground">No uploads yet</p>;
+                      return <p className="text-sm text-muted-foreground">No sketches yet</p>;
                     }
                     return (
                       <div className="space-y-1">
                         {humanOutputs.map((output) => (
                           <div 
                             key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate"
+                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer"
                             data-testid={`human-output-${output.id}`}
+                            onClick={() => output.url && openLightbox({ url: output.url, name: output.name, type: output.type })}
                           >
                             <PenTool className="h-4 w-4 text-muted-foreground shrink-0" />
                             <span className="flex-1 text-sm truncate">{output.name}</span>
                             {output.url && (
-                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button 
-                                  size="icon" 
-                                  variant="ghost" 
-                                  className="h-6 w-6"
-                                  onClick={() => window.open(output.url, "_blank")}
-                                >
-                                  <Image className="h-3 w-3" />
-                                </Button>
-                                <Button 
-                                  size="icon" 
-                                  variant="ghost"
-                                  className="h-6 w-6"
-                                  onClick={() => {
-                                    const link = document.createElement("a");
-                                    link.href = output.url;
-                                    link.download = output.name;
-                                    link.click();
-                                  }}
-                                >
-                                  <FileUp className="h-3 w-3 rotate-180" />
-                                </Button>
-                              </div>
+                              <Button 
+                                size="icon" 
+                                variant="ghost"
+                                className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDownload(output.url, output.name);
+                                }}
+                              >
+                                <Download className="h-3 w-3" />
+                              </Button>
                             )}
                           </div>
                         ))}
                       </div>
                     );
                   })()}
+                </div>
+                
+                <Separator />
+                
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Uploaded Files</h4>
+                  {uploadedFiles.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No files uploaded</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {uploadedFiles.map((file) => (
+                        <div 
+                          key={file.id}
+                          className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer"
+                          data-testid={`uploaded-file-${file.id}`}
+                          onClick={() => file.url && openLightbox({ url: file.url, name: file.name, type: file.type })}
+                        >
+                          <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
+                          <span className="flex-1 text-sm truncate">{file.name}</span>
+                          {file.url && (
+                            <Button 
+                              size="icon" 
+                              variant="ghost"
+                              className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDownload(file.url, file.name);
+                              }}
+                            >
+                              <Download className="h-3 w-3" />
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 
                 <Separator />
@@ -979,7 +1102,7 @@ export default function ProjectDetail() {
                         Parameters
                       </SheetTitle>
                     </SheetHeader>
-                    <ScrollArea className="h-[calc(100vh-100px)] pr-4">
+                    <ScrollArea className="h-[calc(100vh-160px)] pr-4">
                       <div className="space-y-6 py-4">
                         <div className="space-y-2">
                           <Label className="flex items-center gap-2">
@@ -1008,8 +1131,9 @@ export default function ProjectDetail() {
                             {styleOptions.map((style) => (
                               <Badge
                                 key={style}
-                                variant={project.designIntent.styles.includes(style) ? "default" : "outline"}
+                                variant={selectedStyles.includes(style) ? "default" : "outline"}
                                 className="cursor-pointer capitalize text-xs rounded-full"
+                                onClick={() => toggleStyle(style)}
                                 data-testid={`param-style-${style}`}
                               >
                                 {style}
@@ -1019,6 +1143,16 @@ export default function ProjectDetail() {
                         </div>
                       </div>
                     </ScrollArea>
+                    <div className="pt-4 border-t mt-4">
+                      <Button 
+                        className="w-full gap-2" 
+                        onClick={insertParametersToPrompt}
+                        data-testid="button-insert-parameters"
+                      >
+                        <Send className="h-4 w-4" />
+                        Insert to Prompt
+                      </Button>
+                    </div>
                   </SheetContent>
                 </Sheet>
               </div>
@@ -1029,6 +1163,122 @@ export default function ProjectDetail() {
           </div>
         </div>
       </div>
+      
+      {/* Lightbox Dialog */}
+      <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
+        <DialogContent className="max-w-4xl p-0 overflow-hidden">
+          <div className="relative">
+            {lightboxItem && (
+              <>
+                {lightboxItem.type === "image" ? (
+                  <img 
+                    src={lightboxItem.url} 
+                    alt={lightboxItem.name}
+                    className="w-full h-auto max-h-[80vh] object-contain"
+                  />
+                ) : lightboxItem.type === "video" ? (
+                  <video 
+                    src={lightboxItem.url}
+                    controls
+                    className="w-full h-auto max-h-[80vh]"
+                  />
+                ) : (
+                  <div className="p-8 text-center">
+                    <FileCode className="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
+                    <p className="text-lg font-medium">{lightboxItem.name}</p>
+                    <p className="text-sm text-muted-foreground">Preview not available for this file type</p>
+                  </div>
+                )}
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  className="absolute top-4 right-14 rounded-full"
+                  onClick={() => handleDownload(lightboxItem.url, lightboxItem.name)}
+                  data-testid="lightbox-download"
+                >
+                  <Download className="h-4 w-4" />
+                </Button>
+              </>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+      
+      {/* Edit Project Dialog */}
+      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Project</DialogTitle>
+            <DialogDescription>Update your project title and instructions</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-title">Project Title</Label>
+              <Input
+                id="edit-title"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                placeholder="Enter project title"
+                data-testid="input-edit-title"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-instructions">Instructions</Label>
+              <Textarea
+                id="edit-instructions"
+                value={editInstructions}
+                onChange={(e) => setEditInstructions(e.target.value)}
+                placeholder="Set up instructions for AI in this project..."
+                rows={4}
+                data-testid="input-edit-instructions"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={() => updateProjectMutation.mutate({ title: editTitle, instructions: editInstructions })}
+              disabled={updateProjectMutation.isPending}
+              data-testid="button-save-project"
+            >
+              {updateProjectMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                "Save Changes"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      
+      {/* Share Dialog */}
+      <Dialog open={shareDialogOpen} onOpenChange={setShareDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Share className="h-5 w-5" />
+              Share Project
+            </DialogTitle>
+            <DialogDescription>Share this project with others</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="flex items-center gap-2">
+              <Input
+                value={window.location.href}
+                readOnly
+                className="flex-1"
+                data-testid="input-share-link"
+              />
+              <Button onClick={handleShare} className="gap-2" data-testid="button-copy-link">
+                <Copy className="h-4 w-4" />
+                Copy
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

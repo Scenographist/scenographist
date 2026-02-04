@@ -71,6 +71,7 @@ export interface Project {
   status: ProjectStatus;
   designIntent: DesignIntent;
   spatialConstraints: SpatialConstraints;
+  instructions?: string;
   lastMessage?: string;
   createdAt: string;
   updatedAt: string;
