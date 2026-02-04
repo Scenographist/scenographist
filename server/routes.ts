@@ -163,6 +163,19 @@ export async function registerRoutes(
       const result = await iterateDesign(validatedData as IterateRequest);
       
       if (result.success) {
+        // Create a version record for this iteration
+        let version = null;
+        if (validatedData.projectId) {
+          try {
+            version = await storage.createVersion(
+              validatedData.projectId, 
+              `Iteration: ${validatedData.changes.substring(0, 100)}${validatedData.changes.length > 100 ? '...' : ''}`
+            );
+          } catch (versionError) {
+            console.error("Failed to create version:", versionError);
+          }
+        }
+        
         res.json({
           ...result,
           projectId: validatedData.projectId,
@@ -170,7 +183,8 @@ export async function registerRoutes(
             basePrompt: validatedData.basePrompt,
             changes: validatedData.changes,
             timestamp: new Date().toISOString()
-          }
+          },
+          version
         });
       } else {
         const errorMsg = result.error?.toLowerCase() || "";
