@@ -233,7 +233,7 @@ export async function registerRoutes(
         attachments: validatedData.attachments,
       });
 
-      const aiResponse = generateMockAIResponse(project.chatType, req.body.content);
+      const aiResponse = await generateAIResponse(project.chatType, req.body.content, project);
       const assistantMessage = await storage.createMessage({
         projectId: chat.projectId,
         chatId,
@@ -359,6 +359,57 @@ export async function registerRoutes(
   });
 
   return httpServer;
+}
+
+async function generateAIResponse(chatType: string, userContent: string, project: any) {
+  const hasOpenAI = !!process.env.OPENAI_API_KEY;
+  const hasHuggingFace = !!process.env.HUGGING_FACE_TOKEN;
+  
+  if (!hasOpenAI && !hasHuggingFace) {
+    return generateMockAIResponse(chatType, userContent);
+  }
+  
+  try {
+    const result = await generateContent({
+      prompt: userContent,
+      mode: "Image",
+      category: project?.category || "Set Design",
+      styles: project?.designIntent?.styles || [],
+      colorPalette: project?.designIntent?.colorPalette || "",
+      budgetLevel: (project?.designIntent?.budgetLevel?.charAt(0).toUpperCase() + project?.designIntent?.budgetLevel?.slice(1)) as any || "Medium",
+      cameraView: undefined,
+      lightingMood: project?.designIntent?.mood || undefined,
+      materials: undefined,
+      spatial: project?.spatialConstraints,
+    });
+    
+    if (result.success && result.result) {
+      const tierDescriptions: Record<string, string> = {
+        concept: "I've analyzed your request and generated concept renders based on your vision.",
+        studio: "I've created high-fidelity renders using your specifications.",
+        production: "Your Production-tier request has been processed with priority."
+      };
+      
+      return {
+        content: tierDescriptions[chatType] || tierDescriptions.concept,
+        outputs: [
+          {
+            id: `out-${Date.now()}`,
+            type: "image" as const,
+            url: result.result.base64 || result.result.url || "",
+            prompt: result.result.refinedPrompt || userContent.slice(0, 100),
+            resolution: chatType === "production" ? "8192x8192" : chatType === "studio" ? "4096x4096" : "2048x2048",
+          },
+        ],
+      };
+    } else {
+      console.error("AI generation failed:", result.error);
+      return generateMockAIResponse(chatType, userContent);
+    }
+  } catch (error) {
+    console.error("AI generation error:", error);
+    return generateMockAIResponse(chatType, userContent);
+  }
 }
 
 function generateMockAIResponse(chatType: string, userContent: string) {
