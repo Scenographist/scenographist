@@ -133,6 +133,37 @@ Three sections for project files:
 - **Human Outputs**: Sketches and references
 - **Uploaded Files**: Chat attachments
 
+### Parameters Panel
+Both New Project and Project Detail pages feature an identical Parameters panel for structured prompt insertion:
+
+**Sections:**
+1. **Outputs Required**: Select generation modes (Image, Video, 3D, CAD)
+2. **Spatial Program**: Dimensions (width, depth, height), capacity, density
+3. **Material System**: Primary, secondary, accent, and sustainability materials
+4. **Lighting & Atmosphere**: Type, intensity, time of day
+5. **Visualization & Camera**: Camera view/angle selection
+6. **Color & Mood**: Dominant color and emotional mood
+7. **Design Style**: Hierarchical styles (primary, secondary, atmospheric, excluded)
+
+**Parameter Format:**
+When "Insert to Prompt" is clicked, parameters are prepended as structured text:
+```
+Spatial Program:
+  Width: 25m
+  Depth: 20m
+  Height: 8m
+
+Lighting:
+  Type: natural
+  Time: golden hour
+
+Design Style:
+  Primary: minimalist, modern
+  Atmospheric: serene
+```
+
+Parameters are for prompt enhancement only, not persisted to database separately.
+
 ## AI Generation
 
 Real AI-powered content generation using multiple services:
