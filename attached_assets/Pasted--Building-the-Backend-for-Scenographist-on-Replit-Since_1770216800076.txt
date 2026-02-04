@@ -1,0 +1,46 @@
+### Building the Backend for Scenographist on Replit
+
+Since your UI is already built (likely in React), we'll use Replit's Autonomous AI Agent to generate a backend that integrates with it. Based on 2026 features, the Agent can create a Node.js/Express server (common for React apps) or Python/FastAPI, handle API keys securely via .env, and connect via CORS. It will process UI inputs (e.g., prompt, generation mode, styles, materials), refine them into a comprehensive AI prompt, and call external APIs for generations (e.g., Hugging Face for images/videos, Zoo.dev or similar for CAD). Outputs can be URLs to generated files or direct downloads.
+
+#### Key Considerations
+- **Framework**: Use Node.js/Express for simplicity and React integration. Agent can auto-set it up.
+- **AI Integrations**: 
+  - Text/Prompt Refinement: OpenAI GPT or Hugging Face LLM.
+  - Image: Hugging Face Stable Diffusion API.
+  - Video: Hugging Face Stable Video Diffusion or OpenAI Sora API.
+  - CAD: Open-source like Point-E via Hugging Face, or Text-to-CAD API (e.g., Zoo.dev—sign up for key).
+  - Atmosphere: Combine with AudioCraft for sound, or add mood descriptors to prompts.
+- **Security**: Store API keys in .env (Agent handles this).
+- **Flow**: UI sends POST to /generate → Backend refines prompt → Calls API → Returns result (e.g., image URL).
+- **Limitations**: Free tier has compute limits; use paid for GPU-heavy tasks. Test with stubs first.
+- **Time**: Agent can build this in minutes via prompts; iterate for refinements.
+
+#### Step-by-Step Instructions
+1. **Open Your Existing Project**: In Replit, load the UI project. Switch to the Agent chat (bottom or sidebar).
+2. **Prepare API Keys**: Sign up for Hugging Face (free token), OpenAI (if using GPT/Sora), Zoo.dev (for CAD). Add to .env via prompt.
+3. **Prompt the Agent**: Use the translated prompts below sequentially. After each, review the generated files (e.g., server.js, routes) and test with "Run".
+4. **Connect to UI**: Agent will add fetch calls or Axios in frontend if prompted.
+5. **Test**: Send sample data from UI; debug via console logs.
+6. **Deploy**: Agent auto-deploys; get the URL for production.
+
+#### Translated Prompts for Replit AI Agent
+Copy-paste these into the Agent chat one-by-one. They build a modular backend, assuming your UI state is sent as JSON (e.g., { prompt: "...", mode: "Image", style: ["Futuristic"], ... }).
+
+**Prompt 1: Setup Backend Server**
+"Add a Node.js/Express backend to my existing React app. Create a server.js file, install express, cors, dotenv, axios. Set up .env for API keys: HUGGING_FACE_TOKEN, OPENAI_API_KEY, ZOO_CAD_API_KEY. Enable CORS for frontend. Listen on port from process.env.PORT or 3001. Add a basic /health endpoint that returns { status: 'ok' }."
+
+**Prompt 2: Add Generation Endpoint**
+"Create a POST endpoint /api/generate. It receives JSON body with: prompt (string), mode (Image/Video/3D/CAD), category (e.g., Set Design), styles (array), colorPalette (string), budgetLevel (Low/Medium/High), cameraView (string), lightingMood (string), materials (array), spatial (object with width, depth, height, capacity). Validate inputs. Combine into a refined prompt string, e.g., 'Generate a [mode] for [category] in [styles.join(', ')] style with [colorPalette], [budgetLevel] budget, [cameraView] angle, [lightingMood] lighting, using materials [materials.join(', ')], dimensions: width [spatial.width]m, depth [spatial.depth]m, height [spatial.height]m, capacity [spatial.capacity]. Narrative: [prompt]'. Log the refined prompt. Return { refinedPrompt } for now as a stub."
+
+**Prompt 3: Integrate Text Refinement and Image Generation**
+"Enhance /api/generate: Use OpenAI GPT-4o API (via axios post to https://api.openai.com/v1/chat/completions) to further refine the combined prompt for better AI output (system prompt: 'Refine this design prompt for scenography, adding ambiance and details'). Then, for mode 'Image', use Hugging Face Stable Diffusion API (post to https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-2-1 with refined prompt). Handle async/await, errors. Return { result: imageUrl or base64 }. Use env keys."
+
+**Prompt 4: Add Video and CAD Generations**
+"Extend /api/generate for other modes: For 'Video', use Hugging Face Stable Video Diffusion (post to https://api-inference.huggingface.co/models/stabilityai/stable-video-diffusion-img2vid with image from prior step if chained, or direct prompt). For 'CAD' or '3D', use Zoo.dev Text-to-CAD API (post to their endpoint with refined prompt, get STL URL). For atmosphere, append mood to prompt and optionally call AudioCraft API for sound URL. Return appropriate file URLs or data. Add query param ?chain=true to chain modes (e.g., image to video)."
+
+**Prompt 5: Connect to Frontend and Polish**
+"Integrate backend with frontend: In App.js or relevant component, add Axios post to /api/generate on 'Concept' button click, sending state as JSON. Display loading spinner, then show results (image tag for Image, video player for Video, download link for CAD). Add error handling. For ambience, if mode includes it, play audio in preview. Test with sample data. Make server restart on changes."
+
+These prompts should yield a working backend. If you need stubs (e.g., mock APIs), add to prompts: "Use mock responses if API fails." For advanced (e.g., file storage), prompt: "Add AWS S3 or Replit storage for outputs." Check YouTube tutorials like "Replit Agent Tutorial - 2026 | How to Build an AI App" for visual aid.
+
+If issues, prompt Agent directly: "Debug why /generate returns 500." Start with Prompt 1!
