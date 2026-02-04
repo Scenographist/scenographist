@@ -18,6 +18,23 @@ export interface GenerationRequest {
   };
 }
 
+export interface AnimateRequest {
+  imageBase64: string;
+  animationDescription: string;
+  duration?: number;
+  fps?: number;
+}
+
+export interface IterateRequest {
+  projectId: string;
+  basePrompt: string;
+  changes: string;
+  mode: "Image" | "Video" | "3D" | "CAD";
+  category: string;
+  styles: string[];
+  budgetLevel: "Low" | "Medium" | "High" | "Unlimited";
+}
+
 export interface GenerationResult {
   success: boolean;
   mode: string;
@@ -350,5 +367,136 @@ export async function generateContent(request: GenerationRequest): Promise<Gener
         mode: request.mode,
         error: `Unknown generation mode: ${request.mode}`
       };
+  }
+}
+
+export async function animateImage(request: AnimateRequest): Promise<GenerationResult> {
+  const hfToken = process.env.HUGGING_FACE_TOKEN;
+  
+  if (!hfToken) {
+    return {
+      success: false,
+      mode: "Video",
+      error: "Hugging Face token not configured"
+    };
+  }
+  
+  try {
+    let imageData = request.imageBase64;
+    if (imageData.startsWith("data:")) {
+      imageData = imageData.split(",")[1];
+    }
+    
+    const refinedDescription = await refinePromptWithGPT(
+      `Create a subtle, cinematic animation: ${request.animationDescription}. Add gentle camera movement, subtle environmental motion (like breeze, light shifts, or ambient movement), and atmospheric effects.`
+    );
+    
+    console.log("Animating image with description:", refinedDescription.substring(0, 100) + "...");
+    console.log(`Animation settings: duration=${request.duration}s, fps=${request.fps}`);
+    
+    const models = [
+      "stabilityai/stable-video-diffusion-img2vid-xt",
+      "ali-vilab/i2vgen-xl"
+    ];
+    
+    let lastError: any;
+    
+    for (const model of models) {
+      try {
+        console.log(`Trying animation model: ${model}`);
+        
+        const payload = {
+          inputs: {
+            image: imageData,
+          },
+          parameters: {
+            prompt: refinedDescription,
+            num_frames: Math.min(Math.round((request.duration || 5) * (request.fps || 24) / 4), 25),
+            fps: request.fps || 24,
+            motion_bucket_id: 127,
+            noise_aug_strength: 0.02,
+          }
+        };
+        
+        const response = await axios.post(
+          `https://router.huggingface.co/hf-inference/models/${model}`,
+          payload,
+          {
+            headers: {
+              "Authorization": `Bearer ${hfToken}`,
+              "Content-Type": "application/json",
+              "Accept": "video/mp4, application/json"
+            },
+            responseType: "arraybuffer",
+            timeout: 300000
+          }
+        );
+        
+        const base64Video = Buffer.from(response.data).toString("base64");
+        const dataUrl = `data:video/mp4;base64,${base64Video}`;
+        
+        console.log(`Successfully animated image with ${model}`);
+        return {
+          success: true,
+          mode: "Video",
+          result: {
+            base64: dataUrl,
+            format: "mp4",
+            refinedPrompt: refinedDescription
+          }
+        };
+      } catch (error: any) {
+        lastError = error;
+        console.error(`Animation model ${model} failed:`, error.response?.data?.toString() || error.message);
+        
+        if (error.response?.status === 503 || error.response?.status === 429) {
+          console.log(`Model ${model} is loading or rate limited, trying next...`);
+          continue;
+        }
+        continue;
+      }
+    }
+    
+    return {
+      success: false,
+      mode: "Video",
+      error: lastError?.message || "Animation failed with all models. The image-to-video service may be temporarily unavailable."
+    };
+  } catch (error: any) {
+    console.error("Animation error:", error.message);
+    return {
+      success: false,
+      mode: "Video",
+      error: error.message || "Animation failed"
+    };
+  }
+}
+
+export async function iterateDesign(request: IterateRequest): Promise<GenerationResult> {
+  const generationRequest: GenerationRequest = {
+    prompt: `${request.basePrompt}\n\nApply these changes: ${request.changes}`,
+    mode: request.mode,
+    category: request.category,
+    styles: request.styles,
+    colorPalette: "",
+    budgetLevel: request.budgetLevel
+  };
+  
+  const combinedPrompt = buildCombinedPrompt(generationRequest);
+  const refinedPrompt = await refinePromptWithGPT(combinedPrompt);
+  
+  console.log("Iteration prompt:", refinedPrompt.substring(0, 200) + "...");
+  
+  switch (request.mode) {
+    case "Image":
+      return generateImage(refinedPrompt);
+    case "Video":
+      return generateVideo(refinedPrompt);
+    case "CAD":
+      return generateCAD(refinedPrompt);
+    case "3D":
+      return generate3D(refinedPrompt);
+    default:
+      return generateImage(refinedPrompt);
   }
 }

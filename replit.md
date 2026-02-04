@@ -112,11 +112,11 @@ Auth Routes:
 
 ### Action Buttons on Images
 AI-generated images display action buttons for quick iteration:
-- **Animate**: Creates video animation from the image
-- **Reiterate**: Generates a new variation with refined prompt
-- **Create CAD**: Converts the design to CAD/3D format
+- **Animate**: Calls `/api/animate` to convert the image to video animation using Hugging Face image-to-video models
+- **Reiterate**: Calls `/api/iterate` to generate a refined variation with user-specified changes
+- **Create CAD**: Populates prompt to generate a CAD version via `/api/generate` with mode: "CAD"
 
-Buttons show a toast notification and populate the message input with the relevant prompt.
+These buttons trigger backend API calls directly for immediate generation.
 
 ### Initial Prompt Flow
 When creating a new project with an initial prompt:
@@ -178,6 +178,14 @@ Real AI-powered content generation using multiple services:
 - `POST /api/generate` - AI content generation
   - Request body: `{ prompt, mode: "Image"|"Video"|"3D"|"CAD", category, styles[], colorPalette, budgetLevel, cameraView?, lightingMood?, materials[], spatial? }`
   - Response: `{ success, mode, result?: { base64?, url?, format, refinedPrompt } }`
+- `POST /api/animate` - Image-to-video animation (Scenographist "Animate" feature)
+  - Request body: `{ imageBase64, animationDescription, duration?, fps? }`
+  - Response: `{ success, mode: "Video", result?: { base64, format: "mp4", refinedPrompt } }`
+  - Uses Hugging Face Stable Video Diffusion with fallback models
+- `POST /api/iterate` - Design iteration/refinement (Scenographist "Reiterate" feature)
+  - Request body: `{ projectId, basePrompt, changes, mode?, category?, styles[], budgetLevel? }`
+  - Response: `{ success, mode, result, iteration: { basePrompt, changes, timestamp } }`
+  - Combines base prompt with change requests for refined generation
 
 ### Environment Variables Required
 - `OPENAI_API_KEY` - For GPT-4o prompt refinement

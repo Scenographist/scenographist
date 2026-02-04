@@ -1,0 +1,139 @@
+Here are well-structured, ready-to-use **prompts** you can copy-paste directly into Replit's AI tools (like the Replit Agent, Ghostwriter chat, or code completion) to help build your backend version of a Scenographist-like tool.
+
+These prompts are tailored for a **backend-focused implementation** using **FastAPI** (recommended for modern APIs), running in Replit. They account for Replit's environment constraints (e.g., limited heavy ML packages, filesystem for outputs, public URLs via Deployments).
+
+### 1. Prompt for Setting Up the Complete FastAPI Backend Skeleton
+Paste this first to get the project foundation:
+
+```
+Create a modern, clean FastAPI backend in Replit that emulates core features of Scenographist.com (AI scenography for set design, renders, animation, CAD, iterations).
+
+Requirements:
+- Use FastAPI + uvicorn
+- Enable CORS for any origin (frontend integration later)
+- Use Pydantic for request/response models
+- Directory structure: main.py, routers/, schemas/, services/, utils/, outputs/ (images/videos/cad)
+- Store generated files in /outputs/ subfolders (images/, videos/, cad/) and serve them statically via /outputs/{path}
+- Simulate user plans: in-memory dict with 'free' or 'studio' limits (e.g. resolution, file size, number of generations)
+- Use environment variables via python-dotenv for any API keys (e.g. Hugging Face, Replicate if needed)
+- Basic routes:
+  - GET /health → {"status": "ok"}
+  - POST /projects → create project, return project_id (use UUID)
+  - All generation endpoints accept optional project_id
+- Dependencies to install (Replit shell): pip install fastapi uvicorn pydantic python-dotenv pillow moviepy cadquery requests
+- If torch/diffusers too heavy, use placeholder Pillow image generation or note external API option
+- Add static file serving for /outputs
+- Include basic error handling and logging
+
+Provide the full main.py code + example schema/models + instructions to run (uvicorn main:app --reload) and expose publicly in Replit Deployments.
+```
+
+### 2. Prompt for Image Generation Endpoint (Base for "Generate a image")
+This is the foundation — all other features build on generated images.
+
+```
+In my existing FastAPI project, add a POST /generate-image endpoint.
+
+Request body (Pydantic model):
+- prompt: str (e.g. "beach set design at medium budget: person lounging on sand with basket, sunset lighting")
+- budget_level: str = "medium" ("low", "medium", "high")
+- project_id: str | None = None
+
+Behavior:
+- Enhance prompt based on budget_level (e.g. add "highly detailed, realistic" for high)
+- Generate image:
+  - Preferred: Use Replit's built-in AI image generation if available in this workspace
+  - Fallback 1: Use Hugging Face diffusers Stable Diffusion pipeline if torch/diffusers installed
+  - Fallback 2: Simple placeholder with Pillow — create colored background + text overlay of prompt
+- Save image as PNG to outputs/images/{uuid}.png
+- Return: JSON with image_url (relative /outputs/images/...), file_path, prompt_used
+
+Handle file naming with uuid.uuid4(), create folders if needed.
+Add plan-based limits (e.g. low-res on free).
+Provide the full router code + integration into app.
+```
+
+### 3. Prompt for Animate Feature
+
+```
+Add POST /animate endpoint to my FastAPI backend (like Scenographist "Animate" button).
+
+Request body:
+- image_path: str (relative path from previous generation, e.g. "images/abc123.png")
+- animation_description: str (e.g. "subtle waves lapping, camera slow pan right, person breathing gently")
+- duration: float = 5.0 (seconds)
+- fps: int = 24
+- project_id: str | None
+
+Behavior:
+- Load image with Pillow or OpenCV
+- Use MoviePy to create animation:
+  - Basic: zoom in/out, pan, fade effects
+  - Advanced: add procedural wave/sand motion using numpy arrays or ImageClip effects
+  - Example: zoom = lambda t: 1 + 0.02*t, pan = lambda t: (50*t, 0)
+  - Output MP4 video to outputs/videos/{uuid}.mp4
+- Return JSON: video_url (/outputs/videos/...), duration, file_path
+- Limit: e.g. max 10s on free plan, unlimited on studio
+- Provide complete function + router code, with error if image not found
+```
+
+### 4. Prompt for Create CAD Feature
+
+```
+Implement POST /create-cad endpoint in my FastAPI app (like Scenographist "Create CAD").
+
+Request body:
+- prompt: str (e.g. "beach dunes, wicker picnic basket prop, human figure sitting, medium budget set design")
+- budget_level: str = "medium"
+- project_id: str | None
+
+Behavior:
+- Parse prompt to extract simple geometric elements (use string matching or basic NLP if possible, else hardcode examples)
+- Use CadQuery to build 3D model:
+  - Ground plane (sand dunes → box with noise or simple extrusion)
+  - Basket → cylinder + handle
+  - Human figure → very basic capsule/cylinder approximation
+  - Export as .stl and .obj to outputs/cad/{uuid}/ (create folder)
+- If possible, zip the folder contents and provide zip download path
+- Return JSON: cad_files [list of urls], note: "Full CAD requires Studio plan" if free
+- Provide full CadQuery code example inside the endpoint (import cadquery as cq)
+- Add plan check: full export only on 'studio'
+```
+
+### 5. Prompt for Reiterate / Iteration System
+
+```
+Add iteration system to my FastAPI backend (like Scenographist "Reiterate").
+
+New routes:
+- POST /iterate
+- GET /projects/{project_id}/versions
+
+Models:
+- IterateRequest: project_id: str, base_version: int | str, changes: str (e.g. "change sunset to daytime, add palm trees")
+
+Behavior:
+- Store versions in-memory (dict[project_id → list[version]]) or simple JSON file per project
+- Each version: {"id": uuid, "prompt": str, "changes": str, "timestamp": str, "files": {"image": path, "video": path|null, "cad": path|null}}
+- On /iterate:
+  - Get base version
+  - Create new_prompt = base_prompt + " " + changes
+  - Call /generate-image internally with new_prompt
+  - Optionally chain to animate/cad if requested
+  - Save as new version
+  - Return new version details + all versions list
+- GET /versions returns list of versions for project
+
+Provide code for in-memory store (or JSON persistence), router, and example usage.
+```
+
+### Quick Start Sequence in Replit
+1. Create new Python Repl
+2. In shell: `pip install fastapi uvicorn pydantic python-dotenv pillow moviepy cadquery requests`
+3. Paste prompt #1 → generate skeleton
+4. Then #2, #3, #4, #5 one by one, telling Replit AI "add to my existing code"
+5. Run → test with curl or Replit webview (http://your-repl-name.yourusername.repl.co/docs for Swagger UI)
+
+If you run into package install issues (e.g. torch/diffusers), tell me — we can switch to external APIs like Replicate or use pure procedural placeholders.
+
+Which feature do you want to build first, or do you need me to adjust any of these prompts (e.g. lighter dependencies, no ML)?

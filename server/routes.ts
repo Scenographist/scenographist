@@ -5,7 +5,7 @@ import { insertProjectSchema, insertTaskSchema } from "@shared/schema";
 import { z } from "zod";
 import { rateLimit, securityHeaders, sanitizeBody } from "./middleware/security";
 import { stripeService } from "./stripeService";
-import { generateContent, type GenerationRequest } from "./services/aiGeneration";
+import { generateContent, animateImage, iterateDesign, type GenerationRequest, type AnimateRequest, type IterateRequest } from "./services/aiGeneration";
 
 
 const messageSchema = z.object({
@@ -41,6 +41,23 @@ const generateSchema = z.object({
     height: z.number().optional(),
     capacity: z.number().optional(),
   }).optional(),
+});
+
+const animateSchema = z.object({
+  imageBase64: z.string().min(1, "Image data is required"),
+  animationDescription: z.string().min(1, "Animation description is required"),
+  duration: z.number().min(1).max(30).default(5),
+  fps: z.number().min(12).max(60).default(24),
+});
+
+const iterateSchema = z.object({
+  projectId: z.string().min(1, "Project ID is required"),
+  basePrompt: z.string().min(1, "Base prompt is required"),
+  changes: z.string().min(1, "Changes description is required"),
+  mode: z.enum(["Image", "Video", "3D", "CAD"]).default("Image"),
+  category: z.string().default("Set Design"),
+  styles: z.array(z.string()).default([]),
+  budgetLevel: z.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium"),
 });
 
 export async function registerRoutes(
@@ -92,6 +109,96 @@ export async function registerRoutes(
       res.status(500).json({ 
         success: false, 
         error: error.message || "Generation failed" 
+      });
+    }
+  });
+
+  app.post("/api/animate", rateLimit("messages"), async (req, res) => {
+    try {
+      const validatedData = animateSchema.parse(req.body);
+      
+      console.log(`Animation request: description="${validatedData.animationDescription.substring(0, 50)}..."`);
+      
+      const result = await animateImage(validatedData as AnimateRequest);
+      
+      if (result.success) {
+        res.json(result);
+      } else {
+        const errorMsg = result.error?.toLowerCase() || "";
+        
+        if (errorMsg.includes("loading") || errorMsg.includes("503")) {
+          return res.status(503).json({ ...result, retryable: true });
+        }
+        if (errorMsg.includes("not configured") || errorMsg.includes("token")) {
+          return res.status(503).json({ ...result, retryable: false });
+        }
+        if (errorMsg.includes("quota") || errorMsg.includes("rate limit")) {
+          return res.status(429).json({ ...result, retryable: true });
+        }
+        
+        res.status(500).json(result);
+      }
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ 
+          success: false, 
+          error: "Validation failed", 
+          details: error.errors 
+        });
+      }
+      console.error("Animation error:", error);
+      res.status(500).json({ 
+        success: false, 
+        error: error.message || "Animation failed" 
+      });
+    }
+  });
+
+  app.post("/api/iterate", rateLimit("messages"), async (req, res) => {
+    try {
+      const validatedData = iterateSchema.parse(req.body);
+      
+      console.log(`Iteration request: projectId=${validatedData.projectId}, changes="${validatedData.changes.substring(0, 50)}..."`);
+      
+      const result = await iterateDesign(validatedData as IterateRequest);
+      
+      if (result.success) {
+        res.json({
+          ...result,
+          projectId: validatedData.projectId,
+          iteration: {
+            basePrompt: validatedData.basePrompt,
+            changes: validatedData.changes,
+            timestamp: new Date().toISOString()
+          }
+        });
+      } else {
+        const errorMsg = result.error?.toLowerCase() || "";
+        
+        if (errorMsg.includes("loading") || errorMsg.includes("503")) {
+          return res.status(503).json({ ...result, retryable: true });
+        }
+        if (errorMsg.includes("not configured") || errorMsg.includes("token")) {
+          return res.status(503).json({ ...result, retryable: false });
+        }
+        if (errorMsg.includes("quota") || errorMsg.includes("rate limit")) {
+          return res.status(429).json({ ...result, retryable: true });
+        }
+        
+        res.status(500).json(result);
+      }
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ 
+          success: false, 
+          error: "Validation failed", 
+          details: error.errors 
+        });
+      }
+      console.error("Iteration error:", error);
+      res.status(500).json({ 
+        success: false, 
+        error: error.message || "Iteration failed" 
       });
     }
   });

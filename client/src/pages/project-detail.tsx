@@ -103,7 +103,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
-import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType } from "@shared/schema";
+import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
 
 declare global {
   interface Window {
@@ -530,17 +530,142 @@ export default function ProjectDetail() {
     setShareDialogOpen(false);
   };
   
+  // Animate mutation - calls /api/animate for image-to-video
+  const animateMutation = useMutation({
+    mutationFn: async (data: { imageBase64: string; animationDescription: string }) => {
+      const response = await apiRequest("POST", "/api/animate", {
+        imageBase64: data.imageBase64,
+        animationDescription: data.animationDescription,
+        duration: 5,
+        fps: 24,
+      });
+      return response.json();
+    },
+    onSuccess: async (result) => {
+      if (result.success && result.result?.base64) {
+        const videoOutput: AIOutput = {
+          id: `video-${Date.now()}`,
+          type: "video",
+          url: result.result.base64,
+          prompt: result.result.refinedPrompt || "Animated version",
+          format: "mp4",
+        };
+        
+        const chatId = selectedChatId || projectChats?.[0]?.id;
+        if (!chatId) {
+          toast({ title: "No chat available", description: "Please start a conversation first.", variant: "destructive" });
+          return;
+        }
+        
+        const aiMessage: InsertChatMessage = {
+          projectId: projectId || "",
+          chatId: chatId,
+          role: "assistant",
+          content: "Here's your animated video:",
+          outputs: [videoOutput],
+        };
+        
+        await apiRequest("POST", `/api/chats/${chatId}/messages`, aiMessage);
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/chats", chatId, "messages"] });
+        
+        toast({ title: "Animation complete!", description: "Your video has been generated." });
+      } else {
+        toast({ 
+          title: "Animation failed", 
+          description: result.error || "Could not create animation. The service may be temporarily unavailable.",
+          variant: "destructive"
+        });
+      }
+    },
+    onError: (error: Error) => {
+      toast({ 
+        title: "Animation error", 
+        description: error.message || "Failed to create animation",
+        variant: "destructive"
+      });
+    },
+  });
+
+  // Iterate mutation - calls /api/iterate for design refinement
+  const iterateMutation = useMutation({
+    mutationFn: async (data: { basePrompt: string; changes: string }) => {
+      const response = await apiRequest("POST", "/api/iterate", {
+        projectId: projectId || "",
+        basePrompt: data.basePrompt,
+        changes: data.changes,
+        mode: "Image",
+        category: project?.category || "set-design",
+        styles: selectedStyles,
+        budgetLevel: "Medium",
+      });
+      return response.json();
+    },
+    onSuccess: async (result) => {
+      if (result.success && result.result) {
+        const imageOutput: AIOutput = {
+          id: `image-${Date.now()}`,
+          type: "image",
+          url: result.result.base64 || result.result.url,
+          prompt: result.result.refinedPrompt || "Iterated design",
+          resolution: "1024x1024",
+          format: "png",
+        };
+        
+        const chatId = selectedChatId || projectChats?.[0]?.id;
+        if (!chatId) {
+          toast({ title: "No chat available", description: "Please start a conversation first.", variant: "destructive" });
+          return;
+        }
+        
+        const aiMessage: InsertChatMessage = {
+          projectId: projectId || "",
+          chatId: chatId,
+          role: "assistant",
+          content: "Here's your refined design iteration:",
+          outputs: [imageOutput],
+        };
+        
+        await apiRequest("POST", `/api/chats/${chatId}/messages`, aiMessage);
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/chats", chatId, "messages"] });
+        
+        toast({ title: "Iteration complete!", description: "Your refined design has been generated." });
+      } else {
+        toast({ 
+          title: "Iteration failed", 
+          description: result.error || "Could not iterate design",
+          variant: "destructive"
+        });
+      }
+    },
+    onError: (error: Error) => {
+      toast({ 
+        title: "Iteration error", 
+        description: error.message || "Failed to iterate design",
+        variant: "destructive"
+      });
+    },
+  });
+
   // Action handlers for AI outputs
-  const handleAnimateOutput = (output: { prompt: string; url: string }) => {
-    const animationPrompt = `Create a video animation based on this image: ${output.prompt}`;
-    setMessage(animationPrompt);
-    toast({ title: "Ready to animate", description: "Click send to create a video version of this image." });
+  const handleAnimateOutput = async (output: { prompt: string; url: string }) => {
+    toast({ title: "Starting animation...", description: "Converting your image to video. This may take a moment." });
+    animateMutation.mutate({
+      imageBase64: output.url,
+      animationDescription: `Animate this scene: ${output.prompt}. Add subtle camera movement and atmospheric motion.`,
+    });
   };
   
   const handleReiterateOutput = (output: { prompt: string }) => {
-    const reiteratePrompt = `Generate a new variation of: ${output.prompt}`;
-    setMessage(reiteratePrompt);
-    toast({ title: "Ready to reiterate", description: "Click send to generate a new variation." });
+    const changes = prompt("What changes would you like to make to this design?", "Add more detail and refine the composition");
+    if (changes) {
+      toast({ title: "Iterating design...", description: "Generating a refined version with your changes." });
+      iterateMutation.mutate({
+        basePrompt: output.prompt,
+        changes: changes,
+      });
+    }
   };
   
   const handleCreateCADOutput = (output: { prompt: string }) => {
