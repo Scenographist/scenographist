@@ -1,0 +1,417 @@
+Perfect — this helps a lot. I’ll do three things, cleanly and concretely:
+
+1. **Explain what your current parameters really represent (semantically)**
+2. **Show how each one should be restructured in the new system**
+3. **Give Replit-ready mappings (old → new → internal schema)**
+
+No fluff, this is implementation-grade.
+
+---
+
+## 1️⃣ What your CURRENT parameters actually are
+
+Right now, you already have a **very solid ontology**. It’s just encoded in a machine-first way.
+
+### Current system = **Flat, hard constraints**
+
+* Key–value
+* No hierarchy
+* No intent weighting
+* No natural language affordance
+
+Let’s decode them properly.
+
+---
+
+### `[space:width=10,depth=10,height=10,capacity=10]`
+
+**What this really means**
+
+* Spatial envelope
+* Human scale
+* Usable density
+* Performance constraints
+
+This is not just “space”, it’s **Spatial Program**.
+
+---
+
+### `[materials:wood,concrete,steel,fabric,glass,biomaterial,led]`
+
+**What this really means**
+
+* Allowed material palette
+* Construction + finish layers
+* Sustainability signals
+* Tech integration
+
+This is a **Material System**, not a list.
+
+---
+
+### `[lighting:neon]`
+
+**What this really means**
+
+* Light source type
+* Emotional tone
+* Temporal context (night / artificial)
+* Visual identity
+
+This belongs to **Lighting & Atmosphere**.
+
+---
+
+### `[camera:top_view]`
+
+**What this really means**
+
+* Representation logic
+* Spatial readability priority
+* Output framing rules
+
+This is part of **Visualization & Framing**.
+
+---
+
+### `[color:deep_blues]`
+
+**What this really means**
+
+* Emotional palette
+* Brand / mood anchoring
+* Spectral bias
+
+This belongs to **Color & Mood**, not just “color”.
+
+---
+
+### `[style:minimalist,dramatic,industrial,cyberpunk,...]`
+
+**What this really means**
+
+* Stylistic influences
+* Cultural references
+* Formal language
+* Narrative tone
+
+This should be **weighted**, not flat.
+
+---
+
+### `[category:interior_design]`
+
+**What this really means**
+
+* Domain ontology
+* Ruleset selector
+* Default assumptions
+
+This is fine conceptually, just underpowered.
+
+---
+
+### `[mode:image+video+3d+cad]`
+
+**What this really means**
+
+* Output pipeline
+* Toolchain branching
+* Level of technical fidelity
+
+This is **Production Output Specification**.
+
+---
+
+## 2️⃣ NEW STRUCTURED SYSTEM (What users write)
+
+Below is the **exact replacement**, designed so:
+
+* users write naturally
+* AI understands intent
+* Replit parses deterministically
+
+---
+
+## 🧱 A. Spatial Program (replaces `[space:...]`)
+
+```
+Spatial Program:
+• Width: 10m
+• Depth: 10m
+• Height: 10m
+• Intended Capacity: ~10 people
+• Density: Comfortable / breathable
+```
+
+Optional (later):
+
+```
+Circulation:
+Open central space with peripheral flow
+```
+
+---
+
+## 🧱 B. Material System (replaces `[materials:...]`)
+
+```
+Material System:
+Primary:
+• Wood
+• Concrete
+
+Secondary:
+• Steel
+• Glass
+
+Accents / Embedded:
+• Fabric
+• LED elements
+
+Sustainability Materials:
+• Biomaterials where possible
+```
+
+This gives hierarchy instead of chaos.
+
+---
+
+## 💡 C. Lighting & Atmosphere (replaces `[lighting:neon]`)
+
+```
+Lighting:
+Type: Neon / artificial glow
+Intensity: Medium–high contrast
+Time Reference: Night / interior
+Purpose: Dramatic spatial emphasis
+```
+
+Later you can support:
+
+* adaptive
+* cinematic
+* daylight simulation
+
+---
+
+## 🎥 D. Visualization & Camera (replaces `[camera:top_view]`)
+
+```
+Visualization:
+Primary Camera:
+• Top-down view for spatial clarity
+
+Secondary Camera:
+• Optional angled perspective
+```
+
+This lets you add rules like:
+
+> “Top view required for CAD consistency”
+
+---
+
+## 🎨 E. Color & Mood (replaces `[color:deep_blues]`)
+
+```
+Color Palette:
+Dominant: Deep blues
+Secondary: Cool neutrals
+Accents: Neon highlights
+Emotional Tone: Calm, nocturnal, immersive
+```
+
+Now color = feeling + brand.
+
+---
+
+## 🧠 F. Style System (replaces `[style:...]`)
+
+This is the **biggest upgrade**.
+
+### Instead of flat lists → **Weighted Style Stack**
+
+```
+Design Style:
+Primary:
+• Minimalist
+• Futuristic
+
+Secondary:
+• Industrial
+• Cyberpunk
+
+Atmospheric Influences:
+• Dramatic
+• Immersive
+
+Excluded:
+• Classical
+• Art Deco
+```
+
+This avoids stylistic schizophrenia.
+
+---
+
+## 🗂️ G. Category / Domain (replaces `[category:interior_design]`)
+
+```
+Project Category:
+Interior Design
+
+Subcategory:
+Experimental / Conceptual Space
+```
+
+This tells the AI:
+
+* realism vs concept
+* regulation strictness
+* detailing level
+
+---
+
+## 🛠️ H. Output & Production (replaces `[mode:...]`)
+
+```
+Outputs Required:
+• Image (high-resolution)
+• Video (cinematic walkthrough)
+• 3D model (editable)
+• CAD drawings (technical)
+```
+
+Optional later:
+
+```
+Production Priority:
+3D → CAD → Image → Video
+```
+
+---
+
+## 3️⃣ Replit-Ready Mapping (CRITICAL)
+
+This is what your devs need.
+
+---
+
+### OLD → NEW → INTERNAL SCHEMA
+
+#### Example: Space
+
+**Old**
+
+```
+[space:width=10,depth=10,height=10,capacity=10]
+```
+
+**New (user-facing)**
+
+```
+Spatial Program:
+Width: 10
+Depth: 10
+Height: 10
+Capacity: 10
+```
+
+**Internal**
+
+```json
+"space": {
+  "width": 10,
+  "depth": 10,
+  "height": 10,
+  "capacity": 10
+}
+```
+
+---
+
+#### Example: Style
+
+**Old**
+
+```
+[style:minimalist,dramatic,industrial,cyberpunk]
+```
+
+**New**
+
+```
+Design Style:
+Primary: minimalist, futuristic
+Secondary: industrial, cyberpunk
+Atmospheric: dramatic
+```
+
+**Internal**
+
+```json
+"style": {
+  "primary": ["minimalist", "futuristic"],
+  "secondary": ["industrial", "cyberpunk"],
+  "atmospheric": ["dramatic"]
+}
+```
+
+---
+
+#### Example: Mode
+
+**Old**
+
+```
+[mode:image+video+3d+cad]
+```
+
+**New**
+
+```
+Outputs Required:
+Image, Video, 3D, CAD
+```
+
+**Internal**
+
+```json
+"outputs": ["image", "video", "3d", "cad"]
+```
+
+---
+
+## 4️⃣ Backward Compatibility (important)
+
+You **should not break existing prompts**.
+
+Strategy:
+
+* Parse old tags if detected
+* Auto-expand into new blocks
+* Optionally display:
+
+  > “This prompt was upgraded to the new Scenographist format”
+
+---
+
+## 5️⃣ What this unlocks immediately
+
+* Prompt presets that feel like **architect briefs**
+* Auto-suggestions (“lighting conflicts with color mood”)
+* UI sliders that map to real meaning
+* Multi-modal consistency (image ≠ CAD mismatch solved)
+* Way stronger brand positioning
+
+---
+
+### Next steps I can do fast
+
+* 🔧 Write the **exact parsing logic** (regex + AST)
+* 🧩 Produce a **Replit task breakdown**
+* 🖥️ Design the **Prompt Editor UI**
+* 📦 Create **preset packs** (Cyberpunk Interior, Sustainable Pavilion, etc.)
+
+Just say where you want to go next.

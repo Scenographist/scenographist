@@ -49,6 +49,44 @@ export const styleOptions = [
   "abstract",
 ];
 
+// Material System options
+export const materialOptions = {
+  primary: ["wood", "concrete", "stone", "metal", "brick"],
+  secondary: ["steel", "glass", "aluminum", "copper", "brass"],
+  accents: ["fabric", "leather", "led", "neon", "mirror", "ceramic"],
+  sustainability: ["bamboo", "recycled-materials", "biomaterials", "cork", "reclaimed-wood"],
+};
+
+// Lighting options
+export const lightingOptions = {
+  types: ["natural", "neon", "led", "ambient", "dramatic", "cinematic", "warm", "cool", "mixed"],
+  intensity: ["low", "medium", "high", "contrast"],
+  timeReference: ["day", "night", "golden-hour", "dusk", "dawn", "artificial"],
+};
+
+// Camera/Visualization options
+export const cameraOptions = [
+  "top-view",
+  "eye-level",
+  "birds-eye",
+  "worms-eye",
+  "isometric",
+  "perspective",
+  "frontal",
+  "three-quarter",
+  "detail-shot",
+  "wide-angle",
+];
+
+// Color palette options
+export const colorPaletteOptions = {
+  dominant: ["deep-blues", "warm-earth", "cool-grays", "monochrome", "vibrant", "muted", "natural", "bold"],
+  mood: ["calm", "energetic", "dramatic", "serene", "mysterious", "warm", "cool", "nocturnal"],
+};
+
+// Density options for spatial program
+export const densityOptions = ["minimal", "comfortable", "moderate", "dense", "packed"];
+
 export interface DesignIntent {
   styles: string[];
   mood: string;
