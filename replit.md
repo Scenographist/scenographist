@@ -184,8 +184,9 @@ Real AI-powered content generation using multiple services:
   - Uses Hugging Face Stable Video Diffusion with fallback models
 - `POST /api/iterate` - Design iteration/refinement (Scenographist "Reiterate" feature)
   - Request body: `{ projectId, basePrompt, changes, mode?, category?, styles[], budgetLevel? }`
-  - Response: `{ success, mode, result, iteration: { basePrompt, changes, timestamp } }`
+  - Response: `{ success, mode, result, iteration: { basePrompt, changes, timestamp }, version? }`
   - Combines base prompt with change requests for refined generation
+  - Automatically creates a ProjectVersion record on success for version tracking
 
 ### Environment Variables Required
 - `OPENAI_API_KEY` - For GPT-4o prompt refinement
