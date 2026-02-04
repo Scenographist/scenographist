@@ -631,17 +631,17 @@ export default function ProjectDetail() {
                         return (
                           <div 
                             key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer"
+                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
                             data-testid={`output-item-${output.id}`}
                             onClick={() => output.url && openLightbox({ url: output.url, name: fileName, type: output.type })}
                           >
                             <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="flex-1 text-sm truncate">{fileName}</span>
+                            <span className="flex-1 text-sm truncate min-w-0">{fileName}</span>
                             {output.url && (
                               <Button 
                                 size="icon" 
                                 variant="ghost"
-                                className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                                className="h-6 w-6 shrink-0"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleDownload(output.url, fileName);
@@ -673,17 +673,17 @@ export default function ProjectDetail() {
                         {humanOutputs.map((output) => (
                           <div 
                             key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer"
+                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
                             data-testid={`human-output-${output.id}`}
                             onClick={() => output.url && openLightbox({ url: output.url, name: output.name, type: output.type })}
                           >
                             <PenTool className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="flex-1 text-sm truncate">{output.name}</span>
+                            <span className="flex-1 text-sm truncate min-w-0">{output.name}</span>
                             {output.url && (
                               <Button 
                                 size="icon" 
                                 variant="ghost"
-                                className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                                className="h-6 w-6 shrink-0"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleDownload(output.url, output.name);
@@ -710,17 +710,17 @@ export default function ProjectDetail() {
                       {uploadedFiles.map((file) => (
                         <div 
                           key={file.id}
-                          className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer"
+                          className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
                           data-testid={`uploaded-file-${file.id}`}
                           onClick={() => file.url && openLightbox({ url: file.url, name: file.name, type: file.type })}
                         >
                           <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
-                          <span className="flex-1 text-sm truncate">{file.name}</span>
+                          <span className="flex-1 text-sm truncate min-w-0">{file.name}</span>
                           {file.url && (
                             <Button 
                               size="icon" 
                               variant="ghost"
-                              className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                              className="h-6 w-6 shrink-0"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleDownload(file.url, file.name);
@@ -1166,38 +1166,50 @@ export default function ProjectDetail() {
       
       {/* Lightbox Dialog */}
       <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
-        <DialogContent className="max-w-4xl p-0 overflow-hidden">
-          <div className="relative">
+        <DialogContent className="max-w-[95vw] sm:max-w-4xl p-0 bg-transparent border-none shadow-none [&>button]:hidden">
+          <div className="relative flex items-center justify-center">
             {lightboxItem && (
               <>
                 {lightboxItem.type === "image" ? (
                   <img 
                     src={lightboxItem.url} 
                     alt={lightboxItem.name}
-                    className="w-full h-auto max-h-[80vh] object-contain"
+                    className="w-auto h-auto max-w-full max-h-[85vh] object-contain rounded-lg"
                   />
                 ) : lightboxItem.type === "video" ? (
                   <video 
                     src={lightboxItem.url}
                     controls
-                    className="w-full h-auto max-h-[80vh]"
+                    autoPlay
+                    className="w-auto h-auto max-w-full max-h-[85vh] rounded-lg"
                   />
                 ) : (
-                  <div className="p-8 text-center">
+                  <div className="p-8 text-center bg-card rounded-lg">
                     <FileCode className="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
                     <p className="text-lg font-medium">{lightboxItem.name}</p>
                     <p className="text-sm text-muted-foreground">Preview not available for this file type</p>
                   </div>
                 )}
-                <Button
-                  variant="secondary"
-                  size="icon"
-                  className="absolute top-4 right-14 rounded-full"
-                  onClick={() => handleDownload(lightboxItem.url, lightboxItem.name)}
-                  data-testid="lightbox-download"
-                >
-                  <Download className="h-4 w-4" />
-                </Button>
+                <div className="absolute top-2 right-2 flex gap-2">
+                  <Button
+                    variant="secondary"
+                    size="icon"
+                    className="rounded-full bg-background/80 backdrop-blur-sm"
+                    onClick={() => handleDownload(lightboxItem.url, lightboxItem.name)}
+                    data-testid="lightbox-download"
+                  >
+                    <Download className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="icon"
+                    className="rounded-full bg-background/80 backdrop-blur-sm"
+                    onClick={() => setLightboxOpen(false)}
+                    data-testid="lightbox-close"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
               </>
             )}
           </div>
