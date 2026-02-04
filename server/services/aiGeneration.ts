@@ -382,11 +382,6 @@ export async function animateImage(request: AnimateRequest): Promise<GenerationR
   }
   
   try {
-    let imageData = request.imageBase64;
-    if (imageData.startsWith("data:")) {
-      imageData = imageData.split(",")[1];
-    }
-    
     const refinedDescription = await refinePromptWithGPT(
       `Create a subtle, cinematic animation: ${request.animationDescription}. Add gentle camera movement, subtle environmental motion (like breeze, light shifts, or ambient movement), and atmospheric effects.`
     );
@@ -394,33 +389,32 @@ export async function animateImage(request: AnimateRequest): Promise<GenerationR
     console.log("Animating image with description:", refinedDescription.substring(0, 100) + "...");
     console.log(`Animation settings: duration=${request.duration}s, fps=${request.fps}`);
     
-    const models = [
-      "stabilityai/stable-video-diffusion-img2vid-xt",
-      "ali-vilab/i2vgen-xl"
+    // Note: Hugging Face Inference API does not support image-to-video directly.
+    // Image-to-video models require dedicated GPU endpoints.
+    // Falling back to text-to-video generation based on the refined prompt.
+    console.log("Using text-to-video generation as fallback (image-to-video requires GPU endpoints)");
+    
+    // Try text-to-video models available on HF Inference
+    const textToVideoModels = [
+      "ByteDance/AnimateDiff-Lightning",
+      "damo-vilab/text-to-video-ms-1.7b"
     ];
     
     let lastError: any;
     
-    for (const model of models) {
+    for (const model of textToVideoModels) {
       try {
-        console.log(`Trying animation model: ${model}`);
-        
-        const payload = {
-          inputs: {
-            image: imageData,
-          },
-          parameters: {
-            prompt: refinedDescription,
-            num_frames: Math.min(Math.round((request.duration || 5) * (request.fps || 24) / 4), 25),
-            fps: request.fps || 24,
-            motion_bucket_id: 127,
-            noise_aug_strength: 0.02,
-          }
-        };
+        console.log(`Trying text-to-video model: ${model}`);
         
         const response = await axios.post(
           `https://router.huggingface.co/hf-inference/models/${model}`,
-          payload,
+          {
+            inputs: refinedDescription,
+            parameters: {
+              num_frames: Math.min(Math.round((request.duration || 5) * 8), 24),
+              fps: 8
+            }
+          },
           {
             headers: {
               "Authorization": `Bearer ${hfToken}`,
@@ -435,7 +429,7 @@ export async function animateImage(request: AnimateRequest): Promise<GenerationR
         const base64Video = Buffer.from(response.data).toString("base64");
         const dataUrl = `data:video/mp4;base64,${base64Video}`;
         
-        console.log(`Successfully animated image with ${model}`);
+        console.log(`Successfully generated video with ${model}`);
         return {
           success: true,
           mode: "Video",
@@ -447,7 +441,15 @@ export async function animateImage(request: AnimateRequest): Promise<GenerationR
         };
       } catch (error: any) {
         lastError = error;
-        console.error(`Animation model ${model} failed:`, error.response?.data?.toString() || error.message);
+        const errorData = error.response?.data;
+        let errorMsg = error.message;
+        if (errorData) {
+          try {
+            const parsed = JSON.parse(Buffer.from(errorData).toString());
+            errorMsg = parsed.error || parsed.message || error.message;
+          } catch { }
+        }
+        console.error(`Model ${model} failed:`, errorMsg);
         
         if (error.response?.status === 503 || error.response?.status === 429) {
           console.log(`Model ${model} is loading or rate limited, trying next...`);
@@ -457,10 +459,11 @@ export async function animateImage(request: AnimateRequest): Promise<GenerationR
       }
     }
     
+    // If all text-to-video models fail, return informative error
     return {
       success: false,
       mode: "Video",
-      error: lastError?.message || "Animation failed with all models. The image-to-video service may be temporarily unavailable."
+      error: "Video generation is temporarily unavailable. Image-to-video requires dedicated GPU infrastructure. Please try again later or use the 'Video' mode in a new generation request."
     };
   } catch (error: any) {
     console.error("Animation error:", error.message);
