@@ -1,13 +1,9 @@
 import { useState, useRef, useEffect } from "react";
-import { AudioLines, Paperclip, Square, Sparkles, ChevronDown, Check, Users } from "lucide-react";
+import { useLocation } from "wouter";
+import { useMutation } from "@tanstack/react-query";
+import { AudioLines, Paperclip, Square, Sparkles, ChevronDown, Check, Users, Send, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Popover,
   PopoverContent,
@@ -15,7 +11,9 @@ import {
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { chatTypeInfo } from "@shared/schema";
-import type { ChatType } from "@shared/schema";
+import type { ChatType, Project } from "@shared/schema";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 declare global {
   interface Window {
@@ -34,6 +32,8 @@ interface SpeechRecognitionErrorEvent {
 }
 
 export default function VoicePage() {
+  const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const [isRecording, setIsRecording] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [selectedChatType, setSelectedChatType] = useState<ChatType>("concept");
@@ -49,6 +49,54 @@ export default function VoicePage() {
 
   const TierIcon = chatTypeIcons[selectedChatType];
   const chatFeatures = chatTypeInfo[selectedChatType];
+
+  const createProjectMutation = useMutation({
+    mutationFn: async () => {
+      const projectTitle = transcript.slice(0, 50) || "Voice Project";
+      const response = await apiRequest("POST", "/api/projects", {
+        title: projectTitle,
+        category: "set-design",
+        chatType: selectedChatType,
+        designIntent: {
+          styles: [],
+          mood: "",
+          colorPalette: "",
+          budgetLevel: "medium",
+        },
+        spatialConstraints: {},
+      });
+      return response.json() as Promise<Project>;
+    },
+    onSuccess: async (project) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      
+      if (transcript.trim()) {
+        sessionStorage.setItem(`project_${project.id}_initial_prompt`, transcript);
+      }
+      
+      toast({
+        title: "Project created",
+        description: `${project.title} has been created successfully.`,
+      });
+      setLocation(`/projects/${project.id}`);
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to create project. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleSend = () => {
+    if (!transcript.trim()) return;
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      setIsRecording(false);
+    }
+    createProjectMutation.mutate();
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) {
@@ -235,14 +283,28 @@ export default function VoicePage() {
 
             <Button
               size="icon"
-              className={`shrink-0 rounded-full size-8 ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-primary hover:bg-primary/90"}`}
+              className="shrink-0 rounded-full size-8 bg-primary hover:bg-primary/90"
+              onClick={handleSend}
+              disabled={!transcript.trim() || createProjectMutation.isPending}
+              data-testid="button-voice-send"
+            >
+              {createProjectMutation.isPending ? (
+                <Loader2 className="h-4 w-4 text-primary-foreground animate-spin" />
+              ) : (
+                <Send className="h-4 w-4 text-primary-foreground" />
+              )}
+            </Button>
+
+            <Button
+              size="icon"
+              className={`shrink-0 rounded-full size-8 ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-muted hover:bg-muted/90"}`}
               onClick={toggleRecording}
               data-testid="button-voice-record"
             >
               {isRecording ? (
-                <Square className="h-4 w-4 text-white" />
+                <Square className="h-4 w-4 text-foreground" />
               ) : (
-                <AudioLines className="h-4 w-4 text-primary-foreground" />
+                <AudioLines className="h-4 w-4 text-muted-foreground" />
               )}
             </Button>
           </div>
