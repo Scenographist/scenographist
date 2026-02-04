@@ -39,6 +39,7 @@ export default function VoicePage() {
   const [selectedChatType, setSelectedChatType] = useState<ChatType>("concept");
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const recognitionRef = useRef<any>(null);
+  const finalTranscriptRef = useRef<string>("");
 
   const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
     concept: Sparkles,
@@ -57,19 +58,21 @@ export default function VoicePage() {
       recognitionRef.current.interimResults = true;
 
       recognitionRef.current.onresult = (event: SpeechRecognitionEvent) => {
-        let finalTranscript = "";
         let interimTranscript = "";
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const transcriptPart = event.results[i][0].transcript;
           if (event.results[i].isFinal) {
-            finalTranscript += transcriptPart;
+            // Append final results to the accumulated transcript
+            finalTranscriptRef.current += transcriptPart + " ";
           } else {
+            // Interim results replace each other (don't accumulate)
             interimTranscript += transcriptPart;
           }
         }
 
-        setTranscript((prev) => prev + finalTranscript + interimTranscript);
+        // Display: accumulated finals + current interim
+        setTranscript(finalTranscriptRef.current + interimTranscript);
       };
 
       recognitionRef.current.onerror = (event: SpeechRecognitionErrorEvent) => {
@@ -78,6 +81,8 @@ export default function VoicePage() {
       };
 
       recognitionRef.current.onend = () => {
+        // Clean up: set final transcript without trailing interim text
+        setTranscript(finalTranscriptRef.current.trim());
         setIsRecording(false);
       };
     }
@@ -100,6 +105,7 @@ export default function VoicePage() {
       setIsRecording(false);
     } else {
       setTranscript("");
+      finalTranscriptRef.current = "";
       recognitionRef.current.start();
       setIsRecording(true);
     }
