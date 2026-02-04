@@ -442,12 +442,17 @@ export function AppSidebar() {
               
               <Separator className="my-1" />
               
-              <a href="/api/logout" className="block">
-                <button className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left text-destructive" data-testid="menu-signout">
-                  <LogOut className="h-4 w-4" />
-                  Sign Out
-                </button>
-              </a>
+              <button 
+                onClick={async () => {
+                  await fetch("/api/logout", { method: "POST", credentials: "include" });
+                  window.location.href = "/";
+                }}
+                className="flex items-center gap-3 w-full px-3 py-2 text-sm rounded-md hover-elevate text-left text-destructive" 
+                data-testid="menu-signout"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
             </div>
           </PopoverContent>
         </Popover>
