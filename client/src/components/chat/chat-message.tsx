@@ -1,18 +1,21 @@
 import { useState } from "react";
-import { Copy, Check, Download, Image, Video, Box, User, Sparkles } from "lucide-react";
+import { Copy, Check, Download, Image, Video, Box, User, Sparkles, FileCode, Play, ExternalLink, Loader2 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import type { ChatMessage as ChatMessageType, AIOutput } from "@shared/schema";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { ChatMessage as ChatMessageType, AIOutput, FileAttachment } from "@shared/schema";
 
 interface ChatMessageProps {
   message: ChatMessageType;
   layout?: "standard" | "compact" | "focused";
+  isGenerating?: boolean;
 }
 
-export function ChatMessage({ message, layout = "standard" }: ChatMessageProps) {
+export function ChatMessage({ message, layout = "standard", isGenerating = false }: ChatMessageProps) {
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<Record<string, boolean>>({});
 
   const isUser = message.role === "user";
 
@@ -30,15 +33,56 @@ export function ChatMessage({ message, layout = "standard" }: ChatMessageProps) 
     setTimeout(() => setCopiedPrompt(null), 2000);
   };
 
-  const getOutputIcon = (type: AIOutput["type"]) => {
+  const getOutputIcon = (type: AIOutput["type"] | "3d") => {
     switch (type) {
       case "image":
         return <Image className="h-4 w-4" />;
       case "video":
         return <Video className="h-4 w-4" />;
       case "cad":
+        return <FileCode className="h-4 w-4" />;
+      case "3d":
+        return <Box className="h-4 w-4" />;
+      default:
         return <Box className="h-4 w-4" />;
     }
+  };
+
+  const handleDownload = (output: AIOutput) => {
+    const link = document.createElement("a");
+    link.href = output.url;
+    let extension = output.format || "png";
+    if (output.type === "image") extension = "png";
+    else if (output.type === "video") extension = "mp4";
+    else if (output.type === "cad") extension = output.format || "stl";
+    else if ((output.type as string) === "3d") extension = output.format || "obj";
+    link.download = `scenographist-${output.type}-${output.id}.${extension}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const renderAttachments = (attachments: FileAttachment[]) => {
+    return (
+      <div className="flex flex-wrap gap-2 mt-2">
+        {attachments.map((attachment) => (
+          <div
+            key={attachment.id}
+            className="flex items-center gap-2 bg-muted/50 rounded px-2 py-1 text-xs"
+            data-testid={`attachment-${attachment.id}`}
+          >
+            {attachment.type === "image" ? (
+              <Image className="h-3 w-3" />
+            ) : attachment.type === "cad" ? (
+              <FileCode className="h-3 w-3" />
+            ) : (
+              <Box className="h-3 w-3" />
+            )}
+            <span className="truncate max-w-[120px]">{attachment.name}</span>
+          </div>
+        ))}
+      </div>
+    );
   };
 
   if (layout === "compact") {
@@ -78,33 +122,94 @@ export function ChatMessage({ message, layout = "standard" }: ChatMessageProps) 
           <p className="text-sm whitespace-pre-wrap">{message.content}</p>
         </div>
 
+        {message.attachments && message.attachments.length > 0 && isUser && renderAttachments(message.attachments)}
+
+        {isGenerating && !isUser && (
+          <Card className="overflow-hidden w-full">
+            <CardContent className="p-0">
+              <div className="aspect-video bg-muted flex flex-col items-center justify-center gap-3">
+                <Loader2 className="h-8 w-8 text-primary animate-spin" />
+                <span className="text-sm text-muted-foreground">Generating your vision...</span>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {message.outputs && message.outputs.length > 0 && (
           <div className="grid gap-3 w-full">
             {message.outputs.map((output) => (
-              <Card key={output.id} className="overflow-hidden">
+              <Card key={output.id} className="overflow-hidden" data-testid={`output-card-${output.id}`}>
                 <CardContent className="p-0">
                   {output.type === "image" && (
                     <div className="relative aspect-video bg-muted">
-                      <img
-                        src={output.url}
-                        alt={output.prompt}
-                        className="w-full h-full object-cover"
-                      />
+                      {imageError[output.id] ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                          <Image className="h-8 w-8" />
+                          <span className="text-sm">Failed to load image</span>
+                        </div>
+                      ) : (
+                        <img
+                          src={output.url}
+                          alt={output.prompt}
+                          className="w-full h-full object-cover cursor-pointer hover:opacity-95 transition-opacity"
+                          onError={() => setImageError(prev => ({ ...prev, [output.id]: true }))}
+                          onClick={() => window.open(output.url, "_blank")}
+                          data-testid={`image-output-${output.id}`}
+                        />
+                      )}
+                      <Badge className="absolute top-2 right-2" variant="secondary">
+                        {output.resolution || "1024x1024"}
+                      </Badge>
                     </div>
                   )}
                   {output.type === "video" && (
-                    <div className="relative aspect-video bg-muted flex items-center justify-center">
-                      <Video className="h-12 w-12 text-muted-foreground" />
-                      <Badge className="absolute top-2 right-2">Video</Badge>
+                    <div className="relative aspect-video bg-muted">
+                      {output.url.startsWith("data:video") || output.url.endsWith(".mp4") ? (
+                        <video
+                          src={output.url}
+                          controls
+                          className="w-full h-full object-cover"
+                          data-testid={`video-output-${output.id}`}
+                        >
+                          Your browser does not support video playback.
+                        </video>
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-3">
+                          <div className="relative">
+                            <Video className="h-12 w-12 text-muted-foreground" />
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <Play className="h-6 w-6 text-primary" />
+                            </div>
+                          </div>
+                          <span className="text-sm text-muted-foreground">Video ready</span>
+                        </div>
+                      )}
+                      <Badge className="absolute top-2 right-2" variant="secondary">Video</Badge>
                     </div>
                   )}
                   {output.type === "cad" && (
-                    <div className="relative aspect-video bg-muted flex items-center justify-center">
-                      <Box className="h-12 w-12 text-muted-foreground" />
-                      <Badge className="absolute top-2 right-2">{output.format}</Badge>
+                    <div className="relative aspect-video bg-muted flex flex-col items-center justify-center gap-3">
+                      <FileCode className="h-12 w-12 text-muted-foreground" />
+                      <div className="text-center">
+                        <p className="text-sm font-medium">CAD File Ready</p>
+                        <p className="text-xs text-muted-foreground">{output.format?.toUpperCase() || "STL"} format</p>
+                      </div>
+                      <Badge className="absolute top-2 right-2" variant="secondary">
+                        {output.format?.toUpperCase() || "CAD"}
+                      </Badge>
                     </div>
                   )}
-                  <div className="p-3 flex items-center justify-between gap-2">
+                  {(output.type as string) === "3d" && (
+                    <div className="relative aspect-video bg-muted flex flex-col items-center justify-center gap-3">
+                      <Box className="h-12 w-12 text-muted-foreground" />
+                      <div className="text-center">
+                        <p className="text-sm font-medium">3D Model Ready</p>
+                        <p className="text-xs text-muted-foreground">{output.format?.toUpperCase() || "OBJ"} format</p>
+                      </div>
+                      <Badge className="absolute top-2 right-2" variant="secondary">3D</Badge>
+                    </div>
+                  )}
+                  <div className="p-3 flex items-center justify-between gap-2 border-t">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground min-w-0">
                       {getOutputIcon(output.type)}
                       <span className="truncate">{output.prompt}</span>
@@ -127,10 +232,22 @@ export function ChatMessage({ message, layout = "standard" }: ChatMessageProps) 
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
+                        onClick={() => handleDownload(output)}
                         data-testid={`button-download-${output.id}`}
                       >
                         <Download className="h-3 w-3" />
                       </Button>
+                      {output.type === "image" && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          onClick={() => window.open(output.url, "_blank")}
+                          data-testid={`button-fullscreen-${output.id}`}
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </CardContent>

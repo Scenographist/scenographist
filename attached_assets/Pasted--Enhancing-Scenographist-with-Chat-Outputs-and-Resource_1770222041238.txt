@@ -1,0 +1,35 @@
+### Enhancing Scenographist with Chat Outputs and Resources Integration
+
+Based on Replit's AI Agent capabilities in 2026 (including built-in AI integrations for image/video generation, file handling via App Storage, and prompt-based app building), you can prompt the Agent to add these features. The Agent can modify your existing React app to include a dynamic chat interface (for displaying prompt inputs and generated outputs in real-time) and integrate file management into the "Resources" tab (using state or Replit's App Storage for persistence across sessions).
+
+Key insights from current Replit features:
+- Use Replit AI Integrations (no external keys needed) for generations (e.g., OpenAI for text refinement, Google Gemini for images/videos).
+- App Storage handles files like images, videos, CAD outputs (store as blobs or URLs).
+- Agent can build conversational UIs and modify tabs like "Resources" to list outputs.
+- For CAD, implement a "Upgrade to Studio" placeholder if not fully integrated yet.
+
+#### Step-by-Step Instructions
+1. **Open Your Project**: Load your Scenographist Replit project and switch to the AI Agent chat.
+2. **Prompt Sequentially**: Copy-paste these prompts one-by-one. Each builds on the previous, adding chat rendering and resources.
+3. **Test**: After prompting, "Run" the app. Submit a test prompt via the UI to see outputs in chat and Resources.
+4. **Iterate**: Use Element Selector to tweak UI (e.g., "Make chat bubbles teal for outputs").
+
+#### Translated Prompts for Replit AI Agent
+These are optimized, dense prompts referencing your screenshots (chat with "No conversations yet", Resources with sections like AI OUTPUTS, CAD FILES, VERSIONS).
+
+**Prompt 1: Add Chat Interface for Conversations**
+"Enhance the app with a real-time chat interface in the 'Conversations' tab/section. Replace 'No conversations yet' with a scrollable chat area using React components (e.g., message bubbles: user prompts on right, AI outputs on left). On 'Concept' button click, send the refined prompt to /api/generate, then display the user input as a prompt bubble and append the generation result (e.g., text response) as an AI bubble. Use state to store conversation history as an array of {role: 'user' or 'ai', content: string}. Make it persistent with localStorage or Replit App Storage."
+
+**Prompt 2: Enable Rendering Generated Content in Chat**
+"Integrate rendering of outputs in the chat: For 'Image' mode, embed the generated image URL as an <img> tag in the AI bubble. For 'Video', embed as <video> with controls. For '3D' or 'CAD', show a download link or preview (use Three.js for 3D if possible, or just link to STL/STEP file). If input includes files (e.g., from 'Upload a file'), reference them in the prompt and display thumbnails in user bubble. Chain if needed (e.g., image to video). Handle loading states with spinners. Use Replit AI Integrations for generations where possible (e.g., Gemini for images/videos) to avoid external keys."
+
+**Prompt 3: Add Files to Resources Tab**
+"Update the 'Resources' tab to dynamically list all generated files/outputs. Replace 'No outputs generated yet' under AI OUTPUTS with a list of cards/links showing thumbnails or icons for images/videos/CAD files from chat generations. Use an array in state (e.g., resources = []) to store {type: 'image/video/cad', url: string, name: string, date: timestamp}. On successful generation, push to resources and save to Replit App Storage for persistence. For CAD FILES, show 'Upgrade to Studio for CAD' if no files, else list downloads. For VERSIONS, add a simple version history (e.g., save snapshots of resources on major changes). Make Resources tab searchable/filterable by type."
+
+**Prompt 4: Handle File Inputs and Full Integration**
+"Enable handling of input files in prompts: When user uploads via 'Upload a file' or connects Drive/OneDrive, include file content/URL in the refined prompt (e.g., for image-to-video). In chat, display uploaded files as previews in user bubbles. Ensure all generated files are automatically added to Resources upon creation. Add error handling (e.g., show 'Generation failed' in chat). Test with a sample: Generate an image from 'a futuristic stage design', display in chat, and add to Resources."
+
+**Prompt 5: Polish and UI Matches**
+"Match UI to screenshots: Style chat with white background, gray text for 'No conversations', black borders on tabs. Resources sections with dividers, 'Upgrade to Studio for CAD' in gray. Ensure mobile-responsive. Add a 'Generate a an image' button if not present, linking to quick image mode."
+
+This should create a seamless experience: Prompts generate outputs shown in chat, with files auto-added to Resources for easy access/download. If CAD requires premium (as hinted in screenshot), the Agent can stub it. For more advanced persistence, prompt about Replit Databases if needed.

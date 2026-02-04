@@ -37,6 +37,7 @@ import {
   UserMinus,
   Trash2,
   ChevronRight,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -104,6 +105,7 @@ export default function ProjectDetail() {
   const { toast } = useToast();
   const { setHeaderActions } = useAppContext();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
@@ -112,6 +114,7 @@ export default function ProjectDetail() {
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [generationModes, setGenerationModes] = useState<GenerationMode[]>(["image"]);
+  const [pendingAttachments, setPendingAttachments] = useState<FileAttachment[]>([]);
 
   const { data: project, isLoading: projectLoading } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
@@ -165,11 +168,12 @@ export default function ProjectDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       setMessage("");
+      setPendingAttachments([]);
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to send message. Please try again.",
+        title: "Generation failed",
+        description: error.message || "Failed to generate content. Please try again.",
         variant: "destructive",
       });
     },
@@ -212,8 +216,56 @@ export default function ProjectDetail() {
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
 
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files) return;
+    
+    const maxSize = 50 * 1024 * 1024;
+    const maxFiles = 10;
+    
+    const newAttachments: FileAttachment[] = [];
+    
+    for (let i = 0; i < Math.min(files.length, maxFiles - pendingAttachments.length); i++) {
+      const file = files[i];
+      
+      if (file.size > maxSize) {
+        toast({
+          title: "File too large",
+          description: `${file.name} exceeds the 50MB limit.`,
+          variant: "destructive",
+        });
+        continue;
+      }
+      
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const base64 = e.target?.result as string;
+        const fileType = file.type.startsWith("image/") ? "image" as const : 
+                        file.name.endsWith(".dxf") || file.name.endsWith(".dwg") || file.name.endsWith(".stl") ? "cad" as const : 
+                        file.type === "application/pdf" ? "pdf" as const : "other" as const;
+        
+        setPendingAttachments(prev => [...prev, {
+          id: `file-${Date.now()}-${i}`,
+          name: file.name,
+          type: fileType,
+          size: file.size,
+          url: base64,
+        }]);
+      };
+      reader.readAsDataURL(file);
+    }
+    
+    if (event.target) {
+      event.target.value = "";
+    }
+  };
+  
+  const removeAttachment = (id: string) => {
+    setPendingAttachments(prev => prev.filter(a => a.id !== id));
+  };
+
   const handleSubmit = () => {
-    if (!message.trim()) return;
+    if (!message.trim() && pendingAttachments.length === 0) return;
     
     if (!selectedChatId) {
       setPendingMessage(message);
@@ -221,7 +273,10 @@ export default function ProjectDetail() {
       return;
     }
     
-    sendMessageMutation.mutate({ content: message });
+    sendMessageMutation.mutate({ 
+      content: message,
+      attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
+    });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -425,20 +480,60 @@ export default function ProjectDetail() {
                   {allOutputs.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No outputs generated yet</p>
                   ) : (
-                    <div className="space-y-1">
-                      {allOutputs.slice(0, 5).map((output) => (
-                        <Button 
-                          key={output.id} 
-                          variant="ghost" 
-                          size="sm"
-                          className="w-full justify-start gap-2"
+                    <div className="space-y-2">
+                      {allOutputs.map((output) => (
+                        <div 
+                          key={output.id}
+                          className="group relative rounded-md overflow-hidden border bg-muted/30 hover-elevate"
                           data-testid={`output-item-${output.id}`}
                         >
-                          {output.type === "image" && <Image className="h-4 w-4" />}
-                          {output.type === "video" && <Video className="h-4 w-4" />}
-                          {output.type === "cad" && <FileCode className="h-4 w-4" />}
-                          <span className="text-sm truncate flex-1">{output.prompt?.slice(0, 30) || output.type}</span>
-                        </Button>
+                          {output.type === "image" && output.url ? (
+                            <div className="aspect-video relative">
+                              <img 
+                                src={output.url} 
+                                alt={output.prompt}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                                <Button 
+                                  size="icon" 
+                                  variant="secondary" 
+                                  className="h-7 w-7"
+                                  onClick={() => window.open(output.url, "_blank")}
+                                  data-testid={`output-view-${output.id}`}
+                                >
+                                  <Image className="h-3 w-3" />
+                                </Button>
+                                <Button 
+                                  size="icon" 
+                                  variant="secondary"
+                                  className="h-7 w-7"
+                                  onClick={() => {
+                                    const link = document.createElement("a");
+                                    link.href = output.url;
+                                    let ext = "png";
+                                    if (output.type === "video") ext = "mp4";
+                                    else if (output.type === "cad") ext = output.format || "stl";
+                                    link.download = `scenographist-${output.id}.${ext}`;
+                                    link.click();
+                                  }}
+                                  data-testid={`output-download-${output.id}`}
+                                >
+                                  <FileUp className="h-3 w-3 rotate-180" />
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="aspect-video flex items-center justify-center bg-muted/50">
+                              {output.type === "video" && <Video className="h-8 w-8 text-muted-foreground" />}
+                              {output.type === "cad" && <FileCode className="h-8 w-8 text-muted-foreground" />}
+                              {(output.type as string) === "3d" && <Cuboid className="h-8 w-8 text-muted-foreground" />}
+                            </div>
+                          )}
+                          <div className="p-2">
+                            <p className="text-xs text-muted-foreground truncate">{output.prompt?.slice(0, 40) || output.type}</p>
+                          </div>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -514,9 +609,26 @@ export default function ProjectDetail() {
                     <Skeleton className="h-32 w-full" />
                   </div>
                 ) : (
-                  messages.map((msg) => (
-                    <ChatMessage key={msg.id} message={msg} layout="standard" />
-                  ))
+                  <>
+                    {messages.map((msg) => (
+                      <ChatMessage key={msg.id} message={msg} layout="standard" />
+                    ))}
+                    {sendMessageMutation.isPending && (
+                      <div className="flex gap-4">
+                        <div className="h-8 w-8 shrink-0 rounded-full bg-accent/20 flex items-center justify-center">
+                          <Sparkles className="h-4 w-4 text-accent" />
+                        </div>
+                        <div className="flex flex-col gap-2 max-w-[80%]">
+                          <div className="rounded-lg px-4 py-3 bg-card border">
+                            <div className="flex items-center gap-2">
+                              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                              <span className="text-sm text-muted-foreground">Generating your vision...</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </ScrollArea>
@@ -570,7 +682,45 @@ export default function ProjectDetail() {
           )}
           
           <div className="bg-background p-4 pt-0">
+            <input
+              type="file"
+              ref={fileInputRef}
+              className="hidden"
+              multiple
+              accept="image/*,.pdf,.dxf,.dwg,.stl,.obj,.step"
+              onChange={handleFileUpload}
+              data-testid="input-file-upload"
+            />
             <div className="max-w-3xl mx-auto">
+              {pendingAttachments.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2 px-4">
+                  {pendingAttachments.map((attachment) => (
+                    <div 
+                      key={attachment.id}
+                      className="flex items-center gap-2 bg-muted rounded-full px-3 py-1.5 text-sm"
+                      data-testid={`pending-attachment-${attachment.id}`}
+                    >
+                      {attachment.type === "image" ? (
+                        <div className="h-6 w-6 rounded overflow-hidden shrink-0">
+                          <img src={attachment.url} alt={attachment.name} className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <FileText className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className="truncate max-w-[120px]">{attachment.name}</span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5 shrink-0"
+                        onClick={() => removeAttachment(attachment.id)}
+                        data-testid={`remove-attachment-${attachment.id}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="flex items-center gap-3">
                 <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background px-4 py-1.5 min-h-[52px]">
                   <DropdownMenu>
@@ -585,7 +735,11 @@ export default function ProjectDetail() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-64 p-2">
-                      <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-upload-file">
+                      <DropdownMenuItem 
+                        className="gap-3 cursor-pointer" 
+                        data-testid="menu-upload-file"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
                         <FileUp className="h-4 w-4" />
                         <span>Upload a file</span>
                       </DropdownMenuItem>
