@@ -3,7 +3,7 @@ import { useLocation } from "wouter";
 import { useMutation } from "@tanstack/react-query";
 import {
   Send,
-  ChevronUp,
+  ChevronDown,
   Check,
   Paperclip,
   Sparkles,
@@ -18,7 +18,6 @@ import {
   Home,
   Building2,
   FileUp,
-  Type,
   PenTool,
   Clock,
   FolderKanban,
@@ -30,12 +29,10 @@ import {
   FileCode,
   Sun,
   Layers,
-  Eye,
-  Wand2,
   Camera,
-  Sofa,
-  TreeDeciduous,
-  Volume2,
+  Ruler,
+  Palette,
+  Brush,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -74,16 +71,13 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Slider } from "@/components/ui/slider";
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
+import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import type { ProjectCategory, ChatType, DesignIntent, SpatialConstraints, Project } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
@@ -100,6 +94,15 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
   production: Users,
 };
 
+type GenerationMode = "image" | "video" | "3d" | "cad";
+
+const generationModeIcons: Record<GenerationMode, React.ComponentType<{ className?: string }>> = {
+  image: Image,
+  video: Video,
+  "3d": Cuboid,
+  cad: FileCode,
+};
+
 export default function NewProject() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
@@ -108,57 +111,49 @@ export default function NewProject() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   
   const [message, setMessage] = useState("");
-  const [title, setTitle] = useState("");
   const [category, setCategory] = useState<ProjectCategory>("set-design");
   const [chatType, setChatType] = useState<ChatType>("concept");
-  const [designIntent, setDesignIntent] = useState<DesignIntent>({
-    styles: [],
-    mood: "",
-    colorPalette: "",
-    budgetLevel: "medium",
-  });
-  const [spatialConstraints, setSpatialConstraints] = useState<SpatialConstraints>({});
   
-  const [generationParams, setGenerationParams] = useState({
-    lighting: "natural",
-    materials: [] as string[],
-    perspective: "eye-level",
-    resolution: "high",
-    iterations: 3,
-    aspectRatio: "16:9",
-    negativePrompt: "",
-    audienceLayout: "",
-    props: "",
-    performanceIntegration: "",
-    soundTechSpecs: "",
-    sceneNarrative: "",
-    cameraMovements: "",
-    setDressing: "",
-    timeOfDay: "day",
-    roomType: "",
-    furniture: "",
-    spatialFlow: "",
-    sustainability: "",
-    buildingType: "",
-    siteContext: "",
-    structuralElements: "",
-    zoningRegulations: "",
-  });
+  // Generation Modes
+  const [generationModes, setGenerationModes] = useState<GenerationMode[]>(["image"]);
+  
+  // Spatial Program
+  const [spatialWidth, setSpatialWidth] = useState<string>("");
+  const [spatialDepth, setSpatialDepth] = useState<string>("");
+  const [spatialHeight, setSpatialHeight] = useState<string>("");
+  const [spatialCapacity, setSpatialCapacity] = useState<string>("");
+  const [spatialDensity, setSpatialDensity] = useState<string>("comfortable");
+  
+  // Material System
+  const [primaryMaterials, setPrimaryMaterials] = useState<string[]>([]);
+  const [secondaryMaterials, setSecondaryMaterials] = useState<string[]>([]);
+  const [accentMaterials, setAccentMaterials] = useState<string[]>([]);
+  const [sustainabilityMaterials, setSustainabilityMaterials] = useState<string[]>([]);
+  
+  // Lighting & Atmosphere
+  const [lightingType, setLightingType] = useState<string>("");
+  const [lightingIntensity, setLightingIntensity] = useState<string>("medium");
+  const [lightingTime, setLightingTime] = useState<string>("");
+  
+  // Visualization & Camera
+  const [cameraView, setCameraView] = useState<string>("");
+  
+  // Color & Mood
+  const [colorDominant, setColorDominant] = useState<string>("");
+  const [colorMood, setColorMood] = useState<string>("");
+  
+  // Design Style (Hierarchical)
+  const [styleHierarchy, setStyleHierarchy] = useState<{ primary: string[]; secondary: string[]; atmospheric: string[]; excluded: string[] }>({ primary: [], secondary: [], atmospheric: [], excluded: [] });
+  
+  // Project subcategory
+  const [projectSubcategory, setProjectSubcategory] = useState<string>("");
 
-  const lightingOptions = ["natural", "dramatic", "soft", "studio", "golden-hour", "night", "neon"];
-  const materialOptions = ["wood", "metal", "fabric", "glass", "concrete", "marble", "leather", "plastic"];
-  const perspectiveOptions = ["eye-level", "birds-eye", "worms-eye", "isometric", "first-person", "cinematic"];
-  const resolutionOptions = ["low", "medium", "high", "ultra"];
-  const aspectRatios = ["1:1", "4:3", "16:9", "21:9", "9:16"];
-  const timeOfDayOptions = ["dawn", "day", "golden-hour", "dusk", "night"];
-
-  const toggleMaterial = (material: string) => {
-    setGenerationParams((prev) => ({
-      ...prev,
-      materials: prev.materials.includes(material)
-        ? prev.materials.filter((m) => m !== material)
-        : [...prev.materials, material],
-    }));
+  const toggleGenerationMode = (mode: GenerationMode) => {
+    setGenerationModes(prev => 
+      prev.includes(mode) 
+        ? prev.filter(m => m !== mode)
+        : [...prev, mode]
+    );
   };
 
   useEffect(() => {
@@ -170,16 +165,23 @@ export default function NewProject() {
 
   const createProjectMutation = useMutation({
     mutationFn: async () => {
-      const projectTitle = title.trim() || message.slice(0, 50) || "Untitled Project";
+      const projectTitle = message.slice(0, 50) || "Untitled Project";
       const response = await apiRequest("POST", "/api/projects", {
         title: projectTitle,
         category,
         chatType,
         designIntent: {
-          ...designIntent,
-          mood: designIntent.mood || message,
+          styles: styleHierarchy.primary,
+          mood: colorMood,
+          colorPalette: colorDominant,
+          budgetLevel: "medium",
         },
-        spatialConstraints,
+        spatialConstraints: {
+          width: spatialWidth ? parseFloat(spatialWidth) : undefined,
+          depth: spatialDepth ? parseFloat(spatialDepth) : undefined,
+          height: spatialHeight ? parseFloat(spatialHeight) : undefined,
+          audienceCapacity: spatialCapacity ? parseInt(spatialCapacity) : undefined,
+        },
       });
       return response.json() as Promise<Project>;
     },
@@ -218,13 +220,89 @@ export default function NewProject() {
     }
   };
 
-  const toggleStyle = (style: string) => {
-    setDesignIntent((prev) => ({
-      ...prev,
-      styles: prev.styles.includes(style)
-        ? prev.styles.filter((s) => s !== style)
-        : [...prev.styles, style],
-    }));
+  const insertParametersToPrompt = () => {
+    const blocks: string[] = [];
+    
+    // Spatial Program
+    const hasSpatial = spatialWidth || spatialDepth || spatialHeight || spatialCapacity;
+    if (hasSpatial) {
+      const spatialLines = ["Spatial Program:"];
+      if (spatialWidth) spatialLines.push(`  Width: ${spatialWidth}m`);
+      if (spatialDepth) spatialLines.push(`  Depth: ${spatialDepth}m`);
+      if (spatialHeight) spatialLines.push(`  Height: ${spatialHeight}m`);
+      if (spatialCapacity) spatialLines.push(`  Capacity: ~${spatialCapacity} people`);
+      if (spatialDensity) spatialLines.push(`  Density: ${spatialDensity}`);
+      blocks.push(spatialLines.join("\n"));
+    }
+    
+    // Material System
+    const hasMaterials = primaryMaterials.length || secondaryMaterials.length || accentMaterials.length || sustainabilityMaterials.length;
+    if (hasMaterials) {
+      const materialLines = ["Material System:"];
+      if (primaryMaterials.length) materialLines.push(`  Primary: ${primaryMaterials.join(", ")}`);
+      if (secondaryMaterials.length) materialLines.push(`  Secondary: ${secondaryMaterials.join(", ")}`);
+      if (accentMaterials.length) materialLines.push(`  Accents: ${accentMaterials.join(", ")}`);
+      if (sustainabilityMaterials.length) materialLines.push(`  Sustainability: ${sustainabilityMaterials.join(", ")}`);
+      blocks.push(materialLines.join("\n"));
+    }
+    
+    // Lighting & Atmosphere
+    const hasLighting = lightingType || lightingTime;
+    if (hasLighting) {
+      const lightLines = ["Lighting:"];
+      if (lightingType) lightLines.push(`  Type: ${lightingType}`);
+      if (lightingIntensity && lightingIntensity !== "medium") lightLines.push(`  Intensity: ${lightingIntensity}`);
+      if (lightingTime) lightLines.push(`  Time: ${lightingTime}`);
+      blocks.push(lightLines.join("\n"));
+    }
+    
+    // Visualization & Camera
+    if (cameraView) {
+      blocks.push(`Visualization:\n  Camera: ${cameraView}`);
+    }
+    
+    // Color & Mood
+    const hasColor = colorDominant || colorMood;
+    if (hasColor) {
+      const colorLines = ["Color Palette:"];
+      if (colorDominant) colorLines.push(`  Dominant: ${colorDominant}`);
+      if (colorMood) colorLines.push(`  Mood: ${colorMood}`);
+      blocks.push(colorLines.join("\n"));
+    }
+    
+    // Design Style (hierarchical)
+    const hasStyles = styleHierarchy.primary.length || styleHierarchy.secondary.length || styleHierarchy.atmospheric.length || styleHierarchy.excluded.length;
+    if (hasStyles) {
+      const styleLines = ["Design Style:"];
+      if (styleHierarchy.primary.length) styleLines.push(`  Primary: ${styleHierarchy.primary.join(", ")}`);
+      if (styleHierarchy.secondary.length) styleLines.push(`  Secondary: ${styleHierarchy.secondary.join(", ")}`);
+      if (styleHierarchy.atmospheric.length) styleLines.push(`  Atmospheric: ${styleHierarchy.atmospheric.join(", ")}`);
+      if (styleHierarchy.excluded.length) styleLines.push(`  Excluded: ${styleHierarchy.excluded.join(", ")}`);
+      blocks.push(styleLines.join("\n"));
+    }
+    
+    // Category/Domain
+    if (category || projectSubcategory) {
+      const catLines = ["Project Category:"];
+      if (category) catLines.push(`  Domain: ${categoryInfo[category]?.name || category}`);
+      if (projectSubcategory) catLines.push(`  Subcategory: ${projectSubcategory}`);
+      blocks.push(catLines.join("\n"));
+    }
+    
+    // Output modes
+    if (generationModes.length) {
+      const modeText = generationModes.map(m => m === "3d" ? "3D" : m === "cad" ? "CAD" : m.charAt(0).toUpperCase() + m.slice(1)).join(", ");
+      blocks.push(`Outputs Required:\n  ${modeText}`);
+    }
+    
+    if (blocks.length === 0) {
+      toast({ title: "No parameters", description: "Select some parameters first.", variant: "destructive" });
+      return;
+    }
+    
+    const paramText = blocks.join("\n\n") + "\n\n";
+    setMessage(prev => paramText + prev);
+    toast({ title: "Parameters inserted", description: "Structured parameters added to your prompt." });
   };
 
   const TierIcon = chatTypeIcons[chatType];
@@ -427,782 +505,413 @@ export default function NewProject() {
               </SheetTrigger>
               <SheetContent className="w-[340px] sm:w-[420px] p-0">
                 <SheetHeader className="px-4 pt-4 pb-2">
-                  <SheetTitle>Generation Settings</SheetTitle>
+                  <SheetTitle className="flex items-center gap-2">
+                    <Settings2 className="h-5 w-5" />
+                    Parameters
+                  </SheetTitle>
                 </SheetHeader>
-                <ScrollArea className="h-[calc(100vh-80px)]">
-                  <div className="px-4 pb-4">
-                    <Tabs defaultValue="common" className="w-full">
-                      <TabsList className="grid w-full grid-cols-4 mb-4">
-                        <TabsTrigger value="common" className="text-xs gap-1" data-testid="tab-common">
-                          <Wand2 className="h-3 w-3" />
-                          <span className="hidden sm:inline">Common</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="assets" className="text-xs gap-1" data-testid="tab-assets">
-                          <Image className="h-3 w-3" />
-                          <span className="hidden sm:inline">Assets</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="category" className="text-xs gap-1" data-testid="tab-category">
-                          <Layers className="h-3 w-3" />
-                          <span className="hidden sm:inline">Category</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="spatial" className="text-xs gap-1" data-testid="tab-spatial">
-                          <Cuboid className="h-3 w-3" />
-                          <span className="hidden sm:inline">Spatial</span>
-                        </TabsTrigger>
-                      </TabsList>
-
-                      <TabsContent value="common" className="space-y-4 mt-0">
-                        <div className="space-y-2">
-                          <Label>Category</Label>
-                          <div className="grid grid-cols-2 gap-2">
-                            {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
-                              const Icon = categoryIcons[key];
-                              return (
-                                <Button
-                                  key={key}
-                                  variant={category === key ? "default" : "outline"}
-                                  size="sm"
-                                  className="justify-start gap-2"
-                                  onClick={() => setCategory(key)}
-                                  data-testid={`button-category-${key}`}
-                                >
-                                  <Icon className="h-3 w-3" />
-                                  <span className="truncate text-xs">{info.name}</span>
-                                </Button>
-                              );
-                            })}
+                <ScrollArea className="h-[calc(100vh-160px)]">
+                  <div className="space-y-2 p-4">
+                    {/* Output Modes */}
+                    <Collapsible defaultOpen className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-outputs">
+                        <div className="flex items-center gap-2">
+                          <Cuboid className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Outputs Required</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3">
+                        <div className="grid grid-cols-2 gap-2">
+                          {(Object.entries(generationModeIcons) as [GenerationMode, React.ComponentType<{ className?: string }>][]).map(([mode, Icon]) => (
+                            <Button
+                              key={mode}
+                              variant={generationModes.includes(mode) ? "default" : "outline"}
+                              size="sm"
+                              className="justify-start gap-2"
+                              onClick={() => toggleGenerationMode(mode)}
+                              data-testid={`param-mode-${mode}`}
+                            >
+                              <Icon className="h-4 w-4" />
+                              <span className="capitalize">{mode === "3d" ? "3D" : mode === "cad" ? "CAD" : mode}</span>
+                            </Button>
+                          ))}
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                    
+                    {/* Spatial Program */}
+                    <Collapsible className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-spatial">
+                        <div className="flex items-center gap-2">
+                          <Ruler className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Spatial Program</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3 space-y-3">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Width (m)</Label>
+                            <Input 
+                              type="number" 
+                              placeholder="10" 
+                              value={spatialWidth} 
+                              onChange={(e) => setSpatialWidth(e.target.value)}
+                              className="h-8"
+                              data-testid="input-spatial-width"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Depth (m)</Label>
+                            <Input 
+                              type="number" 
+                              placeholder="10" 
+                              value={spatialDepth} 
+                              onChange={(e) => setSpatialDepth(e.target.value)}
+                              className="h-8"
+                              data-testid="input-spatial-depth"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Height (m)</Label>
+                            <Input 
+                              type="number" 
+                              placeholder="5" 
+                              value={spatialHeight} 
+                              onChange={(e) => setSpatialHeight(e.target.value)}
+                              className="h-8"
+                              data-testid="input-spatial-height"
+                            />
                           </div>
                         </div>
-
-                        <div className="space-y-2">
-                          <Label>Design Style</Label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {styleOptions.map((style) => (
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Capacity</Label>
+                            <Input 
+                              type="number" 
+                              placeholder="50" 
+                              value={spatialCapacity} 
+                              onChange={(e) => setSpatialCapacity(e.target.value)}
+                              className="h-8"
+                              data-testid="input-spatial-capacity"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Density</Label>
+                            <Select value={spatialDensity} onValueChange={setSpatialDensity}>
+                              <SelectTrigger className="h-8" data-testid="select-spatial-density">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {densityOptions.map(d => (
+                                  <SelectItem key={d} value={d} className="capitalize">{d}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                    
+                    {/* Material System */}
+                    <Collapsible className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-materials">
+                        <div className="flex items-center gap-2">
+                          <Layers className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Material System</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3 space-y-3">
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Primary</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {materialOptions.primary.map(m => (
                               <Badge
-                                key={style}
-                                variant={designIntent.styles.includes(style) ? "default" : "outline"}
+                                key={m}
+                                variant={primaryMaterials.includes(m) ? "default" : "outline"}
                                 className="cursor-pointer capitalize text-xs"
-                                onClick={() => toggleStyle(style)}
-                                data-testid={`badge-style-${style}`}
+                                onClick={() => setPrimaryMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
                               >
-                                {style}
+                                {m}
                               </Badge>
                             ))}
                           </div>
                         </div>
-
-                        <div className="space-y-2">
-                          <Label>Mood / Atmosphere</Label>
-                          <Input
-                            placeholder="e.g., Eerie, Vibrant, Serene"
-                            value={designIntent.mood}
-                            onChange={(e) =>
-                              setDesignIntent((prev) => ({ ...prev, mood: e.target.value }))
-                            }
-                            data-testid="input-mood"
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label>Color Palette</Label>
-                          <Input
-                            placeholder="e.g., Deep blues, warm golds"
-                            value={designIntent.colorPalette}
-                            onChange={(e) =>
-                              setDesignIntent((prev) => ({ ...prev, colorPalette: e.target.value }))
-                            }
-                            data-testid="input-color-palette"
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label className="flex items-center gap-2">
-                            <Sun className="h-3 w-3" /> Lighting
-                          </Label>
-                          <Select
-                            value={generationParams.lighting}
-                            onValueChange={(value) =>
-                              setGenerationParams((prev) => ({ ...prev, lighting: value }))
-                            }
-                          >
-                            <SelectTrigger data-testid="select-lighting">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {lightingOptions.map((opt) => (
-                                <SelectItem key={opt} value={opt} className="capitalize">
-                                  {opt.replace("-", " ")}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label className="flex items-center gap-2">
-                            <Layers className="h-3 w-3" /> Materials
-                          </Label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {materialOptions.map((material) => (
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Secondary</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {materialOptions.secondary.map(m => (
                               <Badge
-                                key={material}
-                                variant={generationParams.materials.includes(material) ? "default" : "outline"}
+                                key={m}
+                                variant={secondaryMaterials.includes(m) ? "default" : "outline"}
                                 className="cursor-pointer capitalize text-xs"
-                                onClick={() => toggleMaterial(material)}
-                                data-testid={`badge-material-${material}`}
+                                onClick={() => setSecondaryMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
                               >
-                                {material}
+                                {m}
                               </Badge>
                             ))}
                           </div>
                         </div>
-
-                        <div className="space-y-2">
-                          <Label className="flex items-center gap-2">
-                            <Eye className="h-3 w-3" /> Perspective / View
-                          </Label>
-                          <Select
-                            value={generationParams.perspective}
-                            onValueChange={(value) =>
-                              setGenerationParams((prev) => ({ ...prev, perspective: value }))
-                            }
-                          >
-                            <SelectTrigger data-testid="select-perspective">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {perspectiveOptions.map((opt) => (
-                                <SelectItem key={opt} value={opt} className="capitalize">
-                                  {opt.replace("-", " ")}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label>Budget Level</Label>
-                          <Select
-                            value={designIntent.budgetLevel}
-                            onValueChange={(value: "low" | "medium" | "high" | "unlimited") =>
-                              setDesignIntent((prev) => ({ ...prev, budgetLevel: value }))
-                            }
-                          >
-                            <SelectTrigger data-testid="select-budget">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="low">Low</SelectItem>
-                              <SelectItem value="medium">Medium</SelectItem>
-                              <SelectItem value="high">High</SelectItem>
-                              <SelectItem value="unlimited">Unlimited</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </TabsContent>
-
-                      <TabsContent value="assets" className="space-y-4 mt-0">
-                        <Accordion type="multiple" defaultValue={["images"]} className="w-full">
-                          <AccordionItem value="images">
-                            <AccordionTrigger className="text-sm py-2" data-testid="accordion-images">
-                              <div className="flex items-center gap-2">
-                                <Image className="h-4 w-4" />
-                                Images
-                              </div>
-                            </AccordionTrigger>
-                            <AccordionContent className="space-y-3 pt-2">
-                              <div className="space-y-2">
-                                <Label className="text-xs">Resolution</Label>
-                                <Select
-                                  value={generationParams.resolution}
-                                  onValueChange={(value) =>
-                                    setGenerationParams((prev) => ({ ...prev, resolution: value }))
-                                  }
-                                >
-                                  <SelectTrigger data-testid="select-resolution">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {resolutionOptions.map((opt) => (
-                                      <SelectItem key={opt} value={opt} className="capitalize">
-                                        {opt === "ultra" ? "4K Ultra" : opt === "high" ? "2K High" : opt === "medium" ? "1080p" : "720p"}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Aspect Ratio</Label>
-                                <Select
-                                  value={generationParams.aspectRatio}
-                                  onValueChange={(value) =>
-                                    setGenerationParams((prev) => ({ ...prev, aspectRatio: value }))
-                                  }
-                                >
-                                  <SelectTrigger data-testid="select-aspect-ratio">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {aspectRatios.map((ratio) => (
-                                      <SelectItem key={ratio} value={ratio}>
-                                        {ratio}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Variations: {generationParams.iterations}</Label>
-                                <Slider
-                                  value={[generationParams.iterations]}
-                                  onValueChange={([value]) =>
-                                    setGenerationParams((prev) => ({ ...prev, iterations: value }))
-                                  }
-                                  min={1}
-                                  max={8}
-                                  step={1}
-                                  data-testid="slider-iterations"
-                                />
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Negative Prompt</Label>
-                                <Input
-                                  placeholder="e.g., Avoid clutter, no text"
-                                  value={generationParams.negativePrompt}
-                                  onChange={(e) =>
-                                    setGenerationParams((prev) => ({ ...prev, negativePrompt: e.target.value }))
-                                  }
-                                  data-testid="input-negative-prompt"
-                                />
-                              </div>
-                              <Button size="sm" className="w-full gap-2" data-testid="button-generate-images">
-                                <Wand2 className="h-3 w-3" /> Generate Images
-                              </Button>
-                            </AccordionContent>
-                          </AccordionItem>
-
-                          <AccordionItem value="videos">
-                            <AccordionTrigger className="text-sm py-2" data-testid="accordion-videos">
-                              <div className="flex items-center gap-2">
-                                <Video className="h-4 w-4" />
-                                Videos
-                              </div>
-                            </AccordionTrigger>
-                            <AccordionContent className="space-y-3 pt-2">
-                              <div className="space-y-2">
-                                <Label className="text-xs">Duration (seconds)</Label>
-                                <Select defaultValue="30">
-                                  <SelectTrigger data-testid="select-duration">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="10">10s Teaser</SelectItem>
-                                    <SelectItem value="30">30s Standard</SelectItem>
-                                    <SelectItem value="60">60s Extended</SelectItem>
-                                    <SelectItem value="120">2min Full</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Frame Rate</Label>
-                                <Select defaultValue="30">
-                                  <SelectTrigger data-testid="select-framerate">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="24">24 fps (Cinematic)</SelectItem>
-                                    <SelectItem value="30">30 fps (Standard)</SelectItem>
-                                    <SelectItem value="60">60 fps (Smooth)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Animation Type</Label>
-                                <Select defaultValue="walkthrough">
-                                  <SelectTrigger data-testid="select-animation-type">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="walkthrough">Virtual Walkthrough</SelectItem>
-                                    <SelectItem value="flythrough">Fly-through</SelectItem>
-                                    <SelectItem value="turntable">360 Turntable</SelectItem>
-                                    <SelectItem value="transitions">Scene Transitions</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <Button size="sm" className="w-full gap-2" data-testid="button-generate-videos">
-                                <Wand2 className="h-3 w-3" /> Generate Video
-                              </Button>
-                            </AccordionContent>
-                          </AccordionItem>
-
-                          <AccordionItem value="3d">
-                            <AccordionTrigger className="text-sm py-2" data-testid="accordion-3d">
-                              <div className="flex items-center gap-2">
-                                <Cuboid className="h-4 w-4" />
-                                3D Models
-                              </div>
-                            </AccordionTrigger>
-                            <AccordionContent className="space-y-3 pt-2">
-                              <div className="space-y-2">
-                                <Label className="text-xs">Detail Level</Label>
-                                <Select defaultValue="high">
-                                  <SelectTrigger data-testid="select-detail-level">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="low">Low-poly (Preview)</SelectItem>
-                                    <SelectItem value="medium">Medium (Web)</SelectItem>
-                                    <SelectItem value="high">High-poly (Render)</SelectItem>
-                                    <SelectItem value="ultra">Ultra (Production)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Export Format</Label>
-                                <Select defaultValue="glb">
-                                  <SelectTrigger data-testid="select-3d-format">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="glb">GLB (Universal)</SelectItem>
-                                    <SelectItem value="obj">OBJ + MTL</SelectItem>
-                                    <SelectItem value="fbx">FBX (Animation)</SelectItem>
-                                    <SelectItem value="usdz">USDZ (AR/VR)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Include Rigging</Label>
-                                <Select defaultValue="none">
-                                  <SelectTrigger data-testid="select-rigging">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="none">No Rigging</SelectItem>
-                                    <SelectItem value="basic">Basic (Movable Parts)</SelectItem>
-                                    <SelectItem value="full">Full (Simulation Ready)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <Button size="sm" className="w-full gap-2" data-testid="button-generate-3d">
-                                <Wand2 className="h-3 w-3" /> Generate 3D Model
-                              </Button>
-                            </AccordionContent>
-                          </AccordionItem>
-
-                          <AccordionItem value="cad">
-                            <AccordionTrigger className="text-sm py-2" data-testid="accordion-cad">
-                              <div className="flex items-center gap-2">
-                                <FileCode className="h-4 w-4" />
-                                CAD Files
-                              </div>
-                            </AccordionTrigger>
-                            <AccordionContent className="space-y-3 pt-2">
-                              <div className="space-y-2">
-                                <Label className="text-xs">Export Format</Label>
-                                <Select defaultValue="step">
-                                  <SelectTrigger data-testid="select-cad-format">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="step">STEP (Manufacturing)</SelectItem>
-                                    <SelectItem value="stl">STL (3D Printing)</SelectItem>
-                                    <SelectItem value="dwg">DWG (AutoCAD)</SelectItem>
-                                    <SelectItem value="ifc">IFC (BIM)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Precision</Label>
-                                <Select defaultValue="high">
-                                  <SelectTrigger data-testid="select-cad-precision">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="standard">Standard (1mm)</SelectItem>
-                                    <SelectItem value="high">High (0.1mm)</SelectItem>
-                                    <SelectItem value="precision">Precision (0.01mm)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-xs">Include Layers</Label>
-                                <Select defaultValue="full">
-                                  <SelectTrigger data-testid="select-cad-layers">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="minimal">Minimal (Outline Only)</SelectItem>
-                                    <SelectItem value="standard">Standard (Key Elements)</SelectItem>
-                                    <SelectItem value="full">Full (Construction Ready)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <Button size="sm" className="w-full gap-2" data-testid="button-generate-cad">
-                                <Wand2 className="h-3 w-3" /> Generate CAD
-                              </Button>
-                            </AccordionContent>
-                          </AccordionItem>
-                        </Accordion>
-                      </TabsContent>
-
-                      <TabsContent value="category" className="space-y-4 mt-0">
-                        {category === "stage-design" && (
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              <Theater className="h-4 w-4" /> Stage Design Parameters
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Audience Layout</Label>
-                              <Input
-                                placeholder="e.g., Thrust stage, 500 seats"
-                                value={generationParams.audienceLayout}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, audienceLayout: e.target.value }))
-                                }
-                                data-testid="input-audience-layout"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Props / Elements</Label>
-                              <Input
-                                placeholder="e.g., Trap doors, rotating platforms"
-                                value={generationParams.props}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, props: e.target.value }))
-                                }
-                                data-testid="input-props"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Performance Integration</Label>
-                              <Input
-                                placeholder="e.g., Central ramp for entrances"
-                                value={generationParams.performanceIntegration}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, performanceIntegration: e.target.value }))
-                                }
-                                data-testid="input-performance"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs flex items-center gap-1">
-                                <Volume2 className="h-3 w-3" /> Sound / Tech Specs
-                              </Label>
-                              <Input
-                                placeholder="e.g., Speaker placements, projection mapping"
-                                value={generationParams.soundTechSpecs}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, soundTechSpecs: e.target.value }))
-                                }
-                                data-testid="input-sound-tech"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {category === "film-scenography" && (
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              <Film className="h-4 w-4" /> Film Scenography Parameters
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Scene Narrative</Label>
-                              <Textarea
-                                placeholder="e.g., Post-apocalyptic chase sequence"
-                                value={generationParams.sceneNarrative}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, sceneNarrative: e.target.value }))
-                                }
-                                className="min-h-[60px]"
-                                data-testid="input-scene-narrative"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs flex items-center gap-1">
-                                <Camera className="h-3 w-3" /> Camera Movements
-                              </Label>
-                              <Input
-                                placeholder="e.g., Dolly zoom, overhead pan"
-                                value={generationParams.cameraMovements}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, cameraMovements: e.target.value }))
-                                }
-                                data-testid="input-camera-movements"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Set Dressing</Label>
-                              <Input
-                                placeholder="e.g., Weathered props, practical effects"
-                                value={generationParams.setDressing}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, setDressing: e.target.value }))
-                                }
-                                data-testid="input-set-dressing"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Time of Day / Effects</Label>
-                              <Select
-                                value={generationParams.timeOfDay}
-                                onValueChange={(value) =>
-                                  setGenerationParams((prev) => ({ ...prev, timeOfDay: value }))
-                                }
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Accents</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {materialOptions.accents.map(m => (
+                              <Badge
+                                key={m}
+                                variant={accentMaterials.includes(m) ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setAccentMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
                               >
-                                <SelectTrigger data-testid="select-time-of-day">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {timeOfDayOptions.map((opt) => (
-                                    <SelectItem key={opt} value={opt} className="capitalize">
-                                      {opt.replace("-", " ")}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          </div>
-                        )}
-
-                        {category === "interior-design" && (
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              <Home className="h-4 w-4" /> Interior Design Parameters
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Room Type / Function</Label>
-                              <Input
-                                placeholder="e.g., Living room, office"
-                                value={generationParams.roomType}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, roomType: e.target.value }))
-                                }
-                                data-testid="input-room-type"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs flex items-center gap-1">
-                                <Sofa className="h-3 w-3" /> Furniture / Fixtures
-                              </Label>
-                              <Input
-                                placeholder="e.g., Sofa, lighting fixtures"
-                                value={generationParams.furniture}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, furniture: e.target.value }))
-                                }
-                                data-testid="input-furniture"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Spatial Flow</Label>
-                              <Input
-                                placeholder="e.g., Open plan, zoning for privacy"
-                                value={generationParams.spatialFlow}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, spatialFlow: e.target.value }))
-                                }
-                                data-testid="input-spatial-flow"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs flex items-center gap-1">
-                                <TreeDeciduous className="h-3 w-3" /> Sustainability
-                              </Label>
-                              <Input
-                                placeholder="e.g., Recycled wood, energy-efficient"
-                                value={generationParams.sustainability}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, sustainability: e.target.value }))
-                                }
-                                data-testid="input-sustainability"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {category === "architecture-concept" && (
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              <Building2 className="h-4 w-4" /> Architecture Parameters
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Building Type</Label>
-                              <Input
-                                placeholder="e.g., Museum, residential tower"
-                                value={generationParams.buildingType}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, buildingType: e.target.value }))
-                                }
-                                data-testid="input-building-type"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Site Context</Label>
-                              <Input
-                                placeholder="e.g., Urban lot, mountainous terrain"
-                                value={generationParams.siteContext}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, siteContext: e.target.value }))
-                                }
-                                data-testid="input-site-context"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Structural Elements</Label>
-                              <Input
-                                placeholder="e.g., Cantilever beams, green roofs"
-                                value={generationParams.structuralElements}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, structuralElements: e.target.value }))
-                                }
-                                data-testid="input-structural-elements"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Zoning / Regulations</Label>
-                              <Input
-                                placeholder="e.g., Height limits, accessibility"
-                                value={generationParams.zoningRegulations}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, zoningRegulations: e.target.value }))
-                                }
-                                data-testid="input-zoning"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {category === "set-design" && (
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              <Clapperboard className="h-4 w-4" /> Set Design Parameters
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Props / Elements</Label>
-                              <Input
-                                placeholder="e.g., LED displays, modular panels"
-                                value={generationParams.props}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, props: e.target.value }))
-                                }
-                                data-testid="input-set-props"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs">Audience Layout</Label>
-                              <Input
-                                placeholder="e.g., Festival, arena seating"
-                                value={generationParams.audienceLayout}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, audienceLayout: e.target.value }))
-                                }
-                                data-testid="input-set-audience"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-xs flex items-center gap-1">
-                                <Volume2 className="h-3 w-3" /> Sound / Tech Specs
-                              </Label>
-                              <Input
-                                placeholder="e.g., Speaker arrays, lighting rigs"
-                                value={generationParams.soundTechSpecs}
-                                onChange={(e) =>
-                                  setGenerationParams((prev) => ({ ...prev, soundTechSpecs: e.target.value }))
-                                }
-                                data-testid="input-set-sound-tech"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        <p className="text-xs text-muted-foreground text-center pt-2">
-                          Select a category to see specific parameters
-                        </p>
-                      </TabsContent>
-
-                      <TabsContent value="spatial" className="space-y-4 mt-0">
-                        <div className="space-y-2">
-                          <Label>Dimensions (meters)</Label>
-                          <div className="grid grid-cols-3 gap-2">
-                            <div>
-                              <Label className="text-xs text-muted-foreground">Width</Label>
-                              <Input
-                                type="number"
-                                placeholder="0"
-                                value={spatialConstraints.width || ""}
-                                onChange={(e) =>
-                                  setSpatialConstraints((prev) => ({
-                                    ...prev,
-                                    width: e.target.value ? parseFloat(e.target.value) : undefined,
-                                  }))
-                                }
-                                data-testid="input-width"
-                              />
-                            </div>
-                            <div>
-                              <Label className="text-xs text-muted-foreground">Depth</Label>
-                              <Input
-                                type="number"
-                                placeholder="0"
-                                value={spatialConstraints.depth || ""}
-                                onChange={(e) =>
-                                  setSpatialConstraints((prev) => ({
-                                    ...prev,
-                                    depth: e.target.value ? parseFloat(e.target.value) : undefined,
-                                  }))
-                                }
-                                data-testid="input-depth"
-                              />
-                            </div>
-                            <div>
-                              <Label className="text-xs text-muted-foreground">Height</Label>
-                              <Input
-                                type="number"
-                                placeholder="0"
-                                value={spatialConstraints.height || ""}
-                                onChange={(e) =>
-                                  setSpatialConstraints((prev) => ({
-                                    ...prev,
-                                    height: e.target.value ? parseFloat(e.target.value) : undefined,
-                                  }))
-                                }
-                                data-testid="input-height"
-                              />
-                            </div>
+                                {m}
+                              </Badge>
+                            ))}
                           </div>
                         </div>
-
-                        <div className="space-y-2">
-                          <Label className="text-xs text-muted-foreground">Audience Capacity</Label>
-                          <Input
-                            type="number"
-                            placeholder="0"
-                            value={spatialConstraints.audienceCapacity || ""}
-                            onChange={(e) =>
-                              setSpatialConstraints((prev) => ({
-                                ...prev,
-                                audienceCapacity: e.target.value ? parseInt(e.target.value) : undefined,
-                              }))
-                            }
-                            data-testid="input-capacity"
-                          />
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Sustainability</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {materialOptions.sustainability.map(m => (
+                              <Badge
+                                key={m}
+                                variant={sustainabilityMaterials.includes(m) ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setSustainabilityMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
+                              >
+                                {m.replace("-", " ")}
+                              </Badge>
+                            ))}
+                          </div>
                         </div>
-                      </TabsContent>
-                    </Tabs>
-
-                    <Separator className="my-4" />
-
-                    <Button 
-                      className="w-full" 
-                      onClick={() => setSettingsOpen(false)}
-                      data-testid="button-close-settings"
-                    >
-                      Done
-                    </Button>
+                      </CollapsibleContent>
+                    </Collapsible>
+                    
+                    {/* Lighting & Atmosphere */}
+                    <Collapsible className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-lighting">
+                        <div className="flex items-center gap-2">
+                          <Sun className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Lighting & Atmosphere</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3 space-y-3">
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Type</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {lightingOptions.types.map(t => (
+                              <Badge
+                                key={t}
+                                variant={lightingType === t ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setLightingType(prev => prev === t ? "" : t)}
+                              >
+                                {t}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Intensity</Label>
+                            <Select value={lightingIntensity} onValueChange={setLightingIntensity}>
+                              <SelectTrigger className="h-8">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {lightingOptions.intensity.map(i => (
+                                  <SelectItem key={i} value={i} className="capitalize">{i}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div>
+                            <Label className="text-xs text-muted-foreground">Time</Label>
+                            <Select value={lightingTime} onValueChange={setLightingTime}>
+                              <SelectTrigger className="h-8">
+                                <SelectValue placeholder="Select..." />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {lightingOptions.timeReference.map(t => (
+                                  <SelectItem key={t} value={t} className="capitalize">{t.replace("-", " ")}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                    
+                    {/* Visualization & Camera */}
+                    <Collapsible className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-camera">
+                        <div className="flex items-center gap-2">
+                          <Camera className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Visualization & Camera</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3">
+                        <div className="flex flex-wrap gap-1">
+                          {cameraOptions.map(c => (
+                            <Badge
+                              key={c}
+                              variant={cameraView === c ? "default" : "outline"}
+                              className="cursor-pointer capitalize text-xs"
+                              onClick={() => setCameraView(prev => prev === c ? "" : c)}
+                            >
+                              {c.replace("-", " ")}
+                            </Badge>
+                          ))}
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                    
+                    {/* Color & Mood */}
+                    <Collapsible className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-color">
+                        <div className="flex items-center gap-2">
+                          <Palette className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Color & Mood</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3 space-y-3">
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Dominant Color</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {colorPaletteOptions.dominant.map(c => (
+                              <Badge
+                                key={c}
+                                variant={colorDominant === c ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setColorDominant(prev => prev === c ? "" : c)}
+                              >
+                                {c.replace("-", " ")}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Emotional Mood</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {colorPaletteOptions.mood.map(m => (
+                              <Badge
+                                key={m}
+                                variant={colorMood === m ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setColorMood(prev => prev === m ? "" : m)}
+                              >
+                                {m}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
+                    
+                    {/* Design Style (Hierarchical) */}
+                    <Collapsible defaultOpen className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-style">
+                        <div className="flex items-center gap-2">
+                          <Brush className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Design Style</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3 space-y-3">
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Primary Styles</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {styleOptions.slice(0, 7).map(s => (
+                              <Badge
+                                key={s}
+                                variant={styleHierarchy.primary.includes(s) ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setStyleHierarchy(prev => ({
+                                  ...prev,
+                                  primary: prev.primary.includes(s) ? prev.primary.filter(x => x !== s) : [...prev.primary, s]
+                                }))}
+                                data-testid={`style-primary-${s}`}
+                              >
+                                {s}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Secondary Styles</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {styleOptions.slice(7).map(s => (
+                              <Badge
+                                key={s}
+                                variant={styleHierarchy.secondary.includes(s) ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setStyleHierarchy(prev => ({
+                                  ...prev,
+                                  secondary: prev.secondary.includes(s) ? prev.secondary.filter(x => x !== s) : [...prev.secondary, s]
+                                }))}
+                                data-testid={`style-secondary-${s}`}
+                              >
+                                {s.replace("-", " ")}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Atmospheric</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {["dramatic", "immersive", "dynamic", "serene", "bold"].map(s => (
+                              <Badge
+                                key={s}
+                                variant={styleHierarchy.atmospheric.includes(s) ? "default" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setStyleHierarchy(prev => ({
+                                  ...prev,
+                                  atmospheric: prev.atmospheric.includes(s) ? prev.atmospheric.filter(x => x !== s) : [...prev.atmospheric, s]
+                                }))}
+                                data-testid={`style-atmospheric-${s}`}
+                              >
+                                {s}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Excluded (styles to avoid)</Label>
+                          <div className="flex flex-wrap gap-1">
+                            {["classical", "art-deco", "baroque", "ornate", "traditional"].map(s => (
+                              <Badge
+                                key={s}
+                                variant={styleHierarchy.excluded.includes(s) ? "destructive" : "outline"}
+                                className="cursor-pointer capitalize text-xs"
+                                onClick={() => setStyleHierarchy(prev => ({
+                                  ...prev,
+                                  excluded: prev.excluded.includes(s) ? prev.excluded.filter(x => x !== s) : [...prev.excluded, s]
+                                }))}
+                                data-testid={`style-excluded-${s}`}
+                              >
+                                {s.replace("-", " ")}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
                   </div>
                 </ScrollArea>
+                
+                <div className="p-4 border-t">
+                  <Button 
+                    className="w-full gap-2" 
+                    onClick={insertParametersToPrompt}
+                    data-testid="button-insert-parameters"
+                  >
+                    <Send className="h-4 w-4" />
+                    Insert to Prompt
+                  </Button>
+                </div>
               </SheetContent>
             </Sheet>
           </div>
