@@ -108,6 +108,31 @@ Auth Routes:
 2. **Studio** - High-fidelity images, unlimited SD video, full CAD
 3. **Production** - Team collaboration, custom features, priority support
 
+## Chat Interface Features
+
+### Action Buttons on Images
+AI-generated images display action buttons for quick iteration:
+- **Animate**: Creates video animation from the image
+- **Reiterate**: Generates a new variation with refined prompt
+- **Create CAD**: Converts the design to CAD/3D format
+
+Buttons show a toast notification and populate the message input with the relevant prompt.
+
+### Initial Prompt Flow
+When creating a new project with an initial prompt:
+1. Prompt is stored in sessionStorage during project creation
+2. After navigating to project detail, a state machine handles auto-sending:
+   - `idle` → `read` (reads from sessionStorage)
+   - `read` → `creating_chat` or `sending`
+   - `creating_chat` → `sending` (after chat created)
+   - `sending` → `done` (after message sent)
+
+### Resources Panel
+Three sections for project files:
+- **AI Outputs**: Generated images, videos, 3D models, CAD files
+- **Human Outputs**: Sketches and references
+- **Uploaded Files**: Chat attachments
+
 ## AI Generation
 
 Real AI-powered content generation using multiple services:
