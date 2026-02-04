@@ -326,24 +326,54 @@ export default function ProjectDetail() {
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
 
   // Auto-send initial prompt from new project creation
-  const [initialPromptSent, setInitialPromptSent] = useState(false);
+  // State machine: "idle" -> "read" -> "creating_chat" -> "sending" -> "done"
+  const [initialPromptState, setInitialPromptState] = useState<"idle" | "read" | "creating_chat" | "sending" | "done">("idle");
+  const initialPromptRef = useRef<string | null>(null);
+  
+  // Step 1: Read initial prompt from sessionStorage on mount
   useEffect(() => {
-    if (projectId && project && !projectLoading && !chatsLoading && !initialPromptSent) {
-      const initialPrompt = sessionStorage.getItem(`project_${projectId}_initial_prompt`);
-      if (initialPrompt) {
+    if (projectId && initialPromptState === "idle") {
+      const stored = sessionStorage.getItem(`project_${projectId}_initial_prompt`);
+      if (stored) {
+        initialPromptRef.current = stored;
         sessionStorage.removeItem(`project_${projectId}_initial_prompt`);
-        setInitialPromptSent(true);
-        
-        // If we have a chat selected, send directly. Otherwise create a chat first.
-        if (selectedChatId) {
-          sendMessageMutation.mutate({ content: initialPrompt });
-        } else {
-          setPendingMessage(initialPrompt);
-          createChatMutation.mutate("New Chat");
-        }
+        setInitialPromptState("read");
+      } else {
+        setInitialPromptState("done"); // No initial prompt, skip
       }
     }
-  }, [projectId, project, projectLoading, chatsLoading, selectedChatId, initialPromptSent]);
+  }, [projectId, initialPromptState]);
+  
+  // Step 2: Once project is loaded and we have a prompt, create chat if needed
+  useEffect(() => {
+    if (initialPromptState === "read" && project && !projectLoading && !chatsLoading) {
+      if (selectedChatId) {
+        // Chat exists, go directly to sending
+        setInitialPromptState("sending");
+      } else if (!createChatMutation.isPending) {
+        // No chat, create one
+        setInitialPromptState("creating_chat");
+        createChatMutation.mutate("New Chat");
+      }
+    }
+  }, [initialPromptState, project, projectLoading, chatsLoading, selectedChatId, createChatMutation.isPending]);
+  
+  // Step 3: After chat is created, transition to sending
+  useEffect(() => {
+    if (initialPromptState === "creating_chat" && selectedChatId && !createChatMutation.isPending) {
+      setInitialPromptState("sending");
+    }
+  }, [initialPromptState, selectedChatId, createChatMutation.isPending]);
+  
+  // Step 4: Send the message when ready
+  useEffect(() => {
+    if (initialPromptState === "sending" && selectedChatId && initialPromptRef.current && !sendMessageMutation.isPending) {
+      const prompt = initialPromptRef.current;
+      initialPromptRef.current = null;
+      sendMessageMutation.mutate({ content: prompt });
+      setInitialPromptState("done");
+    }
+  }, [initialPromptState, selectedChatId, sendMessageMutation.isPending]);
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -413,6 +443,25 @@ export default function ProjectDetail() {
     navigator.clipboard.writeText(shareUrl);
     toast({ title: "Link copied", description: "Project link copied to clipboard." });
     setShareDialogOpen(false);
+  };
+  
+  // Action handlers for AI outputs
+  const handleAnimateOutput = (output: { prompt: string; url: string }) => {
+    const animationPrompt = `Create a video animation based on this image: ${output.prompt}`;
+    setMessage(animationPrompt);
+    toast({ title: "Ready to animate", description: "Click send to create a video version of this image." });
+  };
+  
+  const handleReiterateOutput = (output: { prompt: string }) => {
+    const reiteratePrompt = `Generate a new variation of: ${output.prompt}`;
+    setMessage(reiteratePrompt);
+    toast({ title: "Ready to reiterate", description: "Click send to generate a new variation." });
+  };
+  
+  const handleCreateCADOutput = (output: { prompt: string }) => {
+    const cadPrompt = `Create a CAD model based on: ${output.prompt}`;
+    setMessage(cadPrompt);
+    toast({ title: "Ready to create CAD", description: "Click send to generate a CAD version." });
   };
   
   const toggleStyle = (style: string) => {
@@ -932,7 +981,14 @@ export default function ProjectDetail() {
                 ) : (
                   <>
                     {messages.map((msg) => (
-                      <ChatMessage key={msg.id} message={msg} layout="standard" />
+                      <ChatMessage 
+                        key={msg.id} 
+                        message={msg} 
+                        layout="standard"
+                        onAnimate={handleAnimateOutput}
+                        onReiterate={handleReiterateOutput}
+                        onCreateCAD={handleCreateCADOutput}
+                      />
                     ))}
                     {sendMessageMutation.isPending && (
                       <div className="flex gap-4">

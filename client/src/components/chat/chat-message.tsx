@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, Check, Download, Image, Video, Box, User, Sparkles, FileCode, Play, ExternalLink, Loader2 } from "lucide-react";
+import { Copy, Check, Download, Image, Video, Box, User, Sparkles, FileCode, Play, ExternalLink, Loader2, RefreshCw, Clapperboard, Cuboid } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,9 +11,12 @@ interface ChatMessageProps {
   message: ChatMessageType;
   layout?: "standard" | "compact" | "focused";
   isGenerating?: boolean;
+  onAnimate?: (output: AIOutput) => void;
+  onReiterate?: (output: AIOutput) => void;
+  onCreateCAD?: (output: AIOutput) => void;
 }
 
-export function ChatMessage({ message, layout = "standard", isGenerating = false }: ChatMessageProps) {
+export function ChatMessage({ message, layout = "standard", isGenerating = false, onAnimate, onReiterate, onCreateCAD }: ChatMessageProps) {
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
   const [imageError, setImageError] = useState<Record<string, boolean>>({});
 
@@ -218,38 +221,75 @@ export function ChatMessage({ message, layout = "standard", isGenerating = false
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8"
                         onClick={() => copyPrompt(output.prompt, output.id)}
                         data-testid={`button-copy-prompt-${output.id}`}
                       >
                         {copiedPrompt === output.id ? (
-                          <Check className="h-3 w-3" />
+                          <Check className="h-4 w-4" />
                         ) : (
-                          <Copy className="h-3 w-3" />
+                          <Copy className="h-4 w-4" />
                         )}
                       </Button>
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8"
                         onClick={() => handleDownload(output)}
                         data-testid={`button-download-${output.id}`}
                       >
-                        <Download className="h-3 w-3" />
+                        <Download className="h-4 w-4" />
                       </Button>
                       {output.type === "image" && (
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
                           onClick={() => window.open(output.url, "_blank")}
                           data-testid={`button-fullscreen-${output.id}`}
                         >
-                          <ExternalLink className="h-3 w-3" />
+                          <ExternalLink className="h-4 w-4" />
                         </Button>
                       )}
                     </div>
                   </div>
+                  {output.type === "image" && (onAnimate || onReiterate || onCreateCAD) && (
+                    <div className="px-3 pb-3 flex flex-wrap gap-2">
+                      {onAnimate && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={() => onAnimate(output)}
+                          data-testid={`button-animate-${output.id}`}
+                        >
+                          <Clapperboard className="h-3.5 w-3.5" />
+                          Animate
+                        </Button>
+                      )}
+                      {onReiterate && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={() => onReiterate(output)}
+                          data-testid={`button-reiterate-${output.id}`}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Reiterate
+                        </Button>
+                      )}
+                      {onCreateCAD && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={() => onCreateCAD(output)}
+                          data-testid={`button-create-cad-${output.id}`}
+                        >
+                          <Cuboid className="h-3.5 w-3.5" />
+                          Create CAD
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             ))}
