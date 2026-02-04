@@ -186,11 +186,9 @@ export default function NewProject() {
     onSuccess: async (project) => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       
+      // Store the initial prompt in sessionStorage so project-detail can auto-send it
       if (message.trim()) {
-        await apiRequest("POST", `/api/projects/${project.id}/messages`, {
-          content: message,
-        });
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", project.id, "messages"] });
+        sessionStorage.setItem(`project_${project.id}_initial_prompt`, message);
       }
       
       toast({

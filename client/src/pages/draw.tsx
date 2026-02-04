@@ -298,33 +298,53 @@ export default function DrawPage() {
     setIsGenerating(true);
     
     try {
-      // Create a temporary prompt for the AI based on the "sketch"
-      const prompt = `[mode:${type === "vector" ? "cad" : "image"}] Generate a professional scenography ${type} from this sketch.`;
-      
-      // Navigate to new project creation with the prompt and sketch
-      // Since we don't have a real image upload to the backend here, 
-      // we'll pass the intent through the prompt.
-      // In a real app, we'd upload the canvas to storage first.
-      
       const canvas = canvasRef.current;
-      const imageData = canvas?.toDataURL("image/png");
+      if (!canvas) throw new Error("No canvas");
       
-      // Store in session storage to be picked up by the new project page
-      if (imageData) {
-        sessionStorage.setItem('last_sketch', imageData);
-      }
+      const imageData = canvas.toDataURL("image/png");
+      const sketchName = `sketch-${Date.now()}.png`;
+      
+      // Create a new project
+      const response = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          title: `Sketch - ${new Date().toLocaleDateString()}`,
+          category: "set-design",
+          chatType: "concept",
+          designIntent: { styles: [], mood: "", colorPalette: "", budgetLevel: "medium" },
+          spatialConstraints: {},
+        }),
+      });
+      
+      if (!response.ok) throw new Error("Failed to create project");
+      const project = await response.json();
+      
+      // Store sketch as human output (localStorage for persistence)
+      const humanOutputs = [{
+        id: `sketch-${Date.now()}`,
+        name: sketchName,
+        type: "image",
+        url: imageData,
+      }];
+      localStorage.setItem(`project_${project.id}_human_outputs`, JSON.stringify(humanOutputs));
+      
+      // Store initial prompt to auto-send
+      const prompt = `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached sketch.`;
+      sessionStorage.setItem(`project_${project.id}_initial_prompt`, prompt);
       
       toast({
-        title: "Processing Sketch",
-        description: `Generating ${type} and opening a new project...`,
+        title: "Project Created",
+        description: `Sketch exported to "${project.title}"`,
       });
 
-      // Navigate to new project with the prompt
-      window.location.href = `/projects/new?prompt=${encodeURIComponent(prompt)}`;
+      // Navigate to the project
+      window.location.href = `/projects/${project.id}`;
     } catch (error) {
       toast({
         title: "Error",
-        description: "Failed to generate from sketch.",
+        description: "Failed to create project from sketch.",
         variant: "destructive"
       });
     } finally {

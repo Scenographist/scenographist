@@ -216,6 +216,26 @@ export default function ProjectDetail() {
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
 
+  // Auto-send initial prompt from new project creation
+  const [initialPromptSent, setInitialPromptSent] = useState(false);
+  useEffect(() => {
+    if (projectId && project && !projectLoading && !chatsLoading && !initialPromptSent) {
+      const initialPrompt = sessionStorage.getItem(`project_${projectId}_initial_prompt`);
+      if (initialPrompt) {
+        sessionStorage.removeItem(`project_${projectId}_initial_prompt`);
+        setInitialPromptSent(true);
+        
+        // If we have a chat selected, send directly. Otherwise create a chat first.
+        if (selectedChatId) {
+          sendMessageMutation.mutate({ content: initialPrompt });
+        } else {
+          setPendingMessage(initialPrompt);
+          createChatMutation.mutate("New Chat");
+        }
+      }
+    }
+  }, [projectId, project, projectLoading, chatsLoading, selectedChatId, initialPromptSent]);
+
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
     if (!files) return;
@@ -480,25 +500,37 @@ export default function ProjectDetail() {
                   {allOutputs.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No outputs generated yet</p>
                   ) : (
-                    <div className="space-y-2">
-                      {allOutputs.map((output) => (
-                        <div 
-                          key={output.id}
-                          className="group relative rounded-md overflow-hidden border bg-muted/30 hover-elevate"
-                          data-testid={`output-item-${output.id}`}
-                        >
-                          {output.type === "image" && output.url ? (
-                            <div className="aspect-video relative">
-                              <img 
-                                src={output.url} 
-                                alt={output.prompt}
-                                className="w-full h-full object-cover"
-                              />
-                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                    <div className="space-y-1">
+                      {allOutputs.map((output) => {
+                        const getIcon = () => {
+                          if (output.type === "image") return Image;
+                          if (output.type === "video") return Video;
+                          if (output.type === "cad") return FileCode;
+                          return Cuboid;
+                        };
+                        const Icon = getIcon();
+                        const getExtension = () => {
+                          if (output.type === "image") return "png";
+                          if (output.type === "video") return "mp4";
+                          if (output.type === "cad") return output.format || "stl";
+                          return "obj";
+                        };
+                        const fileName = `${output.prompt?.slice(0, 20) || output.type}-${output.id.slice(0, 6)}.${getExtension()}`;
+                        
+                        return (
+                          <div 
+                            key={output.id}
+                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate"
+                            data-testid={`output-item-${output.id}`}
+                          >
+                            <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                            <span className="flex-1 text-sm truncate">{fileName}</span>
+                            {output.url && (
+                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <Button 
                                   size="icon" 
-                                  variant="secondary" 
-                                  className="h-7 w-7"
+                                  variant="ghost" 
+                                  className="h-6 w-6"
                                   onClick={() => window.open(output.url, "_blank")}
                                   data-testid={`output-view-${output.id}`}
                                 >
@@ -506,15 +538,12 @@ export default function ProjectDetail() {
                                 </Button>
                                 <Button 
                                   size="icon" 
-                                  variant="secondary"
-                                  className="h-7 w-7"
+                                  variant="ghost"
+                                  className="h-6 w-6"
                                   onClick={() => {
                                     const link = document.createElement("a");
                                     link.href = output.url;
-                                    let ext = "png";
-                                    if (output.type === "video") ext = "mp4";
-                                    else if (output.type === "cad") ext = output.format || "stl";
-                                    link.download = `scenographist-${output.id}.${ext}`;
+                                    link.download = fileName;
                                     link.click();
                                   }}
                                   data-testid={`output-download-${output.id}`}
@@ -522,21 +551,65 @@ export default function ProjectDetail() {
                                   <FileUp className="h-3 w-3 rotate-180" />
                                 </Button>
                               </div>
-                            </div>
-                          ) : (
-                            <div className="aspect-video flex items-center justify-center bg-muted/50">
-                              {output.type === "video" && <Video className="h-8 w-8 text-muted-foreground" />}
-                              {output.type === "cad" && <FileCode className="h-8 w-8 text-muted-foreground" />}
-                              {(output.type as string) === "3d" && <Cuboid className="h-8 w-8 text-muted-foreground" />}
-                            </div>
-                          )}
-                          <div className="p-2">
-                            <p className="text-xs text-muted-foreground truncate">{output.prompt?.slice(0, 40) || output.type}</p>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
+                </div>
+                
+                <Separator />
+                
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Human Outputs</h4>
+                  {(() => {
+                    // Try localStorage first (persistent), then sessionStorage (fallback)
+                    const stored = localStorage.getItem(`project_${projectId}_human_outputs`) || sessionStorage.getItem(`project_${projectId}_human_outputs`) || "[]";
+                    const humanOutputs = JSON.parse(stored) as Array<{ id: string; name: string; type: string; url: string }>;
+                    if (humanOutputs.length === 0) {
+                      return <p className="text-sm text-muted-foreground">No uploads yet</p>;
+                    }
+                    return (
+                      <div className="space-y-1">
+                        {humanOutputs.map((output) => (
+                          <div 
+                            key={output.id}
+                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate"
+                            data-testid={`human-output-${output.id}`}
+                          >
+                            <PenTool className="h-4 w-4 text-muted-foreground shrink-0" />
+                            <span className="flex-1 text-sm truncate">{output.name}</span>
+                            {output.url && (
+                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <Button 
+                                  size="icon" 
+                                  variant="ghost" 
+                                  className="h-6 w-6"
+                                  onClick={() => window.open(output.url, "_blank")}
+                                >
+                                  <Image className="h-3 w-3" />
+                                </Button>
+                                <Button 
+                                  size="icon" 
+                                  variant="ghost"
+                                  className="h-6 w-6"
+                                  onClick={() => {
+                                    const link = document.createElement("a");
+                                    link.href = output.url;
+                                    link.download = output.name;
+                                    link.click();
+                                  }}
+                                >
+                                  <FileUp className="h-3 w-3 rotate-180" />
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
                 
                 <Separator />
