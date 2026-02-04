@@ -46,6 +46,8 @@ server/
 ├── stripeService.ts     # Stripe service layer
 ├── webhookHandlers.ts   # Stripe webhook processing
 ├── seed-products.ts     # Script to create Stripe products
+├── services/
+│   └── aiGeneration.ts  # AI content generation service (OpenAI, Hugging Face, Zoo.dev)
 ├── middleware/
 │   └── security.ts      # Rate limiting, security headers, input sanitization
 ├── replit_integrations/
@@ -105,6 +107,38 @@ Auth Routes:
 1. **Concept** - Unlimited image renders, basic video, limited CAD
 2. **Studio** - High-fidelity images, unlimited SD video, full CAD
 3. **Production** - Team collaboration, custom features, priority support
+
+## AI Generation
+
+Real AI-powered content generation using multiple services:
+
+### Services
+- **OpenAI GPT-4o**: Prompt refinement and enhancement (graceful fallback if quota exceeded)
+- **Hugging Face**: Image generation with multi-model fallback (FLUX.1-schnell, SDXL, SD 1.5)
+- **Zoo.dev CAD API**: CAD/STL file generation (experimental)
+
+### API Endpoints
+- `GET /api/health` - Health check endpoint
+- `POST /api/generate` - AI content generation
+  - Request body: `{ prompt, mode: "Image"|"Video"|"3D"|"CAD", category, styles[], colorPalette, budgetLevel, cameraView?, lightingMood?, materials[], spatial? }`
+  - Response: `{ success, mode, result?: { base64?, url?, format, refinedPrompt } }`
+
+### Environment Variables Required
+- `OPENAI_API_KEY` - For GPT-4o prompt refinement
+- `HUGGING_FACE_TOKEN` - For image/video generation via HF router
+- `ZOO_CAD_API_KEY` - For CAD generation (optional)
+
+### Generation Flow
+1. Build combined prompt from user parameters (mode, category, styles, etc.)
+2. Refine prompt using GPT-4o (if available)
+3. Generate content via appropriate service based on mode
+4. Return base64-encoded result or URL
+
+### Features
+- Multi-model fallback for image generation
+- Proper error handling with retryable status codes (503, 429)
+- Rate limiting on generation endpoints (30 req/min)
+- Integration with chat message flow for project conversations
 
 ## Stripe Integration
 
