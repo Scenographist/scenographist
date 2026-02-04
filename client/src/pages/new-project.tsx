@@ -899,6 +899,38 @@ export default function NewProject() {
                         </div>
                       </CollapsibleContent>
                     </Collapsible>
+                    
+                    {/* Category & Domain */}
+                    <Collapsible className="border rounded-md">
+                      <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-category">
+                        <div className="flex items-center gap-2">
+                          <FolderKanban className="h-4 w-4 text-primary" />
+                          <span className="font-medium text-sm">Category & Domain</span>
+                        </div>
+                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="px-3 pb-3 space-y-3">
+                        <div>
+                          <Label className="text-xs text-muted-foreground mb-1 block">Project Domain</Label>
+                          <p className="text-sm font-medium capitalize">{categoryInfo[category]?.name || "Set Design"}</p>
+                        </div>
+                        <div>
+                          <Label className="text-xs text-muted-foreground">Subcategory</Label>
+                          <Select value={projectSubcategory} onValueChange={setProjectSubcategory}>
+                            <SelectTrigger className="h-8" data-testid="select-subcategory">
+                              <SelectValue placeholder="Select subcategory..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="conceptual">Conceptual / Experimental</SelectItem>
+                              <SelectItem value="realistic">Realistic / Production-Ready</SelectItem>
+                              <SelectItem value="schematic">Schematic / Technical</SelectItem>
+                              <SelectItem value="mood-board">Mood Board / Inspiration</SelectItem>
+                              <SelectItem value="client-presentation">Client Presentation</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
                   </div>
                 </ScrollArea>
                 
