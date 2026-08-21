@@ -36,6 +36,9 @@ export interface Env {
 
   /** Optional AI Gateway id; when set, Workers AI calls are routed through it. */
   AI_GATEWAY_ID?: string;
+
+  /** Test-only: D1 migrations, read from disk in vitest.config.ts. */
+  TEST_MIGRATIONS?: import("@cloudflare/vitest-pool-workers").D1Migration[];
 }
 
 /** Values middleware attaches to the request context. */

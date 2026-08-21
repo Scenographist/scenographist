@@ -1,0 +1,265 @@
+import { Hono } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import { hashPassword, verifyPassword } from "../lib/password";
+import { createSession, destroySession, getSessionUser } from "../auth/session";
+import { toSessionUser, type UserRow } from "../db/rows";
+import { rateLimit } from "../middleware/rateLimit";
+import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
+import { secureId, now } from "../lib/ids";
+
+const auth = new Hono<AppEnv>();
+
+/** bcrypt hash of a throwaway string; see the login handler for why. */
+const DUMMY_HASH = "$2b$10$n9hkPdAq38uh/I79cvIlcO2oDkRB9Vy1URUqarQ71RSoPvaZpC6QG";
+
+const registerSchema = z
+  .object({
+    email: z.string().email("Invalid email address"),
+    password: z.string().min(8, "Password must be at least 8 characters"),
+    firstName: z.string().max(100).optional(),
+    lastName: z.string().max(100).optional(),
+  })
+  .strict();
+
+const loginSchema = z
+  .object({
+    email: z.string().email("Invalid email address"),
+    password: z.string().min(1, "Password is required"),
+  })
+  .strict();
+
+/** Both auth entry points are throttled — the Express build throttled neither. */
+auth.use("/api/auth/login", rateLimit("RL_AUTH"));
+auth.use("/api/auth/register", rateLimit("RL_AUTH"));
+
+auth.post("/api/auth/register", async (c) => {
+  const parsed = registerSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    throw badRequest(parsed.error.errors[0]?.message ?? "Invalid request");
+  }
+  const { email, password, firstName, lastName } = parsed.data;
+  const normalizedEmail = email.toLowerCase();
+
+  const existing = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?")
+    .bind(normalizedEmail)
+    .first<{ id: string }>();
+  if (existing) {
+    throw new ApiError(409, "Email already registered");
+  }
+
+  const userId = secureId();
+  const passwordHash = await hashPassword(password);
+  const timestamp = now();
+
+  const row = await c.env.DB.prepare(
+    `INSERT INTO users (id, email, password_hash, first_name, last_name,
+                        auth_provider, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'email', ?, ?)
+     RETURNING *`,
+  )
+    .bind(
+      userId,
+      normalizedEmail,
+      passwordHash,
+      firstName ?? null,
+      lastName ?? null,
+      timestamp,
+      timestamp,
+    )
+    .first<UserRow>();
+
+  if (!row) throw new ApiError(500, "Registration failed");
+
+  await createSession(c, row.id);
+  return c.json(toSessionUser(row), 201);
+});
+
+auth.post("/api/auth/login", async (c) => {
+  const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    throw badRequest(parsed.error.errors[0]?.message ?? "Invalid request");
+  }
+  const { email, password } = parsed.data;
+
+  const row = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?")
+    .bind(email.toLowerCase())
+    .first<UserRow>();
+
+  // Same message whether the account is missing or the password is wrong, so
+  // the endpoint cannot be used to enumerate registered emails.
+  const invalid = unauthorized("Invalid email or password");
+
+  if (!row) {
+    // Compare against a real hash so a missing account doesn't return
+    // measurably faster than a wrong password. It must be well-formed —
+    // bcrypt rejects a malformed hash in ~1ms instead of the ~80ms a genuine
+    // comparison takes, which would leak exactly the signal this hides.
+    await verifyPassword(password, DUMMY_HASH);
+    throw invalid;
+  }
+
+  if (!row.password_hash) {
+    throw unauthorized("Please sign in with your social account");
+  }
+
+  if (!(await verifyPassword(password, row.password_hash))) {
+    throw invalid;
+  }
+
+  await createSession(c, row.id);
+  return c.json(toSessionUser(row));
+});
+
+/**
+ * Current user. Returns 401 rather than throwing so the client's auth probe
+ * can treat "not logged in" as an ordinary state.
+ */
+auth.get("/api/auth/user", async (c) => {
+  const user = await getSessionUser(c);
+  if (!user) return c.json({ message: "Not authenticated" }, 401);
+  return c.json(user);
+});
+
+auth.post("/api/logout", async (c) => {
+  await destroySession(c);
+  return c.json({ message: "Logged out successfully" });
+});
+
+/* ---------------------------------------------------------------------------
+ * Google OAuth 2.0
+ * ------------------------------------------------------------------------ */
+
+const OAUTH_STATE_COOKIE = "oauth_state";
+
+function googleRedirectUri(c: { req: { url: string } }): string {
+  return new URL("/api/auth/google/callback", c.req.url).toString();
+}
+
+auth.get("/api/auth/google", async (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  if (!clientId || !c.env.GOOGLE_CLIENT_SECRET) {
+    throw serviceUnavailable("Google sign-in is not configured");
+  }
+
+  // Random state, echoed back by Google and compared on return: without it an
+  // attacker can complete an OAuth flow against a victim's session.
+  const state = secureId();
+  setCookie(c, OAUTH_STATE_COOKIE, state, {
+    httpOnly: true,
+    secure: c.env.ENVIRONMENT === "production",
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600,
+  });
+
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", googleRedirectUri(c));
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", "openid email profile");
+  url.searchParams.set("state", state);
+
+  return c.redirect(url.toString());
+});
+
+interface GoogleUserInfo {
+  sub: string;
+  email?: string;
+  email_verified?: boolean;
+  given_name?: string;
+  family_name?: string;
+  picture?: string;
+}
+
+auth.get("/api/auth/google/callback", async (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw serviceUnavailable("Google sign-in is not configured");
+  }
+
+  const code = c.req.query("code");
+  const state = c.req.query("state");
+  const expectedState = getCookie(c, OAUTH_STATE_COOKIE);
+  deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/" });
+
+  if (!code || !state || !expectedState || state !== expectedState) {
+    return c.redirect("/login?error=google_failed");
+  }
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: googleRedirectUri(c),
+      grant_type: "authorization_code",
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    console.error("Google token exchange failed:", tokenRes.status);
+    return c.redirect("/login?error=google_failed");
+  }
+
+  const { access_token } = (await tokenRes.json()) as { access_token?: string };
+  if (!access_token) return c.redirect("/login?error=google_failed");
+
+  const profileRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${access_token}` },
+  });
+  if (!profileRes.ok) return c.redirect("/login?error=google_failed");
+
+  const profile = (await profileRes.json()) as GoogleUserInfo;
+  // Only link by email when Google says it verified it; otherwise an
+  // unverified address could be used to claim an existing account.
+  const email = profile.email_verified ? profile.email?.toLowerCase() ?? null : null;
+
+  let user = await c.env.DB.prepare("SELECT * FROM users WHERE google_id = ?")
+    .bind(profile.sub)
+    .first<UserRow>();
+
+  if (!user && email) {
+    user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?")
+      .bind(email)
+      .first<UserRow>();
+    if (user) {
+      await c.env.DB.prepare(
+        "UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ? WHERE id = ?",
+      )
+        .bind(profile.sub, profile.picture ?? null, now(), user.id)
+        .run();
+    }
+  }
+
+  if (!user) {
+    user = await c.env.DB.prepare(
+      `INSERT INTO users (id, email, first_name, last_name, profile_image_url,
+                          google_id, auth_provider, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'google', ?, ?)
+       RETURNING *`,
+    )
+      .bind(
+        secureId(),
+        email,
+        profile.given_name ?? null,
+        profile.family_name ?? null,
+        profile.picture ?? null,
+        profile.sub,
+        now(),
+        now(),
+      )
+      .first<UserRow>();
+  }
+
+  if (!user) return c.redirect("/login?error=google_failed");
+
+  await createSession(c, user.id);
+  return c.redirect("/projects");
+});
+
+export default auth;

@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { onError } from "./lib/errors";
+import { requireAuth } from "./middleware/auth";
+import { rateLimit } from "./middleware/rateLimit";
+import authRoutes from "./routes/auth";
 
 const app = new Hono<AppEnv>();
 
@@ -20,6 +23,19 @@ app.use(
   }),
 );
 
+/**
+ * Auth gate across the whole API surface, ahead of every route.
+ *
+ * This is deliberately deny-by-default: routes that should be reachable
+ * anonymously are named in PUBLIC_PATHS, so adding a new endpoint gets it
+ * protected automatically. The Express build inverted this — routes were open
+ * unless someone remembered to add a check, and nobody ever did.
+ */
+app.use("/api/*", requireAuth);
+
+/** Baseline throttle; auth and generation routes add their own tighter limits. */
+app.use("/api/*", rateLimit("RL_DEFAULT"));
+
 app.get("/api/health", (c) =>
   c.json({
     status: "ok",
@@ -28,10 +44,12 @@ app.get("/api/health", (c) =>
   }),
 );
 
+app.route("/", authRoutes);
+
 // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
 // endpoint returns index.html with a 200 and the client parses HTML as JSON.
-// (This is exactly how the dashboard's POST to a nonexistent /api/projects/:id/messages
-// stayed invisible for so long.)
+// (This is exactly how the dashboard's POST to a nonexistent
+// /api/projects/:id/messages stayed invisible for so long.)
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
 app.onError(onError);

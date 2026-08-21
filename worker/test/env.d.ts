@@ -1,0 +1,14 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+
+// The pool types `env` as `Cloudflare.Env`, so the Worker's bindings are merged
+// into that global namespace to give tests the same types the Worker sees.
+//
+// The alias is load-bearing: writing `interface Env extends import("../env").Env`
+// directly inside the namespace resolves the import back to the enclosing
+// `Cloudflare.Env`, and the bindings silently fail to merge. Naming it outside
+// the namespace first avoids that.
+type WorkerEnv = import("../env").Env;
+
+declare namespace Cloudflare {
+  interface Env extends WorkerEnv {}
+}
