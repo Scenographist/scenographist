@@ -1,0 +1,217 @@
+import { Hono, type Context } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import { badRequest, notFound, serviceUnavailable, ApiError } from "../lib/errors";
+import { jobId, now } from "../lib/ids";
+import { parseBody, ownedProject, createVersion } from "./projects";
+import { rateLimit } from "../middleware/rateLimit";
+import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
+
+const generation = new Hono<AppEnv>();
+
+const generateSchema = z
+  .object({
+    prompt: z.string().min(1, "Prompt is required").max(5000),
+    mode: z.enum(["Image", "Video", "3D", "CAD"]),
+    projectId: z.string().max(100).optional(),
+    category: z.string().max(100).optional(),
+    styles: z.array(z.string().max(50)).max(20).default([]),
+    colorPalette: z.string().max(200).default(""),
+    budgetLevel: z.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium"),
+    cameraView: z.string().max(100).optional(),
+    lightingMood: z.string().max(200).optional(),
+    materials: z.array(z.string().max(50)).max(20).optional(),
+    spatial: z
+      .object({
+        width: z.number().positive().max(10000).optional(),
+        depth: z.number().positive().max(10000).optional(),
+        height: z.number().positive().max(10000).optional(),
+        capacity: z.number().int().positive().max(1_000_000).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+generation.use("/api/generate", rateLimit("RL_GENERATION"));
+generation.use("/api/iterate", rateLimit("RL_GENERATION"));
+
+generation.post("/api/generate", async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), generateSchema);
+  const userId = c.get("userId");
+
+  if (body.projectId) {
+    await ownedProject(c.env.DB, body.projectId, userId);
+  }
+
+  if (body.mode === "Image") {
+    const result = await generateImage(c, body);
+    if (!result.success) {
+      throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
+    }
+    return c.json({ success: true, mode: "Image", result: result.output });
+  }
+
+  if (body.mode === "3D" || body.mode === "CAD") {
+    return c.json(await enqueue3D(c, body), 202);
+  }
+
+  // Video: the Express build shelled out to ffmpeg for a Ken Burns pan over a
+  // still, which has no equivalent on Workers. Rather than pretend, this is
+  // explicitly unavailable until a video provider is wired up the same way
+  // Meshy is for 3D.
+  throw serviceUnavailable(
+    "Video generation is not available yet. Image and 3D modes are supported.",
+  );
+});
+
+/**
+ * Queue a 3D job.
+ *
+ * Returns 202 with a job id immediately: generation takes minutes, so the
+ * client polls rather than holding a request open.
+ */
+async function enqueue3D(
+  c: Context<AppEnv>,
+  body: z.infer<typeof generateSchema>,
+) {
+  if (!c.env.MESHY_API_KEY) {
+    throw serviceUnavailable("3D generation is not configured");
+  }
+
+  const userId = c.get("userId");
+  const id = jobId();
+  const prompt = buildCombinedPrompt(body);
+  const refined = await refinePrompt(c, prompt);
+  const timestamp = now();
+
+  await c.env.DB.prepare(
+    `INSERT INTO generation_jobs (id, user_id, project_id, mode, status, prompt, refined_prompt, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
+  )
+    .bind(id, userId, body.projectId ?? null, body.mode, prompt, refined, timestamp, timestamp)
+    .run();
+
+  await c.env.GENERATION_QUEUE.send({ jobId: id, userId, prompt: refined });
+
+  return { success: true, mode: body.mode, jobId: id, status: "queued" as const };
+}
+
+/** Poll a job. Scoped by user id, so job ids from another account 404. */
+generation.get("/api/generate/jobs/:id", async (c) => {
+  const row = await c.env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(c.req.param("id"), c.get("userId"))
+    .first<{
+      id: string;
+      mode: string;
+      status: string;
+      refined_prompt: string | null;
+      r2_key: string | null;
+      error: string | null;
+      created_at: string;
+      updated_at: string;
+    }>();
+
+  if (!row) throw notFound("Job not found");
+
+  return c.json({
+    id: row.id,
+    mode: row.mode,
+    status: row.status,
+    prompt: row.refined_prompt,
+    url: row.r2_key ? `/api/assets/${row.r2_key}` : null,
+    error: row.error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  });
+});
+
+generation.get("/api/generate/jobs", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+  )
+    .bind(c.get("userId"))
+    .all<{
+      id: string;
+      mode: string;
+      status: string;
+      r2_key: string | null;
+      error: string | null;
+      created_at: string;
+    }>();
+
+  return c.json(
+    results.map((row) => ({
+      id: row.id,
+      mode: row.mode,
+      status: row.status,
+      url: row.r2_key ? `/api/assets/${row.r2_key}` : null,
+      error: row.error,
+      createdAt: row.created_at,
+    })),
+  );
+});
+
+/* ---------------------------------------------------------------------------
+ * Iteration
+ * ------------------------------------------------------------------------ */
+
+const iterateSchema = z
+  .object({
+    projectId: z.string().min(1, "Project ID is required").max(100),
+    basePrompt: z.string().min(1, "Base prompt is required").max(5000),
+    changes: z.string().min(1, "Changes description is required").max(2000),
+    mode: z.enum(["Image", "Video", "3D", "CAD"]).default("Image"),
+    category: z.string().max(100).optional(),
+    styles: z.array(z.string().max(50)).max(20).default([]),
+    budgetLevel: z.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium"),
+  })
+  .strict();
+
+generation.post("/api/iterate", async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), iterateSchema);
+  const userId = c.get("userId");
+  const project = await ownedProject(c.env.DB, body.projectId, userId);
+
+  const options = {
+    prompt: `${body.basePrompt}\n\nApply these changes: ${body.changes}`,
+    mode: body.mode,
+    category: body.category,
+    styles: body.styles,
+    budgetLevel: body.budgetLevel,
+  };
+
+  if (body.mode === "3D" || body.mode === "CAD") {
+    const queued = await enqueue3D(c, { ...options, colorPalette: "", projectId: project.id });
+    return c.json(queued, 202);
+  }
+
+  if (body.mode !== "Image") {
+    throw serviceUnavailable("Video iteration is not available yet.");
+  }
+
+  const result = await generateImage(c, { ...options, colorPalette: "" });
+  if (!result.success) {
+    throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");
+  }
+
+  // Record the iteration as a version, as the Express build did.
+  const version = await createVersion(
+    c.env.DB,
+    project.id,
+    userId,
+    `Iteration: ${body.changes.slice(0, 100)}${body.changes.length > 100 ? "..." : ""}`,
+  );
+
+  return c.json({
+    success: true,
+    mode: body.mode,
+    result: result.output,
+    iteration: { basePrompt: body.basePrompt, changes: body.changes, timestamp: now() },
+    version: { id: version.id, version: version.version },
+  });
+});
+
+export default generation;

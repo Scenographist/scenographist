@@ -10,6 +10,9 @@ import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import billingRoutes from "./routes/billing";
+import generationRoutes from "./routes/generation";
+import { handleGenerationBatch, type GenerationMessage } from "./queue";
+import type { Env } from "./env";
 
 const app = new Hono<AppEnv>();
 
@@ -55,6 +58,7 @@ app.route("/", messageRoutes);
 app.route("/", taskRoutes);
 app.route("/", assetRoutes);
 app.route("/", billingRoutes);
+app.route("/", generationRoutes);
 
 // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
 // endpoint returns index.html with a 200 and the client parses HTML as JSON.
@@ -64,4 +68,11 @@ app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
 app.onError(onError);
 
-export default app;
+export { GenerationJob } from "./durable/GenerationJob";
+
+export default {
+  fetch: app.fetch,
+  /** Queue consumer for long-running 3D generation. */
+  queue: (batch: MessageBatch<GenerationMessage>, env: Env) =>
+    handleGenerationBatch(batch, env),
+};

@@ -8673,6 +8673,10 @@ function taskId() {
   return id("task");
 }
 __name(taskId, "taskId");
+function jobId() {
+  return id("job");
+}
+__name(jobId, "jobId");
 function secureId() {
   return crypto.randomUUID();
 }
@@ -9649,6 +9653,343 @@ async function updateSubscription(db, subscription, tier) {
 __name(updateSubscription, "updateSubscription");
 var billing_default = billing;
 
+// worker/routes/generation.ts
+var generation = new Hono2();
+var generateSchema = external_exports.object({
+  prompt: external_exports.string().min(1, "Prompt is required").max(5e3),
+  mode: external_exports.enum(["Image", "Video", "3D", "CAD"]),
+  projectId: external_exports.string().max(100).optional(),
+  category: external_exports.string().max(100).optional(),
+  styles: external_exports.array(external_exports.string().max(50)).max(20).default([]),
+  colorPalette: external_exports.string().max(200).default(""),
+  budgetLevel: external_exports.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium"),
+  cameraView: external_exports.string().max(100).optional(),
+  lightingMood: external_exports.string().max(200).optional(),
+  materials: external_exports.array(external_exports.string().max(50)).max(20).optional(),
+  spatial: external_exports.object({
+    width: external_exports.number().positive().max(1e4).optional(),
+    depth: external_exports.number().positive().max(1e4).optional(),
+    height: external_exports.number().positive().max(1e4).optional(),
+    capacity: external_exports.number().int().positive().max(1e6).optional()
+  }).strict().optional()
+}).strict();
+generation.use("/api/generate", rateLimit("RL_GENERATION"));
+generation.use("/api/iterate", rateLimit("RL_GENERATION"));
+generation.post("/api/generate", async (c) => {
+  const body = await parseBody2(await c.req.json().catch(() => null), generateSchema);
+  const userId = c.get("userId");
+  if (body.projectId) {
+    await ownedProject(c.env.DB, body.projectId, userId);
+  }
+  if (body.mode === "Image") {
+    const result = await generateImage(c, body);
+    if (!result.success) {
+      throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
+    }
+    return c.json({ success: true, mode: "Image", result: result.output });
+  }
+  if (body.mode === "3D" || body.mode === "CAD") {
+    return c.json(await enqueue3D(c, body), 202);
+  }
+  throw serviceUnavailable(
+    "Video generation is not available yet. Image and 3D modes are supported."
+  );
+});
+async function enqueue3D(c, body) {
+  if (!c.env.MESHY_API_KEY) {
+    throw serviceUnavailable("3D generation is not configured");
+  }
+  const userId = c.get("userId");
+  const id2 = jobId();
+  const prompt = buildCombinedPrompt(body);
+  const refined = await refinePrompt(c, prompt);
+  const timestamp = now();
+  await c.env.DB.prepare(
+    `INSERT INTO generation_jobs (id, user_id, project_id, mode, status, prompt, refined_prompt, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`
+  ).bind(id2, userId, body.projectId ?? null, body.mode, prompt, refined, timestamp, timestamp).run();
+  await c.env.GENERATION_QUEUE.send({ jobId: id2, userId, prompt: refined });
+  return { success: true, mode: body.mode, jobId: id2, status: "queued" };
+}
+__name(enqueue3D, "enqueue3D");
+generation.get("/api/generate/jobs/:id", async (c) => {
+  const row = await c.env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ?"
+  ).bind(c.req.param("id"), c.get("userId")).first();
+  if (!row) throw notFound("Job not found");
+  return c.json({
+    id: row.id,
+    mode: row.mode,
+    status: row.status,
+    prompt: row.refined_prompt,
+    url: row.r2_key ? `/api/assets/${row.r2_key}` : null,
+    error: row.error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  });
+});
+generation.get("/api/generate/jobs", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50"
+  ).bind(c.get("userId")).all();
+  return c.json(
+    results.map((row) => ({
+      id: row.id,
+      mode: row.mode,
+      status: row.status,
+      url: row.r2_key ? `/api/assets/${row.r2_key}` : null,
+      error: row.error,
+      createdAt: row.created_at
+    }))
+  );
+});
+var iterateSchema = external_exports.object({
+  projectId: external_exports.string().min(1, "Project ID is required").max(100),
+  basePrompt: external_exports.string().min(1, "Base prompt is required").max(5e3),
+  changes: external_exports.string().min(1, "Changes description is required").max(2e3),
+  mode: external_exports.enum(["Image", "Video", "3D", "CAD"]).default("Image"),
+  category: external_exports.string().max(100).optional(),
+  styles: external_exports.array(external_exports.string().max(50)).max(20).default([]),
+  budgetLevel: external_exports.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium")
+}).strict();
+generation.post("/api/iterate", async (c) => {
+  const body = await parseBody2(await c.req.json().catch(() => null), iterateSchema);
+  const userId = c.get("userId");
+  const project = await ownedProject(c.env.DB, body.projectId, userId);
+  const options = {
+    prompt: `${body.basePrompt}
+
+Apply these changes: ${body.changes}`,
+    mode: body.mode,
+    category: body.category,
+    styles: body.styles,
+    budgetLevel: body.budgetLevel
+  };
+  if (body.mode === "3D" || body.mode === "CAD") {
+    const queued = await enqueue3D(c, { ...options, colorPalette: "", projectId: project.id });
+    return c.json(queued, 202);
+  }
+  if (body.mode !== "Image") {
+    throw serviceUnavailable("Video iteration is not available yet.");
+  }
+  const result = await generateImage(c, { ...options, colorPalette: "" });
+  if (!result.success) {
+    throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");
+  }
+  const version = await createVersion(
+    c.env.DB,
+    project.id,
+    userId,
+    `Iteration: ${body.changes.slice(0, 100)}${body.changes.length > 100 ? "..." : ""}`
+  );
+  return c.json({
+    success: true,
+    mode: body.mode,
+    result: result.output,
+    iteration: { basePrompt: body.basePrompt, changes: body.changes, timestamp: now() },
+    version: { id: version.id, version: version.version }
+  });
+});
+var generation_default = generation;
+
+// worker/services/meshy.ts
+var MESHY_API = "https://api.meshy.ai/openapi";
+async function meshyRequest(apiKey, path, init = {}) {
+  const response = await fetch(`${MESHY_API}${path}`, {
+    method: init.method ?? "GET",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: init.body ? JSON.stringify(init.body) : void 0
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    console.error(`Meshy ${path} failed: ${response.status} ${detail}`);
+    const retryable = response.status === 429 || response.status >= 500;
+    throw new ApiError(
+      retryable ? 503 : 502,
+      retryable ? "3D generation is busy. The job will be retried." : "3D generation rejected the request."
+    );
+  }
+  return await response.json();
+}
+__name(meshyRequest, "meshyRequest");
+async function createTextTo3DTask(apiKey, params) {
+  const result = await meshyRequest(apiKey, "/v2/text-to-3d", {
+    method: "POST",
+    body: {
+      mode: "preview",
+      prompt: params.prompt.slice(0, 600),
+      art_style: params.artStyle ?? "realistic",
+      should_remesh: true,
+      ...params.seed !== void 0 ? { seed: params.seed } : {}
+    }
+  });
+  return result.result;
+}
+__name(createTextTo3DTask, "createTextTo3DTask");
+async function createImageTo3DTask(apiKey, params) {
+  const result = await meshyRequest(apiKey, "/v1/image-to-3d", {
+    method: "POST",
+    body: {
+      image_url: params.imageUrl,
+      enable_pbr: true,
+      should_remesh: true
+    }
+  });
+  return result.result;
+}
+__name(createImageTo3DTask, "createImageTo3DTask");
+async function getTextTo3DTask(apiKey, taskId2) {
+  return meshyRequest(apiKey, `/v2/text-to-3d/${taskId2}`);
+}
+__name(getTextTo3DTask, "getTextTo3DTask");
+async function getImageTo3DTask(apiKey, taskId2) {
+  return meshyRequest(apiKey, `/v1/image-to-3d/${taskId2}`);
+}
+__name(getImageTo3DTask, "getImageTo3DTask");
+
+// worker/queue.ts
+async function handleGenerationBatch(batch, env) {
+  for (const message of batch.messages) {
+    try {
+      await startJob(message.body, env);
+      message.ack();
+    } catch (error) {
+      console.error(`Failed to start job ${message.body.jobId}:`, error);
+      if (message.attempts >= 3) {
+        await env.DB.prepare(
+          "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?"
+        ).bind("Could not start 3D generation", (/* @__PURE__ */ new Date()).toISOString(), message.body.jobId).run();
+        message.ack();
+      } else {
+        message.retry({ delaySeconds: 10 * message.attempts });
+      }
+    }
+  }
+}
+__name(handleGenerationBatch, "handleGenerationBatch");
+async function startJob(job, env) {
+  const apiKey = env.MESHY_API_KEY;
+  if (!apiKey) throw new Error("MESHY_API_KEY is not configured");
+  const kind = job.imageUrl ? "image" : "text";
+  const providerTaskId = job.imageUrl ? await createImageTo3DTask(apiKey, { imageUrl: job.imageUrl }) : await createTextTo3DTask(apiKey, { prompt: job.prompt });
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET status = 'running', provider = 'meshy', provider_job_id = ?, updated_at = ? WHERE id = ?"
+  ).bind(providerTaskId, (/* @__PURE__ */ new Date()).toISOString(), job.jobId).run();
+  const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.jobId));
+  await stub.fetch("https://do/start", {
+    method: "POST",
+    body: JSON.stringify({
+      jobId: job.jobId,
+      userId: job.userId,
+      providerTaskId,
+      kind
+    })
+  });
+}
+__name(startJob, "startJob");
+
+// worker/durable/GenerationJob.ts
+var STATE_KEY = "job";
+var POLL_SCHEDULE = [15e3, 15e3, 2e4, 2e4, 3e4, 3e4, 45e3, 6e4];
+var MAX_ATTEMPTS = 40;
+var GenerationJob = class {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+  state;
+  env;
+  static {
+    __name(this, "GenerationJob");
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/start" && request.method === "POST") {
+      const job = await request.json();
+      await this.state.storage.put(STATE_KEY, { ...job, attempts: 0 });
+      await this.state.storage.setAlarm(Date.now() + POLL_SCHEDULE[0]);
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/status") {
+      const job = await this.state.storage.get(STATE_KEY);
+      return Response.json({ job: job ?? null });
+    }
+    return new Response("Not found", { status: 404 });
+  }
+  async alarm() {
+    const job = await this.state.storage.get(STATE_KEY);
+    if (!job) return;
+    const apiKey = this.env.MESHY_API_KEY;
+    if (!apiKey) {
+      await this.fail(job, "3D generation is not configured");
+      return;
+    }
+    let task;
+    try {
+      task = job.kind === "text" ? await getTextTo3DTask(apiKey, job.providerTaskId) : await getImageTo3DTask(apiKey, job.providerTaskId);
+    } catch (error) {
+      console.error(`Job ${job.jobId} poll failed:`, error);
+      await this.reschedule(job);
+      return;
+    }
+    if (task.status === "SUCCEEDED") {
+      await this.succeed(job, task);
+      return;
+    }
+    if (task.status === "FAILED" || task.status === "CANCELED") {
+      await this.fail(job, task.task_error?.message ?? "3D generation failed");
+      return;
+    }
+    await this.reschedule(job);
+  }
+  async reschedule(job) {
+    const attempts = job.attempts + 1;
+    if (attempts >= MAX_ATTEMPTS) {
+      await this.fail(job, "3D generation timed out");
+      return;
+    }
+    await this.state.storage.put(STATE_KEY, { ...job, attempts });
+    const delay = POLL_SCHEDULE[Math.min(attempts, POLL_SCHEDULE.length - 1)];
+    await this.state.storage.setAlarm(Date.now() + delay);
+  }
+  /** Copy the finished model into R2 so it survives the provider's retention. */
+  async succeed(job, task) {
+    const modelUrl = task.model_urls?.glb ?? task.model_urls?.obj;
+    if (!modelUrl) {
+      await this.fail(job, "3D generation returned no model");
+      return;
+    }
+    try {
+      const response = await fetch(modelUrl);
+      if (!response.ok) throw new Error(`Model download failed: ${response.status}`);
+      const key = `users/${job.userId}/models/${job.jobId}.glb`;
+      await this.env.BUCKET.put(key, response.body, {
+        httpMetadata: {
+          contentType: "model/gltf-binary",
+          cacheControl: "public, max-age=31536000, immutable"
+        },
+        customMetadata: { userId: job.userId, jobId: job.jobId }
+      });
+      await this.env.DB.prepare(
+        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, updated_at = ? WHERE id = ?"
+      ).bind(key, (/* @__PURE__ */ new Date()).toISOString(), job.jobId).run();
+      await this.state.storage.deleteAll();
+    } catch (error) {
+      console.error(`Job ${job.jobId} store failed:`, error);
+      await this.fail(job, "Could not store the generated model");
+    }
+  }
+  async fail(job, message) {
+    await this.env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?"
+    ).bind(message, (/* @__PURE__ */ new Date()).toISOString(), job.jobId).run();
+    await this.state.storage.deleteAll();
+  }
+};
+
 // worker/index.ts
 var app = new Hono2();
 app.use(
@@ -9676,9 +10017,14 @@ app.route("/", messages_default);
 app.route("/", tasks_default);
 app.route("/", assets_default);
 app.route("/", billing_default);
+app.route("/", generation_default);
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 app.onError(onError);
-var worker_default = app;
+var worker_default = {
+  fetch: app.fetch,
+  /** Queue consumer for long-running 3D generation. */
+  queue: /* @__PURE__ */ __name((batch, env) => handleGenerationBatch(batch, env), "queue")
+};
 
 // node_modules/wrangler/templates/middleware/middleware-ensure-req-body-drained.ts
 var drainBody = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx) => {
@@ -9727,7 +10073,7 @@ var jsonError = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx)
 }, "jsonError");
 var middleware_miniflare3_json_error_default = jsonError;
 
-// .wrangler/tmp/bundle-qN5t56/middleware-insertion-facade.js
+// .wrangler/tmp/bundle-TzkdHW/middleware-insertion-facade.js
 var __INTERNAL_WRANGLER_MIDDLEWARE__ = [
   middleware_ensure_req_body_drained_default,
   middleware_miniflare3_json_error_default
@@ -9759,7 +10105,7 @@ function __facade_invoke__(request, env, ctx, dispatch, finalMiddleware) {
 }
 __name(__facade_invoke__, "__facade_invoke__");
 
-// .wrangler/tmp/bundle-qN5t56/middleware-loader.entry.ts
+// .wrangler/tmp/bundle-TzkdHW/middleware-loader.entry.ts
 var __Facade_ScheduledController__ = class ___Facade_ScheduledController__ {
   constructor(scheduledTime, cron, noRetry) {
     this.scheduledTime = scheduledTime;
@@ -9858,6 +10204,7 @@ if (typeof middleware_insertion_facade_default === "object") {
 }
 var middleware_loader_entry_default = WRAPPED_ENTRY;
 export {
+  GenerationJob,
   __INTERNAL_WRANGLER_MIDDLEWARE__,
   middleware_loader_entry_default as default
 };

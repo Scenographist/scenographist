@@ -29,6 +29,30 @@ bucket_name = "scenographist-assets"
 [ai]
 binding = "AI"
 
+# 3D generation runs for minutes, so requests enqueue a job and return a job id.
+[[queues.producers]]
+binding = "GENERATION_QUEUE"
+queue = "scenographist-generation"
+
+[[queues.consumers]]
+queue = "scenographist-generation"
+max_batch_size = 5
+max_batch_timeout = 5
+# The consumer only starts the provider task; the Durable Object polls it.
+# Three attempts is enough to ride out a provider blip without looping.
+max_retries = 3
+dead_letter_queue = "scenographist-generation-dlq"
+
+# One object per job owns that job's polling loop, so a duplicate queue
+# delivery cannot start a second poller for the same job.
+[[durable_objects.bindings]]
+name = "GENERATION_JOB"
+class_name = "GenerationJob"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GenerationJob"]
+
 # Per-endpoint rate limiting. Unlike an in-memory Map these are enforced
 # across every isolate in every colo, and survive restarts.
 [[unsafe.bindings]]
