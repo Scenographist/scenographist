@@ -9,6 +9,7 @@ import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
+import billingRoutes from "./routes/billing";
 
 const app = new Hono<AppEnv>();
 
@@ -53,6 +54,7 @@ app.route("/", projectRoutes);
 app.route("/", messageRoutes);
 app.route("/", taskRoutes);
 app.route("/", assetRoutes);
+app.route("/", billingRoutes);
 
 // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
 // endpoint returns index.html with a 200 and the client parses HTML as JSON.

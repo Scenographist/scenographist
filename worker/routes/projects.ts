@@ -109,9 +109,24 @@ projects.get("/api/projects/:id", async (c) => {
   return c.json(toProject(row));
 });
 
+/** Plan ordering, for comparing a requested chatType against what's paid for. */
+const TIER_RANK: Record<string, number> = { concept: 0, studio: 1, production: 2 };
+
 projects.post("/api/projects", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), createProjectSchema);
   const userId = c.get("userId");
+  const user = c.get("user");
+
+  // chatType selects the generation tier, so it has to be checked against the
+  // subscription the Stripe webhook recorded. The Express build took whatever
+  // the client sent, which made Production free for the asking.
+  if (TIER_RANK[body.chatType] > TIER_RANK[user.subscriptionTier]) {
+    throw new ApiError(
+      403,
+      `The ${body.chatType} tier requires a matching subscription. Your current plan is ${user.subscriptionTier}.`,
+    );
+  }
+
   const id = projectId();
   const timestamp = now();
 

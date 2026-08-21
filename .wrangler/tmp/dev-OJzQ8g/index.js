@@ -8916,9 +8916,17 @@ projects.get("/api/projects/:id", async (c) => {
   const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
   return c.json(toProject(row));
 });
+var TIER_RANK = { concept: 0, studio: 1, production: 2 };
 projects.post("/api/projects", async (c) => {
   const body = await parseBody2(await c.req.json().catch(() => null), createProjectSchema);
   const userId = c.get("userId");
+  const user = c.get("user");
+  if (TIER_RANK[body.chatType] > TIER_RANK[user.subscriptionTier]) {
+    throw new ApiError(
+      403,
+      `The ${body.chatType} tier requires a matching subscription. Your current plan is ${user.subscriptionTier}.`
+    );
+  }
   const id2 = projectId();
   const timestamp = now();
   const row = await c.env.DB.prepare(
@@ -9441,6 +9449,206 @@ assets.get("/api/assets/*", async (c) => {
 });
 var assets_default = assets;
 
+// worker/services/stripe.ts
+var STRIPE_API = "https://api.stripe.com/v1";
+async function stripeRequest(secretKey, path, init = {}) {
+  const response = await fetch(`${STRIPE_API}${path}`, {
+    method: init.method ?? "GET",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    body: init.body ? new URLSearchParams(init.body).toString() : void 0
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    console.error(`Stripe ${path} failed: ${response.status} ${detail}`);
+    throw new ApiError(502, "Payment provider request failed");
+  }
+  return await response.json();
+}
+__name(stripeRequest, "stripeRequest");
+async function verifyWebhookSignature(payload, header, secret, toleranceSeconds = 300) {
+  const parts = new Map(
+    header.split(",").map((part) => {
+      const [key2, ...rest] = part.trim().split("=");
+      return [key2, rest.join("=")];
+    })
+  );
+  const timestamp = parts.get("t");
+  const signature = parts.get("v1");
+  if (!timestamp || !signature) {
+    throw new ApiError(400, "Invalid signature header");
+  }
+  const age = Math.abs(Math.floor(Date.now() / 1e3) - Number(timestamp));
+  if (!Number.isFinite(age) || age > toleranceSeconds) {
+    throw new ApiError(400, "Signature timestamp outside tolerance");
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${timestamp}.${payload}`)
+  );
+  const expected = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (!timingSafeEqual(expected, signature)) {
+    throw new ApiError(400, "Signature mismatch");
+  }
+  return JSON.parse(payload);
+}
+__name(verifyWebhookSignature, "verifyWebhookSignature");
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+__name(timingSafeEqual, "timingSafeEqual");
+async function createCheckoutSession(secretKey, params) {
+  const body = {
+    mode: "subscription",
+    "line_items[0][price]": params.priceId,
+    "line_items[0][quantity]": "1",
+    success_url: params.successUrl,
+    cancel_url: params.cancelUrl,
+    // Carried through to the webhook so the subscription can be attributed to
+    // a user without trusting anything the client sends back.
+    "metadata[userId]": params.userId,
+    "subscription_data[metadata][userId]": params.userId
+  };
+  if (params.customerId) {
+    body.customer = params.customerId;
+  } else if (params.email) {
+    body.customer_email = params.email;
+  }
+  return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body });
+}
+__name(createCheckoutSession, "createCheckoutSession");
+async function createPortalSession(secretKey, customerId, returnUrl) {
+  return stripeRequest(secretKey, "/billing_portal/sessions", {
+    method: "POST",
+    body: { customer: customerId, return_url: returnUrl }
+  });
+}
+__name(createPortalSession, "createPortalSession");
+async function listPrices(secretKey) {
+  return stripeRequest(secretKey, "/prices?active=true&expand[]=data.product&limit=20");
+}
+__name(listPrices, "listPrices");
+function tierFromLookupKey(lookupKey) {
+  switch (lookupKey) {
+    case "production":
+      return "production";
+    case "studio":
+      return "studio";
+    default:
+      return "concept";
+  }
+}
+__name(tierFromLookupKey, "tierFromLookupKey");
+
+// worker/routes/billing.ts
+var billing = new Hono2();
+function requireStripe(secret) {
+  if (!secret) throw serviceUnavailable("Billing is not configured");
+  return secret;
+}
+__name(requireStripe, "requireStripe");
+billing.get("/api/stripe/prices", async (c) => {
+  const prices = await listPrices(requireStripe(c.env.STRIPE_SECRET_KEY));
+  return c.json(prices);
+});
+var checkoutSchema = external_exports.object({ priceId: external_exports.string().min(1).max(200) }).strict();
+billing.post("/api/stripe/checkout", async (c) => {
+  const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
+  const user = c.get("user");
+  const body = await parseBody2(await c.req.json().catch(() => null), checkoutSchema);
+  const origin = new URL(c.req.url).origin;
+  const session = await createCheckoutSession(secret, {
+    priceId: body.priceId,
+    successUrl: `${origin}/projects?checkout=success`,
+    cancelUrl: `${origin}/projects?checkout=cancelled`,
+    customerId: user.stripeCustomerId,
+    email: user.email,
+    userId: user.id
+  });
+  return c.json({ url: session.url });
+});
+billing.post("/api/stripe/portal", async (c) => {
+  const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
+  const user = c.get("user");
+  if (!user.stripeCustomerId) {
+    throw badRequest("No billing account yet. Subscribe to a plan first.");
+  }
+  const origin = new URL(c.req.url).origin;
+  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/projects`);
+  return c.json({ url: session.url });
+});
+billing.post("/api/stripe/webhook", async (c) => {
+  const secret = c.env.STRIPE_WEBHOOK_SECRET;
+  if (!secret) throw serviceUnavailable("Billing is not configured");
+  const signature = c.req.header("stripe-signature");
+  if (!signature) throw badRequest("Missing stripe-signature header");
+  const payload = await c.req.text();
+  const event = await verifyWebhookSignature(payload, signature, secret);
+  await handleEvent(c.env.DB, event);
+  return c.json({ received: true });
+});
+async function handleEvent(db, event) {
+  switch (event.type) {
+    case "checkout.session.completed": {
+      const session = event.data.object;
+      const userId = session.metadata?.userId;
+      if (!userId || !session.customer) break;
+      await db.prepare("UPDATE users SET stripe_customer_id = ?, updated_at = ? WHERE id = ?").bind(session.customer, now(), userId).run();
+      break;
+    }
+    case "customer.subscription.created":
+    case "customer.subscription.updated": {
+      const subscription = event.data.object;
+      const lookupKey = subscription.items?.data?.[0]?.price?.lookup_key ?? null;
+      const active = subscription.status === "active" || subscription.status === "trialing";
+      const tier = active ? tierFromLookupKey(lookupKey) : "concept";
+      await updateSubscription(db, subscription, tier);
+      break;
+    }
+    case "customer.subscription.deleted": {
+      const subscription = event.data.object;
+      await updateSubscription(db, { ...subscription, status: "canceled" }, "concept");
+      break;
+    }
+    default:
+      break;
+  }
+}
+__name(handleEvent, "handleEvent");
+async function updateSubscription(db, subscription, tier) {
+  const { customer, status, metadata } = subscription;
+  if (customer) {
+    const result = await db.prepare(
+      "UPDATE users SET subscription_tier = ?, subscription_status = ?, updated_at = ? WHERE stripe_customer_id = ?"
+    ).bind(tier, status ?? null, now(), customer).run();
+    if (result.meta.changes) return;
+  }
+  if (metadata?.userId) {
+    await db.prepare(
+      "UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), subscription_tier = ?, subscription_status = ?, updated_at = ? WHERE id = ?"
+    ).bind(customer ?? null, tier, status ?? null, now(), metadata.userId).run();
+    return;
+  }
+  console.error("Subscription event could not be attributed to a user", { customer, status });
+}
+__name(updateSubscription, "updateSubscription");
+var billing_default = billing;
+
 // worker/index.ts
 var app = new Hono2();
 app.use(
@@ -9467,6 +9675,7 @@ app.route("/", projects_default);
 app.route("/", messages_default);
 app.route("/", tasks_default);
 app.route("/", assets_default);
+app.route("/", billing_default);
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 app.onError(onError);
 var worker_default = app;

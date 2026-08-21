@@ -18,6 +18,8 @@ export default defineConfig({
         bindings: {
           ENVIRONMENT: "test",
           SESSION_SECRET: "test-secret",
+          STRIPE_SECRET_KEY: "sk_test_not_a_real_key",
+          STRIPE_WEBHOOK_SECRET: "whsec_test_secret",
           TEST_MIGRATIONS: migrations,
         },
       },
