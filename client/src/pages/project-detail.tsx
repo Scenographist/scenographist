@@ -530,63 +530,6 @@ export default function ProjectDetail() {
     setShareDialogOpen(false);
   };
   
-  // Animate mutation - calls /api/animate for image-to-video
-  const animateMutation = useMutation({
-    mutationFn: async (data: { imageBase64: string; animationDescription: string }) => {
-      const response = await apiRequest("POST", "/api/animate", {
-        imageBase64: data.imageBase64,
-        animationDescription: data.animationDescription,
-        duration: 5,
-        fps: 24,
-      });
-      return response.json();
-    },
-    onSuccess: async (result) => {
-      if (result.success && result.result?.base64) {
-        const videoOutput: AIOutput = {
-          id: `video-${Date.now()}`,
-          type: "video",
-          url: result.result.base64,
-          prompt: result.result.refinedPrompt || "Animated version",
-          format: "mp4",
-        };
-        
-        const chatId = selectedChatId || projectChats?.[0]?.id;
-        if (!chatId) {
-          toast({ title: "No chat available", description: "Please start a conversation first.", variant: "destructive" });
-          return;
-        }
-        
-        const aiMessage: InsertChatMessage = {
-          projectId: projectId || "",
-          chatId: chatId,
-          role: "assistant",
-          content: "Here's your animated video:",
-          outputs: [videoOutput],
-        };
-        
-        await apiRequest("POST", `/api/chats/${chatId}/messages`, aiMessage);
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/chats", chatId, "messages"] });
-        
-        toast({ title: "Animation complete!", description: "Your video has been generated." });
-      } else {
-        toast({ 
-          title: "Animation failed", 
-          description: result.error || "Could not create animation. The service may be temporarily unavailable.",
-          variant: "destructive"
-        });
-      }
-    },
-    onError: (error: Error) => {
-      toast({ 
-        title: "Animation error", 
-        description: error.message || "Failed to create animation",
-        variant: "destructive"
-      });
-    },
-  });
-
   // Iterate mutation - calls /api/iterate for design refinement
   const iterateMutation = useMutation({
     mutationFn: async (data: { basePrompt: string; changes: string }) => {
@@ -648,12 +591,18 @@ export default function ProjectDetail() {
     },
   });
 
-  // Action handlers for AI outputs
-  const handleAnimateOutput = async (output: { prompt: string; url: string }) => {
-    toast({ title: "Starting animation...", description: "Converting your image to video. This may take a moment." });
-    animateMutation.mutate({
-      imageBase64: output.url,
-      animationDescription: `Animate this scene: ${output.prompt}. Add subtle camera movement and atmospheric motion.`,
+  /**
+   * Animation is not available on the Workers backend.
+   *
+   * The previous implementation ran an ffmpeg pan-and-zoom over the still
+   * image — a Ken Burns effect, not AI animation, despite what the button
+   * implied. Rather than call an endpoint that returns 503, say so up front.
+   */
+  const handleAnimateOutput = async (_output: { prompt: string; url: string }) => {
+    toast({
+      title: "Animation isn't available yet",
+      description:
+        "Image-to-video is being rebuilt on a real generation provider. Try Reiterate to refine the image instead.",
     });
   };
   

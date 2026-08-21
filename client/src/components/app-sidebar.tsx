@@ -64,6 +64,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { Project, ProjectCategory } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -74,17 +75,26 @@ const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: s
 };
 
 
-const mockUser = {
-  id: "user-1",
-  name: "Alex Designer",
-  email: "alex@scenographist.com",
-  avatar: "AD",
-};
+/** Initials for the avatar, falling back to the email, then to a neutral mark. */
+function initialsFor(user: { firstName?: string | null; lastName?: string | null; email?: string | null }): string {
+  const initials = `${user.firstName?.[0] ?? ""}${user.lastName?.[0] ?? ""}`.trim();
+  if (initials) return initials.toUpperCase();
+  return user.email?.[0]?.toUpperCase() ?? "?";
+}
+
+function displayNameFor(user: { firstName?: string | null; lastName?: string | null; email?: string | null }): string {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
+  return name || user.email || "Your account";
+}
 
 export function AppSidebar() {
   const [location] = useLocation();
   const [visibleCount, setVisibleCount] = useState(5);
   const [searchQuery, setSearchQuery] = useState("");
+  // Previously a hardcoded `mockUser` ("Alex Designer") was rendered here
+  // unconditionally, so every signed-in user saw someone else's name and email
+  // in their own sidebar.
+  const { user } = useAuth();
 
   const { data: projects = [], isLoading } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -398,12 +408,14 @@ export function AppSidebar() {
             >
               <Avatar className="h-8 w-8">
                 <AvatarFallback className="bg-primary text-primary-foreground text-xs">
-                  {mockUser.avatar}
+                  {user ? initialsFor(user) : "?"}
                 </AvatarFallback>
               </Avatar>
               <div className="flex flex-col min-w-0 flex-1 text-left">
-                <span className="text-sm font-medium truncate">{mockUser.name}</span>
-                <span className="text-xs text-muted-foreground truncate">{mockUser.email}</span>
+                <span className="text-sm font-medium truncate">{user ? displayNameFor(user) : "Loading…"}</span>
+                {user?.email && (
+                  <span className="text-xs text-muted-foreground truncate">{user.email}</span>
+                )}
               </div>
               <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
             </button>

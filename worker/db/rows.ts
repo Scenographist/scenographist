@@ -1,0 +1,231 @@
+/**
+ * Row <-> domain mapping for D1.
+ *
+ * D1 is SQLite, so structured fields are stored as JSON text and columns are
+ * snake_case. The client already consumes the camelCase shapes in
+ * shared/schema.ts, so every read goes through a mapper here rather than
+ * leaking column names into API responses.
+ */
+import type {
+  Project,
+  ProjectChat,
+  ChatMessage,
+  ProjectVersion,
+  Task,
+  Sprint,
+  DesignIntent,
+  SpatialConstraints,
+  FileAttachment,
+  AIOutput,
+  ProjectCategory,
+  ProjectStatus,
+  ChatType,
+  TaskStatus,
+  TaskPriority,
+} from "@shared/schema";
+import type { SessionUser } from "../env";
+
+/** Parse a JSON text column, falling back rather than throwing on bad data. */
+function parseJson<T>(value: string | null | undefined, fallback: T): T {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export interface UserRow {
+  id: string;
+  email: string | null;
+  password_hash: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  profile_image_url: string | null;
+  google_id: string | null;
+  twitter_id: string | null;
+  auth_provider: string | null;
+  stripe_customer_id: string | null;
+  subscription_tier: string;
+  subscription_status: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Public user shape. Deliberately omits password_hash so it cannot be
+ * serialized into a response by accident.
+ */
+export function toSessionUser(row: UserRow): SessionUser {
+  return {
+    id: row.id,
+    email: row.email,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    profileImageUrl: row.profile_image_url,
+    subscriptionTier: (row.subscription_tier as SessionUser["subscriptionTier"]) ?? "concept",
+    stripeCustomerId: row.stripe_customer_id,
+  };
+}
+
+export interface ProjectRow {
+  id: string;
+  user_id: string;
+  title: string;
+  category: string;
+  chat_type: string;
+  status: string;
+  design_intent: string;
+  spatial_constraints: string;
+  instructions: string | null;
+  last_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const DEFAULT_DESIGN_INTENT: DesignIntent = {
+  styles: [],
+  mood: "",
+  colorPalette: "",
+  budgetLevel: "medium",
+};
+
+export function toProject(row: ProjectRow): Project {
+  return {
+    id: row.id,
+    title: row.title,
+    category: row.category as ProjectCategory,
+    chatType: row.chat_type as ChatType,
+    status: row.status as ProjectStatus,
+    designIntent: parseJson<DesignIntent>(row.design_intent, DEFAULT_DESIGN_INTENT),
+    spatialConstraints: parseJson<SpatialConstraints>(row.spatial_constraints, {}),
+    instructions: row.instructions ?? undefined,
+    lastMessage: row.last_message ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface ProjectChatRow {
+  id: string;
+  project_id: string;
+  user_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export function toProjectChat(row: ProjectChatRow): ProjectChat {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface ChatMessageRow {
+  id: string;
+  chat_id: string;
+  project_id: string;
+  user_id: string;
+  role: string;
+  content: string;
+  attachments: string | null;
+  outputs: string | null;
+  created_at: string;
+}
+
+export function toChatMessage(row: ChatMessageRow): ChatMessage {
+  const attachments = parseJson<FileAttachment[] | null>(row.attachments, null);
+  const outputs = parseJson<AIOutput[] | null>(row.outputs, null);
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    chatId: row.chat_id,
+    role: row.role as "user" | "assistant",
+    content: row.content,
+    ...(attachments && attachments.length ? { attachments } : {}),
+    ...(outputs && outputs.length ? { outputs } : {}),
+    createdAt: row.created_at,
+  };
+}
+
+export interface ProjectVersionRow {
+  id: string;
+  project_id: string;
+  user_id: string;
+  version: number;
+  model_version: string;
+  description: string;
+  timestamp: string;
+}
+
+export function toProjectVersion(row: ProjectVersionRow): ProjectVersion {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    version: row.version,
+    modelVersion: row.model_version,
+    timestamp: row.timestamp,
+    description: row.description,
+  };
+}
+
+export interface TaskRow {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  sprint_id: string | null;
+  title: string;
+  description: string;
+  status: string;
+  priority: string;
+  assignee: string | null;
+  due_date: string | null;
+  tags: string;
+  story_points: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function toTask(row: TaskRow): Task {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    status: row.status as TaskStatus,
+    priority: row.priority as TaskPriority,
+    projectId: row.project_id ?? undefined,
+    sprintId: row.sprint_id ?? undefined,
+    assignee: row.assignee ?? undefined,
+    dueDate: row.due_date ?? undefined,
+    tags: parseJson<string[]>(row.tags, []),
+    storyPoints: row.story_points ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface SprintRow {
+  id: string;
+  user_id: string;
+  name: string;
+  goal: string | null;
+  start_date: string;
+  end_date: string;
+  status: string;
+  created_at: string;
+}
+
+export function toSprint(row: SprintRow): Sprint {
+  return {
+    id: row.id,
+    name: row.name,
+    goal: row.goal ?? undefined,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    status: row.status as Sprint["status"],
+  };
+}

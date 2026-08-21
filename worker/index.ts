@@ -1,0 +1,78 @@
+import { Hono } from "hono";
+import { secureHeaders } from "hono/secure-headers";
+import type { AppEnv } from "./env";
+import { onError } from "./lib/errors";
+import { requireAuth } from "./middleware/auth";
+import { rateLimit } from "./middleware/rateLimit";
+import authRoutes from "./routes/auth";
+import projectRoutes from "./routes/projects";
+import messageRoutes from "./routes/messages";
+import taskRoutes from "./routes/tasks";
+import assetRoutes from "./routes/assets";
+import billingRoutes from "./routes/billing";
+import generationRoutes from "./routes/generation";
+import { handleGenerationBatch, type GenerationMessage } from "./queue";
+import type { Env } from "./env";
+
+const app = new Hono<AppEnv>();
+
+/**
+ * Security headers on every response. Hono's built-in covers what the old
+ * Express middleware set by hand (nosniff, frame-deny, referrer policy) and
+ * adds a CSP.
+ */
+app.use(
+  "*",
+  secureHeaders({
+    xFrameOptions: "DENY",
+    xContentTypeOptions: "nosniff",
+    referrerPolicy: "strict-origin-when-cross-origin",
+    permissionsPolicy: { geolocation: [], microphone: [], camera: [] },
+  }),
+);
+
+/**
+ * Auth gate across the whole API surface, ahead of every route.
+ *
+ * This is deliberately deny-by-default: routes that should be reachable
+ * anonymously are named in PUBLIC_PATHS, so adding a new endpoint gets it
+ * protected automatically. The Express build inverted this — routes were open
+ * unless someone remembered to add a check, and nobody ever did.
+ */
+app.use("/api/*", requireAuth);
+
+/** Baseline throttle; auth and generation routes add their own tighter limits. */
+app.use("/api/*", rateLimit("RL_DEFAULT"));
+
+app.get("/api/health", (c) =>
+  c.json({
+    status: "ok",
+    environment: c.env.ENVIRONMENT,
+    timestamp: new Date().toISOString(),
+  }),
+);
+
+app.route("/", authRoutes);
+app.route("/", projectRoutes);
+app.route("/", messageRoutes);
+app.route("/", taskRoutes);
+app.route("/", assetRoutes);
+app.route("/", billingRoutes);
+app.route("/", generationRoutes);
+
+// Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
+// endpoint returns index.html with a 200 and the client parses HTML as JSON.
+// (This is exactly how the dashboard's POST to a nonexistent
+// /api/projects/:id/messages stayed invisible for so long.)
+app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
+
+app.onError(onError);
+
+export { GenerationJob } from "./durable/GenerationJob";
+
+export default {
+  fetch: app.fetch,
+  /** Queue consumer for long-running 3D generation. */
+  queue: (batch: MessageBatch<GenerationMessage>, env: Env) =>
+    handleGenerationBatch(batch, env),
+};

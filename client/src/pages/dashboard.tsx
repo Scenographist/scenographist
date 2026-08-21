@@ -77,7 +77,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
-import type { ProjectCategory, ChatType, DesignIntent, SpatialConstraints, Project } from "@shared/schema";
+import type { ProjectCategory, ChatType, DesignIntent, SpatialConstraints, Project, ProjectChat } from "@shared/schema";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -291,11 +291,26 @@ export default function Dashboard() {
     }
   }, [message]);
 
+  /**
+   * Create the project, its first chat, and send the opening message.
+   *
+   * All three steps live in mutationFn rather than being split across
+   * onSuccess. Previously the message POST ran in onSuccess and targeted
+   * `/api/projects/:id/messages`, an endpoint the server does not define: the
+   * project was created, the POST 404'd, TanStack Query routed the thrown
+   * error to onError, and the user saw "Failed to create project" over a
+   * project that had in fact been created — so retrying produced another
+   * orphan every time.
+   *
+   * Doing the work here means one loading state covers the whole sequence and
+   * a failure at any step is reported honestly.
+   */
   const createProjectMutation = useMutation({
     mutationFn: async () => {
       const cleanMessage = message.replace(/\[[^\]]+\]/g, '').trim();
       const projectTitle = cleanMessage.slice(0, 50) || "Untitled Project";
-      const response = await apiRequest("POST", "/api/projects", {
+
+      const projectRes = await apiRequest("POST", "/api/projects", {
         title: projectTitle,
         category: category || "set-design",
         chatType,
@@ -305,28 +320,33 @@ export default function Dashboard() {
         },
         spatialConstraints,
       });
-      return response.json() as Promise<Project>;
+      const project = (await projectRes.json()) as Project;
+
+      if (!message.trim()) return { project, messageSent: false };
+
+      const chatRes = await apiRequest("POST", `/api/projects/${project.id}/chats`, {
+        title: projectTitle,
+      });
+      const chat = (await chatRes.json()) as ProjectChat;
+
+      await apiRequest("POST", `/api/chats/${chat.id}/messages`, {
+        content: message,
+      });
+
+      return { project, messageSent: true };
     },
-    onSuccess: async (project) => {
+    onSuccess: ({ project }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-      
-      if (message.trim()) {
-        await apiRequest("POST", `/api/projects/${project.id}/messages`, {
-          content: message,
-        });
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", project.id, "messages"] });
-      }
-      
       toast({
         title: "Project created",
         description: `${project.title} has been created successfully.`,
       });
       setLocation(`/projects/${project.id}`);
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to create project. Please try again.",
+        title: "Couldn't create project",
+        description: error.message || "Something went wrong. Please try again.",
         variant: "destructive",
       });
     },

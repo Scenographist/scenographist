@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["worker/**/*", "shared/**/*"],
+  "exclude": ["node_modules", "dist", "client", "server"],
+  "compilerOptions": {
+    // Tests run under the workers vitest pool, which needs both the Workers
+    // runtime types and Node's (for reading migration files off disk).
+    "types": ["@cloudflare/workers-types", "node"],
+    "target": "es2022",
+    "lib": ["es2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "strict": true
+  }
+}
