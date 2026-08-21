@@ -66,6 +66,25 @@ generation.post("/api/generate", async (c) => {
 });
 
 /**
+ * Image-to-video.
+ *
+ * Kept as a route so the client gets an explanatory 503 rather than a 404, but
+ * deliberately not reimplemented. The Express version ran an ffmpeg zoompan
+ * filter to pan and zoom across a still image — a Ken Burns effect, not AI
+ * animation, and its own source comments said as much. There is no ffmpeg on
+ * Workers, and reproducing a procedural pan would restore a feature that never
+ * did what its button implied. Wiring a real image-to-video provider is the
+ * follow-up, alongside Meshy for 3D.
+ */
+generation.post("/api/animate", rateLimit("RL_GENERATION"), () => {
+  throw serviceUnavailable(
+    "Animation is not available yet. It previously produced a procedural pan " +
+      "over the still image rather than an AI-generated video; a real " +
+      "image-to-video provider is planned.",
+  );
+});
+
+/**
  * Queue a 3D job.
  *
  * Returns 202 with a job id immediately: generation takes minutes, so the

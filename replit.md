@@ -1,235 +1,183 @@
-# Scenographist Dashboard
+# Scenographist
 
 AI-powered scenography platform for set design, architecture, interior design, and film pre-visualization.
 
 ## Overview
 
-Scenographist is a professional SaaS dashboard that provides designers, scenographers, architects, and film pre-vis teams with AI-powered tools to create stunning concepts, renders, and CAD outputs.
+Scenographist gives designers, scenographers, architects, and film pre-vis teams AI-powered tools to create concepts, renders, and CAD outputs.
+
+The backend runs on Cloudflare Workers. An earlier Express/Replit implementation still exists under `server/` and is kept only as a reference during the migration; it is not the deployment target. See "Legacy Express server" at the end.
 
 ## Tech Stack
 
-- **Frontend**: React + TypeScript + Vite
-- **Styling**: Tailwind CSS + shadcn/ui components
-- **Routing**: wouter
-- **State Management**: React hooks + TanStack Query
-- **Backend**: Express.js
-- **Database**: PostgreSQL (Neon-backed via Replit)
-- **Authentication**: Replit Auth with OIDC (Google, GitHub, X/Twitter, Apple, Email)
-- **Storage**: In-memory (MemStorage) for projects, PostgreSQL for auth
+- **Frontend**: React + TypeScript + Vite, Tailwind CSS + shadcn/ui, wouter, TanStack Query
+- **Backend**: Cloudflare Workers + Hono
+- **Database**: Cloudflare D1 (SQLite)
+- **Object storage**: Cloudflare R2 (generated renders, 3D models, uploads)
+- **Inference**: Workers AI (Llama for prompt refinement, FLUX for images), optionally via AI Gateway
+- **3D generation**: Meshy, run asynchronously through Cloudflare Queues and a Durable Object
+- **Auth**: Server-side sessions in D1 — email/password (bcrypt), Google OAuth 2.0, X OAuth 2.0 with PKCE
+- **Billing**: Stripe Checkout and Billing Portal, with subscription state driven by webhooks
 
 ## Project Structure
 
 ```
-client/
-├── src/
-│   ├── components/
-│   │   ├── ui/          # shadcn/ui components
-│   │   ├── chat/        # Chat interface components
-│   │   ├── app-sidebar.tsx
-│   │   ├── theme-provider.tsx
-│   │   └── theme-toggle.tsx
-│   ├── pages/
-│   │   ├── dashboard.tsx
-│   │   ├── projects.tsx
-│   │   ├── new-project.tsx
-│   │   ├── project-detail.tsx
-│   │   └── not-found.tsx
-│   ├── lib/
-│   │   ├── mockData.ts  # Mock project data
-│   │   └── queryClient.ts
-│   └── App.tsx
-server/
-├── routes.ts            # API routes
-├── storage.ts           # In-memory storage
-├── db.ts                # PostgreSQL database connection
-├── stripeClient.ts      # Stripe credential management
-├── stripeService.ts     # Stripe service layer
-├── webhookHandlers.ts   # Stripe webhook processing
-├── seed-products.ts     # Script to create Stripe products
-├── services/
-│   └── aiGeneration.ts  # AI content generation service (OpenAI, Hugging Face, Zoo.dev)
+worker/
+├── index.ts              # Entry point: middleware, route mounting, queue consumer
+├── env.ts                # Binding and context types
+├── auth/
+│   ├── session.ts        # D1-backed sessions
+│   └── oauth.ts          # Shared OAuth state and PKCE helpers
 ├── middleware/
-│   └── security.ts      # Rate limiting, security headers, input sanitization
-├── replit_integrations/
-│   └── auth/            # Replit Auth OIDC integration
-│       ├── replitAuth.ts
-│       ├── storage.ts
-│       ├── routes.ts
-│       └── index.ts
-└── index.ts
-shared/
-└── schema.ts            # TypeScript types and schemas
+│   ├── auth.ts           # requireAuth (deny-by-default), requireTier
+│   └── rateLimit.ts      # Cloudflare rate-limit bindings
+├── routes/
+│   ├── auth.ts           # Register, login, logout, Google, X
+│   ├── projects.ts       # Projects, chats, versions
+│   ├── messages.ts       # Chat messages and AI turns
+│   ├── tasks.ts          # Tasks and sprints
+│   ├── generation.ts     # Image generation, 3D jobs, iteration
+│   ├── assets.ts         # R2 upload and download
+│   └── billing.ts        # Stripe checkout, portal, products, webhook
+├── services/
+│   ├── generation.ts     # Workers AI, prompt building, R2 storage
+│   ├── meshy.ts          # Text/image-to-3D provider
+│   └── stripe.ts         # Stripe REST client, webhook verification
+├── durable/
+│   └── GenerationJob.ts  # Polls a long-running 3D job via alarms
+├── queue.ts              # Queue consumer: starts provider tasks
+└── test/                 # Vitest suites (workers pool)
+client/src/               # React app (unchanged structure)
+shared/schema.ts          # Types shared by client and worker
+migrations/               # D1 schema migrations
+seeds/dev.sql             # Local development seed data
 ```
+
+## Local Development
+
+```bash
+npm install
+npm run db:migrate     # apply D1 migrations locally
+npm run db:seed        # load dev data (dev@scenographist.test / devpassword)
+npm run dev            # build the client, then run wrangler dev
+npm test               # vitest against local D1/R2
+npm run check          # typecheck client and worker
+```
+
+## Deployment
+
+```bash
+wrangler d1 create scenographist        # paste the id into wrangler.toml
+wrangler r2 bucket create scenographist-assets
+wrangler queues create scenographist-generation
+wrangler queues create scenographist-generation-dlq
+npm run db:migrate:remote
+npm run deploy
+```
+
+Secrets are set with `wrangler secret put` and never committed:
+
+| Secret | Purpose |
+| --- | --- |
+| `SESSION_SECRET` | Session signing |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in |
+| `X_CLIENT_ID` / `X_CLIENT_SECRET` | X sign-in |
+| `STRIPE_SECRET_KEY` | Checkout, portal, product listing |
+| `STRIPE_WEBHOOK_SECRET` | Webhook signature verification |
+| `MESHY_API_KEY` | 3D generation |
+
+`AI_GATEWAY_ID` is optional; setting it routes Workers AI calls through AI Gateway for caching and cost tracking.
 
 ## Authentication
 
-Native authentication system with multiple providers:
-- **Email/Password**: Registration and login with bcrypt password hashing (12 rounds)
-- **Google OAuth**: Sign in with Google using passport-google-oauth20
-- **X/Twitter OAuth**: Sign in with X using passport-twitter
-- **Session Storage**: PostgreSQL-backed sessions (1-week TTL via connect-pg-simple)
-- **User Persistence**: User data stored in PostgreSQL users table
+Sessions are stored in D1. The cookie carries 256 bits of random data; only its SHA-256 is stored, so a database dump cannot be replayed as a cookie.
 
-Auth Routes:
-- `POST /api/auth/register` - Register new user with email/password
-- `POST /api/auth/login` - Login with email/password
-- `GET /api/auth/google` - Initiate Google OAuth flow
-- `GET /api/auth/google/callback` - Google OAuth callback
-- `GET /api/auth/twitter` - Initiate X/Twitter OAuth flow
-- `GET /api/auth/twitter/callback` - X/Twitter OAuth callback
-- `GET /api/auth/user` - Returns authenticated user data
-- `POST /api/logout` - Destroys session and logs out user
+`requireAuth` is applied once across `/api/*` and is **deny-by-default** — routes must opt out through `PUBLIC_PATHS` in `worker/middleware/auth.ts`. A new endpoint is therefore protected unless someone deliberately exposes it.
 
-## Security Features
+Routes:
 
-- **Rate Limiting**: Auth endpoints (10 req/min), messages (30 req/min), default (100 req/min)
-- **Security Headers**: X-Frame-Options, X-XSS-Protection, X-Content-Type-Options, Referrer-Policy
-- **Input Sanitization**: Client-side (sanitize.ts) and server-side (sanitizeBody middleware)
-- **XSS Protection**: Script tag removal, javascript: protocol blocking
-- **Error Boundaries**: Graceful error handling prevents app crashes
-- **Session Persistence**: 24-hour auth session with secure storage
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/logout`
+- `GET /api/auth/user`
+- `GET /api/auth/google` → `GET /api/auth/google/callback`
+- `GET /api/auth/twitter` → `GET /api/auth/twitter/callback`
 
-## File Limits
+Google links an existing account by email only when Google reports the address verified. X's OAuth 2.0 user endpoint returns no email, so an X sign-in always creates its own account rather than guessing at a link.
 
-- Max message length: 10,000 characters
-- Max file size: 50 MB
-- Max files per upload: 10
+## Authorization
 
-## Routes
+Every user-owned table carries a `user_id` foreign key, and every query filters on it. Reading or mutating another user's record returns **404, not 403**, so endpoints cannot be used to confirm which ids exist.
 
-- `/dashboard` - Overview with stats, quick actions, and recent projects
-- `/projects` - Full project list with search/filter
-- `/projects/new` - Multi-step project creation wizard
-- `/projects/:id` - Project detail with chat interface
+## Rate Limiting
 
-## Chat Types
+Cloudflare rate-limit bindings, keyed by user id when authenticated and by `cf-connecting-ip` otherwise:
 
-1. **Concept** - Unlimited image renders, basic video, limited CAD
-2. **Studio** - High-fidelity images, unlimited SD video, full CAD
-3. **Production** - Team collaboration, custom features, priority support
+- Auth endpoints: 10/min
+- Generation endpoints: 30/min
+- Everything else: 100/min
 
-## Chat Interface Features
+Note that these use **fixed** windows, not sliding ones — a burst straddling a boundary is counted against two windows.
 
-### Action Buttons on Images
-AI-generated images display action buttons for quick iteration:
-- **Animate**: Calls `/api/animate` to convert the image to video animation using Hugging Face image-to-video models
-- **Reiterate**: Calls `/api/iterate` to generate a refined variation with user-specified changes
-- **Create CAD**: Populates prompt to generate a CAD version via `/api/generate` with mode: "CAD"
+## Limits
 
-These buttons trigger backend API calls directly for immediate generation.
+- Message content: 10,000 characters (enforced server-side)
+- Attachments per message: 10
+- Upload size: 25 MB
+- Attachments must reference an uploaded R2 object; data URLs are rejected
 
-### Initial Prompt Flow
-When creating a new project with an initial prompt:
-1. Prompt is stored in sessionStorage during project creation
-2. After navigating to project detail, a state machine handles auto-sending:
-   - `idle` → `read` (reads from sessionStorage)
-   - `read` → `creating_chat` or `sending`
-   - `creating_chat` → `sending` (after chat created)
-   - `sending` → `done` (after message sent)
+## API
 
-### Resources Panel
-Three sections for project files:
-- **AI Outputs**: Generated images, videos, 3D models, CAD files
-- **Human Outputs**: Sketches and references
-- **Uploaded Files**: Chat attachments
+### Projects, chats, messages
 
-### Parameters Panel
-Both New Project and Project Detail pages feature an identical Parameters panel for structured prompt insertion:
+- `GET|POST /api/projects`, `GET|PATCH|DELETE /api/projects/:id`
+- `GET|POST /api/projects/:id/chats`, `PATCH|DELETE /api/chats/:chatId`
+- `GET|POST /api/chats/:chatId/messages`
+- `GET|POST /api/projects/:id/versions`
 
-**Sections:**
-1. **Outputs Required**: Select generation modes (Image, Video, 3D, CAD)
-2. **Spatial Program**: Dimensions (width, depth, height), capacity, density
-3. **Material System**: Primary, secondary, accent, and sustainability materials
-4. **Lighting & Atmosphere**: Type, intensity, time of day
-5. **Visualization & Camera**: Camera view/angle selection
-6. **Color & Mood**: Dominant color and emotional mood
-7. **Design Style**: Hierarchical styles (primary, secondary, atmospheric, excluded)
+Creating a project checks the requested `chatType` against the subscription tier recorded by the Stripe webhook.
 
-**Parameter Format:**
-When "Insert to Prompt" is clicked, parameters are prepended as structured text:
-```
-Spatial Program:
-  Width: 25m
-  Depth: 20m
-  Height: 8m
+### Generation
 
-Lighting:
-  Type: natural
-  Time: golden hour
+- `POST /api/generate` — `Image` returns a result; `3D` and `CAD` return **202** with a `jobId`; `Video` returns 503 (see below)
+- `POST /api/iterate` — refine an existing design, recording a version
+- `GET /api/generate/jobs`, `GET /api/generate/jobs/:id` — poll job status
+- `POST /api/animate` — 503; see below
 
-Design Style:
-  Primary: minimalist, modern
-  Atmospheric: serene
-```
+Images are stored in R2 and returned as URLs. Nothing is returned as inline base64.
 
-Parameters are for prompt enhancement only, not persisted to database separately.
+**3D job lifecycle:** request → job row (`queued`) → queue consumer starts the Meshy task (`running`) → a Durable Object polls with backoff → model copied to R2 (`succeeded`) or `failed`. Jobs give up after roughly 20 minutes.
 
-## AI Generation
+**Video and animation are unavailable.** The Express implementation ran an ffmpeg `zoompan` filter over a still image — a Ken Burns pan, not AI animation — and there is no ffmpeg on Workers. Rather than reproduce a feature that never did what its button implied, both endpoints return 503 with an explanation until a real image-to-video provider is wired up.
 
-Real AI-powered content generation using multiple services:
+### Assets
 
-### Services
-- **OpenAI GPT-4o**: Prompt refinement and enhancement (graceful fallback if quota exceeded)
-- **Hugging Face**: Image generation with multi-model fallback (FLUX.1-schnell, SDXL, SD 1.5)
-- **Zoo.dev CAD API**: CAD/STL file generation (experimental)
+- `POST /api/assets` — upload to R2 (binary body, `Content-Type` sets the type)
+- `GET /api/assets/*` — download; keys are namespaced per user and checked against the caller
 
-### API Endpoints
-- `GET /api/health` - Health check endpoint
-- `POST /api/generate` - AI content generation
-  - Request body: `{ prompt, mode: "Image"|"Video"|"3D"|"CAD", category, styles[], colorPalette, budgetLevel, cameraView?, lightingMood?, materials[], spatial? }`
-  - Response: `{ success, mode, result?: { base64?, url?, format, refinedPrompt } }`
-- `POST /api/animate` - Image-to-video animation (Scenographist "Animate" feature)
-  - Request body: `{ imageBase64, animationDescription, duration?, fps? }`
-  - Response: `{ success, mode: "Video", result?: { base64, format: "mp4", refinedPrompt } }`
-  - Uses FFmpeg zoompan filter for procedural Ken Burns-style animations (zoom, pan effects)
-  - Parses description to detect effect type: "zoom in", "zoom out", "pan left", "pan right", or "ken-burns" (default)
-  - Note: True AI image-to-video requires dedicated GPU endpoints (Replicate, Runway ML, etc.)
-- `POST /api/iterate` - Design iteration/refinement (Scenographist "Reiterate" feature)
-  - Request body: `{ projectId, basePrompt, changes, mode?, category?, styles[], budgetLevel? }`
-  - Response: `{ success, mode, result, iteration: { basePrompt, changes, timestamp }, version? }`
-  - Combines base prompt with change requests for refined generation
-  - Automatically creates a ProjectVersion record on success for version tracking
+### Billing
 
-### Environment Variables Required
-- `OPENAI_API_KEY` - For GPT-4o prompt refinement
-- `HUGGING_FACE_TOKEN` - For image/video generation via HF router
-- `ZOO_CAD_API_KEY` - For CAD generation (optional)
+- `GET /api/stripe/products`, `GET /api/stripe/prices`
+- `POST /api/stripe/checkout` — customer and email come from the session
+- `POST /api/stripe/portal` — scoped to the caller's own `stripe_customer_id`; any `customerId` in the body is ignored
+- `POST /api/stripe/webhook` — the only writer of subscription state
 
-### Generation Flow
-1. Build combined prompt from user parameters (mode, category, styles, etc.)
-2. Refine prompt using GPT-4o (if available)
-3. Generate content via appropriate service based on mode
-4. Return base64-encoded result or URL
+Tiers map from Stripe **price lookup keys**: set `concept`, `studio`, or `production` on each price. Unrecognised keys, and any status other than `active`/`trialing`, fall back to the free tier.
 
-### Features
-- Multi-model fallback for image generation
-- Proper error handling with retryable status codes (503, 429)
-- Rate limiting on generation endpoints (30 req/min)
-- Integration with chat message flow for project conversations
+## Plans
 
-## Stripe Integration
-
-- **Subscription Plans**: Concept ($19/mo), Studio ($49/mo), Production ($99/mo)
-- **Checkout Flow**: Upgrade button triggers Stripe Checkout session
-- **Webhook Route**: `/api/stripe/webhook` - handles payment events (registered before express.json)
-- **Products API**: `/api/stripe/products` - lists available subscription products
-- **Portal API**: `/api/stripe/portal` - redirects to Stripe billing portal
-- **Sync**: stripe-replit-sync manages schema and data synchronization
-
-To create/recreate products: `npx tsx server/seed-products.ts`
+| Plan | Includes |
+| --- | --- |
+| Concept | Image renders, limited CAD |
+| Studio | High-fidelity images, full CAD |
+| Production | Team collaboration, priority support |
 
 ## Design System
 
-Colors based on Scenographist brand:
 - Primary: Blue (#3B82F6)
 - Accent: Teal (#22D3BB)
-- Grays: Professional neutral palette
-- Full dark mode support
+- Neutral grays, full dark mode support
 
-## Development
+## Legacy Express server
 
-```bash
-npm run dev  # Start development server
-```
+`server/` holds the previous Express implementation, retained as a reference while the migration is verified. It is not deployed, and `npm run dev`/`npm run deploy` do not use it (`dev:legacy` and `build:legacy` do).
 
-The app runs on port 5000 with hot reload enabled.
+It should be deleted once the Workers backend is confirmed in production. Doing so also allows dropping `passport-twitter`, which is unmaintained and is the only source of a critical advisory in the dependency tree (xmldom, CVE-2021-21366); the Worker's X sign-in uses OAuth 2.0 directly and does not need it.

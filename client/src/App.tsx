@@ -13,7 +13,6 @@ import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import Projects from "@/pages/projects";
-import NewProject from "@/pages/new-project";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";

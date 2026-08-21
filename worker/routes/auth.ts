@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { createSession, destroySession, getSessionUser } from "../auth/session";
+import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
@@ -131,8 +131,6 @@ auth.post("/api/logout", async (c) => {
  * Google OAuth 2.0
  * ------------------------------------------------------------------------ */
 
-const OAUTH_STATE_COOKIE = "oauth_state";
-
 function googleRedirectUri(c: { req: { url: string } }): string {
   return new URL("/api/auth/google/callback", c.req.url).toString();
 }
@@ -145,14 +143,8 @@ auth.get("/api/auth/google", async (c) => {
 
   // Random state, echoed back by Google and compared on return: without it an
   // attacker can complete an OAuth flow against a victim's session.
-  const state = secureId();
-  setCookie(c, OAUTH_STATE_COOKIE, state, {
-    httpOnly: true,
-    secure: c.env.ENVIRONMENT === "production",
-    sameSite: "Lax",
-    path: "/",
-    maxAge: 600,
-  });
+  const state = randomToken();
+  storeOAuthState(c, state);
 
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
@@ -181,11 +173,9 @@ auth.get("/api/auth/google/callback", async (c) => {
   }
 
   const code = c.req.query("code");
-  const state = c.req.query("state");
-  const expectedState = getCookie(c, OAUTH_STATE_COOKIE);
-  deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/" });
+  const { ok } = takeOAuthState(c, c.req.query("state"));
 
-  if (!code || !state || !expectedState || state !== expectedState) {
+  if (!code || !ok) {
     return c.redirect("/login?error=google_failed");
   }
 
@@ -257,6 +247,125 @@ auth.get("/api/auth/google/callback", async (c) => {
   }
 
   if (!user) return c.redirect("/login?error=google_failed");
+
+  await createSession(c, user.id);
+  return c.redirect("/projects");
+});
+
+/* ---------------------------------------------------------------------------
+ * X (Twitter) OAuth 2.0 with PKCE
+ *
+ * The Express build used passport-twitter, which speaks OAuth 1.0a, is
+ * unmaintained, and pulled in xmldom — the only critical advisory in the
+ * dependency tree, unfixable without removing the library. X supports OAuth 2.0
+ * with PKCE, so the feature is preserved without that dependency.
+ * ------------------------------------------------------------------------ */
+
+function xRedirectUri(c: { req: { url: string } }): string {
+  return new URL("/api/auth/twitter/callback", c.req.url).toString();
+}
+
+auth.get("/api/auth/twitter", async (c) => {
+  const clientId = c.env.X_CLIENT_ID;
+  if (!clientId || !c.env.X_CLIENT_SECRET) {
+    throw serviceUnavailable("X sign-in is not configured");
+  }
+
+  const state = randomToken();
+  const verifier = randomToken();
+  storeOAuthState(c, state, verifier);
+
+  const url = new URL("https://twitter.com/i/oauth2/authorize");
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", xRedirectUri(c));
+  url.searchParams.set("scope", "tweet.read users.read offline.access");
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", await codeChallenge(verifier));
+  url.searchParams.set("code_challenge_method", "S256");
+
+  return c.redirect(url.toString());
+});
+
+auth.get("/api/auth/twitter/callback", async (c) => {
+  const clientId = c.env.X_CLIENT_ID;
+  const clientSecret = c.env.X_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw serviceUnavailable("X sign-in is not configured");
+  }
+
+  const code = c.req.query("code");
+  const { ok, verifier } = takeOAuthState(c, c.req.query("state"));
+  if (!code || !ok || !verifier) {
+    return c.redirect("/login?error=twitter_failed");
+  }
+
+  const tokenRes = await fetch("https://api.twitter.com/2/oauth2/token", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      // X requires confidential clients to authenticate with Basic here, not
+      // with client_secret in the body.
+      Authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
+    },
+    body: new URLSearchParams({
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: xRedirectUri(c),
+      code_verifier: verifier,
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    console.error("X token exchange failed:", tokenRes.status);
+    return c.redirect("/login?error=twitter_failed");
+  }
+
+  const { access_token } = (await tokenRes.json()) as { access_token?: string };
+  if (!access_token) return c.redirect("/login?error=twitter_failed");
+
+  const profileRes = await fetch(
+    "https://api.twitter.com/2/users/me?user.fields=profile_image_url,name",
+    { headers: { Authorization: `Bearer ${access_token}` } },
+  );
+  if (!profileRes.ok) return c.redirect("/login?error=twitter_failed");
+
+  const profile = (await profileRes.json()) as {
+    data?: { id: string; name?: string; profile_image_url?: string };
+  };
+  if (!profile.data?.id) return c.redirect("/login?error=twitter_failed");
+
+  const twitterId = profile.data.id;
+
+  let user = await c.env.DB.prepare("SELECT * FROM users WHERE twitter_id = ?")
+    .bind(twitterId)
+    .first<UserRow>();
+
+  if (!user) {
+    // X's OAuth 2.0 user endpoint does not return an email address, so there is
+    // nothing to link an existing account by. A new account is created instead
+    // of guessing, which also avoids the account-takeover risk that linking on
+    // an unverified address would carry.
+    const [firstName, ...rest] = (profile.data.name ?? "").split(" ");
+    user = await c.env.DB.prepare(
+      `INSERT INTO users (id, email, first_name, last_name, profile_image_url,
+                          twitter_id, auth_provider, created_at, updated_at)
+       VALUES (?, NULL, ?, ?, ?, ?, 'twitter', ?, ?)
+       RETURNING *`,
+    )
+      .bind(
+        secureId(),
+        firstName || null,
+        rest.join(" ") || null,
+        profile.data.profile_image_url?.replace("_normal", "") ?? null,
+        twitterId,
+        now(),
+        now(),
+      )
+      .first<UserRow>();
+  }
+
+  if (!user) return c.redirect("/login?error=twitter_failed");
 
   await createSession(c, user.id);
   return c.redirect("/projects");

@@ -2665,6 +2665,8 @@ var PUBLIC_PATHS = /* @__PURE__ */ new Set([
   "/api/auth/user",
   "/api/auth/google",
   "/api/auth/google/callback",
+  "/api/auth/twitter",
+  "/api/auth/twitter/callback",
   "/api/stripe/webhook",
   "/api/stripe/publishable-key",
   "/api/stripe/products",
@@ -8648,6 +8650,49 @@ function verifyPassword(password, hash2) {
 }
 __name(verifyPassword, "verifyPassword");
 
+// worker/auth/oauth.ts
+var STATE_COOKIE = "oauth_state";
+var VERIFIER_COOKIE = "oauth_verifier";
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(base64Url, "base64Url");
+function randomToken(byteLength = 32) {
+  return base64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+__name(randomToken, "randomToken");
+async function codeChallenge(verifier) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64Url(new Uint8Array(digest));
+}
+__name(codeChallenge, "codeChallenge");
+function cookieOptions(c) {
+  return {
+    httpOnly: true,
+    secure: c.env.ENVIRONMENT === "production",
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600
+  };
+}
+__name(cookieOptions, "cookieOptions");
+function storeOAuthState(c, state, verifier) {
+  setCookie(c, STATE_COOKIE, state, cookieOptions(c));
+  if (verifier) setCookie(c, VERIFIER_COOKIE, verifier, cookieOptions(c));
+}
+__name(storeOAuthState, "storeOAuthState");
+function takeOAuthState(c, returnedState) {
+  const expected = getCookie(c, STATE_COOKIE);
+  const verifier = getCookie(c, VERIFIER_COOKIE);
+  deleteCookie(c, STATE_COOKIE, { path: "/" });
+  deleteCookie(c, VERIFIER_COOKIE, { path: "/" });
+  if (!returnedState || !expected || returnedState !== expected) {
+    return { ok: false };
+  }
+  return { ok: true, verifier };
+}
+__name(takeOAuthState, "takeOAuthState");
+
 // worker/lib/ids.ts
 function id(prefix) {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -8763,7 +8808,6 @@ auth.post("/api/logout", async (c) => {
   await destroySession(c);
   return c.json({ message: "Logged out successfully" });
 });
-var OAUTH_STATE_COOKIE = "oauth_state";
 function googleRedirectUri(c) {
   return new URL("/api/auth/google/callback", c.req.url).toString();
 }
@@ -8773,14 +8817,8 @@ auth.get("/api/auth/google", async (c) => {
   if (!clientId || !c.env.GOOGLE_CLIENT_SECRET) {
     throw serviceUnavailable("Google sign-in is not configured");
   }
-  const state = secureId();
-  setCookie(c, OAUTH_STATE_COOKIE, state, {
-    httpOnly: true,
-    secure: c.env.ENVIRONMENT === "production",
-    sameSite: "Lax",
-    path: "/",
-    maxAge: 600
-  });
+  const state = randomToken();
+  storeOAuthState(c, state);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", googleRedirectUri(c));
@@ -8796,10 +8834,8 @@ auth.get("/api/auth/google/callback", async (c) => {
     throw serviceUnavailable("Google sign-in is not configured");
   }
   const code = c.req.query("code");
-  const state = c.req.query("state");
-  const expectedState = getCookie(c, OAUTH_STATE_COOKIE);
-  deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/" });
-  if (!code || !state || !expectedState || state !== expectedState) {
+  const { ok } = takeOAuthState(c, c.req.query("state"));
+  if (!code || !ok) {
     return c.redirect("/login?error=google_failed");
   }
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -8852,6 +8888,90 @@ auth.get("/api/auth/google/callback", async (c) => {
     ).first();
   }
   if (!user) return c.redirect("/login?error=google_failed");
+  await createSession(c, user.id);
+  return c.redirect("/projects");
+});
+function xRedirectUri(c) {
+  return new URL("/api/auth/twitter/callback", c.req.url).toString();
+}
+__name(xRedirectUri, "xRedirectUri");
+auth.get("/api/auth/twitter", async (c) => {
+  const clientId = c.env.X_CLIENT_ID;
+  if (!clientId || !c.env.X_CLIENT_SECRET) {
+    throw serviceUnavailable("X sign-in is not configured");
+  }
+  const state = randomToken();
+  const verifier = randomToken();
+  storeOAuthState(c, state, verifier);
+  const url = new URL("https://twitter.com/i/oauth2/authorize");
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", xRedirectUri(c));
+  url.searchParams.set("scope", "tweet.read users.read offline.access");
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", await codeChallenge(verifier));
+  url.searchParams.set("code_challenge_method", "S256");
+  return c.redirect(url.toString());
+});
+auth.get("/api/auth/twitter/callback", async (c) => {
+  const clientId = c.env.X_CLIENT_ID;
+  const clientSecret = c.env.X_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw serviceUnavailable("X sign-in is not configured");
+  }
+  const code = c.req.query("code");
+  const { ok, verifier } = takeOAuthState(c, c.req.query("state"));
+  if (!code || !ok || !verifier) {
+    return c.redirect("/login?error=twitter_failed");
+  }
+  const tokenRes = await fetch("https://api.twitter.com/2/oauth2/token", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      // X requires confidential clients to authenticate with Basic here, not
+      // with client_secret in the body.
+      Authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`
+    },
+    body: new URLSearchParams({
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: xRedirectUri(c),
+      code_verifier: verifier
+    })
+  });
+  if (!tokenRes.ok) {
+    console.error("X token exchange failed:", tokenRes.status);
+    return c.redirect("/login?error=twitter_failed");
+  }
+  const { access_token } = await tokenRes.json();
+  if (!access_token) return c.redirect("/login?error=twitter_failed");
+  const profileRes = await fetch(
+    "https://api.twitter.com/2/users/me?user.fields=profile_image_url,name",
+    { headers: { Authorization: `Bearer ${access_token}` } }
+  );
+  if (!profileRes.ok) return c.redirect("/login?error=twitter_failed");
+  const profile = await profileRes.json();
+  if (!profile.data?.id) return c.redirect("/login?error=twitter_failed");
+  const twitterId = profile.data.id;
+  let user = await c.env.DB.prepare("SELECT * FROM users WHERE twitter_id = ?").bind(twitterId).first();
+  if (!user) {
+    const [firstName, ...rest] = (profile.data.name ?? "").split(" ");
+    user = await c.env.DB.prepare(
+      `INSERT INTO users (id, email, first_name, last_name, profile_image_url,
+                          twitter_id, auth_provider, created_at, updated_at)
+       VALUES (?, NULL, ?, ?, ?, ?, 'twitter', ?, ?)
+       RETURNING *`
+    ).bind(
+      secureId(),
+      firstName || null,
+      rest.join(" ") || null,
+      profile.data.profile_image_url?.replace("_normal", "") ?? null,
+      twitterId,
+      now(),
+      now()
+    ).first();
+  }
+  if (!user) return c.redirect("/login?error=twitter_failed");
   await createSession(c, user.id);
   return c.redirect("/projects");
 });
@@ -9570,6 +9690,33 @@ billing.get("/api/stripe/prices", async (c) => {
   const prices = await listPrices(requireStripe(c.env.STRIPE_SECRET_KEY));
   return c.json(prices);
 });
+billing.get("/api/stripe/products", async (c) => {
+  const prices = await listPrices(requireStripe(c.env.STRIPE_SECRET_KEY));
+  const products = /* @__PURE__ */ new Map();
+  for (const raw2 of prices.data) {
+    const product = raw2.product;
+    if (!product || typeof product !== "object") continue;
+    if (!products.has(product.id)) {
+      products.set(product.id, {
+        id: product.id,
+        name: product.name,
+        description: product.description ?? null,
+        active: Boolean(product.active),
+        metadata: product.metadata ?? {},
+        prices: []
+      });
+    }
+    products.get(product.id).prices.push({
+      id: raw2.id,
+      unit_amount: raw2.unit_amount ?? null,
+      currency: raw2.currency,
+      recurring: raw2.recurring ?? null,
+      active: Boolean(raw2.active),
+      lookup_key: raw2.lookup_key ?? null
+    });
+  }
+  return c.json({ data: [...products.values()] });
+});
 var checkoutSchema = external_exports.object({ priceId: external_exports.string().min(1).max(200) }).strict();
 billing.post("/api/stripe/checkout", async (c) => {
   const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
@@ -9693,6 +9840,11 @@ generation.post("/api/generate", async (c) => {
   }
   throw serviceUnavailable(
     "Video generation is not available yet. Image and 3D modes are supported."
+  );
+});
+generation.post("/api/animate", rateLimit("RL_GENERATION"), () => {
+  throw serviceUnavailable(
+    "Animation is not available yet. It previously produced a procedural pan over the still image rather than an AI-generated video; a real image-to-video provider is planned."
   );
 });
 async function enqueue3D(c, body) {

@@ -25,6 +25,60 @@ billing.get("/api/stripe/prices", async (c) => {
   return c.json(prices);
 });
 
+/**
+ * Products with their prices, in the shape the pricing UI already expects.
+ *
+ * Stripe returns prices with an expanded product, so one call covers both;
+ * the Express version made two and stitched them together from a synced
+ * database copy.
+ */
+billing.get("/api/stripe/products", async (c) => {
+  const prices = await listPrices(requireStripe(c.env.STRIPE_SECRET_KEY));
+
+  const products = new Map<string, {
+    id: string;
+    name: string;
+    description: string | null;
+    active: boolean;
+    metadata: Record<string, string>;
+    prices: Array<{
+      id: string;
+      unit_amount: number | null;
+      currency: string;
+      recurring: unknown;
+      active: boolean;
+      lookup_key: string | null;
+    }>;
+  }>();
+
+  for (const raw of prices.data as Array<Record<string, any>>) {
+    const product = raw.product;
+    if (!product || typeof product !== "object") continue;
+
+    if (!products.has(product.id)) {
+      products.set(product.id, {
+        id: product.id,
+        name: product.name,
+        description: product.description ?? null,
+        active: Boolean(product.active),
+        metadata: product.metadata ?? {},
+        prices: [],
+      });
+    }
+
+    products.get(product.id)!.prices.push({
+      id: raw.id,
+      unit_amount: raw.unit_amount ?? null,
+      currency: raw.currency,
+      recurring: raw.recurring ?? null,
+      active: Boolean(raw.active),
+      lookup_key: raw.lookup_key ?? null,
+    });
+  }
+
+  return c.json({ data: [...products.values()] });
+});
+
 const checkoutSchema = z.object({ priceId: z.string().min(1).max(200) }).strict();
 
 /**

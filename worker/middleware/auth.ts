@@ -21,6 +21,8 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/user",
   "/api/auth/google",
   "/api/auth/google/callback",
+  "/api/auth/twitter",
+  "/api/auth/twitter/callback",
   "/api/stripe/webhook",
   "/api/stripe/publishable-key",
   "/api/stripe/products",
