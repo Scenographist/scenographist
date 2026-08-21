@@ -2303,6 +2303,8 @@ var ApiError = class extends Error {
 };
 var badRequest = /* @__PURE__ */ __name((message, details) => new ApiError(400, message, details), "badRequest");
 var unauthorized = /* @__PURE__ */ __name((message = "Unauthorized") => new ApiError(401, message), "unauthorized");
+var forbidden = /* @__PURE__ */ __name((message = "Forbidden") => new ApiError(403, message), "forbidden");
+var notFound = /* @__PURE__ */ __name((message = "Not found") => new ApiError(404, message), "notFound");
 var tooManyRequests = /* @__PURE__ */ __name((message = "Too many requests. Please try again later.") => new ApiError(429, message), "tooManyRequests");
 var serviceUnavailable = /* @__PURE__ */ __name((message) => new ApiError(503, message), "serviceUnavailable");
 function onError(err, c) {
@@ -2491,6 +2493,15 @@ var deleteCookie = /* @__PURE__ */ __name((c, name, opt) => {
 }, "deleteCookie");
 
 // worker/db/rows.ts
+function parseJson(value, fallback) {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+__name(parseJson, "parseJson");
 function toSessionUser(row) {
   return {
     id: row.id,
@@ -2503,6 +2514,93 @@ function toSessionUser(row) {
   };
 }
 __name(toSessionUser, "toSessionUser");
+var DEFAULT_DESIGN_INTENT = {
+  styles: [],
+  mood: "",
+  colorPalette: "",
+  budgetLevel: "medium"
+};
+function toProject(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    category: row.category,
+    chatType: row.chat_type,
+    status: row.status,
+    designIntent: parseJson(row.design_intent, DEFAULT_DESIGN_INTENT),
+    spatialConstraints: parseJson(row.spatial_constraints, {}),
+    instructions: row.instructions ?? void 0,
+    lastMessage: row.last_message ?? void 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+__name(toProject, "toProject");
+function toProjectChat(row) {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+__name(toProjectChat, "toProjectChat");
+function toChatMessage(row) {
+  const attachments = parseJson(row.attachments, null);
+  const outputs = parseJson(row.outputs, null);
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    chatId: row.chat_id,
+    role: row.role,
+    content: row.content,
+    ...attachments && attachments.length ? { attachments } : {},
+    ...outputs && outputs.length ? { outputs } : {},
+    createdAt: row.created_at
+  };
+}
+__name(toChatMessage, "toChatMessage");
+function toProjectVersion(row) {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    version: row.version,
+    modelVersion: row.model_version,
+    timestamp: row.timestamp,
+    description: row.description
+  };
+}
+__name(toProjectVersion, "toProjectVersion");
+function toTask(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    status: row.status,
+    priority: row.priority,
+    projectId: row.project_id ?? void 0,
+    sprintId: row.sprint_id ?? void 0,
+    assignee: row.assignee ?? void 0,
+    dueDate: row.due_date ?? void 0,
+    tags: parseJson(row.tags, []),
+    storyPoints: row.story_points ?? void 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+__name(toTask, "toTask");
+function toSprint(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    goal: row.goal ?? void 0,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    status: row.status
+  };
+}
+__name(toSprint, "toSprint");
 
 // worker/auth/session.ts
 var SESSION_COOKIE = "scenographist_session";
@@ -8551,6 +8649,30 @@ function verifyPassword(password, hash2) {
 __name(verifyPassword, "verifyPassword");
 
 // worker/lib/ids.ts
+function id(prefix) {
+  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+}
+__name(id, "id");
+function projectId() {
+  return id("proj");
+}
+__name(projectId, "projectId");
+function chatId() {
+  return id("chat");
+}
+__name(chatId, "chatId");
+function messageId() {
+  return id("msg");
+}
+__name(messageId, "messageId");
+function versionId() {
+  return id("ver");
+}
+__name(versionId, "versionId");
+function taskId() {
+  return id("task");
+}
+__name(taskId, "taskId");
 function secureId() {
   return crypto.randomUUID();
 }
@@ -8731,6 +8853,594 @@ auth.get("/api/auth/google/callback", async (c) => {
 });
 var auth_default = auth;
 
+// worker/routes/projects.ts
+var projects = new Hono2();
+var designIntentSchema = external_exports.object({
+  styles: external_exports.array(external_exports.string()).default([]),
+  mood: external_exports.string().default(""),
+  colorPalette: external_exports.string().default(""),
+  budgetLevel: external_exports.enum(["low", "medium", "high", "unlimited"]).default("medium")
+}).strict();
+var spatialConstraintsSchema = external_exports.object({
+  width: external_exports.number().positive().max(1e4).optional(),
+  depth: external_exports.number().positive().max(1e4).optional(),
+  height: external_exports.number().positive().max(1e4).optional(),
+  audienceCapacity: external_exports.number().int().positive().max(1e6).optional()
+}).strict();
+var createProjectSchema = external_exports.object({
+  title: external_exports.string().min(1, "Title is required").max(200),
+  category: external_exports.enum([
+    "set-design",
+    "stage-design",
+    "film-scenography",
+    "interior-design",
+    "architecture-concept"
+  ]),
+  chatType: external_exports.enum(["concept", "studio", "production"]),
+  designIntent: designIntentSchema.default({}),
+  spatialConstraints: spatialConstraintsSchema.default({}),
+  instructions: external_exports.string().max(1e4).optional()
+}).strict();
+var updateProjectSchema = external_exports.object({
+  title: external_exports.string().min(1).max(200).optional(),
+  status: external_exports.enum(["draft", "active", "completed"]).optional(),
+  instructions: external_exports.string().max(1e4).optional(),
+  designIntent: designIntentSchema.optional(),
+  spatialConstraints: spatialConstraintsSchema.optional()
+}).strict();
+async function parseBody2(raw2, schema) {
+  const parsed = schema.safeParse(raw2);
+  if (!parsed.success) {
+    const issue = parsed.error.errors[0];
+    throw badRequest(
+      issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid request body",
+      parsed.error.errors
+    );
+  }
+  return parsed.data;
+}
+__name(parseBody2, "parseBody");
+async function ownedProject(db, id2, userId) {
+  const row = await db.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(id2, userId).first();
+  if (!row) throw notFound("Project not found");
+  return row;
+}
+__name(ownedProject, "ownedProject");
+projects.get("/api/projects", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC"
+  ).bind(c.get("userId")).all();
+  return c.json(results.map(toProject));
+});
+projects.get("/api/projects/:id", async (c) => {
+  const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
+  return c.json(toProject(row));
+});
+projects.post("/api/projects", async (c) => {
+  const body = await parseBody2(await c.req.json().catch(() => null), createProjectSchema);
+  const userId = c.get("userId");
+  const id2 = projectId();
+  const timestamp = now();
+  const row = await c.env.DB.prepare(
+    `INSERT INTO projects (id, user_id, title, category, chat_type, status,
+                           design_intent, spatial_constraints, instructions,
+                           created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+     RETURNING *`
+  ).bind(
+    id2,
+    userId,
+    body.title,
+    body.category,
+    body.chatType,
+    JSON.stringify(body.designIntent),
+    JSON.stringify(body.spatialConstraints),
+    body.instructions ?? null,
+    timestamp,
+    timestamp
+  ).first();
+  if (!row) throw new ApiError(500, "Failed to create project");
+  return c.json(toProject(row), 201);
+});
+projects.patch("/api/projects/:id", async (c) => {
+  const userId = c.get("userId");
+  const id2 = c.req.param("id");
+  await ownedProject(c.env.DB, id2, userId);
+  const body = await parseBody2(await c.req.json().catch(() => null), updateProjectSchema);
+  const sets = [];
+  const values = [];
+  if (body.title !== void 0) {
+    sets.push("title = ?");
+    values.push(body.title);
+  }
+  if (body.status !== void 0) {
+    sets.push("status = ?");
+    values.push(body.status);
+  }
+  if (body.instructions !== void 0) {
+    sets.push("instructions = ?");
+    values.push(body.instructions);
+  }
+  if (body.designIntent !== void 0) {
+    sets.push("design_intent = ?");
+    values.push(JSON.stringify(body.designIntent));
+  }
+  if (body.spatialConstraints !== void 0) {
+    sets.push("spatial_constraints = ?");
+    values.push(JSON.stringify(body.spatialConstraints));
+  }
+  if (sets.length === 0) throw badRequest("No updatable fields supplied");
+  sets.push("updated_at = ?");
+  values.push(now(), id2, userId);
+  const row = await c.env.DB.prepare(
+    `UPDATE projects SET ${sets.join(", ")} WHERE id = ? AND user_id = ? RETURNING *`
+  ).bind(...values).first();
+  if (!row) throw notFound("Project not found");
+  return c.json(toProject(row));
+});
+projects.delete("/api/projects/:id", async (c) => {
+  const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(c.req.param("id"), c.get("userId")).run();
+  if (!result.meta.changes) throw notFound("Project not found");
+  return c.body(null, 204);
+});
+var createChatSchema = external_exports.object({ title: external_exports.string().min(1).max(200).default("New Chat") }).strict();
+var updateChatSchema = external_exports.object({ title: external_exports.string().min(1).max(200) }).strict();
+projects.get("/api/projects/:id/chats", async (c) => {
+  const userId = c.get("userId");
+  await ownedProject(c.env.DB, c.req.param("id"), userId);
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM project_chats WHERE project_id = ? AND user_id = ? ORDER BY updated_at DESC"
+  ).bind(c.req.param("id"), userId).all();
+  return c.json(results.map(toProjectChat));
+});
+projects.post("/api/projects/:id/chats", async (c) => {
+  const userId = c.get("userId");
+  const project = await ownedProject(c.env.DB, c.req.param("id"), userId);
+  const body = await parseBody2(await c.req.json().catch(() => ({})), createChatSchema);
+  const timestamp = now();
+  const row = await c.env.DB.prepare(
+    `INSERT INTO project_chats (id, project_id, user_id, title, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     RETURNING *`
+  ).bind(chatId(), project.id, userId, body.title, timestamp, timestamp).first();
+  if (!row) throw new ApiError(500, "Failed to create chat");
+  return c.json(toProjectChat(row), 201);
+});
+projects.patch("/api/chats/:chatId", async (c) => {
+  const body = await parseBody2(await c.req.json().catch(() => null), updateChatSchema);
+  const row = await c.env.DB.prepare(
+    "UPDATE project_chats SET title = ?, updated_at = ? WHERE id = ? AND user_id = ? RETURNING *"
+  ).bind(body.title, now(), c.req.param("chatId"), c.get("userId")).first();
+  if (!row) throw notFound("Chat not found");
+  return c.json(toProjectChat(row));
+});
+projects.delete("/api/chats/:chatId", async (c) => {
+  const result = await c.env.DB.prepare(
+    "DELETE FROM project_chats WHERE id = ? AND user_id = ?"
+  ).bind(c.req.param("chatId"), c.get("userId")).run();
+  if (!result.meta.changes) throw notFound("Chat not found");
+  return c.body(null, 204);
+});
+var createVersionSchema = external_exports.object({ description: external_exports.string().min(1).max(1e3) }).strict();
+projects.get("/api/projects/:id/versions", async (c) => {
+  const userId = c.get("userId");
+  await ownedProject(c.env.DB, c.req.param("id"), userId);
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM project_versions WHERE project_id = ? AND user_id = ? ORDER BY version ASC"
+  ).bind(c.req.param("id"), userId).all();
+  return c.json(results.map(toProjectVersion));
+});
+projects.post("/api/projects/:id/versions", async (c) => {
+  const userId = c.get("userId");
+  const project = await ownedProject(c.env.DB, c.req.param("id"), userId);
+  const body = await parseBody2(await c.req.json().catch(() => null), createVersionSchema);
+  const version = await createVersion(c.env.DB, project.id, userId, body.description);
+  return c.json(toProjectVersion(version), 201);
+});
+async function createVersion(db, project, userId, description) {
+  const row = await db.prepare(
+    `INSERT INTO project_versions (id, project_id, user_id, version, model_version, description, timestamp)
+       SELECT ?, ?, ?, COALESCE(MAX(version), 0) + 1, 'Scenographist v2.2', ?, ?
+         FROM project_versions WHERE project_id = ?
+       RETURNING *`
+  ).bind(versionId(), project, userId, description, now(), project).first();
+  if (!row) throw new ApiError(500, "Failed to create version");
+  return row;
+}
+__name(createVersion, "createVersion");
+var projects_default = projects;
+
+// worker/services/generation.ts
+var TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+var IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+var REFINE_SYSTEM_PROMPT = "You are an expert scenographer and design prompt engineer. Refine the given design prompt to be more detailed, evocative, and suitable for AI image generation. Add specific details about ambiance, textures, lighting qualities, spatial relationships, and atmosphere. Keep it under 200 words. Output only the refined prompt, with no preamble or explanation.";
+function buildCombinedPrompt(options) {
+  const parts = [
+    `Generate a ${options.mode.toLowerCase()} for ${options.category ?? "set design"}`
+  ];
+  if (options.styles?.length) parts.push(`in ${options.styles.join(", ")} style`);
+  if (options.colorPalette) parts.push(`with ${options.colorPalette} color palette`);
+  if (options.budgetLevel) parts.push(`at ${options.budgetLevel} budget level`);
+  if (options.lightingMood) parts.push(`with ${options.lightingMood} lighting`);
+  if (options.cameraView) parts.push(`from ${options.cameraView} camera angle`);
+  if (options.materials?.length) parts.push(`using materials: ${options.materials.join(", ")}`);
+  if (options.spatial) {
+    const dims = [];
+    if (options.spatial.width) dims.push(`${options.spatial.width}m wide`);
+    if (options.spatial.depth) dims.push(`${options.spatial.depth}m deep`);
+    if (options.spatial.height) dims.push(`${options.spatial.height}m high`);
+    if (options.spatial.capacity) dims.push(`capacity for ${options.spatial.capacity} people`);
+    if (dims.length) parts.push(`with dimensions: ${dims.join(", ")}`);
+  }
+  return `${parts.join(" ")}
+
+User request: ${options.prompt}`;
+}
+__name(buildCombinedPrompt, "buildCombinedPrompt");
+function gatewayOptions(c) {
+  return c.env.AI_GATEWAY_ID ? { gateway: { id: c.env.AI_GATEWAY_ID, skipCache: false, cacheTtl: 3600 } } : void 0;
+}
+__name(gatewayOptions, "gatewayOptions");
+async function refinePrompt(c, prompt) {
+  try {
+    const response = await c.env.AI.run(
+      TEXT_MODEL,
+      {
+        messages: [
+          { role: "system", content: REFINE_SYSTEM_PROMPT },
+          { role: "user", content: prompt }
+        ],
+        max_tokens: 400,
+        temperature: 0.7
+      },
+      gatewayOptions(c)
+    );
+    const refined = response.response?.trim();
+    return refined && refined.length > 0 ? refined : prompt;
+  } catch (error) {
+    console.error("Prompt refinement failed:", error);
+    return prompt;
+  }
+}
+__name(refinePrompt, "refinePrompt");
+async function storeAsset(c, body, contentType, extension) {
+  const userId = c.get("userId");
+  const key = `users/${userId}/${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}/${id("asset")}.${extension}`;
+  await c.env.BUCKET.put(key, body, {
+    httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
+    // Recorded so the download route can verify ownership without a database
+    // round-trip, and so an orphaned object can still be traced to a user.
+    customMetadata: { userId, createdAt: now() }
+  });
+  return { key, url: `/api/assets/${key}`, contentType };
+}
+__name(storeAsset, "storeAsset");
+async function generateImage(c, options) {
+  const refinedPrompt = await refinePrompt(c, buildCombinedPrompt(options));
+  try {
+    const response = await c.env.AI.run(
+      IMAGE_MODEL,
+      { prompt: refinedPrompt.slice(0, 2e3) },
+      gatewayOptions(c)
+    );
+    if (!response.image) {
+      return { success: false, error: "Image generation returned no data", retryable: true };
+    }
+    const binary = Uint8Array.from(atob(response.image), (ch) => ch.charCodeAt(0));
+    const asset = await storeAsset(c, binary, "image/jpeg", "jpg");
+    return {
+      success: true,
+      refinedPrompt,
+      output: {
+        id: id("out"),
+        type: "image",
+        url: asset.url,
+        prompt: refinedPrompt,
+        resolution: "1024x1024"
+      }
+    };
+  } catch (error) {
+    console.error("Image generation failed:", error);
+    return {
+      success: false,
+      error: "Image generation is temporarily unavailable. Please try again.",
+      retryable: true
+    };
+  }
+}
+__name(generateImage, "generateImage");
+async function generateChatResponse(c, projectRow, userContent) {
+  const project = toProject(projectRow);
+  const result = await generateImage(c, {
+    prompt: userContent,
+    mode: "Image",
+    category: project.category,
+    styles: project.designIntent.styles,
+    colorPalette: project.designIntent.colorPalette,
+    budgetLevel: project.designIntent.budgetLevel,
+    lightingMood: project.designIntent.mood,
+    spatial: {
+      width: project.spatialConstraints.width,
+      depth: project.spatialConstraints.depth,
+      height: project.spatialConstraints.height,
+      capacity: project.spatialConstraints.audienceCapacity
+    }
+  });
+  if (!result.success || !result.output) {
+    return {
+      content: result.error ?? "I couldn't generate a render for that just now. Try rephrasing, or try again in a moment.",
+      outputs: []
+    };
+  }
+  return {
+    content: `I've generated a render from your description. ${describeIntent(project)}`,
+    outputs: [result.output]
+  };
+}
+__name(generateChatResponse, "generateChatResponse");
+function describeIntent(project) {
+  const styles = project.designIntent.styles;
+  if (styles.length) {
+    return `It leans on the ${styles.join(" and ")} direction set for this project.`;
+  }
+  return "Add styles or spatial constraints in the project parameters to steer the next iteration.";
+}
+__name(describeIntent, "describeIntent");
+
+// worker/routes/messages.ts
+var messages = new Hono2();
+var attachmentSchema = external_exports.object({
+  id: external_exports.string().max(200),
+  name: external_exports.string().max(500),
+  type: external_exports.enum(["image", "cad", "pdf", "other"]),
+  size: external_exports.number().int().nonnegative(),
+  // R2 object key or URL. Data URLs are rejected: attachments are uploaded to
+  // R2 first and referenced by key, so a multi-megabyte base64 blob never
+  // travels inside a message body.
+  url: external_exports.string().max(2e3).refine((u) => !u.startsWith("data:"), {
+    message: "Attachments must be uploaded first and referenced by URL"
+  })
+}).strict();
+var messageSchema = external_exports.object({
+  // The 10,000 cap the client documented but never enforced on the live
+  // composer; enforced here so it holds regardless of the client.
+  content: external_exports.string().min(1, "Message content is required").max(1e4),
+  attachments: external_exports.array(attachmentSchema).max(10).optional()
+}).strict();
+async function ownedChat(db, chat, userId) {
+  const chatRow = await db.prepare("SELECT * FROM project_chats WHERE id = ? AND user_id = ?").bind(chat, userId).first();
+  if (!chatRow) throw notFound("Chat not found");
+  const projectRow = await db.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(chatRow.project_id, userId).first();
+  if (!projectRow) throw notFound("Project not found");
+  return { chat: chatRow, project: projectRow };
+}
+__name(ownedChat, "ownedChat");
+messages.get("/api/chats/:chatId/messages", async (c) => {
+  const userId = c.get("userId");
+  await ownedChat(c.env.DB, c.req.param("chatId"), userId);
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM chat_messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at ASC"
+  ).bind(c.req.param("chatId"), userId).all();
+  return c.json(results.map(toChatMessage));
+});
+messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (c) => {
+  const userId = c.get("userId");
+  const { chat, project } = await ownedChat(c.env.DB, c.req.param("chatId"), userId);
+  const body = await parseBody2(await c.req.json().catch(() => null), messageSchema);
+  const timestamp = now();
+  const userMessage = await c.env.DB.prepare(
+    `INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, attachments, created_at)
+     VALUES (?, ?, ?, ?, 'user', ?, ?, ?)
+     RETURNING *`
+  ).bind(
+    messageId(),
+    chat.id,
+    project.id,
+    userId,
+    body.content,
+    body.attachments ? JSON.stringify(body.attachments) : null,
+    timestamp
+  ).first();
+  if (!userMessage) throw new ApiError(500, "Failed to save message");
+  const aiResponse = await generateChatResponse(c, project, body.content);
+  const assistantMessage = await c.env.DB.prepare(
+    `INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, outputs, created_at)
+     VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?)
+     RETURNING *`
+  ).bind(
+    messageId(),
+    chat.id,
+    project.id,
+    userId,
+    aiResponse.content,
+    aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null,
+    now()
+  ).first();
+  if (!assistantMessage) throw new ApiError(500, "Failed to save response");
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE project_chats SET updated_at = ? WHERE id = ?").bind(now(), chat.id),
+    c.env.DB.prepare(
+      "UPDATE projects SET status = 'active', last_message = ?, updated_at = ? WHERE id = ?"
+    ).bind(body.content.slice(0, 200), now(), project.id)
+  ]);
+  return c.json(
+    {
+      userMessage: toChatMessage(userMessage),
+      assistantMessage: toChatMessage(assistantMessage)
+    },
+    201
+  );
+});
+var messages_default = messages;
+
+// worker/routes/tasks.ts
+var tasks = new Hono2();
+var createTaskSchema = external_exports.object({
+  title: external_exports.string().min(1, "Title is required").max(200),
+  description: external_exports.string().max(5e3).default(""),
+  status: external_exports.enum(["backlog", "todo", "in-progress", "review", "done"]).default("backlog"),
+  priority: external_exports.enum(["low", "medium", "high", "urgent"]).default("medium"),
+  projectId: external_exports.string().max(100).optional(),
+  sprintId: external_exports.string().max(100).optional(),
+  assignee: external_exports.string().max(200).optional(),
+  dueDate: external_exports.string().max(50).optional(),
+  tags: external_exports.array(external_exports.string().max(50)).max(20).default([]),
+  storyPoints: external_exports.number().int().min(0).max(1e3).optional()
+}).strict();
+var updateTaskSchema = createTaskSchema.partial();
+async function assertOwnedReferences(db, userId, refs) {
+  if (refs.projectId) {
+    const row = await db.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(refs.projectId, userId).first();
+    if (!row) throw badRequest("Unknown project");
+  }
+  if (refs.sprintId) {
+    const row = await db.prepare("SELECT id FROM sprints WHERE id = ? AND user_id = ?").bind(refs.sprintId, userId).first();
+    if (!row) throw badRequest("Unknown sprint");
+  }
+}
+__name(assertOwnedReferences, "assertOwnedReferences");
+tasks.get("/api/tasks", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM tasks WHERE user_id = ? ORDER BY updated_at DESC"
+  ).bind(c.get("userId")).all();
+  return c.json(results.map(toTask));
+});
+tasks.get("/api/tasks/:id", async (c) => {
+  const row = await c.env.DB.prepare("SELECT * FROM tasks WHERE id = ? AND user_id = ?").bind(c.req.param("id"), c.get("userId")).first();
+  if (!row) throw notFound("Task not found");
+  return c.json(toTask(row));
+});
+tasks.post("/api/tasks", async (c) => {
+  const userId = c.get("userId");
+  const body = await parseBody2(await c.req.json().catch(() => null), createTaskSchema);
+  await assertOwnedReferences(c.env.DB, userId, body);
+  const timestamp = now();
+  const row = await c.env.DB.prepare(
+    `INSERT INTO tasks (id, user_id, project_id, sprint_id, title, description, status,
+                        priority, assignee, due_date, tags, story_points, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     RETURNING *`
+  ).bind(
+    taskId(),
+    userId,
+    body.projectId ?? null,
+    body.sprintId ?? null,
+    body.title,
+    body.description,
+    body.status,
+    body.priority,
+    body.assignee ?? null,
+    body.dueDate ?? null,
+    JSON.stringify(body.tags),
+    body.storyPoints ?? null,
+    timestamp,
+    timestamp
+  ).first();
+  if (!row) throw new ApiError(500, "Failed to create task");
+  return c.json(toTask(row), 201);
+});
+tasks.patch("/api/tasks/:id", async (c) => {
+  const userId = c.get("userId");
+  const id2 = c.req.param("id");
+  const existing = await c.env.DB.prepare("SELECT id FROM tasks WHERE id = ? AND user_id = ?").bind(id2, userId).first();
+  if (!existing) throw notFound("Task not found");
+  const body = await parseBody2(await c.req.json().catch(() => null), updateTaskSchema);
+  await assertOwnedReferences(c.env.DB, userId, body);
+  const columns = {
+    title: body.title,
+    description: body.description,
+    status: body.status,
+    priority: body.priority,
+    project_id: body.projectId,
+    sprint_id: body.sprintId,
+    assignee: body.assignee,
+    due_date: body.dueDate,
+    tags: body.tags ? JSON.stringify(body.tags) : void 0,
+    story_points: body.storyPoints
+  };
+  const sets = [];
+  const values = [];
+  for (const [column, value] of Object.entries(columns)) {
+    if (value !== void 0) {
+      sets.push(`${column} = ?`);
+      values.push(value);
+    }
+  }
+  if (sets.length === 0) throw badRequest("No updatable fields supplied");
+  sets.push("updated_at = ?");
+  values.push(now(), id2, userId);
+  const row = await c.env.DB.prepare(
+    `UPDATE tasks SET ${sets.join(", ")} WHERE id = ? AND user_id = ? RETURNING *`
+  ).bind(...values).first();
+  if (!row) throw notFound("Task not found");
+  return c.json(toTask(row));
+});
+tasks.delete("/api/tasks/:id", async (c) => {
+  const result = await c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?").bind(c.req.param("id"), c.get("userId")).run();
+  if (!result.meta.changes) throw notFound("Task not found");
+  return c.body(null, 204);
+});
+tasks.get("/api/sprints", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM sprints WHERE user_id = ? ORDER BY start_date ASC"
+  ).bind(c.get("userId")).all();
+  return c.json(results.map(toSprint));
+});
+tasks.get("/api/sprints/:id", async (c) => {
+  const row = await c.env.DB.prepare("SELECT * FROM sprints WHERE id = ? AND user_id = ?").bind(c.req.param("id"), c.get("userId")).first();
+  if (!row) throw notFound("Sprint not found");
+  return c.json(toSprint(row));
+});
+var tasks_default = tasks;
+
+// worker/routes/assets.ts
+var assets = new Hono2();
+var MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+var ALLOWED_UPLOAD_TYPES = /* @__PURE__ */ new Map([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/webp", "webp"],
+  ["image/gif", "gif"],
+  ["application/pdf", "pdf"],
+  ["model/stl", "stl"],
+  ["model/gltf-binary", "glb"],
+  ["application/octet-stream", "bin"]
+]);
+assets.post("/api/assets", async (c) => {
+  const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
+  const extension = ALLOWED_UPLOAD_TYPES.get(contentType);
+  if (!extension) {
+    throw badRequest(`Unsupported content type: ${contentType || "none"}`);
+  }
+  const declaredLength = Number(c.req.header("content-length") ?? "0");
+  if (declaredLength > MAX_UPLOAD_BYTES) {
+    throw badRequest(`File exceeds the ${MAX_UPLOAD_BYTES / 1024 / 1024}MB limit`);
+  }
+  const body = await c.req.arrayBuffer();
+  if (body.byteLength === 0) throw badRequest("Empty upload");
+  if (body.byteLength > MAX_UPLOAD_BYTES) {
+    throw badRequest(`File exceeds the ${MAX_UPLOAD_BYTES / 1024 / 1024}MB limit`);
+  }
+  const asset = await storeAsset(c, body, contentType, extension);
+  return c.json({ key: asset.key, url: asset.url, size: body.byteLength }, 201);
+});
+assets.get("/api/assets/*", async (c) => {
+  const key = new URL(c.req.url).pathname.replace(/^\/api\/assets\//, "");
+  if (!key) throw notFound("Asset not found");
+  const userId = c.get("userId");
+  if (!key.startsWith(`users/${userId}/`)) {
+    throw forbidden("Not your asset");
+  }
+  const object = await c.env.BUCKET.get(key);
+  if (!object) throw notFound("Asset not found");
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("etag", object.httpEtag);
+  headers.set("Cache-Control", "private, max-age=31536000, immutable");
+  return new Response(object.body, { headers });
+});
+var assets_default = assets;
+
 // worker/index.ts
 var app = new Hono2();
 app.use(
@@ -8753,6 +9463,10 @@ app.get(
   })
 );
 app.route("/", auth_default);
+app.route("/", projects_default);
+app.route("/", messages_default);
+app.route("/", tasks_default);
+app.route("/", assets_default);
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 app.onError(onError);
 var worker_default = app;
@@ -8804,7 +9518,7 @@ var jsonError = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx)
 }, "jsonError");
 var middleware_miniflare3_json_error_default = jsonError;
 
-// .wrangler/tmp/bundle-y3MbQc/middleware-insertion-facade.js
+// .wrangler/tmp/bundle-qN5t56/middleware-insertion-facade.js
 var __INTERNAL_WRANGLER_MIDDLEWARE__ = [
   middleware_ensure_req_body_drained_default,
   middleware_miniflare3_json_error_default
@@ -8836,7 +9550,7 @@ function __facade_invoke__(request, env, ctx, dispatch, finalMiddleware) {
 }
 __name(__facade_invoke__, "__facade_invoke__");
 
-// .wrangler/tmp/bundle-y3MbQc/middleware-loader.entry.ts
+// .wrangler/tmp/bundle-qN5t56/middleware-loader.entry.ts
 var __Facade_ScheduledController__ = class ___Facade_ScheduledController__ {
   constructor(scheduledTime, cron, noRetry) {
     this.scheduledTime = scheduledTime;
