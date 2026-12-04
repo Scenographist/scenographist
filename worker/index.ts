@@ -2,6 +2,7 @@ import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import dashboardRoutes from "./routes/dashboard";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
@@ -64,6 +65,7 @@ export function createApp(breakdownModel?: BreakdownModel) {
 
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
+  app.route("/", dashboardRoutes);
   app.route("/", authRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);

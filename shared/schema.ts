@@ -280,3 +280,95 @@ export * from "./scene";
 export const generationCameraOptions = Array.from(new Set([...cameraOptions, "wide_shot", "top_view", "eye_level", "aerial", "orthographic"]));
 export const generationLightingOptions = Array.from(new Set([...lightingOptions.types, "volumetric", "studio", "low_key", "high_key"]));
 export const generationMaterialOptions = Array.from(new Set([...Object.values(materialOptions).flat(), "biomaterial"]));
+
+// --- Dashboard (#13) and render queue (#14) response shapes ---------------
+import type { Discipline as SceneDiscipline } from "./scene";
+export const sceneStages = ["brief", "blockout", "dressed", "lit", "handed_off"] as const;
+export type SceneStage = (typeof sceneStages)[number];
+export const stageLabels: Record<SceneStage, string> = {
+  brief: "Brief",
+  blockout: "Blockout",
+  dressed: "Dressed",
+  lit: "Lit",
+  handed_off: "Handed off",
+};
+export type ReviewDecision = "approved" | "changes_requested" | "none";
+export interface DashboardScene {
+  id: string;
+  projectId: string;
+  title: string;
+  discipline: SceneDiscipline;
+  footprint: { width: number; depth: number; height: number };
+  objectCount: number;
+  /** Null until takes (#10) exist for the scene. */
+  latestTake: string | null;
+  stage: SceneStage;
+  /** Null until review links (#19) exist. */
+  latestReview: ReviewDecision | null;
+  /** Empty until handoff packages (#20) record formats. */
+  handoffFormats: string[];
+  updatedAt: string;
+}
+export interface NeedsYou {
+  /** Null means "not available yet", distinct from zero. */
+  reviews: { count: number; scenes: { sceneId: string; title: string; count: number }[] } | null;
+  comments: { count: number; scenes: { sceneId: string; title: string; count: number }[] } | null;
+  failedJobs: { count: number; scenes: { sceneId: string | null; title: string | null; count: number }[] };
+}
+export interface SceneUsage {
+  sceneId: string;
+  title: string;
+  /** Null when no job of the scene recorded a cost. */
+  credits: number | null;
+  objects: number;
+  worlds: number;
+}
+export interface UsageResponse {
+  /** False until #9's job columns (kind, scene_id, cost_credits) exist. */
+  available: boolean;
+  unit: string | null;
+  rows: SceneUsage[];
+}
+export interface JobChild {
+  id: string;
+  kind: string;
+  objectId: string | null;
+  objectName: string | null;
+  provider: string | null;
+  quality: string | null;
+  status: "queued" | "running" | "succeeded" | "failed";
+  progress: number | null;
+  durationMs: number | null;
+  cost: number | null;
+  retryCost: number | null;
+  superseded: boolean;
+  supersededBy: string | null;
+  error: string | null;
+  createdAt: string;
+}
+export interface JobSceneGroup {
+  sceneId: string | null;
+  title: string;
+  summary: {
+    objectsDone: number;
+    objectsTotal: number;
+    credits: number | null;
+    elapsedMs: number;
+    progress: number;
+  };
+  jobs: JobChild[];
+}
+export interface JobTree {
+  available: boolean;
+  scenes: JobSceneGroup[];
+  nextCursor: string | null;
+  active: boolean;
+}
+export interface JobDetail {
+  id: string;
+  request: unknown;
+  timeline: { label: string; at: string | null; detail?: string | null }[];
+  outputs: { key: string; url: string; provenance: "exact" | "visual only"; }[];
+  triangles: number | null;
+  boundingBox: { width: number; depth: number; height: number } | null;
+}
