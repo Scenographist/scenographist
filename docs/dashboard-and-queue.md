@@ -81,7 +81,7 @@ The tests add these columns through a fixture
 Retry needs #9's job service. `createApp(breakdownModel, jobServices)` accepts
 `{ retry, estimate }`; until #9 passes them, scene-wide retry answers 503 and
 the cost line reads "Estimate unavailable". The single-job Retry button calls
-#9's own `POST /api/generate/jobs/:id/retry`.
+#9's own `POST /api/jobs/:id/retry` (202 with the new job; 409 if already retried or still running).
 
 #19 (reviews and comments) and #20 (handoff packages) are read the same way:
 by probing for their tables first, using the table and column names on those
