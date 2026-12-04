@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import type { Scene, SceneOp } from "@shared/scene";
 import { PartList, partParams } from "./part-view";
 export function Outliner({
@@ -14,8 +15,11 @@ export function Outliner({
   hovered,
   onHover,
   header,
+  onAddWorld,
 }: {
   header?: ReactNode;
+  /** World layer (#12): add an empty world to the World group. */
+  onAddWorld?: () => void;
   scene: Scene;
   selected: string[];
   onSelect: (id: string, extend: boolean) => void;
@@ -56,8 +60,18 @@ export function Outliner({
       {(["set", "props", "people", "lights", "cameras", "world"] as const).map(
         (group) => (
           <section key={group} className="mb-5">
-            <h3 className="uppercase tracking-wider text-muted-foreground mb-2">
+            <h3 className="uppercase tracking-wider text-muted-foreground mb-2 flex items-center">
               {group}
+              {group === "world" && onAddWorld && (
+                <button
+                  type="button"
+                  className="ml-auto normal-case tracking-normal underline"
+                  disabled={disabled}
+                  onClick={onAddWorld}
+                >
+                  + World
+                </button>
+              )}
             </h3>
             {scene.objects
               .filter((o) => o.group === group)
@@ -79,6 +93,7 @@ export function Outliner({
                     <span className="truncate">
                       {o.kind === "part" ? partParams(o).name : o.name}
                     </span>
+                    {o.kind === "world" && <ProvenanceTag value={o.provenance} />}
                   </button>
                   <button
                     aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`}
