@@ -302,6 +302,47 @@ export function BlockoutFields({
           "deg",
         )}
       </div>
+      {object.kind === "opening" && (
+        <div className="grid grid-cols-3 gap-2 text-[11px]">
+          {(
+            [
+              ["type", "Opening type", ["door", "window"]],
+              ["hinge", "Hinge", ["left", "right"]],
+              ["swing", "Swing", ["in", "out"]],
+            ] as const
+          )
+            .filter(([key]) => key === "type" || object.params.type === "door")
+            .map(([key, label, values]) => (
+              <label key={key}>
+                {label}
+                <select
+                  aria-label={label}
+                  value={(object.params[key] as string | undefined) ?? ""}
+                  disabled={disabled || fixed}
+                  className="w-full border bg-background p-1"
+                  onChange={(e) => {
+                    const params: Record<string, unknown> = { ...object.params };
+                    if (e.target.value) params[key] = e.target.value;
+                    else delete params[key];
+                    // A window has no hinge or swing.
+                    if (key === "type" && e.target.value !== "door") {
+                      delete params.hinge;
+                      delete params.swing;
+                    }
+                    onEdit([{ type: "set params", id: object.id, params }]);
+                  }}
+                >
+                  <option value="">{key === "type" ? "not set" : "—"}</option>
+                  {values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+        </div>
+      )}
       {fixed && (
         <p className="text-[11px] text-amber-400" role="note">
           {structure

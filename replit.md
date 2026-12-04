@@ -240,6 +240,8 @@ a Console line with an undo link.
 
 ### Blockout (#7)
 
+An `opening` may carry `type: "door" | "window"` and, for a door, `hinge: "left" | "right"` and `swing: "in" | "out"`, set in the Inspector. All three are optional; the lenses fall back to the name and sill height when `type` is absent.
+
 Grey primitives at true scale, drawn in a plan and perspective split. Nothing in
 Blockout calls a model, writes a `generation_jobs` row or shows a cost.
 

@@ -84,7 +84,16 @@ export const blockoutParams = {
   // A wedge rising along +depth (z); slope = height / depth.
   ramp: z.object({}).strict(),
   // A void inside its parent wall (parentId); sill height is its elevation.
-  opening: z.object({}).strict(),
+  // Door or window, and a door's hinge side and swing (seen from the host
+  // wall's front, +z). All optional so earlier scenes stay valid; lenses fall
+  // back to name and sill height when type is absent.
+  opening: z
+    .object({
+      type: z.enum(["door", "window"]).optional(),
+      hinge: z.enum(["left", "right"]).optional(),
+      swing: z.enum(["in", "out"]).optional(),
+    })
+    .strict(),
   column: z.object({}).strict(),
   // A massing volume; may enclose other primitives.
   volume: z.object({}).strict(),
