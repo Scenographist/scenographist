@@ -4,6 +4,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Input } from "@/components/ui/input";
 import { formatLength } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
+import { inspectorSection } from "./mode-panels";
 export function Inspector({
   scene,
   object,
@@ -127,6 +128,12 @@ export function Inspector({
           </div>
         </fieldset>
       ))}
+      {(() => {
+        const Section = inspectorSection(object.kind);
+        return Section ? (
+          <Section scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
+        ) : null;
+      })()}
       {field("Material", object.material ?? "", (material) => ({
         type: "set material",
         id: object.id,

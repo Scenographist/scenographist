@@ -18,6 +18,7 @@ import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import "@/components/lens";
 import type { Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
@@ -208,6 +209,22 @@ export default function Studio() {
       </div>
     );
   const panels = modePanels(mode, scene.discipline);
+  const panelArea = (
+    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto">
+      {panels.length
+        ? panels.map((p) => (
+            <p.component
+              key={p.id}
+              scene={scene}
+              selected={selected}
+              onSelect={choose}
+              onEdit={(ops) => void query.edit(ops)}
+              disabled={query.pending}
+            />
+          ))
+        : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+    </div>
+  );
   return (
     <div className="flex flex-col flex-1 min-h-0 font-mono">
       {header}
@@ -293,13 +310,7 @@ export default function Studio() {
                       </p>
                     )}
                   </div>
-                  <div className="p-2 border-t text-xs text-muted-foreground">
-                    {panels.length
-                      ? panels.map((p) => (
-                          <p.component key={p.id} scene={scene} />
-                        ))
-                      : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
-                  </div>
+                  {panelArea}
                 </div>
               )}
             </div>
@@ -335,13 +346,7 @@ export default function Studio() {
                     </p>
                   )}
                 </div>
-                <div className="p-2 border-t text-xs text-muted-foreground">
-                  {panels.length
-                    ? panels.map((p) => (
-                        <p.component key={p.id} scene={scene} />
-                      ))
-                    : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
-                </div>
+                {panelArea}
               </div>
             </ResizablePanel>
             <ResizableHandle withHandle />

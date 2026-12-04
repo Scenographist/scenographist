@@ -11,6 +11,7 @@ import {
   sceneSchema,
   sceneReplacementSchema,
   operationSchema,
+  sceneAssetKeys,
   SceneValidationError,
   validateScene,
   type Scene,
@@ -18,6 +19,7 @@ import {
   type SceneOrigin,
 } from "../../shared/scene";
 import { ApiError } from "../lib/errors";
+import { deriveStage, handoffSucceeded } from "../services/stage";
 
 interface Identity {
   sceneId: string;
@@ -193,10 +195,18 @@ export class SceneGraph implements DurableObject {
       provenance[target.id] = target.provenance;
     }
     if (metadata) Object.assign(next,metadata);
+    // Lens settings may hold R2 keys (shot thumbnails, LOD files).
+    for (const key of sceneAssetKeys(next))
+      if (!key.startsWith(`users/${identity.userId}/`) || key.includes(".."))
+        throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
     if (violations.length) throw new SceneValidationError(violations);
     sceneSchema.parse(next);
+    // #13: the stage is derived here, in the one validated write path.
+    const stage = deriveStage(next, {
+      handedOff: await handoffSucceeded(this.env.DB, scene.id),
+    });
     const time = new Date().toISOString(),
       entry: SceneLog = {
         revision: next.revision,
@@ -211,7 +221,7 @@ export class SceneGraph implements DurableObject {
     // no DO cache can acknowledge an edit which failed to mirror to D1.
     const result = await this.env.DB.batch([
       this.env.DB.prepare(
-        "UPDATE scenes SET graph=?,bounds=?,revision=?,updated_at=?,title=?,discipline=? WHERE id=? AND user_id=? AND revision=?",
+        "UPDATE scenes SET graph=?,bounds=?,revision=?,updated_at=?,title=?,discipline=?,stage=? WHERE id=? AND user_id=? AND revision=?",
       ).bind(
         JSON.stringify(next),
         JSON.stringify(next.bounds),
@@ -219,6 +229,7 @@ export class SceneGraph implements DurableObject {
         time,
         next.title,
         next.discipline,
+        stage,
         scene.id,
         identity.userId,
         scene.revision,

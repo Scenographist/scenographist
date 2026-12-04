@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { resetDatabase, registerUser, requestAs } from "./helpers";
+import { input, obj, ops, read, sceneFor } from "./lens-helpers";
+import {
+  coverClass,
+  kitPieces,
+  lineOfSight,
+  lodTriangleCounts,
+  pathTrace,
+  playerMetrics,
+  slopeAngle,
+  snapPosition,
+} from "../../shared/lens/games/metrics";
+import { colliders, stepCapsule } from "../../shared/lens/games/collision";
+import { defaultGamesSettings as m } from "../../shared/lens/games/schema";
+
+const door = (id: string, width: number, height = 2.1) =>
+  obj(id, { kind: "opening", params: { type: "door" }, size: { width, depth: 0.2, height }, position: { x: 0, y: height / 2, z: 0 } });
+const platform = (id: string, x: number, width = 4) =>
+  obj(id, { position: { x, y: 1.5, z: 0 }, size: { width, depth: 4, height: 3 } });
+
+describe("player metrics", () => {
+  it("flags a 0.8 m doorway and passes a 1.0 × 2.1 m one", () => {
+    const v = playerMetrics([door("narrow", 0.8), door("ok", 1.0)], m);
+    expect(v).toHaveLength(1);
+    expect(v[0].kind).toBe("narrow-door");
+    expect(v[0].objectIds).toEqual(["narrow"]);
+    expect(v[0].measured).toBeCloseTo(0.8, 9);
+    expect(v[0].message).toContain("0.80 m");
+  });
+  it("flags a low doorway", () => {
+    expect(playerMetrics([door("low", 1.2, 1.9)], m)[0].kind).toBe("low-door");
+  });
+  it("flags a 4.0 m gap and passes a 3.0 m gap with the default 3.5 m jump", () => {
+    const wide = playerMetrics([platform("a", -4), platform("b", 4)], m);
+    expect(wide.map((v) => v.kind)).toEqual(["gap-too-wide"]);
+    expect(wide[0].measured).toBeCloseTo(4, 9);
+    expect(playerMetrics([platform("a", -3.5), platform("b", 3.5)], m)).toEqual([]);
+  });
+  it("changing the jump distance changes the flags", () => {
+    expect(playerMetrics([platform("a", -4), platform("b", 4)], { ...m, jumpDistance: 4.5 })).toEqual([]);
+  });
+  it("flags a lone platform above the jump, unless a lower surface is a step up", () => {
+    const lone = playerMetrics([platform("ledge", 0)], m);
+    expect(lone.map((v) => [v.kind, v.objectIds])).toEqual([["gap-too-high", ["ledge"]]]);
+    expect(lone[0].measured).toBeCloseTo(3, 9);
+    const ledge = obj("ledge", { position: { x: 0, y: 1, z: 0 }, size: { width: 4, depth: 4, height: 2 } });
+    const crate = obj("crate", { position: { x: 3, y: 0.5, z: 0 }, size: { width: 1, depth: 1, height: 1 } });
+    expect(playerMetrics([ledge], m).map((v) => v.kind)).toEqual(["gap-too-high"]);
+    expect(playerMetrics([ledge, crate], m)).toEqual([]);
+  });
+  it("a platform reached by a ramp is not flagged", () => {
+    const ramp = obj("ramp", { kind: "ramp", position: { x: 0, y: 1.5, z: 4 }, size: { width: 2, depth: 4, height: 3 } });
+    expect(playerMetrics([platform("a", 0), ramp, platform("far", 20)], m).some((v) => v.objectIds[0] === "a")).toBe(false);
+  });
+});
+
+describe("collision", () => {
+  it("one box collider per primitive at its size; generated objects visual only", () => {
+    const wall = obj("wall", { kind: "wall", size: { width: 4, depth: 0.2, height: 3 }, position: { x: 0, y: 1.5, z: 0 } });
+    const gen = obj("gen", { provenance: "visual only", asset: "users/u/models/j.glb", size: { width: 1, depth: 1, height: 2 } });
+    const list = colliders([wall, gen, door("d", 1), obj("fig", { kind: "figure" })]);
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({ objectId: "wall", shape: "box", size: wall.size, visualOnly: false });
+    expect(list[1]).toMatchObject({ objectId: "gen", visualOnly: true, size: gen.size });
+  });
+  it("walk mode steps onto a low step and stops at a wall", () => {
+    const step = obj("step", { position: { x: 1, y: 0.2, z: 0 }, size: { width: 1, depth: 2, height: 0.4 } });
+    const wall = obj("wall", { position: { x: 3, y: 1.5, z: 0 }, size: { width: 0.2, depth: 4, height: 3 } });
+    const list = colliders([step, wall]);
+    let p = { x: 0, y: 0, z: 0 };
+    p = stepCapsule(p, { x: 0.8, z: 0 }, list, m);
+    expect(p.y).toBeCloseTo(0.4, 9);
+    p = stepCapsule(p, { x: 1, z: 0 }, list, m);
+    expect(p.x).toBeCloseTo(1.8, 9);
+    const before = p;
+    p = stepCapsule(p, { x: 1.0, z: 0 }, list, m);
+    expect(p).toEqual(before);
+  });
+});
+
+describe("overlays, path and kit", () => {
+  it("slope, line of sight and cover", () => {
+    expect(slopeAngle({ kind: "ramp", size: { width: 1, depth: 1, height: 1 } })).toBeCloseTo(45, 9);
+    const wall = obj("wall", { position: { x: 0, y: 1.5, z: 0 }, size: { width: 4, depth: 0.2, height: 3 } });
+    expect(lineOfSight({ x: 0, y: 1.6, z: -3 }, { x: 0, y: 1.6, z: 3 }, [wall])).toEqual({ clear: false, blockers: ["wall"] });
+    expect(lineOfSight({ x: 0, y: 3.5, z: -3 }, { x: 0, y: 3.5, z: 3 }, [wall]).clear).toBe(true);
+    expect(coverClass({ position: { x: 0, y: 0.5, z: 0 }, size: { width: 1, depth: 1, height: 1 } }, m)).toBe("low");
+    expect(coverClass({ position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 2 } }, m)).toBe("high");
+    expect(coverClass({ position: { x: 0, y: 0.2, z: 0 }, size: { width: 1, depth: 1, height: 0.4 } }, m)).toBe("none");
+  });
+  it("path trace length and time at run speed", () => {
+    const t = pathTrace([{ x: 0, y: 0, z: 0 }, { x: 3, y: 0, z: 4 }, { x: 3, y: 0, z: 10 }], m);
+    expect(t.length).toBeCloseTo(11, 9);
+    expect(t.seconds).toBeCloseTo(11 / m.runSpeed, 9);
+  });
+  it("groups repeated pieces into a kit and snaps to the 4 m grid", () => {
+    const pieces = kitPieces([platform("a", 0), platform("b", 8), obj("c"), door("d", 1)]);
+    expect(pieces[0]).toMatchObject({ count: 2, objectIds: ["a", "b"] });
+    expect(pieces).toHaveLength(3);
+    expect(snapPosition({ x: 5.1, y: 1, z: -2.1 }, 4)).toEqual({ x: 4, y: 1, z: -4 });
+  });
+  it("LOD levels lower the triangle count each step", () => {
+    const counts = lodTriangleCounts(10000);
+    expect(counts).toHaveLength(4);
+    for (let i = 1; i < 4; i++) expect(counts[i]).toBeLessThan(counts[i - 1]);
+  });
+});
+
+describe("lens-games setting", () => {
+  beforeEach(resetDatabase);
+  it("stores and reads back metrics and LOD keys, refuses bad values and foreign keys", async () => {
+    const { user, scene } = await sceneFor("games@example.test", "game");
+    expect((await ops(user, scene, [{ type: "add", object: input("crate") }])).status).toBe(200);
+    const value = { ...m, jumpDistance: 4, lods: { crate: [`users/${user.id}/lods/crate-1.glb`, `users/${user.id}/lods/crate-2.glb`] } };
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value }], 1)).status).toBe(200);
+    const back = await read(user, scene.id);
+    expect(back.settings["lens-games"]).toEqual(value);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, jumpDistance: -1 } }], 2)).status).toBe(400);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, extra: 1 } }], 2)).status).toBe(400);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, lods: { crate: ["users/someone/x.glb"] } } }], 2)).status).toBe(400);
+  });
+  it("another user's request for the scene returns 404", async () => {
+    const { scene } = await sceneFor("games2@example.test", "game");
+    const other = await registerUser("games-other@example.test");
+    expect((await requestAs(other, `/api/scenes/${scene.id}`)).status).toBe(404);
+    expect((await ops(other, scene, [{ type: "set scene setting", key: "lens-games", value: m }])).status).toBe(404);
+  });
+});

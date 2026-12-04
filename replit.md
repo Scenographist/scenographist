@@ -165,7 +165,8 @@ Operations: add, remove, move, resize, rotate, rename, reparent, set params,
 set status, set role, set asset, set material, set notes, set visible, set locked,
 and set scene setting. No client operation accepts origin or provenance.
 Violation codes: non-finite, non-positive-size, out-of-bounds, missing-parent,
-parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation.
+parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation,
+invalid-reference (a lens setting naming an object that does not exist).
 Disciplines: stage, film, game, architecture, interior. Register new kinds and
 settings via the shared registries, not a second schema. **All lengths are metres.**
 
@@ -173,6 +174,12 @@ See [scene foundation](docs/scene-foundation.md) for coordinates, overlap policy
 limits, recovery rules, extension points, test placement and outstanding design
 and live-provider validation. Studio is at `/studio` and `/studio/:id`, alongside
 existing project chats. No scene edit spends model credits.
+
+The discipline lenses (film cameras and shot list, stage light plot and
+sightlines, games metrics and walk mode, architecture plan, daylight and
+schedule) are described in [lenses](docs/lenses.md). The dashboard at
+`/dashboard` and the render queue at `/queue` are described in
+[dashboard and queue](docs/dashboard-and-queue.md).
 
 ### Generation
 

@@ -1,0 +1,501 @@
+// Stage lens (#16): sightlines and a light plot, in Light mode.
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { SceneObject } from "@shared/scene";
+import {
+  fixtureTypes,
+  stageSettings,
+  type FixtureParams,
+  type LightingPositionParams,
+  type MaskingParams,
+  type SeatingBlockParams,
+  type StageSettings,
+} from "@shared/lens/stage/schema";
+import {
+  absoluteAddress,
+  beamPool,
+  fixtureOnBar,
+  patchTable,
+  poolDiameter,
+  seatingBlockSize,
+  sightlines,
+  summaryLine,
+  type SeatResult,
+  type SightlineResult,
+} from "@shared/lens/stage/sightlines";
+import { modeChannels, rigMvr } from "@shared/export/mvr";
+import { stagePlanPdf, stageSectionPdf } from "@shared/export/plans";
+import { Button } from "@/components/ui/button";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/hooks/use-toast";
+import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
+import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView } from "./common";
+
+const fixtureDefaults: Record<FixtureParams["type"], { beamAngle: number; colour: string; mode: string }> = {
+  profile: { beamAngle: 26, colour: "#fff1d6", mode: "1ch" },
+  fresnel: { beamAngle: 40, colour: "#ffe4b5", mode: "1ch" },
+  wash: { beamAngle: 50, colour: "#ffffff", mode: "1ch" },
+  "moving head": { beamAngle: 18, colour: "#e0f2fe", mode: "3ch" },
+};
+/** Next free DMX address after the last patched fixture in universe 1 onwards. */
+export function nextPatch(fixtures: FixtureParams[]) {
+  let end = 0;
+  for (const f of fixtures) end = Math.max(end, absoluteAddress(f) + modeChannels(f.type).length - 1);
+  const next = end + 1;
+  return {
+    channel: fixtures.reduce((m, f) => Math.max(m, f.channel), 0) + 1,
+    universe: Math.floor((next - 1) / 512) + 1,
+    address: ((next - 1) % 512) + 1,
+  };
+}
+export function hangFixture(bar: SceneObject, offset: number, type: FixtureParams["type"], existing: FixtureParams[], index: number) {
+  const at = fixtureOnBar(bar, offset);
+  const d = fixtureDefaults[type];
+  const params: FixtureParams = {
+    type,
+    mode: d.mode,
+    ...nextPatch(existing),
+    colour: d.colour,
+    purpose: "",
+    positionId: bar.id,
+    offset,
+    focus: { x: at.x, y: 0, z: 0 },
+    beamAngle: d.beamAngle,
+  };
+  return addObject({
+    kind: "fixture",
+    group: "lights",
+    name: `${type} ${index}`,
+    params,
+    position: { x: at.x, y: at.y - 0.25, z: at.z },
+    size: { width: 0.3, depth: 0.3, height: 0.4 },
+  });
+}
+
+export function StageLightPanel(props: PanelProps) {
+  const { scene } = props;
+  const { toast } = useToast();
+  const run = async (label: string, fn: () => Promise<void> | void) => {
+    try {
+      await fn();
+    } catch (e) {
+      toast({ title: `${label} failed`, description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+    }
+  };
+  return (
+    <div className="text-foreground space-y-2" data-testid="stage-light-panel">
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" variant="ghost" onClick={() => void run("Plan PDF", async () => download(await stagePlanPdf(scene), `${slug(scene)}-ground-plan.pdf`, "application/pdf"))}>
+          Ground plan PDF
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void run("Section PDF", async () => download(await stageSectionPdf(scene), `${slug(scene)}-section.pdf`, "application/pdf"))}>
+          Section PDF
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!scene.objects.some((o) => o.kind === "fixture")}
+          onClick={() => void run("MVR", () => download(rigMvr(scene), `${slug(scene)}-rig.mvr`, "application/zip"))}
+        >
+          Rig MVR
+        </Button>
+      </div>
+      <Tabs defaultValue="plot">
+        <TabsList>
+          <TabsTrigger value="plot">Light plot</TabsTrigger>
+          <TabsTrigger value="sightlines">Sightlines</TabsTrigger>
+        </TabsList>
+        <TabsContent value="plot">
+          <LightPlot {...props} />
+        </TabsContent>
+        <TabsContent value="sightlines">
+          <Sightlines {...props} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
+  const bars = scene.objects.filter((o) => o.kind === "lighting_position");
+  const fixtures = scene.objects.filter((o) => o.kind === "fixture");
+  const params = fixtures.map((f) => f.params as FixtureParams);
+  const patch = patchTable(scene.objects);
+  const selectedBar = bars.find((b) => selected.includes(b.id)) ?? bars[0];
+  // Beam cones in the viewport for the selected fixtures (pools on the floor).
+  useOverlay(
+    "stage-beams",
+    (THREE) => {
+      const g = new THREE.Group();
+      for (const f of fixtures.filter((x) => selected.includes(x.id))) {
+        const p = f.params as FixtureParams;
+        const pool = beamPool(f.position, p.focus, p.beamAngle, 0);
+        if (pool.length < 3) continue;
+        const points: InstanceType<typeof THREE.Vector3>[] = [];
+        for (let i = 0; i < pool.length; i++) {
+          const a = pool[i],
+            b = pool[(i + 1) % pool.length];
+          points.push(new THREE.Vector3(a.x, 0.01, a.z), new THREE.Vector3(b.x, 0.01, b.z));
+          if (i % 8 === 0) points.push(new THREE.Vector3(f.position.x, f.position.y, f.position.z), new THREE.Vector3(a.x, 0.01, a.z));
+        }
+        g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: p.colour })));
+      }
+      return g;
+    },
+    [fixtures, selected],
+  );
+  const addBar = () =>
+    onEdit([
+      addObject({
+        kind: "lighting_position",
+        group: "lights",
+        name: `LX ${bars.length + 1}`,
+        params: { type: "bar", label: `LX${bars.length + 1}`, length: Math.min(12, scene.bounds.width), height: 6 } satisfies LightingPositionParams,
+        position: { x: 0, y: 6, z: -scene.bounds.depth / 2 + 1.5 + bars.length * 2 },
+        size: { width: Math.min(12, scene.bounds.width), depth: 0.1, height: 0.1 },
+      }),
+    ]);
+  const hang = (bar: SceneObject, type: FixtureParams["type"], offset?: number) => {
+    const length = (bar.params as LightingPositionParams).length;
+    const onBar = params.filter((f) => f.positionId === bar.id).length;
+    onEdit([hangFixture(bar, offset ?? Math.min(length, 0.5 + onBar * 0.75), type, params, fixtures.length + 1)]);
+  };
+  const dropOnBar = (bar: SceneObject, e: React.DragEvent<SVGElement>) => {
+    const type = e.dataTransfer.getData("application/x-fixture-type") as FixtureParams["type"];
+    if (!fixtureTypes.includes(type)) return;
+    e.preventDefault();
+    const svg = (e.currentTarget as SVGElement).ownerSVGElement!;
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM()!.inverse());
+    const length = (bar.params as LightingPositionParams).length;
+    const yaw = (bar.rotation.y * Math.PI) / 180;
+    const along = (p.x - bar.position.x) * Math.cos(yaw) - (p.y - bar.position.z) * Math.sin(yaw);
+    hang(bar, type, Math.max(0, Math.min(length, along + length / 2)));
+  };
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1" aria-label="Fixture tray">
+        <Button size="sm" variant="outline" disabled={disabled} onClick={addBar}>Add bar</Button>
+        <span className="text-[11px] text-muted-foreground ml-2">Drag onto a bar, or click to hang on {selectedBar?.name ?? "a bar"}:</span>
+        {fixtureTypes.map((t) => (
+          <Button
+            key={t}
+            size="sm"
+            variant="ghost"
+            draggable
+            disabled={disabled || !selectedBar}
+            onDragStart={(e) => e.dataTransfer.setData("application/x-fixture-type", t)}
+            onClick={() => selectedBar && hang(selectedBar, t)}
+          >
+            {t}
+          </Button>
+        ))}
+      </div>
+      <PlanSvg scene={scene} label="Light plot">
+        <Footprints objects={scene.objects.filter((o) => o.kind !== "lighting_position")} selected={selected} onSelect={onSelect} />
+        {fixtures.map((f) => {
+          const p = f.params as FixtureParams;
+          const pool = beamPool(f.position, p.focus, p.beamAngle, 0);
+          return pool.length > 2 ? <polygon key={`pool-${f.id}`} points={pts(pool)} fill={p.colour} fillOpacity={0.12} stroke={p.colour} strokeOpacity={0.5} strokeWidth={0.03} /> : null;
+        })}
+        {bars.map((b) => {
+          const length = (b.params as LightingPositionParams).length;
+          const a = fixtureOnBar(b, 0),
+            z = fixtureOnBar(b, length);
+          return (
+            <g key={b.id} onDragOver={(e) => e.preventDefault()} onDrop={(e) => dropOnBar(b, e)} onClick={(e) => (e.stopPropagation(), onSelect(b.id, e.shiftKey))}>
+              <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke="transparent" strokeWidth={0.6} />
+              <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke={selected.includes(b.id) ? "#6ee7b7" : "currentColor"} strokeWidth={0.08} />
+              <text x={a.x - 0.2} y={a.z - 0.2} fontSize={0.4} fill="currentColor" textAnchor="end">{(b.params as LightingPositionParams).label}</text>
+            </g>
+          );
+        })}
+        {fixtures.map((f) => {
+          const p = f.params as FixtureParams;
+          return (
+            <g key={f.id} onClick={(e) => (e.stopPropagation(), onSelect(f.id, e.shiftKey))}>
+              <circle cx={f.position.x} cy={f.position.z} r={0.2} fill={p.colour} stroke={selected.includes(f.id) ? "#6ee7b7" : "#000"} strokeWidth={0.05} />
+              <text x={f.position.x} y={f.position.z + 0.55} fontSize={0.32} textAnchor="middle" fill="currentColor">{p.channel}</text>
+            </g>
+          );
+        })}
+      </PlanSvg>
+      <Section title={`Patch · ${patch.length} fixtures`}>
+        {patch.length ? (
+          <table className="w-full text-[11px]" aria-label="Patch table">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th>Ch</th><th>Fixture</th><th>Type</th><th>Position</th><th>DMX</th><th>Colour</th><th>Purpose</th><th />
+              </tr>
+            </thead>
+            <tbody>
+              {patch.map((r) => (
+                <tr key={r.id} className={selected.includes(r.id) ? "text-emerald-300" : ""} onClick={() => onSelect(r.id, false)}>
+                  <td>{r.channel}</td><td>{r.fixture}</td><td>{r.type}</td><td>{r.position}</td><td>{r.address}</td>
+                  <td><span className="inline-block w-3 h-3 rounded-sm border align-middle" style={{ background: r.colour }} /> {r.colour}</td>
+                  <td>{r.purpose}</td><td><ProvenanceTag value={r.provenance} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="text-xs text-muted-foreground">Add a bar, then hang fixtures on it.</p>
+        )}
+        <p className="text-[11px] text-muted-foreground">
+          Fixtures and bars are scene objects: they appear in the outliner and viewport, and every change here is a scene edit with undo and history.
+        </p>
+      </Section>
+    </div>
+  );
+}
+
+type Progress = { done: number; total: number } | null;
+function runSightlines(objects: SceneObject[], settings: StageSettings, spacing: number, onProgress: (p: Progress) => void): { promise: Promise<SightlineResult>; cancel: () => void } {
+  if (typeof Worker === "undefined") {
+    return { promise: Promise.resolve(sightlines(objects, settings, { spacing })), cancel: () => {} };
+  }
+  const worker = new Worker(new URL("./sightlines.worker.ts", import.meta.url), { type: "module" });
+  const promise = new Promise<SightlineResult>((resolve, reject) => {
+    worker.onmessage = (e) => {
+      if (e.data.type === "progress") onProgress({ done: e.data.done, total: e.data.total });
+      else {
+        resolve(e.data.result);
+        worker.terminate();
+      }
+    };
+    worker.onerror = (e) => {
+      reject(new Error(e.message || "Sightline worker failed"));
+      worker.terminate();
+    };
+  });
+  worker.postMessage({ objects, settings, spacing });
+  return { promise, cancel: () => worker.terminate() };
+}
+const heat = (v: number) => (v >= 0.999 ? "#34d399" : v >= 0.75 ? "#a3e635" : v >= 0.5 ? "#fbbf24" : v >= 0.25 ? "#fb923c" : "#f87171");
+export function seatView(seat: SeatResult["seat"], target: { x: number; y: number; z: number }) {
+  const dx = target.x - seat.eye.x,
+    dy = target.y - seat.eye.y,
+    dz = target.z - seat.eye.z;
+  return {
+    position: seat.eye,
+    rotation: {
+      x: (Math.atan2(dy, Math.hypot(dx, dz)) * 180) / Math.PI,
+      y: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+      z: 0,
+    },
+    fov: 50,
+    label: `Seat ${seat.section} ${seat.row}${seat.number}`,
+  };
+}
+
+function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
+  const settings = stageSettings(scene);
+  const [result, setResult] = useState<SightlineResult | null>(null);
+  const [progress, setProgress] = useState<Progress>(null);
+  const [error, setError] = useState("");
+  const [seat, setSeat] = useState<SeatResult | null>(null);
+  const [drawing, setDrawing] = useState<{ x: number; z: number }[] | null>(null);
+  const cancel = useRef<() => void>();
+  const blocks = scene.objects.filter((o) => o.kind === "seating_block");
+  const centre = useMemo(() => {
+    const a = settings.actingArea;
+    return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: settings.targetHeight, z: a.reduce((s, p) => s + p.z, 0) / a.length };
+  }, [settings]);
+  useView(seat ? seatView(seat.seat, centre) : null);
+  // Recompute when the scene changes; stale results are cleared, not shown.
+  useEffect(() => {
+    setResult(null);
+    setSeat(null);
+    if (!blocks.length) return;
+    setError("");
+    setProgress({ done: 0, total: 1 });
+    const job = runSightlines(scene.objects, settings, 1, setProgress);
+    cancel.current = job.cancel;
+    job.promise.then(
+      (r) => {
+        setResult(r);
+        setProgress(null);
+      },
+      (e) => {
+        setError(e instanceof Error ? e.message : String(e));
+        setProgress(null);
+      },
+    );
+    return () => job.cancel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene.revision]);
+  const addBlock = () => {
+    const p: SeatingBlockParams = {
+      section: String.fromCharCode(65 + blocks.length),
+      rows: 8,
+      seatsPerRow: 12,
+      rowSpacing: 0.9,
+      seatSpacing: 0.55,
+      floorLevel: 0,
+      risePerRow: 0.2,
+      eyeHeight: 1.15,
+      firstRow: "A",
+      firstSeat: 1,
+    };
+    const size = seatingBlockSize(p);
+    onEdit([
+      addObject({
+        kind: "seating_block",
+        group: "set",
+        name: `Seating ${p.section}`,
+        params: p,
+        position: { x: 0, y: size.height / 2, z: scene.bounds.depth / 2 + 1 + size.depth / 2 },
+        size,
+      }),
+    ]);
+  };
+  const addMasking = (type: MaskingParams["type"]) => {
+    const p: MaskingParams = type === "border" ? { type, width: scene.bounds.width, height: 1.5 } : { type, width: 1.5, height: Math.min(scene.bounds.height, 6) };
+    onEdit([
+      addObject({
+        kind: "masking",
+        group: "set",
+        name: type === "border" ? "Border" : "Leg",
+        params: p,
+        position: type === "border" ? { x: 0, y: scene.bounds.height - p.height / 2, z: 0 } : { x: -scene.bounds.width / 2 + p.width / 2, y: p.height / 2, z: 0 },
+        size: { width: p.width, depth: 0.05, height: p.height },
+      }),
+    ]);
+  };
+  const lostIds = new Set(seat?.blockers ?? []);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" variant="outline" disabled={disabled} onClick={addBlock}>Add seating block</Button>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => addMasking("border")}>Add border</Button>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => addMasking("leg")}>Add leg</Button>
+        <Button size="sm" variant={drawing ? "default" : "ghost"} disabled={disabled} onClick={() => setDrawing(drawing ? null : [])}>
+          {drawing ? "Cancel acting area" : "Draw acting area"}
+        </Button>
+        {drawing && drawing.length >= 3 && (
+          <Button
+            size="sm"
+            onClick={() => {
+              onEdit([setSetting("lens-stage", { ...settings, actingArea: drawing })]);
+              setDrawing(null);
+            }}
+          >
+            Save area ({drawing.length} points)
+          </Button>
+        )}
+        {seat && <Button size="sm" variant="ghost" onClick={() => setSeat(null)}>Leave seat view</Button>}
+      </div>
+      <NumberField
+        label="Target height (m)"
+        value={settings.targetHeight}
+        step={0.1}
+        min={0}
+        max={5}
+        disabled={disabled}
+        onCommit={(v) => onEdit([setSetting("lens-stage", { ...settings, targetHeight: v })])}
+      />
+      {progress && (
+        <p role="status" className="text-xs">
+          Checking sightlines… {progress.done}/{progress.total} seats{" "}
+          <Button size="sm" variant="ghost" onClick={() => (cancel.current?.(), setProgress(null))}>Stop</Button>
+        </p>
+      )}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {result && <p className="text-xs" data-testid="sightline-summary">{summaryLine(result)}</p>}
+      {!blocks.length && <p className="text-xs text-muted-foreground">Add a seating block to check sightlines.</p>}
+      <PlanSvg scene={scene} label="Seating plan" onClick={drawing ? (p) => setDrawing([...drawing, p]) : undefined}>
+        <Footprints objects={scene.objects.filter((o) => o.kind !== "seating_block")} selected={selected} onSelect={drawing ? undefined : onSelect} highlight={lostIds} />
+        <polygon points={pts(drawing ?? settings.actingArea)} fill="#6ee7b7" fillOpacity={0.08} stroke="#6ee7b7" strokeDasharray="0.2 0.1" strokeWidth={0.04} />
+        {result?.seats.map((r, i) => (
+          <circle
+            key={i}
+            cx={r.seat.eye.x}
+            cy={r.seat.eye.z}
+            r={0.18}
+            fill={heat(r.visible)}
+            stroke={seat === r ? "#fff" : "none"}
+            strokeWidth={0.06}
+            onClick={(e) => (e.stopPropagation(), setSeat(r))}
+          >
+            <title>{`${r.seat.section} ${r.seat.row}${r.seat.number}: ${Math.round(r.visible * 100)}% of the acting area`}</title>
+          </circle>
+        ))}
+      </PlanSvg>
+      {seat && (
+        <p className="text-xs" data-testid="seat-detail">
+          Seat {seat.seat.section} {seat.seat.row}
+          {seat.seat.number} sees {Math.round(seat.visible * 100)}% of the acting area.
+          {seat.blockers.length > 0 && ` Blocked by ${seat.blockers.map((id) => scene.objects.find((o) => o.id === id)?.name ?? id).join(", ")}.`}
+        </p>
+      )}
+      <p className="text-[11px] text-muted-foreground">Occlusion uses each object's box; a result involving a generated object is visual only.</p>
+    </div>
+  );
+}
+
+export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
+  const p = object.params as FixtureParams;
+  const bars = scene.objects.filter((o) => o.kind === "lighting_position");
+  const set = (patch: Partial<FixtureParams>) => onEdit([{ type: "set params", id: object.id, params: { ...p, ...patch } }]);
+  const throwDistance = Math.hypot(p.focus.x - object.position.x, p.focus.y - object.position.y, p.focus.z - object.position.z);
+  return (
+    <div className="space-y-2 border-t pt-2" data-testid="fixture-inspector">
+      <p className="text-[11px] uppercase tracking-wider">Fixture</p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block text-xs">
+          Type
+          <select aria-label="Fixture type" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={p.type} disabled={disabled} onChange={(e) => set({ type: e.target.value as FixtureParams["type"] })}>
+            {fixtureTypes.map((t) => <option key={t}>{t}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs">
+          Position
+          <select
+            aria-label="Hung on"
+            className="mt-1 w-full border rounded-sm bg-background px-1 py-1"
+            value={p.positionId ?? ""}
+            disabled={disabled}
+            onChange={(e) => {
+              const bar = bars.find((b) => b.id === e.target.value);
+              if (!bar) return set({ positionId: null });
+              const at = fixtureOnBar(bar, Math.min(p.offset, (bar.params as LightingPositionParams).length));
+              onEdit([
+                { type: "set params", id: object.id, params: { ...p, positionId: bar.id } },
+                { type: "move", id: object.id, position: { x: at.x, y: at.y - 0.25, z: at.z } },
+              ]);
+            }}
+          >
+            <option value="">Floor / free</option>
+            {bars.map((b) => <option key={b.id} value={b.id}>{(b.params as LightingPositionParams).label}</option>)}
+          </select>
+        </label>
+        <NumberField label="Channel" value={p.channel} step={1} min={1} disabled={disabled} onCommit={(v) => set({ channel: Math.round(v) })} />
+        <NumberField label="Universe" value={p.universe} step={1} min={1} disabled={disabled} onCommit={(v) => set({ universe: Math.round(v) })} />
+        <NumberField label="Address" value={p.address} step={1} min={1} max={512} disabled={disabled} onCommit={(v) => set({ address: Math.round(v) })} />
+        <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={1} max={120} disabled={disabled} onCommit={(v) => set({ beamAngle: v })} />
+        <label className="block text-xs">
+          Colour
+          <input type="color" aria-label="Colour" className="mt-1 w-full h-7" defaultValue={p.colour} disabled={disabled} onBlur={(e) => e.target.value !== p.colour && set({ colour: e.target.value })} />
+        </label>
+        <label className="block text-xs">
+          Mode
+          <input aria-label="Mode" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" defaultValue={p.mode} disabled={disabled} onBlur={(e) => e.target.value && e.target.value !== p.mode && set({ mode: e.target.value })} />
+        </label>
+      </div>
+      <label className="block text-xs">
+        Purpose
+        <input aria-label="Purpose" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" defaultValue={p.purpose} disabled={disabled} onBlur={(e) => e.target.value !== p.purpose && set({ purpose: e.target.value })} />
+      </label>
+      <div className="grid grid-cols-3 gap-2">
+        {(["x", "y", "z"] as const).map((k) => (
+          <NumberField key={k} label={`Focus ${k}`} value={p.focus[k]} disabled={disabled} onCommit={(v) => set({ focus: { ...p.focus, [k]: v } })} />
+        ))}
+      </div>
+      <p className="text-[11px] text-muted-foreground" data-testid="pool-size">
+        Throw {throwDistance.toFixed(2)} m · pool ⌀ {poolDiameter(throwDistance, p.beamAngle).toFixed(2)} m · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
+      </p>
+    </div>
+  );
+}
