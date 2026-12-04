@@ -8,12 +8,47 @@
  */
 import type { Env } from "./env";
 import { createTextTo3DTask, createImageTo3DTask } from "./services/meshy";
+import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 
 export interface GenerationMessage {
   jobId: string;
   userId: string;
   prompt: string;
   imageUrl?: string;
+}
+
+/**
+ * Every body on the generation queue. A body without `kind` is a generation
+ * message, exactly as before; export messages (#20) carry kind 'export'. Dress
+ * (#9) owns the eventual discriminated union and adapter dispatch; this is the
+ * minimal dispatch until it lands.
+ */
+export type QueueBody = GenerationMessage | ExportMessage;
+
+export async function handleQueueBatch(
+  batch: MessageBatch<QueueBody>,
+  env: Env,
+): Promise<void> {
+  const generation: Message<GenerationMessage>[] = [];
+  for (const message of batch.messages) {
+    const body = message.body;
+    if ("kind" in body && body.kind === "export") {
+      try {
+        const outcome = await handleExportMessage(body, env);
+        // The final message waits for the file messages; when retries run out
+        // the last file message settles the package itself.
+        if (outcome === "retry" && message.attempts < 3)
+          message.retry({ delaySeconds: 5 * message.attempts });
+        else message.ack();
+      } catch (error) {
+        console.error(`Export message failed for ${body.packageId}:`, error);
+        if (message.attempts < 3) message.retry({ delaySeconds: 10 * message.attempts });
+        else message.ack();
+      }
+    } else generation.push(message as Message<GenerationMessage>);
+  }
+  if (generation.length)
+    await handleGenerationBatch({ ...batch, messages: generation } as MessageBatch<GenerationMessage>, env);
 }
 
 export async function handleGenerationBatch(

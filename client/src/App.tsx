@@ -30,6 +30,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
 
 const Studio = lazy(() => import("@/pages/studio"));
+const ReviewPage = lazy(() => import("@/pages/review"));
 
 interface HeaderActions {
   title?: string;
@@ -179,6 +180,27 @@ function AuthenticatedApp() {
 function AppContent() {
   const { user, isLoading, isAuthenticated } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
+  const [location] = useLocation();
+
+  // Review links (#19) open without an account and outside the app shell, so
+  // this route is matched before the session check and the sidebar.
+  const review = /^\/review\/([^/]+)\/?$/.exec(location);
+  if (review) {
+    return (
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-muted-foreground">
+              Opening the take…
+            </div>
+          }
+        >
+          <ReviewPage token={decodeURIComponent(review[1])} />
+        </Suspense>
+        <Toaster />
+      </ErrorBoundary>
+    );
+  }
 
   if (isLoading) {
     return (

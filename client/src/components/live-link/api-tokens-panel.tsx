@@ -1,0 +1,182 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, KeyRound } from "lucide-react";
+import { apiRequest } from "@/lib/queryClient";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+export interface ApiToken {
+  id: string;
+  label: string;
+  clientKind: "blender" | "unreal" | "unity" | "other";
+  sceneId: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export const CLIENT_LABELS: Record<ApiToken["clientKind"], string> = {
+  blender: "Blender",
+  unreal: "Unreal Engine",
+  unity: "Unity",
+  other: "Other MCP client",
+};
+
+/**
+ * Create, list and revoke the API tokens an MCP client (Blender, Unreal
+ * Engine, Unity or any other) uses to reach /api/mcp (#21). The secret is
+ * shown once, right after creation.
+ */
+export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
+  const client = useQueryClient();
+  const { data: tokens = [], isLoading, error } = useQuery<ApiToken[]>({
+    queryKey: ["/api/tokens"],
+  });
+  const [label, setLabel] = useState("");
+  const [kind, setKind] = useState<ApiToken["clientKind"]>("blender");
+  const [secret, setSecret] = useState<string | null>(null);
+  const endpoint = `${location.origin}/api/mcp`;
+  const create = useMutation({
+    mutationFn: async () =>
+      (await (
+        await apiRequest("POST", "/api/tokens", {
+          label: label.trim() || CLIENT_LABELS[kind],
+          clientKind: kind,
+          ...(sceneId ? { sceneId } : {}),
+        })
+      ).json()) as ApiToken & { token: string },
+    onSuccess: (token) => {
+      setSecret(token.token);
+      setLabel("");
+      void client.invalidateQueries({ queryKey: ["/api/tokens"] });
+      void client.invalidateQueries({ queryKey: ["/api/live-links"] });
+    },
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/tokens/${id}`),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["/api/tokens"] });
+      void client.invalidateQueries({ queryKey: ["/api/live-links"] });
+    },
+  });
+  const live = tokens.filter((t) => !t.revokedAt);
+  return (
+    <div className="rounded-lg border p-4 space-y-4" data-testid="api-tokens-panel">
+      <div className="flex items-center gap-3">
+        <KeyRound className="h-5 w-5 text-muted-foreground" />
+        <div>
+          <p className="font-medium">Live link tokens</p>
+          <p className="text-sm text-muted-foreground">
+            Lets Blender, Unreal Engine, Unity or another MCP client read and edit
+            your scenes through <code className="font-mono text-xs">{endpoint}</code>.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="space-y-1">
+          <Label htmlFor="token-kind">Client</Label>
+          <Select value={kind} onValueChange={(v) => setKind(v as ApiToken["clientKind"])}>
+            <SelectTrigger id="token-kind" className="w-44" data-testid="select-token-kind">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(CLIENT_LABELS).map(([value, text]) => (
+                <SelectItem key={value} value={value}>
+                  {text}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1 flex-1 min-w-40">
+          <Label htmlFor="token-label">Label</Label>
+          <Input
+            id="token-label"
+            value={label}
+            maxLength={100}
+            placeholder={CLIENT_LABELS[kind]}
+            onChange={(e) => setLabel(e.target.value)}
+            data-testid="input-token-label"
+          />
+        </div>
+        <Button
+          onClick={() => create.mutate()}
+          disabled={create.isPending}
+          data-testid="button-create-token"
+        >
+          {create.isPending ? "Creating…" : "Create token"}
+        </Button>
+      </div>
+      {create.isError && (
+        <p className="text-sm text-destructive" role="alert">
+          Could not create the token: {(create.error as Error).message}
+        </p>
+      )}
+      {secret && (
+        <div className="rounded-md border border-amber-500/40 p-3 space-y-2" role="status">
+          <p className="text-sm">
+            Copy this token now. It is shown once and only its hash is stored.
+          </p>
+          <div className="flex gap-2">
+            <Input readOnly value={secret} className="font-mono text-xs" data-testid="text-token-secret" />
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Copy token"
+              onClick={() => void navigator.clipboard?.writeText(secret)}
+            >
+              <Copy className="h-4 w-4" />
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground font-mono break-all">
+            Header: Authorization: Bearer {secret.slice(0, 8)}…
+          </p>
+          <Button variant="ghost" size="sm" onClick={() => setSecret(null)}>
+            Done
+          </Button>
+        </div>
+      )}
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading tokens…</p>
+      ) : error ? (
+        <p className="text-sm text-destructive">Could not load tokens.</p>
+      ) : live.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No tokens yet. Every client reads “not installed”.</p>
+      ) : (
+        <ul className="divide-y text-sm">
+          {live.map((t) => (
+            <li key={t.id} className="flex items-center justify-between gap-2 py-2" data-testid={`row-token-${t.id}`}>
+              <div>
+                <p className="font-medium">{t.label}</p>
+                <p className="text-xs text-muted-foreground">
+                  {CLIENT_LABELS[t.clientKind]} ·{" "}
+                  {t.lastUsedAt
+                    ? `last used ${new Date(t.lastUsedAt).toLocaleString()}`
+                    : "never used"}
+                  {t.sceneId ? " · one scene" : ""}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => revoke.mutate(t.id)}
+                disabled={revoke.isPending}
+                data-testid={`button-revoke-${t.id}`}
+              >
+                Revoke
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

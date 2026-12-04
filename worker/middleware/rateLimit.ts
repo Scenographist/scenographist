@@ -18,7 +18,28 @@ import { createMiddleware } from "hono/factory";
 import type { AppEnv, Env } from "../env";
 import { tooManyRequests } from "../lib/errors";
 
-type LimiterName = "RL_AUTH" | "RL_GENERATION" | "RL_DEFAULT";
+export type LimiterName =
+  | "RL_AUTH"
+  | "RL_GENERATION"
+  | "RL_DEFAULT"
+  | "RL_REVIEW"
+  | "RL_REVIEW_STRICT"
+  | "RL_REVIEW_ASSETS"
+  | "RL_MCP";
+
+/**
+ * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
+ * limiter instead (review links key by link id + IP, MCP by user).
+ */
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp"];
+
+export function exemptFromDefaultLimit(pathname: string) {
+  return DEFAULT_LIMIT_EXEMPT.some(
+    (p) =>
+      pathname.startsWith(p) &&
+      (p.endsWith("/") || pathname.length === p.length || pathname[p.length] === "/"),
+  );
+}
 
 export function rateLimit(binding: LimiterName) {
   return createMiddleware<AppEnv>(async (c, next) => {
@@ -32,9 +53,15 @@ export function rateLimit(binding: LimiterName) {
     }
 
     const userId = c.get("userId");
-    const key = userId
-      ? `user:${userId}`
-      : `ip:${c.req.header("cf-connecting-ip") ?? "unknown"}`;
+    const review = c.get("review");
+    const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+    // Review links: reviewers behind one address share a link, so key by the
+    // link and the address together rather than by address alone.
+    const key = review
+      ? `link:${review.linkId}:ip:${ip}`
+      : userId
+        ? `user:${userId}`
+        : `ip:${ip}`;
 
     const { success } = await limiter.limit({ key: `${binding}:${key}` });
     if (!success) {

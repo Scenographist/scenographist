@@ -1,19 +1,49 @@
 import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneOp } from "@shared/scene";
+import { PartList, partParams } from "./part-view";
 export function Outliner({
   scene,
   selected,
   onSelect,
   onEdit,
   disabled,
+  isolated,
+  onIsolate,
+  hovered,
+  onHover,
 }: {
   scene: Scene;
   selected: string[];
   onSelect: (id: string, extend: boolean) => void;
   onEdit: (ops: SceneOp[]) => void;
   disabled: boolean;
+  /** #23: when set, the outliner lists this object's parts only. */
+  isolated?: string | null;
+  /** Double-clicking an object isolates it; null returns to the scene. */
+  onIsolate?: (id: string | null) => void;
+  hovered?: string | null;
+  onHover?: (id: string | null) => void;
 }) {
+  const isolatedObject = isolated
+    ? scene.objects.find((o) => o.id === isolated)
+    : undefined;
+  if (isolatedObject)
+    return (
+      <nav aria-label="Scene outliner" className="p-3 overflow-auto h-full">
+        <PartList
+          scene={scene}
+          object={isolatedObject}
+          selected={selected}
+          hovered={hovered}
+          onSelect={onSelect}
+          onHover={onHover}
+          onEdit={onEdit}
+          onExit={onIsolate ? () => onIsolate(null) : undefined}
+          disabled={disabled}
+        />
+      </nav>
+    );
   return (
     <nav
       aria-label="Scene outliner"
@@ -37,9 +67,14 @@ export function Outliner({
                     aria-label={o.name}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
+                    onDoubleClick={() =>
+                      o.kind !== "part" && onIsolate?.(o.id)
+                    }
                   >
                     <StatusDot status={o.status} />
-                    <span className="truncate">{o.name}</span>
+                    <span className="truncate">
+                      {o.kind === "part" ? partParams(o).name : o.name}
+                    </span>
                   </button>
                   <button
                     aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`}

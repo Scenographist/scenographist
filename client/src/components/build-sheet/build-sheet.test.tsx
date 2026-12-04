@@ -1,0 +1,66 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { BuildSheet, type Sheet } from "./BuildSheet";
+import { formatMillimetres } from "@/lib/units";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const ready: Sheet = {
+  state: "ready",
+  object: { id: "p", name: "Stepped platform A", kind: "stepped_platform", provenance: "exact", size: { width: 4, depth: 3, height: 1 } },
+  scene: { id: "s", title: "Orbital Opera", revision: 1 },
+  piece: { id: "piece", name: "Stepped platform A", template: "platform", sourceText: '{\n  "template": "platform"\n}', fidelity: "exact", dateDrawn: "2026-12-04" },
+  takeName: null,
+  scale: "1:20",
+  overall: { width: 4, depth: 3, height: 1 },
+  profile: [[0, 0], [0, 1], [3, 1], [3, 0]],
+  primitives: [{ name: "Deck", center: { x: 0, y: 0.5, z: 1.5 }, size: { width: 4, depth: 3, height: 1 } }],
+  parts: [{ partNo: 1, name: "Deck", quantity: 1, lengthM: 4, widthM: 3, thicknessM: 0.018, material: "plywood", notes: "" }],
+  dimensions: [{ key: "overall_width", label: "Overall width", valueM: 4, checked: false, checkedBy: null, checkedAt: null }],
+  uncheckedCount: 1,
+  totals: { sheetAreaM2: 12, sheets: 5, sheetSize: "2440 x 1220 mm", weightKg: 129.6 },
+  step: { available: false, reason: "No STEP file" },
+};
+
+function mount(sheet: Sheet) {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(sheet))));
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, queryFn: async ({ queryKey }) => (await fetch(queryKey.join("/"))).json() },
+    },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <BuildSheet sceneId="s" objectId="p" />
+    </QueryClientProvider>,
+  );
+}
+
+it("formats millimetres", () => {
+  expect(formatMillimetres(4)).toBe("4000 mm");
+  expect(formatMillimetres(0.0185)).toBe("18.5 mm");
+});
+
+it("shows the sheet with title block, unchecked marks and a working Copy", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.assign(navigator, { clipboard: { writeText } });
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  expect(screen.getByLabelText("Title block").textContent).toContain("1:20");
+  expect(screen.getByText("unchecked *")).toBeTruthy();
+  expect(screen.getByText("STEP unavailable")).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByText("Copy"));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(ready.state === "ready" ? ready.piece.sourceText : ""));
+});
+
+it("shows the blocked state with the rebuild action for generated objects", async () => {
+  mount({ state: "blocked", reason: "generated, visual only", object: { ...ready.object, provenance: "visual only" } });
+  await screen.findByTestId("build-sheet-blocked");
+  fireEvent.click(screen.getByText("Rebuild as exact geometry"));
+  expect(screen.getByLabelText("Number of steps")).toBeTruthy();
+  expect(screen.getByText(/free/)).toBeTruthy();
+});
