@@ -6,6 +6,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   combinedBox,
   distance,
+  paletteOf,
   type Scene,
   type SceneObject,
   type SceneOp,
@@ -53,6 +54,14 @@ interface Props {
   /** Throttled camera pose reports (presence). */
   onCamera?: (pose: CameraPose) => void;
   markers?: ViewportMarker[];
+  /** #23 part view: render only this object and its parts. */
+  isolatedId?: string | null;
+  /** #23: highlight this object or part. */
+  hoveredId?: string | null;
+  /** #23: 0 to 1, moves an isolated object's parts away from its centre. */
+  explode?: number;
+  /** #23: double-click on an object (isolates it in Studio). */
+  onDoubleSelect?: (id: string) => void;
   assetUrl: (key: string) => string;
   readOnly?: boolean;
   selected?: string[];
@@ -74,6 +83,10 @@ export function Viewport({
   view,
   onCamera,
   markers,
+  isolatedId = null,
+  hoveredId = null,
+  explode = 0,
+  onDoubleSelect,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
@@ -83,9 +96,9 @@ export function Viewport({
       roots: Map<string, THREE.Object3D>;
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
-    latest = useRef({ onSelect, onEdit, assetUrl, onPick, onCamera }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onPick, onCamera };
+  latest.current = { onSelect, onEdit, assetUrl, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
@@ -180,7 +193,25 @@ export function Viewport({
     });
     const loader = new GLTFLoader();
     const abort = new AbortController();
+    const palette = paletteOf(scene);
+    const isolatedParent = isolatedId
+      ? scene.objects.find((o) => o.id === isolatedId)
+      : undefined;
     for (const object of scene.objects) {
+      const part =
+        object.kind === "part"
+          ? (object.params as { hidden?: boolean; materialId?: string | null })
+          : null;
+      // Part view: only the isolated object and its parts are drawn.
+      if (
+        isolatedId &&
+        object.id !== isolatedId &&
+        !(part && object.parentId === isolatedId)
+      )
+        continue;
+      if (part?.hidden) continue;
+      // Outside part view, parts are drawn by their parent's mesh.
+      if (part && !isolatedId) continue;
       const root = new THREE.Group();
       root.userData.objectId = object.id;
       root.visible = object.visible;
@@ -195,8 +226,38 @@ export function Viewport({
         ) as [number, number, number]),
         "ZYX",
       );
-      const shape = objectRenderers.get(object.kind)?.(object);
+      if (part && isolatedParent && explode > 0)
+        root.position.add(
+          new THREE.Vector3(
+            object.position.x - isolatedParent.position.x,
+            object.position.y - isolatedParent.position.y,
+            object.position.z - isolatedParent.position.z,
+          ).multiplyScalar(explode),
+        );
+      const material = part?.materialId
+        ? palette?.materials.find((m) => m.id === part.materialId)
+        : undefined;
+      const shape = part
+        ? new THREE.Mesh(
+            new THREE.BoxGeometry(
+              object.size.width,
+              object.size.height,
+              object.size.depth,
+            ),
+            new THREE.MeshStandardMaterial({
+              color: material?.color ?? 0x8a918e,
+              roughness: material?.roughness ?? 0.85,
+              metalness: material?.metalness ?? 0,
+            }),
+          )
+        : objectRenderers.get(object.kind)?.(object);
       if (shape) root.add(shape);
+      if (object.id === hoveredId)
+        shape?.traverse((node) => {
+          const mesh = node as THREE.Mesh;
+          const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+          if (m?.emissive) m.emissive.setHex(0x4a3a10);
+        });
       world.add(root);
       roots.set(object.id, root);
       if (object.visible) pickables.push(root);
@@ -405,6 +466,22 @@ export function Viewport({
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
+    const onDouble = (e: MouseEvent) => {
+      if (!latest.current.onDoubleSelect) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        (-(e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      ray.setFromCamera(pointer, camera);
+      let node: THREE.Object3D | undefined = ray.intersectObjects(
+        pickables,
+        true,
+      )[0]?.object;
+      while (node && !node.userData.objectId) node = node.parent ?? undefined;
+      if (node) latest.current.onDoubleSelect(node.userData.objectId);
+    };
+    renderer.domElement.addEventListener("dblclick", onDouble);
     const resize = () => {
       const width = container.clientWidth,
         height = Math.max(container.clientHeight, 200);
@@ -474,11 +551,21 @@ export function Viewport({
       orbit.dispose();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("dblclick", onDouble);
       disposeObject(world);
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [scene, selected.join(","), tool, readOnly, disabled]);
+  }, [
+    scene,
+    selected.join(","),
+    tool,
+    readOnly,
+    disabled,
+    isolatedId,
+    hoveredId,
+    explode,
+  ]);
   useEffect(() => {
     const three = live.current;
     if (!view || !three) return;
