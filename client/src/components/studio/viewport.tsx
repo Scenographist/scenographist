@@ -14,6 +14,7 @@ import { formatLength } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
+import { layoutFor, mountWorld } from "./world-renderer";
 import "./primitives";
 export type ViewportTool = "select" | "move" | "rotate" | "scale" | "measure";
 export { objectRenderers };
@@ -88,6 +89,7 @@ export function Viewport({
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
     [assetErrors, setAssetErrors] = useState<string[]>([]),
+    [worldNotes, setWorldNotes] = useState<string[]>([]),
     [drawing, setDrawing] = useState<{
       width: number;
       depth: number;
@@ -116,6 +118,7 @@ export function Viewport({
       frame = 0;
     setError("");
     setAssetErrors([]);
+    setWorldNotes([]);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     container.appendChild(renderer.domElement);
     const world = new THREE.Scene();
@@ -207,6 +210,7 @@ export function Viewport({
       pickables: THREE.Object3D[] = [];
     const loader = new GLTFLoader();
     const abort = new AbortController();
+    const worldDisposers: (() => void)[] = [];
     for (const object of scene.objects) {
       const root = new THREE.Group();
       root.userData.objectId = object.id;
@@ -226,6 +230,24 @@ export function Viewport({
       if (shape) root.add(shape);
       world.add(root);
       roots.set(object.id, root);
+      if (object.kind === "world") {
+        // Splat layer (#12); not pickable, so it never covers the set.
+        if (!plan)
+          worldDisposers.push(
+            mountWorld(root, object, {
+              world,
+              renderer,
+              assetUrl: latest.current.assetUrl,
+              loader,
+              layout: layoutFor(container.clientWidth),
+              signal: abort.signal,
+              note: (message) => {
+                if (!disposed) setWorldNotes((notes) => [...notes, message]);
+              },
+            }),
+          );
+        continue;
+      }
       if (object.visible) pickables.push(root);
       if (object.asset) {
         fetch(latest.current.assetUrl(object.asset), {
@@ -573,6 +595,7 @@ export function Viewport({
     return () => {
       disposed = true;
       abort.abort();
+      worldDisposers.forEach((d) => d());
       cameraState.current = {
         position: camera.position.clone(),
         target: orbit.target.clone(),
@@ -676,6 +699,26 @@ export function Viewport({
           <span className="ml-2 text-amber-400">
             {drawing.snap === "edge" ? "◆ edge" : "◇ grid"}
           </span>
+        </div>
+      )}
+      {scene.objects.some((o) => o.kind === "world" && o.visible) && !plan && (
+        <div
+          aria-label="Viewport legend"
+          className="absolute bottom-16 right-3 bg-background/90 border px-2 py-1 text-[11px] font-mono space-y-0.5 pointer-events-none"
+        >
+          <p>
+            <span className="inline-block w-2 h-2 rounded-full bg-sky-300 mr-2" />
+            Splat · {scene.objects.filter((o) => o.kind === "world" && o.visible).map((o) => o.name).join(", ")}
+          </p>
+          <p>
+            <span className="inline-block w-2 h-2 bg-zinc-400 mr-2" />
+            Mesh · {scene.objects.filter((o) => o.kind !== "world").length} objects
+          </p>
+          {worldNotes.map((n, i) => (
+            <p key={i} className="text-amber-400">
+              {n}
+            </p>
+          ))}
         </div>
       )}
       {assetErrors.length > 0 && (
