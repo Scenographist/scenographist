@@ -19,6 +19,7 @@ import {
   type TemplateResult,
 } from "./templates";
 import { drawingScale } from "./drawing-scale";
+import { CREDIT } from "../pricing";
 
 export const BLOCKED_REASON =
   "This object is generated, so its geometry is visual only. A workshop cannot build from it. Rebuild it as exact geometry to get a build sheet.";
@@ -94,7 +95,7 @@ export interface ReadySheet {
   dimensions: CheckedDimension[];
   uncheckedCount: number;
   totals: TemplateResult["totals"];
-  rebuildCost: { credits: 0; label: "free" };
+  rebuildCost: { credits: 0; unit: typeof CREDIT.name; label: "free" };
   step: { available: false; reason: string };
 }
 export type Sheet =
@@ -204,7 +205,12 @@ async function assemble(
   piece: PieceRow,
   result: TemplateResult,
 ): Promise<ReadySheet> {
-  const { parts, checks } = await readStored(env, piece.id);
+  const [{ parts, checks }, take] = await Promise.all([
+    readStored(env, piece.id),
+    env.DB.prepare("SELECT name FROM takes WHERE scene_id=? ORDER BY number DESC LIMIT 1")
+      .bind(scene.id)
+      .first<{ name: string }>(),
+  ]);
   const labels = new Map(result.dimensions.map((d) => [d.key, d.label]));
   const dimensions = checks.map((c) => ({
     key: c.dim_key,
@@ -230,8 +236,8 @@ async function assemble(
       fidelity: piece.fidelity,
       dateDrawn: piece.updated_at.slice(0, 10),
     },
-    // Takes (#10) are not built; the title block shows an empty take name.
-    takeName: null,
+    // The latest take's name (#10); empty in the title block when there is none.
+    takeName: take?.name ?? null,
     scale: `1:${drawingScale(result.overall)}`,
     overall: result.overall,
     profile: result.profile,
@@ -240,7 +246,8 @@ async function assemble(
     dimensions,
     uncheckedCount: dimensions.filter((d) => !d.checked).length,
     totals: result.totals,
-    rebuildCost: { credits: 0, label: "free" },
+    // No provider call, so no row in the #9 price table: a template rebuild is free.
+    rebuildCost: { credits: 0, unit: CREDIT.name, label: "free" },
     step: { available: false, reason: STEP_UNAVAILABLE_REASON },
   };
 }

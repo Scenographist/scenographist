@@ -8,7 +8,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { formatMillimetres } from "@/lib/units";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
-import { CostLine } from "@/components/ui/cost-line";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -409,9 +408,10 @@ function Blocked({
           {field("riserHeight", "Riser height (mm)", 1)}
           {field("thickness", "Material thickness (mm)", 1)}
           <div className="col-span-2 space-y-2">
-            {/* A template rebuild spends no credits. */}
-            <p className="font-mono text-xs text-muted-foreground" role="note">Estimate · free (template, no provider call)</p>
-            <CostLine state="known" amount={0} unit="credits" />
+            {/* A template rebuild has no provider call, so it costs 0 credits (#9). */}
+            <p className="font-mono text-xs text-muted-foreground" role="status">
+              Estimate · free (0 credits; template rebuild, no provider call)
+            </p>
             {error && <p className="text-destructive" role="alert">{error}</p>}
             <Button type="submit" disabled={rebuild.isPending}>
               {rebuild.isPending ? "Rebuilding…" : "Replace with exact stepped platform"}

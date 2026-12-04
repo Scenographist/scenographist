@@ -6,7 +6,7 @@
  * Nothing here calls a model or a provider. The output is exact because every
  * input length was entered by a person (blockout primitive or parametric form).
  */
-import type { SceneObject } from "../../../shared/scene";
+import { stairSteps, type SceneObject } from "../../../shared/scene";
 
 export interface TemplatePart {
   partNo: number;
@@ -131,15 +131,22 @@ function overallDims(s: Input["size"]): Dimension[] {
   ];
 }
 
-/** A deck on a perimeter frame with joists at most 600 mm apart. */
+/**
+ * A deck on a perimeter frame with joists at most 600 mm apart. The deck
+ * thickness is the blockout parameter (#7 `deckThickness`); the frame fills
+ * the height below it.
+ */
 function platform(input: Input): TemplateResult {
   const { width: w, depth: d, height: h } = input.size;
+  const p = input.params as { deckThickness?: number };
+  const deck = Math.min(p.deckThickness ?? 0.1, h);
   const t = DEFAULT_THICKNESS;
+  const frame = h - deck;
   const joists = Math.max(0, Math.ceil(w / 0.6) - 1);
   return finish(
     "platform",
     input,
-    { width: w, depth: d, height: h, thickness: t },
+    { width: w, depth: d, height: h, deckThickness: deck, thickness: t },
     [
       [0, 0],
       [0, h],
@@ -147,16 +154,20 @@ function platform(input: Input): TemplateResult {
       [d, 0],
     ],
     [
-      { name: "Deck", center: { x: 0, y: h - t / 2, z: d / 2 }, size: { width: w, depth: d, height: t } },
-      { name: "Frame", center: { x: 0, y: (h - t) / 2, z: d / 2 }, size: { width: w, depth: d, height: h - t } },
+      { name: "Deck", center: { x: 0, y: h - deck / 2, z: d / 2 }, size: { width: w, depth: d, height: deck } },
+      { name: "Frame", center: { x: 0, y: frame / 2, z: d / 2 }, size: { width: w, depth: d, height: frame } },
     ],
     [
-      { name: "Deck", quantity: 1, lengthM: w, widthM: d, thicknessM: t, notes: "" },
-      { name: "Front and back rail", quantity: 2, lengthM: w, widthM: h - t, thicknessM: t, notes: "" },
-      { name: "Side rail", quantity: 2, lengthM: d - 2 * t, widthM: h - t, thicknessM: t, notes: "Fits between front and back rails" },
-      { name: "Joist", quantity: joists, lengthM: d - 2 * t, widthM: h - t, thicknessM: t, notes: "At most 600 mm centres" },
+      { name: "Deck", quantity: 1, lengthM: w, widthM: d, thicknessM: deck, notes: "" },
+      { name: "Front and back rail", quantity: 2, lengthM: w, widthM: frame, thicknessM: t, notes: "" },
+      { name: "Side rail", quantity: 2, lengthM: d - 2 * t, widthM: frame, thicknessM: t, notes: "Fits between front and back rails" },
+      { name: "Joist", quantity: joists, lengthM: d - 2 * t, widthM: frame, thicknessM: t, notes: "At most 600 mm centres" },
     ],
-    [...overallDims(input.size), { key: "thickness", label: "Material thickness", valueM: t }],
+    [
+      ...overallDims(input.size),
+      { key: "deck_thickness", label: "Deck thickness", valueM: deck },
+      { key: "thickness", label: "Frame material thickness", valueM: t },
+    ],
   );
 }
 
@@ -229,10 +240,13 @@ function steps(
   );
 }
 
+/** Reads the blockout stair parameters (#7): riser and going; steps = stairSteps. */
 function stair(input: Input): TemplateResult {
-  const p = input.params as { steps?: number };
-  const n = p.steps ?? Math.max(1, Math.round(input.size.height / 0.18));
-  return steps("stair", input, n, input.size.depth / n, input.size.height / n, DEFAULT_THICKNESS);
+  const p = input.params as { riser?: number; going?: number };
+  const riser = p.riser ?? 0.175;
+  const n = stairSteps(input.size.height, riser);
+  const going = p.going ?? Math.min(2, input.size.depth / n);
+  return steps("stair", input, n, going, input.size.height / n, DEFAULT_THICKNESS);
 }
 
 function steppedPlatform(input: Input): TemplateResult {

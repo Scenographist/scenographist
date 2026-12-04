@@ -4,8 +4,8 @@ import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./h
 import { writeScene } from "../services/scene";
 import { TEMPLATES, steppedPlatformProblem } from "../services/buildsheet/templates";
 import { cutListCsv } from "../services/buildsheet/csv";
-import { PdfDocument } from "../services/pdf";
-import type { Scene, SceneObjectInput } from "../../shared/scene";
+import { PDFDocument } from "pdf-lib";
+import { defaultBlockoutSettings, type Scene, type SceneObjectInput } from "../../shared/scene";
 
 const object = (over: Partial<SceneObjectInput> = {}): SceneObjectInput => ({
   id: "platform-a",
@@ -14,7 +14,7 @@ const object = (over: Partial<SceneObjectInput> = {}): SceneObjectInput => ({
   group: "set",
   role: "platform",
   kind: "platform",
-  params: {},
+  params: { deckThickness: 0.1 },
   position: { x: 0, y: 0.5, z: 0 },
   size: { width: 4, depth: 3, height: 1 },
   rotation: { x: 0, y: 0, z: 0 },
@@ -119,20 +119,21 @@ describe("build sheet templates", () => {
       steppedPlatformProblem({ size: { width: 2, depth: 2, height: 0.5 }, steps: 3, treadDepth: 0.3, riserHeight: 0.2, thickness: 0.018 }),
     ).toMatch(/overall height/);
   });
-  it("the PDF writer produces a parseable header and xref", () => {
-    const doc = new PdfDocument("t");
-    doc.addPage().text(10, 10, 12, "Hello (world)");
-    const text = new TextDecoder().decode(doc.toBytes());
-    expect(text.startsWith("%PDF-1.4")).toBe(true);
-    const xref = Number(text.match(/startxref\n(\d+)/)![1]);
-    expect(text.slice(xref, xref + 4)).toBe("xref");
-    expect(text).toContain("Hello \\(world\\)");
+  it("platform reads #7 deckThickness; stair reads riser and going", () => {
+    const p = TEMPLATES.platform({ kind: "platform", size: { width: 4, depth: 3, height: 1 }, params: { deckThickness: 0.1 }, material: null });
+    expect(p.dimensions.find((d) => d.key === "deck_thickness")!.valueM).toBe(0.1);
+    expect(p.parts.find((x) => x.name === "Deck")!.thicknessM).toBe(0.1);
+    expect(p.parts.find((x) => x.name === "Front and back rail")!.widthM).toBeCloseTo(0.9, 9);
+    const s = TEMPLATES.stair({ kind: "stair", size: { width: 1, depth: 1.25, height: 1 }, params: { riser: 0.2, going: 0.25 }, material: null });
+    expect(s.parts.find((x) => x.name === "Tread")!.quantity).toBe(5);
+    expect(s.dimensions.find((d) => d.key === "tread_depth")!.valueM).toBe(0.25);
+    expect(s.dimensions.find((d) => d.key === "riser_height")!.valueM).toBe(0.2);
   });
 });
 
 describe("build sheet routes", () => {
   it("visual-only object is blocked and offers no files", async () => {
-    await addObjects([object({ id: "gen", kind: "box", name: "Generated" })], "generated asset");
+    await addObjects([object({ id: "gen", kind: "box", params: {}, name: "Generated" })], "generated asset");
     const res = await requestAs(user, sheetUrl("gen"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { state: string; reason: string };
@@ -145,7 +146,7 @@ describe("build sheet routes", () => {
   it("exact platform and stair get sheets on first GET without the object changing", async () => {
     await addObjects([
       object(),
-      object({ id: "stair-a", name: "Stair A", kind: "stair", params: { steps: 5 }, position: { x: 0, y: 0.5, z: 5 }, size: { width: 1, depth: 1.25, height: 1 } }),
+      object({ id: "stair-a", name: "Stair A", kind: "stair", params: { riser: 0.2, going: 0.25 }, position: { x: 0, y: 0.5, z: 5 }, size: { width: 1, depth: 1.25, height: 1 } }),
     ]);
     const before = await snapshot();
     const res = await requestAs(user, sheetUrl("platform-a"));
@@ -154,7 +155,8 @@ describe("build sheet routes", () => {
     expect(sheet.dimensions.slice(0, 3).map((d: any) => Math.round(d.valueM * 1000))).toEqual([4000, 3000, 1000]);
     expect(sheet.dimensions.every((d: any) => d.checked === false)).toBe(true);
     expect(sheet.piece.fidelity).toBe("exact");
-    expect(sheet.takeName).toBeNull();
+    // A new scene starts with its first take (#10); the title block names it.
+    expect(sheet.takeName).toBe("Take 1");
     expect(sheet.step.available).toBe(false);
     const stair = (await (await requestAs(user, sheetUrl("stair-a"))).json()) as any;
     expect(stair.state).toBe("ready");
@@ -163,7 +165,7 @@ describe("build sheet routes", () => {
   });
 
   it("exact kind with no template returns the unavailable reason", async () => {
-    await addObjects([object({ id: "plain", kind: "box" })]);
+    await addObjects([object({ id: "plain", kind: "box", params: {} })]);
     const body = (await (await requestAs(user, sheetUrl("plain"))).json()) as any;
     expect(body.state).toBe("unavailable");
     expect(body.reason).toMatch(/No build-sheet template/);
@@ -180,7 +182,7 @@ describe("build sheet routes", () => {
     const width = sheet.dimensions.find((d: any) => d.key === "overall_width");
     expect(width.checked).toBe(true);
     expect(width.checkedBy).toBe(user.id);
-    expect(sheet.uncheckedCount).toBe(2);
+    expect(sheet.uncheckedCount).toBe(3);
     // Resize the height in Studio: height resets, width stays checked.
     const current = await snapshot();
     await requestAs(
@@ -191,14 +193,14 @@ describe("build sheet routes", () => {
     sheet = (await (await requestAs(user, sheetUrl("platform-a"))).json()) as any;
     expect(sheet.dimensions.find((d: any) => d.key === "overall_width").checked).toBe(true);
     expect(sheet.dimensions.find((d: any) => d.key === "overall_height").checked).toBe(false);
-    expect(sheet.parts.find((p: any) => p.name === "Front and back rail").widthM).toBeCloseTo(0.782, 6);
+    expect(sheet.parts.find((p: any) => p.name === "Front and back rail").widthM).toBeCloseTo(0.7, 6);
     expect(
       (await requestAs(user, sheetUrl("platform-a", "/dimensions/nope"), json("PATCH", { checked: true }))).status,
     ).toBe(404);
   });
 
   it("rebuild-exact replaces a generated object with exact geometry of the entered size", async () => {
-    await addObjects([object({ id: "gen", kind: "box", name: "Stepped platform A" })], "generated asset");
+    await addObjects([object({ id: "gen", kind: "box", params: {}, name: "Stepped platform A" })], "generated asset");
     const form = { size: { width: 2, depth: 2, height: 0.6 }, steps: 3, treadDepth: 0.3, riserHeight: 0.2, thickness: 0.018 };
     const res = await requestAs(user, sheetUrl("gen", "/rebuild-exact"), json("POST", form));
     expect(res.status).toBe(200);
@@ -239,6 +241,56 @@ describe("build sheet routes", () => {
     expect(body.details.map((v: any) => v.code)).toContain("overlap");
   });
 
+  it("rebuild on a locked object returns the object-locked violation unchanged", async () => {
+    await addObjects([object({ locked: true })]);
+    const before = await snapshot();
+    const res = await requestAs(
+      user,
+      sheetUrl("platform-a", "/rebuild-exact"),
+      json("POST", { size: { width: 2, depth: 2, height: 0.6 }, steps: 3, treadDepth: 0.3, riserHeight: 0.2, thickness: 0.018 }),
+    );
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as any;
+    expect(body.details.map((v: any) => v.code)).toContain("object-locked");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("rebuild on a structure-locked scene returns the structure-locked violation unchanged", async () => {
+    await addObjects([object()]);
+    const current = await snapshot();
+    const lock = await requestAs(
+      user,
+      `/api/scenes/${scene.id}/ops`,
+      json("POST", {
+        baseRevision: current.revision,
+        ops: [{ type: "set scene setting", key: "blockout", value: { ...defaultBlockoutSettings, structureLocked: true } }],
+      }),
+    );
+    expect(lock.status).toBe(200);
+    const before = await snapshot();
+    const res = await requestAs(
+      user,
+      sheetUrl("platform-a", "/rebuild-exact"),
+      json("POST", { size: { width: 2, depth: 2, height: 0.6 }, steps: 3, treadDepth: 0.3, riserHeight: 0.2, thickness: 0.018 }),
+    );
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as any;
+    expect(body.details.map((v: any) => v.code)).toContain("structure-locked");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("the title block's take name is the latest take's name (#10)", async () => {
+    await addObjects([object()]);
+    await env.DB.prepare("DELETE FROM takes WHERE scene_id=?").bind(scene.id).run();
+    expect(((await (await requestAs(user, sheetUrl("platform-a"))).json()) as any).takeName).toBeNull();
+    for (const name of ["First look", "Dress run"])
+      expect((await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name }))).status).toBeLessThan(300);
+    const sheet = (await (await requestAs(user, sheetUrl("platform-a"))).json()) as any;
+    expect(sheet.takeName).toBe("Dress run");
+    const pdf = await PDFDocument.load(new Uint8Array(await (await requestAs(user, sheetUrl("platform-a", ".pdf"))).arrayBuffer()));
+    expect(pdf.getKeywords()).toContain("take:Dress run");
+  });
+
   it("another user's scene and piece return 404", async () => {
     await addObjects([object()]);
     await requestAs(user, sheetUrl("platform-a"));
@@ -264,13 +316,20 @@ describe("build sheet routes", () => {
     const body = rows.slice(3);
     expect(body.length).toBe(sheet.parts.length);
     expect(body.map((r) => Number(r[2]))).toEqual(sheet.parts.map((p: any) => p.quantity));
-    expect(body[0].slice(3, 6).map(Number)).toEqual([4000, 3000, 18]);
+    expect(body[0].slice(3, 6).map(Number)).toEqual([4000, 3000, 100]);
     const pdf = await requestAs(user, sheetUrl("platform-a", ".pdf"));
     expect(pdf.headers.get("content-type")).toBe("application/pdf");
-    const text = new TextDecoder().decode(await pdf.arrayBuffer());
-    expect(text).toContain("(EXACT) Tj");
-    expect(text).toContain("3000 mm *");
-    expect(text).toContain("(1:20 \\(A3\\)) Tj");
+    // One PDF writer: pdf-lib via shared/export/drawing.ts.
+    const doc = await PDFDocument.load(new Uint8Array(await pdf.arrayBuffer()));
+    expect(doc.getPageCount()).toBe(2);
+    expect(doc.getTitle()).toBe("Build sheet: Platform A");
+    expect(doc.getSubject()).toMatch(/^EXACT/);
+    const keywords = doc.getKeywords() ?? "";
+    expect(keywords).toContain("provenance:exact");
+    expect(keywords).toContain("scale:1:20");
+    expect(keywords).toContain("take:");
+    expect(keywords).toContain("unchecked-dimension:overall_depth");
+    expect(keywords).not.toContain("unchecked-dimension:overall_width");
     const step = await requestAs(user, sheetUrl("platform-a", ".step"));
     expect(step.status).toBe(404);
     expect(((await step.json()) as any).available).toBe(false);

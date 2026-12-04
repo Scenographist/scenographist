@@ -67,7 +67,7 @@ routes.get(`${base}.csv`, async (c) => {
 
 routes.get(`${base}.pdf`, async (c) => {
   const sheet = await readySheet(c);
-  return new Response(drawingPdf(sheet), {
+  return new Response(await drawingPdf(sheet), {
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename="${fileName(sheet, "pdf")}"`,

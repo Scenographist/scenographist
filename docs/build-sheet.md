@@ -12,8 +12,10 @@ or a provider, enqueues a message or writes generation_jobs.
 | provenance `exact`, kind `platform`, `stair` or `stepped_platform` | sheet, created on first read; the scene object is not changed |
 | provenance `exact`, any other kind (for example `box`) | `unavailable` with the reason |
 
-`platform` and `stair` are registered in `shared/scene.ts` with permissive params
-until #7 lands its own definitions; `stepped_platform` (params `steps`,
+`platform` and `stair` use #7's blockout params from `shared/scene.ts`:
+platform `{deckThickness}` (the deck; the frame fills the height below it) and
+stair `{riser, going}` (steps = `stairSteps(height, riser)`, tread = going,
+riser height = height / steps). `stepped_platform` (params `steps`,
 `treadDepth`, `riserHeight`, `thickness`, overall size = object size) is #24's.
 
 ## Routes (session, owner only; other users get 404)
@@ -28,15 +30,22 @@ until #7 lands its own definitions; `stepped_platform` (params `steps`,
   same id and footprint position, floor kept, as one `remove`+`add` batch through
   `writeScene` with origin `drawn` (source `build-sheet`); the server derives
   `exact`. Zero steps, riser x steps > height, tread x steps > depth, or a
-  thickness too large return 400. Scene-graph violations (409/422, lock rules
-  once #7 adds them) are returned unchanged. Free: no credits.
+  thickness too large return 400. Scene-graph violations (409/422, including
+  #7's `object-locked` and `structure-locked`) are returned unchanged. Free: a
+  template rebuild has no provider call and no row in the #9 price table; the
+  sheet carries `rebuildCost {credits: 0, unit: "credits", label: "free"}` and
+  the form's cost line reads "free".
 - `GET …/build-sheet.csv` — cut list, mm. Line 1 states `Geometry: exact` or
   `visual only`; line 2 lists unchecked dimensions (`(UNCHECKED)`) or `none`.
-- `GET …/build-sheet.pdf` — A3 landscape: front, side, plan with dimensions in
-  mm (`*` = unchecked), isometric, exploded with numbered parts, cut list with
-  total sheet material and estimated weight, and a title block (scene, piece,
-  date drawn, scale, take, geometry). Scale is 1:20 when the views fit A3, else
-  the next standard scale; the title block states the scale used.
+- `GET …/build-sheet.pdf` — page 1: front, side and plan views at scale with
+  dimensions in mm (`*` = unchecked) and an isometric (shrunk and labelled "not
+  to scale" when it would not fit); page 2+: the cut list with numbered parts,
+  total sheet material and estimated weight. Every page has the title block:
+  scene, piece, date drawn, take, unchecked count, scale and EXACT / VISUAL ONLY.
+  Scale is 1:20 when page 1 fits A3, else the next standard scale; the title
+  block states the scale used. The take is the scene's latest take (#10), empty
+  when there is none. PDF keywords repeat `provenance:`, `scale:`, `take:` and
+  each `unchecked-dimension:<key>`.
 - `GET …/build-sheet.step` — 404 `{available:false}` with the reason.
 
 ## Templates and assumptions
@@ -51,10 +60,10 @@ params as JSON.
 
 ## PDF writer
 
-`worker/services/pdf.ts` is a minimal hand-written PDF 1.4 writer (lines,
-rectangles, Helvetica text), with no dependency. The PDF writer choice belongs
-to lens-film (#15): #15 adopts or replaces this module, and it stays the single
-PDF module in the Worker.
+pdf-lib through `shared/export/drawing.ts` (#15), the product's single PDF
+writer. `worker/services/buildsheet/views.ts` builds the views as shapes in
+metres; `drawing.ts` writes the drawing and cut-list pages with the shared
+`drawingPdf` and `tablePdf` and joins them with pdf-lib.
 
 ## Handoff packages
 
@@ -64,7 +73,9 @@ per build piece in the scene, fidelity from the piece.
 
 ## Outstanding
 
-- Deliverable 2 (text-to-CAD provider, STEP files, cost confirmation) is blocked
-  on the provider-terms row and the dress (#9) adapter interface.
-- Take name is empty until takes (#10) exist.
+- Deliverable 2 (text-to-CAD provider, STEP files, cost confirmation) stays
+  blocked: `docs/providers.md` has no confirmed CAD provider. Its Zoo
+  text-to-CAD row is **unconfirmed** (terms not read at source, no per-request
+  price, no REST create endpoint).
+- The exploded view is not drawn; parts are numbered in the cut list.
 - Claude Design prompt 17 artboards were not produced.
