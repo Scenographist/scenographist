@@ -250,7 +250,11 @@ export function Viewport({
               metalness: material?.metalness ?? 0,
             }),
           )
-        : objectRenderers.get(object.kind)?.(object);
+        : // Kinds without their own renderer (platform, stair and
+          // stepped_platform until #7 adds shapes) draw as their measured box.
+          (objectRenderers.get(object.kind) ?? objectRenderers.get("box")!)(
+            object,
+          );
       if (shape) root.add(shape);
       if (object.id === hoveredId)
         shape?.traverse((node) => {
