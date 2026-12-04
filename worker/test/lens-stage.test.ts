@@ -14,7 +14,8 @@ import {
 } from "../../shared/lens/stage/sightlines";
 import type { FixtureParams, SeatingBlockParams } from "../../shared/lens/stage/schema";
 import { readMvr, rigMvr } from "../../shared/export/mvr";
-import { stagePlanPdf, stageSectionPdf } from "../../shared/export/plans";
+import { stagePlanPdf, stagePlanShapes, stageSectionPdf } from "../../shared/export/plans";
+import { layout } from "../../shared/export/drawing";
 import type { Scene, SceneObject } from "../../shared/scene";
 
 const block = (over: Partial<SeatingBlockParams> = {}): SeatingBlockParams => ({
@@ -141,6 +142,13 @@ describe("stage exports", () => {
       [2, "LX1", "1.010"],
       [3, "LX1", "2.001"],
     ]);
+  });
+  it("at 1:50 a 10 m platform measures 0.2 m (200 mm) on the page", () => {
+    const platform = obj("deck", { size: { width: 10, depth: 2, height: 0.5 }, position: { x: 0, y: 0.25, z: 0 } });
+    const { toPage } = layout(stagePlanShapes(stageScene([platform])), 50);
+    const left = toPage({ x: -5, y: 0 }),
+      right = toPage({ x: 5, y: 0 });
+    expect(right.x - left.x).toBeCloseTo(200, 9);
   });
   it("ground plan and section PDFs at 1:50 carry the mark", async () => {
     const plan = await PDFDocument.load(await stagePlanPdf(stageScene()));

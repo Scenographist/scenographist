@@ -3,7 +3,10 @@ import { resetDatabase, registerUser, requestAs } from "./helpers";
 import { input, obj, ops, read, sceneFor } from "./lens-helpers";
 import {
   coverClass,
+  eyeLineOfSight,
+  jobTriangleCounts,
   kitPieces,
+  objectBudgets,
   lineOfSight,
   lodTriangleCounts,
   pathTrace,
@@ -125,5 +128,39 @@ describe("lens-games setting", () => {
     const other = await registerUser("games-other@example.test");
     expect((await requestAs(other, `/api/scenes/${scene.id}`)).status).toBe(404);
     expect((await ops(other, scene, [{ type: "set scene setting", key: "lens-games", value: m }])).status).toBe(404);
+  });
+});
+
+describe("line of sight from two plan points", () => {
+  it("stands each eye on the surface below and names what blocks it", () => {
+    const wall = obj("wall", { position: { x: 0, y: 1.5, z: 0 }, size: { width: 0.2, depth: 6, height: 3 } });
+    const deck = obj("deck", { kind: "platform", position: { x: -4, y: 0.5, z: 0 }, size: { width: 2, depth: 2, height: 1 } });
+    const blocked = eyeLineOfSight({ x: -4, z: 0 }, { x: 4, z: 0 }, [wall, deck], m.eyeHeight);
+    expect(blocked.from.y).toBeCloseTo(1 + m.eyeHeight, 9);
+    expect(blocked.to.y).toBeCloseTo(m.eyeHeight, 9);
+    expect(blocked).toMatchObject({ clear: false, blockers: ["wall"] });
+    const low = { ...wall, size: { ...wall.size, height: 1 }, position: { ...wall.position, y: 0.5 } };
+    expect(eyeLineOfSight({ x: -4, z: 0 }, { x: 4, z: 0 }, [low, deck], m.eyeHeight).clear).toBe(true);
+  });
+});
+
+describe("per-object budget", () => {
+  const gen = (id: string) => obj(id, { asset: `users/u/models/${id}.glb`, provenance: "visual only" });
+  it("uses dress's stored count before the browser's, and lists over-budget objects first", () => {
+    const jobs = [
+      { objectId: "a", status: "succeeded", superseded: true, triangleCount: 999, createdAt: "2026-12-04T10:00:00Z" },
+      { objectId: "a", status: "succeeded", superseded: false, triangleCount: 120_000, createdAt: "2026-12-04T11:00:00Z" },
+      { objectId: "b", status: "failed", superseded: false, triangleCount: null, createdAt: "2026-12-04T11:00:00Z" },
+    ];
+    const stored = jobTriangleCounts(jobs);
+    expect(Object.fromEntries(stored)).toEqual({ a: 120_000 });
+    const rows = objectBudgets([gen("b"), gen("a"), gen("c"), obj("box")], 300_000, stored, new Map([["a", 5], ["b", 40_000]]));
+    expect(rows.map((r) => [r.objectId, r.triangles, r.source, r.over])).toEqual([
+      ["a", 120_000, "job", true],
+      ["b", 40_000, "browser", false],
+      ["c", null, null, false],
+    ]);
+    expect(rows[0].share).toBe(100_000);
+    expect(rows[0].provenance).toBe("visual only");
   });
 });

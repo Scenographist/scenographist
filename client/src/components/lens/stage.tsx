@@ -231,17 +231,48 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
               </tr>
             </thead>
             <tbody>
-              {patch.map((r) => (
-                <tr key={r.id} className={selected.includes(r.id) ? "text-emerald-300" : ""} onClick={() => onSelect(r.id, false)}>
-                  <td>{r.channel}</td><td>{r.fixture}</td><td>{r.type}</td><td>{r.position}</td><td>{r.address}</td>
-                  <td><span className="inline-block w-3 h-3 rounded-sm border align-middle" style={{ background: r.colour }} /> {r.colour}</td>
-                  <td>{r.purpose}</td><td><ProvenanceTag value={r.provenance} /></td>
-                </tr>
-              ))}
+              {patch.map((r) => {
+                const f = fixtures.find((x) => x.id === r.id)!;
+                const fp = f.params as FixtureParams;
+                const set = (patchParams: Partial<FixtureParams>) => onEdit([{ type: "set params", id: f.id, params: { ...fp, ...patchParams } }]);
+                const cell = "w-full bg-transparent border-b border-transparent focus:border-border px-0.5";
+                return (
+                  <tr key={r.id} className={selected.includes(r.id) ? "text-emerald-300" : ""} onClick={() => onSelect(r.id, false)}>
+                    <td>
+                      <input key={r.channel} aria-label={`Channel of ${r.fixture}`} className={`${cell} w-10`} defaultValue={r.channel} disabled={disabled}
+                        onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v > 0 && v !== fp.channel) set({ channel: v }); }} />
+                    </td>
+                    <td>{r.fixture}</td><td>{r.type}</td><td>{r.position}</td>
+                    <td>
+                      <input key={r.address} aria-label={`DMX address of ${r.fixture}`} className={`${cell} w-14`} defaultValue={r.address} disabled={disabled}
+                        onBlur={(e) => {
+                          const m = /^(\d+)\.(\d{1,3})$/.exec(e.target.value.trim());
+                          if (!m) return;
+                          const universe = Number(m[1]), address = Number(m[2]);
+                          if (universe >= 1 && address >= 1 && address <= 512 && (universe !== fp.universe || address !== fp.address)) set({ universe, address });
+                        }} />
+                    </td>
+                    <td>
+                      <input key={r.colour} type="color" aria-label={`Colour of ${r.fixture}`} className="w-5 h-4 align-middle" defaultValue={r.colour} disabled={disabled}
+                        onBlur={(e) => e.target.value !== fp.colour && set({ colour: e.target.value })} /> {r.colour}
+                    </td>
+                    <td>
+                      <input key={r.purpose} aria-label={`Purpose of ${r.fixture}`} className={cell} defaultValue={r.purpose} disabled={disabled}
+                        onBlur={(e) => e.target.value !== fp.purpose && set({ purpose: e.target.value })} />
+                    </td>
+                    <td><ProvenanceTag value={r.provenance} /></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         ) : (
           <p className="text-xs text-muted-foreground">Add a bar, then hang fixtures on it.</p>
+        )}
+        {scene.objects.some((o) => o.kind === "world") && (
+          <p className="text-[11px] text-amber-500" data-testid="baked-lighting-note">
+            This scene has a world layer. Its lighting is baked into the capture: fixtures light the scene's objects, not the world.
+          </p>
         )}
         <p className="text-[11px] text-muted-foreground">
           Fixtures and bars are scene objects: they appear in the outliner and viewport, and every change here is a scene edit with undo and history.
@@ -286,7 +317,7 @@ export function seatView(seat: SeatResult["seat"], target: { x: number; y: numbe
       z: 0,
     },
     fov: 50,
-    label: `Seat ${seat.section} ${seat.row}${seat.number}`,
+    label: `Row ${seat.row}, seat ${seat.number} · eye ${seat.eye.y.toFixed(2)} m`,
   };
 }
 
@@ -365,6 +396,10 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     ]);
   };
   const lostIds = new Set(seat?.blockers ?? []);
+  // A selected set piece highlights the seats it blocks.
+  const pieces = scene.objects.filter((o) => selected.includes(o.id) && o.kind !== "seating_block");
+  const blockedBy = new Set(pieces.map((o) => o.id));
+  const blockedSeats = result ? result.seats.filter((r) => r.blockers.some((id) => blockedBy.has(id))) : [];
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1">
@@ -415,18 +450,32 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
             cy={r.seat.eye.z}
             r={0.18}
             fill={heat(r.visible)}
-            stroke={seat === r ? "#fff" : "none"}
-            strokeWidth={0.06}
+            stroke={seat === r ? "#fff" : blockedSeats.includes(r) ? "#f0806a" : "none"}
+            strokeWidth={seat === r ? 0.06 : 0.1}
             onClick={(e) => (e.stopPropagation(), setSeat(r))}
           >
             <title>{`${r.seat.section} ${r.seat.row}${r.seat.number}: ${Math.round(r.visible * 100)}% of the acting area`}</title>
           </circle>
         ))}
       </PlanSvg>
+      {result && (
+        <div className="flex items-center gap-1 text-[10px]" aria-label="Heatmap legend" data-testid="heat-legend">
+          <span>0%</span>
+          {[0, 0.25, 0.5, 0.75, 1].map((v) => (
+            <span key={v} className="inline-block h-2 w-8" style={{ background: heat(v) }} title={`${Math.round(v * 100)}%`} />
+          ))}
+          <span>100% of the acting area seen</span>
+        </div>
+      )}
+      {pieces.length > 0 && result && (
+        <p className="text-xs text-[#f0806a]" data-testid="blocked-seats">
+          {pieces.map((o) => o.name).join(", ")} {pieces.length > 1 ? "block" : "blocks"} part of the view from {blockedSeats.length} seat{blockedSeats.length === 1 ? "" : "s"}.
+        </p>
+      )}
       {seat && (
         <p className="text-xs" data-testid="seat-detail">
-          Seat {seat.seat.section} {seat.seat.row}
-          {seat.seat.number} sees {Math.round(seat.visible * 100)}% of the acting area.
+          Section {seat.seat.section}, row {seat.seat.row}, seat {seat.seat.number} · eye height {seat.seat.eye.y.toFixed(2)} m · sees{" "}
+          {Math.round(seat.visible * 100)}% of the acting area.
           {seat.blockers.length > 0 && ` Blocked by ${seat.blockers.map((id) => scene.objects.find((o) => o.id === id)?.name ?? id).join(", ")}.`}
         </p>
       )}

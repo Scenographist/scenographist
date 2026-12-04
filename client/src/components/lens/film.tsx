@@ -36,6 +36,7 @@ import {
   setSetting,
   slug,
   uploadBlob,
+  useOverlay,
   useView,
 } from "./common";
 
@@ -68,6 +69,8 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   const active = cameras.find((c) => selected.includes(c.id)) ?? null;
   const [looking, setLooking] = useState(false);
   const [dolly, setDolly] = useState<{ shot: string; s: number } | null>(null);
+  // Drawing a dolly in the plan: the first click is the start, the second the end.
+  const [drawing, setDrawing] = useState<{ shot: string; start: { x: number; z: number } | null } | null>(null);
   const [busy, setBusy] = useState("");
   const dollyShot = dolly ? shots.find((s) => s.id === dolly.shot) : null;
   const dollyCam = dollyShot ? cameras.find((c) => c.id === dollyShot.cameraId) : null;
@@ -80,12 +83,41 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   );
   const saveShots = (next: Shot[]) => onEdit([setSetting("lens-film", { shots: next.map((s, i) => ({ ...s, number: i + 1 })) })]);
   const patchShot = (id: string, patch: Partial<Shot>) => saveShots(shots.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  const drawPoint = (p: { x: number; z: number }) => {
+    if (!drawing) return;
+    if (!drawing.start) return setDrawing({ ...drawing, start: p });
+    const shot = shots.find((x) => x.id === drawing.shot);
+    const cam = shot && cameras.find((c) => c.id === shot.cameraId);
+    setDrawing(null);
+    if (!shot || !cam) return;
+    const at = (q: { x: number; z: number }) => ({ position: { x: q.x, y: cam.position.y, z: q.z }, rotation: cam.rotation });
+    const start = at(drawing.start),
+      end = at(p);
+    patchShot(shot.id, { dolly: { start, end, path: Array.from({ length: 11 }, (_, i) => dollyPose(start, end, i / 10).position) } });
+  };
   const coverage = useMemo(
     () =>
       active
         ? walls.map((w) => ({ wall: w, result: ledWallCoverage(active, active.params as CameraParams, w, w.params as LedWallParams) }))
         : [],
     [active, walls],
+  );
+  // Shade the part of each LED wall the selected camera sees (#15).
+  useOverlay(
+    "film-led-coverage",
+    (THREE) => {
+      const g = new THREE.Group();
+      for (const { wall, result } of coverage) {
+        const points = result.seen.map(([t, h]) => {
+          const q = ledWallPoint(wall, wall.params as LedWallParams, t, h);
+          return new THREE.Vector3(q.x, q.y, q.z);
+        });
+        if (!points.length) continue;
+        g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(points), new THREE.PointsMaterial({ color: 0x6ee7b7, size: 0.12 })));
+      }
+      return g;
+    },
+    [coverage],
   );
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label);
@@ -193,13 +225,43 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
         </Button>
       </div>
       {busy && <p role="status" className="text-xs text-muted-foreground">{busy}…</p>}
-      <PlanSvg scene={scene} label="Camera plan">
+      {drawing && (
+        <p role="status" className="text-xs text-emerald-300">
+          {drawing.start ? "Click the dolly's end point on the plan." : "Click the dolly's start point on the plan."}{" "}
+          <Button size="sm" variant="ghost" onClick={() => setDrawing(null)}>Cancel</Button>
+        </p>
+      )}
+      <PlanSvg scene={scene} label="Camera plan" onClick={drawing ? drawPoint : undefined}>
         <Footprints objects={scene.objects} selected={selected} onSelect={onSelect} />
         {walls.map((w) => {
           const p = w.params as LedWallParams;
           const arc = Array.from({ length: 25 }, (_, i) => ledWallPoint(w, p, -p.arc / 2 + (i / 24) * p.arc, 0));
-          return <polyline key={w.id} points={pts(arc)} fill="none" stroke="#60a5fa" strokeWidth={0.08} />;
+          const seen = coverage.find((c) => c.wall.id === w.id)?.result.seen ?? [];
+          const angles = seen.map(([t]) => t);
+          const lo = angles.length ? Math.min(...angles) : 0,
+            hi = angles.length ? Math.max(...angles) : 0;
+          const lit = angles.length ? Array.from({ length: 13 }, (_, i) => ledWallPoint(w, p, lo + ((hi - lo) * i) / 12, 0)) : [];
+          return (
+            <g key={w.id}>
+              <polyline points={pts(arc)} fill="none" stroke="#60a5fa" strokeWidth={0.08} />
+              {lit.length > 0 && <polyline points={pts(lit)} fill="none" stroke="#6ee7b7" strokeWidth={0.22} strokeOpacity={0.8} data-testid="led-seen" />}
+            </g>
+          );
         })}
+        {shots
+          .filter((s) => s.dolly)
+          .map((s) => {
+            const d = s.dolly!;
+            return (
+              <g key={`dolly-${s.id}`} data-testid={`dolly-path-${s.number}`}>
+                <polyline points={pts(d.path.length ? d.path : [d.start.position, d.end.position])} fill="none" stroke="#fbbf24" strokeWidth={0.06} strokeDasharray="0.25 0.12" />
+                <circle cx={d.start.position.x} cy={d.start.position.z} r={0.15} fill="#fbbf24" />
+                <rect x={d.end.position.x - 0.15} y={d.end.position.z - 0.15} width={0.3} height={0.3} fill="#fbbf24" />
+                <text x={d.start.position.x + 0.25} y={d.start.position.z - 0.2} fontSize={0.38} fill="#fbbf24">{`Shot ${s.number}`}</text>
+              </g>
+            );
+          })}
+        {drawing?.start && <circle cx={drawing.start.x} cy={drawing.start.z} r={0.15} fill="#fbbf24" />}
         {cameras.map((c) => {
           const p = c.params as CameraParams;
           const k = frustumCorners(c, p, Math.max(2, Math.min(p.focusDistance, 30)));
@@ -223,7 +285,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
               {result.leavesWall ? " The frame leaves the wall: the edges will show the stage." : " The frame stays on the wall."}
             </p>
           ))}
-          <p className="text-[11px] text-muted-foreground">Set pieces in front of the wall are not counted as occluding it.</p>
+          <p className="text-[11px] text-muted-foreground">The seen region is shaded mint on the wall and in the plan. Set pieces in front of the wall are not counted as occluding it.</p>
         </Section>
       )}
       <Section
@@ -247,6 +309,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
                   disabled={disabled || !!busy}
                   dolly={dolly?.shot === s.id ? dolly.s : null}
                   onDolly={(v) => setDolly(v === null ? null : { shot: s.id, s: v })}
+                  onDrawDolly={() => setDrawing({ shot: s.id, start: null })}
                   onPatch={(patch) => patchShot(s.id, patch)}
                   onRemove={() => saveShots(shots.filter((x) => x.id !== s.id))}
                   onCapture={() => void capture(s)}
@@ -271,6 +334,7 @@ function ShotRow({
   disabled,
   dolly,
   onDolly,
+  onDrawDolly,
   onPatch,
   onRemove,
   onCapture,
@@ -282,19 +346,13 @@ function ShotRow({
   disabled: boolean;
   dolly: number | null;
   onDolly: (s: number | null) => void;
+  onDrawDolly: () => void;
   onPatch: (p: Partial<Shot>) => void;
   onRemove: () => void;
   onCapture: () => void;
   onView: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: shot.id });
-  const pose = (o: SceneObject) => ({ position: o.position, rotation: o.rotation });
-  const setDollyEnd = (end: "start" | "end") => {
-    if (!current) return;
-    const other = shot.dolly ?? { start: pose(current), end: pose(current), path: [] };
-    const next = { ...other, [end]: pose(current) };
-    onPatch({ dolly: { ...next, path: Array.from({ length: 11 }, (_, i) => dollyPose(next.start, next.end, i / 10).position) } });
-  };
   return (
     <li
       ref={setNodeRef}
@@ -325,13 +383,13 @@ function ShotRow({
         <div className="flex flex-wrap gap-1">
           <Button size="sm" variant="ghost" onClick={onView} disabled={!camera}>View</Button>
           <Button size="sm" variant="ghost" onClick={onCapture} disabled={disabled || !camera}>Capture frame</Button>
-          <Button size="sm" variant="ghost" onClick={() => setDollyEnd("start")} disabled={disabled || !current} title="Uses the selected camera's pose">Dolly start</Button>
-          <Button size="sm" variant="ghost" onClick={() => setDollyEnd("end")} disabled={disabled || !current} title="Uses the selected camera's pose">Dolly end</Button>
+          <Button size="sm" variant="ghost" onClick={onDrawDolly} disabled={disabled || !camera}>{shot.dolly ? "Redraw dolly" : "Draw dolly"}</Button>
           <Button size="sm" variant="ghost" onClick={onRemove} disabled={disabled}>Remove</Button>
         </div>
         {shot.dolly && (
-          <label className="flex items-center gap-2 text-[11px]">
-            Dolly
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+            <Button size="sm" variant={dolly === 0 ? "default" : "ghost"} onClick={() => onDolly(0)}>Preview start</Button>
+            <Button size="sm" variant={dolly === 1 ? "default" : "ghost"} onClick={() => onDolly(1)}>Preview end</Button>
             <input
               type="range"
               min={0}
@@ -340,9 +398,9 @@ function ShotRow({
               aria-label={`Dolly preview shot ${shot.number}`}
               value={dolly ?? 0}
               onChange={(e) => onDolly(Number(e.target.value))}
-              onPointerUp={() => onDolly(null)}
             />
-          </label>
+            {dolly !== null && <Button size="sm" variant="ghost" onClick={() => onDolly(null)}>Stop preview</Button>}
+          </div>
         )}
       </div>
     </li>
@@ -384,6 +442,10 @@ export function CameraInspector({ object, onEdit, disabled }: InspectorSectionPr
       <div className="grid grid-cols-2 gap-2">
         <NumberField label="Focal length (mm)" value={p.focalLength} step={1} min={1} disabled={disabled} onCommit={(v) => set({ focalLength: v })} />
         <NumberField label="Aperture (f/)" value={p.aperture} step={0.1} min={0.7} disabled={disabled} onCommit={(v) => set({ aperture: v })} />
+        <NumberField label="Height (m)" value={object.position.y} step={0.05} disabled={disabled} onCommit={(v) => onEdit([{ type: "move", id: object.id, position: { ...object.position, y: v } }])} />
+        <NumberField label="Pan (°)" value={object.rotation.y} step={1} disabled={disabled} onCommit={(v) => onEdit([{ type: "rotate", id: object.id, rotation: { ...object.rotation, y: v } }])} />
+        <NumberField label="Tilt (°)" value={object.rotation.x} step={1} min={-90} max={90} disabled={disabled} onCommit={(v) => onEdit([{ type: "rotate", id: object.id, rotation: { ...object.rotation, x: v } }])} />
+        <NumberField label="Roll (°)" value={object.rotation.z} step={1} disabled={disabled} onCommit={(v) => onEdit([{ type: "rotate", id: object.id, rotation: { ...object.rotation, z: v } }])} />
         <NumberField label="Focus (m)" value={p.focusDistance} step={0.1} min={0.1} disabled={disabled} onCommit={(v) => set({ focusDistance: v })} />
         <label className="block text-xs">
           Aspect

@@ -25,6 +25,36 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
   const [showClear, setShowClear] = useState(true);
   const [cut, setCut] = useState<Vec2[] | null>(null);
   const [picking, setPicking] = useState(false);
+  // Which end of the section line is being dragged (0 = A, 1 = A').
+  const [dragEnd, setDragEnd] = useState<0 | 1 | null>(null);
+  const onPointer = (type: "down" | "move" | "up", p: Vec2) => {
+    if (type === "down") {
+      if (picking) {
+        if (cut && cut.length === 1) {
+          setCut([cut[0], p]);
+          setPicking(false);
+        } else {
+          setCut([p, p]);
+          setDragEnd(1);
+        }
+        return;
+      }
+      if (cut && cut.length === 2) {
+        const near = cut.findIndex((c) => Math.hypot(c.x - p.x, c.z - p.z) < 0.4);
+        if (near >= 0) setDragEnd(near as 0 | 1);
+      }
+      return;
+    }
+    if (dragEnd === null || !cut || cut.length !== 2) return;
+    const next = [...cut];
+    next[dragEnd] = p;
+    if (type === "move") return setCut(next);
+    setDragEnd(null);
+    // A press without a drag starts a two-click cut instead.
+    if (picking && Math.hypot(next[1].x - next[0].x, next[1].z - next[0].z) < 0.1) return setCut([next[0]]);
+    setCut(next);
+    setPicking(false);
+  };
   const walls = planWalls(scene.objects),
     openings = planOpenings(scene.objects),
     rooms = planRooms(scene.objects),
@@ -68,7 +98,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
             setCut(picking ? cut : []);
           }}
         >
-          {picking ? "Click two points…" : "Section cut"}
+          {picking ? "Drag or click two points…" : "Section cut"}
         </Button>
         <label className="text-xs flex items-center gap-1">
           Route ≥
@@ -92,15 +122,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
         fit="objects"
         className="w-full h-72 bg-muted/30 rounded-sm"
         padding={1.5}
-        onClick={
-          picking
-            ? (p) => {
-                const next = [...(cut ?? []), p];
-                setCut(next);
-                if (next.length === 2) setPicking(false);
-              }
-            : undefined
-        }
+        onPointer={picking || (cut && cut.length === 2) ? onPointer : undefined}
       >
         {rooms.map((r) => (
           <g key={r.id}>
@@ -114,8 +136,12 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
           <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke={selected.includes(w.id) ? "#6ee7b7" : "none"} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
         ))}
         {openings.map((o) => (
-          <g key={o.id}>
+          <g key={o.id} data-testid={`opening-${o.type}`}>
             <polygon points={pts(o.outline)} fill="var(--background, #111)" stroke="currentColor" strokeWidth={0.02} />
+            {o.type === "window" &&
+              glazing(o.outline).map(([a, b], i) => (
+                <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#7dd3fc" strokeWidth={0.025} />
+              ))}
             {o.swing && <polyline points={pts([o.swing.hinge, ...o.swing.arc, o.swing.hinge])} fill="none" stroke="currentColor" strokeWidth={0.02} strokeDasharray="0.06 0.04" />}
           </g>
         ))}
@@ -151,7 +177,12 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
             </g>
           ))}
         {cut && cut.length > 0 && <polyline points={pts(cut)} stroke="#e879f9" strokeWidth={0.05} fill="none" />}
-        {cut?.map((p, i) => <text key={i} x={p.x} y={p.z - 0.2} fontSize={0.4} fill="#e879f9">{i ? "A'" : "A"}</text>)}
+        {cut?.map((p, i) => (
+          <g key={i} data-testid={`section-end-${i}`}>
+            <circle cx={p.x} cy={p.z} r={0.15} fill="#e879f9" className="cursor-move" />
+            <text x={p.x} y={p.z - 0.25} fontSize={0.4} fill="#e879f9">{i ? "A'" : "A"}</text>
+          </g>
+        ))}
       </PlanSvg>
       {showClear && clear.conflicts.length > 0 && (
         <ul className="text-xs space-y-0.5" aria-label="Clearance conflicts">
@@ -170,7 +201,12 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
           <table className="w-full text-xs" aria-label="Area table">
             <tbody>
               {areas.rows.map((r) => (
-                <tr key={r.id}>
+                <tr
+                  key={r.id}
+                  className={selected.includes(r.id) ? "cursor-pointer bg-emerald-300/10" : "cursor-pointer hover:bg-muted/40"}
+                  aria-selected={selected.includes(r.id)}
+                  onClick={(e) => onSelect(r.id, e.shiftKey)}
+                >
                   <td>{r.name}</td>
                   <td className="text-right">{formatArea(r.area, u)}</td>
                 </tr>
@@ -187,6 +223,16 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
       </Section>
     </div>
   );
+}
+
+/** Two glazing lines along a window's long axis, a third of its depth apart. */
+function glazing(outline: Vec2[]): [Vec2, Vec2][] {
+  if (outline.length !== 4) return [];
+  const len = (a: Vec2, b: Vec2) => Math.hypot(b.x - a.x, b.z - a.z);
+  // Short edges are the jambs; join their thirds.
+  const [p0, p1, p2, p3] = len(outline[0], outline[1]) < len(outline[1], outline[2]) ? outline : [outline[1], outline[2], outline[3], outline[0]];
+  const at = (a: Vec2, b: Vec2, t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+  return [1 / 3, 2 / 3].map((t) => [at(p0, p1, t), at(p3, p2, t)] as [Vec2, Vec2]);
 }
 
 function SectionView({ section, units }: { section: ReturnType<typeof sectionCut>; units: ArchSettings["units"] }) {
@@ -274,7 +320,7 @@ export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
           <Button size="sm" disabled={disabled || !dirty} onClick={() => save({ sun: draft })}>Save daylight</Button>
           {a.sun && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => save({ sun: null })}>Clear</Button>}
         </div>
-        <p className="text-[11px] text-muted-foreground">A preview using NOAA's solar position equations (about one degree), not a compliance calculation. North comes from the blockout setting.</p>
+        <p className="text-[11px] text-muted-foreground">Preview, not a compliance calculation. The sun uses NOAA's solar position equations (about one degree); north comes from the blockout setting.</p>
       </Section>
     </div>
   );
@@ -353,7 +399,10 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
           <ul className="grid grid-cols-2 gap-1" aria-label="Finishes board">
             {finishes.map((f) => (
               <li key={f.name} className="border rounded-sm p-1 text-xs">
-                <p className="font-semibold">{f.name}</p>
+                <p className="font-semibold flex items-center gap-1">
+                  <span aria-hidden className="inline-block h-4 w-4 rounded-sm border" style={{ background: f.swatch }} data-testid="finish-swatch" />
+                  {f.name}
+                </p>
                 <p className="text-muted-foreground text-[11px]">{f.objects.map((o) => o.name).join(", ")}</p>
               </li>
             ))}

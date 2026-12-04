@@ -68,13 +68,44 @@ export function scheduleCsv(rows: ScheduleRow[]) {
 }
 export interface Finish {
   name: string;
+  /** A CSS colour for the board's swatch. */
+  swatch: string;
   objects: { id: string; name: string }[];
+}
+// Swatch colours for common finish words. A material given as a hex colour
+// is shown as itself; anything else gets a stable muted hue from its name.
+const finishColours: [RegExp, string][] = [
+  [/walnut/i, "#5c3d2e"],
+  [/oak/i, "#c49a6c"],
+  [/(birch|maple|ash|pine)/i, "#dcc39a"],
+  [/(wood|timber|veneer)/i, "#a87b51"],
+  [/(steel|metal|alumin)/i, "#9aa3ab"],
+  [/(brass|gold)/i, "#c9a443"],
+  [/(copper|bronze)/i, "#b87333"],
+  [/(stone|marble)/i, "#d8d4cc"],
+  [/(concrete|cement)/i, "#a3a3a0"],
+  [/terracotta/i, "#c8643c"],
+  [/brick/i, "#a0522d"],
+  [/glass/i, "#bfe3ea"],
+  [/laminate/i, "#e7e2d6"],
+  [/(fabric|textile|wool|linen)/i, "#8b8fa3"],
+  [/leather/i, "#7b4a2e"],
+  [/(white|plaster)/i, "#f2f0eb"],
+  [/black/i, "#222222"],
+];
+export function finishSwatch(name: string): string {
+  const trimmed = name.trim();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed)) return trimmed.toLowerCase();
+  for (const [re, colour] of finishColours) if (re.test(trimmed)) return colour;
+  let h = 0;
+  for (const c of trimmed.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 25% 55%)`;
 }
 export function finishesBoard(objects: SceneObject[]): Finish[] {
   const map = new Map<string, Finish>();
   for (const o of objects) {
     if (!o.material) continue;
-    const f = map.get(o.material) ?? { name: o.material, objects: [] };
+    const f = map.get(o.material) ?? { name: o.material, swatch: finishSwatch(o.material), objects: [] };
     f.objects.push({ id: o.id, name: o.name });
     map.set(o.material, f);
   }

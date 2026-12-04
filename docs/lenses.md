@@ -46,8 +46,12 @@ ordered shot list.
 - The plan view draws each camera's frustum to its focus distance (capped at
   30 m). Shots are reordered by drag and drop; numbers follow the order.
 - "Capture frame" renders the shot's camera view, uploads the PNG and stores
-  its key on the shot. A dolly stores start and end poses with a sampled path;
-  the slider previews the move.
+  its key on the shot. "Draw dolly" takes two clicks on the plan, start then
+  end, at the camera's height and rotation, and stores both poses with a
+  sampled path, drawn on the plan. "Preview start", "Preview end" and the
+  slider look through the camera along the move.
+- The camera Inspector sets height, pan, tilt and roll as ordinary move and
+  rotate operations.
 - **LED wall check.** Rays through the frame are intersected with the wall's
   inner surface. The panel reports the share of the frame that lands on the
   wall, the share of the wall in view, and warns when the frame leaves the
@@ -77,11 +81,16 @@ default acting area is the stage bounds inset by 0.5 m.
   (or click to hang it on the selected bar). New fixtures take the next
   channel and the next free DMX address. Beam pools are drawn on the plan and,
   for selected fixtures, as cones in the viewport. The patch table lists
-  channel, fixture, type, position, `universe.address`, colour and purpose.
+  channel, fixture, type, position, `universe.address`, colour and purpose;
+  channel, address, colour and purpose are edited in place. With a generated
+  world in the scene, the panel notes that the world's lighting is baked in
+  and the plot's fixtures do not relight it.
 - **Sightlines.** Every seat's eye casts a ray to targets sampled on the acting
   area at 1 m spacing and the target height. The work runs in a Web Worker
   and recomputes when the scene changes. The plan shows a heat map per seat;
-  clicking a seat shows its view and the objects blocking it. The summary
+  clicking a seat shows its view from the eye height (labelled with row, seat
+  and eye height) and outlines the seats a selected piece blocks. A legend
+  reads the heat map's colours. The summary
   reads "N% of seats see the full acting area" and names the set piece hidden
   from the most seats. Seating, bars, fixtures and cameras do not occlude. An
   object that contains a target (the platform a performer stands on) is
@@ -95,6 +104,13 @@ root. Each fixture has `FixtureID`, `FixtureIDNumeric` and `UnitNumber`;
 matrices are in mm, Z up; `Address` is the absolute DMX address with
 `break="0"`.
 
+The MVR was checked with independent readers, not only with this code:
+[pymvr](https://pypi.org/project/pymvr/) 1.0.7 reads a generated file as MVR
+1.6 with every fixture, and its fixture IDs, modes, universes and addresses
+match the patch table; [pygdtf](https://pypi.org/project/pygdtf/) 1.4.5 loads
+each bundled GDTF with its DMX modes and geometry. Neither is a dependency; a
+check in a real console or visualiser is still worth doing before release.
+
 ## Games lens (#17): Blockout mode
 
 Setting: `lens-games`, holding player metrics, platform target, kit grid and
@@ -106,15 +122,27 @@ snap, and LOD keys per object.
   narrow and low doors, gaps too wide to jump, steps higher than the jump,
   and a raised surface with no neighbour, ramp, stair or lower stepping
   surface within a jump.
-- **Overlays:** walkable surfaces, slopes over the limit, cover (low when the
-  top reaches half the capsule, high at full capsule height), collision boxes
-  (generated objects in violet, as visual only) and metric issues.
+- **Overlays,** one at a time: walkable surfaces, slope angle over the
+  limit, collision boxes (generated objects in violet, as visual only), line
+  of sight and cover height (low when the top reaches half the capsule, high
+  at full capsule height). Metric issues are always outlined in coral; a
+  doorway that fails is labelled with its measured width and height.
+- **Line of sight:** click two points on the plan. Each eye stands at eye
+  height above the walkable surface under it; the result reads "Clear" or
+  "Blocked by" the objects in the way, which are outlined.
 - **Walk mode:** WASD to move, Q/E or arrows to turn, Shift to run, Esc to
   stop. The capsule steps up anything no higher than the step height and is
   stopped by anything taller. A minimap shows the path; its length and time
   at run speed are reported.
 - **Budget strip:** triangles, materials, texture memory and draw calls for
   the target platform. Measured in the browser from loaded geometry.
+- **Per-object budget:** every object with an asset, over budget first. Its
+  triangle count is the one dress stored on the object's latest current job
+  (`triangleCount` on `GET /api/scenes/:id/jobs`), so it matches the queue
+  and Dress; until dress has measured it, the browser's count, and "not yet
+  measured" before the model loads. Each object's share is the platform's
+  triangle budget split evenly across these objects. Each row has its
+  provenance tag and a "Make LODs" action.
 - **LODs:** "Make LODs" simplifies the selected generated model in the
   browser to half, a quarter and an eighth of its triangles, uploads each GLB
   and stores the keys. The slider previews a level beside the original.
@@ -137,20 +165,26 @@ free space per furniture role and the stored sun setting.
   between two doors is sampled for its narrowest width, and a route narrower
   than the minimum reads "route narrows to X m, minimum Y m". Conflicts are
   outlined in coral on the plan and in the viewport.
-- **Section cut:** click two points on the plan to see the section, with
-  levels and ceiling heights.
+- **Windows** are drawn with two glazing lines; doors with their swing.
+- **Areas:** clicking a row of the area table selects the room.
+- **Section cut:** drag a line on the plan (or click two points) to see the
+  section, with levels and ceiling heights. Drag either end, A or A', to move
+  the cut.
 - **Light: daylight.** Choose a bundled city, a date and a time. The sun's
   position uses NOAA's general solar position equations, which NOAA states are
   accurate to about one degree. North comes from #7's
   `settings.blockout.northAngle` (0 until it exists). The viewport lights the
   scene from the sun, with shadows and the day's sun path. Saving stores the
-  setting, which also moves the scene to the Lit stage on the dashboard. This
-  is a preview, not a compliance calculation.
+  setting, which also moves the scene to the Lit stage on the dashboard. The
+  panel reads "Preview, not a compliance calculation".
 - **Dress: schedule.** Furniture is grouped by asset, or by name and size to
   the centimetre. The schedule exports as CSV. "Replace from catalogue" swaps
   the selected item for a generic catalogue item at its nominal size: rename,
   resize keeping its base on the floor, finish and a note. The finishes board
-  groups objects by material.
+  groups objects by material, each with a colour swatch: a material written
+  as a hex colour shows that colour, common finish words (oak, walnut, steel,
+  stone, fabric and so on) a fixed colour, anything else a muted colour
+  derived from its name.
 
 ## Open questions and the answers this build uses
 
@@ -159,7 +193,7 @@ without a data migration.
 
 | Issue | Question | Answer used |
 | --- | --- | --- |
-| #15 | Sensor dimensions | Five formats bundled in `shared/lens/film/optics.ts`. The values have **not been checked against current manufacturer datasheets**; do that before release. Any sensor can be entered by hand. |
+| #15 | Sensor dimensions | Five formats bundled in `shared/lens/film/optics.ts`: full frame 36 × 24, Super 35 4-perf 24.89 × 18.66, ALEXA Mini LF open gate 36.70 × 25.54, ALEXA 35 open gate 27.99 × 19.22, Micro Four Thirds 17.3 × 13.0 mm. All five agree with secondary sources, and the two ARRI gates agree with photosite count × pitch (4448 × 3096 at 8.25 µm; 4608 × 3164 at 6.075 µm). ARRI's own pages could not be fetched from the build environment; confirm them there before release. Any sensor can be entered by hand. |
 | #15 | Safe areas | 93% action, 90% title. |
 | #15 | LED occlusion | Not modelled; the panel says so. |
 | #16 | Seat that sees "the full acting area" | Every 1 m sample target visible from the eye. |
@@ -167,12 +201,13 @@ without a data migration.
 | #16 | Sheet sizes | ISO A sheets up to A0; a larger drawing gets a custom sheet rather than tiling. |
 | #17 | Cover thresholds | Half capsule height for low cover, full capsule height for high. |
 | #17 | Run speed, slope limit | 6 m/s and 45°. |
+| #17 | Per-object budget | The platform triangle budget split evenly across objects with an asset. |
 | #17 | Platform budgets | Mobile 300k triangles, 50 materials, 256 MB textures, 150 draw calls; console 5M, 400, 2 GB, 2,000; PC 10M, 800, 4 GB, 4,000. These are working defaults, not platform-holder or engine limits. |
 | #18 | Catalogue | A static first-party list in `shared/lens/arch/schedule.ts`; no third-party data. |
 | #18 | Geocoding | None. Cities are bundled with fixed UTC offsets; daylight saving is not applied. |
 | #18 | Front of furniture | The object's local +Z side. |
 | #18 | Route width and free space | 0.90 m route; free space per role: chair 0.6, table 0.75, sofa 0.45, bed 0.6, desk 0.9, cabinet 0.9, otherwise 0.45 m. |
-| #18 | Opening params | Read defensively (`type`, `hinge`, `swing`) until #7 fixes them. |
+| #18 | Door or window | #7's `opening` has no flag. A name or role saying "door" or "window" wins; otherwise a sill (`position.y − height/2`) above 0.3 m is a window. `hinge` and `swing` params are honoured if present; otherwise the door hinges at its start and swings into local +Z. |
 
 ## Seams with other issues
 

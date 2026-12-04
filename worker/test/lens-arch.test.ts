@@ -1,3 +1,4 @@
+import { openingType } from "../../shared/lens/geometry";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetDatabase, registerUser, requestAs } from "./helpers";
 import { ops, read, sceneFor, obj } from "./lens-helpers";
@@ -9,7 +10,7 @@ import {
   planWalls,
   sectionCut,
 } from "../../shared/lens/arch/plan";
-import { finishesBoard, scheduleCsv, scheduleRows } from "../../shared/lens/arch/schedule";
+import { finishSwatch, finishesBoard, scheduleCsv, scheduleRows } from "../../shared/lens/arch/schedule";
 import { sunDirection, sunPosition } from "../../shared/lens/arch/sun";
 import { defaultArchSettings } from "../../shared/lens/arch/schema";
 import { feetInches, formatArea, formatLengthIn } from "../../shared/units";
@@ -107,6 +108,10 @@ describe("schedule and finishes", () => {
   it("one swatch per material with the objects that use it", () => {
     const board = finishesBoard([chair("a", 0), chair("b", 1), obj("t", { name: "Table", material: "Walnut" })]);
     expect(board.map((f) => [f.name, f.objects.length])).toEqual([["Oak", 2], ["Walnut", 1]]);
+    expect(board.map((f) => f.swatch)).toEqual(["#c49a6c", "#5c3d2e"]);
+    expect(finishSwatch("#AABBCC")).toBe("#aabbcc");
+    expect(finishSwatch("Mystery finish")).toBe(finishSwatch("mystery finish"));
+    expect(finishSwatch("Mystery finish")).toMatch(/^hsl\(\d+ 25% 55%\)$/);
   });
 });
 
@@ -124,5 +129,14 @@ describe("lens-arch setting", () => {
     const other = await registerUser("arch-other@example.test");
     expect((await requestAs(other, `/api/scenes/${scene.id}`)).status).toBe(404);
     expect((await ops(other, scene, [{ type: "set scene setting", key: "lens-arch", value }])).status).toBe(404);
+  });
+});
+
+describe("openings from #7", () => {
+  it("tells doors from windows by sill height when nothing names them", () => {
+    const base = { params: {}, name: "Opening", role: "", size: { width: 1, depth: 0.2, height: 2.1 } };
+    expect(openingType({ ...base, position: { x: 0, y: 1.05, z: 0 } })).toBe("door");
+    expect(openingType({ ...base, size: { width: 1, depth: 0.2, height: 1.2 }, position: { x: 0, y: 1.5, z: 0 } })).toBe("window");
+    expect(openingType({ ...base, name: "Window W1", position: { x: 0, y: 1.05, z: 0 } })).toBe("window");
   });
 });

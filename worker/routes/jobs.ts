@@ -114,6 +114,7 @@ export function createJobRoutes(services: JobServices = {}) {
       supersededBy: row.superseded_by ?? null,
       error: row.error,
       createdAt: row.created_at,
+      triangleCount: row.triangle_count ?? null,
     };
   }
   async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {
@@ -197,9 +198,21 @@ export function createJobRoutes(services: JobServices = {}) {
     )
       .bind(userId, sceneId)
       .all<{ id: string }>();
-    const created: string[] = [];
-    for (const row of results) created.push((await services.retry(c.env, userId, row.id)).id);
-    return c.json({ retried: results.map((r) => r.id), jobs: created });
+    // A job #9 refuses (no stored request, already retried, still running)
+    // is reported and skipped, so one old job does not stop the rest.
+    const retried: string[] = [],
+      created: string[] = [],
+      skipped: { id: string; reason: string }[] = [];
+    for (const row of results) {
+      try {
+        created.push((await services.retry(c.env, userId, row.id)).id);
+        retried.push(row.id);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) skipped.push({ id: row.id, reason: e.message });
+        else throw e;
+      }
+    }
+    return c.json({ retried, jobs: created, skipped });
   });
   jobs.get("/api/generate/jobs/:id/detail", async (c) => {
     const row = await c.env.DB.prepare("SELECT * FROM generation_jobs WHERE id=? AND user_id=?")

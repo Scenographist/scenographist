@@ -1,10 +1,14 @@
 import "@shared/registrations";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { getQueryFn } from "@/lib/queryClient";
 import { applyOps, validateScene, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { modePanels, inspectorSection } from "@/components/studio/mode-panels";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import "./index";
+import { defaultGamesSettings } from "@shared/lens/games/schema";
 import { cameraView } from "./film";
 import { hangFixture, nextPatch, seatView } from "./stage";
 import { objectRenderers } from "@/components/studio/viewport";
@@ -38,11 +42,29 @@ const obj = (o: Partial<SceneObject> & Pick<SceneObject, "id" | "kind">): SceneO
   provenance: "exact",
   ...o,
 });
+// jsdom has no SVG geometry: map client pixels 1:1 to plan metres.
+beforeAll(() => {
+  const proto = SVGSVGElement.prototype as unknown as Record<string, unknown>;
+  proto.createSVGPoint = () => ({ x: 0, y: 0, matrixTransform(this: { x: number; y: number }) { return { x: this.x, y: this.y }; } });
+  proto.getScreenCTM = () => ({ inverse: () => ({}) });
+  // jsdom has no PointerEvent; without it pointer events lose clientX.
+  if (!("PointerEvent" in window))
+    (window as unknown as Record<string, unknown>).PointerEvent = class extends MouseEvent {
+      pointerId = 1;
+    };
+});
+const planAt = (label: string) => (x: number, z: number) => ({ el: screen.getByRole("img", { name: label }), init: { clientX: x, clientY: z } });
 function mount(scene: Scene, mode: Parameters<typeof modePanels>[0], selected: string[] = []) {
   const edits: SceneOp[][] = [];
+  const selections: string[] = [];
   const Panel = modePanels(mode, scene.discipline)[0].component;
-  const utils = render(<Panel scene={scene} selected={selected} onSelect={() => {}} onEdit={(ops) => edits.push(ops)} disabled={false} />);
-  return { edits, ...utils };
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  const utils = render(
+    <QueryClientProvider client={client}>
+      <Panel scene={scene} selected={selected} onSelect={(id) => selections.push(id)} onEdit={(ops) => edits.push(ops)} disabled={false} />
+    </QueryClientProvider>,
+  );
+  return { edits, selections, ...utils };
 }
 /** Every op a panel emits must apply and validate against the real scene rules. */
 function accept(scene: Scene, ops: SceneOp[]) {
@@ -108,7 +130,7 @@ it("stage: hangs fixtures on a bar with consecutive patch addresses", () => {
   expect(nextPatch([scene.objects[1].params as never])).toEqual({ channel: 2, universe: 1, address: 4 });
   cleanup();
   mount(scene, "Light");
-  expect(screen.getByLabelText("Patch table").textContent).toContain("1.001");
+  expect((screen.getByLabelText(`DMX address of ${scene.objects[1].name}`) as HTMLInputElement).value).toBe("1.001");
 });
 
 it("stage: computes sightlines for a seating block and offers a seat view", async () => {
@@ -163,4 +185,110 @@ it("architecture: daylight previews the sun and saves the setting", () => {
   expect((scene.settings["lens-arch"] as { sun: { label: string } }).sun.label).toBe("London");
   cleanup();
   expect(viewportBridge.get().sun).toBeNull();
+});
+
+it("film: draws a dolly with two plan clicks at the camera's height", () => {
+  const cam = obj({ id: "c", kind: "camera", group: "cameras", position: { x: 0, y: 1.6, z: 5 }, params: { sensorFormat: "S35", sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 35, focusDistance: 3, aperture: 2.8, aspect: "16:9" } });
+  const shot = { id: "sh", number: 1, cameraId: "c", size: "WS", lens: 35, cameraHeight: 1.6, movement: "", notes: "", thumbnail: null, dolly: null };
+  let scene: Scene = { ...base("film", [cam]), settings: { "lens-film": { shots: [shot] } } };
+  expect(validateScene(scene)).toEqual([]);
+  const a = mount(scene, "Shoot", ["c"]);
+  fireEvent.click(screen.getByText("Draw dolly"));
+  const at = planAt("Camera plan");
+  fireEvent.click(at(-2, 4).el, at(-2, 4).init);
+  fireEvent.click(at(3, 4).el, at(3, 4).init);
+  scene = accept(scene, a.edits.at(-1)!);
+  const dolly = (scene.settings["lens-film"] as { shots: { dolly: { start: { position: unknown }; end: { position: unknown }; path: unknown[] } }[] }).shots[0].dolly;
+  expect(dolly.start.position).toEqual({ x: -2, y: 1.6, z: 4 });
+  expect(dolly.end.position).toEqual({ x: 3, y: 1.6, z: 4 });
+  expect(dolly.path).toHaveLength(11);
+});
+
+it("stage: patch cells are editable and the baked-lighting note shows with a world", () => {
+  let scene = base("stage");
+  const a = mount(scene, "Light");
+  fireEvent.click(screen.getByText("Add bar"));
+  scene = accept(scene, a.edits[0]);
+  scene = accept(scene, [hangFixture(scene.objects[0], 1, "moving head", [], 1)]);
+  cleanup();
+  const b = mount(scene, "Light");
+  expect(screen.queryByTestId("baked-lighting-note")).toBeNull();
+  const fixture = scene.objects.find((o) => o.kind === "fixture")!;
+  const address = screen.getByLabelText(`DMX address of ${fixture.name}`);
+  fireEvent.change(address, { target: { value: "2.101" } });
+  fireEvent.blur(address);
+  const next = accept(scene, b.edits.at(-1)!);
+  expect(next.objects.find((o) => o.id === fixture.id)!.params).toMatchObject({ universe: 2, address: 101 });
+  cleanup();
+  // A generated world bakes its own light; the panel says so.
+  mount({ ...scene, objects: [...scene.objects, obj({ id: "w", kind: "world", group: "world" })] }, "Light");
+  expect(screen.getByTestId("baked-lighting-note")).toBeTruthy();
+});
+
+function overlayGroup(id: string) {
+  const make = viewportBridge.get().overlays.get(id);
+  return make ? make(THREE) : null;
+}
+it("games: one overlay at a time, door sizes labelled, line of sight from two plan points", () => {
+  const door = obj({ id: "d", kind: "box", name: "Back door", role: "door", size: { width: 0.7, depth: 0.2, height: 2.2 }, position: { x: 0, y: 1.1, z: -6 } });
+  const wall = obj({ id: "w", kind: "box", name: "Wall", role: "wall", size: { width: 0.2, depth: 6, height: 3 }, position: { x: 0, y: 1.5, z: 0 } });
+  mount(base("game", [door, wall]), "Blockout");
+  expect(overlayGroup("games-overlays")!.getObjectByName("door-size-d")).toBeTruthy();
+  const radios = () => screen.getAllByRole("radio");
+  fireEvent.click(screen.getByRole("radio", { name: "Walkable" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Line of sight" }));
+  expect(radios().filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.textContent)).toEqual(["Line of sight"]);
+  const at = planAt("Line of sight plan");
+  fireEvent.click(at(-4, 0).el, at(-4, 0).init);
+  fireEvent.click(at(4, 0).el, at(4, 0).init);
+  expect(screen.getByTestId("los-result").textContent).toMatch(/^Blocked by Wall · 8\.00 m/);
+  fireEvent.click(at(-4, 4).el, at(-4, 4).init);
+  fireEvent.click(at(4, 4).el, at(4, 4).init);
+  expect(screen.getByTestId("los-result").textContent).toMatch(/^Clear/);
+});
+
+it("games: per-object budget uses dress's stored triangle count, over budget first", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(JSON.stringify({ sceneId: "s", title: "t", summary: {}, jobs: [{ objectId: "big", status: "succeeded", superseded: false, triangleCount: 400000, createdAt: "2026-12-04T12:00:00Z" }] })),
+    ),
+  );
+  const gen = (id: string) => obj({ id, kind: "box", name: id, asset: `users/u/models/${id}.glb`, provenance: "visual only", status: "draft" });
+  mount({ ...base("game", [gen("small"), gen("big")]), settings: { "lens-games": { ...defaultGamesSettings, target: "mobile" } } }, "Blockout");
+  await waitFor(() => expect(screen.getByTestId("object-budgets").textContent).toContain("400,000 / 150,000"));
+  const rows = screen.getByTestId("object-budgets").querySelectorAll("li");
+  expect(rows[0].getAttribute("data-over")).toBe("true");
+  expect(rows[1].textContent).toContain("not yet measured");
+  expect(screen.getAllByText("Make LODs").length).toBeGreaterThanOrEqual(2);
+  vi.unstubAllGlobals();
+});
+
+it("architecture: windows get glazing, area rows select rooms, the section line drags", () => {
+  const room = obj({ id: "r", kind: "volume", name: "Living", role: "room", size: { width: 5, depth: 4, height: 2.7 }, position: { x: 0, y: 1.35, z: 0 } });
+  const win = obj({ id: "win", kind: "opening", name: "Opening", role: "opening", size: { width: 1.2, depth: 0.2, height: 1.2 }, position: { x: 0, y: 1.5, z: -2 } });
+  const a = mount(base("architecture", [room, win]), "Blockout");
+  expect(screen.getByTestId("opening-window").querySelectorAll("line")).toHaveLength(2);
+  fireEvent.click(screen.getByText("Living", { selector: "td" }));
+  expect(a.selections).toEqual(["r"]);
+  fireEvent.click(screen.getByText("Section cut"));
+  const plan = screen.getByRole("img", { name: "Dimensioned plan" });
+  fireEvent.pointerDown(plan, { clientX: -2, clientY: 0 });
+  fireEvent.pointerMove(plan, { clientX: 1, clientY: 0 });
+  fireEvent.pointerUp(plan, { clientX: 2, clientY: 0 });
+  expect(screen.getByText(/Section A–A' · 4\.0 m/)).toBeTruthy();
+  // Drag the A' end to lengthen the cut.
+  fireEvent.pointerDown(plan, { clientX: 2, clientY: 0 });
+  fireEvent.pointerMove(plan, { clientX: 3, clientY: 0 });
+  fireEvent.pointerUp(plan, { clientX: 3, clientY: 0 });
+  expect(screen.getByText(/Section A–A' · 5\.0 m/)).toBeTruthy();
+});
+
+it("architecture: daylight reads as a preview and finishes show swatches", () => {
+  mount(base("interior"), "Light");
+  expect(screen.getByText(/^Preview, not a compliance calculation\./)).toBeTruthy();
+  cleanup();
+  const chair = obj({ id: "ch", kind: "box", name: "Chair", role: "chair", group: "props", material: "Oak" });
+  mount(base("interior", [chair]), "Dress");
+  expect((screen.getByTestId("finish-swatch") as HTMLElement).style.background).toBe("rgb(196, 154, 108)");
 });
