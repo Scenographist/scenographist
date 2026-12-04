@@ -1,3 +1,4 @@
+import { registerShortcut } from "@/lib/shortcuts"
 "use client"
 
 import * as React from "react"
@@ -93,21 +94,11 @@ function SidebarProvider({
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
   }, [isMobile, setOpen, setOpenMobile])
 
-  // Adds a keyboard shortcut to toggle the sidebar.
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-        (event.metaKey || event.ctrlKey)
-      ) {
-        event.preventDefault()
-        toggleSidebar()
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [toggleSidebar])
+  // One registry also supplies the palette and shortcuts overlay.
+  React.useEffect(() => registerShortcut({
+    id: "sidebar-toggle", label: "Toggle sidebar",
+    key: `mod+${SIDEBAR_KEYBOARD_SHORTCUT}`, run: toggleSidebar,
+  }), [toggleSidebar])
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.

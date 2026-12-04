@@ -11,6 +11,9 @@ import app from "../index";
 /** Clear all data between tests. Order respects foreign keys. */
 export async function resetDatabase(): Promise<void> {
   const tables = [
+    "breakdowns",
+    "scene_operations",
+    "scenes",
     "generation_jobs",
     "chat_messages",
     "project_versions",

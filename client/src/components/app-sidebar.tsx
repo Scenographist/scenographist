@@ -1,3 +1,4 @@
+import { Box } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -186,6 +187,11 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
+                  <SidebarMenuButton asChild isActive={location.startsWith("/studio")}>
+                    <Link href="/studio"><Box className="h-4 w-4"/><span>Studio</span><kbd className="ml-auto text-xs">S</kbd></Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/projects/new"}>
                   <Link href="/projects/new" data-testid="link-new-project">
                     <PenLine className="h-4 w-4" />

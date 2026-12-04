@@ -12,6 +12,7 @@ export interface RateLimiter {
 }
 
 export interface Env {
+  SCENE_GRAPH: DurableObjectNamespace;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;

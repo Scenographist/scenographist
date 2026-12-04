@@ -67,7 +67,7 @@ export function buildCombinedPrompt(options: GenerationOptions): string {
 }
 
 /** Options routing Workers AI calls through AI Gateway when one is configured. */
-function gatewayOptions(c: Context<AppEnv>) {
+export function gatewayOptions(c: { env: AppEnv["Bindings"] }) {
   return c.env.AI_GATEWAY_ID
     ? { gateway: { id: c.env.AI_GATEWAY_ID, skipCache: false, cacheTtl: 3600 } }
     : undefined;

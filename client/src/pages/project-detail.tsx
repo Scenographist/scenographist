@@ -1,3 +1,4 @@
+import { ParameterChoices } from "@/components/studio/generate-controls";
 import { useState, useRef, useEffect } from "react";
 import { useRoute, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -1572,61 +1573,25 @@ export default function ProjectDetail() {
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Primary</Label>
                               <div className="flex flex-wrap gap-1">
-                                {materialOptions.primary.map(m => (
-                                  <Badge
-                                    key={m}
-                                    variant={primaryMaterials.includes(m) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
-                                    onClick={() => setPrimaryMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
-                                  >
-                                    {m}
-                                  </Badge>
-                                ))}
+                                <ParameterChoices options={materialOptions.primary} values={primaryMaterials} onToggle={m=>setPrimaryMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Secondary</Label>
                               <div className="flex flex-wrap gap-1">
-                                {materialOptions.secondary.map(m => (
-                                  <Badge
-                                    key={m}
-                                    variant={secondaryMaterials.includes(m) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
-                                    onClick={() => setSecondaryMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
-                                  >
-                                    {m}
-                                  </Badge>
-                                ))}
+                                <ParameterChoices options={materialOptions.secondary} values={secondaryMaterials} onToggle={m=>setSecondaryMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Accents</Label>
                               <div className="flex flex-wrap gap-1">
-                                {materialOptions.accents.map(m => (
-                                  <Badge
-                                    key={m}
-                                    variant={accentMaterials.includes(m) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
-                                    onClick={() => setAccentMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
-                                  >
-                                    {m}
-                                  </Badge>
-                                ))}
+                                <ParameterChoices options={materialOptions.accents} values={accentMaterials} onToggle={m=>setAccentMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Sustainability</Label>
                               <div className="flex flex-wrap gap-1">
-                                {materialOptions.sustainability.map(m => (
-                                  <Badge
-                                    key={m}
-                                    variant={sustainabilityMaterials.includes(m) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
-                                    onClick={() => setSustainabilityMaterials(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])}
-                                  >
-                                    {m.replace("-", " ")}
-                                  </Badge>
-                                ))}
+                                <ParameterChoices options={materialOptions.sustainability} values={sustainabilityMaterials} onToggle={m=>setSustainabilityMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                           </CollapsibleContent>
@@ -1769,39 +1734,13 @@ export default function ProjectDetail() {
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Primary Styles</Label>
                               <div className="flex flex-wrap gap-1">
-                                {styleOptions.slice(0, 7).map(s => (
-                                  <Badge
-                                    key={s}
-                                    variant={styleHierarchy.primary.includes(s) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
-                                    onClick={() => setStyleHierarchy(prev => ({
-                                      ...prev,
-                                      primary: prev.primary.includes(s) ? prev.primary.filter(x => x !== s) : [...prev.primary, s]
-                                    }))}
-                                    data-testid={`style-primary-${s}`}
-                                  >
-                                    {s}
-                                  </Badge>
-                                ))}
+                                <ParameterChoices options={styleOptions.slice(0, 7)} values={styleHierarchy.primary} onToggle={s=>setStyleHierarchy(prev=>({...prev,primary:prev.primary.includes(s)?prev.primary.filter(x=>x!==s):[...prev.primary,s]}))} testIdPrefix="style-primary"/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Secondary Styles</Label>
                               <div className="flex flex-wrap gap-1">
-                                {styleOptions.slice(7).map(s => (
-                                  <Badge
-                                    key={s}
-                                    variant={styleHierarchy.secondary.includes(s) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
-                                    onClick={() => setStyleHierarchy(prev => ({
-                                      ...prev,
-                                      secondary: prev.secondary.includes(s) ? prev.secondary.filter(x => x !== s) : [...prev.secondary, s]
-                                    }))}
-                                    data-testid={`style-secondary-${s}`}
-                                  >
-                                    {s.replace("-", " ")}
-                                  </Badge>
-                                ))}
+                                <ParameterChoices options={styleOptions.slice(7)} values={styleHierarchy.secondary} onToggle={s=>setStyleHierarchy(prev=>({...prev,secondary:prev.secondary.includes(s)?prev.secondary.filter(x=>x!==s):[...prev.secondary,s]}))} testIdPrefix="style-secondary"/>
                               </div>
                             </div>
                             <div>
