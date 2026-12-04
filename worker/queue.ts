@@ -1,21 +1,61 @@
 /**
- * Queue consumer for 3D generation.
+ * Queue consumer for long-running generation.
  *
- * The consumer's only job is to hand the work to the provider and then to the
+ * The consumer's only job is to hand the work to the provider, through the
+ * adapter registered for the message's kind and provider, and then to the
  * Durable Object that polls it. Waiting for completion here would hold a
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
 import type { Env } from "./env";
-import { createTextTo3DTask, createImageTo3DTask } from "./services/meshy";
+import type { Quality } from "../shared/dress";
+import { findAdapter, type StartInput } from "./services/adapters";
 import type { ProviderId } from "./services/providers";
+import { ApiError } from "./lib/errors";
 
-export interface GenerationMessage {
+interface Base {
   jobId: string;
   userId: string;
   prompt: string;
+}
+/** Whole-prompt 3D/CAD job from /api/generate or /api/iterate. */
+export interface PromptMessage extends Base {
+  kind?: "prompt";
+  provider?: ProviderId;
   imageUrl?: string;
 }
+/** One scene object (#9): one message per object per run. */
+export interface ObjectMessage extends Base {
+  kind: "object";
+  provider: ProviderId;
+  quality: Quality;
+  sceneId: string;
+  objectId: string;
+  seed?: number;
+  /** R2 key of a reference image under users/{userId}/. */
+  referenceKey?: string | null;
+}
+/** One world layer (#12). */
+export interface WorldMessage extends Base {
+  kind: "world";
+  provider: ProviderId;
+  quality: Quality;
+  sceneId: string;
+  objectId: string;
+  request: Record<string, unknown>;
+  referenceKey?: string | null;
+}
+export type GenerationMessage = PromptMessage | ObjectMessage | WorldMessage;
+export type GenerationRequest = Omit<GenerationMessage, "jobId">;
+
+/** Equals max_retries for the consumer in wrangler.toml; keep them together. */
+export const MAX_START_ATTEMPTS = 3;
+/** Provider tasks one user may have running at once; the rest stay queued. */
+export const RUNNING_CAP = 4;
+/** Delay before a capped message is looked at again. */
+export const CAP_DELAY_SECONDS = 30;
+/** Largest reference image sent inline to a provider. */
+export const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
 
 export async function handleGenerationBatch(
   batch: MessageBatch<GenerationMessage>,
@@ -23,7 +63,12 @@ export async function handleGenerationBatch(
 ): Promise<void> {
   for (const message of batch.messages) {
     try {
-      await startJob(message.body, env);
+      const outcome = await startJob(message.body, env);
+      if (outcome === "capped") {
+        // Re-send rather than retry: waiting for capacity is not a failed
+        // attempt, so it never counts toward MAX_START_ATTEMPTS.
+        await env.GENERATION_QUEUE.send(message.body, { delaySeconds: CAP_DELAY_SECONDS });
+      }
       message.ack();
     } catch (error) {
       console.error(`Failed to start job ${message.body.jobId}:`, error);
@@ -31,34 +76,84 @@ export async function handleGenerationBatch(
       // Give up after the configured retries rather than looping forever, and
       // record the failure so the client stops waiting on a job nothing is
       // working on.
-      if (message.attempts >= 3) {
+      if (message.attempts >= MAX_START_ATTEMPTS) {
+        const reason =
+          error instanceof ApiError ? error.message : "Could not start generation";
         await env.DB.prepare(
-          "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+          "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
         )
-          .bind("Could not start 3D generation", new Date().toISOString(), message.body.jobId)
+          .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId)
           .run();
         message.ack();
       } else {
-        message.retry({ delaySeconds: 10 * message.attempts });
+        // A busy provider (429/5xx) gets a longer back-off than other errors.
+        const busy = error instanceof ApiError && error.status === 503;
+        message.retry({ delaySeconds: (busy ? 60 : 10) * message.attempts });
       }
     }
   }
 }
 
-async function startJob(job: GenerationMessage, env: Env): Promise<void> {
-  const apiKey = env.MESHY_API_KEY;
-  if (!apiKey) throw new Error("MESHY_API_KEY is not configured");
+/** Data URI for a reference image the owner uploaded, for providers that take one. */
+async function referenceImage(env: Env, userId: string, key: string) {
+  if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
+    throw new ApiError(400, "Reference image must belong to the job owner");
+  const object = await env.BUCKET.get(key);
+  if (!object) throw new ApiError(400, "Reference image not found");
+  if (object.size > MAX_REFERENCE_BYTES)
+    throw new ApiError(400, "Reference image is larger than 10 MB");
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const type = object.httpMetadata?.contentType ?? "image/png";
+  return `data:${type};base64,${btoa(binary)}`;
+}
 
-  const kind = job.imageUrl ? "image" : "text";
-  const providerTaskId = job.imageUrl
-    ? await createImageTo3DTask(apiKey, { imageUrl: job.imageUrl })
-    : await createTextTo3DTask(apiKey, { prompt: job.prompt });
-
-  const provider: ProviderId = "meshy";
-  await env.DB.prepare(
-    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, updated_at = ? WHERE id = ?",
+export async function startJob(
+  job: GenerationMessage,
+  env: Env,
+): Promise<"started" | "capped" | "skipped"> {
+  const row = await env.DB.prepare(
+    "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
-    .bind(provider, providerTaskId, new Date().toISOString(), job.jobId)
+    .bind(job.jobId, job.userId)
+    .first<{ status: string }>();
+  // A duplicate delivery, or a job removed with its owner: nothing to start.
+  if (!row || row.status !== "queued") return "skipped";
+
+  const running = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
+  )
+    .bind(job.userId)
+    .first<{ n: number }>();
+  if ((running?.n ?? 0) >= RUNNING_CAP) return "capped";
+
+  const kind = job.kind ?? "prompt",
+    provider: ProviderId = job.provider ?? "meshy";
+  const adapter = findAdapter(kind, provider);
+  if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
+  const key = env[adapter.secret] as string | undefined;
+  if (!key) throw new ApiError(503, `${provider} generation is not configured`);
+
+  const input: StartInput = {
+    jobId: job.jobId,
+    userId: job.userId,
+    prompt: job.prompt,
+    quality: "quality" in job ? job.quality : null,
+    seed: "seed" in job ? job.seed : undefined,
+    imageUrl: "imageUrl" in job ? job.imageUrl : undefined,
+    request: "request" in job ? job.request : undefined,
+  };
+  if ("referenceKey" in job && job.referenceKey)
+    input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
+  const task = await adapter.start(key, input);
+
+  const time = new Date().toISOString();
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ?",
+  )
+    .bind(provider, task.taskId, time, time, job.jobId)
     .run();
 
   // One object per job id, so a duplicate delivery cannot start a second poller.
@@ -68,8 +163,12 @@ async function startJob(job: GenerationMessage, env: Env): Promise<void> {
     body: JSON.stringify({
       jobId: job.jobId,
       userId: job.userId,
-      providerTaskId,
       kind,
+      provider,
+      ...task,
+      sceneId: "sceneId" in job ? job.sceneId : null,
+      objectId: "objectId" in job ? job.objectId : null,
     }),
   });
+  return "started";
 }

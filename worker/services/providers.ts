@@ -39,6 +39,13 @@ export const providers = {
 
 export type ProviderId = keyof typeof providers;
 
+const overrides = new Map<string, ProviderEntry>();
+/** Test-only: replace a register entry. Returns a function that restores it. */
+export function overrideProvider(id: ProviderId, entry: ProviderEntry) {
+  overrides.set(id, entry);
+  return () => overrides.delete(id);
+}
+
 export function isProviderId(value: string): value is ProviderId {
   return Object.hasOwn(providers, value);
 }
@@ -51,7 +58,7 @@ export function assertProvider(
   id: string,
   register: Record<string, ProviderEntry> = providers,
 ): void {
-  const entry = register[id];
+  const entry = (register === providers ? overrides.get(id) : undefined) ?? register[id];
   if (!entry) throw serviceUnavailable(`Provider ${id} is not in the register`);
   if (entry.termsStatus === "blocked")
     throw serviceUnavailable(

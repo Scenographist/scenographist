@@ -232,3 +232,35 @@ function describeIntent(project: Project): string {
   }
   return "Add styles or spatial constraints in the project parameters to steer the next iteration.";
 }
+
+/** Longest prompt the Meshy text-to-3D client sends. */
+export const OBJECT_PROMPT_LIMIT = 600;
+
+/**
+ * Prompt for one scene object (#9): the Blockout role (or the name), the scene
+ * style, the object's material, and the box proportions in metres, describing
+ * a single object with no surroundings. No model call; the image-oriented
+ * refine prompt is not used here.
+ */
+export function buildObjectPrompt(
+  object: {
+    name: string;
+    role: string;
+    material: string | null;
+    size: { width: number; depth: number; height: number };
+  },
+  style?: string | null,
+): string {
+  const subject = (object.role || object.name).trim();
+  const { width, depth, height } = object.size;
+  const parts = [
+    `A single ${subject}`,
+    style ? `in a ${style.trim()} style` : "",
+    object.material ? `made of ${object.material.trim()}` : "",
+  ].filter(Boolean);
+  const proportions = `Proportions ${width.toFixed(1)} m wide, ${depth.toFixed(1)} m deep, ${height.toFixed(1)} m tall.`;
+  const isolation = "Isolated object, no ground, no surroundings, no other objects.";
+  const lead = `${parts.join(", ")}.`;
+  const room = OBJECT_PROMPT_LIMIT - proportions.length - isolation.length - 2;
+  return `${lead.length > room ? `${lead.slice(0, room - 1)}…` : lead} ${proportions} ${isolation}`;
+}

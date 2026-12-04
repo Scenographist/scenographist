@@ -76,6 +76,15 @@ export async function createTextTo3DTask(
   return result.result;
 }
 
+/** Texture a finished preview task (Final quality). */
+export async function createRefineTask(apiKey: string, previewTaskId: string): Promise<string> {
+  const result = await meshyRequest<{ result: string }>(apiKey, "/v2/text-to-3d", {
+    method: "POST",
+    body: { mode: "refine", preview_task_id: previewTaskId, enable_pbr: true },
+  });
+  return result.result;
+}
+
 /** Start an image-to-3D task from a publicly reachable image URL or data URI. */
 export async function createImageTo3DTask(
   apiKey: string,

@@ -1,0 +1,187 @@
+/**
+ * Generation jobs (#9). insertJob is the only code that inserts a
+ * generation_jobs row and sends its queue message; retryJob and
+ * regenerateObject build on it. The render queue (#14) and the command rail
+ * (#11) call these functions.
+ */
+import type { Env } from "../env";
+import type { Quality } from "../../shared/dress";
+import type { GenerationMessage, GenerationRequest } from "../queue";
+import { toJob, type JobRow } from "../db/rows";
+import { id, now } from "../lib/ids";
+import { ApiError, notFound } from "../lib/errors";
+import { assertProvider, isProviderId, type ProviderId } from "./providers";
+import { requireAdapter } from "./adapters";
+import { priceFor } from "./pricing";
+
+export interface JobInput {
+  userId: string;
+  request: GenerationRequest;
+  projectId?: string | null;
+  sceneId?: string | null;
+  objectId?: string | null;
+  mode?: string | null;
+  /** The prompt as the designer wrote it; request.prompt is what is sent. */
+  prompt?: string;
+  batchId?: string | null;
+  candidateIndex?: number | null;
+}
+
+const quality = (request: GenerationRequest): Quality | null =>
+  "quality" in request ? (request as { quality: Quality }).quality : null;
+
+/** Validate provider and secret, then the price; nothing is written on failure. */
+export function quoteJob(env: Env, request: GenerationRequest) {
+  const kind = request.kind ?? "prompt",
+    provider = request.provider ?? "meshy";
+  if (!isProviderId(provider)) throw new ApiError(400, `Unknown provider ${provider}`);
+  assertProvider(provider);
+  requireAdapter(env, kind, provider);
+  const q = quality(request);
+  return { kind, provider, cost: q ? priceFor(kind, provider, q).credits : null };
+}
+
+export async function insertJob(env: Env, input: JobInput) {
+  const { kind, provider, cost } = quoteJob(env, input.request);
+  const jobId = id("job"),
+    time = now();
+  await env.DB.prepare(
+    `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
+       provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
+       request_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      jobId,
+      input.userId,
+      input.projectId ?? null,
+      kind,
+      input.mode ?? null,
+      input.prompt ?? input.request.prompt,
+      input.request.prompt,
+      provider,
+      input.sceneId ?? null,
+      input.objectId ?? null,
+      quality(input.request),
+      cost,
+      input.candidateIndex ?? null,
+      input.batchId ?? null,
+      JSON.stringify(input.request),
+      time,
+      time,
+    )
+    .run();
+  try {
+    await env.GENERATION_QUEUE.send({ ...input.request, jobId } as GenerationMessage);
+  } catch (error) {
+    console.error(`Queue send failed for ${jobId}:`, error);
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'failed', error = 'Could not queue the job', updated_at = ? WHERE id = ?",
+    )
+      .bind(now(), jobId)
+      .run();
+    throw new ApiError(503, "Could not queue the job");
+  }
+  return getJob(env, input.userId, jobId);
+}
+
+export async function getJob(env: Env, userId: string, jobId: string) {
+  const row = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(jobId, userId)
+    .first<JobRow>();
+  if (!row) throw notFound("Job not found");
+  return toJob(row);
+}
+
+async function jobRow(env: Env, userId: string, jobId: string) {
+  const row = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(jobId, userId)
+    .first<JobRow>();
+  if (!row) throw notFound("Job not found");
+  return row;
+}
+
+/**
+ * A new row from the old row's request; the old row is marked superseded.
+ * Other rows of the same batch are not touched and not charged again.
+ */
+export async function retryJob(env: Env, userId: string, jobId: string) {
+  const old = await jobRow(env, userId, jobId);
+  if (old.superseded_by) throw new ApiError(409, "Job was already retried");
+  if (old.status === "queued" || old.status === "running")
+    throw new ApiError(409, "Job is still running");
+  if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
+  const request = JSON.parse(old.request_json) as GenerationRequest;
+  const next = await insertJob(env, {
+    userId,
+    request,
+    projectId: old.project_id,
+    sceneId: old.scene_id,
+    objectId: old.object_id,
+    mode: old.mode,
+    prompt: old.prompt,
+    batchId: old.batch_id,
+    candidateIndex: old.candidate_index,
+  });
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET superseded_by = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+  )
+    .bind(next.id, now(), old.id, userId)
+    .run();
+  return next;
+}
+
+/** Candidates strip size: the latest four results per object. */
+export const MAX_CANDIDATES = 4;
+
+export async function objectJobs(env: Env, userId: string, sceneId: string, objectId: string) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND superseded_by IS NULL ORDER BY created_at DESC, candidate_index DESC",
+  )
+    .bind(userId, sceneId, objectId)
+    .all<JobRow>();
+  return results.map(toJob);
+}
+
+/**
+ * Another candidate for an object: same request with a new seed. Exported for
+ * the command rail's regenerate tool (#11).
+ */
+export async function regenerateObject(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+  overrides: { quality?: Quality; provider?: ProviderId; prompt?: string } = {},
+) {
+  const [latest] = await objectJobs(env, userId, sceneId, objectId);
+  const row = latest ? await jobRow(env, userId, latest.id) : null;
+  if (!row?.request_json)
+    throw new ApiError(409, "Object has no generation to regenerate; dress it first");
+  const request = JSON.parse(row.request_json) as GenerationRequest & { seed?: number };
+  const next = {
+    ...request,
+    ...(overrides.quality ? { quality: overrides.quality } : {}),
+    ...(overrides.provider ? { provider: overrides.provider } : {}),
+    ...(overrides.prompt ? { prompt: overrides.prompt } : {}),
+    seed: Math.floor(Math.random() * 2 ** 31),
+  } as GenerationRequest;
+  const { results } = await env.DB.prepare(
+    "SELECT MAX(candidate_index) AS n FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ?",
+  )
+    .bind(userId, sceneId, objectId)
+    .all<{ n: number | null }>();
+  return insertJob(env, {
+    userId,
+    request: next,
+    projectId: row.project_id,
+    sceneId,
+    objectId,
+    prompt: overrides.prompt ?? row.prompt,
+    candidateIndex: (results[0]?.n ?? -1) + 1,
+  });
+}

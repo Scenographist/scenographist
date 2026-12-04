@@ -95,6 +95,18 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
+    if (url.pathname === "/notify" && request.method === "POST") {
+      // Job progress for open editors (#9); no revision, nothing stored.
+      const event = JSON.stringify(await request.json());
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          ws.send(event);
+        } catch {
+          ws.close(1011, "Reconnect");
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/log") {
       const since = Number(url.searchParams.get("since") ?? 0),
         objectId = url.searchParams.get("objectId");
@@ -185,9 +197,9 @@ export class SceneGraph implements DurableObject {
           throw new ApiError(400, "Asset must belong to the scene owner");
         if (op.type === "set asset" || op.type === "add") {
           const generated = await this.env.DB.prepare(
-            "SELECT id FROM generation_jobs WHERE user_id=? AND r2_key=? LIMIT 1",
+            "SELECT id FROM generation_jobs WHERE user_id=? AND (r2_key=? OR instr(output_keys, ?) > 0) LIMIT 1",
           )
-            .bind(identity.userId, target.asset)
+            .bind(identity.userId, target.asset, JSON.stringify(target.asset))
             .first();
           if (generated || origin !== "drawn")
             target.provenance = "visual only";

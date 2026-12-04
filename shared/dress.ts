@@ -79,7 +79,16 @@ export function fitRatio(
   return { scale, percent: Math.round(filled * 100) };
 }
 
+/** scene.settings.dress: the triangle budget and the scene style for prompts. */
 export const dressSettingsSchema = z
-  .object({ triangleTarget: z.number().int().positive().max(100_000_000) })
+  .object({
+    triangleTarget: z.number().int().positive().max(100_000_000),
+    style: z.string().max(200).optional(),
+  })
   .strict();
+export type DressSettings = z.infer<typeof dressSettingsSchema>;
 export const DEFAULT_TRIANGLE_TARGET = 500_000;
+export function dressSettings(scene: { settings: Record<string, unknown> }): DressSettings {
+  const parsed = dressSettingsSchema.safeParse(scene.settings.dress);
+  return parsed.success ? parsed.data : { triangleTarget: DEFAULT_TRIANGLE_TARGET };
+}
