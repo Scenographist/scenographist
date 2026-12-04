@@ -63,7 +63,7 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Attribution | Free plan only (*search excerpt*) |
 | Price | *Search excerpt*, developers.tripo3d.ai: text-to-3D $0.10 untextured / $0.20 textured; image-to-3D $0.20 / $0.30. docs.tripo3d.ai: "$1.00 = 100 credits", text 10/20 credits, image 20/30. The P2 model is listed at $1.00 to $1.30. Not confirmed at source |
 | API shape | See "Second mesh provider: Tripo API v3" below |
-| Status | **unconfirmed** |
+| Status | **confirmed** by the product owner on 2026-12-04: commercial use of output for subscribers is allowed. The terms were not read at source from the build container; keep the owner's confirmation on file |
 
 ### Second mesh provider: Tripo API v3 (from the official SDK source, verbatim paths)
 
@@ -106,7 +106,7 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Store in R2 and serve again | Unanswered. The splat (SPZ) and collider GLB URLs would need copying to R2. No clause read |
 | Attribution | *Search excerpt*: on World Labs' reasonable request, identify World Labs as service provider when distributing or commercialising output |
 | Price | *Search excerpt*: "$1.00 USD per 1,250 credits". `marble-1.0` / `marble-1.1`: 1,500 credits (= $1.20). `marble-1.0-draft`: 150 credits (= $0.12). `marble-1.1-plus`: 1,500 credits base plus variable (third parties say +300 per extra cube, up to 3,000 = $2.40). HQ mesh export reportedly 3,500 credits ($2.80, third party). **Differences from the brief:** the brief's 1,500 base and $1/1,250 match. Its mean $1.71 (about 2,137 credits) and max $2.48 (3,100 credits) were **not found**. Use the operation's `cost.total_credits` as the billed truth |
-| Status | **unconfirmed** |
+| Status | **confirmed** by the product owner on 2026-12-04: commercial use of output for subscribers is allowed. The terms were not read at source from the build container; keep the owner's confirmation on file |
 
 ### World API reference (from the generated client)
 

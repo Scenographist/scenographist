@@ -112,6 +112,7 @@ describe("world routes", () => {
   });
 
   it("refuses while the provider's register row is unconfirmed, even with the key", async () => {
+    restore.push(overrideProvider("worldlabs", { termsStatus: "unconfirmed", checkedOn: "2026-12-04", doc: "World Labs World API" }));
     (env as { WORLDLABS_API_KEY?: string }).WORLDLABS_API_KEY = "wlt-test";
     const res = await create({});
     expect(res.status).toBe(503);
