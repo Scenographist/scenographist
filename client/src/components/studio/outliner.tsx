@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneOp } from "@shared/scene";
@@ -12,7 +13,9 @@ export function Outliner({
   onIsolate,
   hovered,
   onHover,
+  header,
 }: {
+  header?: ReactNode;
   scene: Scene;
   selected: string[];
   onSelect: (id: string, extend: boolean) => void;
@@ -49,6 +52,7 @@ export function Outliner({
       aria-label="Scene outliner"
       className="p-3 overflow-auto h-full font-mono text-xs"
     >
+      {header}
       {(["set", "props", "people", "lights", "cameras", "world"] as const).map(
         (group) => (
           <section key={group} className="mb-5">

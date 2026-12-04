@@ -1,0 +1,183 @@
+/**
+ * Takes (#10). createTake is the only code that inserts a takes row; the takes
+ * routes, the scene POST route, the command rail (#11) and the MCP server (#21)
+ * all call it. Restore and branch go through the scene Durable Object's
+ * replace entry, so validation and the lock rules run and clients are told.
+ */
+import type { Env } from "../env";
+import { toTake, type TakeRow } from "../db/rows";
+import { takeId, now } from "../lib/ids";
+import { ApiError, notFound } from "../lib/errors";
+import { sceneRequest, writeScene } from "./scene";
+import {
+  MAX_SCENE_BYTES,
+  MAX_SCENE_OBJECTS,
+  type Scene,
+  type SceneObjectInput,
+} from "../../shared/scene";
+import {
+  diffScenes,
+  summarise,
+  takeLimitViolation,
+  takesSettings,
+  type TakesSettings,
+} from "../../shared/takes";
+
+export async function readScene(env: Env, userId: string, sceneId: string): Promise<Scene> {
+  const response = await sceneRequest(env, userId, sceneId, "/snapshot");
+  if (!response.ok) throw new ApiError(response.status as 404, "Scene not found");
+  return response.json();
+}
+
+/** Set scene.settings.takes through the scene operation; retries once on a revision race. */
+export async function setTakePointers(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  change: (current: TakesSettings) => TakesSettings,
+  source = "takes",
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const scene = await readScene(env, userId, sceneId);
+    const value = change(takesSettings(scene));
+    const response = await writeScene(
+      env,
+      userId,
+      sceneId,
+      { baseRevision: scene.revision, ops: [{ type: "set scene setting", key: "takes", value }] },
+      source,
+      "drawn",
+    );
+    if (response.status === 409 && attempt === 0) continue;
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { error?: string; details?: unknown };
+      throw new ApiError(response.status as 400, body.error ?? "Could not update takes", body.details);
+    }
+    return (await response.json()) as Scene;
+  }
+  throw new ApiError(409, "Scene revision changed");
+}
+
+export async function createTake(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  input: { name?: string; summary?: string },
+  limits = { bytes: MAX_SCENE_BYTES, objects: MAX_SCENE_OBJECTS },
+) {
+  const scene = await readScene(env, userId, sceneId);
+  const reason = takeLimitViolation(scene, limits);
+  if (reason) throw new ApiError(422, reason);
+  const pointers = takesSettings(scene);
+  const parent = pointers.currentTakeId
+    ? await env.DB.prepare("SELECT snapshot FROM takes WHERE id = ? AND user_id = ?")
+        .bind(pointers.currentTakeId, userId)
+        .first<{ snapshot: string }>()
+    : null;
+  const summary =
+    input.summary ??
+    (parent ? summarise(diffScenes(JSON.parse(parent.snapshot), scene)) : "first take");
+  const id = takeId();
+  // The number is derived inside the INSERT; the unique index is the backstop.
+  await env.DB.prepare(
+    `INSERT INTO takes (id, scene_id, user_id, parent_take_id, number, name, summary, snapshot, scene_revision, created_at)
+     SELECT ?, ?, ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ? FROM takes WHERE scene_id = ?`,
+  )
+    .bind(
+      id,
+      sceneId,
+      userId,
+      parent ? pointers.currentTakeId : null,
+      input.name ?? "",
+      summary,
+      JSON.stringify(scene),
+      scene.revision,
+      now(),
+      sceneId,
+    )
+    .run();
+  const row = (await env.DB.prepare("SELECT number FROM takes WHERE id = ?").bind(id).first<{ number: number }>())!;
+  if (!input.name)
+    await env.DB.prepare("UPDATE takes SET name = ? WHERE id = ?").bind(`Take ${row.number}`, id).run();
+  await setTakePointers(env, userId, sceneId, (p) => ({ ...p, currentTakeId: id }));
+  return getTake(env, userId, id, false);
+}
+
+export async function ownedTake(env: Env, userId: string, id: string) {
+  const row = await env.DB.prepare("SELECT * FROM takes WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .first<TakeRow & { snapshot: string }>();
+  if (!row) throw notFound("Take not found");
+  return row;
+}
+
+export async function getTake(env: Env, userId: string, id: string, withSnapshot = true) {
+  const row = await ownedTake(env, userId, id);
+  const scene = await readScene(env, userId, row.scene_id);
+  const author = await env.DB.prepare(
+    "SELECT COALESCE(NULLIF(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')), ''), email, 'You') AS author FROM users WHERE id = ?",
+  )
+    .bind(userId)
+    .first<{ author: string }>();
+  const { snapshot, ...rest } = row;
+  return toTake({ ...rest, ...(withSnapshot ? { snapshot } : {}), author: author?.author }, takesSettings(scene));
+}
+
+export async function listTakes(env: Env, userId: string, sceneId: string) {
+  const scene = await readScene(env, userId, sceneId);
+  let { results } = await env.DB.prepare(
+    `SELECT t.id, t.scene_id, t.user_id, t.parent_take_id, t.number, t.name, t.summary, t.scene_revision,
+            t.thumbnail_r2_key, t.created_at,
+            COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email, 'You') AS author
+     FROM takes t JOIN users u ON u.id = t.user_id
+     WHERE t.scene_id = ? AND t.user_id = ? ORDER BY t.number`,
+  )
+    .bind(sceneId, userId)
+    .all<TakeRow>();
+  if (!results.length) {
+    // Backfill: a scene always has at least Take 1.
+    await createTake(env, userId, sceneId, {});
+    return listTakes(env, userId, sceneId);
+  }
+  const pointers = takesSettings(scene);
+  return { takes: results.map((r) => toTake(r, pointers)), settings: pointers };
+}
+
+/**
+ * Make the working scene equal to the take's snapshot through the replace
+ * entry. Live scene.settings.takes is kept; Current moves only once the
+ * replace is accepted. No generation job is started.
+ */
+export async function restoreTake(env: Env, userId: string, id: string) {
+  const take = await ownedTake(env, userId, id);
+  const snapshot = JSON.parse(take.snapshot) as Scene;
+  const live = await readScene(env, userId, take.scene_id);
+  const objects: SceneObjectInput[] = snapshot.objects.map(({ provenance: _p, ...o }) => o);
+  const settings = { ...snapshot.settings, takes: takesSettings(live) };
+  const response = await sceneRequest(
+    env,
+    userId,
+    take.scene_id,
+    "/replace",
+    "PUT",
+    { baseRevision: live.revision, objects, settings, bounds: snapshot.bounds },
+    "drawn",
+    "takes",
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string; details?: unknown };
+    throw new ApiError(response.status as 422, body.error ?? "Restore refused", body.details);
+  }
+  await setTakePointers(env, userId, take.scene_id, (p) => ({ ...p, currentTakeId: id }));
+  return readScene(env, userId, take.scene_id);
+}
+
+/** Restore the take, then save a new take as its child: a new branch. */
+export async function branchTake(env: Env, userId: string, id: string, name?: string) {
+  const take = await ownedTake(env, userId, id);
+  await restoreTake(env, userId, id);
+  return createTake(env, userId, take.scene_id, {
+    name,
+    summary: `branched from ${take.name}`,
+  });
+}

@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { dressSettingsSchema } from "./dress";
+import { takesSettingsSchema } from "./takes";
+import { worldParamsSchema } from "./world";
 
 // D1 rows are capped at 2,000,000 bytes; SQLite DO values at 8 MB.
 // Leave room for D1 metadata/columns and bound validation's quadratic work.
@@ -51,11 +54,87 @@ registerKind("box", {
   overlap: true,
   bounds: true,
 });
+// Blockout primitives (#7). Every size and parameter is a positive length in
+// metres. Elevation is position.y minus half the height (positions are box
+// centres). Params carry only what size cannot: the platform deck and the stair
+// rise and going, so a build sheet (#24) can rebuild the geometry from
+// kind + size + params alone.
+const length = z.number().finite().positive().max(10000);
+export const blockoutKinds = [
+  "wall",
+  "platform",
+  "stair",
+  "ramp",
+  "opening",
+  "column",
+  "volume",
+  "figure",
+] as const;
+export type BlockoutKind = (typeof blockoutKinds)[number];
+export const FIGURE_HEIGHT = 1.75;
+export const blockoutParams = {
+  wall: z.object({}).strict(),
+  // Deck thickness; legs or a solid base fill the rest of the height.
+  platform: z.object({ deckThickness: length }).strict(),
+  // Rise per step and going (tread depth). Steps climb along +depth (z); the
+  // step count is round(height / riser) and must fit within the depth.
+  stair: z
+    .object({ riser: length.max(1), going: length.max(2) })
+    .strict(),
+  // A wedge rising along +depth (z); slope = height / depth.
+  ramp: z.object({}).strict(),
+  // A void inside its parent wall (parentId); sill height is its elevation.
+  opening: z.object({}).strict(),
+  column: z.object({}).strict(),
+  // A massing volume; may enclose other primitives.
+  volume: z.object({}).strict(),
+  // A 1.75 m human proxy for scale.
+  figure: z.object({}).strict(),
+} satisfies Record<BlockoutKind, z.ZodTypeAny>;
+const blockoutFlags: Record<BlockoutKind, { overlap: boolean; bounds: boolean }> =
+  {
+    wall: { overlap: true, bounds: true },
+    platform: { overlap: true, bounds: true },
+    stair: { overlap: true, bounds: true },
+    ramp: { overlap: true, bounds: true },
+    opening: { overlap: false, bounds: true },
+    column: { overlap: true, bounds: true },
+    volume: { overlap: false, bounds: true },
+    figure: { overlap: false, bounds: true },
+  };
+for (const kind of blockoutKinds)
+  registerKind(kind, { params: blockoutParams[kind], ...blockoutFlags[kind] });
+// World layer (#12): a splat environment; it surrounds the set by design.
+registerKind("world", { params: worldParamsSchema, overlap: false, bounds: false });
 export const settingRegistry = new Map<string, z.ZodTypeAny>();
 export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
   if (settingRegistry.has(key))
     throw new Error(`Setting already registered: ${key}`);
   settingRegistry.set(key, schema);
+}
+export const blockoutSettingsSchema = z
+  .object({
+    structureLocked: z.boolean(),
+    // Positions in metres: CL along x, SL along z. Origin by convention.
+    centreLine: z.number().finite().min(-10000).max(10000),
+    settingLine: z.number().finite().min(-10000).max(10000),
+    // Degrees clockwise from plan up (-z) to north.
+    northAngle: z.number().finite().min(0).lt(360),
+  })
+  .strict();
+export type BlockoutSettings = z.infer<typeof blockoutSettingsSchema>;
+export const defaultBlockoutSettings: BlockoutSettings = {
+  structureLocked: false,
+  centreLine: 0,
+  settingLine: 0,
+  northAngle: 0,
+};
+registerSceneSetting("blockout", blockoutSettingsSchema);
+registerSceneSetting("dress", dressSettingsSchema);
+registerSceneSetting("takes", takesSettingsSchema);
+export function blockoutSettings(scene: { settings: Record<string, unknown> }) {
+  const parsed = blockoutSettingsSchema.safeParse(scene.settings.blockout);
+  return parsed.success ? parsed.data : defaultBlockoutSettings;
 }
 
 // ---------------------------------------------------------------------------
@@ -64,24 +143,6 @@ export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
 // Object and the client always share one registry (see docs/scene-foundation.md).
 // ---------------------------------------------------------------------------
 const metres = z.number().finite().positive().max(10000);
-
-/**
- * Blockout kinds `platform` and `stair` belong to #7. Until #7 lands they are
- * registered here with permissive params so build-sheet templates (#24) have
- * something to read; #7 replaces these definitions with its own schemas.
- */
-registerKind("platform", {
-  params: z.object({}).passthrough(),
-  overlap: true,
-  bounds: true,
-});
-registerKind("stair", {
-  params: z
-    .object({ steps: z.number().int().min(1).max(100).optional() })
-    .passthrough(),
-  overlap: true,
-  bounds: true,
-});
 
 /** #24: a stepped platform entered by the designer; overall size is object.size. */
 export const steppedPlatformParamsSchema = z
@@ -302,11 +363,41 @@ export type ViolationCode =
   | "invalid-operation"
   | "unknown-material"
   | "foreign-part"
-  | "material-in-use";
+  | "material-in-use"
+  | "object-locked"
+  | "structure-locked"
+  | "stair-geometry"
+  | "invalid-reference";
 export interface SceneViolation {
   code: ViolationCode;
   message: string;
   objectIds?: string[];
+}
+// Cross-object rules registered by lens modules (for example, a shot's camera
+// must exist). Each rule is pure and runs inside validateScene.
+export const sceneRules = new Map<string, (scene: Scene) => SceneViolation[]>();
+export function registerSceneRule(
+  name: string,
+  rule: (scene: Scene) => SceneViolation[],
+) {
+  if (sceneRules.has(name)) throw new Error(`Rule already registered: ${name}`);
+  sceneRules.set(name, rule);
+}
+// Settings that hold R2 keys declare them so the writer can refuse keys outside
+// the owner's users/{id}/ prefix, as it already does for object assets.
+export const settingAssetKeys = new Map<string, (value: unknown) => string[]>();
+export function registerSettingAssets(
+  key: string,
+  keys: (value: unknown) => string[],
+) {
+  if (settingAssetKeys.has(key))
+    throw new Error(`Setting assets already registered: ${key}`);
+  settingAssetKeys.set(key, keys);
+}
+export function sceneAssetKeys(scene: Pick<Scene, "settings">) {
+  return Object.entries(scene.settings).flatMap(
+    ([key, value]) => settingAssetKeys.get(key)?.(value) ?? [],
+  );
 }
 export class SceneValidationError extends Error {
   constructor(readonly violations: SceneViolation[]) {
@@ -315,6 +406,36 @@ export class SceneValidationError extends Error {
 }
 export function bytes(value: unknown) {
   return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+// Operations that change where an object is or how big it is, or remove it.
+// Locks refuse these; surface, naming and status edits stay allowed (#7).
+export const lockedOperationTypes = new Set<SceneOp["type"]>([
+  "move",
+  "resize",
+  "rotate",
+  "reparent",
+  "set params",
+  "remove",
+]);
+export function lockViolation(
+  scene: Pick<Scene, "settings">,
+  object: Pick<SceneObject, "id" | "name" | "locked">,
+  type: SceneOp["type"],
+): SceneViolation | null {
+  if (!lockedOperationTypes.has(type)) return null;
+  if (blockoutSettings(scene).structureLocked)
+    return {
+      code: "structure-locked",
+      message: `Structure is locked: ${type} refused for ${object.name}`,
+      objectIds: [object.id],
+    };
+  if (object.locked)
+    return {
+      code: "object-locked",
+      message: `${object.name} is locked: ${type} refused`,
+      objectIds: [object.id],
+    };
+  return null;
 }
 export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
   const next = structuredClone(scene);
@@ -369,6 +490,8 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
           objectIds: [op.id],
         },
       ]);
+    const locked = lockViolation(next, target, op.type);
+    if (locked) throw new SceneValidationError([locked]);
     if (op.type === "remove") {
       next.objects = next.objects.filter((o) => o.id !== op.id);
       continue;
@@ -539,6 +662,65 @@ export function paletteConstraint(scene: Pick<Scene, "settings">): string | null
   return `Use only these materials: ${palette.materials.map((m) => m.name).join(", ")}.`;
 }
 
+export function stairSteps(height: number, riser: number) {
+  return Math.max(1, Math.round(height / riser));
+}
+/**
+ * The smallest batch that turns the live objects into `objects`: unchanged
+ * objects produce no operation, so the lock rule only refuses a replacement
+ * that would actually move, resize or remove a locked object.
+ */
+export function replacementOps(
+  current: SceneObject[],
+  objects: SceneObjectInput[],
+): SceneOp[] {
+  const ops: SceneOp[] = [];
+  const wanted = new Map(objects.map((o) => [o.id, o]));
+  const live = new Map(current.map((o) => [o.id, o]));
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  for (const o of current)
+    if (!wanted.has(o.id) || wanted.get(o.id)!.kind !== o.kind || wanted.get(o.id)!.group !== o.group)
+      ops.push({ type: "remove", id: o.id });
+  const tail: SceneOp[] = [];
+  for (const o of objects) {
+    const before = live.get(o.id);
+    if (!before || before.kind !== o.kind || before.group !== o.group) {
+      ops.push({ type: "add", object: o });
+      continue;
+    }
+    const id = o.id;
+    if (!same(before.params, o.params) || !same(before.size, o.size)) {
+      // Params and size are validated together; set both atomically.
+      if (!same(before.params, o.params))
+        ops.push({ type: "set params", id, params: o.params });
+      if (!same(before.size, o.size))
+        ops.push({ type: "resize", id, size: o.size });
+    }
+    if (!same(before.position, o.position))
+      ops.push({ type: "move", id, position: o.position });
+    if (!same(before.rotation, o.rotation))
+      ops.push({ type: "rotate", id, rotation: o.rotation });
+    if (before.parentId !== o.parentId)
+      tail.push({ type: "reparent", id, parentId: o.parentId });
+    if (before.name !== o.name) ops.push({ type: "rename", id, name: o.name });
+    if (before.status !== o.status)
+      ops.push({ type: "set status", id, status: o.status });
+    if (before.role !== o.role) ops.push({ type: "set role", id, role: o.role });
+    if (before.asset !== o.asset)
+      ops.push({ type: "set asset", id, asset: o.asset });
+    if (before.material !== o.material)
+      ops.push({ type: "set material", id, material: o.material });
+    if (before.notes !== o.notes)
+      ops.push({ type: "set notes", id, notes: o.notes });
+    if (before.visible !== o.visible)
+      ops.push({ type: "set visible", id, visible: o.visible });
+    // Locks change last, so the live lock governs this replacement.
+    if (before.locked !== o.locked)
+      tail.push({ type: "set locked", id, locked: o.locked });
+  }
+  return [...ops, ...tail];
+}
 export function validateScene(scene: Scene): SceneViolation[] {
   const errors: SceneViolation[] = [];
   const add = (code: ViolationCode, message: string, ...objectIds: string[]) =>
@@ -576,6 +758,16 @@ export function validateScene(scene: Scene): SceneViolation[] {
     }
     if (Object.values(o.size).some((v) => v <= 0))
       add("non-positive-size", "Object size must be positive metres", o.id);
+    if (o.kind === "stair") {
+      const p = o.params as { riser: number; going: number };
+      const steps = stairSteps(o.size.height, p.riser);
+      if (steps * p.going > o.size.depth + 1e-6)
+        add(
+          "stair-geometry",
+          `${steps} steps at a ${p.going} m going need ${(steps * p.going).toFixed(2)} m of depth`,
+          o.id,
+        );
+    }
     if (o.parentId && !ids.has(o.parentId))
       add("missing-parent", "Parent does not exist", o.id);
     if (o.kind === "part" && !o.parentId)
@@ -628,6 +820,8 @@ export function validateScene(scene: Scene): SceneViolation[] {
       )
         add("overlap", "Sibling objects in the same group overlap", a.id, b.id);
     }
+  for (const rule of Array.from(sceneRules.values()))
+    errors.push(...rule(scene));
   return errors;
 }
 

@@ -423,7 +423,7 @@ function ReviewView({
       scene={data.scene}
       assetUrl={assetUrl}
       readOnly
-      view={view}
+      goTo={view}
       onCamera={onCamera}
       markers={markers}
       onPick={

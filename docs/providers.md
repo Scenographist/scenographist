@@ -1,0 +1,214 @@
+# Provider register
+
+This register records, for every third-party model, API or library the Worker
+depends on, what we use it for, what its terms say about delivering, storing and
+re-serving the output to paying subscribers, and what it costs.
+
+Rules:
+
+- **No provider adapter is merged into the Worker until its id has a row here
+  with status `confirmed`.**
+- Statuses are `confirmed` | `unconfirmed` | `blocked`.
+  - `confirmed`: delivery to our users with commercial use by them, and storage
+    in our R2 with re-serving, are both answered "yes" at the primary source,
+    and the unit price is known where a price applies.
+  - `blocked`: the primary source forbids the product's use.
+  - `unconfirmed`: anything else, including "the primary source could not be
+    read".
+- Generated output is never described as "exact". It is **visual only**.
+- The reading below was done by an engineer-assistant, not by legal review.
+  "Confirmed" means confirmed at the primary source on the date read, nothing
+  more.
+
+How the 2026-12-04 reading was done: the session's network allowed only package
+registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
+(`meshy.ai`, `docs.meshy.ai`, `tripo3d.ai`, `hyper3d.ai`, `worldlabs.ai`,
+`docs.worldlabs.ai`, `zoo.dev`, `developers.cloudflare.com`, `huggingface.co`)
+**could not be fetched**. So:
+
+- "Verbatim" quotes come from files actually downloaded and read: GitHub
+  licence files, the providers' own SDK and OpenAPI files, and the Cloudflare
+  docs source on GitHub.
+- Quotes marked *search excerpt* come from a web-search index snippet of the
+  provider's own page. They are **not verified verbatim** and are not enough to
+  confirm a row. Every row that rests on them stays `unconfirmed` until someone
+  reads the page directly.
+
+## Meshy
+
+| Field | Value |
+|---|---|
+| Use in product | Object meshes for both "3D" and "CAD" modes (text-to-3D); image-to-3D. Shipped today. Issue #9 |
+| Primary sources | https://www.meshy.ai/terms-of-use, https://docs.meshy.ai/api/pricing, https://docs.meshy.ai/api/image-to-3d, https://www.meshy.ai/enterprise, https://meshy.ai/pricing. **None could be fetched** (DNS blocked in session); search excerpts only |
+| Date read | 2026-12-04 (search index only) |
+| Plan / tier | API (search excerpt: API requires Pro or higher; "Pro at $20/mo gets you 1,000 credits ... API access, private asset ownership") |
+| Deliver to users, commercial use | **Unanswered.** Search excerpts say paid plans own output (*search excerpt*, enterprise page: "on every paid plan the models you generate are yours to distribute, ship and sell, including commercially"). The reported restriction on reselling through your own service was not read at source. ToS §2.6 "Use Restrictions" reportedly bars reselling or redistributing "the Service or access to the Service" (*search excerpt*). The enterprise page lists "White-label use in your own product, billed to you" as an Enterprise offering (*search excerpt*). That suggests white-label or API resale may need an Enterprise agreement. Not verified |
+| Store in R2 and serve again | **Unanswered.** A secondary source says non-Enterprise API output is deleted by Meshy after 3 days. That is a reason to copy it to R2, but the ToS clause on copying and re-serving was not read |
+| Text-to-3D vs image-to-3D | Same terms reportedly apply. Not separately confirmed |
+| Free-plan output | CC BY 4.0 with attribution (*search excerpt*, help centre). Not relevant if we stay on a paid API plan |
+| Attribution | None on paid plans per search excerpts. Not verified |
+| Price | Text-to-3D **preview: 20 credits** (meshy-7.1 / meshy-6), 5 credits (meshy-6-lite, meshy-t2, t2.5). **Refine (texture): 10 credits** at 2K/4K, 15 at 8K. Image-to-3D: same as preview. Source: *search excerpt* of docs.meshy.ai/api/pricing. **USD per API credit: not found** ($20 / 1,000 Pro credits is about $0.02/credit, but that is the web-app plan, not a stated API rate). Changelog: meshy-7 retires as `ai_model` on 2026-12-31 |
+| Status | **unconfirmed**. Resale, white-label and re-serving clauses not read at source. Shipped already, so this needs the ToS read directly, or a written answer from Meshy (Enterprise / licensing), as a priority |
+
+## Tripo
+
+| Field | Value |
+|---|---|
+| Use in product | Second mesh provider candidate. Issue #9 |
+| Primary sources | https://www.tripo3d.ai/terms, https://developers.tripo3d.ai/en/pricing, https://docs.tripo3d.ai/get-started/pricing.html (**not fetchable**). Official SDK read verbatim: PyPI `tripo3d` 1.0.1 (homepage github.com/Tripo-Developer/tripo-python-sdk) |
+| Date read | 2026-12-04 |
+| Plan / tier | API (pay-as-you-go credits) |
+| Deliver to users, commercial use | **Unanswered at source.** *Search excerpt* (pricing page): all paid plans include full commercial-use rights; free-plan IP belongs to Tripo. *Search excerpt* (terms): ownership of paid content "belongs to you or the person who lawfully holds the relevant intellectual property rights". No API-specific clause found |
+| Store in R2 and serve again | Unanswered |
+| Attribution | Free plan only (*search excerpt*) |
+| Price | *Search excerpt*, developers.tripo3d.ai: text-to-3D $0.10 untextured / $0.20 textured; image-to-3D $0.20 / $0.30. docs.tripo3d.ai: "$1.00 = 100 credits", text 10/20 credits, image 20/30. The P2 model is listed at $1.00 to $1.30. Not confirmed at source |
+| API shape | See "Second mesh provider: Tripo API v3" below |
+| Status | **unconfirmed** |
+
+### Second mesh provider: Tripo API v3 (from the official SDK source, verbatim paths)
+
+- Base URL `https://openapi.tripo3d.ai` (global) or `https://openapi.tripo3d.com` (CN). The SDK README says the v2 API "is shut down on 2026-10-31", so use v3 only.
+- Auth: `Authorization: Bearer <api_key>`.
+- Response envelope: `{code, data, message, suggestion, request_id}`. `code != 0` is an error. The payload is in `data`.
+- Create a task (all `POST`; each returns `data.task_id`):
+  - `/v3/generation/text-to-model` with body `{prompt, model: "v3.1-20260211", negative_prompt?, texture?, pbr?, face_limit?, texture_quality?, geometry_quality?, quad?, generate_parts?, smart_low_poly?, export_uv?, compress?: "geometry"}`
+  - `/v3/generation/image-to-model` with body `{input, model, ...}`. `input` is an image URL, a `file_token`, or a previous image task id.
+  - `/v3/generation/multiview-to-model` with body `{inputs: [front,left,back,right], ...}`.
+- Upload: `POST /v3/files` (multipart, up to 50 MB) returns `file_token`. For larger files, `POST /v3/files/presign {format}` returns `{upload_url, file_token}` and you PUT to it. The API caps uploads at 150 MB.
+- Poll: `GET /v3/tasks/{task_id}` or `POST /v3/tasks/list {task_ids}`. Status is one of `queued | running | success | failed | cancelled | banned | expired`. Other fields: `progress`, `running_left_time`, `queuing_num`, `error_code`, `error_msg`, `credits_consumed`.
+- Output (`data.output`): a single signed `model_url` (GLB by default; SDK aliases are `model` and `pbr_model`), plus `rendered_image_url`, `generated_image_url`, `uv_render_url`, `rendered_video_url`. URLs are signed CDN links fetched **without** the API key. Copy them to R2 promptly.
+- Convert format: `POST /v3/models/convert {input: task_id, format, ...}`.
+- Account: `GET /v3/account/balance` and `GET /v3/account/usage`.
+
+## Rodin
+
+| Field | Value |
+|---|---|
+| Use in product | Second mesh provider candidate. Issue #9 |
+| Primary sources | https://hyper3d.ai/legal/terms, https://hyper3d.ai/legal/copyright-license, https://hyper3d.ai/help/articles/how-many-credits-does-each-hyper3d-generation-cost (**not fetchable**) |
+| Date read | 2026-12-04 (search index only) |
+| Plan / tier | Business plan (*search excerpt*: $120/month with "full API access"; no API on Free or Creator) |
+| Deliver to users, commercial use | **Unanswered.** *Search excerpt*: terms let users export "for commercial use", with scope depending on plan. The Copyright License reportedly grants a licence, not title, and bars using content to "build a competing service". That clause needs reading, because our product is itself a 3D generation service |
+| Store in R2 and serve again | Unanswered |
+| Attribution | Unknown |
+| Price | *Search excerpt*: Gen-2.5 base 0.5 credit (other page: "from 1 credit"); credits $1.50 each. Not reconciled, not confirmed |
+| Status | **unconfirmed** (the "competing service" clause could make it `blocked`; read it first) |
+
+## World Labs World API
+
+| Field | Value |
+|---|---|
+| Use in product | Environments (Gaussian-splat worlds, collider meshes). Issue #12 |
+| Primary sources | https://docs.worldlabs.ai/api/pricing, https://docs.worldlabs.ai/terms-of-service, https://worldlabs.ai/terms-of-service, https://docs.worldlabs.ai/api/reference/worlds/generate (**not fetchable**). API shape read verbatim from the OpenAPI-generated client in npm `@tanstack/ai-worldlabs` 1.0.0 (`src/generated/*.gen.ts`). That is third party, but generated from World Labs' spec |
+| Date read | 2026-12-04 |
+| Plan / tier | API (Service Credits bought on platform.worldlabs.ai; separate from Marble app credits) |
+| Deliver to users, commercial use | **Unanswered. Search excerpts conflict.** The docs.worldlabs.ai ToS version reportedly lets API users "use, reproduce, modify, adapt, create derivative works from, distribute, and sublicense the Output for Commercial Purposes". The worldlabs.ai version reportedly limits grants to "personal, Non-Commercial Use" for free accounts, and end-user licences must be "consistent with their Commercial Purpose activities". Not verified |
+| Store in R2 and serve again | Unanswered. The splat (SPZ) and collider GLB URLs would need copying to R2. No clause read |
+| Attribution | *Search excerpt*: on World Labs' reasonable request, identify World Labs as service provider when distributing or commercialising output |
+| Price | *Search excerpt*: "$1.00 USD per 1,250 credits". `marble-1.0` / `marble-1.1`: 1,500 credits (= $1.20). `marble-1.0-draft`: 150 credits (= $0.12). `marble-1.1-plus`: 1,500 credits base plus variable (third parties say +300 per extra cube, up to 3,000 = $2.40). HQ mesh export reportedly 3,500 credits ($2.80, third party). **Differences from the brief:** the brief's 1,500 base and $1/1,250 match. Its mean $1.71 (about 2,137 credits) and max $2.48 (3,100 credits) were **not found**. Use the operation's `cost.total_credits` as the billed truth |
+| Status | **unconfirmed** |
+
+### World API reference (from the generated client)
+
+- Base URL `https://api.worldlabs.ai`. Auth header `WLT-Api-Key: <key>`.
+- `POST /marble/v1/worlds:generate` with body `{world_prompt, model?, display_name?, seed?, tags?, permission?}`.
+  - `model` is one of `marble-1.0-draft | marble-1.0 | marble-1.1 | marble-1.1-plus` (legacy names are deprecated).
+  - `world_prompt.type` is one of:
+    - `text`: `{text_prompt, disable_recaption?}`
+    - `image`: `{image_prompt, text_prompt?, is_pano?: "auto"|true|false, disable_recaption?}`. A **panorama** is sent as an `image` with `is_pano`.
+    - `multi-image`: `{multi_image_prompt: [{azimuth?, content}], reconstruct_images?}` (up to 4 images, or 8 in reconstruct mode). This is the closest thing to "layout"; there is **no separate layout prompt type**.
+    - `video`: `{video_prompt}`.
+  - Media is given as one of:
+    - `{source:"uri", uri}` (public URL)
+    - `{source:"data_base64", data_base64, extension}` (bytes)
+    - `{source:"media_asset", media_asset_id}`, after `POST /marble/v1/media-assets:prepare_upload {file_name, kind:"image"|"video", extension}` returns `{media_asset, upload_info}`.
+  - The schema comment says inline data up to 10 MB and URL references up to 20 MB.
+- Response: an operation `{operation_id, done, error?, metadata (progress), response?, cost?: {total_credits, line_items}, created_at, expires_at}`.
+- Poll with `GET /marble/v1/operations/{operation_id}` until `done=true`. `response` is then the World. Fetch it again later with `GET /marble/v1/worlds/{world_id}`.
+- World: `{world_id, display_name, model, world_marble_url, assets}`. Assets:
+  - `assets.splats.spz_urls` is a map keyed by resolution (100k / 500k / full). **Format is SPZ.**
+  - `assets.splats.semantics_metadata` is `{metric_scale_factor, ground_plane_offset}`.
+  - `assets.mesh.collider_mesh_url` is the collider mesh (GLB per docs search excerpt).
+  - `assets.mesh.hq_mesh_url` is the high-quality textured mesh, present only after export.
+  - `assets.mesh.full_res_mesh_url` is the vertex-coloured mesh.
+  - Also `assets.imagery.pano_url`, `assets.thumbnail_url` and `assets.caption`.
+- Export: `POST /marble/v1/worlds/{world_id}:export {asset_type: "splats"|"mesh", format: "ply"|"glb", resolution?: full_res|500k|150k|100k, mesh_variant?: textured|vertex_colored}` returns an operation with result `{url, format, ...}`. PLY splat export is synchronous; HQ mesh export is asynchronous (docs search excerpt).
+- Other endpoints: `GET /marble/v1/credits`, `POST /marble/v1/worlds:list`, `POST /marble/v1/pano:depth_to_rgb`.
+- Draft/final mapping: draft = `marble-1.0-draft` (150 credits); final = `marble-1.1` (1,500) or `marble-1.1-plus` (variable).
+
+## SAM 3D Objects
+
+| Field | Value |
+|---|---|
+| Use in product | Image to blockout. Issue #22 (self-hosted weights; GPU host rows are out of scope here) |
+| Primary sources | https://github.com/facebookresearch/sam-3d-objects/blob/main/LICENSE and README (read verbatim via raw.githubusercontent.com) |
+| Date read | 2026-12-04 |
+| Licence | "SAM License", Last Updated November 19, 2025. README: "The SAM 3D Objects model checkpoints and code are licensed under [SAM License](./LICENSE)." |
+| Commercial use / deliver to users | **Yes, with no field-of-use or commercial restriction.** §1.a: "a non-exclusive, worldwide, non-transferable and royalty-free limited license ... to use, reproduce, distribute, copy, create derivative works of, and make modifications to the SAM Materials". Patent grant: "to make, have made, use, offer to sell, sell, import". Limits are trade controls and ITAR, and §1.b.v bars "military or warfare purposes, nuclear ... espionage ... guns or illegal weapons" |
+| Store and serve output again | **Yes (not restricted).** The licence places no restriction on outputs; §3 only disclaims warranty on "ANY OUTPUT AND RESULTS" |
+| Attribution / notices | If we distribute the materials (weights or code), "provide a copy of this Agreement". Research publications must acknowledge. No output attribution |
+| Price | n/a (open weights; hosting cost tracked elsewhere) |
+| Status | **confirmed** (licence and commercial use answered at source). Caveat: no reverse-engineering clause (§1.b.iv) and indemnity (§5.b) |
+
+## Hunyuan3D-Part
+
+| Field | Value |
+|---|---|
+| Use in product | Part segmentation (P3-SAM) and part completion (X-Part). Issue #23 (self-hosted) |
+| Primary sources | https://github.com/Tencent-Hunyuan/Hunyuan3D-Part/blob/main/LICENSE and README (read verbatim). Weights: https://huggingface.co/tencent/Hunyuan3D-Part (not fetchable) |
+| Date read | 2026-12-04 |
+| Licence | "TENCENT HUNYUAN 3D-PART COMMUNITY LICENSE AGREEMENT", release date September 23, 2025 (custom; covers both P3-SAM and X-Part) |
+| Commercial use | Yes within Territory, under 1M MAU: §4 "greater than 1 million monthly active users ... You must request a license from Tencent". Also "Tencent claims no rights in Outputs You generate" (§6.d) |
+| Territory | **Excludes EU, UK, South Korea.** "THIS LICENSE AGREEMENT DOES NOT APPLY IN THE EUROPEAN UNION, UNITED KINGDOM AND SOUTH KOREA". §5.c: "You must not use, reproduce, modify, distribute, or display the Tencent Hunyuan 3D-Part Works, Output or results ... outside the Territory." |
+| Deliver to users / store and serve | Only to users inside the Territory. Serving output to EU/UK/KR subscribers is unlicensed |
+| Attribution / notices | §3.a: give recipients "of ... products or services using them a copy of this Agreement". §3.e: disclose the provider's legal name and "state that Tencent is not affiliated". AUP item 12: machine-generated content placed in public must be identified as such. §5.a: we must put the §5(a)/(b) use restrictions in our own terms. "Powered by Tencent Hunyuan" is encouraged (§3.c) |
+| Price | n/a (open weights) |
+| Status | **blocked**. The licence forbids using or displaying output in the EU, UK and South Korea, and the product serves subscribers globally from Cloudflare's edge. Revisit only if the product geo-restricts this feature |
+
+## Spark
+
+| Field | Value |
+|---|---|
+| Use in product | Gaussian-splat renderer in the browser (World API environments). Issue #12 |
+| Primary sources | https://github.com/sparkjsdev/spark/blob/main/LICENSE and README (verbatim); npm registry `@sparkjsdev/spark` (metadata and 2.4.0 tarball type definitions) |
+| Date read | 2026-12-04 |
+| Licence | **MIT**: "The MIT License / Copyright © 2025 WORLD LABS TECHNOLOGIES, INC." |
+| Commercial use / ship to users | Yes. MIT: "without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell" |
+| Store and serve again | n/a (library; we bundle it). Keep the MIT notice in the bundle |
+| Attribution | Include the MIT copyright and permission notice |
+| Version | 2.x exists. npm `@sparkjsdev/spark`, **latest 2.4.0** (published 2026-10-20). Earlier releases: 0.1.x, then 2.0.0 to 2.3.1 |
+| Formats | README: ".PLY (also compressed), .SPZ, .SPLAT, .KSPLAT, .SOG". The `SplatFileType` enum is `ply, spz, splat, ksplat, pcsogs, pcsogszip, rad` |
+| Controls | Tint: `SplatMesh.recolor` (THREE.Color) and `opacity`. Clipping and region edits: `SplatEdit` with SDF shapes (`plane, sphere, box, ellipsoid, cylinder, capsule, ...`) and RGBA blend modes (`multiply, set_rgb, add_rgba`). Also `SparkRenderer.clipXY` (frustum clip), `falloff`, and object/world modifiers (shader graph "dyno"). **No dedicated exposure property found**; do exposure through `recolor` / multiply edits or three.js tone mapping |
+| LOD / streaming | Built in: `lod`, `lodScale`, `enableLod`, `lodSplatCount` / `lodSplatScale` on SparkRenderer. Paged loading through `paged` / `PagedSplats` (`rootUrl`, `requestHeader`). `SplatMesh` accepts `url`, `fileBytes` or a `stream` + `streamLength`. World API SPZ at 100k/500k gives a cheap first LOD |
+| Price | Free |
+| Status | **confirmed** |
+
+## Zoo text-to-CAD
+
+| Field | Value |
+|---|---|
+| Use in product | Buildable parts. Issue #24 |
+| Primary sources | https://zoo.dev/terms-and-conditions, https://zoo.dev/zoo-pricing (**not fetchable**). Zoo OpenAPI spec read verbatim: github.com/KittyCAD/kittycad.ts `spec.json` (main) |
+| Date read | 2026-12-04 |
+| Plan / tier | API pay-as-you-go |
+| Deliver to users, commercial use | **Unanswered at source.** *Search excerpt* (terms): "Subject to Section 7(b), you own and retain all right, title and interest (if any) in the Outputs". §7(b) not read |
+| Store and serve again | Unanswered |
+| Attribution | Unknown |
+| Price | *Search excerpt* (pricing page): API billed by compute time, "$0.0083 per second" (earlier blog: $0.50/minute, failed calls not billed). **No per-request price**, so one part costs whatever its generation seconds cost |
+| API shape (verbatim from spec) | The current spec has **no REST create endpoint** for text-to-CAD; only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, and `POST /user/text-to-cad/{id}` (feedback). Generation goes through WebSocket `GET /ws/ml/copilot` ("Zookeeper"). Send `{type:"user", content:"<prompt>"}` and a `{type:"ping"}` heartbeat about every 5 s. Continue a conversation with `conversation_id` (+ `replay=true`). Spec: "**ONLY KCL IS RETURNED.** ... All outputs are in KCL", to be executed through the Engine API `exec_kcl_project` or `zoo kcl snapshot` to get STEP/GLB/STL. The schema `TextToCadMultiFileIterationBody` (prompt + `source_ranges`) exists but is not wired to any path. **Modify** therefore means a follow-up message in the same copilot conversation. "One part per request" is not guaranteed: the copilot returns a KCL project (possibly multi-file). Export formats: `fbx, glb, gltf, obj, ply, step, stl, rhino` |
+| Status | **unconfirmed** (terms not read at source; adapter design must change from the old REST create) |
+
+## Workers AI models
+
+| Field | Value |
+|---|---|
+| Use in product | `@cf/meta/llama-3.1-8b-instruct` (text) and `@cf/black-forest-labs/flux-1-schnell` (images). Shipped today |
+| Primary sources | Cloudflare docs source on GitHub: `cloudflare-docs/src/content/docs/workers-ai/platform/pricing.mdx`, `src/content/workers-ai-models/flux-1-schnell.json`. Llama licence: github.com/meta-llama/llama-models `models/llama3_1/LICENSE`. FLUX: github.com/black-forest-labs/flux `model_licenses/LICENSE-FLUX1-schnell` (Apache 2.0). All read verbatim. Cloudflare Service-Specific Terms and https://bfl.ai/legal/terms-of-service were **not fetchable** |
+| Date read | 2026-12-04 |
+| Plan / tier | Workers Paid |
+| Llama 3.1 8B: commercial use, deliver | Yes. Licence grants use and distribution. §2 only bites above "700 million monthly active users" |
+| Llama: attribution | §1.b.i: a product "that contains any of them" must "prominently display “Built with Llama”" and include the licence. Whether a hosted-API consumer must do this is a reading question; showing "Built with Llama" on an about page is cheap and safe |
+| FLUX.1 schnell | Weights Apache 2.0 (verbatim header "Apache License Version 2.0"). The Cloudflare model catalogue lists `"terms": "https://bfl.ai/legal/terms-of-service"` for this model, and that page was not read |
+| Store and serve output again | Not restricted by either model licence. Cloudflare's own Workers AI terms not read |
+| Price | `$0.011 per 1,000 Neurons`, 10,000 Neurons/day free. llama-3.1-8b-instruct: "$0.282 per M input tokens / $0.827 per M output tokens". flux-1-schnell: "$0.0000528 per 512x512 tile / $0.0001056 per step" |
+| Status | **unconfirmed** (model licences permit; Cloudflare Service-Specific Terms for Workers AI and BFL terms not read at source) |

@@ -12,29 +12,41 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { formatLength } from "@/lib/units";
+import { blockoutSettings } from "@shared/scene";
+import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
+import { objectRenderers } from "./renderers";
+import { layoutFor, mountWorld } from "./world-renderer";
+import "./primitives";
+import {
+  useViewportBridge,
+  viewportBridge,
+  type ObjectStats,
+} from "./viewport-bridge";
 export type ViewportTool = "select" | "move" | "rotate" | "scale" | "measure";
-export const objectRenderers = new Map<
-  string,
-  (object: SceneObject) => THREE.Object3D
->([
-  [
-    "box",
-    (o) =>
-      new THREE.Mesh(
-        new THREE.BoxGeometry(o.size.width, o.size.height, o.size.depth),
-        new THREE.MeshStandardMaterial({ color: 0x717875, roughness: 0.85 }),
-      ),
-  ],
-]);
+export { objectRenderers };
+export interface PlanDraw {
+  kind: string;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+/** Extra scene content a mode adds (progress rings, ghosts, tints, splats). */
+export type ViewportExtras = (context: {
+  world: THREE.Scene;
+  roots: Map<string, THREE.Object3D>;
+  camera: THREE.Camera;
+  renderer: THREE.WebGLRenderer;
+}) => void | (() => void);
 type Vec3 = { x: number; y: number; z: number };
 export interface CameraPose {
   position: Vec3;
   target: Vec3;
 }
 /**
- * An overlay label drawn at a point in the scene. With objectId the position is
- * in that object's local space (metres, before rotation about its centre);
- * without, it is a world position.
+ * An overlay label drawn at a point in the scene (#19). With objectId the
+ * position is in that object's local space (metres, before rotation about its
+ * centre); without, it is a world position.
  */
 export interface ViewportMarker {
   id: string;
@@ -47,11 +59,11 @@ export interface ViewportMarker {
 }
 interface Props {
   scene: Scene;
-  /** Read-only surface picking (review pins): object id and local point. */
+  /** #19 read-only surface picking (review pins): object id and local point. */
   onPick?: (hit: { objectId: string; local: Vec3; world: Vec3 }) => void;
-  /** Controlled camera: moving to a new `key` flies the camera there. */
-  view?: CameraPose & { key: string };
-  /** Throttled camera pose reports (presence). */
+  /** #19 controlled camera: a new `key` flies the orbit camera there. */
+  goTo?: CameraPose & { key: string };
+  /** #19 throttled camera pose reports (presence). */
   onCamera?: (pose: CameraPose) => void;
   markers?: ViewportMarker[];
   /** #23 part view: render only this object and its parts. */
@@ -69,6 +81,27 @@ interface Props {
   onSelect?: (id: string, extend: boolean) => void;
   onEdit?: (ops: SceneOp[]) => void;
   disabled?: boolean;
+  /** "plan" is a top-down orthographic view with plan overlays (#7). */
+  view?: "perspective" | "plan";
+  /** Blockout tool: dragging in plan draws this kind's footprint. */
+  drawKind?: string | null;
+  onDraw?: (draw: PlanDraw) => void;
+  /** Structure locked: no transform gizmos. */
+  transformLocked?: boolean;
+  extras?: ViewportExtras;
+  /** Fixed camera pose, e.g. the contact-sheet camera (#10). */
+  cameraPose?: { position: [number, number, number]; target: [number, number, number] };
+  /** Called once after the first frame with the canvas, for thumbnails. */
+  onReady?: (canvas: HTMLCanvasElement) => void;
+  /** A loaded model's measured triangles and native box (#9). */
+  onMeasured?: (
+    objectId: string,
+    asset: string,
+    measured: {
+      triangleCount: number;
+      bbox: { width: number; depth: number; height: number };
+    },
+  ) => void;
 }
 export function Viewport({
   scene,
@@ -79,8 +112,16 @@ export function Viewport({
   onSelect,
   onEdit,
   disabled,
+  view = "perspective",
+  drawKind = null,
+  onDraw,
+  transformLocked = false,
+  extras,
+  cameraPose,
+  onReady,
+  onMeasured,
   onPick,
-  view,
+  goTo,
   onCamera,
   markers,
   isolatedId = null,
@@ -91,25 +132,37 @@ export function Viewport({
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     live = useRef<{
-      camera: THREE.PerspectiveCamera;
+      camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
       orbit: OrbitControls;
-      roots: Map<string, THREE.Object3D>;
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
-    latest = useRef({ onSelect, onEdit, assetUrl, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
-    [assetErrors, setAssetErrors] = useState<string[]>([]);
+    [assetErrors, setAssetErrors] = useState<string[]>([]),
+    [worldNotes, setWorldNotes] = useState<string[]>([]),
+    [drawing, setDrawing] = useState<{
+      width: number;
+      depth: number;
+      left: number;
+      top: number;
+      snap: string;
+    } | null>(null),
+    [metrePixels, setMetrePixels] = useState(0);
+  const plan = view === "plan";
   useEffect(() => {
     const container = host.current;
     if (!container) return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        preserveDrawingBuffer: !!onReady,
+      });
     } catch {
       setError(
         "WebGL is unavailable. Use the outliner and numeric inspector to edit this scene.",
@@ -120,36 +173,73 @@ export function Viewport({
       frame = 0;
     setError("");
     setAssetErrors([]);
+    setWorldNotes([]);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
     container.appendChild(renderer.domElement);
     const world = new THREE.Scene();
     world.background = new THREE.Color(0x111615);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200000);
-    camera.position.copy(
-      cameraState.current?.position ??
-        (view ? new THREE.Vector3(view.position.x, view.position.y, view.position.z) : undefined) ??
-        new THREE.Vector3(
-          scene.bounds.width,
-          scene.bounds.height * 1.3,
-          scene.bounds.depth,
-        ),
-    );
+    const span = Math.max(scene.bounds.width, scene.bounds.depth) * 0.65;
+    const camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = plan
+      ? new THREE.OrthographicCamera(-span, span, span, -span, 0.1, 100000)
+      : new THREE.PerspectiveCamera(45, 1, 0.01, 200000);
+    const savedPose = cameraPose
+      ? {
+          position: new THREE.Vector3(...cameraPose.position),
+          target: new THREE.Vector3(...cameraPose.target),
+        }
+      : (cameraState.current ??
+        (goTo
+          ? {
+              position: new THREE.Vector3(goTo.position.x, goTo.position.y, goTo.position.z),
+              target: new THREE.Vector3(goTo.target.x, goTo.target.y, goTo.target.z),
+            }
+          : undefined));
+    if (plan) {
+      // North-up plan: +x right, -z up the screen.
+      camera.up.set(0, 0, -1);
+      camera.position.set(
+        savedPose?.target.x ?? 0,
+        scene.bounds.height + 1000,
+        savedPose?.target.z ?? 0,
+      );
+    } else
+      camera.position.copy(
+        savedPose?.position ??
+          new THREE.Vector3(
+            scene.bounds.width,
+            scene.bounds.height * 1.3,
+            scene.bounds.depth,
+          ),
+      );
     const orbit = new OrbitControls(camera, renderer.domElement);
-    orbit.target.copy(
-      cameraState.current?.target ??
-        (view ? new THREE.Vector3(view.target.x, view.target.y, view.target.z) : undefined) ??
-        new THREE.Vector3(0, scene.bounds.height / 4, 0),
-    );
+    if (plan) {
+      orbit.enableRotate = false;
+      orbit.screenSpacePanning = true;
+      orbit.target.set(camera.position.x, 0, camera.position.z);
+      if (cameraState.current && (camera as THREE.OrthographicCamera).isOrthographicCamera)
+        camera.zoom = (cameraState.current as { zoom?: number }).zoom ?? 1;
+    } else
+      orbit.target.copy(
+        savedPose?.target ?? new THREE.Vector3(0, scene.bounds.height / 4, 0),
+      );
+    if (cameraPose) orbit.enabled = false;
+    camera.updateProjectionMatrix();
     orbit.update();
     world.add(new THREE.HemisphereLight(0xffffff, 0x292d30, 2));
     const light = new THREE.DirectionalLight(0xffffff, 2);
     light.position.set(10, 20, 10);
     world.add(light);
-    const gridSize = Math.min(
-      200,
-      Math.ceil(Math.max(scene.bounds.width, scene.bounds.depth)),
-    );
-    world.add(new THREE.GridHelper(gridSize, gridSize, 0x77837e, 0x2b3430));
+    // Even sizes keep grid lines on whole metres; majors every 5 m.
+    const gridSize =
+      Math.ceil(
+        Math.min(200, Math.max(scene.bounds.width, scene.bounds.depth) + 2) / 10,
+      ) * 10;
+    world.add(new THREE.GridHelper(gridSize, gridSize, 0x3a4440, 0x2b3430));
+    const major = new THREE.GridHelper(gridSize, gridSize / 5, 0x77837e, 0x5d6964);
+    major.position.y = 0.002;
+    world.add(major);
+    if (plan) addPlanOverlays(world, scene);
     const footprint = new THREE.Box3Helper(
       new THREE.Box3(
         new THREE.Vector3(-scene.bounds.width / 2, 0, -scene.bounds.depth / 2),
@@ -177,10 +267,10 @@ export function Viewport({
     head.position.y = 1.575;
     human.add(body, head);
     human.position.set(-scene.bounds.width / 2 - 1, 0, 0);
-    world.add(human);
+    if (!plan) world.add(human);
     const roots = new Map<string, THREE.Object3D>(),
       pickables: THREE.Object3D[] = [];
-    live.current = { camera, orbit, roots };
+    live.current = { camera, orbit };
     let lastPose = 0;
     orbit.addEventListener("change", () => {
       const now = performance.now();
@@ -191,18 +281,19 @@ export function Viewport({
         target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
       });
     });
-    const loader = new GLTFLoader();
-    const abort = new AbortController();
     const palette = paletteOf(scene);
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
       : undefined;
+    const loader = new GLTFLoader();
+    const abort = new AbortController();
+    const worldDisposers: (() => void)[] = [];
     for (const object of scene.objects) {
       const part =
         object.kind === "part"
           ? (object.params as { hidden?: boolean; materialId?: string | null })
           : null;
-      // Part view: only the isolated object and its parts are drawn.
+      // #23 part view: only the isolated object and its parts are drawn.
       if (
         isolatedId &&
         object.id !== isolatedId &&
@@ -234,36 +325,50 @@ export function Viewport({
             object.position.z - isolatedParent.position.z,
           ).multiplyScalar(explode),
         );
-      const material = part?.materialId
+      const partMaterial = part?.materialId
         ? palette?.materials.find((m) => m.id === part.materialId)
         : undefined;
       const shape = part
         ? new THREE.Mesh(
-            new THREE.BoxGeometry(
-              object.size.width,
-              object.size.height,
-              object.size.depth,
-            ),
+            new THREE.BoxGeometry(object.size.width, object.size.height, object.size.depth),
             new THREE.MeshStandardMaterial({
-              color: material?.color ?? 0x8a918e,
-              roughness: material?.roughness ?? 0.85,
-              metalness: material?.metalness ?? 0,
+              color: partMaterial?.color ?? 0x8a918e,
+              roughness: partMaterial?.roughness ?? 0.85,
+              metalness: partMaterial?.metalness ?? 0,
             }),
           )
-        : // Kinds without their own renderer (platform, stair and
-          // stepped_platform until #7 adds shapes) draw as their measured box.
-          (objectRenderers.get(object.kind) ?? objectRenderers.get("box")!)(
-            object,
-          );
-      if (shape) root.add(shape);
+        : (objectRenderers.get(object.kind) ?? objectRenderers.get("box"))?.(object);
       if (object.id === hoveredId)
         shape?.traverse((node) => {
-          const mesh = node as THREE.Mesh;
-          const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+          const m = (node as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
           if (m?.emissive) m.emissive.setHex(0x4a3a10);
         });
+      shape?.traverse((m) => {
+        if (!(m as THREE.Mesh).isMesh) return;
+        m.castShadow = true;
+        m.receiveShadow = true;
+      });
+      if (shape) root.add(shape);
       world.add(root);
       roots.set(object.id, root);
+      if (object.kind === "world") {
+        // Splat layer (#12); not pickable, so it never covers the set.
+        if (!plan)
+          worldDisposers.push(
+            mountWorld(root, object, {
+              world,
+              renderer,
+              assetUrl: latest.current.assetUrl,
+              loader,
+              layout: layoutFor(container.clientWidth),
+              signal: abort.signal,
+              note: (message) => {
+                if (!disposed) setWorldNotes((notes) => [...notes, message]);
+              },
+            }),
+          );
+        continue;
+      }
       if (object.visible) pickables.push(root);
       if (object.asset) {
         fetch(latest.current.assetUrl(object.asset), {
@@ -288,15 +393,36 @@ export function Viewport({
             if (Math.min(size.x, size.y, size.z) <= 0)
               throw new Error("Asset has an empty bounding box");
             gltf.scene.position.sub(centre);
+            // Uniform scale to fit the box, centred, resting on its base (#9).
             const fit = new THREE.Group();
             fit.add(gltf.scene);
-            fit.scale.set(
+            const scale = Math.min(
               object.size.width / size.x,
               object.size.height / size.y,
               object.size.depth / size.z,
             );
+            fit.scale.setScalar(scale);
+            fit.position.y = -object.size.height / 2 + (size.y * scale) / 2;
+            let triangles = 0;
+            gltf.scene.traverse((node) => {
+              const mesh = node as THREE.Mesh;
+              if (!mesh.isMesh || !mesh.geometry) return;
+              const g = mesh.geometry;
+              triangles += Math.floor(
+                (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3,
+              );
+            });
+            latest.current.onMeasured?.(object.id, object.asset!, {
+              triangleCount: triangles,
+              bbox: { width: size.x, depth: size.z, height: size.y },
+            });
             if (shape) root.remove(shape);
+            fit.traverse((m) => {
+              m.castShadow = true;
+              m.receiveShadow = true;
+            });
             root.add(fit);
+            publishStats();
           })
           .catch((e) => {
             if (!disposed && e.name !== "AbortError")
@@ -307,6 +433,37 @@ export function Viewport({
           });
       }
     }
+    // Per-object mesh statistics for the games lens budget (#17), measured
+    // here from what is loaded; nothing is stored.
+    const publishStats = () => {
+      const stats = new Map<string, ObjectStats>();
+      for (const [id, root] of Array.from(roots.entries())) {
+        let triangles = 0,
+          drawCalls = 0,
+          textureBytes = 0;
+        const materials = new Set<THREE.Material>();
+        root.traverse((node) => {
+          const mesh = node as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          drawCalls++;
+          const g = mesh.geometry;
+          triangles += (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
+          for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            if (materials.has(m)) continue;
+            materials.add(m);
+            for (const value of Object.values(m)) {
+              const image = (value as THREE.Texture | null)?.isTexture
+                ? ((value as THREE.Texture).image as { width?: number; height?: number } | null)
+                : null;
+              if (image?.width && image?.height) textureBytes += image.width * image.height * 4;
+            }
+          }
+        });
+        stats.set(id, { triangles: Math.round(triangles), materials: materials.size, textureBytes, drawCalls, measured: "browser" });
+      }
+      viewportBridge.setStats(stats);
+    };
+    publishStats();
     const chosen = scene.objects.filter((o) => selected.includes(o.id));
     let selectionHelper: THREE.Box3Helper | undefined;
     const box = combinedBox(chosen);
@@ -326,6 +483,8 @@ export function Viewport({
     if (
       !readOnly &&
       !disabled &&
+      !transformLocked &&
+      !drawKind &&
       chosen.length &&
       !chosen.some((o) => o.locked) &&
       ["move", "rotate", "scale"].includes(tool)
@@ -345,6 +504,9 @@ export function Viewport({
         tool === "move" ? "translate" : (tool as "rotate" | "scale"),
       );
       controls.setSpace("world");
+      // Lens snapping (the games kit grid, #17) on top of free movement.
+      if (tool === "move" && viewportBridge.get().snap)
+        controls.setTranslationSnap(viewportBridge.get().snap);
       controls.attach(group);
       world.add(controls.getHelper());
       controls.addEventListener("dragging-changed", (event) => {
@@ -410,10 +572,93 @@ export function Viewport({
       pointer = new THREE.Vector2();
     let down: { x: number; y: number } | undefined,
       first: THREE.Vector3 | undefined;
+    const ground = (e: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        (-(e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      ray.setFromCamera(pointer, camera);
+      return ray.ray.intersectPlane(
+        new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+        new THREE.Vector3(),
+      );
+    };
+    const edges = planEdges(scene.objects);
+    const snapPoint = (p: THREE.Vector3) => {
+      const x = snapCoordinate(p.x, edges.x),
+        z = snapCoordinate(p.z, edges.z);
+      return {
+        x: x.value,
+        z: z.value,
+        snap: x.snap === "edge" || z.snap === "edge" ? "edge" : "grid",
+      };
+    };
+    let start: { x: number; z: number } | undefined;
+    const preview = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 0.01, 1)),
+      new THREE.LineBasicMaterial({ color: 0x88e9bd }),
+    );
+    const indicator = new THREE.Mesh(
+      new THREE.RingGeometry(0.12, 0.2, 20).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xe9c97c, side: THREE.DoubleSide }),
+    );
+    preview.visible = indicator.visible = false;
+    world.add(preview, indicator);
+    const canDraw = plan && !!drawKind && !readOnly && !disabled;
     const onDown = (e: PointerEvent) => {
       down = { x: e.clientX, y: e.clientY };
+      if (!canDraw || e.button !== 0) return;
+      const p = ground(e);
+      if (!p) return;
+      start = snapPoint(p);
+      orbit.enabled = false;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!canDraw) return;
+      const p = ground(e);
+      if (!p) return;
+      const end = snapPoint(p);
+      indicator.visible = true;
+      indicator.position.set(end.x, 0.01, end.z);
+      (indicator.material as THREE.MeshBasicMaterial).color.set(
+        end.snap === "edge" ? 0xe9c97c : 0x88a39a,
+      );
+      if (!start) return;
+      const width = Math.abs(end.x - start.x),
+        depth = Math.abs(end.z - start.z);
+      preview.visible = width > 0 && depth > 0;
+      preview.scale.set(Math.max(width, 0.001), 1, Math.max(depth, 0.001));
+      preview.position.set((start.x + end.x) / 2, 0.02, (start.z + end.z) / 2);
+      const rect = renderer.domElement.getBoundingClientRect();
+      setDrawing({
+        width,
+        depth,
+        left: e.clientX - rect.left + 14,
+        top: e.clientY - rect.top + 14,
+        snap: end.snap,
+      });
     };
     const onUp = (e: PointerEvent) => {
+      if (canDraw && start) {
+        const p = ground(e);
+        const from = start;
+        start = undefined;
+        preview.visible = false;
+        orbit.enabled = !cameraPose;
+        setDrawing(null);
+        if (!p) return;
+        const end = snapPoint(p);
+        if (drawKind === "figure" || (end.x !== from.x && end.z !== from.z))
+          latest.current.onDraw?.({
+            kind: drawKind!,
+            x0: from.x,
+            z0: from.z,
+            x1: end.x,
+            z1: end.z,
+          });
+        return;
+      }
       if (
         (readOnly && !latest.current.onPick) ||
         dragging ||
@@ -454,6 +699,8 @@ export function Viewport({
       let node: THREE.Object3D | undefined = hit?.object;
       while (node && !node.userData.objectId) node = node.parent ?? undefined;
       if (readOnly) {
+        // #19 review pins: the object under the cursor and the point in its
+        // local space, so the pin stays attached when the object moves.
         if (node && hit) {
           const root = roots.get(node.userData.objectId)!;
           root.updateMatrixWorld(true);
@@ -478,40 +725,118 @@ export function Viewport({
         (-(e.clientY - rect.top) / rect.height) * 2 + 1,
       );
       ray.setFromCamera(pointer, camera);
-      let node: THREE.Object3D | undefined = ray.intersectObjects(
-        pickables,
-        true,
-      )[0]?.object;
+      let node: THREE.Object3D | undefined = ray.intersectObjects(pickables, true)[0]?.object;
       while (node && !node.userData.objectId) node = node.parent ?? undefined;
       if (node) latest.current.onDoubleSelect(node.userData.objectId);
     };
     renderer.domElement.addEventListener("dblclick", onDouble);
+    renderer.domElement.addEventListener("pointermove", onMove);
     const resize = () => {
       const width = container.clientWidth,
         height = Math.max(container.clientHeight, 200);
       renderer.setSize(width, height);
-      camera.aspect = width / height;
+      if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        const ortho = camera as THREE.OrthographicCamera,
+          aspect = width / height;
+        ortho.left = -span * aspect;
+        ortho.right = span * aspect;
+        ortho.top = span;
+        ortho.bottom = -span;
+      } else (camera as THREE.PerspectiveCamera).aspect = width / height;
       camera.updateProjectionMatrix();
     };
+    const cleanupExtras = extras?.({ world, roots, camera, renderer });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
-    let last = performance.now(),
+    const started = performance.now();
+    let last = started,
       frames = 0;
+    // Lens overlays, view override and sun from the bridge.
+    const overlayGroup = new THREE.Group();
+    world.add(overlayGroup);
+    const sun = new THREE.DirectionalLight(0xfff4e0, 3);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const extent = Math.max(scene.bounds.width, scene.bounds.depth);
+    Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 0.5, far: extent * 6 });
+    world.add(sun, sun.target);
+    let seenVersion = -1;
+    const syncBridge = () => {
+      const b = viewportBridge.get();
+      if (b.version === seenVersion) return;
+      seenVersion = b.version;
+      for (const child of overlayGroup.children.slice()) {
+        overlayGroup.remove(child);
+        disposeObject(child);
+      }
+      for (const make of Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
+      sun.visible = !!b.sun;
+      light.visible = !b.sun;
+      if (b.sun) {
+        const d = b.sun.direction;
+        sun.position.set(d.x * extent * 2, d.y * extent * 2, d.z * extent * 2);
+        sun.intensity = d.y > 0 ? 3 : 0;
+        const arc = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(b.sun.arc.map((p) => new THREE.Vector3(p.x * extent, p.y * extent, p.z * extent))),
+          new THREE.LineBasicMaterial({ color: 0xe9c97c }),
+        );
+        const marker = new THREE.Mesh(new THREE.SphereGeometry(extent * 0.03), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
+        marker.position.set(d.x * extent, d.y * extent, d.z * extent);
+        overlayGroup.add(arc, marker);
+      }
+    };
+    viewportBridge.registerCapture(() => {
+      renderer.render(world, camera);
+      return renderer.domElement.toDataURL("image/png");
+    });
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
-      orbit.update();
+      syncBridge();
+      const view = viewportBridge.get().view;
+      // Lens view overrides are perspective shots. The plan camera stays orthographic.
+      if (view && camera instanceof THREE.PerspectiveCamera) {
+        orbit.enabled = false;
+        camera.position.set(view.position.x, view.position.y, view.position.z);
+        camera.rotation.set(
+          THREE.MathUtils.degToRad(view.rotation.x),
+          THREE.MathUtils.degToRad(view.rotation.y),
+          THREE.MathUtils.degToRad(view.rotation.z),
+          "ZYX",
+        );
+        if (camera.fov !== view.fov) {
+          camera.fov = view.fov;
+          camera.updateProjectionMatrix();
+        }
+      } else {
+        if (!dragging) orbit.enabled = true;
+        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== 45) {
+          camera.fov = 45;
+          camera.updateProjectionMatrix();
+        }
+        orbit.update();
+      }
       if (selectionHelper && controls?.object) selectionHelper.box.setFromObject(controls.object);
       renderer.render(world, camera);
       placeMarkers();
+      if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
       frames++;
       const now = performance.now();
       if (now - last > 750) {
         const angle = (orbit.getAzimuthalAngle() * 180) / Math.PI;
         setStats(
-          `${Math.round((frames * 1000) / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris · orbit ${angle.toFixed(0)}°`,
+          plan
+            ? `${Math.round((frames * 1000) / (now - last))} fps · plan`
+            : `${Math.round((frames * 1000) / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris · orbit ${angle.toFixed(0)}°`,
         );
+        if (plan) {
+          const ortho = camera as THREE.OrthographicCamera;
+          setMetrePixels(
+            renderer.domElement.clientHeight /
+              ((ortho.top - ortho.bottom) / ortho.zoom),
+          );
+        }
         frames = 0;
         last = now;
       }
@@ -535,26 +860,32 @@ export function Viewport({
           root.localToWorld(projected);
         }
         projected.project(camera);
-        const visible = projected.z > -1 && projected.z < 1;
-        el.style.display = visible ? "" : "none";
+        el.style.display = projected.z > -1 && projected.z < 1 ? "" : "none";
         el.style.transform = `translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px) translate(-50%, -100%)`;
       }
     }
     render();
     return () => {
       disposed = true;
-      abort.abort();
-      cameraState.current = {
-        position: camera.position.clone(),
-        target: orbit.target.clone(),
-      };
-      cancelAnimationFrame(frame);
       live.current = undefined;
+      abort.abort();
+      worldDisposers.forEach((d) => d());
+      viewportBridge.registerCapture(null);
+      // A lens view override is temporary; keep the orbit the user left.
+      if (!viewportBridge.get().view)
+        cameraState.current = {
+          position: camera.position.clone(),
+          target: orbit.target.clone(),
+          ...(plan ? { zoom: camera.zoom } : {}),
+        } as typeof cameraState.current;
+      if (typeof cleanupExtras === "function") cleanupExtras();
+      cancelAnimationFrame(frame);
       observer.disconnect();
       controls?.dispose();
       orbit.dispose();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("dblclick", onDouble);
       disposeObject(world);
       renderer.dispose();
@@ -566,20 +897,28 @@ export function Viewport({
     tool,
     readOnly,
     disabled,
+    view,
+    drawKind,
+    transformLocked,
+    extras,
+    cameraPose ? JSON.stringify(cameraPose) : "",
     isolatedId,
     hoveredId,
     explode,
   ]);
   useEffect(() => {
     const three = live.current;
-    if (!view || !three) return;
-    three.camera.position.set(view.position.x, view.position.y, view.position.z);
-    three.orbit.target.set(view.target.x, view.target.y, view.target.z);
+    if (!goTo || !three) return;
+    three.camera.position.set(goTo.position.x, goTo.position.y, goTo.position.z);
+    three.orbit.target.set(goTo.target.x, goTo.target.y, goTo.target.z);
     three.orbit.update();
-  }, [view?.key]);
+  }, [goTo?.key]);
+  const settings = blockoutSettings(scene);
+  const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
+  const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[300px]" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[300px] overflow-hidden" aria-label="Scene viewport">
       <div ref={host} className="absolute inset-0" />
       {markers && markers.length > 0 && (
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -603,6 +942,10 @@ export function Viewport({
           ))}
         </div>
       )}
+      {bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
+      {bridge.view && !bridge.view.aspect && bridge.view.label && (
+        <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
+      )}
       {error && (
         <p
           role="alert"
@@ -613,7 +956,11 @@ export function Viewport({
       )}
       <div className="absolute bottom-3 left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1">
         <p>{stats}</p>
-        <p>Y up · metre grid · scale figure 1.75 m</p>
+        <p>
+          {plan
+            ? "Plan · 1 m grid, 5 m majors"
+            : "Y up · metre grid · scale figure 1.75 m"}
+        </p>
         {box && (
           <p>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
@@ -629,6 +976,66 @@ export function Viewport({
           </p>
         )}
       </div>
+      {plan && bar > 0 && (
+        <div
+          className="absolute bottom-3 right-3 pointer-events-none text-[11px] font-mono text-gray-300"
+          aria-label="Scale bar"
+        >
+          <div
+            className="h-1.5 border border-gray-300 border-t-0"
+            style={{ width: bar * metrePixels }}
+          />
+          <span>{formatLength(bar)}</span>
+        </div>
+      )}
+      {plan && scene.discipline === "architecture" && (
+        <div
+          className="absolute top-3 right-3 pointer-events-none text-[11px] font-mono text-gray-200 flex flex-col items-center"
+          aria-label={`North arrow, ${settings.northAngle.toFixed(0)} degrees`}
+        >
+          <svg
+            width="28"
+            height="28"
+            viewBox="-14 -14 28 28"
+            style={{ transform: `rotate(${settings.northAngle}deg)` }}
+          >
+            <path d="M0 -12 L6 8 L0 4 L-6 8 Z" fill="currentColor" />
+          </svg>
+          N
+        </div>
+      )}
+      {drawing && (
+        <div
+          role="status"
+          className="absolute pointer-events-none bg-background/90 border px-2 py-1 text-[11px] font-mono"
+          style={{ left: drawing.left, top: drawing.top }}
+        >
+          {formatLength(drawing.width)} × {formatLength(drawing.depth)}
+          <span className="ml-2 text-amber-400">
+            {drawing.snap === "edge" ? "◆ edge" : "◇ grid"}
+          </span>
+        </div>
+      )}
+      {scene.objects.some((o) => o.kind === "world" && o.visible) && !plan && (
+        <div
+          aria-label="Viewport legend"
+          className="absolute bottom-16 right-3 bg-background/90 border px-2 py-1 text-[11px] font-mono space-y-0.5 pointer-events-none"
+        >
+          <p>
+            <span className="inline-block w-2 h-2 rounded-full bg-sky-300 mr-2" />
+            Splat · {scene.objects.filter((o) => o.kind === "world" && o.visible).map((o) => o.name).join(", ")}
+          </p>
+          <p>
+            <span className="inline-block w-2 h-2 bg-zinc-400 mr-2" />
+            Mesh · {scene.objects.filter((o) => o.kind !== "world").length} objects
+          </p>
+          {worldNotes.map((n, i) => (
+            <p key={i} className="text-amber-400">
+              {n}
+            </p>
+          ))}
+        </div>
+      )}
       {assetErrors.length > 0 && (
         <div
           role="alert"
@@ -639,6 +1046,89 @@ export function Viewport({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+/** The longest round length (1, 2, 5 × 10ⁿ m) that fits in about 120 px. */
+export function scaleBarLength(pixelsPerMetre: number) {
+  const target = 120 / pixelsPerMetre;
+  const power = 10 ** Math.floor(Math.log10(target));
+  for (const step of [5, 2, 1]) if (step * power <= target) return step * power;
+  return power;
+}
+/** Dash-dot line along a segment: 0.6 m dash, 0.15 m gap, 0.05 m dot. */
+function dashDot(from: THREE.Vector3, to: THREE.Vector3, color: number) {
+  const points: THREE.Vector3[] = [],
+    length = from.distanceTo(to),
+    dir = to.clone().sub(from).normalize();
+  const pattern = [0.6, 0.15, 0.05, 0.15];
+  for (let t = 0, i = 0; t < length; t += pattern[i % 4], i++)
+    if (i % 2 === 0)
+      points.push(
+        from.clone().addScaledVector(dir, t),
+        from.clone().addScaledVector(dir, Math.min(length, t + pattern[i % 4])),
+      );
+  return new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(points),
+    new THREE.LineBasicMaterial({ color }),
+  );
+}
+function label(text: string, color = "#e9c97c") {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 64;
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.font = "bold 40px monospace";
+    context.fillStyle = color;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(text, 64, 32);
+  }
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }),
+  );
+  sprite.scale.set(1.6, 0.8, 1);
+  return sprite;
+}
+/** Stage scenes draw CL and SL as labelled dash-dot lines (#7). */
+function addPlanOverlays(world: THREE.Scene, scene: Scene) {
+  if (scene.discipline !== "stage") return;
+  const settings = blockoutSettings(scene),
+    w = scene.bounds.width / 2,
+    d = scene.bounds.depth / 2,
+    y = 0.01;
+  const cl = dashDot(
+    new THREE.Vector3(settings.centreLine, y, -d),
+    new THREE.Vector3(settings.centreLine, y, d),
+    0xe9c97c,
+  );
+  const sl = dashDot(
+    new THREE.Vector3(-w, y, settings.settingLine),
+    new THREE.Vector3(w, y, settings.settingLine),
+    0xe9c97c,
+  );
+  const clLabel = label("CL");
+  clLabel.position.set(settings.centreLine, y, -d - 0.8);
+  const slLabel = label("SL");
+  slLabel.position.set(w + 1, y, settings.settingLine);
+  world.add(cl, sl, clLabel, slLabel);
+}
+/**
+ * The camera frame at the shot's aspect ratio, letterboxed in the viewport,
+ * with centre guides and safe areas. Safe areas are drawn at 93% (action) and
+ * 90% (title), this build's choice pending the open question on #15.
+ */
+function FrameGuides({ aspect, label }: { aspect: number; label?: string }) {
+  return (
+    <div className="absolute inset-0 pointer-events-none flex items-center justify-center" data-testid="frame-guides">
+      <div className="relative w-full max-h-full border border-emerald-300/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]" style={{ aspectRatio: String(aspect) }}>
+        <div className="absolute inset-[3.5%] border border-dashed border-white/40" title="Action safe 93%" />
+        <div className="absolute inset-[5%] border border-dotted border-white/30" title="Title safe 90%" />
+        <div className="absolute left-1/2 top-0 bottom-0 border-l border-white/20" />
+        <div className="absolute top-1/2 left-0 right-0 border-t border-white/20" />
+        {label && <p className="absolute top-1 left-2 text-[11px] font-mono text-white/90">{label}</p>}
+      </div>
     </div>
   );
 }

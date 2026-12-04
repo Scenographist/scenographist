@@ -1,7 +1,8 @@
 /**
  * Bindings available to every Worker request.
  *
- * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY)
+ * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
+ * TRIPO_API_KEY, WORLDLABS_API_KEY)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -48,6 +49,10 @@ export interface Env {
 
   /** Third-party text/image-to-3D provider (Meshy). */
   MESHY_API_KEY?: string;
+  /** Second mesh provider (Tripo v3, #9). Runs only once its register row is confirmed. */
+  TRIPO_API_KEY?: string;
+  /** World Labs World API (#12). Runs only once its register row is confirmed. */
+  WORLDLABS_API_KEY?: string;
 
   /** Optional AI Gateway id; when set, Workers AI calls are routed through it. */
   AI_GATEWAY_ID?: string;

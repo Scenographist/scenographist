@@ -1,0 +1,59 @@
+/**
+ * Command rail routes (#11). Propose calls Workers AI and is rate-limited like
+ * /api/generate; apply re-plans and prices on the server; undo reverses the
+ * command's batch from the #3 log. Another user's ids return 404.
+ */
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import { parseBody } from "./projects";
+import { rateLimit } from "../middleware/rateLimit";
+import { ownedScene } from "../services/scene";
+import {
+  applyCommand,
+  defaultCommandModel,
+  listCommands,
+  proposeCommand,
+  undoCommand,
+  type CommandModel,
+} from "../services/sceneCommands";
+import { toolCallSchema } from "../../shared/scene-tools";
+
+const instruction = z.string().trim().min(1).max(2000);
+const proposeSchema = z
+  .object({ instruction, mentions: z.array(z.string().min(1).max(100)).max(50).optional() })
+  .strict();
+const applySchema = z
+  .object({ instruction, calls: z.array(toolCallSchema).min(1).max(50) })
+  .strict();
+const empty = z.object({}).strict();
+const body = async (c: { req: { json: () => Promise<unknown> } }) =>
+  (await c.req.json().catch(() => ({}))) ?? {};
+
+export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
+  const commands = new Hono<AppEnv>();
+  commands.use("/api/scenes/:id/commands/propose", rateLimit("RL_GENERATION"));
+
+  commands.post("/api/scenes/:id/commands/propose", async (c) => {
+    const input = await parseBody(await c.req.json().catch(() => null), proposeSchema);
+    await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    return c.json(await proposeCommand(c.env, c.get("userId"), c.req.param("id"), input, model));
+  });
+
+  commands.post("/api/scenes/:id/commands/apply", async (c) => {
+    const input = await parseBody(await c.req.json().catch(() => null), applySchema);
+    await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    return c.json(await applyCommand(c.env, c.get("userId"), c.req.param("id"), input), 201);
+  });
+
+  commands.get("/api/scenes/:id/commands", async (c) => {
+    await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    return c.json({ commands: await listCommands(c.env, c.get("userId"), c.req.param("id")) });
+  });
+
+  commands.post("/api/commands/:id/undo", async (c) => {
+    await parseBody(await body(c), empty);
+    return c.json(await undoCommand(c.env, c.get("userId"), c.req.param("id")));
+  });
+  return commands;
+}

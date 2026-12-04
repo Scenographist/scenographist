@@ -1,0 +1,662 @@
+/**
+ * Command rail (#11). A natural-language request becomes tool calls from
+ * shared/scene-tools.ts; planCommands checks and prices them without saving.
+ * Apply re-plans on the server against the scene as it is now, ignoring any
+ * cost, before value or provenance the client sent, and sends the operations
+ * to the scene's Durable Object as one batch with source "rail". Undo reads
+ * the #3 log; no operation or inverse is stored here.
+ */
+import { z } from "zod";
+import type { Env } from "../env";
+import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
+import { id, now, objectId as newObjectId } from "../lib/ids";
+import { gatewayOptions } from "./generation";
+import { readScene, createTake } from "./takes";
+import { writeScene, sceneRequest } from "./scene";
+import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
+import { quoteJob } from "./jobs";
+import {
+  applyOps,
+  blockoutSettings,
+  SceneValidationError,
+  validateScene,
+  type Scene,
+  type SceneLog,
+  type SceneObject,
+  type SceneObjectInput,
+  type SceneOp,
+  type SceneViolation,
+} from "../../shared/scene";
+import {
+  callTarget,
+  parseToolCall,
+  sceneListing,
+  sceneTools,
+  type ToolCall,
+} from "../../shared/scene-tools";
+import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
+
+/* ------------------------------------------------------------------ rows */
+
+export interface Change {
+  field: string;
+  before: number | string | null;
+  after: number | string | null;
+  unit: "m" | "°" | null;
+}
+interface RowBase {
+  /** Index of the call in the request; the client sends selected calls back. */
+  index: number;
+  call: ToolCall;
+  tool: string;
+  objectId: string;
+  objectName: string;
+}
+export interface OperationRow extends RowBase {
+  kind: "operation";
+  op: SceneOp | null;
+  changes: Change[];
+  credits: number;
+  free: boolean;
+  summary: string;
+}
+export interface BlockedRow extends RowBase {
+  kind: "blocked";
+  reason: string;
+  violation: SceneViolation | null;
+}
+export interface ChoiceRow {
+  kind: "choice";
+  phrase: string;
+  candidates: { id: string; name: string }[];
+}
+export type PlanRow = OperationRow | BlockedRow | ChoiceRow;
+export interface Ambiguity {
+  phrase: string;
+  candidates: string[];
+}
+export interface PlanContext {
+  /** Credits for a regenerate call on an object at a quality. */
+  regenerateCredits: (objectId: string, quality: Quality) => number;
+  newId?: () => string;
+}
+
+const length = (v: number) => `${v.toFixed(1)} m`;
+const formatValue = (c: Change, v: Change["before"]) =>
+  v === null ? "none" : typeof v === "number" ? (c.unit === "°" ? `${v.toFixed(0)}°` : length(v)) : v;
+export function describeChange(c: Change) {
+  if (c.before === null && c.field === "added") return `added ${c.after}`;
+  if (c.field === "removed") return "removed";
+  return `${c.field} ${formatValue(c, c.before)} to ${formatValue(c, c.after)}`;
+}
+export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "changes" | "credits">) {
+  const changes = row.changes.map(describeChange).filter((s) => s !== "removed");
+  return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObject | undefined): Change[] {
+  switch (op.type) {
+    case "move": {
+      const labels = { x: "x", y: "height", z: "z" } as const;
+      return (["x", "y", "z"] as const)
+        .filter((k) => !near(before!.position[k], after!.position[k]))
+        .map((k) => ({ field: labels[k], before: before!.position[k], after: after!.position[k], unit: "m" as const }));
+    }
+    case "resize":
+      return (["width", "depth", "height"] as const)
+        .filter((k) => !near(before!.size[k], after!.size[k]))
+        .map((k) => ({ field: k, before: before!.size[k], after: after!.size[k], unit: "m" as const }));
+    case "rotate":
+      return (["x", "y", "z"] as const)
+        .filter((k) => !near(before!.rotation[k], after!.rotation[k]))
+        .map((k) => ({ field: `rotation ${k}`, before: before!.rotation[k], after: after!.rotation[k], unit: "°" as const }));
+    case "set material":
+      return [{ field: "material", before: before!.material, after: after!.material, unit: null }];
+    case "add": {
+      const s = after!.size;
+      return [
+        {
+          field: "added",
+          before: null,
+          after: `${after!.kind} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
+          unit: null,
+        },
+      ];
+    }
+    case "remove":
+      return [{ field: "removed", before: before!.name, after: null, unit: null }];
+    default:
+      return [];
+  }
+}
+
+const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
+
+/**
+ * Check and price tool calls against a scene without saving. Calls that fail
+ * their tool schema are discarded; calls naming a missing object, or whose
+ * result the shared validator refuses, become blocked rows carrying the typed
+ * violation. Each call is checked on its own against the scene, so unchecking
+ * one row never changes another.
+ */
+export function planCommands(
+  scene: Scene,
+  rawCalls: unknown[],
+  ambiguity: Ambiguity | null,
+  context: PlanContext,
+): { rows: PlanRow[]; discarded: number } {
+  const rows: PlanRow[] = [];
+  let discarded = 0;
+  const existing = new Set(validateScene(scene).map(violationKey));
+  const byId = new Map(scene.objects.map((o) => [o.id, o]));
+  const ambiguous = new Set<string>();
+  if (ambiguity) {
+    const candidates = ambiguity.candidates
+      .map((id) => byId.get(id))
+      .filter((o): o is SceneObject => !!o)
+      .map((o) => ({ id: o.id, name: o.name }));
+    if (candidates.length) {
+      rows.push({ kind: "choice", phrase: ambiguity.phrase, candidates });
+      // Nothing acts on an ambiguous object until one is chosen.
+      if (candidates.length > 1) for (const c of candidates) ambiguous.add(c.id);
+    }
+  }
+  const newId = context.newId ?? newObjectId;
+
+  rawCalls.forEach((raw, index) => {
+    const parsed = parseToolCall(raw);
+    if (!parsed) {
+      discarded++;
+      return;
+    }
+    const { tool, input } = parsed;
+    const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
+    const target = callTarget(input);
+    if (target && ambiguous.has(target)) {
+      discarded++;
+      return;
+    }
+    const object = target ? byId.get(target) : undefined;
+    const blocked = (objectId: string, objectName: string, violation: SceneViolation | null, reason?: string) =>
+      rows.push({
+        kind: "blocked",
+        index,
+        call,
+        tool: tool.name,
+        objectId,
+        objectName,
+        violation,
+        reason: reason ?? violation?.message ?? "Refused",
+      });
+
+    if (tool.operation === null) {
+      // regenerate: not a scene operation; it starts one job.
+      if (!object)
+        return blocked(target ?? "", target ?? "unknown object", {
+          code: "invalid-operation",
+          message: `Object not found: ${target}`,
+          objectIds: target ? [target] : [],
+        });
+      if (UNDRESSED_KINDS.has(object.kind))
+        return blocked(object.id, object.name, null, `${object.name} is a ${object.kind} and is not generated`);
+      const quality = (input.quality as Quality) ?? "draft";
+      let credits: number;
+      try {
+        credits = context.regenerateCredits(object.id, quality);
+      } catch (e) {
+        return blocked(object.id, object.name, null, e instanceof Error ? e.message : "No price");
+      }
+      const changes: Change[] = [
+        { field: "model", before: object.status, after: `new ${quality} candidate`, unit: null },
+      ];
+      const row = { tool: tool.name, objectName: object.name, changes, credits };
+      rows.push({
+        kind: "operation",
+        index,
+        call,
+        tool: tool.name,
+        objectId: object.id,
+        objectName: object.name,
+        op: null,
+        changes,
+        credits,
+        free: false,
+        summary: rowSummary(row),
+      });
+      return;
+    }
+
+    const op = tool.toOp!(input, newId);
+    if (op.type === "add") call.input = { ...input, id: op.object.id };
+    const opId = op.type === "add" ? op.object.id : target!;
+    if (op.type !== "add" && !object)
+      return blocked(opId, opId, {
+        code: "invalid-operation",
+        message: `Object not found: ${opId}`,
+        objectIds: [opId],
+      });
+    let next: Scene;
+    try {
+      next = applyOps(scene, [op]);
+    } catch (e) {
+      if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
+      return blocked(opId, object?.name ?? opId, {
+        code: "invalid-operation",
+        message: e instanceof Error ? e.message : "Invalid operation",
+        objectIds: [opId],
+      });
+    }
+    const added = validateScene(next).filter((v) => !existing.has(violationKey(v)));
+    if (added.length) {
+      const own = added.find((v) => v.objectIds?.includes(opId)) ?? added[0];
+      return blocked(opId, object?.name ?? (op.type === "add" ? op.object.name : opId), own);
+    }
+    const after = next.objects.find((o) => o.id === opId);
+    const changes = changesOf(op, object, after);
+    const objectName = object?.name ?? after!.name;
+    rows.push({
+      kind: "operation",
+      index,
+      call,
+      tool: tool.name,
+      objectId: opId,
+      objectName,
+      op,
+      changes,
+      credits: 0,
+      free: true,
+      summary: rowSummary({ tool: tool.name, objectName, changes, credits: 0 }),
+    });
+  });
+  return { rows, discarded };
+}
+
+/* ----------------------------------------------------------------- model */
+
+export const COMMAND_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+export interface CommandModelRequest {
+  instruction: string;
+  mentions: string[];
+  scene: {
+    discipline: string;
+    bounds: Scene["bounds"];
+    structureLocked: boolean;
+    objects: ReturnType<typeof sceneListing>;
+  };
+  tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
+}
+export type CommandModel = (env: Env, request: CommandModelRequest) => Promise<unknown>;
+
+export const modelOutputSchema = z.object({
+  calls: z.array(z.unknown()).max(50),
+  ambiguity: z
+    .object({ phrase: z.string().min(1).max(200), candidates: z.array(z.string().max(100)).max(20) })
+    .nullable()
+    .optional(),
+});
+
+/** The tool list sent to the model; the same registry apply validates against. */
+export function modelTools() {
+  return sceneTools.map((t) => ({ name: t.name, description: t.description, input_schema: t.jsonSchema }));
+}
+export const COMMAND_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    calls: {
+      type: "array",
+      items: {
+        anyOf: sceneTools.map((t) => ({
+          type: "object",
+          properties: { tool: { type: "string", enum: [t.name] }, input: t.jsonSchema },
+          required: ["tool", "input"],
+          additionalProperties: false,
+        })),
+      },
+    },
+    ambiguity: {
+      type: ["object", "null"],
+      properties: {
+        phrase: { type: "string" },
+        candidates: { type: "array", items: { type: "string" } },
+      },
+      required: ["phrase", "candidates"],
+      additionalProperties: false,
+    },
+  },
+  required: ["calls"],
+  additionalProperties: false,
+};
+const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
+Reply with JSON only: {"calls":[{"tool":name,"input":{...}}],"ambiguity":null}.
+Use only the listed tools and object ids from the scene listing. Lengths are metres,
+rotations degrees. position is the box centre; "height" of an object usually means
+its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
+its position.y. Objects in "mentions" are the ones the designer picked with @.
+If a phrase could mean more than one object, return no call for it and set
+"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
+
+export const defaultCommandModel: CommandModel = async (env, request) => {
+  const result = await env.AI.run(
+    COMMAND_MODEL,
+    {
+      messages: [
+        { role: "system", content: COMMAND_SYSTEM },
+        { role: "user", content: JSON.stringify(request) },
+      ],
+      max_tokens: 2048,
+      response_format: { type: "json_schema", json_schema: COMMAND_JSON_SCHEMA },
+    },
+    gatewayOptions({ env }),
+  );
+  const response = (result as { response?: unknown }).response;
+  return typeof response === "string" ? JSON.parse(response) : response;
+};
+
+/* -------------------------------------------------------------- services */
+
+/** Prices for every regenerate call, looked up before the pure planner runs. */
+async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
+  const prices = new Map<string, number>();
+  for (const raw of calls) {
+    const parsed = parseToolCall(raw);
+    if (parsed?.tool.name !== "regenerate") continue;
+    const target = callTarget(parsed.input);
+    const quality = (parsed.input.quality as Quality) ?? "draft";
+    if (!target || !scene.objects.some((o) => o.id === target)) continue;
+    try {
+      prices.set(`${target}:${quality}`, await candidateCredits(env, userId, scene.id, target, quality));
+    } catch {
+      // Left unpriced; the planner blocks the row.
+    }
+  }
+  return {
+    regenerateCredits: (objectId, quality) => {
+      const credits = prices.get(`${objectId}:${quality}`);
+      if (credits === undefined) throw new Error("No price for this generation");
+      return credits;
+    },
+  };
+}
+
+export async function proposeCommand(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  input: { instruction: string; mentions?: string[] },
+  model: CommandModel = defaultCommandModel,
+) {
+  const scene = await readScene(env, userId, sceneId);
+  const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
+  let raw: unknown;
+  try {
+    raw = await model(env, {
+      instruction: input.instruction,
+      mentions,
+      scene: {
+        discipline: scene.discipline,
+        bounds: scene.bounds,
+        structureLocked: blockoutSettings(scene).structureLocked,
+        objects: sceneListing(scene.objects),
+      },
+      tools: modelTools(),
+    });
+  } catch (error) {
+    console.error("Command model failed:", error);
+    throw serviceUnavailable("The command model is unavailable; try again");
+  }
+  const output = modelOutputSchema.safeParse(raw);
+  // A command never falls back to a guess.
+  if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
+  const context = await planContext(env, userId, scene, output.data.calls);
+  const plan = planCommands(scene, output.data.calls, output.data.ambiguity ?? null, context);
+  return { revision: scene.revision, ...plan };
+}
+
+export interface CommandRecord {
+  id: string;
+  sceneId: string;
+  instruction: string;
+  batchRevision: number | null;
+  undoRevision: number | null;
+  creditsCharged: number;
+  takeId: string | null;
+  createdAt: string;
+  undoneAt: string | null;
+}
+interface CommandRow {
+  id: string;
+  scene_id: string;
+  instruction: string;
+  batch_revision: number | null;
+  undo_revision: number | null;
+  credits_charged: number;
+  take_id: string | null;
+  created_at: string;
+  undone_at: string | null;
+}
+const toCommand = (r: CommandRow): CommandRecord => ({
+  id: r.id,
+  sceneId: r.scene_id,
+  instruction: r.instruction,
+  batchRevision: r.batch_revision,
+  undoRevision: r.undo_revision,
+  creditsCharged: r.credits_charged,
+  takeId: r.take_id,
+  createdAt: r.created_at,
+  undoneAt: r.undone_at,
+});
+
+async function sceneError(response: Response, fallback: string) {
+  const body = (await response.json().catch(() => ({}))) as { error?: string; details?: unknown };
+  return new ApiError(response.status as 422, body.error ?? fallback, body.details);
+}
+
+/**
+ * Apply the selected calls as one batch with source "rail", start one job per
+ * regenerate row, save one take and record the command.
+ */
+export async function applyCommand(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  input: { instruction: string; calls: ToolCall[] },
+) {
+  const scene = await readScene(env, userId, sceneId);
+  const context = await planContext(env, userId, scene, input.calls);
+  const { rows, discarded } = planCommands(scene, input.calls, null, context);
+  if (discarded) throw badRequest("A selected call does not match its tool");
+  const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
+  if (blocked.length)
+    throw new ApiError(
+      422,
+      blocked[0].reason,
+      blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
+    );
+  const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
+  const ops = operations.flatMap((r) => (r.op ? [r.op] : []));
+  const regenerate = operations.filter((r) => !r.op);
+  // Refuse before any write when a provider is not configured.
+  for (const r of regenerate) {
+    const object = dressableObject(scene, r.objectId);
+    const quality = (r.call.input.quality as Quality) ?? "draft";
+    quoteJob(env, {
+      kind: "object",
+      provider: await candidateProvider(env, userId, scene.id, object.id, quality),
+      quality,
+    } as never);
+  }
+
+  let batchRevision: number | null = null;
+  let current = scene;
+  if (ops.length) {
+    const response = await writeScene(env, userId, sceneId, { baseRevision: scene.revision, ops }, "rail", "drawn");
+    if (!response.ok) throw await sceneError(response, "The scene refused the command");
+    current = (await response.json()) as Scene;
+    batchRevision = current.revision;
+  }
+  const jobs = [];
+  for (const r of regenerate) {
+    const object = current.objects.find((o) => o.id === r.objectId);
+    if (!object) continue;
+    jobs.push(
+      await newCandidate(env, userId, current, object, {
+        quality: (r.call.input.quality as Quality) ?? "draft",
+        ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
+      }),
+    );
+  }
+  const creditsCharged = jobs.reduce((s, j) => s + (j.costCredits ?? 0), 0);
+  const summary = operations.map((r) => r.summary).join("; ");
+  const take = await createTake(env, userId, sceneId, {
+    name: input.instruction.slice(0, 200),
+    summary: summary.slice(0, 300),
+  });
+  const commandId = id("cmd"),
+    createdAt = now();
+  await env.DB.prepare(
+    `INSERT INTO scene_commands (id, scene_id, user_id, instruction, batch_revision, credits_charged, take_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(commandId, sceneId, userId, input.instruction, batchRevision, creditsCharged, take.id, createdAt)
+    .run();
+  return {
+    command: await getCommand(env, userId, commandId),
+    summary,
+    takeId: take.id,
+    takeName: take.name,
+    jobs: jobs.map((j) => j.id),
+    rows: operations.map(({ op: _op, ...r }) => r),
+  };
+}
+
+async function commandRow(env: Env, userId: string, commandId: string) {
+  const row = await env.DB.prepare("SELECT * FROM scene_commands WHERE id = ? AND user_id = ?")
+    .bind(commandId, userId)
+    .first<CommandRow>();
+  if (!row) throw notFound("Command not found");
+  return row;
+}
+export async function getCommand(env: Env, userId: string, commandId: string) {
+  return toCommand(await commandRow(env, userId, commandId));
+}
+export async function listCommands(env: Env, userId: string, sceneId: string) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM scene_commands WHERE scene_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 50",
+  )
+    .bind(sceneId, userId)
+    .all<CommandRow>();
+  return results.map(toCommand);
+}
+
+/** Locks only refuse edits; replaying history ignores them. */
+function unlocked(scene: Scene): Scene {
+  const next = structuredClone(scene);
+  for (const o of next.objects) o.locked = false;
+  if (next.settings.blockout) next.settings.blockout = { ...blockoutSettings(next), structureLocked: false };
+  return next;
+}
+export function replay(snapshot: Scene, entries: Pick<SceneLog, "ops">[]): Scene {
+  let scene = unlocked(snapshot);
+  for (const entry of entries) scene = unlocked(applyOps(scene, entry.ops));
+  return scene;
+}
+
+const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The operations that return each object the batch touched to its state
+ * before the batch: position, size, rotation and material, and presence.
+ */
+export function inverseOps(before: Scene, current: Scene, batch: SceneOp[]): SceneOp[] {
+  const ids = [...new Set(batch.map(opTarget).filter((id): id is string => !!id))];
+  const prev = new Map(before.objects.map((o) => [o.id, o]));
+  const now = new Map(current.objects.map((o) => [o.id, o]));
+  const removes: SceneOp[] = [],
+    adds: SceneOp[] = [],
+    edits: SceneOp[] = [];
+  for (const id of ids) {
+    const a = prev.get(id),
+      b = now.get(id);
+    if (!a && b) removes.push({ type: "remove", id });
+    else if (a && !b) {
+      const { provenance: _p, ...object } = a;
+      adds.push({ type: "add", object: object as SceneObjectInput });
+    } else if (a && b) {
+      if (!same(a.position, b.position)) edits.push({ type: "move", id, position: a.position });
+      if (!same(a.size, b.size)) edits.push({ type: "resize", id, size: a.size });
+      if (!same(a.rotation, b.rotation)) edits.push({ type: "rotate", id, rotation: a.rotation });
+      if (a.material !== b.material) edits.push({ type: "set material", id, material: a.material });
+    }
+  }
+  // Parents before children when re-adding.
+  const order = before.objects.map((o) => o.id);
+  adds.sort(
+    (x, y) =>
+      order.indexOf((x as { object: { id: string } }).object.id) -
+      order.indexOf((y as { object: { id: string } }).object.id),
+  );
+  return [...removes, ...adds, ...edits];
+}
+
+/**
+ * Undo: rebuild the scene before the batch from the latest take at or before
+ * it plus the #3 log, then send the inverse as one new batch with source
+ * "rail". A second undo returns 409, as does a batch that has left the log.
+ * Credits spent on regenerate rows are not refunded and their jobs remain.
+ */
+export async function undoCommand(env: Env, userId: string, commandId: string) {
+  const row = await commandRow(env, userId, commandId);
+  if (row.undone_at) throw new ApiError(409, "Command was already undone");
+  const claim = await env.DB.prepare(
+    "UPDATE scene_commands SET undone_at = ? WHERE id = ? AND user_id = ? AND undone_at IS NULL",
+  )
+    .bind(now(), row.id, userId)
+    .run();
+  if (!claim.meta.changes) throw new ApiError(409, "Command was already undone");
+  try {
+    const current = await readScene(env, userId, row.scene_id);
+    let undoRevision = current.revision;
+    if (row.batch_revision !== null) {
+      const batchRevision = row.batch_revision;
+      const take = await env.DB.prepare(
+        "SELECT snapshot, scene_revision FROM takes WHERE scene_id = ? AND user_id = ? AND scene_revision < ? ORDER BY scene_revision DESC LIMIT 1",
+      )
+        .bind(row.scene_id, userId, batchRevision)
+        .first<{ snapshot: string; scene_revision: number }>();
+      const tooOld = new ApiError(409, "This command has left the scene's history; restore a take instead");
+      if (!take) throw tooOld;
+      const response = await sceneRequest(env, userId, row.scene_id, `/log?since=${take.scene_revision}`);
+      if (!response.ok) throw await sceneError(response, "Could not read the scene history");
+      const log = ((await response.json()) as SceneLog[]).filter((e) => e.revision <= batchRevision);
+      const expected = batchRevision - take.scene_revision;
+      if (log.length !== expected || log.some((e, i) => e.revision !== take.scene_revision + 1 + i)) throw tooOld;
+      const batch = log[log.length - 1];
+      if (batch.source !== "rail") throw tooOld;
+      const before = replay(JSON.parse(take.snapshot) as Scene, log.slice(0, -1));
+      const ops = inverseOps(before, current, batch.ops);
+      if (ops.length) {
+        const write = await writeScene(
+          env,
+          userId,
+          row.scene_id,
+          { baseRevision: current.revision, ops },
+          "rail",
+          "drawn",
+        );
+        if (!write.ok) throw await sceneError(write, "The scene refused the undo");
+        undoRevision = ((await write.json()) as Scene).revision;
+      }
+    }
+    await env.DB.prepare("UPDATE scene_commands SET undo_revision = ? WHERE id = ? AND user_id = ?")
+      .bind(undoRevision, row.id, userId)
+      .run();
+    return { command: await getCommand(env, userId, row.id), scene: await readScene(env, userId, row.scene_id) };
+  } catch (error) {
+    await env.DB.prepare("UPDATE scene_commands SET undone_at = NULL WHERE id = ? AND user_id = ?")
+      .bind(row.id, userId)
+      .run();
+    throw error;
+  }
+}

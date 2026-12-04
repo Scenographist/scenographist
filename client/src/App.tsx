@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
-import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
+import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { Switch, Route, Redirect, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -17,6 +17,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
+import RenderQueue from "@/pages/render-queue";
 import Projects from "@/pages/projects";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
@@ -52,16 +53,28 @@ export function useAppContext() {
   return useContext(AppContext);
 }
 
+// /projects/new no longer renders the dashboard form: it opens the New scene
+// flow over the scenes dashboard.
+function NewSceneRoute() {
+  useEffect(() => {
+    // The sheet mounts after the router; open on the next tick so it is listening.
+    const timer = setTimeout(() => openNewScene(), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  return <Redirect to="/dashboard" />;
+}
+
 function Router() {
   return (
     <ErrorBoundary>
       <Switch>
         <Route path="/">
-          <Redirect to="/projects/new" />
+          <Redirect to="/dashboard" />
         </Route>
         <Route path="/dashboard" component={Dashboard} />
         <Route path="/projects" component={Projects} />
-        <Route path="/projects/new" component={Dashboard} />
+        <Route path="/projects/new" component={NewSceneRoute} />
+        <Route path="/queue" component={RenderQueue} />
         <Route path="/projects/:id" component={ProjectDetail} />
         <Route path="/studio/:id">
           <Suspense
@@ -156,11 +169,11 @@ function AuthenticatedApp() {
                     variant="outline"
                     size="default"
                     className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
-                    data-testid="button-new-project-header"
+                    data-testid="button-new-scene-header"
                   >
                     <PenLine className="h-4 w-4 shrink-0" />
                     <span className="hidden sm:inline text-sm">
-                      New Project
+                      New scene
                     </span>
                   </Button>
                 </Link>

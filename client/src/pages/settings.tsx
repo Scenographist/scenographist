@@ -121,8 +121,6 @@ const plans = [
       "Team collaboration",
       "Custom integrations",
       "Dedicated support",
-      "API access",
-      "White-label options",
     ],
   },
 ];

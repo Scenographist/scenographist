@@ -1,6 +1,8 @@
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useCallback, useEffect, useState } from "react";
-import { Link, useRoute } from "wouter";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useRoute, useSearch } from "wouter";
+import { useAppContext } from "@/App";
+import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScene } from "@/hooks/use-scene";
 import { Button } from "@/components/ui/button";
@@ -13,7 +15,13 @@ import { Outliner } from "@/components/studio/outliner";
 import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
-import { StudioConsole } from "@/components/studio/console";
+import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
+import {
+  CommandRail,
+  type Applied,
+  type CommandRailHandle,
+} from "@/components/studio/command-rail";
+import type { ViewportExtras } from "@/components/studio/viewport";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
@@ -31,7 +39,20 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useShortcut } from "@/lib/shortcuts";
-import type { Scene } from "@shared/scene";
+import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
+import { BlockoutWorkspace } from "@/components/studio/blockout";
+import {
+  BudgetBar,
+  chosenJob,
+  DressAllSheet,
+  DressControls,
+  DressedHeader,
+  DressEstimateLine,
+  progressExtras,
+  useSceneJobs,
+} from "@/components/studio/dress";
+import { apiRequest } from "@/lib/queryClient";
+import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
 registerFromImagePanel();
@@ -68,6 +89,59 @@ export default function Studio() {
     run: openExport,
   });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  // A copied take link opens the scene with that take selected (#10).
+  const linkedTake = new URLSearchParams(useSearch()).get("take");
+  const [takesOpen, setTakesOpen] = useState(!!linkedTake);
+  const { setHeaderActions } = useAppContext();
+  useEffect(() => {
+    if (!id) return;
+    setHeaderActions({
+      rightElement: (
+        <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
+          Takes <kbd className="ml-2">T</kbd>
+        </Button>
+      ),
+    });
+    const off = registerShortcut({
+      id: "takes-panel",
+      label: "Open Takes",
+      key: "t",
+      run: () => setTakesOpen(true),
+    });
+    return () => {
+      off();
+      setHeaderActions({});
+    };
+  }, [id, setHeaderActions]);
+  // Command rail (#11): ghosts for checked rows and Console lines with undo.
+  const rail = useRef<CommandRailHandle>(null),
+    [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
+    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
+    [undone, setUndone] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setRailRows([]);
+    setGhosts(undefined);
+  }, [id]);
+  useEffect(
+    () =>
+      registerShortcut({
+        id: "command-rail",
+        label: "Command rail",
+        key: "c",
+        run: () => rail.current?.focus(),
+      }),
+    [],
+  );
+  const sceneJobs = useSceneJobs(id),
+    [dressAll, setDressAll] = useState(false),
+    measuredJobs = useRef(new Set<string>());
+  const progress = useMemo(
+    () =>
+      query.data && sceneJobs.data
+        ? progressExtras(query.data, sceneJobs.data.jobs)
+        : undefined,
+    [query.data, sceneJobs.data],
+  );
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id);
   }, [projects.data, projectId]);
@@ -253,6 +327,173 @@ export default function Studio() {
       </div>
     );
   const panels = modePanels(mode, scene.discipline);
+  const edit = (ops: SceneOp[]) => void query.edit(ops);
+  const objectJobs = sceneJobs.data?.jobs ?? [];
+  // Record a loaded model's triangles and box once per job (#9).
+  const onMeasured = (
+    _objectId: string,
+    asset: string,
+    measured: { triangleCount: number; bbox: { width: number; depth: number; height: number } },
+  ) => {
+    const job = objectJobs.find((j) => j.assetKey === asset);
+    if (!job || job.triangleCount !== null || measuredJobs.current.has(job.id)) return;
+    measuredJobs.current.add(job.id);
+    void apiRequest("POST", `/api/jobs/${job.id}/measure`, measured)
+      .then(() => sceneJobs.refetch())
+      .catch(() => measuredJobs.current.delete(job.id));
+  };
+  const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  const dressProgress = mode === "Dress" ? progress : undefined;
+  const extras: ViewportExtras | undefined =
+    dressProgress && ghosts
+      ? (context) => {
+          const a = dressProgress(context),
+            b = ghosts(context);
+          return () => {
+            a?.();
+            b?.();
+          };
+        }
+      : (dressProgress ?? ghosts);
+  const undo = (commandId: string) =>
+    void apiRequest("POST", `/api/commands/${commandId}/undo`, {})
+      .then(() => {
+        setUndone((set) => new Set(set).add(commandId));
+        setRailRows((rows) => [
+          ...rows,
+          { time: new Date().toISOString(), message: "Undid rail command", failed: false },
+        ]);
+        void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
+      })
+      .catch((e: Error) =>
+        setRailRows((rows) => [
+          ...rows,
+          { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
+        ]),
+      );
+  const onApplied = (applied: Applied) =>
+    setRailRows((rows) => [
+      ...rows.slice(-49),
+      {
+        time: new Date().toISOString(),
+        message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
+        failed: false,
+        commandId: applied.command.id,
+        action: { label: "undo", run: () => undo(applied.command.id) },
+      },
+    ]);
+  const consoleRows = [
+    ...query.entries,
+    ...railRows.map(({ commandId, ...r }) =>
+      r.action && commandId && undone.has(commandId)
+        ? { ...r, action: { ...r.action, label: "undone", disabled: true } }
+        : r,
+    ),
+  ].sort((a, b) => a.time.localeCompare(b.time));
+  const generate =
+    mode === "Dress" && selectedObject ? (
+      <DressControls
+        scene={scene}
+        object={selectedObject}
+        measured={chosenJob(selectedObject, objectJobs)?.bbox ?? null}
+      />
+    ) : undefined;
+  const outlinerHeader =
+    mode === "Dress" ? (
+      <div className="flex items-center justify-between">
+        <DressedHeader scene={scene} />
+        <Button size="sm" variant="outline" onClick={() => setDressAll(true)}>
+          Dress all
+        </Button>
+      </div>
+    ) : undefined;
+  const centre = (
+    <div className="flex-1 relative min-h-0 flex flex-col">
+      {mode === "Dress" && (
+        <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
+      )}
+      <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
+      <TakesPanel
+        scene={scene}
+        open={takesOpen}
+        onOpenChange={setTakesOpen}
+        initialTakeId={linkedTake}
+      />
+      {mode === "Blockout" && !isolated ? (
+        <BlockoutWorkspace
+          scene={scene}
+          selected={selected}
+          tool={tool}
+          onSelect={choose}
+          onEdit={edit}
+          disabled={query.pending}
+          assetUrl={resolveAsset}
+          onDress={() => setMode("Dress")}
+          estimate={<DressEstimateLine scene={scene} />}
+          extras={ghosts}
+        />
+      ) : (
+        <Viewport
+          scene={scene}
+          selected={selected}
+          tool={tool}
+          onSelect={choose}
+          onEdit={edit}
+          disabled={query.pending}
+          assetUrl={resolveAsset}
+          transformLocked={blockoutSettings(scene).structureLocked}
+          extras={extras}
+          onMeasured={onMeasured}
+          isolatedId={isolated}
+          hoveredId={hovered}
+          explode={explode}
+          onDoubleSelect={setIsolated}
+        />
+      )}
+      <CommandRail
+        ref={rail}
+        scene={scene}
+        onGhosts={(g) => setGhosts(() => g)}
+        onApplied={onApplied}
+      />
+      {scene.objects.length === 0 && mode !== "Blockout" && (
+        <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
+          Empty scene · switch to Blockout (1) to draw primitives, or use + New
+          scene to break down a brief.
+        </p>
+      )}
+    </div>
+  );
+  const panelArea = (
+    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto space-y-2">
+      {isolated && (
+        <div className="flex items-center gap-3">
+          <ExplodeSlider value={explode} onChange={setExplode} />
+          <Button size="sm" variant="ghost" onClick={() => setIsolated(null)}>
+            Exit part view
+          </Button>
+        </div>
+      )}
+      {selected.length === 1 &&
+        scene.objects.find((o) => o.id === selected[0])?.kind !== "part" && (
+          <Button size="sm" variant="outline" onClick={() => setBuildSheetFor(selected[0])}>
+            Build sheet
+          </Button>
+        )}
+      {panels.length
+        ? panels.map((p) => (
+            <p.component
+              key={p.id}
+              scene={scene}
+              selected={selected}
+              onSelect={choose}
+              onEdit={edit}
+              disabled={query.pending}
+            />
+          ))
+        : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+    </div>
+  );
   return (
     <div className="flex flex-col flex-1 min-h-0 font-mono">
       {header}
@@ -307,6 +548,7 @@ export default function Studio() {
               {mobilePanel === "Outliner" ? (
                 <Outliner
                   scene={scene}
+                  header={outlinerHeader}
                   selected={selected}
                   onSelect={choose}
                   onEdit={(ops) => void query.edit(ops)}
@@ -319,58 +561,15 @@ export default function Studio() {
               ) : mobilePanel === "Inspector" ? (
                 <Inspector
                   scene={scene}
+                  generate={generate}
                   object={scene.objects.find((o) => o.id === selected[0])}
                   onEdit={(ops) => void query.edit(ops)}
                   disabled={query.pending}
                 />
               ) : (
                 <div className="flex flex-col h-full">
-                  <div className="flex-1 relative">
-                    <Viewport
-                      scene={scene}
-                      selected={selected}
-                      tool={tool}
-                      onSelect={choose}
-                      onEdit={(ops) => void query.edit(ops)}
-                      disabled={query.pending}
-                      assetUrl={resolveAsset}
-                      isolatedId={isolated}
-                      hoveredId={hovered}
-                      explode={explode}
-                      onDoubleSelect={setIsolated}
-                    />
-                    {scene.objects.length === 0 && (
-                      <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-                        Empty scene · use + New scene to break down a brief.
-                        Primitive drawing tools arrive with Blockout.
-                      </p>
-                    )}
-                  </div>
-                  <div className="p-2 border-t text-xs text-muted-foreground space-y-2">
-                    {isolated && (
-                      <div className="flex items-center gap-3">
-                        <ExplodeSlider value={explode} onChange={setExplode} />
-                        <Button size="sm" variant="ghost" onClick={() => setIsolated(null)}>
-                          Exit part view
-                        </Button>
-                      </div>
-                    )}
-                    {selected.length === 1 &&
-                      scene.objects.find((o) => o.id === selected[0])?.kind !== "part" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setBuildSheetFor(selected[0])}
-                        >
-                          Build sheet
-                        </Button>
-                      )}
-                    {panels.length
-                      ? panels.map((p) => (
-                          <p.component key={p.id} scene={scene} />
-                        ))
-                      : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
-                  </div>
+                  {centre}
+                  {panelArea}
                 </div>
               )}
             </div>
@@ -380,6 +579,7 @@ export default function Studio() {
             <ResizablePanel defaultSize={20} minSize={12}>
               <Outliner
                 scene={scene}
+                header={outlinerHeader}
                 selected={selected}
                 onSelect={choose}
                 onEdit={(ops) => void query.edit(ops)}
@@ -393,58 +593,15 @@ export default function Studio() {
             <ResizableHandle withHandle />
             <ResizablePanel defaultSize={55} minSize={25}>
               <div className="flex flex-col h-full">
-                <div className="flex-1 relative">
-                  <Viewport
-                    scene={scene}
-                    selected={selected}
-                    tool={tool}
-                    onSelect={choose}
-                    onEdit={(ops) => void query.edit(ops)}
-                    disabled={query.pending}
-                    assetUrl={resolveAsset}
-                    isolatedId={isolated}
-                    hoveredId={hovered}
-                    explode={explode}
-                    onDoubleSelect={setIsolated}
-                  />
-                  {scene.objects.length === 0 && (
-                    <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-                      Empty scene · use + New scene to break down a brief.
-                      Primitive drawing tools arrive with Blockout.
-                    </p>
-                  )}
-                </div>
-                <div className="p-2 border-t text-xs text-muted-foreground space-y-2">
-                  {isolated && (
-                    <div className="flex items-center gap-3">
-                      <ExplodeSlider value={explode} onChange={setExplode} />
-                      <Button size="sm" variant="ghost" onClick={() => setIsolated(null)}>
-                        Exit part view
-                      </Button>
-                    </div>
-                  )}
-                  {selected.length === 1 &&
-                    scene.objects.find((o) => o.id === selected[0])?.kind !== "part" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setBuildSheetFor(selected[0])}
-                      >
-                        Build sheet
-                      </Button>
-                    )}
-                  {panels.length
-                    ? panels.map((p) => (
-                        <p.component key={p.id} scene={scene} />
-                      ))
-                    : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
-                </div>
+                {centre}
+                {panelArea}
               </div>
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel defaultSize={25} minSize={15}>
               <Inspector
                 scene={scene}
+                generate={generate}
                 object={scene.objects.find((o) => o.id === selected[0])}
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}
@@ -481,7 +638,7 @@ export default function Studio() {
         {dockOpen && (
           <div className="max-h-44 overflow-auto border-t">
             {dock === "Console" ? (
-              <StudioConsole rows={query.entries} />
+              <StudioConsole rows={consoleRows} />
             ) : dock === "Materials" ? (
               <MaterialPalette
                 scene={scene}

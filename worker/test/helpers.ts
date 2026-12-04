@@ -23,6 +23,8 @@ export async function resetDatabase(): Promise<void> {
     "build_parts",
     "build_pieces",
     "breakdowns",
+    "scene_commands",
+    "takes",
     "scene_operations",
     "scenes",
     "generation_jobs",

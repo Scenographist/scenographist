@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { notFound, forbidden, badRequest } from "../lib/errors";
 import { storeAsset } from "../services/generation";
+import { ApiError } from "../lib/errors";
+import { id, now } from "../lib/ids";
+import { MAX_SPLAT_BYTES, SPLAT_EXTENSIONS } from "../../shared/world";
 
 const assets = new Hono<AppEnv>();
 
@@ -49,6 +52,39 @@ assets.post("/api/assets", async (c) => {
 });
 
 /**
+ * Splat upload for Scan worlds (#12): one streamed PUT with a required
+ * Content-Length, piped to R2 without buffering. The mechanism and the 100 MB
+ * limit are recorded on issue #12 (the lowest Workers request body limit).
+ */
+assets.put("/api/worlds/scans/upload", async (c) => {
+  const filename = c.req.query("filename") ?? "";
+  const extension = filename.split(".").pop()?.toLowerCase() ?? "";
+  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(extension))
+    throw badRequest(`Splat files must be ${SPLAT_EXTENSIONS.join(", ")}`);
+  const limit = `Splat files can be at most ${MAX_SPLAT_BYTES / 1024 / 1024} MB`;
+  const header = c.req.header("content-length");
+  if (!header) throw new ApiError(411, `Content-Length is required. ${limit}`);
+  const length = Number(header);
+  if (!Number.isSafeInteger(length) || length <= 0) throw badRequest("Empty upload");
+  if (length > MAX_SPLAT_BYTES) throw new ApiError(413, limit);
+  const body = c.req.raw.body;
+  if (!body) throw badRequest("Empty upload");
+  const userId = c.get("userId");
+  const key = `users/${userId}/worlds/scans/${id("scan")}.${extension}`;
+  // A FixedLengthStream gives R2 the known length it needs and fails the put
+  // if the body is longer or shorter than declared.
+  const sized = new FixedLengthStream(length);
+  const [stored] = await Promise.all([
+    c.env.BUCKET.put(key, sized.readable, {
+      httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, max-age=31536000, immutable" },
+      customMetadata: { userId, createdAt: now(), filename: filename.slice(0, 200) },
+    }),
+    body.pipeTo(sized.writable),
+  ]);
+  return c.json({ key, size: stored?.size ?? length, format: extension }, 201);
+});
+
+/**
  * Serve an asset.
  *
  * Keys are namespaced by user id and checked against the caller, so a guessed
@@ -63,16 +99,27 @@ assets.get("/api/assets/*", async (c) => {
     throw forbidden("Not your asset");
   }
 
-  const object = await c.env.BUCKET.get(key);
+  // Range requests let the splat renderer page large worlds (#12).
+  const ranged = c.req.header("range");
+  const object = await c.env.BUCKET.get(key, ranged ? { range: c.req.raw.headers } : undefined);
   if (!object) throw notFound("Asset not found");
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
+  headers.set("Accept-Ranges", "bytes");
   // Assets are per-user; a shared cache must not serve one user's render to
   // another even though the URL is unguessable.
   headers.set("Cache-Control", "private, max-age=31536000, immutable");
-
+  const range = object.range as { offset?: number; length?: number } | undefined;
+  if (ranged && range && "offset" in range) {
+    const offset = range.offset ?? 0,
+      length = range.length ?? object.size - offset;
+    headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${object.size}`);
+    headers.set("Content-Length", String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(object.size));
   return new Response(object.body, { headers });
 });
 

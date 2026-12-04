@@ -50,7 +50,17 @@ export function useScene(id: string | undefined) {
       };
       ws.onmessage = (e) => {
         try {
-          const event = JSON.parse(e.data) as SceneLog;
+          const event = JSON.parse(e.data) as SceneLog & { type?: string };
+          if (event.type === "job") {
+            // Job progress from the GenerationJob DO (#9): refetch job lists.
+            void client.invalidateQueries({
+              predicate: (q) =>
+                typeof q.queryKey[0] === "string" &&
+                q.queryKey[0].startsWith(`/api/scenes/${id}/`) &&
+                !q.queryKey[0].includes("/ops"),
+            });
+            return;
+          }
           if (!event.revision) return;
           if (editing.current) return;
           client.setQueryData<Scene>(["/api/scenes", id], (current) => {

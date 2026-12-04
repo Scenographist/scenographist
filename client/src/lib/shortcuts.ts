@@ -14,7 +14,11 @@ function publish() {
   for (const fn of Array.from(listeners)) fn();
 }
 export function registerShortcut(command: Shortcut) {
-  if (registry.has(command.id) || snapshot.some((c) => c.key === command.key))
+  // An empty key is a palette-only command.
+  if (
+    registry.has(command.id) ||
+    (command.key && snapshot.some((c) => c.key === command.key))
+  )
     throw new Error(`Duplicate shortcut: ${command.key}`);
   registry.set(command.id, command);
   publish();
@@ -50,6 +54,7 @@ export function handleShortcut(e: KeyboardEvent) {
   ].join("+");
   const match = snapshot.find(
     (c) =>
+      !!c.key &&
       c.key === key &&
       (!typing || key.startsWith("mod+")) &&
       c.enabled?.() !== false,

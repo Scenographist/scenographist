@@ -117,7 +117,7 @@ it("selects registered panels by both mode and scene discipline", () => {
   });
   try {
     const Panel = modePanels("Light", "stage")[0].component;
-    render(<Panel scene={scene} />);
+    render(<Panel scene={scene} selected={[]} onSelect={() => {}} onEdit={() => {}} disabled={false} />);
     expect(screen.getByText("Stage light panel")).toBeTruthy();
     expect(modePanels("Light", "game")).toHaveLength(0);
     expect(modePanels("Dress", "stage")).toHaveLength(0);
