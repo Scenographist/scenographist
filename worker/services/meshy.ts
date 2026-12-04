@@ -2,11 +2,8 @@
  * Meshy text-to-3D and image-to-3D.
  *
  * Workers AI has no 3D model in its catalog, so this is a third-party call.
- * Meshy was chosen over Rodin and Tripo for having the most complete REST API
- * of the three — a documented task/poll lifecycle, PBR textures and glTF
- * output in one call, and a free test-mode key for development. Rodin produces
- * higher-fidelity hard-surface geometry and is the one to revisit if
- * architectural detail turns out to matter more than pipeline convenience.
+ * Terms, licence and price are recorded in the provider register
+ * (docs/providers.md, "Meshy"; worker/services/providers.ts), not here.
  *
  * Generation takes minutes, so nothing here is called on the request path: the
  * queue consumer starts the task and a Durable Object alarm polls it.
@@ -75,6 +72,15 @@ export async function createTextTo3DTask(
       should_remesh: true,
       ...(params.seed !== undefined ? { seed: params.seed } : {}),
     },
+  });
+  return result.result;
+}
+
+/** Texture a finished preview task (Final quality). */
+export async function createRefineTask(apiKey: string, previewTaskId: string): Promise<string> {
+  const result = await meshyRequest<{ result: string }>(apiKey, "/v2/text-to-3d", {
+    method: "POST",
+    body: { mode: "refine", preview_task_id: previewTaskId, enable_pbr: true },
   });
   return result.result;
 }

@@ -299,3 +299,109 @@ export function toBreakdown(
     updatedAt: row.updated_at,
   };
 }
+
+export interface JobRow {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  chat_id: string | null;
+  kind: string;
+  mode: string | null;
+  status: import("../../shared/dress").JobStatus;
+  prompt: string;
+  refined_prompt: string | null;
+  provider: string | null;
+  provider_job_id: string | null;
+  r2_key: string | null;
+  error: string | null;
+  scene_id: string | null;
+  object_id: string | null;
+  quality: import("../../shared/dress").Quality | null;
+  cost_credits: number | null;
+  superseded_by: string | null;
+  candidate_index: number | null;
+  batch_id: string | null;
+  progress: number;
+  thumbnail_key: string | null;
+  triangle_count: number | null;
+  bbox_width: number | null;
+  bbox_depth: number | null;
+  bbox_height: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  request_json: string | null;
+  output_keys: string;
+  created_at: string;
+  updated_at: string;
+}
+const assetUrl = (key: string | null) =>
+  key ? `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}` : null;
+export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
+  return {
+    id: row.id,
+    kind: row.kind,
+    mode: row.mode,
+    status: row.status,
+    projectId: row.project_id,
+    sceneId: row.scene_id,
+    objectId: row.object_id,
+    quality: row.quality,
+    provider: row.provider,
+    costCredits: row.cost_credits,
+    supersededBy: row.superseded_by,
+    candidateIndex: row.candidate_index,
+    batchId: row.batch_id,
+    progress: row.progress,
+    prompt: row.refined_prompt ?? row.prompt,
+    thumbnailUrl: assetUrl(row.thumbnail_key),
+    url: assetUrl(row.r2_key),
+    assetKey: row.r2_key,
+    outputKeys: JSON.parse(row.output_keys || "[]"),
+    triangleCount: row.triangle_count,
+    bbox:
+      row.bbox_width === null || row.bbox_depth === null || row.bbox_height === null
+        ? null
+        : { width: row.bbox_width, depth: row.bbox_depth, height: row.bbox_height },
+    error: row.error,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface TakeRow {
+  id: string;
+  scene_id: string;
+  user_id: string;
+  parent_take_id: string | null;
+  number: number;
+  name: string;
+  summary: string;
+  snapshot?: string;
+  scene_revision: number;
+  thumbnail_r2_key: string | null;
+  created_at: string;
+  author?: string | null;
+}
+export function toTake(
+  row: TakeRow,
+  pointers: { currentTakeId: string | null; approvedTakeId: string | null },
+): import("../../shared/takes").Take {
+  return {
+    id: row.id,
+    sceneId: row.scene_id,
+    parentTakeId: row.parent_take_id,
+    number: row.number,
+    name: row.name,
+    summary: row.summary,
+    sceneRevision: row.scene_revision,
+    thumbnailKey: row.thumbnail_r2_key,
+    thumbnailUrl: assetUrl(row.thumbnail_r2_key),
+    author: row.author ?? "",
+    createdAt: row.created_at,
+    current: pointers.currentTakeId === row.id,
+    approved: pointers.approvedTakeId === row.id,
+    ...(row.snapshot ? { snapshot: JSON.parse(row.snapshot) } : {}),
+  };
+}

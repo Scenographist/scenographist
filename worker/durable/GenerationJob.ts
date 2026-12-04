@@ -1,23 +1,34 @@
 /**
- * Per-job coordinator for 3D generation.
+ * Per-job coordinator for long-running generation.
  *
- * A 3D task takes minutes, which is far longer than a request or a queue
+ * A provider task takes minutes, which is far longer than a request or a queue
  * consumer invocation should live. This object owns the polling loop instead:
- * an alarm re-arms itself with backoff until the provider reports a terminal
- * state, then writes the finished model to R2 and marks the job in D1.
+ * an alarm re-arms itself with backoff and polls through the adapter for the
+ * job's kind and provider until a terminal state, then copies every returned
+ * file to R2 under its real format and marks the job in D1. It tells the
+ * scene's Durable Object about progress, success and failure so open editors
+ * update; GET /api/generate/jobs/:id stays the polling fallback.
  *
  * One object per job (named by job id), so two pollers for the same job cannot
  * run concurrently.
  */
 import type { Env } from "../env";
-import { getTextTo3DTask, getImageTo3DTask, type MeshyTask } from "../services/meshy";
+import {
+  contentTypes,
+  findAdapter,
+  type PollResult,
+  type TaskState,
+} from "../services/adapters";
 
-interface JobState {
+export interface JobState extends TaskState {
   jobId: string;
   userId: string;
-  providerTaskId: string;
-  kind: "text" | "image";
+  kind: string;
+  provider: string;
+  sceneId: string | null;
+  objectId: string | null;
   attempts: number;
+  progress?: number;
 }
 
 const STATE_KEY = "job";
@@ -25,8 +36,18 @@ const STATE_KEY = "job";
 /** Backoff schedule in ms. Generation rarely finishes in under ~20s. */
 const POLL_SCHEDULE = [15_000, 15_000, 20_000, 20_000, 30_000, 30_000, 45_000, 60_000];
 
-/** Stop polling after roughly 20 minutes rather than alarming forever. */
+/** Stop polling after 40 attempts (about 36 minutes on this schedule). */
 const MAX_ATTEMPTS = 40;
+
+export interface StoredOutputs {
+  /** Every stored key, in the order the provider returned the files. */
+  keys: string[];
+  /** Keys by role or format: glb, obj, splat, collider ... */
+  byRole: Record<string, string>;
+  primary: string | null;
+  thumbnail: string | null;
+  bytes: Record<string, number>;
+}
 
 export class GenerationJob implements DurableObject {
   constructor(
@@ -57,18 +78,16 @@ export class GenerationJob implements DurableObject {
     const job = await this.state.storage.get<JobState>(STATE_KEY);
     if (!job) return;
 
-    const apiKey = this.env.MESHY_API_KEY;
-    if (!apiKey) {
-      await this.fail(job, "3D generation is not configured");
+    const adapter = findAdapter(job.kind, job.provider);
+    const key = adapter ? (this.env[adapter.secret] as string | undefined) : undefined;
+    if (!adapter || !key) {
+      await this.fail(job, "Generation is not configured for this provider");
       return;
     }
 
-    let task: MeshyTask;
+    let result: PollResult;
     try {
-      task =
-        job.kind === "text"
-          ? await getTextTo3DTask(apiKey, job.providerTaskId)
-          : await getImageTo3DTask(apiKey, job.providerTaskId);
+      result = await adapter.poll(key, job);
     } catch (error) {
       // A transient provider error shouldn't kill the job; re-arm and try again
       // until the attempt budget runs out.
@@ -77,16 +96,33 @@ export class GenerationJob implements DurableObject {
       return;
     }
 
-    if (task.status === "SUCCEEDED") {
-      await this.succeed(job, task);
+    if (result.status === "succeeded") {
+      await this.succeed(job, result);
       return;
     }
-
-    if (task.status === "FAILED" || task.status === "CANCELED") {
-      await this.fail(job, task.task_error?.message ?? "3D generation failed");
+    if (result.status === "failed") {
+      await this.fail(job, result.error ?? "Generation failed");
       return;
     }
-
+    if (result.next) {
+      job.taskId = result.next.taskId;
+      job.stage = result.next.stage;
+      await this.env.DB.prepare(
+        "UPDATE generation_jobs SET provider_job_id = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(job.taskId, new Date().toISOString(), job.jobId)
+        .run();
+    }
+    const progress = Math.max(0, Math.min(99, Math.round(result.progress ?? 0)));
+    if (progress !== job.progress) {
+      job.progress = progress;
+      await this.env.DB.prepare(
+        "UPDATE generation_jobs SET progress = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(progress, new Date().toISOString(), job.jobId)
+        .run();
+      await this.notify(job, "running", progress);
+    }
     await this.reschedule(job);
   }
 
@@ -94,7 +130,7 @@ export class GenerationJob implements DurableObject {
     const attempts = job.attempts + 1;
 
     if (attempts >= MAX_ATTEMPTS) {
-      await this.fail(job, "3D generation timed out");
+      await this.fail(job, "Generation timed out");
       return;
     }
 
@@ -103,46 +139,123 @@ export class GenerationJob implements DurableObject {
     await this.state.storage.setAlarm(Date.now() + delay);
   }
 
-  /** Copy the finished model into R2 so it survives the provider's retention. */
-  private async succeed(job: JobState, task: MeshyTask): Promise<void> {
-    const modelUrl = task.model_urls?.glb ?? task.model_urls?.obj;
-    if (!modelUrl) {
-      await this.fail(job, "3D generation returned no model");
-      return;
-    }
+  /** Copy one provider file into R2 so it survives the provider's retention. */
+  private async copy(url: string, key: string, format: string, job: JobState) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Download failed: ${response.status}`);
+    // R2 needs a known length to stream; otherwise buffer the file.
+    const body = response.headers.get("Content-Length")
+      ? response.body
+      : await response.arrayBuffer();
+    const stored = await this.env.BUCKET.put(key, body, {
+      httpMetadata: {
+        contentType: contentTypes[format] ?? "application/octet-stream",
+        cacheControl: "private, max-age=31536000, immutable",
+      },
+      customMetadata: { userId: job.userId, jobId: job.jobId, format },
+    });
+    return stored?.size ?? 0;
+  }
 
+  private async succeed(job: JobState, result: PollResult): Promise<void> {
+    const adapter = findAdapter(job.kind, job.provider)!;
+    const prefix =
+      adapter.prefix?.({ userId: job.userId, jobId: job.jobId, objectId: job.objectId }) ??
+      `users/${job.userId}/models/${job.jobId}`;
+    const stored: StoredOutputs = {
+      keys: [],
+      byRole: {},
+      primary: null,
+      thumbnail: null,
+      bytes: {},
+    };
     try {
-      const response = await fetch(modelUrl);
-      if (!response.ok) throw new Error(`Model download failed: ${response.status}`);
-
-      const key = `users/${job.userId}/models/${job.jobId}.glb`;
-      await this.env.BUCKET.put(key, response.body, {
-        httpMetadata: {
-          contentType: "model/gltf-binary",
-          cacheControl: "public, max-age=31536000, immutable",
-        },
-        customMetadata: { userId: job.userId, jobId: job.jobId },
-      });
-
+      for (const output of result.outputs ?? []) {
+        const format = output.format.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
+        const name = output.role ? `${output.role}.${format}` : format;
+        const key = prefix.endsWith("/") ? `${prefix}${name}` : `${prefix}.${name}`;
+        if (stored.keys.includes(key)) continue;
+        stored.bytes[key] = await this.copy(output.url, key, format, job);
+        stored.keys.push(key);
+        stored.byRole[output.role ?? format] = key;
+      }
+      if (!stored.keys.length) {
+        await this.fail(job, "Generation returned no files");
+        return;
+      }
+      stored.primary = stored.byRole.glb ?? stored.byRole.splat ?? stored.keys[0];
+      if (result.thumbnailUrl) {
+        try {
+          const thumb = prefix.endsWith("/") ? `${prefix}thumbnail.png` : `${prefix}-thumbnail.png`;
+          await this.copy(result.thumbnailUrl, thumb, "png", job);
+          stored.thumbnail = thumb;
+        } catch (error) {
+          console.error(`Job ${job.jobId} thumbnail copy failed:`, error);
+        }
+      }
+      const time = new Date().toISOString();
       await this.env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, updated_at = ? WHERE id = ?",
+        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ?",
       )
-        .bind(key, new Date().toISOString(), job.jobId)
+        .bind(
+          stored.primary,
+          JSON.stringify(stored.keys),
+          stored.thumbnail,
+          time,
+          time,
+          job.jobId,
+        )
         .run();
-
+      await adapter.finish?.(this.env, job, stored, result);
       await this.state.storage.deleteAll();
+      await this.notify(job, "succeeded", 100);
     } catch (error) {
       console.error(`Job ${job.jobId} store failed:`, error);
-      await this.fail(job, "Could not store the generated model");
+      await this.fail(job, "Could not store the generated files");
     }
   }
 
   private async fail(job: JobState, message: string): Promise<void> {
+    const time = new Date().toISOString();
     await this.env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+      "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ?",
     )
-      .bind(message, new Date().toISOString(), job.jobId)
+      .bind(message, time, time, job.jobId)
       .run();
     await this.state.storage.deleteAll();
+    await this.notify(job, "failed", job.progress ?? 0, message);
+    const adapter = findAdapter(job.kind, job.provider);
+    await adapter?.failed?.(this.env, job, message).catch((e) =>
+      console.error(`Job ${job.jobId} failure hook failed:`, e),
+    );
+  }
+
+  /** Tell open editors of the job's scene; never fails the job. */
+  private async notify(job: JobState, status: string, progress: number, error?: string) {
+    if (!job.sceneId) return;
+    try {
+      await this.env.SCENE_GRAPH.get(this.env.SCENE_GRAPH.idFromName(job.sceneId)).fetch(
+        "https://scene/notify",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Scene-Id": job.sceneId,
+            "X-User-Id": job.userId,
+          },
+          body: JSON.stringify({
+            type: "job",
+            jobId: job.jobId,
+            objectId: job.objectId,
+            kind: job.kind,
+            status,
+            progress,
+            ...(error ? { error } : {}),
+          }),
+        },
+      );
+    } catch (e) {
+      console.error(`Job ${job.jobId} scene notify failed:`, e);
+    }
   }
 }

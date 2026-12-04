@@ -109,12 +109,12 @@ describe("film lens operations", () => {
   it("stores shots, refuses a shot naming a missing camera, and a camera removal that orphans a shot", async () => {
     const { user, scene } = await sceneFor("film3@example.test", "film");
     expect((await ops(user, scene, [{ type: "add", object: cameraObject() }])).status).toBe(200);
-    const ok = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot()] } }], 1);
+    const ok = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot()] } }], scene.revision + 1);
     expect(ok.status).toBe(200);
-    const missing = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ cameraId: "nope" })] } }], 2);
+    const missing = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ cameraId: "nope" })] } }], scene.revision + 2);
     expect(missing.status).toBe(422);
     expect(((await missing.json()) as { details: { code: string }[] }).details[0].code).toBe("invalid-reference");
-    const orphan = await ops(user, scene, [{ type: "remove", id: "cam" }], 2);
+    const orphan = await ops(user, scene, [{ type: "remove", id: "cam" }], scene.revision + 2);
     expect(orphan.status).toBe(422);
     const back = await read(user, scene.id);
     expect((back.settings["lens-film"] as { shots: Shot[] }).shots[0].cameraId).toBe("cam");
@@ -122,9 +122,9 @@ describe("film lens operations", () => {
   it("refuses a thumbnail key outside the owner's prefix", async () => {
     const { user, scene } = await sceneFor("film4@example.test", "film");
     await ops(user, scene, [{ type: "add", object: cameraObject() }]);
-    const res = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ thumbnail: "users/someone-else/x.png" })] } }], 1);
+    const res = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ thumbnail: "users/someone-else/x.png" })] } }], scene.revision + 1);
     expect(res.status).toBe(400);
-    const own = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ thumbnail: `users/${user.id}/x.png` })] } }], 1);
+    const own = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ thumbnail: `users/${user.id}/x.png` })] } }], scene.revision + 1);
     expect(own.status).toBe(200);
   });
   it("accepts a set piece standing inside an LED volume", async () => {

@@ -3,9 +3,11 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { badRequest, notFound, serviceUnavailable, ApiError } from "../lib/errors";
-import { jobId, now } from "../lib/ids";
+import { now } from "../lib/ids";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
+import { assertProvider } from "../services/providers";
+import { insertJob } from "../services/jobs";
 import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
 
 const generation = new Hono<AppEnv>();
@@ -98,21 +100,23 @@ async function enqueue3D(
   if (!c.env.MESHY_API_KEY) {
     throw serviceUnavailable("3D generation is not configured");
   }
+  // Both the 3D and the CAD mode go to Meshy; refuse if its terms are blocked.
+  assertProvider("meshy");
 
   const userId = c.get("userId");
-  const id = jobId();
   const prompt = buildCombinedPrompt(body);
   const refined = await refinePrompt(c, prompt);
-  const timestamp = now();
 
-  await c.env.DB.prepare(
-    `INSERT INTO generation_jobs (id, user_id, project_id, mode, status, prompt, refined_prompt, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
-  )
-    .bind(id, userId, body.projectId ?? null, body.mode, prompt, refined, timestamp, timestamp)
-    .run();
-
-  await c.env.GENERATION_QUEUE.send({ jobId: id, userId, prompt: refined });
+  // insertJob checks the provider register and the adapter's secret again
+  // before its INSERT INTO generation_jobs, and sends one queue message.
+  const job = await insertJob(c.env, {
+    userId,
+    projectId: body.projectId ?? null,
+    mode: body.mode,
+    prompt,
+    request: { kind: "prompt", provider: "meshy", userId, prompt: refined },
+  });
+  const id = job.id;
 
   return { success: true, mode: body.mode, jobId: id, status: "queued" as const };
 }

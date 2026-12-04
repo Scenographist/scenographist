@@ -11,6 +11,7 @@ import {
   sceneSchema,
   sceneReplacementSchema,
   operationSchema,
+  replacementOps,
   sceneAssetKeys,
   SceneValidationError,
   validateScene,
@@ -96,6 +97,18 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
+    if (url.pathname === "/notify" && request.method === "POST") {
+      // Job progress for open editors (#9); no revision, nothing stored.
+      const event = JSON.stringify(await request.json());
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          ws.send(event);
+        } catch {
+          ws.close(1011, "Reconnect");
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/log") {
       const since = Number(url.searchParams.get("since") ?? 0),
         objectId = url.searchParams.get("objectId");
@@ -122,7 +135,10 @@ export class SceneGraph implements DurableObject {
     if (url.pathname === "/replace" && request.method === "PUT") {
       const input=sceneReplacementSchema.parse(await request.json());
       const {objects,baseRevision,...metadata}=input;
-      return this.commit(identity,scene,{baseRevision,ops:[...scene.objects.map(o=>({type:"remove",id:o.id})),...objects.map(object=>({type:"add",object}))]},"drawn","replace",metadata);
+      const ops = replacementOps(scene.objects, objects);
+      // Even an unchanged replacement records a revision, so callers can rely on it.
+      const source = request.headers.get("X-Scene-Source");
+      return this.commit(identity,scene,{baseRevision,ops},"drawn",!source || source === "client" ? "replace" : source,metadata);
     }
     if (request.method === "POST" && url.pathname === "/ops") {
       if (
@@ -183,12 +199,22 @@ export class SceneGraph implements DurableObject {
           throw new ApiError(400, "Asset must belong to the scene owner");
         if (op.type === "set asset" || op.type === "add") {
           const generated = await this.env.DB.prepare(
-            "SELECT id FROM generation_jobs WHERE user_id=? AND r2_key=? LIMIT 1",
+            "SELECT id FROM generation_jobs WHERE user_id=? AND (r2_key=? OR instr(output_keys, ?) > 0) LIMIT 1",
           )
-            .bind(identity.userId, target.asset)
+            .bind(identity.userId, target.asset, JSON.stringify(target.asset))
             .first();
           if (generated || origin !== "drawn")
             target.provenance = "visual only";
+        }
+      }
+      if (target.kind === "world") {
+        // A world is never metre-true, whoever wrote it (#12).
+        target.provenance = "visual only";
+        const params = target.params as Record<string, unknown>;
+        for (const field of ["splatKey", "colliderKey", "meshKey"]) {
+          const key = params[field];
+          if (typeof key === "string" && (!key.startsWith(`users/${identity.userId}/`) || key.includes("..")))
+            throw new ApiError(400, "World files must belong to the scene owner");
         }
       }
       // Editing a generated mesh's size never silently certifies its geometry.

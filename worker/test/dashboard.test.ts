@@ -41,7 +41,7 @@ describe("dashboard routes", () => {
     const b = await sceneFor("dash-b@example.test", "film");
     let rows = await summary(a.user);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id: a.scene.id, discipline: "stage", stage: "brief", objectCount: 0, latestTake: null, latestReview: null, handoffFormats: [] });
+    expect(rows[0]).toMatchObject({ id: a.scene.id, discipline: "stage", stage: "brief", objectCount: 0, latestTake: "Take 1", latestReview: null, handoffFormats: [] });
     expect(rows[0].footprint.width).toBeCloseTo(12.34, 9);
     expect((await ops(a.user, a.scene, [{ type: "add", object: input("box") }])).status).toBe(200);
     rows = await summary(a.user);
@@ -49,18 +49,18 @@ describe("dashboard routes", () => {
     expect((await ops(a.user, a.scene, [
       { type: "add", object: input("lx", { kind: "lighting_position", group: "lights", params: { type: "bar", label: "LX1", length: 4, height: 6 }, size: { width: 4, depth: 0.1, height: 0.1 }, position: { x: 0, y: 6, z: 0 } }) },
       { type: "add", object: input("f", { kind: "fixture", group: "lights", params: { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "", positionId: "lx", offset: 1, focus: { x: 0, y: 0, z: 0 }, beamAngle: 20 } }) },
-    ], 1)).status).toBe(200);
+    ], a.scene.revision + 1)).status).toBe(200);
     expect((await summary(a.user))[0].stage).toBe("lit");
     // Deleting the only light moves the stage back.
-    expect((await ops(a.user, a.scene, [{ type: "remove", id: "f" }], 2)).status).toBe(200);
+    expect((await ops(a.user, a.scene, [{ type: "remove", id: "f" }], a.scene.revision + 2)).status).toBe(200);
     expect((await summary(a.user))[0].stage).toBe("blockout");
     expect((await summary(b.user)).map((s) => s.id)).toEqual([b.scene.id]);
   });
   it("no route lets a client set the stage", async () => {
     const a = await sceneFor("dash-c@example.test", "stage");
-    const put = await requestAs(a.user, `/api/scenes/${a.scene.id}`, json("PUT", { baseRevision: 0, objects: [], stage: "lit" }));
+    const put = await requestAs(a.user, `/api/scenes/${a.scene.id}`, json("PUT", { baseRevision: a.scene.revision, objects: [], stage: "lit" }));
     expect(put.status).toBe(400);
-    const post = await requestAs(a.user, `/api/scenes/${a.scene.id}/ops`, json("POST", { baseRevision: 0, ops: [{ type: "set scene setting", key: "stage", value: "lit" }] }));
+    const post = await requestAs(a.user, `/api/scenes/${a.scene.id}/ops`, json("POST", { baseRevision: a.scene.revision, ops: [{ type: "set scene setting", key: "stage", value: "lit" }] }));
     expect(post.status).toBe(400);
     const row = await env.DB.prepare("SELECT stage FROM scenes WHERE id=?").bind(a.scene.id).first<{ stage: string }>();
     expect(row!.stage).toBe("brief");

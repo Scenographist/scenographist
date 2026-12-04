@@ -1,0 +1,71 @@
+/**
+ * Provider register (#8): one entry per third-party generation provider, keyed
+ * by the id written to generation_jobs.provider. Each entry points at its
+ * heading in docs/providers.md, which holds the sources, clauses and prices.
+ *
+ * Rule: no provider adapter is merged into the Worker until its id has a row
+ * with status confirmed. The one exception is Meshy, which shipped before the
+ * register existed; it keeps running while unconfirmed and stops when blocked.
+ * Any other provider must be confirmed before a job may start (assertProvider).
+ */
+import { serviceUnavailable } from "../lib/errors";
+
+export type TermsStatus = "confirmed" | "unconfirmed" | "blocked";
+
+export interface ProviderEntry {
+  termsStatus: TermsStatus;
+  /** ISO date the primary sources were read. */
+  checkedOn: string;
+  /** Heading in docs/providers.md. */
+  doc: string;
+  /** Shipped before the register: runs while unconfirmed, refused when blocked. */
+  shipped?: boolean;
+}
+
+export const providers = {
+  meshy: {
+    termsStatus: "unconfirmed",
+    checkedOn: "2026-12-04",
+    doc: "Meshy",
+    shipped: true,
+  },
+  tripo: { termsStatus: "unconfirmed", checkedOn: "2026-12-04", doc: "Tripo" },
+  worldlabs: {
+    termsStatus: "unconfirmed",
+    checkedOn: "2026-12-04",
+    doc: "World Labs World API",
+  },
+} as const satisfies Record<string, ProviderEntry>;
+
+export type ProviderId = keyof typeof providers;
+
+const overrides = new Map<string, ProviderEntry>();
+/** Test-only: replace a register entry. Returns a function that restores it. */
+export function overrideProvider(id: ProviderId, entry: ProviderEntry) {
+  overrides.set(id, entry);
+  return () => overrides.delete(id);
+}
+
+export function isProviderId(value: string): value is ProviderId {
+  return Object.hasOwn(providers, value);
+}
+
+/**
+ * Throws the existing 503 when a provider may not run: blocked always; a
+ * provider that did not ship before the register unless its row is confirmed.
+ */
+export function assertProvider(
+  id: string,
+  register: Record<string, ProviderEntry> = providers,
+): void {
+  const entry = (register === providers ? overrides.get(id) : undefined) ?? register[id];
+  if (!entry) throw serviceUnavailable(`Provider ${id} is not in the register`);
+  if (entry.termsStatus === "blocked")
+    throw serviceUnavailable(
+      `${entry.doc} is blocked by its terms (see docs/providers.md)`,
+    );
+  if (entry.termsStatus !== "confirmed" && !entry.shipped)
+    throw serviceUnavailable(
+      `${entry.doc} is not cleared yet: its terms are ${entry.termsStatus} (see docs/providers.md)`,
+    );
+}

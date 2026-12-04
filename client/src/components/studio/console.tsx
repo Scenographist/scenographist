@@ -2,6 +2,8 @@ export interface ConsoleRow {
   time: string;
   message: string;
   failed: boolean;
+  /** An inline action, e.g. the rail's undo link (#11). */
+  action?: { label: string; run: () => void; disabled?: boolean };
 }
 export function StudioConsole({ rows }: { rows: ConsoleRow[] }) {
   return (
@@ -17,6 +19,16 @@ export function StudioConsole({ rows }: { rows: ConsoleRow[] }) {
             {new Date(r.time).toLocaleTimeString()}
           </time>
           {r.message}
+          {r.action && (
+            <button
+              type="button"
+              className="ml-3 underline disabled:no-underline disabled:text-muted-foreground"
+              disabled={r.action.disabled}
+              onClick={r.action.run}
+            >
+              {r.action.label}
+            </button>
+          )}
         </li>
       ))}
     </ol>

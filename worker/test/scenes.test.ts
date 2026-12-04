@@ -64,8 +64,9 @@ beforeEach(async () => {
   expect(s.status).toBe(201);
   scene = (await s.json()) as Scene;
 });
-const ops = (operations: unknown[], revision = 0) =>
-  json("POST", { baseRevision: revision, ops: operations });
+// New scenes start at the revision that recorded Take 1 (#10); offsets count edits after it.
+const ops = (operations: unknown[], offset = 0) =>
+  json("POST", { baseRevision: scene.revision + offset, ops: operations });
 const add = (o = object()) => ({ type: "add", object: o });
 async function snapshot() {
   return (await (
@@ -89,7 +90,7 @@ describe("scene ownership and schema", () => {
       [`/api/scenes/${scene.id}`, {}],
       [
         `/api/scenes/${scene.id}`,
-        json("PUT", { baseRevision: 0, objects: [] }),
+        json("PUT", { baseRevision: scene.revision, objects: [] }),
       ],
       [`/api/scenes/${scene.id}`, { method: "DELETE" }],
       [`/api/scenes/${scene.id}/ops`, {}],
@@ -173,11 +174,11 @@ describe("validated atomic operations", () => {
       ).status,
     ).toBe(409);
     const log = (await (
-      await requestAs(user, `/api/scenes/${scene.id}/ops?since=1&objectId=box`)
+      await requestAs(user, `/api/scenes/${scene.id}/ops?since=${scene.revision + 1}&objectId=box`)
     ).json()) as any[];
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({
-      revision: 2,
+      revision: scene.revision + 2,
       userId: user.id,
       source: "http",
     });
@@ -195,7 +196,7 @@ describe("validated atomic operations", () => {
       );
       expect(res.status).toBe(422);
       expect(((await res.json()) as any).details.length).toBeGreaterThan(0);
-      expect((await snapshot()).revision).toBe(0);
+      expect((await snapshot()).revision).toBe(scene.revision);
     }
     expect((await snapshot()).objects).toHaveLength(0);
   });
@@ -206,7 +207,7 @@ describe("validated atomic operations", () => {
           env,
           user.id,
           scene.id,
-          { baseRevision: 0, ops: [add() as any] },
+          { baseRevision: scene.revision, ops: [add() as any] },
           "model-layout",
           "model-proposed",
         )
@@ -300,12 +301,12 @@ it("broadcasts to two hibernating connections and ignores reviewer writes", asyn
   const reviewer = readOnly.webSocket!;
   reviewer.accept();
   reviewer.send(
-    JSON.stringify({ baseRevision: 0, ops: [add(object("ignored"))] }),
+    JSON.stringify({ baseRevision: scene.revision, ops: [add(object("ignored"))] }),
   );
   const received = message(b);
-  a.send(JSON.stringify({ baseRevision: 0, ops: [add()] }));
+  a.send(JSON.stringify({ baseRevision: scene.revision, ops: [add()] }));
   expect(await received).toMatchObject({
-    revision: 1,
+    revision: scene.revision + 1,
     userId: user.id,
     source: "socket",
   });
@@ -340,19 +341,19 @@ it("validates rotated boxes, hierarchy, maxima and combined geometry in pure cod
 });
 
 it("validates replacement metadata through the same Durable Object write path", async () => {
- const res=await requestAs(user,`/api/scenes/${scene.id}`,json("PUT",{baseRevision:0,title:"Replaced scene",discipline:"game",bounds:{width:30,depth:20,height:10},objects:[object()]}));
+ const res=await requestAs(user,`/api/scenes/${scene.id}`,json("PUT",{baseRevision:scene.revision,title:"Replaced scene",discipline:"game",bounds:{width:30,depth:20,height:10},objects:[object()]}));
  expect(res.status).toBe(200);
- expect(await snapshot()).toMatchObject({title:"Replaced scene",discipline:"game",revision:1,bounds:{width:30,depth:20,height:10}});
- const bad=await requestAs(user,`/api/scenes/${scene.id}`,json("PUT",{baseRevision:1,bounds:{width:0.1,depth:0.1,height:0.1},objects:[object()]}));
- expect(bad.status).toBe(422);expect((await snapshot()).revision).toBe(1);
- const log=await (await requestAs(user,`/api/scenes/${scene.id}/ops?since=0`)).json() as any[];
+ expect(await snapshot()).toMatchObject({title:"Replaced scene",discipline:"game",revision:scene.revision+1,bounds:{width:30,depth:20,height:10}});
+ const bad=await requestAs(user,`/api/scenes/${scene.id}`,json("PUT",{baseRevision:scene.revision+1,bounds:{width:0.1,depth:0.1,height:0.1},objects:[object()]}));
+ expect(bad.status).toBe(422);expect((await snapshot()).revision).toBe(scene.revision+1);
+ const log=await (await requestAs(user,`/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json() as any[];
  expect(log[0].snapshotRequired).toBe(true);
 });
 it("returns typed cap violations and keeps a capped service operation history", async () => {
  const res=await requestAs(user,`/api/scenes/${scene.id}/ops`,ops(Array.from({length:MAX_SCENE_OBJECTS+1},(_,i)=>add(object(String(i))))));
  expect(res.status).toBe(422);expect((await res.json() as any).details.some((v:any)=>v.code==="object-count")).toBe(true);
- await writeScene(env,user.id,scene.id,{baseRevision:0,ops:[add() as any]},"history-test","drawn");
- for(let revision=1;revision<=101;revision++)expect((await writeScene(env,user.id,scene.id,{baseRevision:revision,ops:[{type:"set notes",id:"box",notes:String(revision)}]},"history-test","drawn")).status).toBe(200);
- const log=await (await requestAs(user,`/api/scenes/${scene.id}/ops?since=0`)).json() as any[];
- expect(log).toHaveLength(100);expect(log[0].revision).toBe(3);expect(log[99].revision).toBe(102);
+ await writeScene(env,user.id,scene.id,{baseRevision:scene.revision,ops:[add() as any]},"history-test","drawn");
+ for(let revision=1;revision<=101;revision++)expect((await writeScene(env,user.id,scene.id,{baseRevision:scene.revision+revision,ops:[{type:"set notes",id:"box",notes:String(revision)}]},"history-test","drawn")).status).toBe(200);
+ const log=await (await requestAs(user,`/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json() as any[];
+ expect(log).toHaveLength(100);expect(log[0].revision).toBe(scene.revision+3);expect(log[99].revision).toBe(scene.revision+102);
 });

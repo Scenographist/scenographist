@@ -117,7 +117,7 @@ describe("lens-arch setting", () => {
     const { user, scene } = await sceneFor("arch@example.test", "architecture");
     expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-arch", value }])).status).toBe(200);
     expect((await read(user, scene.id)).settings["lens-arch"]).toEqual(value);
-    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-arch", value: { ...value, colour: "red" } }], 1)).status).toBe(400);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-arch", value: { ...value, colour: "red" } }], scene.revision + 1)).status).toBe(400);
   });
   it("another user's scene returns 404", async () => {
     const { scene } = await sceneFor("arch2@example.test", "interior");

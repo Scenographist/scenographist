@@ -1,0 +1,204 @@
+/**
+ * World layer routes (#12). A world is a scene object of kind "world"; each
+ * run is one generation_jobs row of kind "world" and one queue message,
+ * inserted through insertJob. Retry is POST /api/jobs/:id/retry (dress).
+ * Scan registration records an uploaded splat as a world without a job.
+ */
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv, Env } from "../env";
+import { parseBody } from "./projects";
+import { rateLimit } from "../middleware/rateLimit";
+import { ApiError, badRequest } from "../lib/errors";
+import { objectId as newObjectId } from "../lib/ids";
+import { ownedScene, writeScene } from "../services/scene";
+import { readScene } from "../services/takes";
+import { insertJob, quoteJob } from "../services/jobs";
+import { requireAdapter, updateWorldNode } from "../services/adapters";
+import { CREDIT, estimate } from "../services/pricing";
+import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
+import type { GenerationRequest } from "../queue";
+import { qualitySchema } from "../../shared/dress";
+import {
+  defaultWorldParams,
+  SPLAT_EXTENSIONS,
+  type WorldParams,
+} from "../../shared/world";
+import type { Scene, SceneObjectInput } from "../../shared/scene";
+
+const PROVIDER = "worldlabs" as const;
+const id = z.string().min(1).max(100);
+const createSchema = z
+  .object({
+    source: z.enum(["text", "image", "panorama", "blockout"]),
+    prompt: z.string().trim().min(1).max(2000).optional(),
+    quality: qualitySchema,
+    referenceKey: z.string().min(1).max(1024).optional(),
+    /** Regenerate an existing world node; omit to add a new one. */
+    worldId: id.optional(),
+    name: z.string().min(1).max(200).optional(),
+  })
+  .strict();
+const scanSchema = z
+  .object({
+    key: z.string().min(1).max(1024),
+    name: z.string().min(1).max(200).optional(),
+    capturedAt: z.string().max(40).nullable().optional(),
+    location: z.string().max(200).nullable().optional(),
+    pointCount: z.number().int().nonnegative().nullable().optional(),
+    worldId: id.optional(),
+  })
+  .strict();
+
+/** A world node at the scene's footprint, raised so its centre is mid-height. */
+export function worldNode(
+  scene: Pick<Scene, "bounds">,
+  objectId: string,
+  name: string,
+  params: WorldParams,
+): SceneObjectInput {
+  const { width, depth, height } = scene.bounds;
+  return {
+    id: objectId,
+    parentId: null,
+    name,
+    group: "world",
+    role: "environment",
+    kind: "world",
+    params,
+    position: { x: 0, y: height / 2, z: 0 },
+    size: { width, depth, height },
+    rotation: { x: 0, y: 0, z: 0 },
+    status: "blockout",
+    asset: null,
+    material: null,
+    notes: null,
+    visible: true,
+    locked: false,
+  };
+}
+
+/** Add a world node, or merge params into an existing one, as one batch. */
+async function putWorld(
+  env: Env,
+  userId: string,
+  scene: Scene,
+  worldId: string | undefined,
+  name: string,
+  params: Partial<WorldParams>,
+) {
+  const existing = worldId ? scene.objects.find((o) => o.id === worldId) : undefined;
+  if (worldId && existing?.kind !== "world") throw badRequest(`World not found: ${worldId}`);
+  const objectId = existing?.id ?? newObjectId();
+  const ops = existing
+    ? [{ type: "set params" as const, id: objectId, params: { ...existing.params, ...params } }]
+    : [{ type: "add" as const, object: worldNode(scene, objectId, name, defaultWorldParams(params)) }];
+  const response = await writeScene(env, userId, scene.id, { baseRevision: scene.revision, ops }, "worlds", "drawn");
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string; details?: unknown };
+    throw new ApiError(response.status as 422, body.error ?? "The scene refused the world", body.details);
+  }
+  const next = (await response.json()) as Scene;
+  return next.objects.find((o) => o.id === objectId)!;
+}
+
+const ownKey = (userId: string, key: string) => key.startsWith(`users/${userId}/`) && !key.includes("..");
+
+const worlds = new Hono<AppEnv>();
+worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
+
+/** Price for Draft and Final, in credits and dollars, from the price table. */
+worlds.get("/api/scenes/:id/worlds/estimate", async (c) => {
+  await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+  const quote = estimate(
+    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality })),
+  );
+  const row = (q: "draft" | "final") => {
+    const o = quote.objects.find((x) => x.quality === q)!;
+    return { credits: o.credits, usd: Math.round(o.credits * CREDIT.usd * 100) / 100, minutes: o.minutes };
+  };
+  return c.json({ provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
+});
+
+/** Generate a world: 202 with the job; 503 before any write when not configured. */
+worlds.post("/api/scenes/:id/worlds", async (c) => {
+  const input = await parseBody(await c.req.json().catch(() => null), createSchema);
+  const userId = c.get("userId");
+  await ownedScene(c.env.DB, c.req.param("id"), userId);
+  if (input.source === "text" && !input.prompt) throw badRequest("A text world needs a prompt");
+  if ((input.source === "image" || input.source === "panorama") && !input.referenceKey)
+    throw badRequest(`A ${input.source} world needs an uploaded image`);
+  if (input.referenceKey && !ownKey(userId, input.referenceKey)) throw badRequest("The image must be one of your uploads");
+  // The key first, so a missing key reads "not configured" whatever else is set.
+  requireAdapter(c.env, "world", PROVIDER);
+  const scene = await readScene(c.env, userId, c.req.param("id"));
+  const name = input.name ?? (input.prompt ? input.prompt.slice(0, 60) : "World");
+  const textPrompt =
+    input.source === "blockout"
+      ? layoutPrompt(blockoutLayout(scene), input.prompt ?? null)
+      : (input.prompt ?? "");
+  const request = {
+    kind: "world" as const,
+    userId,
+    provider: PROVIDER,
+    quality: input.quality,
+    sceneId: scene.id,
+    objectId: "",
+    prompt: (input.prompt ?? textPrompt).slice(0, 2000),
+    referenceKey: input.referenceKey ?? null,
+    request: { source: input.source, textPrompt, name },
+  };
+  quoteJob(c.env, request as GenerationRequest);
+  const node = await putWorld(c.env, userId, scene, input.worldId, name, {
+    source: input.source,
+    prompt: input.prompt ?? null,
+    quality: input.quality,
+    state: "queued",
+    error: null,
+  });
+  try {
+    const job = await insertJob(c.env, {
+      userId,
+      projectId: scene.projectId,
+      sceneId: scene.id,
+      objectId: node.id,
+      prompt: input.prompt ?? textPrompt,
+      request: { ...request, objectId: node.id } as GenerationRequest,
+    });
+    return c.json({ job, world: node }, 202);
+  } catch (error) {
+    await updateWorldNode(c.env, userId, scene.id, node.id, {
+      state: "failed",
+      error: error instanceof Error ? error.message : "Could not queue the world",
+    }).catch(() => undefined);
+    throw error;
+  }
+});
+
+/** Record an uploaded splat as a Scan world; no provider call. */
+worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
+  const input = await parseBody(await c.req.json().catch(() => null), scanSchema);
+  const userId = c.get("userId");
+  await ownedScene(c.env.DB, c.req.param("id"), userId);
+  if (!input.key.startsWith(`users/${userId}/worlds/scans/`) || input.key.includes(".."))
+    throw badRequest("The scan must be one of your uploads");
+  const format = input.key.split(".").pop()!.toLowerCase();
+  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(format)) throw badRequest("Not a splat file");
+  const head = await c.env.BUCKET.head(input.key);
+  if (!head) throw badRequest("Upload not found; upload the file first");
+  const scene = await readScene(c.env, userId, c.req.param("id"));
+  const node = await putWorld(c.env, userId, scene, input.worldId, input.name ?? "Scan", {
+    source: "scan",
+    state: "succeeded",
+    error: null,
+    splatKey: input.key,
+    splatFormat: format,
+    byteSize: head.size,
+    pointCount: input.pointCount ?? null,
+    capturedAt: input.capturedAt ?? null,
+    location: input.location ?? null,
+  });
+  return c.json(node, 201);
+});
+
+export default worlds;

@@ -113,12 +113,12 @@ describe("lens-games setting", () => {
     const { user, scene } = await sceneFor("games@example.test", "game");
     expect((await ops(user, scene, [{ type: "add", object: input("crate") }])).status).toBe(200);
     const value = { ...m, jumpDistance: 4, lods: { crate: [`users/${user.id}/lods/crate-1.glb`, `users/${user.id}/lods/crate-2.glb`] } };
-    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value }], 1)).status).toBe(200);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value }], scene.revision + 1)).status).toBe(200);
     const back = await read(user, scene.id);
     expect(back.settings["lens-games"]).toEqual(value);
-    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, jumpDistance: -1 } }], 2)).status).toBe(400);
-    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, extra: 1 } }], 2)).status).toBe(400);
-    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, lods: { crate: ["users/someone/x.glb"] } } }], 2)).status).toBe(400);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, jumpDistance: -1 } }], scene.revision + 2)).status).toBe(400);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, extra: 1 } }], scene.revision + 2)).status).toBe(400);
+    expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, lods: { crate: ["users/someone/x.glb"] } } }], scene.revision + 2)).status).toBe(400);
   });
   it("another user's request for the scene returns 404", async () => {
     const { scene } = await sceneFor("games2@example.test", "game");

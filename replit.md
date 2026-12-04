@@ -43,10 +43,21 @@ worker/
 │   ├── tasks.ts          # Tasks and sprints
 │   ├── generation.ts     # Image generation, 3D jobs, iteration
 │   ├── assets.ts         # R2 upload and download
+│   ├── dress.ts          # Per-object generation, candidates, estimate (#9)
+│   ├── takes.ts          # Take tree, restore, branch, approve, diff (#10)
+│   ├── commands.ts       # Command rail: propose, apply, undo (#11)
 │   └── billing.ts        # Stripe checkout, portal, products, webhook
 ├── services/
 │   ├── generation.ts     # Workers AI, prompt building, R2 storage
 │   ├── meshy.ts          # Text/image-to-3D provider
+│   ├── tripo.ts          # Second mesh provider (gated by the register)
+│   ├── adapters.ts       # Provider adapters by job kind and provider (#9)
+│   ├── jobs.ts           # insertJob, retryJob, regenerateObject (#9)
+│   ├── pricing.ts        # Credit unit, price table, estimate (#9)
+│   ├── providers.ts      # Provider register and status check (#8)
+│   ├── takes.ts          # createTake, restore, branch (#10)
+│   ├── dress.ts          # One object's job: prompt, provider, candidates (#9)
+│   ├── sceneCommands.ts  # Rail planner, model call, apply, undo (#11)
 │   └── stripe.ts         # Stripe REST client, webhook verification
 ├── durable/
 │   └── GenerationJob.ts  # Polls a long-running 3D job via alarms
@@ -56,6 +67,10 @@ client/src/               # React app (unchanged structure)
 shared/schema.ts          # Types shared by client and worker
 shared/scene.ts           # Scene schema, kind/settings registries, operations, geometry
 shared/breakdown.ts       # Brief rows, source verification, deterministic layout
+shared/blockout-geometry.ts # Footprint, tallest point, snapping (#7)
+shared/dress.ts           # Job type, fit, dress settings (#9)
+shared/takes.ts           # Take types, diffScenes, summarise (#10)
+shared/scene-tools.ts     # Scene operations as typed tools (#11, #21)
 migrations/               # D1 schema migrations
 seeds/dev.sql             # Local development seed data
 ```
@@ -92,6 +107,8 @@ Secrets are set with `wrangler secret put` and never committed:
 | `STRIPE_SECRET_KEY`                         | Checkout, portal, product listing |
 | `STRIPE_WEBHOOK_SECRET`                     | Webhook signature verification    |
 | `MESHY_API_KEY`                             | 3D generation                     |
+| `TRIPO_API_KEY`                             | Second mesh provider (Tripo, #9); runs only once its register row is confirmed |
+| `WORLDLABS_API_KEY`                         | World layer (World Labs, #12); runs only once its register row is confirmed |
 
 `AI_GATEWAY_ID` is optional; setting it routes Workers AI calls through AI Gateway for caching and cost tracking.
 
@@ -166,7 +183,8 @@ set status, set role, set asset, set material, set notes, set visible, set locke
 and set scene setting. No client operation accepts origin or provenance.
 Violation codes: non-finite, non-positive-size, out-of-bounds, missing-parent,
 parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation,
-invalid-reference (a lens setting naming an object that does not exist).
+object-locked, structure-locked, stair-geometry, invalid-reference (a lens
+setting naming an object that does not exist).
 Disciplines: stage, film, game, architecture, interior. Register new kinds and
 settings via the shared registries, not a second schema. **All lengths are metres.**
 
@@ -174,6 +192,79 @@ See [scene foundation](docs/scene-foundation.md) for coordinates, overlap policy
 limits, recovery rules, extension points, test placement and outstanding design
 and live-provider validation. Studio is at `/studio` and `/studio/:id`, alongside
 existing project chats. No scene edit spends model credits.
+
+### Takes (#10)
+
+- `GET|POST /api/scenes/:id/takes` — tree without snapshots (number, name, author, time, summary, parent, Current, Approved) / save a take
+- `GET|PATCH /api/takes/:id` — take with its snapshot / rename or attach a thumbnail key under `users/{you}/`
+- `POST /api/takes/:id/restore` — replace the working scene through the scene Durable Object (validator and lock rules run); Current moves only if accepted
+- `POST /api/takes/:id/branch` — restore, then save a new child take
+- `POST /api/takes/:id/approve` — one Approved per scene
+- `GET /api/takes/:id/diff/:other` — moved, resized, swapped, added, removed, with the one-line summary
+
+A take is the scene JSON at that moment; assets are referenced by R2 key and
+never copied. `createTake` (in `worker/services/takes.ts`) is the only writer
+of the `takes` table; creating a scene creates Take 1, and a scene without a
+take is backfilled on first list. `scene.settings.takes` holds `currentTakeId`,
+`approvedTakeId` and the contact-sheet `camera`; a restore keeps the live value.
+The one-line change is written in code (for example "lowered ring truss 1.5 m");
+moves and size changes under 0.05 m are not listed. Takes never start a
+generation job. Panel: `T` (top bar, command palette), `⇧T` saves a take.
+
+### Command rail (#11)
+
+- `POST /api/scenes/:id/commands/propose` `{instruction, mentions?}` — rate-limited (`RL_GENERATION`); calls Workers AI (`@cf/meta/llama-3.1-8b-instruct`, JSON mode) and returns `{revision, rows, discarded}`. Rows are `operation` (object, before/after values, `credits`, `free`), `choice` (an ambiguous phrase and its candidate objects) or `blocked` (the shared validator's typed violation as the reason). Nothing is saved. A failed or unusable model reply is 503 with no rows; there is no fallback guess.
+- `POST /api/scenes/:id/commands/apply` `{instruction, calls}` — re-plans and prices the selected calls against the scene as it is now (costs, before values and provenance from the client are ignored; unknown fields are 400), sends the operations as one batch with source `rail`, starts one job per regenerate row through the jobs service, saves one take with `createTake`, and records a `scene_commands` row with the batch revision. 422 with the violation if any call is refused; 503 before any write if a regenerate provider is not configured.
+- `GET /api/scenes/:id/commands` — the last 50 rail commands.
+- `POST /api/commands/:id/undo` — rebuilds the scene before the batch from the latest earlier take plus the operation log, and sends the inverse (position, size, rotation, material, removed/added objects) as one new `rail` batch. A second undo is 409, as is a command whose batch has left the capped log. Credits spent on regenerate rows are not refunded.
+
+Tools (`shared/scene-tools.ts`, lengths in metres, rotations in degrees):
+`move`, `resize`, `rotate`, `set material`, `add` (a grey blockout primitive),
+`remove` wrap the matching scene operation and are free; `regenerate` starts a
+new candidate for an object (draft or final) and is priced from
+`worker/services/pricing.ts`. Each tool has a strict zod schema and a
+hand-written JSON Schema that a test keeps in agreement; the model and the
+apply route read the same registry. Client: the rail is one input line at the
+bottom of the viewport (`C` or the command palette); `@` picks an object, `/`
+lists the palette's actions, checked rows draw a dashed ghost, and Apply writes
+a Console line with an undo link.
+
+### Blockout (#7)
+
+Grey primitives at true scale, drawn in a plan and perspective split. Nothing in
+Blockout calls a model, writes a `generation_jobs` row or shows a cost.
+
+| Kind | Params (strict, positive metres) | Overlap | Notes |
+| --- | --- | --- | --- |
+| `wall` | `{}` | yes | box |
+| `platform` | `{deckThickness}` | yes | box; deck over legs/base |
+| `stair` | `{riser, going}` | yes | steps climb along +z; `round(height / riser)` steps must fit the depth (`stair-geometry`) |
+| `ramp` | `{}` | yes | wedge rising along +z; slope = height / depth |
+| `opening` | `{}` | no | void inside its parent wall (`parentId`); sill = elevation |
+| `column` | `{}` | yes | box |
+| `volume` | `{}` | no | translucent massing volume |
+| `figure` | `{}` | no | 1.75 m human proxy, group `people` |
+
+Size is `width × depth × height`; elevation is `position.y − height / 2`.
+All kinds check bounds. `scene.settings.blockout` (strict, via `set scene setting`
+only): `structureLocked` (boolean), `centreLine` (CL, x in metres), `settingLine`
+(SL, z in metres), `northAngle` (degrees, 0–360). Defaults: unlocked, CL and SL
+through the origin, north up the plan.
+
+**Lock rule** (in `applyOps`, so it runs in the scene Durable Object for every
+writer): with `structureLocked` on, or the object's `locked` flag on, `move`,
+`resize`, `rotate`, `reparent`, `set params` and `remove` are refused with the
+typed violation `structure-locked` or `object-locked` (422). Rename, set role,
+set asset, set status, set material, set notes, set visible and set locked stay
+allowed. Scene replacement (`PUT /api/scenes/:id`) sends only the operations that
+change something, so unchanged locked objects do not block it.
+
+Footer geometry comes from `shared/blockout-geometry.ts`: footprint area is the
+union of the plan extents of all primitives except openings and figures; tallest
+point is the highest box top; snapping is 0.1 m grid and 0.2 m edge tolerance.
+
+Shortcuts: ⇧W wall, ⇧P platform, ⇧S stair, ⇧R ramp, ⇧O opening, ⇧C column,
+⇧V volume, ⇧F figure, Esc stops drawing; all are in the command palette.
 
 The discipline lenses (film cameras and shot list, stage light plot and
 sightlines, games metrics and walk mode, architecture plan, daylight and
@@ -190,9 +281,64 @@ schedule) are described in [lenses](docs/lenses.md). The dashboard at
 
 Images are stored in R2 and returned as URLs. Nothing is returned as inline base64.
 
-**3D job lifecycle:** request → job row (`queued`) → queue consumer starts the Meshy task (`running`) → a Durable Object polls with backoff → model copied to R2 (`succeeded`) or `failed`. Jobs give up after roughly 20 minutes.
+**Job lifecycle:** request → `insertJob` checks the provider register and the
+adapter's secret (503 otherwise), stores `request_json` and the quoted
+`cost_credits`, inserts the row (`queued`) and sends one queue message →
+the consumer starts the provider task through the adapter for the message's
+`kind` and `provider` (`running`, `started_at`) → the `GenerationJob` Durable
+Object polls through the same adapter with backoff (progress saved, the scene's
+Durable Object told so open editors update) → every returned file is copied to
+R2 under its real format and content type, listed in `output_keys`, thumbnail
+copied (`succeeded`, `finished_at`), or `failed` with the provider's reason.
+Polling stops after 40 attempts (about 36 minutes).
+
+The queue body is a union on `kind`: `prompt` (whole-prompt 3D/CAD from
+`/api/generate` and `/api/iterate`), `object` (one scene object, #9) and
+`world` (#12). Adapters are registered per kind and provider in
+`worker/services/adapters.ts`; only the Meshy adapters read `MESHY_API_KEY`.
+The provider id is stored on every job row. A user may have 4 provider tasks
+running (`RUNNING_CAP`); further messages are re-queued with a delay, not
+failed. Start failures retry 3 times (`MAX_START_ATTEMPTS` = `max_retries`),
+with a longer delay when the provider is busy.
+
+**Dress (#9).** One job row and one queue message per object per run; no
+request creates a job for the whole scene.
+
+- `GET /api/dress/options` — providers with availability, the Draft/Final provider mapping, the credit unit
+- `POST /api/scenes/:id/estimate` — `{objects:[{objectId, quality, provider?}]}` → per-object and total credits and minutes
+- `POST /api/scenes/:id/dress` — `{objectId, quality, provider?, prompt?, referenceKey?}` → 202 job
+- `POST /api/scenes/:id/dress-all` — `{objects:[...]}` → 202 `{batchId, jobs, totalCredits}`; refused whole if any provider is unavailable
+- `GET /api/scenes/:id/jobs` — every job for the scene and credits spent
+- `GET /api/scenes/:id/objects/:objectId/candidates` — the latest four
+- `POST /api/jobs/:id/choose` — scene operation `set asset` + `set status` (draft/final); never moves or resizes; provenance becomes "visual only" on the server
+- `POST /api/jobs/:id/retry` — `retryJob`: new row from `request_json`, `superseded_by` on the old row
+- `POST /api/jobs/:id/regenerate` — another candidate with a new seed (`regenerateObject`, also used by #11)
+- `POST /api/jobs/:id/measure` — `{triangleCount, bbox}` measured by the client; null until posted
+
+`worker/services/pricing.ts` holds the credit unit (about US$0.02) and the price
+table keyed by kind, provider and quality; it is the only price table. Draft and
+Final both map to Meshy by default (Draft = preview, Final = preview + refine);
+a per-object provider override is accepted. Prices stay provisional while the
+providers' register rows are unconfirmed. The object prompt is built from the
+Blockout role, `scene.settings.dress.style`, the material and the box
+proportions, within 600 characters. `scene.settings.dress.triangleTarget` sets
+the budget bar (default 500,000).
 
 **Video and animation are unavailable.** The Express implementation ran an ffmpeg `zoompan` filter over a still image — a Ken Burns pan, not AI animation — and there is no ffmpeg on Workers. Rather than reproduce a feature that never did what its button implied, both endpoints return 503 with an explanation until a real image-to-video provider is wired up.
+
+### Providers (#8)
+
+[docs/providers.md](docs/providers.md) is the provider register: per provider or
+model, what it is used for, the primary source read and when, what the terms
+allow for delivering, storing and re-serving output, the confirmed price and a
+status (`confirmed`, `unconfirmed`, `blocked`). `worker/services/providers.ts`
+mirrors it as a typed constant; `generation_jobs.provider` is bound from its id
+union, and `assertProvider` refuses with 503 before a job row is inserted.
+
+**Rule: no provider adapter is merged into the Worker until its id has a row
+with status `confirmed`.** Meshy shipped before the register and keeps running
+while its row is `unconfirmed`; it is refused if the row becomes `blocked`.
+Generated output is always "visual only", never "exact".
 
 ### Assets
 
