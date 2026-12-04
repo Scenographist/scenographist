@@ -144,7 +144,7 @@ export function PlanSvg({
       role="img"
       aria-label={label}
       viewBox={vb.join(" ")}
-      className={className ?? "w-full h-56 bg-muted/30 rounded-sm"}
+      className={`${className ?? "w-full h-56 bg-muted/30 rounded-sm"}${onPointer ? " select-none touch-none" : ""}`}
       onClick={
         onClick &&
         ((e) => {
@@ -157,6 +157,8 @@ export function PlanSvg({
         ((e) => {
           const p = toPlan(e.currentTarget, e.clientX, e.clientY);
           if (!p) return;
+          // Dragging on the plan must not select its labels.
+          e.preventDefault();
           e.currentTarget.setPointerCapture?.(e.pointerId);
           onPointer("down", p);
         })

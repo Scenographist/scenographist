@@ -14,6 +14,7 @@ import { ownedScene, sceneRequest } from "../services/scene";
 import { id, now } from "../lib/ids";
 import { notFound } from "../lib/errors";
 import { loadExtras, planPackage } from "../services/export/manifest";
+import { markHandedOff } from "../services/export/handler";
 import { PACK_KINDS, type PackKind } from "../services/export/registry";
 import { ENGINE_TARGETS } from "../services/export/contributors";
 import { contentType } from "../services/export/handler";
@@ -94,6 +95,8 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
     ...files.map((f) => ({ kind: "export" as const, packageId, fileId: f.id })),
     { kind: "export" as const, packageId, final: true as const },
   ];
+  // A package with no files is already succeeded; the scene is handed off now.
+  if (!files.length) await markHandedOff(c.env, packageId);
   const queue = c.env.GENERATION_QUEUE;
   for (let i = 0; i < messages.length; i += 100)
     await queue.sendBatch(messages.slice(i, i + 100).map((body) => ({ body })));

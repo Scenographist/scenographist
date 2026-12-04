@@ -189,7 +189,12 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
       {overlay === "los" && (
         <div className="space-y-1" data-testid="line-of-sight">
           <p className="text-xs text-muted-foreground">Click two points on the plan. Both eyes stand {m.eyeHeight} m above the surface under them.</p>
-          <PlanSvg scene={scene} label="Line of sight plan" className="w-full h-40 border rounded-sm" onClick={(p) => setLosPoints((l) => (l.length >= 2 ? [p] : [...l, p]))}>
+          <PlanSvg scene={scene} label="Line of sight plan" className="w-full h-40 border rounded-sm" onClick={(p) => {
+              // Keep picked points on the stage; the plan has margins.
+              const { width, depth } = scene.bounds;
+              const q = { x: Math.max(-width / 2, Math.min(width / 2, p.x)), z: Math.max(-depth / 2, Math.min(depth / 2, p.z)) };
+              setLosPoints((l) => (l.length >= 2 ? [q] : [...l, q]));
+            }}>
             <Footprints objects={scene.objects} highlight={new Set(los?.blockers ?? [])} />
             {losPoints.map((p, i) => (
               <circle key={i} cx={p.x} cy={p.z} r={0.15} fill="#6ee7b7" />

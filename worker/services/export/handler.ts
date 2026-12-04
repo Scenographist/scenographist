@@ -8,6 +8,7 @@ import type { Env } from "../../env";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
 import { contributor } from "./registry";
+import { recomputeStage } from "../stage";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -107,7 +108,16 @@ export async function settlePackage(env: Env, packageId: string): Promise<boolea
       packageId,
     )
     .run();
+  if (!failed.length) await markHandedOff(env, packageId);
   return true;
+}
+
+/** A succeeded package moves its scene to the Handed off stage (#13). */
+export async function markHandedOff(env: Env, packageId: string) {
+  const pkg = await env.DB.prepare("SELECT scene_id, user_id FROM export_packages WHERE id = ? AND status = 'succeeded'")
+    .bind(packageId)
+    .first<{ scene_id: string; user_id: string }>();
+  if (pkg) await recomputeStage(env, pkg.scene_id, pkg.user_id);
 }
 
 export function contentType(path: string) {

@@ -209,6 +209,8 @@ describe("export jobs", () => {
 
     const done = (await (await status(id)).json()) as { status: string; files: { path: string; status: string; url: string; sizeBytes: number }[] };
     expect(done.status).toBe("succeeded");
+    // The scene moves to the Handed off stage on the dashboard (#13).
+    expect(await env.DB.prepare("SELECT stage FROM scenes WHERE id = ?").bind(scene.id).first("stage")).toBe("handed_off");
     expect(done.files.map((f) => f.path)).toEqual(plan.files.map((f) => f.path));
     const listed = await env.BUCKET.list({ prefix: `users/${user.id}/exports/${id}/` });
     expect(listed.objects.map((o) => o.key.split(`${id}/`)[1]).sort()).toEqual(plan.files.map((f) => f.path).sort());
@@ -264,6 +266,7 @@ describe("export jobs", () => {
     await handleQueueBatch(batch(sent.map((m) => m.body)), env);
     const s = (await (await status(id)).json()) as { status: string; error: string; files: { path: string; status: string; error: string | null }[] };
     expect(s.status).toBe("failed");
+    expect(await env.DB.prepare("SELECT stage FROM scenes WHERE id = ?").bind(scene.id).first("stage")).not.toBe("handed_off");
     expect(s.error).toMatch(/1 of 5 files could not be written/);
     expect(s.files.find((f) => f.path === "models/chair.glb")).toMatchObject({ status: "failed" });
     expect(s.files.find((f) => f.path === "models/chair.glb")!.error).toMatch(/stored mesh for Object chair is missing/);
