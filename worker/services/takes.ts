@@ -23,7 +23,7 @@ import {
   type TakesSettings,
 } from "../../shared/takes";
 
-async function readScene(env: Env, userId: string, sceneId: string): Promise<Scene> {
+export async function readScene(env: Env, userId: string, sceneId: string): Promise<Scene> {
   const response = await sceneRequest(env, userId, sceneId, "/snapshot");
   if (!response.ok) throw new ApiError(response.status as 404, "Scene not found");
   return response.json();

@@ -13,7 +13,14 @@ import { ApiError, badRequest } from "../lib/errors";
 import { id } from "../lib/ids";
 import { toJob, toScene, type JobRow } from "../db/rows";
 import { ownedScene, writeScene } from "../services/scene";
-import { buildObjectPrompt } from "../services/generation";
+import {
+  dressableObject,
+  dressObject,
+  nextCandidate,
+  objectJob,
+  providerFor,
+  QUALITY_PROVIDER,
+} from "../services/dress";
 import {
   getJob,
   insertJob,
@@ -26,12 +33,10 @@ import {
 import { estimate, CREDIT } from "../services/pricing";
 import { providers, type ProviderId } from "../services/providers";
 import { findAdapter } from "../services/adapters";
-import { dressSettings, qualitySchema, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
-import type { Scene, SceneObject } from "../../shared/scene";
+import { qualitySchema } from "../../shared/dress";
 
 const providerSchema = z.enum(Object.keys(providers) as [ProviderId, ...ProviderId[]]);
-/** One mapping from quality to provider; a per-object override wins. */
-export const QUALITY_PROVIDER: Record<Quality, ProviderId> = { draft: "meshy", final: "meshy" };
+export { QUALITY_PROVIDER };
 
 const objectRequest = z
   .object({
@@ -77,55 +82,7 @@ const measureSchema = z
 async function loadScene(env: Env, sceneId: string, userId: string) {
   return toScene(await ownedScene(env.DB, sceneId, userId));
 }
-function sceneObject(scene: Scene, objectId: string) {
-  const object = scene.objects.find((o) => o.id === objectId);
-  if (!object) throw badRequest(`Object not found: ${objectId}`);
-  if (UNDRESSED_KINDS.has(object.kind))
-    throw badRequest(`${object.name} is a ${object.kind} and is not dressed`);
-  return object;
-}
-const providerFor = (quality: Quality, override?: ProviderId) =>
-  override ?? QUALITY_PROVIDER[quality];
-
-function objectJob(
-  userId: string,
-  scene: Scene,
-  object: SceneObject,
-  input: z.infer<typeof objectRequest>,
-  batchId: string | null,
-) {
-  const provider = providerFor(input.quality, input.provider);
-  if (input.referenceKey && (!input.referenceKey.startsWith(`users/${userId}/`) || input.referenceKey.includes("..")))
-    throw badRequest("Reference image must belong to you");
-  const prompt = input.prompt ?? buildObjectPrompt(object, dressSettings(scene).style);
-  return {
-    userId,
-    projectId: scene.projectId,
-    sceneId: scene.id,
-    objectId: object.id,
-    batchId,
-    prompt,
-    request: {
-      kind: "object" as const,
-      userId,
-      provider,
-      quality: input.quality,
-      sceneId: scene.id,
-      objectId: object.id,
-      prompt: prompt.slice(0, 600),
-      referenceKey: input.referenceKey ?? null,
-    },
-  };
-}
-
-async function nextCandidate(env: Env, userId: string, sceneId: string, objectId: string) {
-  const row = await env.DB.prepare(
-    "SELECT MAX(candidate_index) AS n FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ?",
-  )
-    .bind(userId, sceneId, objectId)
-    .first<{ n: number | null }>();
-  return (row?.n ?? -1) + 1;
-}
+const sceneObject = dressableObject;
 
 const dress = new Hono<AppEnv>();
 for (const path of [
@@ -181,10 +138,7 @@ dress.post("/api/scenes/:id/dress", async (c) => {
   const userId = c.get("userId");
   const scene = await loadScene(c.env, c.req.param("id"), userId);
   const object = sceneObject(scene, body.objectId);
-  const job = await insertJob(c.env, {
-    ...objectJob(userId, scene, object, body, null),
-    candidateIndex: await nextCandidate(c.env, userId, scene.id, object.id),
-  });
+  const job = await dressObject(c.env, userId, scene, object, body);
   return c.json(job, 202);
 });
 
