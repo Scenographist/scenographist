@@ -1,7 +1,8 @@
 // #13: per-scene dashboard summary, the "Needs you" counts and cost per scene.
 // Every query is scoped by user_id. Data that other issues own (#9 job
 // columns, #10 takes, #19 reviews, #20 exports) is read when its table or
-// column exists and reported as null or empty until then.
+// column exists, using the names on those issues' branches, and reported as
+// null or empty until then.
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import type {
@@ -80,6 +81,82 @@ async function failedJobs(db: D1Database, userId: string): Promise<NeedsYou["fai
   };
 }
 
+/** Latest review decision per scene (#19); "none" for a scene with a link but no decision yet. */
+async function latestReviews(db: D1Database, userId: string) {
+  if (!(await hasColumns(db, "review_decisions", "scene_id", "decision", "created_at"))) return null;
+  const out = new Map<string, ReviewDecision>();
+  if (await hasColumns(db, "review_links", "scene_id", "user_id")) {
+    const { results } = await db
+      .prepare("SELECT DISTINCT scene_id FROM review_links WHERE user_id=?")
+      .bind(userId)
+      .all<{ scene_id: string }>();
+    for (const r of results) out.set(r.scene_id, "none");
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT d.scene_id, d.decision FROM review_decisions d JOIN scenes s ON s.id=d.scene_id
+       WHERE s.user_id=? ORDER BY d.created_at ASC, d.rowid ASC`,
+    )
+    .bind(userId)
+    .all<{ scene_id: string; decision: ReviewDecision }>();
+  for (const r of results) out.set(r.scene_id, r.decision);
+  return out;
+}
+/** Formats of the scene's succeeded handoff packages (#20). */
+async function handoffFormats(db: D1Database, userId: string) {
+  if (!(await hasColumns(db, "export_packages", "scene_id", "kind", "status"))) return null;
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT p.scene_id, p.kind FROM export_packages p JOIN scenes s ON s.id=p.scene_id
+       WHERE s.user_id=? AND p.status='succeeded' ORDER BY p.kind`,
+    )
+    .bind(userId)
+    .all<{ scene_id: string; kind: string }>();
+  const out = new Map<string, string[]>();
+  for (const r of results) out.set(r.scene_id, [...(out.get(r.scene_id) ?? []), r.kind]);
+  return out;
+}
+type Counted = { count: number; scenes: { sceneId: string; title: string; count: number }[] };
+function countByScene(rows: { scene_id: string; title: string }[]): Counted {
+  const map = new Map<string, { sceneId: string; title: string; count: number }>();
+  for (const r of rows) {
+    const e = map.get(r.scene_id) ?? { sceneId: r.scene_id, title: r.title, count: 0 };
+    e.count++;
+    map.set(r.scene_id, e);
+  }
+  return { count: rows.length, scenes: Array.from(map.values()).sort((a, b) => b.count - a.count) };
+}
+/** Live review links (not revoked or expired) with no decision yet (#19). */
+async function pendingReviews(db: D1Database, userId: string, now = Date.now()): Promise<NeedsYou["reviews"]> {
+  if (
+    !(await hasColumns(db, "review_links", "id", "user_id", "scene_id", "revoked_at", "expires_at")) ||
+    !(await hasColumns(db, "review_decisions", "link_id"))
+  )
+    return null;
+  const { results } = await db
+    .prepare(
+      `SELECT l.scene_id, s.title, l.expires_at FROM review_links l JOIN scenes s ON s.id=l.scene_id AND s.user_id=l.user_id
+       WHERE l.user_id=? AND l.revoked_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.link_id=l.id)`,
+    )
+    .bind(userId)
+    .all<{ scene_id: string; title: string; expires_at: string | null }>();
+  // expires_at is an ISO timestamp compared as a date, as #19's linkState does.
+  return countByScene(results.filter((r) => !r.expires_at || Date.parse(r.expires_at) > now));
+}
+/** Unresolved top-level review comments on the user's scenes (#19). */
+async function openComments(db: D1Database, userId: string): Promise<NeedsYou["comments"]> {
+  if (!(await hasColumns(db, "review_comments", "scene_id", "resolved_at", "parent_id"))) return null;
+  const { results } = await db
+    .prepare(
+      `SELECT c.scene_id, s.title FROM review_comments c JOIN scenes s ON s.id=c.scene_id
+       WHERE s.user_id=? AND c.resolved_at IS NULL AND c.parent_id IS NULL`,
+    )
+    .bind(userId)
+    .all<{ scene_id: string; title: string }>();
+  return countByScene(results);
+}
+
 const dashboard = new Hono<AppEnv>();
 dashboard.get("/api/dashboard/scenes", async (c) => {
   const userId = c.get("userId");
@@ -88,22 +165,27 @@ dashboard.get("/api/dashboard/scenes", async (c) => {
   )
     .bind(userId)
     .all<SummaryRow>();
-  const takes = await latestTakes(c.env.DB, userId);
+  const [takes, reviews, formats] = await Promise.all([
+    latestTakes(c.env.DB, userId),
+    latestReviews(c.env.DB, userId),
+    handoffFormats(c.env.DB, userId),
+  ]);
   return c.json(
     results.map((row) =>
       toDashboardScene(row, {
         latestTake: takes?.get(row.id) ?? null,
-        latestReview: null,
-        handoffFormats: [],
+        latestReview: reviews ? (reviews.get(row.id) ?? "none") : null,
+        handoffFormats: formats?.get(row.id) ?? [],
       }),
     ),
   );
 });
 dashboard.get("/api/dashboard/needs-you", async (c) => {
+  const userId = c.get("userId");
   const body: NeedsYou = {
-    reviews: null,
-    comments: null,
-    failedJobs: await failedJobs(c.env.DB, c.get("userId")),
+    reviews: await pendingReviews(c.env.DB, userId),
+    comments: await openComments(c.env.DB, userId),
+    failedJobs: await failedJobs(c.env.DB, userId),
   };
   return c.json(body);
 });

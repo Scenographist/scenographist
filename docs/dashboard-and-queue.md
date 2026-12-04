@@ -27,8 +27,9 @@ package succeeds, since that write does not pass through the SceneGraph.
   reference images (uploaded through `POST /api/assets`), the cost line, and
   "Start breakdown". That opens the New scene sheet with the brief filled in
   and starts the breakdown. A project is created only if the user has none.
-- A "Needs you" strip: failed jobs (superseded jobs excluded), and review links
-  and unresolved comments from #19. Until #19 exists those two read "Not
+- A "Needs you" strip: failed jobs (superseded jobs excluded), live review
+  links with no decision yet (not revoked or expired), and unresolved
+  top-level review comments. Until #19's tables exist the last two read "Not
   available yet" rather than zero.
 - Filters by discipline, stage and handoff format, and a card per scene with
   its footprint, object count, latest take, latest review decision and a
@@ -83,4 +84,13 @@ the cost line reads "Estimate unavailable". The single-job Retry button calls
 #9's own `POST /api/generate/jobs/:id/retry`.
 
 #19 (reviews and comments) and #20 (handoff packages) are read the same way:
-by probing for their tables first.
+by probing for their tables first, using the table and column names on those
+issues' branches (`review_links`, `review_comments`, `review_decisions`,
+`export_packages`). A scene card shows the latest review decision and the
+kinds of its succeeded handoff packages. `worker/test/fixtures/review-tables.ts`
+creates stand-ins for one test and drops them afterwards.
+
+Migration numbers: this branch adds `0004_scene_stage.sql`, and the #9 and #19
+branches also start at `0004`. D1 records applied migrations by file name, so
+the names do not clash, but the numbers should be made sequential when the
+branches merge.

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { json, requestAs, resetDatabase } from "./helpers";
 import { input, ops, sceneFor } from "./lens-helpers";
 import { ensureDressColumns, insertJobRow } from "./fixtures/dress-columns";
+import { createReviewTables, dropReviewTables, insertRow } from "./fixtures/review-tables";
 import { deriveStage } from "../services/stage";
 import type { DashboardScene, NeedsYou, UsageResponse } from "../../shared/schema";
 import type { Scene } from "../../shared/scene";
@@ -77,6 +78,40 @@ describe("dashboard routes", () => {
     expect(body.comments).toBeNull();
     expect(body.failedJobs.count).toBe(2);
     expect(body.failedJobs.scenes).toEqual([{ sceneId: a.scene.id, title: "Lens scene", count: 2 }]);
+  });
+  it("reads #19 reviews and comments and #20 formats once their tables exist", async () => {
+    await createReviewTables();
+    try {
+      const a = await sceneFor("dash-h@example.test", "stage");
+      const b = await sceneFor("dash-i@example.test", "stage");
+      const second = (await (await requestAs(a.user, `/api/projects/${a.projectId}/scenes`, json("POST", { title: "No links" }))).json()) as Scene;
+      const future = new Date(Date.now() + 86_400_000).toISOString(),
+        past = new Date(Date.now() - 86_400_000).toISOString();
+      const link = (id: string, scene: string, user: string, extra: Record<string, string | null> = {}) =>
+        insertRow("review_links", { id, user_id: user, scene_id: scene, expires_at: null, revoked_at: null, ...extra });
+      await link("open", a.scene.id, a.user.id, { expires_at: future });
+      await link("decided", a.scene.id, a.user.id);
+      await link("expired", a.scene.id, a.user.id, { expires_at: past });
+      await link("revoked", a.scene.id, a.user.id, { revoked_at: past });
+      await link("theirs", b.scene.id, b.user.id);
+      await insertRow("review_decisions", { id: "d1", link_id: "decided", user_id: a.user.id, scene_id: a.scene.id, decision: "approved", created_at: "2026-12-01 10:00:00" });
+      await insertRow("review_decisions", { id: "d2", link_id: "decided", user_id: a.user.id, scene_id: a.scene.id, decision: "changes_requested", created_at: "2026-12-02 10:00:00" });
+      await insertRow("review_comments", { id: "c1", link_id: "open", user_id: a.user.id, scene_id: a.scene.id, parent_id: null, resolved_at: null });
+      await insertRow("review_comments", { id: "c2", link_id: "open", user_id: a.user.id, scene_id: a.scene.id, parent_id: "c1", resolved_at: null });
+      await insertRow("review_comments", { id: "c3", link_id: "open", user_id: a.user.id, scene_id: a.scene.id, parent_id: null, resolved_at: past });
+      await insertRow("review_comments", { id: "c4", link_id: "theirs", user_id: b.user.id, scene_id: b.scene.id, parent_id: null, resolved_at: null });
+      await insertRow("export_packages", { id: "p1", user_id: a.user.id, scene_id: a.scene.id, kind: "stage", status: "succeeded" });
+      await insertRow("export_packages", { id: "p2", user_id: a.user.id, scene_id: a.scene.id, kind: "engine", status: "failed" });
+
+      const needs = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+      expect(needs.reviews).toEqual({ count: 1, scenes: [{ sceneId: a.scene.id, title: "Lens scene", count: 1 }] });
+      expect(needs.comments).toEqual({ count: 1, scenes: [{ sceneId: a.scene.id, title: "Lens scene", count: 1 }] });
+      const cards = await summary(a.user);
+      expect(cards.find((s) => s.id === a.scene.id)).toMatchObject({ latestReview: "changes_requested", handoffFormats: ["stage"] });
+      expect(cards.find((s) => s.id === second.id)).toMatchObject({ latestReview: "none", handoffFormats: [] });
+    } finally {
+      await dropReviewTables();
+    }
   });
   it("usage sums cost_credits per scene, counts objects and worlds, and leaves unpriced scenes empty", async () => {
     const a = await sceneFor("dash-f@example.test", "stage");
