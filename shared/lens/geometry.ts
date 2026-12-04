@@ -150,3 +150,19 @@ export function planGap(a: Box, b: Box) {
   const gz = Math.max(0, Math.max(a.min.z, b.min.z) - Math.min(a.max.z, b.max.z));
   return Math.hypot(gx, gz);
 }
+
+/**
+ * Door or window for a #7 opening, which carries no flag of its own: a name
+ * or role saying so wins; otherwise an opening whose sill (position.y minus
+ * half its height) is above 0.3 m is a window. The 0.3 m line is this build's
+ * choice, documented in docs/lenses.md.
+ */
+export const SILL_WINDOW_THRESHOLD = 0.3;
+export function openingType(o: Pick<SceneObject, "params" | "name" | "role" | "position" | "size">): "door" | "window" {
+  const flag = (o.params as { type?: unknown }).type;
+  if (flag === "window" || flag === "door") return flag;
+  const text = `${o.name} ${o.role}`;
+  if (/window/i.test(text)) return "window";
+  if (/\bdoor/i.test(text)) return "door";
+  return o.position.y - o.size.height / 2 > SILL_WINDOW_THRESHOLD ? "window" : "door";
+}

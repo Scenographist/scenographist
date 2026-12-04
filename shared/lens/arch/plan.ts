@@ -8,6 +8,7 @@ import {
   polygonArea,
   rotate,
   type Vec2,
+  openingType,
 } from "../geometry";
 
 const isWall = (o: SceneObject) =>
@@ -66,8 +67,7 @@ export function planWalls(objects: SceneObject[]): PlanWall[] {
 export function planOpenings(objects: SceneObject[]): PlanOpening[] {
   return objects.filter(isOpening).map((o) => {
     const p = o.params as { type?: string; hinge?: string; swing?: string };
-    const type =
-      p.type === "window" || /window/i.test(o.name) || /window/i.test(o.role) ? "window" : "door";
+    const type = openingType(o);
     const a = axis(o);
     let swing: PlanOpening["swing"] = null;
     if (type === "door") {

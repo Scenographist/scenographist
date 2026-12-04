@@ -3,7 +3,7 @@
 ## Scene stages (#13)
 
 Each scene has a stage, stored in `scenes.stage` (migration
-`0004_scene_stage.sql`, with a CHECK constraint and an index on
+`0008_scene_stage.sql`, with a CHECK constraint and an index on
 `(user_id, stage)`). The SceneGraph recomputes it on every accepted write, in
 the same D1 update as the snapshot, so the dashboard never reads a stale stage.
 `worker/services/stage.ts` derives it, checking in this order:
@@ -90,7 +90,6 @@ issues' branches (`review_links`, `review_comments`, `review_decisions`,
 kinds of its succeeded handoff packages. `worker/test/fixtures/review-tables.ts`
 creates stand-ins for one test and drops them afterwards.
 
-Migration numbers: this branch adds `0004_scene_stage.sql`, and the #9 and #19
-branches also start at `0004`. D1 records applied migrations by file name, so
-the names do not clash, but the numbers should be made sequential when the
-branches merge.
+Migration numbers: #9/#10/#11 take `0004`–`0006` and the #19/#20 branch takes
+`0004`–`0007`, so this one is `0008_scene_stage.sql`. It only adds a column
+and an index to `scenes`, so it does not depend on their order.
