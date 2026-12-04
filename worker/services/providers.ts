@@ -29,9 +29,11 @@ export const providers = {
     doc: "Meshy",
     shipped: true,
   },
-  tripo: { termsStatus: "unconfirmed", checkedOn: "2026-12-04", doc: "Tripo" },
+  // Confirmed by the product owner on 2026-12-04: commercial use of output
+  // for subscribers is allowed (recorded in docs/providers.md).
+  tripo: { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "Tripo" },
   worldlabs: {
-    termsStatus: "unconfirmed",
+    termsStatus: "confirmed",
     checkedOn: "2026-12-04",
     doc: "World Labs World API",
   },
