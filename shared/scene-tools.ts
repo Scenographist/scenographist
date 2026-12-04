@@ -127,10 +127,14 @@ export const sceneTools = [
   }),
   tool({
     name: "set material",
-    description: "Set the material name of a whole object, or null to clear it.",
+    description: "Set the material name of a whole object, or of one part with partId; null clears it.",
     input: opInput("set material"),
     jsonSchema: object(
-      { id: idJson, material: { type: ["string", "null"], maxLength: 2000 } },
+      {
+        id: idJson,
+        partId: { type: "string", minLength: 1, maxLength: 100 },
+        material: { type: ["string", "null"], maxLength: 2000 },
+      },
       ["id", "material"],
     ),
     // Free: the operation starts no job (open question on #11, decided here).

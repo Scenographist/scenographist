@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import {
   registerUser,
@@ -10,57 +10,35 @@ import {
   resetDatabase,
   type TestUser,
 } from "./helpers";
-import { sceneTools, sceneToolInputSchema } from "../../shared/scene-tools";
-import type { Scene, SceneObjectInput, SceneLog } from "../../shared/scene";
+import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { sceneTools } from "../../shared/scene-tools";
+import type { SceneLog } from "../../shared/scene";
 
-const object = (id: string, x = 0): SceneObjectInput => ({
-  id,
-  parentId: null,
-  name: id,
-  group: "set",
-  role: "platform",
-  kind: "box",
-  params: {},
-  position: { x, y: 0.5, z: 0 },
-  size: { width: 1, height: 1, depth: 1 },
-  rotation: { x: 0, y: 0, z: 0 },
-  status: "blockout",
-  asset: null,
-  material: null,
-  notes: null,
-  visible: true,
-  locked: false,
+const truss = primitive("platform", "truss", {
+  name: "Ring truss",
+  position: { x: 0, y: 9, z: 0 },
+  size: { width: 6, depth: 6, height: 0.4 },
 });
+const riser = primitive("platform", "riser", { name: "Riser", position: { x: 6, y: 0.5, z: 4 } });
+const proscenium = primitive("wall", "proscenium", { name: "Proscenium frame", position: { x: 0, y: 1.5, z: -6 } });
 
 let user: TestUser, other: TestUser, sceneId: string, token: string;
 
 async function makeScene(owner: TestUser) {
-  const p = await requestAs(
-    owner,
-    "/api/projects",
-    json("POST", { title: "Orbital Opera", category: "stage-design", chatType: "concept" }),
-  );
-  const projectId = ((await p.json()) as { id: string }).id;
-  const s = await requestAs(owner, `/api/projects/${projectId}/scenes`, json("POST", { title: "Act 1" }));
-  const scene = (await s.json()) as Scene;
-  await requestAs(
-    owner,
-    `/api/scenes/${scene.id}/ops`,
-    json("POST", {
-      baseRevision: 0,
-      ops: [
-        { type: "add", object: object("truss", 0) },
-        { type: "add", object: object("riser", 3) },
-      ],
-    }),
-  );
+  const scene = await createScene(owner);
+  const res = await edit(owner, scene.id, [
+    { type: "add", object: truss },
+    { type: "add", object: riser },
+    { type: "add", object: proscenium },
+  ]);
+  expect(res.status).toBe(200);
   return scene.id;
 }
 
 async function makeToken(owner: TestUser, clientKind = "blender", extra = {}) {
   const res = await requestAs(owner, "/api/tokens", json("POST", { label: "Blender", clientKind, ...extra }));
   expect(res.status).toBe(201);
-  return (await res.json()) as { id: string; token: string };
+  return (await res.json()) as { id: string; token: string; allowSpending: boolean };
 }
 
 let rpcId = 0;
@@ -77,22 +55,27 @@ async function rpc(tok: string, method: string, params?: unknown, envOverride?: 
 async function call(tok: string, name: string, args: Record<string, unknown>) {
   const res = await rpc(tok, "tools/call", { name, arguments: args });
   expect(res.status).toBe(200);
-  const body = (await res.json()) as {
+  return (await res.json()) as {
     result?: { isError?: boolean; structuredContent: Record<string, any> };
     error?: { code: number; message: string };
   };
-  return body;
 }
-async function sceneJson(owner: TestUser, id = sceneId) {
-  return (await (await requestAs(owner, `/api/scenes/${id}`)).json()) as Scene;
-}
+const sceneJson = (owner: TestUser, id = sceneId) => getScene(owner, id);
+const count = async (table: string) =>
+  (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
+const opsSince = async (since: number) =>
+  (await (await requestAs(user, `/api/scenes/${sceneId}/ops?since=${since}`)).json()) as SceneLog[];
 
 beforeEach(async () => {
   await resetDatabase();
+  vi.restoreAllMocks();
   user = await registerUser("mcp@example.test");
   other = await registerUser("mcp-other@example.test");
   sceneId = await makeScene(user);
   token = (await makeToken(user)).token;
+});
+afterEach(() => {
+  delete (env as { MESHY_API_KEY?: string }).MESHY_API_KEY;
 });
 
 describe("MCP authentication", () => {
@@ -110,9 +93,10 @@ describe("MCP authentication", () => {
     expect(row.results.map((r) => r.token_hash)).not.toContain(token);
     const list = (await (await requestAs(user, "/api/tokens")).json()) as Record<string, unknown>[];
     expect(list[0]).not.toHaveProperty("token");
+    expect(list[0].allowSpending).toBe(false);
   });
 
-  it("refuses a bearer token on every route but the MCP path, including the token routes", async () => {
+  it("refuses a bearer token on every route but the MCP path, including the token and approval routes", async () => {
     expect((await requestWithBearer(token, "/api/projects")).status).toBe(401);
     expect((await requestWithBearer(token, `/api/scenes/${sceneId}`)).status).toBe(401);
     expect((await requestWithBearer(token, "/api/tokens")).status).toBe(401);
@@ -120,25 +104,35 @@ describe("MCP authentication", () => {
       (await requestWithBearer(token, "/api/tokens", json("POST", { label: "x", clientKind: "other" }))).status,
     ).toBe(401);
     expect((await requestWithBearer(token, "/api/live-links")).status).toBe(401);
+    expect((await requestWithBearer(token, "/api/live-links/proposals/p/approve", json("POST", {}))).status).toBe(401);
     // A cookie is not accepted on the MCP path.
     expect((await requestAs(user, "/api/mcp", json("POST", { jsonrpc: "2.0", id: 1, method: "ping" }))).status).toBe(401);
   });
 });
 
 describe("MCP protocol", () => {
-  it("initializes, accepts the initialized notification and lists the registry tools", async () => {
-    const init = (await (await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).json()) as any;
+  it("lists the #11 registry: same names and input schemas, plus sceneId", async () => {
+    const init = (await (
+      await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })
+    ).json()) as any;
     expect(init.result.protocolVersion).toBe("2025-06-18");
     expect(init.result.capabilities.tools).toBeDefined();
     const note = await requestWithBearer(token, "/api/mcp", json("POST", { jsonrpc: "2.0", method: "notifications/initialized" }));
     expect(note.status).toBe(202);
     const list = (await (await rpc(token, "tools/list")).json()) as any;
     const byName = new Map<string, any>(list.result.tools.map((t: any) => [t.name, t]));
-    for (const tool of sceneTools)
-      expect(byName.get(tool.name)?.inputSchema).toEqual(sceneToolInputSchema(tool));
-    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops"])
+    for (const tool of sceneTools) {
+      const schema = byName.get(tool.name)?.inputSchema;
+      expect(schema.properties.sceneId).toMatchObject({ type: "string" });
+      const { sceneId: _s, ...properties } = schema.properties;
+      expect({ ...schema, properties, required: schema.required.filter((r: string) => r !== "sceneId") }).toEqual(
+        tool.jsonSchema,
+      );
+    }
+    expect(byName.get("set material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
+    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal"])
       expect(byName.has(name)).toBe(true);
-    expect(byName.size).toBe(sceneTools.length + 5);
+    expect(byName.size).toBe(sceneTools.length + 6);
   });
 
   it("answers unknown methods with a JSON-RPC error", async () => {
@@ -159,82 +153,191 @@ describe("MCP scene tools", () => {
 
   it("returns 404 for another user's scene", async () => {
     const foreign = await makeScene(other);
+    const foreignRevision = (await sceneJson(other, foreign)).revision;
     const body = await call(token, "get_scene", { sceneId: foreign });
     expect(body.result!.isError).toBe(true);
     expect(body.result!.structuredContent.details.status).toBe(404);
-    const move = await call(token, "move_object", { sceneId: foreign, baseRevision: 1, id: "truss", position: { x: 1, y: 0.5, z: 0 } });
+    const move = await call(token, "move", { sceneId: foreign, id: "truss", position: { x: 1, y: 9, z: 0 } });
     expect(move.result!.structuredContent.details.status).toBe(404);
+    expect((await sceneJson(other, foreign)).revision).toBe(foreignRevision);
   });
 
-  it("applies a move: the revision rises by one and the log records source mcp", async () => {
+  it("applies a move through the #11 service: revision +1, source mcp, one take, a command the Console undoes", async () => {
     const before = await sceneJson(user);
-    const body = await call(token, "move_object", {
-      sceneId,
-      baseRevision: before.revision,
-      id: "truss",
-      position: { x: -2, y: 0.5, z: 0 },
-    });
+    const takes = await count("takes");
+    const body = await call(token, "move", { sceneId, id: "truss", position: { x: 0, y: 7.5, z: 0 } });
     expect(body.result!.isError).toBeUndefined();
-    expect(body.result!.structuredContent.cost).toBe("free");
+    const result = body.result!.structuredContent;
+    expect(result).toMatchObject({ applied: true, cost: "free" });
+    expect(result.rows[0]).toMatchObject({ tool: "move", objectId: "truss", cost: "free" });
     const after = await sceneJson(user);
-    expect(after.revision).toBe(before.revision + 1);
-    expect(after.objects.find((o) => o.id === "truss")!.position.x).toBe(-2);
-    const log = (await (await requestAs(user, `/api/scenes/${sceneId}/ops?since=${before.revision}`)).json()) as SceneLog[];
-    expect(log.map((e) => e.source)).toEqual(["mcp"]);
+    expect(after.objects.find((o) => o.id === "truss")!.position.y).toBe(7.5);
+    expect(result.revision).toBe(after.revision);
+    // The move is one batch at the next revision, logged with source mcp; the
+    // take that createTake saves afterwards writes its own pointer batch, as on the rail.
+    const [batch] = await opsSince(before.revision);
+    expect(batch).toMatchObject({ revision: before.revision + 1, source: "mcp" });
+    expect(batch.ops.map((o) => o.type)).toEqual(["move"]);
+    expect(await count("takes")).toBe(takes + 1);
+    const command = await env.DB.prepare("SELECT * FROM scene_commands").first<Record<string, unknown>>();
+    expect(command).toMatchObject({ id: result.commandId, batch_revision: before.revision + 1, take_id: result.takeId, credits_charged: 0 });
+    // The Console lists it and undoes it like a rail edit.
+    const listed = (await (await requestAs(user, `/api/scenes/${sceneId}/commands`)).json()) as any;
+    expect(listed.commands.map((c: any) => c.id)).toEqual([result.commandId]);
+    const undo = await requestAs(user, `/api/commands/${result.commandId}/undo`, json("POST", {}));
+    expect(undo.status).toBe(200);
+    const undone = await sceneJson(user);
+    expect(undone.objects.find((o) => o.id === "truss")!.position).toEqual(truss.position);
+    expect((await opsSince(after.revision)).map((e) => e.source)).toEqual(["mcp"]);
+    expect(undone.revision).toBe(after.revision + 1);
   });
 
-  it("rejects a validator violation with its reason and leaves the scene unchanged", async () => {
+  it("sets a whole object's material for free", async () => {
+    const body = await call(token, "set material", { sceneId, id: "proscenium", material: "oak" });
+    expect(body.result!.structuredContent.cost).toBe("free");
+    expect((await sceneJson(user)).objects.find((o) => o.id === "proscenium")!.material).toBe("oak");
+  });
+
+  it("rejects a validator violation or a lock with the validator's reason and leaves the scene unchanged", async () => {
     const before = await sceneJson(user);
-    const overlap = await call(token, "move_object", { sceneId, baseRevision: before.revision, id: "truss", position: { x: 3, y: 0.5, z: 0 } });
+    const overlap = await call(token, "move", { sceneId, id: "proscenium", position: { x: 6, y: 1.5, z: 4 } });
     expect(overlap.result!.isError).toBe(true);
-    expect(overlap.result!.structuredContent.details.violations[0].code).toBe("overlap");
-    const outside = await call(token, "move_object", { sceneId, baseRevision: before.revision, id: "truss", position: { x: 500, y: 0.5, z: 0 } });
+    expect(overlap.result!.structuredContent.details).toMatchObject({ status: 422, violations: [{ code: "overlap" }] });
+    const outside = await call(token, "move", { sceneId, id: "truss", position: { x: 500, y: 9, z: 0 } });
     expect(outside.result!.structuredContent.details.violations[0].code).toBe("out-of-bounds");
     expect(await sceneJson(user)).toEqual(before);
+
+    await edit(user, sceneId, [{ type: "set locked", id: "truss", locked: true }]);
+    const locked = await sceneJson(user);
+    const refused = await call(token, "move", { sceneId, id: "truss", position: { x: 0, y: 7.5, z: 0 } });
+    expect(refused.result!.isError).toBe(true);
+    expect(refused.result!.structuredContent.error).toBe("Ring truss is locked: move refused");
+    expect(refused.result!.structuredContent.details.violations[0].code).toBe("object-locked");
+    expect(await sceneJson(user)).toEqual(locked);
+    expect(await count("scene_commands")).toBe(0);
   });
 
-  it("never accepts a provenance field from a tool", async () => {
-    const before = await sceneJson(user);
-    const body = await call(token, "add_object", {
-      sceneId,
-      baseRevision: before.revision,
-      object: { ...object("flat", -6), provenance: "exact" },
-    });
+  it("never accepts a provenance field from a tool; an added primitive is tagged exact", async () => {
+    const add = { kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } };
+    const body = await call(token, "add", { sceneId, id: "col", ...add, provenance: "visual only" });
     expect(body.result!.isError).toBe(true);
-    const added = await call(token, "add_object", { sceneId, baseRevision: before.revision, object: object("flat", -6) });
-    expect(added.result!.structuredContent.objects[0].provenance).toBe("exact");
+    expect(body.result!.structuredContent.details.status).toBe(400);
+    const added = await call(token, "add", { sceneId, id: "col", ...add });
+    expect(added.result!.structuredContent.objects[0]).toMatchObject({ id: "col", provenance: "exact" });
   });
 
   it("returns the same batches as the ops route from changes_since, including app edits", async () => {
     const base = (await sceneJson(user)).revision;
-    await requestAs(user, `/api/scenes/${sceneId}/ops`, json("POST", { baseRevision: base, ops: [{ type: "rename", id: "riser", name: "Riser A" }] }));
+    await edit(user, sceneId, [{ type: "rename", id: "riser", name: "Riser A" }]);
     const body = await call(token, "changes_since", { sceneId, since: base });
-    const route = await (await requestAs(user, `/api/scenes/${sceneId}/ops?since=${base}`)).json();
-    expect(body.result!.structuredContent.batches).toEqual(route);
+    expect(body.result!.structuredContent.batches).toEqual(await opsSince(base));
     expect(body.result!.structuredContent.resync).toBe(false);
-    const gap = await call(token, "changes_since", { sceneId, since: 0 });
-    expect(gap.result!.structuredContent.resync).toBe(false);
   });
 
-  it("reports a conflict when the same object moved in the app and by the tool", async () => {
+  it("reports a conflict when the same object moved in the app and by the tool, and applies neither", async () => {
     const base = (await sceneJson(user)).revision;
-    await requestAs(user, `/api/scenes/${sceneId}/ops`, json("POST", { baseRevision: base, ops: [{ type: "move", id: "truss", position: { x: -1, y: 0.5, z: 0 } }] }));
+    await edit(user, sceneId, [{ type: "move", id: "truss", position: { x: 1, y: 9, z: 0 } }]);
     const mid = await sceneJson(user);
     const body = await call(token, "submit_ops", {
       sceneId,
       baseRevision: base,
-      ops: [{ type: "move", id: "truss", position: { x: -3, y: 0.5, z: 0 } }],
+      calls: [{ tool: "move", input: { id: "truss", position: { x: -1, y: 9, z: 0 } } }],
     });
     expect(body.result!.isError).toBe(true);
-    expect(body.result!.structuredContent.details.conflict).toEqual([{ objectId: "truss", objectName: "truss" }]);
+    expect(body.result!.structuredContent.details.conflict).toEqual([{ objectId: "truss", objectName: "Ring truss" }]);
     expect(await sceneJson(user)).toEqual(mid);
     const state = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
     const blender = state.clients.find((c: any) => c.kind === "blender");
     expect(blender.state).toBe("out of sync");
-    expect(blender.conflicts).toEqual([{ objectId: "truss", objectName: "truss" }]);
-    // An untouched object rebases cleanly and clears the conflict.
-    const ok = await call(token, "submit_ops", { sceneId, baseRevision: base, ops: [{ type: "rename", id: "riser", name: "R" }] });
+    expect(blender.conflicts).toEqual([{ objectId: "truss", objectName: "Ring truss" }]);
+    // An untouched object rebases cleanly through the #11 service and clears the conflict.
+    const ok = await call(token, "submit_ops", {
+      sceneId,
+      baseRevision: base,
+      calls: [{ tool: "set material", input: { id: "riser", material: "black serge" } }],
+    });
     expect(ok.result!.isError).toBeUndefined();
+    expect(ok.result!.structuredContent.applied).toBe(true);
+    const cleared = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
+    expect(cleared.clients.find((c: any) => c.kind === "blender").conflicts).toEqual([]);
+  });
+});
+
+describe("paid tools are two-step", () => {
+  beforeEach(() => {
+    (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
+    vi.spyOn(env.GENERATION_QUEUE, "send").mockResolvedValue(undefined as never);
+  });
+
+  it("returns the cost from the price table and changes nothing; a token without allow spending waits for the app", async () => {
+    const before = await sceneJson(user);
+    const first = await call(token, "regenerate", { sceneId, id: "proscenium", quality: "draft" });
+    const quote = first.result!.structuredContent;
+    expect(quote).toMatchObject({ applied: false, cost: { credits: 20 } });
+    expect(quote.rows[0]).toMatchObject({ tool: "regenerate", objectId: "proscenium", cost: { credits: 20 } });
+    expect(await sceneJson(user)).toEqual(before);
+    expect(await count("generation_jobs")).toBe(0);
+    expect(await count("scene_commands")).toBe(0);
+
+    // The token may not confirm it.
+    const second = await call(token, "apply_proposal", { proposalId: quote.proposalId });
+    expect(second.result!.isError).toBe(true);
+    expect(second.result!.structuredContent.details).toMatchObject({ status: 403, approval: "pending" });
+    expect(await count("generation_jobs")).toBe(0);
+
+    // The user approves it in the app; the #9 jobs service starts one job.
+    const pending = (await (await requestAs(user, `/api/live-links/proposals?sceneId=${sceneId}`)).json()) as any;
+    expect(pending.proposals.map((p: any) => [p.id, p.credits])).toEqual([[quote.proposalId, 20]]);
+    expect((await requestAs(other, `/api/live-links/proposals/${quote.proposalId}/approve`, json("POST", {}))).status).toBe(404);
+    const approved = await requestAs(user, `/api/live-links/proposals/${quote.proposalId}/approve`, json("POST", {}));
+    expect(approved.status).toBe(201);
+    expect((await approved.json()) as any).toMatchObject({ command: { creditsCharged: 20 }, jobs: [expect.any(String)] });
+    expect(await count("generation_jobs")).toBe(1);
+    const status = await call(token, "apply_proposal", { proposalId: quote.proposalId });
+    expect(status.result!.structuredContent).toMatchObject({ applied: true, status: "applied" });
+    expect((await requestAs(user, `/api/live-links/proposals/${quote.proposalId}/approve`, json("POST", {}))).status).toBe(409);
+    expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("a token created with allow spending applies the rows its second call names", async () => {
+    const spender = await makeToken(user, "other", { allowSpending: true });
+    expect(spender.allowSpending).toBe(true);
+    const first = await call(spender.token, "submit_ops", {
+      sceneId,
+      baseRevision: (await sceneJson(user)).revision,
+      calls: [
+        { tool: "move", input: { id: "truss", position: { x: 0, y: 8, z: 0 } } },
+        { tool: "regenerate", input: { id: "proscenium" } },
+      ],
+    });
+    const quote = first.result!.structuredContent;
+    expect(quote).toMatchObject({ applied: false, cost: { credits: 20 } });
+    expect(quote.rows.map((r: any) => r.cost)).toEqual(["free", { credits: 20 }]);
+    expect((await sceneJson(user)).objects.find((o) => o.id === "truss")!.position.y).toBe(9);
+    // Another token cannot apply it.
+    const stranger = await call(token, "apply_proposal", { proposalId: quote.proposalId });
+    expect(stranger.result!.structuredContent.details.status).toBe(404);
+
+    const second = await call(spender.token, "apply_proposal", { proposalId: quote.proposalId, rows: [1] });
+    expect(second.result!.isError).toBeUndefined();
+    expect(second.result!.structuredContent).toMatchObject({ applied: true, cost: { credits: 20 } });
+    expect(second.result!.structuredContent.jobs).toHaveLength(1);
+    expect(await count("generation_jobs")).toBe(1);
+    // Only the named row applied.
+    expect((await sceneJson(user)).objects.find((o) => o.id === "truss")!.position.y).toBe(9);
+    const again = await call(spender.token, "apply_proposal", { proposalId: quote.proposalId });
+    expect(again.result!.structuredContent).toMatchObject({ applied: true, status: "applied" });
+    expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("a rejected proposal never applies", async () => {
+    const first = await call(token, "regenerate", { sceneId, id: "proscenium" });
+    const id = first.result!.structuredContent.proposalId;
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}))).status).toBe(200);
+    const status = await call(token, "apply_proposal", { proposalId: id });
+    expect(status.result!.structuredContent.details.status).toBe(409);
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}))).status).toBe(409);
+    expect(await count("generation_jobs")).toBe(0);
   });
 });
 
@@ -248,9 +351,8 @@ describe("Live link state", () => {
     expect(rows.find((r) => r.kind === "blender").state).toBe("waiting");
     await call(token, "get_scene", { sceneId });
     rows = await state();
-    expect(rows.find((r) => r.kind === "blender")).toMatchObject({ state: "connected", sceneId, sceneTitle: "Act 1", pendingOut: 0 });
-    const s = await sceneJson(user);
-    await requestAs(user, `/api/scenes/${sceneId}/ops`, json("POST", { baseRevision: s.revision, ops: [{ type: "rename", id: "riser", name: "Q" }] }));
+    expect(rows.find((r) => r.kind === "blender")).toMatchObject({ state: "connected", sceneId, pendingOut: 0 });
+    await edit(user, sceneId, [{ type: "rename", id: "riser", name: "Q" }]);
     rows = await state();
     expect(rows.find((r) => r.kind === "blender")).toMatchObject({ state: "out of sync", pendingOut: 1 });
     expect((await requestAs(other, `/api/live-links?sceneId=${sceneId}`)).status).toBe(404);
@@ -267,7 +369,6 @@ describe("MCP rate limit", () => {
       stubbed as typeof env,
     );
     expect(res.status).toBe(200);
-    // And the MCP path does not consume RL_DEFAULT.
     const noDefault = { ...env, RL_DEFAULT: refused };
     expect((await rpc(token, "ping", undefined, noDefault)).status).toBe(200);
   });

@@ -17,6 +17,7 @@ export async function resetDatabase(): Promise<void> {
     "review_links",
     "export_files",
     "export_packages",
+    "mcp_proposals",
     "scene_links",
     "api_tokens",
     "build_dimension_checks",

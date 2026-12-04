@@ -356,7 +356,7 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 /* -------------------------------------------------------------- services */
 
 /** Prices for every regenerate call, looked up before the pure planner runs. */
-async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
+export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
   const prices = new Map<string, number>();
   for (const raw of calls) {
     const parsed = parseToolCall(raw);
@@ -453,14 +453,17 @@ async function sceneError(response: Response, fallback: string) {
 }
 
 /**
- * Apply the selected calls as one batch with source "rail", start one job per
- * regenerate row, save one take and record the command.
+ * Apply the selected calls as one batch with source "rail" (or "mcp" when the
+ * remote MCP server calls it, #21), start one job per regenerate row, save one
+ * take and record the command.
  */
+export type CommandSource = "rail" | "mcp";
 export async function applyCommand(
   env: Env,
   userId: string,
   sceneId: string,
   input: { instruction: string; calls: ToolCall[] },
+  source: CommandSource = "rail",
 ) {
   const scene = await readScene(env, userId, sceneId);
   const context = await planContext(env, userId, scene, input.calls);
@@ -490,7 +493,7 @@ export async function applyCommand(
   let batchRevision: number | null = null;
   let current = scene;
   if (ops.length) {
-    const response = await writeScene(env, userId, sceneId, { baseRevision: scene.revision, ops }, "rail", "drawn");
+    const response = await writeScene(env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn");
     if (!response.ok) throw await sceneError(response, "The scene refused the command");
     current = (await response.json()) as Scene;
     batchRevision = current.revision;
@@ -602,8 +605,8 @@ export function inverseOps(before: Scene, current: Scene, batch: SceneOp[]): Sce
 
 /**
  * Undo: rebuild the scene before the batch from the latest take at or before
- * it plus the #3 log, then send the inverse as one new batch with source
- * "rail". A second undo returns 409, as does a batch that has left the log.
+ * it plus the #3 log, then send the inverse as one new batch with the batch's
+ * own source ("rail", or "mcp" for a command applied through #21). A second undo returns 409, as does a batch that has left the log.
  * Credits spent on regenerate rows are not refunded and their jobs remain.
  */
 export async function undoCommand(env: Env, userId: string, commandId: string) {
@@ -633,7 +636,7 @@ export async function undoCommand(env: Env, userId: string, commandId: string) {
       const expected = batchRevision - take.scene_revision;
       if (log.length !== expected || log.some((e, i) => e.revision !== take.scene_revision + 1 + i)) throw tooOld;
       const batch = log[log.length - 1];
-      if (batch.source !== "rail") throw tooOld;
+      if (batch.source !== "rail" && batch.source !== "mcp") throw tooOld;
       const before = replay(JSON.parse(take.snapshot) as Scene, log.slice(0, -1));
       const ops = inverseOps(before, current, batch.ops);
       if (ops.length) {
@@ -642,7 +645,7 @@ export async function undoCommand(env: Env, userId: string, commandId: string) {
           userId,
           row.scene_id,
           { baseRevision: current.revision, ops },
-          "rail",
+          batch.source,
           "drawn",
         );
         if (!write.ok) throw await sceneError(write, "The scene refused the undo");

@@ -1,30 +1,47 @@
 /**
- * Stateless MCP (Streamable HTTP, JSON responses) over the scene operations.
+ * Stateless MCP (Streamable HTTP, JSON responses) over the #11 scene tools.
  *
- * Every write goes through writeScene → the scene's Durable Object, the one
- * validated write path (#3). No operation is reimplemented here and no applied
- * operation is stored here: the scene_operations log is the only copy.
+ * tools/list is the shared/scene-tools.ts registry (each input schema plus a
+ * sceneId) and five MCP tools: list_scenes, get_scene, get_object,
+ * changes_since and submit_ops, plus apply_proposal for the paid second step.
+ * Every edit goes through applyCommand in worker/services/sceneCommands.ts
+ * with source "mcp": the same plan, ownership check, one batch through the
+ * scene's Durable Object (#3 log), the same take (createTake, #10) and the same
+ * scene_commands row the Console undoes. No operation is reimplemented here,
+ * no validator rule is re-checked and no applied operation is stored here.
  */
 import type { Env, Variables } from "../../env";
+import type { Scene, SceneLog } from "../../../shared/scene";
 import {
-  operationSchema,
-  type Scene,
-  type SceneLog,
-  type SceneOp,
-} from "../../../shared/scene";
-import {
-  operationJsonSchema,
-  sceneToolByName,
-  sceneToolInputSchema,
+  callTarget,
+  findTool,
   sceneTools,
-  toolCallToOps,
+  toolCallSchema,
+  type SceneTool,
+  type ToolCall,
 } from "../../../shared/scene-tools";
-import { sceneRequest, writeScene } from "../scene";
+import { sceneRequest } from "../scene";
+import { readScene as readSceneSnapshot } from "../takes";
+import {
+  applyCommand,
+  planCommands,
+  planContext,
+  type BlockedRow,
+  type OperationRow,
+} from "../sceneCommands";
+import {
+  applyProposal,
+  createProposal,
+  getProposal,
+  mcpInstruction,
+  tokenMaySpend,
+  type ProposalRow,
+} from "./proposals";
 import { ApiError } from "../../lib/errors";
 import { id as prefixedId, now } from "../../lib/ids";
 
 export const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26"];
-export const SERVER_INFO = { name: "scenographist", version: "0.1.0" };
+export const SERVER_INFO = { name: "scenographist", version: "0.2.0" };
 
 interface Caller {
   env: Env;
@@ -59,30 +76,46 @@ class ToolError extends Error {
   }
 }
 
-const sceneArg = { sceneId: { type: "string", description: "Scene id" } };
-const readTools = [
+const sceneIdJson = { type: "string", minLength: 1, maxLength: 200, description: "Scene id" };
+const sceneArg = { sceneId: sceneIdJson };
+const callJson = {
+  type: "object",
+  properties: {
+    tool: { type: "string", enum: sceneTools.map((t) => t.name) },
+    input: { type: "object", description: "The input of that scene tool, as tools/list gives it (without sceneId)" },
+  },
+  required: ["tool", "input"],
+  additionalProperties: false,
+};
+
+/** A registry tool's MCP input schema: its own JSON Schema plus sceneId. */
+export function sceneToolSchema(tool: SceneTool) {
+  const schema = tool.jsonSchema as { properties: Record<string, unknown>; required: string[] };
+  return {
+    ...tool.jsonSchema,
+    properties: { sceneId: sceneIdJson, ...schema.properties },
+    required: ["sceneId", ...schema.required],
+  };
+}
+
+const mcpTools = [
   {
     name: "list_scenes",
-    description: "List the scenes this token can read, with their revisions.",
+    description: "List the scenes this token can read, with their revisions. Free.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "get_scene",
     description:
-      "Get one scene as JSON: objects with position and size in metres, status, provenance ('exact' or 'visual only') and the scene revision.",
-    inputSchema: {
-      type: "object",
-      properties: sceneArg,
-      required: ["sceneId"],
-      additionalProperties: false,
-    },
+      "Get one scene as JSON: objects with position and size in metres, status, provenance ('exact' or 'visual only') and the scene revision. Free.",
+    inputSchema: { type: "object", properties: sceneArg, required: ["sceneId"], additionalProperties: false },
   },
   {
     name: "get_object",
-    description: "Get one object of a scene.",
+    description: "Get one object of a scene. Free.",
     inputSchema: {
       type: "object",
-      properties: { ...sceneArg, objectId: { type: "string" } },
+      properties: { ...sceneArg, objectId: { type: "string", minLength: 1, maxLength: 100 } },
       required: ["sceneId", "objectId"],
       additionalProperties: false,
     },
@@ -90,7 +123,7 @@ const readTools = [
   {
     name: "changes_since",
     description:
-      "Batches accepted since a revision, read from the scene log. Returns resync: true when the revision is older than the log; then call get_scene.",
+      "Batches accepted since a revision, read from the scene log. Returns resync: true when the revision is older than the log; then call get_scene. Free.",
     inputSchema: {
       type: "object",
       properties: { ...sceneArg, since: { type: "integer", minimum: 0 } },
@@ -101,47 +134,49 @@ const readTools = [
   {
     name: "submit_ops",
     description:
-      "Submit operations made against baseRevision. If any touched object changed in the scene since then, nothing is applied and a conflict naming the objects is returned.",
+      "Submit scene tool calls made against baseRevision, applied as one batch. If an object a call touches changed in the scene since then, nothing is applied and a conflict naming the objects is returned. A batch with a regenerate call is priced and proposed, not applied.",
     inputSchema: {
       type: "object",
       properties: {
         ...sceneArg,
         baseRevision: { type: "integer", minimum: 0 },
-        ops: { type: "array", minItems: 1, items: operationJsonSchema },
+        calls: { type: "array", minItems: 1, maxItems: 50, items: callJson },
       },
-      required: ["sceneId", "baseRevision", "ops"],
+      required: ["sceneId", "baseRevision", "calls"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "apply_proposal",
+    description:
+      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        proposalId: { type: "string", minLength: 1, maxLength: 100 },
+        rows: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } },
+      },
+      required: ["proposalId"],
       additionalProperties: false,
     },
   },
 ];
+export const MCP_TOOL_NAMES = mcpTools.map((t) => t.name);
 
 export function toolList() {
   return [
-    ...readTools,
+    ...mcpTools,
     ...sceneTools.map((t) => ({
       name: t.name,
-      description: `${t.description} Free.`,
-      inputSchema: sceneToolInputSchema(t),
+      description: `${t.description} ${t.spendsCredits ? "Two-step: the first call returns the cost in credits and changes nothing." : "Free."}`,
+      inputSchema: sceneToolSchema(t),
     })),
   ];
 }
 
-async function doJson(response: Response) {
-  const body = (await response.json().catch(() => null)) as
-    | { error?: string; details?: unknown }
-    | null;
-  if (!response.ok)
-    throw new ToolError(body?.error ?? `Scene request failed (${response.status})`, {
-      status: response.status,
-      ...(body?.details !== undefined ? { violations: body.details } : {}),
-    });
-  return body;
-}
-
 function str(args: Record<string, unknown>, key: string) {
   const value = args[key];
-  if (typeof value !== "string" || !value)
-    throw new RpcError(-32602, `${key} must be a non-empty string`);
+  if (typeof value !== "string" || !value) throw new RpcError(-32602, `${key} must be a non-empty string`);
   return value;
 }
 function int(args: Record<string, unknown>, key: string) {
@@ -151,35 +186,36 @@ function int(args: Record<string, unknown>, key: string) {
   return value as number;
 }
 
-/** Scene ids a token may reach; a scene-limited token reaches only its scene. */
-function checkSceneScope(caller: Caller, sceneId: string) {
-  if (caller.token.sceneId && caller.token.sceneId !== sceneId)
-    throw new ToolError("Scene not found", { status: 404 });
-}
-
-async function readScene(caller: Caller, sceneId: string): Promise<Scene> {
-  checkSceneScope(caller, sceneId);
+/** ApiErrors from the services become tool errors carrying the status and the validator's violations. */
+async function service<T>(work: () => Promise<T>): Promise<T> {
   try {
-    return (await doJson(
-      await sceneRequest(caller.env, caller.userId, sceneId, "/snapshot"),
-    )) as Scene;
+    return await work();
   } catch (e) {
-    if (e instanceof ApiError) throw new ToolError(e.message, { status: e.status });
+    if (e instanceof ApiError)
+      throw new ToolError(e.message, {
+        status: e.status,
+        ...(e.details !== undefined ? { violations: e.details } : {}),
+      });
     throw e;
   }
 }
 
-async function readLog(
-  caller: Caller,
-  sceneId: string,
-  since: number,
-  objectId?: string,
-): Promise<SceneLog[]> {
+/** A scene-limited token reaches only its scene; another user's scene is 404. */
+function checkSceneScope(caller: Caller, sceneId: string) {
+  if (caller.token.sceneId && caller.token.sceneId !== sceneId) throw new ToolError("Scene not found", { status: 404 });
+}
+
+async function readScene(caller: Caller, sceneId: string): Promise<Scene> {
+  checkSceneScope(caller, sceneId);
+  return service(() => readSceneSnapshot(caller.env, caller.userId, sceneId));
+}
+
+async function readLog(caller: Caller, sceneId: string, since: number, objectId?: string): Promise<SceneLog[]> {
   const query = new URLSearchParams({ since: String(since) });
   if (objectId) query.set("objectId", objectId);
-  return (await doJson(
-    await sceneRequest(caller.env, caller.userId, sceneId, `/log?${query}`),
-  )) as SceneLog[];
+  const response = await sceneRequest(caller.env, caller.userId, sceneId, `/log?${query}`);
+  if (!response.ok) throw new ToolError("Could not read the scene history", { status: response.status });
+  return (await response.json()) as SceneLog[];
 }
 
 /** Record what the tool has read: last_seen_at and the last revision. */
@@ -191,70 +227,115 @@ async function touchLink(caller: Caller, sceneId: string, revision: number) {
        last_seen_at = excluded.last_seen_at,
        last_revision = MAX(scene_links.last_revision, excluded.last_revision)`,
   )
-    .bind(
-      prefixedId("link"),
-      caller.userId,
-      sceneId,
-      caller.token.id,
-      caller.token.clientKind,
-      now(),
-      revision,
-    )
+    .bind(prefixedId("link"), caller.userId, sceneId, caller.token.id, caller.token.clientKind, now(), revision)
     .run();
 }
 
-async function setConflicts(
-  caller: Caller,
-  sceneId: string,
-  conflicts: { objectId: string; objectName: string }[],
-) {
-  await caller.env.DB.prepare(
-    "UPDATE scene_links SET conflicts = ? WHERE token_id = ? AND scene_id = ?",
-  )
+async function setConflicts(caller: Caller, sceneId: string, conflicts: { objectId: string; objectName: string }[]) {
+  await caller.env.DB.prepare("UPDATE scene_links SET conflicts = ? WHERE token_id = ? AND scene_id = ?")
     .bind(JSON.stringify(conflicts), caller.token.id, sceneId)
     .run();
 }
 
-function opObjectId(op: SceneOp) {
-  return op.type === "add" ? op.object.id : "id" in op ? op.id : null;
+/** Validate calls against the registry; the provenance tag and unknown keys are refused by the strict schemas. */
+function parseCalls(raw: unknown[]): ToolCall[] {
+  return raw.map((value, index) => {
+    const call = toolCallSchema.safeParse(value);
+    if (!call.success)
+      throw new ToolError(`Invalid call at index ${index}`, { status: 400, issues: call.error.issues });
+    const input = findTool(call.data.tool)!.input.safeParse(call.data.input);
+    if (!input.success)
+      throw new ToolError(`Invalid input for ${call.data.tool} at index ${index}`, {
+        status: 400,
+        issues: input.error.issues,
+      });
+    return call.data;
+  });
 }
 
-async function applyBatch(
-  caller: Caller,
-  sceneId: string,
-  baseRevision: number,
-  ops: SceneOp[],
-) {
-  checkSceneScope(caller, sceneId);
-  let scene: Scene;
-  try {
-    const response = await writeScene(
+const rowView = (r: Omit<OperationRow, "op" | "kind">) => ({
+  index: r.index,
+  tool: r.tool,
+  objectId: r.objectId,
+  objectName: r.objectName,
+  summary: r.summary,
+  changes: r.changes,
+  cost: r.free ? "free" : { credits: r.credits },
+});
+
+/**
+ * Run calls through the #11 service. Free calls apply at once and report
+ * "free". A batch with a paid call is planned and priced, stored as a
+ * proposal and changes nothing; blocked rows return the validator's reason.
+ */
+async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
+  const scene = await readScene(caller, sceneId);
+  const paid = calls.some((c) => findTool(c.tool)!.spendsCredits);
+  if (paid) {
+    const context = await planContext(caller.env, caller.userId, scene, calls);
+    const { rows } = planCommands(scene, calls, null, context);
+    const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
+    if (blocked.length)
+      throw new ToolError(blocked[0].reason, {
+        status: 422,
+        violations: blocked.map(
+          (b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] },
+        ),
+      });
+    const planned: ProposalRow[] = rows
+      .filter((r): r is OperationRow => r.kind === "operation")
+      .map(({ op: _op, kind: _kind, ...r }) => r);
+    const proposal = await createProposal(caller.env, {
+      userId: caller.userId,
+      sceneId,
+      tokenId: caller.token.id,
+      clientKind: caller.token.clientKind,
+      calls,
+      rows: planned,
+      revision: scene.revision,
+    });
+    await touchLink(caller, sceneId, scene.revision);
+    const maySpend = await tokenMaySpend(caller.env, caller.token.id);
+    return {
+      applied: false,
+      proposalId: proposal.id,
+      revision: scene.revision,
+      cost: { credits: proposal.credits },
+      rows: planned.map(rowView),
+      confirm: maySpend
+        ? "Call apply_proposal with this proposalId (and optionally the row indexes) to apply and spend the credits."
+        : "This token may not spend credits. The user approves this proposal in Scenographist; apply_proposal returns its status.",
+    };
+  }
+  const result = await service(() =>
+    applyCommand(
       caller.env,
       caller.userId,
       sceneId,
-      { baseRevision, ops },
+      { instruction: mcpInstruction(caller.token.clientKind, calls), calls },
       "mcp",
-      "drawn",
-    );
-    scene = (await doJson(response)) as Scene;
-  } catch (e) {
-    if (e instanceof ApiError) throw new ToolError(e.message, { status: e.status });
-    throw e;
-  }
-  await touchLink(caller, sceneId, scene.revision);
+    ),
+  );
+  return commandResult(caller, sceneId, result);
+}
+
+async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>>) {
+  const after = await readScene(caller, sceneId);
+  await touchLink(caller, sceneId, after.revision);
+  const touched = new Set(result.rows.map((r) => r.objectId));
   return {
-    revision: scene.revision,
-    cost: "free",
-    applied: ops.map((op) => ({ type: op.type, id: opObjectId(op), cost: "free" })),
-    objects: scene.objects.filter((o) => ops.some((op) => opObjectId(op) === o.id)),
+    applied: true,
+    revision: after.revision,
+    cost: result.command.creditsCharged ? { credits: result.command.creditsCharged } : "free",
+    commandId: result.command.id,
+    takeId: result.takeId,
+    jobs: result.jobs,
+    rows: result.rows.map(rowView),
+    objects: after.objects.filter((o) => touched.has(o.id)),
   };
 }
 
-async function callTool(
-  caller: Caller,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
+async function callTool(caller: Caller, name: string, args: Record<string, unknown>): Promise<unknown> {
   if (name === "list_scenes") {
     const { results } = await caller.env.DB.prepare(
       `SELECT id, project_id, title, discipline, revision, updated_at FROM scenes
@@ -295,40 +376,28 @@ async function callTool(
     const batches = await readLog(caller, sceneId, since);
     // The log is capped; a gap between `since` and its oldest entry means the
     // tool cannot replay to the current revision and must re-read the scene.
-    const resync =
-      since < scene.revision &&
-      (batches.length === 0 || batches[0].revision !== since + 1);
+    const resync = since < scene.revision && (batches.length === 0 || batches[0].revision !== since + 1);
     await touchLink(caller, sceneId, scene.revision);
     return { revision: scene.revision, resync, batches: resync ? [] : batches };
   }
   if (name === "submit_ops") {
     const sceneId = str(args, "sceneId");
     const baseRevision = int(args, "baseRevision");
-    if (!Array.isArray(args.ops) || !args.ops.length)
-      throw new RpcError(-32602, "ops must be a non-empty array");
-    const parsed = args.ops.map((op) => operationSchema.safeParse(op));
-    const bad = parsed.findIndex((p) => !p.success);
-    if (bad >= 0)
-      throw new ToolError(`Invalid operation at index ${bad}`, {
-        status: 400,
-        issues: parsed[bad].error?.issues,
-      });
-    const ops = parsed.map((p) => p.data!) as SceneOp[];
+    if (!Array.isArray(args.calls) || !args.calls.length || args.calls.length > 50)
+      throw new RpcError(-32602, "calls must be an array of 1 to 50 scene tool calls");
+    checkSceneScope(caller, sceneId);
+    const calls = parseCalls(args.calls);
     const scene = await readScene(caller, sceneId);
-    if (baseRevision > scene.revision)
-      throw new ToolError("baseRevision is ahead of the scene", { status: 409 });
-    const touched = [...new Set(ops.map(opObjectId).filter((v): v is string => !!v))];
+    if (baseRevision > scene.revision) throw new ToolError("baseRevision is ahead of the scene", { status: 409 });
+    const touched = [...new Set(calls.map((c) => callTarget(c.input)).filter((v): v is string => !!v))];
     const conflicts: { objectId: string; objectName: string }[] = [];
-    if (baseRevision < scene.revision) {
-      for (const objectId of touched) {
-        const changes = await readLog(caller, sceneId, baseRevision, objectId);
-        if (changes.length)
+    if (baseRevision < scene.revision)
+      for (const objectId of touched)
+        if ((await readLog(caller, sceneId, baseRevision, objectId)).length)
           conflicts.push({
             objectId,
             objectName: scene.objects.find((o) => o.id === objectId)?.name ?? objectId,
           });
-      }
-    }
     if (conflicts.length) {
       await touchLink(caller, sceneId, baseRevision);
       await setConflicts(caller, sceneId, conflicts);
@@ -337,26 +406,39 @@ async function callTool(
         { status: 409, conflict: conflicts },
       );
     }
-    // Untouched objects may have changed; the batch rebases onto the current
-    // revision and is validated as a whole by the Durable Object.
-    const result = await applyBatch(caller, sceneId, scene.revision, ops);
+    // Untouched objects may have changed; the #11 service re-plans against
+    // the current scene and the Durable Object validates the batch as a whole.
+    const result = await runCalls(caller, sceneId, calls);
     await setConflicts(caller, sceneId, []);
     return result;
   }
-  const tool = sceneToolByName.get(name);
-  if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
-  const sceneId = str(args, "sceneId");
-  const baseRevision = int(args, "baseRevision");
-  let ops: SceneOp[];
-  try {
-    ops = toolCallToOps(tool, args);
-  } catch (e) {
-    throw new ToolError("Invalid arguments", {
-      status: 400,
-      issues: (e as { issues?: unknown }).issues,
-    });
+  if (name === "apply_proposal") {
+    const proposalId = str(args, "proposalId");
+    const rows = args.rows;
+    if (rows !== undefined && (!Array.isArray(rows) || rows.some((r) => !Number.isSafeInteger(r) || r < 0)))
+      throw new RpcError(-32602, "rows must be an array of non-negative integers");
+    const proposal = await service(() => getProposal(caller.env, caller.userId, proposalId));
+    if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
+    checkSceneScope(caller, proposal.sceneId);
+    if (proposal.status === "applied" && proposal.commandId)
+      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId };
+    if (proposal.status === "rejected")
+      throw new ToolError("The user rejected this proposal; nothing was applied", { status: 409, proposal: "rejected" });
+    if (!(await tokenMaySpend(caller.env, caller.token.id)))
+      throw new ToolError("Waiting for the user to approve this proposal in Scenographist; this token may not spend credits", {
+        status: 403,
+        proposalId,
+        approval: "pending",
+      });
+    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
+    return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
-  return applyBatch(caller, sceneId, baseRevision, ops);
+  const tool = findTool(name);
+  if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
+  const { sceneId: rawSceneId, ...input } = args;
+  const sceneId = str({ sceneId: rawSceneId }, "sceneId");
+  checkSceneScope(caller, sceneId);
+  return runCalls(caller, sceneId, parseCalls([{ tool: tool.name, input }]));
 }
 
 function toolResult(value: unknown, isError = false) {
@@ -400,7 +482,7 @@ export async function handleRpc(
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
           instructions:
-            "Scene operations for Scenographist. Lengths are metres. Read a scene's revision with get_scene and pass it as baseRevision on edits.",
+            "Scene tools for Scenographist, the same ones the in-app command rail uses. Lengths are metres, rotations degrees. Read a scene with get_scene; pass its revision as baseRevision to submit_ops for conflict detection. regenerate spends credits and is two-step: the first call returns the cost and changes nothing.",
         };
         break;
       }

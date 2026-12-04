@@ -5,6 +5,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { McpProposalsList } from "./mcp-proposals";
 import {
   Select,
   SelectContent,
@@ -18,6 +20,8 @@ export interface ApiToken {
   label: string;
   clientKind: "blender" | "unreal" | "unity" | "other";
   sceneId: string | null;
+  /** The token may confirm calls that spend credits itself (#21). */
+  allowSpending: boolean;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -43,6 +47,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
   const [label, setLabel] = useState("");
   const [kind, setKind] = useState<ApiToken["clientKind"]>("blender");
   const [secret, setSecret] = useState<string | null>(null);
+  const [allowSpending, setAllowSpending] = useState(false);
   const endpoint = `${location.origin}/api/mcp`;
   const create = useMutation({
     mutationFn: async () =>
@@ -50,12 +55,14 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
         await apiRequest("POST", "/api/tokens", {
           label: label.trim() || CLIENT_LABELS[kind],
           clientKind: kind,
+          allowSpending,
           ...(sceneId ? { sceneId } : {}),
         })
       ).json()) as ApiToken & { token: string },
     onSuccess: (token) => {
       setSecret(token.token);
       setLabel("");
+      setAllowSpending(false);
       void client.invalidateQueries({ queryKey: ["/api/tokens"] });
       void client.invalidateQueries({ queryKey: ["/api/live-links"] });
     },
@@ -115,6 +122,18 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           {create.isPending ? "Creating…" : "Create token"}
         </Button>
       </div>
+      <div className="flex items-start gap-2">
+        <Switch
+          id="token-allow-spending"
+          checked={allowSpending}
+          onCheckedChange={setAllowSpending}
+          data-testid="switch-token-allow-spending"
+        />
+        <Label htmlFor="token-allow-spending" className="text-sm font-normal leading-snug">
+          Allow this token to spend credits. Off: a tool asking to regenerate gets the cost
+          and the request waits below for you to approve it.
+        </Label>
+      </div>
       {create.isError && (
         <p className="text-sm text-destructive" role="alert">
           Could not create the token: {(create.error as Error).message}
@@ -162,6 +181,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
                     ? `last used ${new Date(t.lastUsedAt).toLocaleString()}`
                     : "never used"}
                   {t.sceneId ? " · one scene" : ""}
+                  {t.allowSpending ? " · may spend credits" : ""}
                 </p>
               </div>
               <Button
@@ -177,6 +197,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           ))}
         </ul>
       )}
+      <McpProposalsList sceneId={sceneId} />
     </div>
   );
 }

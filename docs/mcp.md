@@ -40,31 +40,55 @@ Conclusion used for this implementation:
 
 ### Tools
 
-Read: `list_scenes`, `get_scene` (same JSON as `GET /api/scenes/:id`, positions
-and sizes in metres, status, `provenance` and `revision`), `get_object`,
-`changes_since` (the batches in the scene log after a revision, the same as
-`GET /api/scenes/:id/ops?since=`).
+`tools/list` is built from the #11 registry in `shared/scene-tools.ts`: `move`,
+`resize`, `rotate`, `set material` (with optional `partId`), `add`, `remove`
+and `regenerate`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
+property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
+names and schemas are equal. Six MCP tools sit beside them:
 
-Write: the scene operation tools defined once in `shared/scene-tools.ts`
-(`add_object`, `remove_object`, `move_object`, `resize_object`,
-`rotate_object`, `rename_object`, `reparent_object`, `set_object_params`,
-`set_object_status`, `set_object_role`, `set_object_material`,
-`set_object_notes`, `set_object_visible`, `set_object_locked`). Each takes
-`sceneId` and `baseRevision` and applies one batch through the scene's Durable
-Object with source `mcp` (the label on the log entry). `submit_ops` sends
-several operations against a base revision and refuses with a conflict when any
-touched object changed in the log since that base; neither side's change is
-applied and the conflict is stored for the Live link tab.
+- Read: `list_scenes`, `get_scene` (same JSON as `GET /api/scenes/:id`,
+  positions and sizes in metres, status, `provenance` and `revision`),
+  `get_object`, `changes_since` (the batches in the scene log after a revision,
+  the same as `GET /api/scenes/:id/ops?since=`).
+- `submit_ops` `{ sceneId, baseRevision, calls: [{ tool, input }] }`: several
+  registry calls as one batch. When an object a call targets changed in the log
+  since `baseRevision` (the log's object filter), nothing is applied, the
+  result is a conflict naming the objects and the Live link tab lists it.
+- `apply_proposal` `{ proposalId, rows? }`: the second step of a paid call.
 
-No tool input can set provenance; the server derives it. Every write tool
-reports `cost: "free"`. Regenerate (the only paid operation) is **not offered**
-until #9 adds the price table and jobs service; the two-step propose/apply flow
-is documented for it but has nothing to price yet. Takes (`createTake`, #10) are
-not created yet; undo is the existing scene log.
+Every call runs through `applyCommand` in `worker/services/sceneCommands.ts`
+(#11) with source `mcp`: the same re-plan against the current scene and
+ownership check, one batch through the scene's Durable Object (the #3 log
+records source `mcp`), one take through `createTake` (#10), one
+`scene_commands` row. The Console lists it and `POST /api/commands/:id/undo`
+undoes it like a rail edit (the inverse batch keeps source `mcp`). Nothing here
+re-implements an operation or re-checks a rule: a bounds, overlap, object-lock
+or structure-lock refusal is a tool error whose message is the validator's
+reason and whose `details.violations` are its typed violations. No tool input
+can set provenance (the strict schemas refuse it); the server derives it.
 
-Bounds, overlap and document limits are the typed violations from
-`validateScene`; they come back as a tool error result with `details`. Lock
-rules arrive with #7 and will surface through the same path.
+Free calls apply in one step and report `cost: "free"` per row.
+
+### Paid calls (regenerate) and who confirms them
+
+A call list containing `regenerate` is two-step. The first call plans and
+prices it with the #9 price table (`candidateCredits` in `pricing.ts`), stores
+an `mcp_proposals` row and returns `{ applied: false, proposalId, cost: {
+credits }, rows }`. The scene does not change and no job starts.
+
+Who may make the second step (decided here):
+
+- A token created with **Allow spending** (`allowSpending: true`, off by
+  default) calls `apply_proposal` and the named rows apply at once.
+- Any other token cannot. `apply_proposal` returns a 403 tool error with
+  `approval: "pending"`; the signed-in user sees the proposal in the Live link
+  tokens panel and approves (`POST /api/live-links/proposals/:id/approve`,
+  optional `{ rows }`) or rejects it. Afterwards `apply_proposal` reports
+  `status: "applied"` or a 409 for a rejected proposal.
+
+Either way the apply goes through `applyCommand` with source `mcp`, so the job
+starts through the #9 jobs service (`newCandidate`) and the credits charged
+are the server's price at apply time. A proposal applies once (409 after).
 
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
@@ -73,10 +97,12 @@ returns `{ resync: true }`: re-read the scene with `get_scene`.
 
 Session-cookie routes only (a bearer token cannot mint another token):
 
-- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId? }`
+- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, allowSpending? }`
   returns the token once; only its SHA-256 is stored.
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
+- `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;
+  `POST /api/live-links/proposals/:id/approve` and `/reject` decide them.
 
 A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.
 
