@@ -141,7 +141,7 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
                             cost: j.retryCost,
                             run: async () => {
                               // #9's single-job retry route.
-                              await apiRequest("POST", `/api/generate/jobs/${j.id}/retry`);
+                              await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
                               await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
                             },
                           })
