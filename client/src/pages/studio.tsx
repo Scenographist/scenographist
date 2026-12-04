@@ -1,6 +1,8 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useRoute } from "wouter";
+import { Link, useRoute, useSearch } from "wouter";
+import { useAppContext } from "@/App";
+import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScene } from "@/hooks/use-scene";
 import { Button } from "@/components/ui/button";
@@ -50,6 +52,30 @@ export default function Studio() {
     [dockOpen, setDockOpen] = useState(true),
     [projectId, setProjectId] = useState("");
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  // A copied take link opens the scene with that take selected (#10).
+  const linkedTake = new URLSearchParams(useSearch()).get("take");
+  const [takesOpen, setTakesOpen] = useState(!!linkedTake);
+  const { setHeaderActions } = useAppContext();
+  useEffect(() => {
+    if (!id) return;
+    setHeaderActions({
+      rightElement: (
+        <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
+          Takes <kbd className="ml-2">T</kbd>
+        </Button>
+      ),
+    });
+    const off = registerShortcut({
+      id: "takes-panel",
+      label: "Open Takes",
+      key: "t",
+      run: () => setTakesOpen(true),
+    });
+    return () => {
+      off();
+      setHeaderActions({});
+    };
+  }, [id, setHeaderActions]);
   const sceneJobs = useSceneJobs(id),
     [dressAll, setDressAll] = useState(false),
     measuredJobs = useRef(new Set<string>());
@@ -269,6 +295,12 @@ export default function Studio() {
         <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
       )}
       <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
+      <TakesPanel
+        scene={scene}
+        open={takesOpen}
+        onOpenChange={setTakesOpen}
+        initialTakeId={linkedTake}
+      />
       {mode === "Blockout" ? (
         <BlockoutWorkspace
           scene={scene}

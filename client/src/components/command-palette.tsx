@@ -57,7 +57,7 @@ export function CommandPalette() {
             >
               {command.label}
               <CommandShortcut>
-                {command.key.replace("mod", "⌘ / Ctrl")}
+                {command.key ? command.key.replace("mod", "⌘ / Ctrl") : ""}
               </CommandShortcut>
             </CommandItem>
           ))}

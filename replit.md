@@ -43,10 +43,18 @@ worker/
 │   ├── tasks.ts          # Tasks and sprints
 │   ├── generation.ts     # Image generation, 3D jobs, iteration
 │   ├── assets.ts         # R2 upload and download
+│   ├── dress.ts          # Per-object generation, candidates, estimate (#9)
+│   ├── takes.ts          # Take tree, restore, branch, approve, diff (#10)
 │   └── billing.ts        # Stripe checkout, portal, products, webhook
 ├── services/
 │   ├── generation.ts     # Workers AI, prompt building, R2 storage
 │   ├── meshy.ts          # Text/image-to-3D provider
+│   ├── tripo.ts          # Second mesh provider (gated by the register)
+│   ├── adapters.ts       # Provider adapters by job kind and provider (#9)
+│   ├── jobs.ts           # insertJob, retryJob, regenerateObject (#9)
+│   ├── pricing.ts        # Credit unit, price table, estimate (#9)
+│   ├── providers.ts      # Provider register and status check (#8)
+│   ├── takes.ts          # createTake, restore, branch (#10)
 │   └── stripe.ts         # Stripe REST client, webhook verification
 ├── durable/
 │   └── GenerationJob.ts  # Polls a long-running 3D job via alarms
@@ -56,6 +64,9 @@ client/src/               # React app (unchanged structure)
 shared/schema.ts          # Types shared by client and worker
 shared/scene.ts           # Scene schema, kind/settings registries, operations, geometry
 shared/breakdown.ts       # Brief rows, source verification, deterministic layout
+shared/blockout-geometry.ts # Footprint, tallest point, snapping (#7)
+shared/dress.ts           # Job type, fit, dress settings (#9)
+shared/takes.ts           # Take types, diffScenes, summarise (#10)
 migrations/               # D1 schema migrations
 seeds/dev.sql             # Local development seed data
 ```
@@ -176,6 +187,24 @@ See [scene foundation](docs/scene-foundation.md) for coordinates, overlap policy
 limits, recovery rules, extension points, test placement and outstanding design
 and live-provider validation. Studio is at `/studio` and `/studio/:id`, alongside
 existing project chats. No scene edit spends model credits.
+
+### Takes (#10)
+
+- `GET|POST /api/scenes/:id/takes` — tree without snapshots (number, name, author, time, summary, parent, Current, Approved) / save a take
+- `GET|PATCH /api/takes/:id` — take with its snapshot / rename or attach a thumbnail key under `users/{you}/`
+- `POST /api/takes/:id/restore` — replace the working scene through the scene Durable Object (validator and lock rules run); Current moves only if accepted
+- `POST /api/takes/:id/branch` — restore, then save a new child take
+- `POST /api/takes/:id/approve` — one Approved per scene
+- `GET /api/takes/:id/diff/:other` — moved, resized, swapped, added, removed, with the one-line summary
+
+A take is the scene JSON at that moment; assets are referenced by R2 key and
+never copied. `createTake` (in `worker/services/takes.ts`) is the only writer
+of the `takes` table; creating a scene creates Take 1, and a scene without a
+take is backfilled on first list. `scene.settings.takes` holds `currentTakeId`,
+`approvedTakeId` and the contact-sheet `camera`; a restore keeps the live value.
+The one-line change is written in code (for example "lowered ring truss 1.5 m");
+moves and size changes under 0.05 m are not listed. Takes never start a
+generation job. Panel: `T` (top bar, command palette), `⇧T` saves a take.
 
 ### Blockout (#7)
 
