@@ -26,10 +26,17 @@ interface Proposed {
 }
 type State =
   | { step: "empty" }
-  | { step: "confirm"; key: string; preview: string }
+  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"] }
   | { step: "working"; key: string; preview: string; jobId?: string }
   | { step: "done"; preview: string; jobId: string; objects: Proposed[] }
   | { step: "failed"; message: string; preview?: string };
+
+/** GET /api/scenes/:id/image-layouts/estimate: price is null until a row exists (#9). */
+interface Estimate {
+  configured: boolean;
+  price: { credits: number; minutes: number } | null;
+  unit: string;
+}
 
 const ACCEPT = ["image/png", "image/jpeg", "image/webp"];
 
@@ -58,7 +65,12 @@ export function FromImage({ scene }: { scene: Scene }) {
     });
     if (!res.ok) return setState({ step: "failed", message: await errorText(res) });
     const { key } = (await res.json()) as { key: string };
-    setState({ step: "confirm", key, preview: URL.createObjectURL(file) });
+    const preview = URL.createObjectURL(file);
+    setState({ step: "confirm", key, preview });
+    const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
+    if (!est?.ok) return;
+    const { price } = (await est.json()) as Estimate;
+    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price } : s));
   }
 
   async function start(key: string, preview: string) {
@@ -149,7 +161,11 @@ export function FromImage({ scene }: { scene: Scene }) {
       {state.step === "confirm" && (
         <div className="space-y-2">
           <img src={state.preview} alt="Reference" className="max-h-32" />
-          <CostLine state="unavailable" />
+          {state.price ? (
+            <CostLine state="known" amount={state.price.credits} unit="credits" />
+          ) : (
+            <CostLine state="unavailable" />
+          )}
           <div className="flex gap-2">
             <Button size="sm" onClick={() => start(state.key, state.preview)}>
               Make blockout

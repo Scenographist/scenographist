@@ -540,6 +540,13 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
       "set visible": "visible",
       "set locked": "locked",
     }[op.type];
+    // #23: a new asset (an accepted regenerated candidate) makes the parts'
+    // mesh references point at the old GLB. Parts stay, with their names and
+    // materials, but meshRef is cleared until the object is split again.
+    if (op.type === "set asset" && op.asset !== target.asset)
+      for (const part of next.objects)
+        if (part.kind === "part" && part.parentId === target.id)
+          part.params = { ...part.params, meshRef: null };
     Object.assign(target, { [field]: (op as Record<string, unknown>)[field] });
     checkParams(target);
   }

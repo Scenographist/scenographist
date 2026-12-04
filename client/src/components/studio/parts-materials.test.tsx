@@ -91,7 +91,9 @@ it("from image shows not configured when the start route answers 503", async () 
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
     url === "/api/assets"
       ? new Response(JSON.stringify({ key: "users/u/a.png" }), { status: 201 })
-      : new Response(JSON.stringify({ error: "Image layout is not configured" }), { status: 503 }),
+      : url.endsWith("/estimate")
+        ? new Response(JSON.stringify({ configured: false, price: null, unit: "credits" }))
+        : new Response(JSON.stringify({ error: "Image layout is not configured" }), { status: 503 }),
   ));
   wrap(<FromImage scene={scene} />);
   fireEvent.change(screen.getByLabelText("Reference image"), {
@@ -100,4 +102,18 @@ it("from image shows not configured when the start route answers 503", async () 
   await screen.findByText("Estimate unavailable · no price configured");
   fireEvent.click(screen.getByText("Make blockout"));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/not configured/));
+});
+
+it("from image shows the price from the estimate route when a row exists", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url === "/api/assets"
+      ? new Response(JSON.stringify({ key: "users/u/a.png" }), { status: 201 })
+      : new Response(JSON.stringify({ configured: true, price: { credits: 12, minutes: 2 }, unit: "credits" })),
+  ));
+  wrap(<FromImage scene={scene} />);
+  fireEvent.change(screen.getByLabelText("Reference image"), {
+    target: { files: [new File([new Uint8Array([1])], "a.png", { type: "image/png" })] },
+  });
+  await screen.findByText("Estimate · 12 credits");
 });

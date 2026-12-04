@@ -14,7 +14,14 @@
 - Provenance does not change with materials: parts of a generated object are shown as "visual only".
 
 ## Palette lock
-`paletteConstraint(scene)` returns `Use only these materials: …` when the palette is locked. **Blocked on #9:** the object prompt builder and job row that would apply and store it do not exist yet.
+`paletteConstraint(scene)` returns `Use only these materials: …` when the palette is locked. `withPalette(prompt, scene)` in `worker/services/dress.ts` applies it to every new object generation:
+- `objectJob` covers Dress, Dress all and the command rail's first dress;
+- `newCandidate` covers new candidates, replacing the sentence stored with the old request by the current one, or dropping it when the palette is unlocked.
+
+The designer's own prompt is kept as written in `generation_jobs.prompt`. The constrained text is what is sent: `refined_prompt` and `request_json.prompt`. The lead is shortened to keep the constraint whole within `OBJECT_PROMPT_LIMIT`. `POST /api/jobs/:id/regenerate` reuses the stored request as is, so it carries the palette from when that request was made.
+
+## Parts when an object is regenerated
+A new candidate does not touch the scene. When a candidate is accepted (`set asset` with a different asset), the object's parts stay, with their names, hidden state and materials, but `params.meshRef` is cleared to null. Their mesh indices referred to the old GLB. A part with no `meshRef` is unmatched until the object is split again (Deliverable 2). The palette is never changed.
 
 ## Not done here
-Deliverable 2 (segmentation jobs, adapter, price row, Split into parts) is blocked on the GPU host decision shared with #22. Regenerating one part is shown disabled with the reason. The design artboards (prompt 8) were not produced.
+Deliverable 2 (segmentation jobs, adapter, price row, Split into parts) is blocked on the GPU host decision shared with #22, and on #8: the Hunyuan3D-Part register row is **blocked** (its licence excludes the EU, UK and South Korea), and no other segmentation row exists. Regenerating one part is shown disabled with the reason. The design artboards (prompt 8) were not produced.

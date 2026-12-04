@@ -5,12 +5,12 @@
  */
 import type { Env } from "../env";
 import { badRequest } from "../lib/errors";
-import { buildObjectPrompt } from "./generation";
+import { buildObjectPrompt, OBJECT_PROMPT_LIMIT } from "./generation";
 import { insertJob, objectJobs, regenerateObject } from "./jobs";
 import { priceFor } from "./pricing";
 import type { ProviderId } from "./providers";
 import { dressSettings, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
-import type { Scene, SceneObject } from "../../shared/scene";
+import { paletteConstraint, type Scene, type SceneObject } from "../../shared/scene";
 
 /** One mapping from quality to provider; a per-object override wins. */
 export const QUALITY_PROVIDER: Record<Quality, ProviderId> = { draft: "meshy", final: "meshy" };
@@ -33,6 +33,21 @@ export function dressableObject(scene: Scene, objectId: string) {
   return object;
 }
 
+const PALETTE_SENTENCE = /\s*Use only these materials: .*?\.(?=\s|$)/g;
+/**
+ * #23: a locked palette constrains every new object generation in the scene.
+ * Any earlier constraint sentence is replaced by the scene's current one (or
+ * dropped when the palette is unlocked); the lead is shortened, never the
+ * constraint, to stay within the provider's prompt limit.
+ */
+export function withPalette(prompt: string, scene: Pick<Scene, "settings">) {
+  const base = prompt.replace(PALETTE_SENTENCE, "").trim();
+  const constraint = paletteConstraint(scene);
+  if (!constraint) return base;
+  const room = Math.max(0, OBJECT_PROMPT_LIMIT - constraint.length - 1);
+  return `${base.length > room ? `${base.slice(0, Math.max(0, room - 1))}…` : base} ${constraint}`.trim();
+}
+
 export function objectJob(
   userId: string,
   scene: Scene,
@@ -44,6 +59,7 @@ export function objectJob(
   if (input.referenceKey && (!input.referenceKey.startsWith(`users/${userId}/`) || input.referenceKey.includes("..")))
     throw badRequest("Reference image must belong to you");
   const prompt = input.prompt ?? buildObjectPrompt(object, dressSettings(scene).style);
+  const sent = withPalette(prompt, scene);
   return {
     userId,
     projectId: scene.projectId,
@@ -58,7 +74,7 @@ export function objectJob(
       quality: input.quality,
       sceneId: scene.id,
       objectId: object.id,
-      prompt: prompt.slice(0, 600),
+      prompt: sent.slice(0, OBJECT_PROMPT_LIMIT),
       referenceKey: input.referenceKey ?? null,
     },
   };
@@ -108,7 +124,14 @@ export async function newCandidate(
   input: { quality: Quality; prompt?: string },
 ) {
   const [latest] = await objectJobs(env, userId, scene.id, object.id);
-  if (latest?.kind === "object")
-    return regenerateObject(env, userId, scene.id, object.id, input);
+  if (latest?.kind === "object") {
+    // The stored request carries the palette as it was; apply the current one.
+    const base = input.prompt ?? latest.prompt;
+    const prompt = base ? withPalette(base, scene) : undefined;
+    return regenerateObject(env, userId, scene.id, object.id, {
+      ...input,
+      ...(prompt && prompt !== latest.prompt ? { prompt } : {}),
+    });
+  }
   return dressObject(env, userId, scene, object, input);
 }

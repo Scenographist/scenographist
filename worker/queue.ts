@@ -46,7 +46,23 @@ export interface WorldMessage extends Base {
   request: Record<string, unknown>;
   referenceKey?: string | null;
 }
-export type GenerationMessage = PromptMessage | ObjectMessage | WorldMessage;
+/**
+ * Image to blockout (#22): one reference image to a layout result (JSON in
+ * output_keys). The adapter for the GPU host is Deliverable 2; until one is
+ * registered the start route answers 503 and no message is sent.
+ */
+export interface ImageLayoutMessage extends Base {
+  kind: "image_layout";
+  provider: ProviderId;
+  sceneId: string;
+  request: { assetKey: string; scale: number };
+  referenceKey: string;
+}
+export type GenerationMessage =
+  | PromptMessage
+  | ObjectMessage
+  | WorldMessage
+  | ImageLayoutMessage;
 export type GenerationRequest = Omit<GenerationMessage, "jobId">;
 
 /**

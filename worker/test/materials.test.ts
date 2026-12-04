@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { env } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerAdapter, type ProviderAdapter } from "../services/adapters";
+import { overrideProvider } from "../services/providers";
+import { newCandidate, withPalette } from "../services/dress";
+import { OBJECT_PROMPT_LIMIT } from "../services/generation";
 import {
   applyOps,
   materialUsage,
@@ -30,6 +35,9 @@ const palette = (locked = false) => ({
 });
 
 let user: TestUser, other: TestUser, scene: Scene;
+/** New scenes start at the revision that recorded Take 1 (#10); r(n) counts edits after it. */
+let r0 = 0;
+const r = (n: number) => r0 + n;
 const ops = (operations: unknown[], baseRevision: number) =>
   json("POST", { baseRevision, ops: operations });
 const post = (path: string, body: unknown, u = user) => requestAs(u, path, json("POST", body));
@@ -42,28 +50,29 @@ beforeEach(async () => {
   const p = await post("/api/projects", { title: "Bar", category: "set-design", chatType: "concept" });
   const projectId = ((await p.json()) as { id: string }).id;
   scene = (await (await post(`/api/projects/${projectId}/scenes`, { title: "Bar" })).json()) as Scene;
+  r0 = scene.revision;
   const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
     { type: "add", object: obj("counter", -2, "Oak veneer") },
     { type: "add", object: obj("stool", 2, "Oak veneer") },
     { type: "add", object: obj("rail", 0, "Brass") },
     { type: "add", object: part("counter-top", "counter") },
-  ], 0));
+  ], r(0)));
   expect(res.status).toBe(200);
   scene = (await res.json()) as Scene;
 });
 
 describe("routes", () => {
   it("require a session and the owner", async () => {
-    expect((await request(`/api/scenes/${scene.id}/materials/init`, json("POST", { baseRevision: 1 }))).status).toBe(401);
-    expect((await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: 1 }, other)).status).toBe(404);
-    expect((await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: 1, extra: 1 })).status).toBe(400);
+    expect((await request(`/api/scenes/${scene.id}/materials/init`, json("POST", { baseRevision: r(1) }))).status).toBe(401);
+    expect((await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: r(1) }, other)).status).toBe(404);
+    expect((await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: r(1), extra: 1 })).status).toBe(400);
   });
 
   it("creates the palette from legacy names so every value resolves", async () => {
-    const res = await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: 1 });
+    const res = await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: r(1) });
     expect(res.status).toBe(200);
     const next = (await res.json()) as Scene;
-    expect(next.revision).toBe(2);
+    expect(next.revision).toBe(r(2));
     const pal = next.settings[PARTS_MATERIALS_KEY] as { materials: { id: string; name: string }[] };
     expect(pal.materials.map((m) => m.name).sort()).toEqual(["Brass", "Oak veneer"]);
     const oak = pal.materials.find((m) => m.name === "Oak veneer")!.id;
@@ -72,26 +81,26 @@ describe("routes", () => {
   });
 
   it("replaces a material in one batch and reports the count", async () => {
-    let next = (await (await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: 1 })).json()) as Scene;
+    let next = (await (await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: r(1) })).json()) as Scene;
     const pal = next.settings[PARTS_MATERIALS_KEY] as { materials: { id: string; name: string }[] };
     const oak = pal.materials.find((m) => m.name === "Oak veneer")!.id;
     const brass = pal.materials.find((m) => m.name === "Brass")!.id;
-    const preview = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: 2, from: oak, to: brass, dryRun: true });
+    const preview = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: r(2), from: oak, to: brass, dryRun: true });
     expect(await preview.json()).toEqual({ changed: 2 });
-    expect((await snap()).revision).toBe(2);
-    const res = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: 2, from: oak, to: brass });
+    expect((await snap()).revision).toBe(r(2));
+    const res = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: r(2), from: oak, to: brass });
     const body = (await res.json()) as { scene: Scene; changed: number };
     expect(body.changed).toBe(2);
-    expect(body.scene.revision).toBe(3);
+    expect(body.scene.revision).toBe(r(3));
     expect(materialUsage(body.scene).get(brass)!.count).toBe(3);
   });
 
   it("changes nothing when a replace is refused", async () => {
-    await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: 1 });
-    const res = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: 2, from: "mat-1", to: "nope" });
+    await post(`/api/scenes/${scene.id}/materials/init`, { baseRevision: r(1) });
+    const res = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: r(2), from: "mat-1", to: "nope" });
     expect(res.status).toBe(422);
     expect(((await res.json()) as { details: { code: string }[] }).details[0].code).toBe("unknown-material");
-    expect((await snap()).revision).toBe(2);
+    expect((await snap()).revision).toBe(r(2));
   });
 
   it("refuses set material with an unknown id or a foreign part", async () => {
@@ -100,18 +109,18 @@ describe("routes", () => {
       { type: "set material", id: "stool", material: null },
       { type: "set material", id: "rail", material: null },
       { type: "set scene setting", key: PARTS_MATERIALS_KEY, value: palette() },
-    ], 1));
+    ], r(1)));
     const unknown = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "set material", id: "counter", material: "marble" },
-    ], 2));
+    ], r(2)));
     expect(unknown.status).toBe(422);
     const foreign = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "set material", id: "stool", partId: "counter-top", material: "oak" },
-    ], 2));
+    ], r(2)));
     expect(((await foreign.json()) as { details: { code: string }[] }).details[0].code).toBe("foreign-part");
     const ok = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "set material", id: "counter", partId: "counter-top", material: "steel" },
-    ], 2));
+    ], r(2)));
     const next = (await ok.json()) as Scene;
     expect(next.objects.find((o) => o.id === "counter-top")!.params.materialId).toBe("steel");
     expect(next.objects.find((o) => o.id === "counter")!.material).toBeNull();
@@ -125,10 +134,10 @@ describe("routes", () => {
       { type: "set scene setting", key: PARTS_MATERIALS_KEY, value: palette() },
       { type: "set material", id: "rail", material: "steel" },
       { type: "set material", id: "stool", material: "steel" },
-    ], 1));
+    ], r(1)));
     const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "set scene setting", key: PARTS_MATERIALS_KEY, value: { ...palette(), materials: palette().materials.slice(0, 1) } },
-    ], 2));
+    ], r(2)));
     expect(res.status).toBe(422);
     const detail = ((await res.json()) as { details: { code: string; message: string }[] }).details[0];
     expect(detail.code).toBe("material-in-use");
@@ -138,13 +147,13 @@ describe("routes", () => {
   it("hides and deletes a part through ordinary ops, leaving other parts", async () => {
     const add = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "add", object: part("counter-front", "counter") },
-    ], 1));
+    ], r(1)));
     expect(add.status).toBe(200);
     const top = scene.objects.find((o) => o.id === "counter-top")!;
     await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "set params", id: "counter-top", params: { ...top.params, hidden: true } },
-    ], 2));
-    await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([{ type: "remove", id: "counter-front" }], 3));
+    ], r(2)));
+    await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([{ type: "remove", id: "counter-front" }], r(3)));
     const s = await snap();
     expect(s.objects.find((o) => o.id === "counter-top")!.params.hidden).toBe(true);
     expect(s.objects.some((o) => o.id === "counter-front")).toBe(false);
@@ -153,11 +162,11 @@ describe("routes", () => {
   it("refuses a part whose parent does not exist", async () => {
     const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "add", object: part("orphan", "nothing") },
-    ], 1));
+    ], r(1)));
     expect(res.status).toBe(422);
     const res2 = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
       { type: "add", object: part("orphan", null) },
-    ], 1));
+    ], r(1)));
     expect(((await res2.json()) as { details: { code: string }[] }).details[0].code).toBe("missing-parent");
   });
 
@@ -181,5 +190,95 @@ describe("palette lock", () => {
   it("applyOps throws a typed violation for an unknown palette id", () => {
     const s: Scene = { ...scene, settings: { [PARTS_MATERIALS_KEY]: palette() } } as Scene;
     expect(() => applyOps(s, [{ type: "set material", id: "rail", material: "gold" }])).toThrow(SceneValidationError);
+  });
+});
+
+describe("palette lock in dress (#9)", () => {
+  const fake: ProviderAdapter = {
+    kind: "object",
+    provider: "tripo",
+    secret: "TRIPO_API_KEY",
+    start: async () => ({ taskId: "t", stage: "fake", quality: "draft" }),
+    poll: async () => ({ status: "running" }),
+  };
+  let restore: (() => unknown)[] = [];
+  beforeEach(() => {
+    restore = [
+      registerAdapter(fake),
+      overrideProvider("tripo", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "Tripo" }),
+    ];
+    (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY = "fake-key";
+    vi.spyOn(env.GENERATION_QUEUE, "send").mockResolvedValue(undefined as never);
+  });
+  afterEach(() => {
+    restore.forEach((r) => r());
+    vi.restoreAllMocks();
+    delete (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY;
+  });
+  const lock = async (locked: boolean) => {
+    const s = await snap();
+    const res = await requestAs(user, `/api/scenes/${s.id}/ops`, ops([
+      { type: "set scene setting", key: PARTS_MATERIALS_KEY, value: palette(locked) },
+      { type: "set material", id: "counter", material: "oak" },
+      { type: "set material", id: "stool", material: "oak" },
+      { type: "set material", id: "rail", material: "steel" },
+    ], s.revision));
+    expect(res.status).toBe(200);
+  };
+  const rows = async () =>
+    (await env.DB.prepare("SELECT prompt, refined_prompt, request_json FROM generation_jobs ORDER BY created_at, candidate_index")
+      .all<{ prompt: string; refined_prompt: string; request_json: string }>()).results;
+
+  it("stores the constraint in the sent prompt and request_json of every new object job", async () => {
+    await lock(true);
+    const res = await post(`/api/scenes/${scene.id}/dress`, { objectId: "counter", quality: "draft", provider: "tripo" });
+    expect(res.status).toBe(202);
+    const designer = await post(`/api/scenes/${scene.id}/dress`, {
+      objectId: "stool", quality: "draft", provider: "tripo", prompt: "A tall bar stool in gold leaf",
+    });
+    expect(designer.status).toBe(202);
+    const [a, b] = await rows();
+    for (const row of [a, b]) {
+      expect(row.refined_prompt.endsWith("Use only these materials: Oak, Steel.")).toBe(true);
+      expect(JSON.parse(row.request_json).prompt).toBe(row.refined_prompt);
+      expect(row.refined_prompt.length).toBeLessThanOrEqual(OBJECT_PROMPT_LIMIT);
+    }
+    // The designer's own words are kept as written; only the sent prompt is constrained.
+    expect(b.prompt).toBe("A tall bar stool in gold leaf");
+  });
+
+  it("applies the current palette to a new candidate, replacing the stored one", async () => {
+    await lock(false);
+    expect((await post(`/api/scenes/${scene.id}/dress`, { objectId: "counter", quality: "draft", provider: "tripo" })).status).toBe(202);
+    let s = await snap();
+    await newCandidate(env, user.id, s, s.objects.find((o) => o.id === "counter")!, { quality: "draft" });
+    expect((await rows())[0].refined_prompt).not.toMatch(/Use only these materials/);
+    await lock(true);
+    s = await snap();
+    await newCandidate(env, user.id, s, s.objects.find((o) => o.id === "counter")!, { quality: "draft" });
+    const latest = (await rows())[2];
+    expect(latest.refined_prompt.match(/Use only these materials/g)).toHaveLength(1);
+    expect(JSON.parse(latest.request_json).prompt).toBe(latest.refined_prompt);
+  });
+
+  it("keeps the constraint whole when the lead is too long", () => {
+    const locked = { settings: { [PARTS_MATERIALS_KEY]: palette(true) } };
+    const out = withPalette("x".repeat(900), locked);
+    expect(out.length).toBeLessThanOrEqual(OBJECT_PROMPT_LIMIT);
+    expect(out.endsWith("Use only these materials: Oak, Steel.")).toBe(true);
+    expect(withPalette(out, { settings: {} })).not.toMatch(/Use only/);
+  });
+});
+
+describe("parts when the object is regenerated", () => {
+  it("keeps parts and their materials but clears meshRef when the asset changes", () => {
+    const s = { ...scene, settings: { [PARTS_MATERIALS_KEY]: palette() } } as Scene;
+    const withMat = applyOps(s, [{ type: "set material", id: "counter", partId: "counter-top", material: "oak" }]);
+    const same = applyOps(withMat, [{ type: "set asset", id: "counter", asset: null }]);
+    expect(same.objects.find((o) => o.id === "counter-top")!.params.meshRef).toBe(0);
+    const next = applyOps(withMat, [{ type: "set asset", id: "counter", asset: "users/u/assets/new.glb" }]);
+    const p = next.objects.find((o) => o.id === "counter-top")!;
+    expect(p.params).toMatchObject({ meshRef: null, materialId: "oak", name: "counter-top" });
+    expect(next.objects.filter((o) => o.kind === "part")).toHaveLength(1);
   });
 });

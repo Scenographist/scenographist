@@ -1,10 +1,12 @@
 /**
  * #22 Deliverable 1: image to editable blockout.
  *
- * The job row, queue case and host adapter belong to #9 (dress) and to
- * Deliverable 2. Until they exist the routes run against an injectable
- * LayoutJobStore; the default store has no adapter registered, so the start
- * route answers 503 "not configured" and no job is ever created.
+ * The job row is inserted through insertJob from the #9 jobs service with kind
+ * image_layout; the queue case and the host adapter interface are #9's. The
+ * host adapter itself is Deliverable 2 (no GPU host is decided), so on a
+ * deployment no image_layout adapter is registered and the start route answers
+ * 503 "not configured" before any row is written. A finished job stores its
+ * layout result as JSON in R2 and lists the key in output_keys.
  */
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
@@ -12,6 +14,7 @@ import { parseBody } from "./projects";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError } from "../lib/errors";
+import { now } from "../lib/ids";
 import {
   applyImageLayoutSchema,
   startImageLayoutSchema,
@@ -23,28 +26,66 @@ import {
   proposeLayout,
   type LayoutJob,
 } from "../services/imageLayout";
-import type { Scene } from "../../shared/scene";
+import { insertJob } from "../services/jobs";
+import { adaptersForKind } from "../services/adapters";
+import { priceTable } from "../services/pricing";
+import type { JobRow } from "../db/rows";
+import type { GenerationRequest, ImageLayoutMessage } from "../queue";
+import {
+  blockoutSettings,
+  type Scene,
+  type SceneViolation,
+} from "../../shared/scene";
 
-export interface LayoutJobStore {
-  /** True only when a host adapter for kind image_layout is registered. */
-  configured(env: Env): boolean;
-  start(
-    env: Env,
-    input: { userId: string; sceneId: string; assetKey: string; scale?: number },
-  ): Promise<{ jobId: string }>;
-  get(env: Env, userId: string, jobId: string): Promise<LayoutJob | null>;
-  /** Record that a stored result failed the schema. */
-  fail?(env: Env, jobId: string, error: string): Promise<void>;
+export const IMAGE_LAYOUT_KIND = "image_layout";
+
+/** The kind's price row, or null: the cost line shows "unavailable" (#9). */
+export function imageLayoutPrice() {
+  const row = priceTable.find((r) => r.kind === IMAGE_LAYOUT_KIND);
+  return row ? { credits: row.credits, minutes: row.minutes } : null;
 }
 
-/** No adapter: Deliverable 2 is blocked on a GPU host decision. */
-export const unconfiguredStore: LayoutJobStore = {
-  configured: () => false,
-  start: async () => {
-    throw new ApiError(503, "Image layout is not configured");
-  },
-  get: async () => null,
-};
+/** A layout job read from generation_jobs and its stored JSON result. */
+export async function loadLayoutJob(
+  env: Env,
+  userId: string,
+  jobId: string,
+): Promise<LayoutJob | null> {
+  const row = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ? AND kind = ?",
+  )
+    .bind(jobId, userId, IMAGE_LAYOUT_KIND)
+    .first<JobRow>();
+  if (!row || !row.scene_id) return null;
+  const request = row.request_json
+    ? (JSON.parse(row.request_json) as { request?: { scale?: number } })
+    : {};
+  let result: unknown = null;
+  if (row.status === "succeeded") {
+    const keys = JSON.parse(row.output_keys || "[]") as string[];
+    const key = keys.find((k) => k.endsWith(".json"));
+    const object = key ? await env.BUCKET.get(key) : null;
+    result = object ? await object.json().catch(() => null) : null;
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    sceneId: row.scene_id,
+    status: row.status as LayoutJob["status"],
+    error: row.error,
+    result,
+    scale: request.request?.scale,
+  };
+}
+
+/** A stored result that fails the schema fails the job. */
+async function failLayoutJob(env: Env, jobId: string, error: string) {
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+  )
+    .bind(error, now(), jobId)
+    .run();
+}
 
 async function snapshot(env: Env, userId: string, id: string) {
   const res = await sceneRequest(env, userId, id, "/snapshot");
@@ -52,7 +93,7 @@ async function snapshot(env: Env, userId: string, id: string) {
   return (await res.json()) as Scene;
 }
 
-export function createImageLayoutRoutes(store: LayoutJobStore = unconfiguredStore) {
+export function createImageLayoutRoutes() {
   const routes = new Hono<AppEnv>();
 
   routes.post(
@@ -71,22 +112,50 @@ export function createImageLayoutRoutes(store: LayoutJobStore = unconfiguredStor
       const head = await c.env.BUCKET.head(input.assetKey);
       if (!head || !/^image\/(png|jpeg|webp)$/.test(head.httpMetadata?.contentType ?? ""))
         throw new ApiError(400, "Asset key must identify an uploaded PNG, JPEG or WebP image");
-      if (!store.configured(c.env))
+      const adapter = adaptersForKind(IMAGE_LAYOUT_KIND)[0];
+      if (!adapter)
         throw new ApiError(
           503,
           "Image layout is not configured: no image-to-layout host is set up for this workspace",
         );
-      const { jobId } = await store.start(c.env, { userId, sceneId, ...input });
-      return c.json({ jobId, notice: IMAGE_LAYOUT_NOTICE }, 202);
+      const scene = await ownedScene(c.env.DB, sceneId, userId);
+      const job = await insertJob(c.env, {
+        userId,
+        projectId: scene.project_id,
+        sceneId,
+        request: {
+          kind: "image_layout",
+          provider: adapter.provider,
+          userId,
+          prompt: "Image to blockout layout",
+          sceneId,
+          request: { assetKey: input.assetKey, scale: input.scale ?? 1 },
+          referenceKey: input.assetKey,
+        } satisfies Omit<ImageLayoutMessage, "jobId"> as unknown as GenerationRequest,
+      });
+      return c.json(
+        { jobId: job.id, costCredits: job.costCredits, notice: IMAGE_LAYOUT_NOTICE },
+        202,
+      );
     },
   );
 
   async function job(env: Env, userId: string, sceneId: string, jobId: string) {
-    const found = await store.get(env, userId, jobId);
+    const found = await loadLayoutJob(env, userId, jobId);
     if (!found || found.userId !== userId || found.sceneId !== sceneId)
       throw new ApiError(404, "Layout job not found");
     return found;
   }
+
+  /** Cost line before the run: configured state and the price row, if any. */
+  routes.get("/api/scenes/:id/image-layouts/estimate", async (c) => {
+    await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    return c.json({
+      configured: adaptersForKind(IMAGE_LAYOUT_KIND).length > 0,
+      price: imageLayoutPrice(),
+      unit: "credits",
+    });
+  });
 
   routes.get("/api/scenes/:id/image-layouts/:jobId", async (c) => {
     const userId = c.get("userId"),
@@ -98,7 +167,7 @@ export function createImageLayoutRoutes(store: LayoutJobStore = unconfiguredStor
       return c.json({ jobId, status: found.status, error: found.error, objects: [], notice: IMAGE_LAYOUT_NOTICE });
     const parsed = parseLayoutResult(found.result);
     if (!parsed.ok) {
-      await store.fail?.(c.env, jobId, parsed.error);
+      await failLayoutJob(c.env, jobId, parsed.error);
       return c.json({ jobId, status: "failed", error: parsed.error, objects: [], notice: IMAGE_LAYOUT_NOTICE });
     }
     return c.json({
@@ -123,6 +192,18 @@ export function createImageLayoutRoutes(store: LayoutJobStore = unconfiguredStor
     const found = await job(c.env, userId, sceneId, jobId);
     const parsed = found.status === "succeeded" ? parseLayoutResult(found.result) : null;
     if (!parsed?.ok) throw new ApiError(409, "Layout job has no valid result to apply");
+    // #7 lets a structure-locked scene accept new objects, but a layout from
+    // an image proposes set structure (walls, platforms, furniture blocks), so
+    // it is refused here with the #7 violation code and nothing is written.
+    const current = await snapshot(c.env, userId, sceneId);
+    if (blockoutSettings(current).structureLocked)
+      throw new ApiError(422, "Structure is locked: unlock it to apply a layout from an image", [
+        {
+          code: "structure-locked",
+          message: "Structure is locked: a layout from an image cannot be applied",
+          objectIds: [],
+        } satisfies SceneViolation,
+      ]);
     let ops;
     try {
       ops = applyLayoutOps(jobId, parsed.result, body.objectIds, found.scale);

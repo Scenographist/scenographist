@@ -1,18 +1,9 @@
 import { env } from "cloudflare:test";
-import { Hono } from "hono";
-import { beforeEach, describe, expect, it } from "vitest";
-import type { AppEnv } from "../env";
-import { requireAuth } from "../middleware/auth";
-import { onError } from "../lib/errors";
-import {
-  createImageLayoutRoutes,
-  type LayoutJobStore,
-} from "../routes/imageLayout";
-import {
-  parseLayoutResult,
-  proposeLayout,
-  type LayoutJob,
-} from "../services/imageLayout";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseLayoutResult, proposeLayout } from "../services/imageLayout";
+import { registerAdapter, type ProviderAdapter } from "../services/adapters";
+import { overrideProvider } from "../services/providers";
+import type { GenerationMessage } from "../queue";
 import { layoutResultSchema } from "../../shared/image-layout";
 import type { Scene } from "../../shared/scene";
 import { layoutFixture } from "./fixtures/layout-result";
@@ -25,46 +16,60 @@ import {
   type TestUser,
 } from "./helpers";
 
-const jobs = new Map<string, LayoutJob>();
-const fixtureStore: LayoutJobStore = {
-  configured: () => true,
-  start: async (_env, input) => {
-    const id = `job-${crypto.randomUUID().slice(0, 8)}`;
-    jobs.set(id, {
-      id,
-      userId: input.userId,
-      sceneId: input.sceneId,
-      status: "succeeded",
-      error: null,
-      result: layoutFixture,
-      scale: input.scale,
-    });
-    return { jobId: id };
-  },
-  get: async (_env, _userId, jobId) => jobs.get(jobId) ?? null,
-  fail: async (_env, jobId, error) => {
-    const j = jobs.get(jobId);
-    if (j) Object.assign(j, { status: "failed", error });
-  },
+/** A GPU-host stand-in behind the #9 adapter interface (Deliverable 2 is blocked). */
+const fakeHost: ProviderAdapter = {
+  kind: "image_layout",
+  provider: "tripo",
+  secret: "TRIPO_API_KEY",
+  start: async () => ({ taskId: "t", stage: "layout", quality: null }),
+  poll: async () => ({ status: "running" }),
 };
-function appWith(store?: LayoutJobStore) {
-  const app = new Hono<AppEnv>();
-  app.use("/api/*", requireAuth);
-  app.route("/", createImageLayoutRoutes(store));
-  app.onError(onError);
-  return app;
+const sent: GenerationMessage[] = [];
+let restore: (() => void)[] = [];
+function configure() {
+  restore.push(
+    registerAdapter(fakeHost),
+    overrideProvider("tripo", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "Tripo" }),
+  );
+  (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY = "fake-key";
 }
-const configured = appWith(fixtureStore);
-const call = (user: TestUser | null, path: string, init: RequestInit = {}, app = configured) => {
+afterEach(() => {
+  restore.forEach((r) => r());
+  restore = [];
+  vi.restoreAllMocks();
+});
+
+const call = (user: TestUser | null, path: string, init: RequestInit = {}) => {
   const headers = new Headers(init.headers);
   if (user) headers.set("Cookie", user.cookie);
-  return app.fetch(new Request(`https://example.com${path}`, { ...init, headers }), env);
+  return request(path, { ...init, headers });
 };
+
+/** Finish a job the way the GenerationJob DO would: JSON result in R2, key in output_keys. */
+async function finish(jobId: string, result: unknown, scale?: number) {
+  const key = `users/${user.id}/layouts/${jobId}.json`;
+  await env.BUCKET.put(key, JSON.stringify(result), { httpMetadata: { contentType: "application/json" } });
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET status='succeeded', output_keys=?, request_json=COALESCE(?, request_json) WHERE id=?",
+  )
+    .bind(
+      JSON.stringify([key]),
+      scale === undefined
+        ? null
+        : JSON.stringify({ kind: "image_layout", request: { assetKey: imageKey, scale } }),
+      jobId,
+    )
+    .run();
+}
 
 let user: TestUser, other: TestUser, scene: Scene, imageKey: string;
 beforeEach(async () => {
-  jobs.clear();
+  sent.length = 0;
   await resetDatabase();
+  vi.spyOn(env.GENERATION_QUEUE, "send").mockImplementation(async (body) => {
+    sent.push(body as GenerationMessage);
+    return undefined as never;
+  });
   user = await registerUser("layout@example.test");
   other = await registerUser("other-layout@example.test");
   const p = await requestAs(user, "/api/projects", json("POST", {
@@ -84,8 +89,9 @@ beforeEach(async () => {
 });
 
 describe("start route", () => {
-  const start = (u: TestUser | null, body: unknown, app = configured, id = scene.id) =>
-    call(u, `/api/scenes/${id}/image-layouts`, json("POST", body), app);
+  const start = (u: TestUser | null, body: unknown, id = scene.id) =>
+    call(u, `/api/scenes/${id}/image-layouts`, json("POST", body));
+  beforeEach(configure);
   it("refuses without a session", async () => {
     expect((await start(null, { assetKey: imageKey })).status).toBe(401);
   });
@@ -96,25 +102,41 @@ describe("start route", () => {
     expect((await start(user, { assetKey: `users/${other.id}/x.png` })).status).toBe(400);
     expect((await start(user, { assetKey: imageKey, provenance: "exact" })).status).toBe(400);
   });
-  it("returns 503 not configured on the mounted app", async () => {
-    const res = await request(`/api/scenes/${scene.id}/image-layouts`, {
-      ...json("POST", { assetKey: imageKey }),
-      headers: { "Content-Type": "application/json", Cookie: user.cookie },
-    });
+  it("returns 503 not configured with no host adapter and writes no job", async () => {
+    restore.forEach((r) => r());
+    restore = [];
+    const res = await start(user, { assetKey: imageKey });
     expect(res.status).toBe(503);
     expect(((await res.json()) as { error: string }).error).toMatch(/not configured/);
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first<{ n: number }>();
+    expect(rows?.n).toBe(0);
+    expect(sent).toHaveLength(0);
+    const est = (await (await call(user, `/api/scenes/${scene.id}/image-layouts/estimate`)).json()) as { configured: boolean; price: unknown };
+    expect(est).toMatchObject({ configured: false, price: null });
   });
-  it("returns 202 with a job id when an adapter is registered", async () => {
-    const res = await start(user, { assetKey: imageKey });
+  it("inserts an image_layout job through the jobs service and returns 202", async () => {
+    const res = await start(user, { assetKey: imageKey, scale: 2 });
     expect(res.status).toBe(202);
-    expect(((await res.json()) as { jobId: string }).jobId).toMatch(/^job-/);
+    const { jobId, costCredits } = (await res.json()) as { jobId: string; costCredits: number | null };
+    expect(jobId).toMatch(/^job-/);
+    expect(costCredits).toBeNull(); // no price row until Deliverable 2
+    const row = await env.DB.prepare("SELECT * FROM generation_jobs WHERE id=?").bind(jobId).first<{
+      kind: string; scene_id: string; request_json: string; cost_credits: number | null; status: string;
+    }>();
+    expect(row).toMatchObject({ kind: "image_layout", scene_id: scene.id, cost_credits: null, status: "queued" });
+    expect(JSON.parse(row!.request_json).request).toEqual({ assetKey: imageKey, scale: 2 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: "image_layout", jobId, referenceKey: imageKey });
   });
 });
 
 describe("proposal and apply", () => {
-  async function started() {
-    const res = await call(user, `/api/scenes/${scene.id}/image-layouts`, json("POST", { assetKey: imageKey }));
-    return ((await res.json()) as { jobId: string }).jobId;
+  beforeEach(configure);
+  async function started(result: unknown = layoutFixture) {
+    const res = await call(user, `/api/scenes/${scene.id}/image-layouts`, json("POST", { assetKey: imageKey, scale: 2 }));
+    const jobId = ((await res.json()) as { jobId: string }).jobId;
+    await finish(jobId, result);
+    return jobId;
   }
   it("proposes separate objects in metres and writes nothing", async () => {
     const jobId = await started();
@@ -124,31 +146,31 @@ describe("proposal and apply", () => {
     expect(body.objects[0].size.width).toBe(2);
     expect(body.objects[0].position.x).toBe(-2);
     const snap = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
-    expect(snap.revision).toBe(0);
+    expect(snap.revision).toBe(scene.revision);
     expect(snap.objects).toHaveLength(0);
   });
   it("applies checked objects as one logged batch tagged visual only", async () => {
     const jobId = await started();
     const res = await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}/apply`,
-      json("POST", { baseRevision: 0, objectIds: ["sofa", "table"] }));
+      json("POST", { baseRevision: scene.revision, objectIds: ["sofa", "table"] }));
     expect(res.status).toBe(200);
     const next = (await res.json()) as Scene;
-    expect(next.revision).toBe(1);
+    expect(next.revision).toBe(scene.revision + 1);
     expect(next.objects).toHaveLength(2);
     expect(next.objects.every((o) => o.provenance === "visual only")).toBe(true);
-    const log = (await (await requestAs(user, `/api/scenes/${scene.id}/ops?since=0`)).json()) as { source: string }[];
+    const log = (await (await requestAs(user, `/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json()) as { source: string }[];
     expect(log).toHaveLength(1);
     expect(log[0].source).toBe(`image-layout:${jobId}`);
     // Each created object moves on its own.
     const move = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", {
-      baseRevision: 1, ops: [{ type: "move", id: next.objects[0].id, position: { x: -3, y: 0.5, z: 0 } }],
+      baseRevision: scene.revision + 1, ops: [{ type: "move", id: next.objects[0].id, position: { x: -3, y: 0.5, z: 0 } }],
     }));
     expect(move.status).toBe(200);
   });
   it("refuses client geometry or provenance on apply", async () => {
     const jobId = await started();
     const res = await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}/apply`,
-      json("POST", { baseRevision: 0, objectIds: ["sofa"], provenance: "exact" }));
+      json("POST", { baseRevision: scene.revision, objectIds: ["sofa"], provenance: "exact" }));
     expect(res.status).toBe(400);
   });
   it("refuses another user's job and scene", async () => {
@@ -156,21 +178,44 @@ describe("proposal and apply", () => {
     expect((await call(other, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).status).toBe(404);
   });
   it("fails a job whose result does not match the schema", async () => {
-    const jobId = await started();
-    jobs.get(jobId)!.result = { objects: [{ id: "x" }] };
+    const jobId = await started({ objects: [{ id: "x" }] });
     const body = (await (await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).json()) as { status: string; error: string };
     expect(body.status).toBe("failed");
     expect(body.error).toMatch(/schema/);
-    expect(jobs.get(jobId)!.status).toBe("failed");
+    const row = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id=?").bind(jobId).first<{ status: string; error: string }>();
+    expect(row).toMatchObject({ status: "failed" });
+    expect(row!.error).toMatch(/schema/);
   });
   it("refuses an out-of-bounds object on apply and writes nothing", async () => {
     const jobId = await started();
-    jobs.get(jobId)!.scale = 10; // sofa now 10 m wide at x=-10: outside a 10 m footprint
+    await finish(jobId, layoutFixture, 10); // sofa now 10 m wide at x=-10: outside a 10 m footprint
     const res = await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}/apply`,
-      json("POST", { baseRevision: 0, objectIds: ["sofa"] }));
+      json("POST", { baseRevision: scene.revision, objectIds: ["sofa"] }));
     expect(res.status).toBe(422);
     const snap = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
-    expect(snap.revision).toBe(0);
+    expect(snap.revision).toBe(scene.revision);
+  });
+});
+
+describe("locks", () => {
+  beforeEach(configure);
+  it("refuses apply on a structure-locked scene with the typed violation and writes nothing", async () => {
+    const lock = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", {
+      baseRevision: scene.revision,
+      ops: [{ type: "set scene setting", key: "blockout", value: { structureLocked: true, centreLine: 0, settingLine: 0, northAngle: 0 } }],
+    }));
+    expect(lock.status).toBe(200);
+    const res = await call(user, `/api/scenes/${scene.id}/image-layouts`, json("POST", { assetKey: imageKey }));
+    const jobId = ((await res.json()) as { jobId: string }).jobId;
+    await finish(jobId, layoutFixture);
+    const apply = await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}/apply`,
+      json("POST", { baseRevision: scene.revision + 1, objectIds: ["sofa"] }));
+    expect(apply.status).toBe(422);
+    const body = (await apply.json()) as { details: { code: string }[] };
+    expect(body.details[0].code).toBe("structure-locked");
+    const snap = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
+    expect(snap.revision).toBe(scene.revision + 1);
+    expect(snap.objects).toHaveLength(0);
   });
 });
 
