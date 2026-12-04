@@ -1,0 +1,366 @@
+// Architecture and interiors lens (#18): plan, clearances, daylight and schedule.
+import { useMemo, useState } from "react";
+import { archSettings, northAngle, type ArchSettings } from "@shared/lens/arch/schema";
+import { areaTable, clearances, dimensionStrings, planOpenings, planRooms, planWalls, sectionCut, isFurniture } from "@shared/lens/arch/plan";
+import { cities, sunDirection, sunPath, sunPosition } from "@shared/lens/arch/sun";
+import { catalogue, finishesBoard, scheduleCsv, scheduleRows } from "@shared/lens/arch/schedule";
+import { formatArea } from "@shared/units";
+import type { Vec2 } from "@shared/lens/geometry";
+import type { SceneOp } from "@shared/scene";
+import { Button } from "@/components/ui/button";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { formatLength } from "@/lib/units";
+import type { PanelProps } from "@/components/studio/mode-panels";
+import { Footprints, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useSun } from "./common";
+
+const CORAL = "#f0806a";
+function useArch(scene: PanelProps["scene"], onEdit: PanelProps["onEdit"]) {
+  const a = archSettings(scene);
+  return { a, save: (patch: Partial<ArchSettings>) => onEdit([setSetting("lens-arch", { ...a, ...patch })]) };
+}
+
+export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
+  const { a, save } = useArch(scene, onEdit);
+  const u = a.units;
+  const [showClear, setShowClear] = useState(true);
+  const [cut, setCut] = useState<Vec2[] | null>(null);
+  const [picking, setPicking] = useState(false);
+  const walls = planWalls(scene.objects),
+    openings = planOpenings(scene.objects),
+    rooms = planRooms(scene.objects),
+    dims = dimensionStrings(scene.objects),
+    areas = areaTable(scene.objects);
+  const clear = useMemo(() => clearances(scene.objects, a), [scene.objects, a]);
+  const conflictIds = new Set(clear.conflicts.flatMap((c) => c.objectIds));
+  const section = cut && cut.length === 2 ? sectionCut(scene.objects, cut[0], cut[1]) : null;
+  // Coral outlines in the viewport for objects in a clearance conflict.
+  useOverlay(
+    "arch-clearances",
+    (THREE) => {
+      const g = new THREE.Group();
+      if (!showClear) return g;
+      for (const { id, zone } of clear.zones) {
+        if (zone.length < 3) continue;
+        const pts3 = zone.map((p) => new THREE.Vector3(p.x, 0.02, p.z));
+        pts3.push(pts3[0]);
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts3), new THREE.LineBasicMaterial({ color: conflictIds.has(id) ? 0xf0806a : 0x6ee7b7 })));
+      }
+      return g;
+    },
+    [clear, showClear],
+  );
+  return (
+    <div className="space-y-2 text-foreground" data-testid="arch-plan-panel">
+      <div className="flex flex-wrap items-center gap-1">
+        <div role="group" aria-label="Units" className="flex">
+          {(["metric", "imperial"] as const).map((v) => (
+            <Button key={v} size="sm" variant={u === v ? "default" : "outline"} disabled={disabled} onClick={() => save({ units: v })}>
+              {v === "metric" ? "Metres" : "Feet & inches"}
+            </Button>
+          ))}
+        </div>
+        <Button size="sm" variant={showClear ? "default" : "ghost"} aria-pressed={showClear} onClick={() => setShowClear((v) => !v)}>Clearances</Button>
+        <Button
+          size="sm"
+          variant={picking ? "default" : "ghost"}
+          onClick={() => {
+            setPicking(!picking);
+            setCut(picking ? cut : []);
+          }}
+        >
+          {picking ? "Click two points…" : "Section cut"}
+        </Button>
+        <label className="text-xs flex items-center gap-1">
+          Route ≥
+          <input
+            key={a.minRouteWidth}
+            type="number"
+            aria-label="Minimum route width"
+            step={0.05}
+            min={0.5}
+            className="w-16 border rounded-sm bg-background px-1"
+            defaultValue={a.minRouteWidth}
+            disabled={disabled}
+            onBlur={(e) => Number(e.target.value) > 0 && Number(e.target.value) !== a.minRouteWidth && save({ minRouteWidth: Number(e.target.value) })}
+          />
+          m
+        </label>
+      </div>
+      <PlanSvg
+        scene={scene}
+        label="Dimensioned plan"
+        className="w-full h-72 bg-muted/30 rounded-sm"
+        padding={1.5}
+        onClick={
+          picking
+            ? (p) => {
+                const next = [...(cut ?? []), p];
+                setCut(next);
+                if (next.length === 2) setPicking(false);
+              }
+            : undefined
+        }
+      >
+        {rooms.map((r) => (
+          <g key={r.id}>
+            <polygon points={pts(r.outline)} fill="#6ee7b7" fillOpacity={0.05} stroke="none" />
+            <text x={r.centre.x} y={r.centre.z} fontSize={0.35} textAnchor="middle" fill="currentColor">{r.name}</text>
+            <text x={r.centre.x} y={r.centre.z + 0.45} fontSize={0.28} textAnchor="middle" fill="currentColor" opacity={0.7}>{formatArea(r.area)}</text>
+          </g>
+        ))}
+        <Footprints objects={scene.objects.filter((o) => !walls.some((w) => w.id === o.id) && !openings.some((x) => x.id === o.id) && !rooms.some((r) => r.id === o.id))} selected={selected} onSelect={picking ? undefined : onSelect} highlight={showClear ? conflictIds : undefined} />
+        {walls.map((w) => (
+          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke={selected.includes(w.id) ? "#6ee7b7" : "none"} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
+        ))}
+        {openings.map((o) => (
+          <g key={o.id}>
+            <polygon points={pts(o.outline)} fill="var(--background, #111)" stroke="currentColor" strokeWidth={0.02} />
+            {o.swing && <polyline points={pts([o.swing.hinge, ...o.swing.arc, o.swing.hinge])} fill="none" stroke="currentColor" strokeWidth={0.02} strokeDasharray="0.06 0.04" />}
+          </g>
+        ))}
+        {dims.map((d) => {
+          const len = Math.hypot(d.to.x - d.from.x, d.to.z - d.from.z) || 1;
+          const nx = -(d.to.z - d.from.z) / len,
+            nz = (d.to.x - d.from.x) / len,
+            off = d.thickness / 2 + 0.4;
+          const a1 = { x: d.from.x + nx * off, z: d.from.z + nz * off },
+            a2 = { x: d.to.x + nx * off, z: d.to.z + nz * off };
+          const angle = (Math.atan2(a2.z - a1.z, a2.x - a1.x) * 180) / Math.PI;
+          const upright = angle > 90 || angle < -90 ? angle + 180 : angle;
+          return (
+            <g key={`dim-${d.id}`} fontSize={0.26} fill="currentColor" opacity={0.8}>
+              <line x1={a1.x} y1={a1.z} x2={a2.x} y2={a2.z} stroke="currentColor" strokeWidth={0.015} />
+              <line x1={a1.x - nz * 0.1} y1={a1.z + nx * 0.1} x2={a1.x + nz * 0.1} y2={a1.z - nx * 0.1} stroke="currentColor" strokeWidth={0.015} transform={`rotate(45 ${a1.x} ${a1.z})`} />
+              <line x1={a2.x - nz * 0.1} y1={a2.z + nx * 0.1} x2={a2.x + nz * 0.1} y2={a2.z - nx * 0.1} stroke="currentColor" strokeWidth={0.015} transform={`rotate(45 ${a2.x} ${a2.z})`} />
+              <text x={(a1.x + a2.x) / 2 + nx * 0.15} y={(a1.z + a2.z) / 2 + nz * 0.15} textAnchor="middle" transform={`rotate(${upright} ${(a1.x + a2.x) / 2 + nx * 0.15} ${(a1.z + a2.z) / 2 + nz * 0.15})`}>
+                {formatLength(d.length, u)}
+              </text>
+            </g>
+          );
+        })}
+        {showClear &&
+          clear.zones.map(({ id, zone }) =>
+            zone.length > 2 ? <polygon key={`zone-${id}`} points={pts(zone)} fill={conflictIds.has(id) ? CORAL : "#6ee7b7"} fillOpacity={0.12} stroke={conflictIds.has(id) ? CORAL : "#6ee7b7"} strokeWidth={0.02} strokeDasharray="0.08 0.05" /> : null,
+          )}
+        {showClear &&
+          clear.routes.map((r, i) => (
+            <g key={`route-${i}`}>
+              <line x1={r.from.x} y1={r.from.z} x2={r.to.x} y2={r.to.z} stroke={r.width < a.minRouteWidth ? CORAL : "#6ee7b7"} strokeWidth={0.04} strokeDasharray="0.15 0.1" />
+              <circle cx={r.narrowest.x} cy={r.narrowest.z} r={0.08} fill={r.width < a.minRouteWidth ? CORAL : "#6ee7b7"} />
+            </g>
+          ))}
+        {cut && cut.length > 0 && <polyline points={pts(cut)} stroke="#e879f9" strokeWidth={0.05} fill="none" />}
+        {cut?.map((p, i) => <text key={i} x={p.x} y={p.z - 0.2} fontSize={0.4} fill="#e879f9">{i ? "A'" : "A"}</text>)}
+      </PlanSvg>
+      {showClear && clear.conflicts.length > 0 && (
+        <ul className="text-xs space-y-0.5" aria-label="Clearance conflicts">
+          {clear.conflicts.map((c, i) => (
+            <li key={i}>
+              <button className="text-left hover:underline" style={{ color: CORAL }} onClick={() => onSelect(c.objectIds[0], false)}>
+                {c.kind === "route" && c.measured !== undefined ? `Route narrows to ${formatLength(c.measured, u)}, minimum ${formatLength(c.minimum ?? 0, u)}` : c.message}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {section && <SectionView section={section} units={u} />}
+      <Section title="Areas">
+        {areas.rows.length ? (
+          <table className="w-full text-xs" aria-label="Area table">
+            <tbody>
+              {areas.rows.map((r) => (
+                <tr key={r.id}>
+                  <td>{r.name}</td>
+                  <td className="text-right">{formatArea(r.area, u)}</td>
+                </tr>
+              ))}
+              <tr className="border-t font-semibold">
+                <td>Total</td>
+                <td className="text-right">{formatArea(areas.total, u)}</td>
+              </tr>
+            </tbody>
+          </table>
+        ) : (
+          <p className="text-xs text-muted-foreground">No rooms yet. Rooms are volumes, or objects whose role starts with "room".</p>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function SectionView({ section, units }: { section: ReturnType<typeof sectionCut>; units: ArchSettings["units"] }) {
+  const top = Math.max(3, ...section.pieces.map((p) => p.y1), ...section.ceilings.map((c) => c.top));
+  return (
+    <Section title={`Section A–A' · ${formatLength(section.length, units)}`}>
+      <svg role="img" aria-label="Section view" viewBox={`-0.5 ${-top - 0.5} ${section.length + 2} ${top + 1}`} className="w-full h-40 bg-muted/30 rounded-sm">
+        <line x1={0} y1={0} x2={section.length} y2={0} stroke="currentColor" strokeWidth={0.03} />
+        {section.pieces.map((p) => (
+          <g key={p.id}>
+            <rect x={p.s0} y={-p.y1} width={Math.max(0.01, p.s1 - p.s0)} height={Math.max(0.01, p.y1 - p.y0)} fill="currentColor" fillOpacity={0.15} stroke="currentColor" strokeWidth={0.02} />
+            <title>{`${p.name}: ${formatLength(p.y0, units)} to ${formatLength(p.y1, units)}`}</title>
+          </g>
+        ))}
+        {section.levels.map((l) => (
+          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">+{formatLength(l, units)}</text>
+        ))}
+        {section.ceilings.map((c) => (
+          <text key={c.id} x={0.1} y={-c.top + 0.3} fontSize={0.22} fill="currentColor">{c.name}: ceiling {formatLength(c.height, units)}</text>
+        ))}
+      </svg>
+    </Section>
+  );
+}
+
+export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
+  const { a, save } = useArch(scene, onEdit);
+  const stored = a.sun ?? { ...cities[0], date: new Date().toISOString().slice(0, 10), time: "12:00", label: cities[0].label };
+  const [draft, setDraft] = useState(stored);
+  const north = northAngle(scene);
+  const pos = sunPosition(draft);
+  const dir = sunDirection(pos, north);
+  const arc = useMemo(
+    () => sunPath(draft, 0.25).filter((p) => p.elevation > 0).map((p) => sunDirection(p, north)),
+    [draft.latitude, draft.longitude, draft.utcOffset, draft.date, north],
+  );
+  useSun({ direction: dir, arc });
+  const minutes = Number(draft.time.slice(0, 2)) * 60 + Number(draft.time.slice(3));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(a.sun);
+  return (
+    <div className="space-y-2 text-foreground" data-testid="arch-daylight-panel">
+      <Section title="Daylight">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs">
+            Location
+            <select
+              aria-label="Location"
+              className="mt-1 w-full border rounded-sm bg-background px-1 py-1"
+              value={draft.label}
+              onChange={(e) => {
+                const c = cities.find((x) => x.label === e.target.value);
+                if (c) setDraft({ ...draft, ...c, label: c.label });
+              }}
+            >
+              {!cities.some((c) => c.label === draft.label) && <option>{draft.label}</option>}
+              {cities.map((c) => <option key={c.label}>{c.label}</option>)}
+            </select>
+          </label>
+          <label className="text-xs">
+            Date
+            <input type="date" aria-label="Date" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={draft.date} onChange={(e) => e.target.value && setDraft({ ...draft, date: e.target.value })} />
+          </label>
+        </div>
+        <label className="text-xs flex items-center gap-2">
+          {draft.time}
+          <input
+            type="range"
+            className="flex-1"
+            aria-label="Time of day"
+            min={0}
+            max={1439}
+            step={15}
+            value={minutes}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setDraft({ ...draft, time: `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}` });
+            }}
+          />
+        </label>
+        <p className="text-xs" data-testid="sun-readout">
+          Sun azimuth {pos.azimuth.toFixed(0)}°, elevation {pos.elevation.toFixed(0)}°{pos.elevation <= 0 ? " (below the horizon)" : ""} · UTC{draft.utcOffset >= 0 ? "+" : ""}
+          {draft.utcOffset} · north {north}°
+        </p>
+        <div className="flex gap-1">
+          <Button size="sm" disabled={disabled || !dirty} onClick={() => save({ sun: draft })}>Save daylight</Button>
+          {a.sun && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => save({ sun: null })}>Clear</Button>}
+        </div>
+        <p className="text-[11px] text-muted-foreground">A preview using NOAA's solar position equations (about one degree), not a compliance calculation. North comes from the blockout setting.</p>
+      </Section>
+    </div>
+  );
+}
+
+export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
+  const { a } = useArch(scene, onEdit);
+  const rows = scheduleRows(scene.objects);
+  const finishes = finishesBoard(scene.objects);
+  const target = scene.objects.find((o) => selected.includes(o.id) && isFurniture(o));
+  const replace = (id: string) => {
+    const item = catalogue.find((c) => c.id === id);
+    if (!item || !target) return;
+    const bottom = target.position.y - target.size.height / 2;
+    const ops: SceneOp[] = [
+      { type: "rename", id: target.id, name: item.name },
+      { type: "resize", id: target.id, size: { width: item.width, depth: item.depth, height: item.height } },
+      { type: "move", id: target.id, position: { ...target.position, y: bottom + item.height / 2 } },
+      { type: "set material", id: target.id, material: item.finish },
+      { type: "set notes", id: target.id, notes: `Catalogue: ${item.id}` },
+    ];
+    onEdit(ops);
+  };
+  return (
+    <div className="space-y-2 text-foreground" data-testid="arch-schedule-panel">
+      <Section
+        title={`Schedule · ${rows.length} items`}
+        action={
+          <Button size="sm" variant="ghost" disabled={!rows.length} onClick={() => download(scheduleCsv(rows), `${slug(scene)}-schedule.csv`, "text/csv")}>
+            CSV
+          </Button>
+        }
+      >
+        {rows.length ? (
+          <table className="w-full text-[11px]" aria-label="Schedule">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th>Item</th><th>Qty</th><th>W × D × H</th><th>Finish</th><th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key} onClick={() => r.objectIds.forEach((id, i) => onSelect(id, i > 0))} className="cursor-pointer">
+                  <td>{r.item}</td>
+                  <td>{r.quantity}</td>
+                  <td>{[r.width, r.depth, r.height].map((v) => formatLength(v, a.units)).join(" × ")}</td>
+                  <td>{r.finish ?? "—"}</td>
+                  <td><ProvenanceTag value={r.provenance.includes("visual only") ? "visual only" : "exact"} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="text-xs text-muted-foreground">No furniture yet.</p>
+        )}
+      </Section>
+      <Section title="Replace from catalogue">
+        {target ? (
+          <label className="text-xs block">
+            Replace {target.name} with
+            <select aria-label="Catalogue item" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value="" disabled={disabled} onChange={(e) => replace(e.target.value)}>
+              <option value="" disabled>Choose an item…</option>
+              {catalogue.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} · {formatLength(c.width, a.units)} × {formatLength(c.depth, a.units)} · {c.finish}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p className="text-xs text-muted-foreground">Select a furniture object to swap it for a generic catalogue item at its nominal size.</p>
+        )}
+      </Section>
+      <Section title="Finishes">
+        {finishes.length ? (
+          <ul className="grid grid-cols-2 gap-1" aria-label="Finishes board">
+            {finishes.map((f) => (
+              <li key={f.name} className="border rounded-sm p-1 text-xs">
+                <p className="font-semibold">{f.name}</p>
+                <p className="text-muted-foreground text-[11px]">{f.objects.map((o) => o.name).join(", ")}</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">Set a material on objects to build the finishes board.</p>
+        )}
+      </Section>
+    </div>
+  );
+}
