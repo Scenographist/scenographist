@@ -1,3 +1,4 @@
+import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";

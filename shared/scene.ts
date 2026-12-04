@@ -218,11 +218,38 @@ export type ViolationCode =
   | "document-size"
   | "object-count"
   | "duplicate-id"
-  | "invalid-operation";
+  | "invalid-operation"
+  | "invalid-reference";
 export interface SceneViolation {
   code: ViolationCode;
   message: string;
   objectIds?: string[];
+}
+// Cross-object rules registered by lens modules (for example, a shot's camera
+// must exist). Each rule is pure and runs inside validateScene.
+export const sceneRules = new Map<string, (scene: Scene) => SceneViolation[]>();
+export function registerSceneRule(
+  name: string,
+  rule: (scene: Scene) => SceneViolation[],
+) {
+  if (sceneRules.has(name)) throw new Error(`Rule already registered: ${name}`);
+  sceneRules.set(name, rule);
+}
+// Settings that hold R2 keys declare them so the writer can refuse keys outside
+// the owner's users/{id}/ prefix, as it already does for object assets.
+export const settingAssetKeys = new Map<string, (value: unknown) => string[]>();
+export function registerSettingAssets(
+  key: string,
+  keys: (value: unknown) => string[],
+) {
+  if (settingAssetKeys.has(key))
+    throw new Error(`Setting assets already registered: ${key}`);
+  settingAssetKeys.set(key, keys);
+}
+export function sceneAssetKeys(scene: Pick<Scene, "settings">) {
+  return Object.entries(scene.settings).flatMap(
+    ([key, value]) => settingAssetKeys.get(key)?.(value) ?? [],
+  );
 }
 export class SceneValidationError extends Error {
   constructor(readonly violations: SceneViolation[]) {
@@ -429,6 +456,8 @@ export function validateScene(scene: Scene): SceneViolation[] {
       )
         add("overlap", "Sibling objects in the same group overlap", a.id, b.id);
     }
+  for (const rule of Array.from(sceneRules.values()))
+    errors.push(...rule(scene));
   return errors;
 }
 

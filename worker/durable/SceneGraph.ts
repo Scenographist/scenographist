@@ -11,6 +11,7 @@ import {
   sceneSchema,
   sceneReplacementSchema,
   operationSchema,
+  sceneAssetKeys,
   SceneValidationError,
   validateScene,
   type Scene,
@@ -193,6 +194,10 @@ export class SceneGraph implements DurableObject {
       provenance[target.id] = target.provenance;
     }
     if (metadata) Object.assign(next,metadata);
+    // Lens settings may hold R2 keys (shot thumbnails, LOD files).
+    for (const key of sceneAssetKeys(next))
+      if (!key.startsWith(`users/${identity.userId}/`) || key.includes(".."))
+        throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
     if (violations.length) throw new SceneValidationError(violations);
