@@ -3,6 +3,7 @@ import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
 import dashboardRoutes from "./routes/dashboard";
+import { createJobRoutes, type JobServices } from "./routes/jobs";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
@@ -19,7 +20,11 @@ import generationRoutes from "./routes/generation";
 import { handleGenerationBatch, type GenerationMessage } from "./queue";
 import type { Env } from "./env";
 
-export function createApp(breakdownModel?: BreakdownModel) {
+/**
+ * jobServices: #9's retryJob and estimate. Until #9 lands nothing is passed,
+ * and scene-wide retry answers 503 rather than inventing a job service.
+ */
+export function createApp(breakdownModel?: BreakdownModel, jobServices: JobServices = {}) {
   const app = new Hono<AppEnv>();
 
   /**
@@ -66,6 +71,7 @@ export function createApp(breakdownModel?: BreakdownModel) {
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
   app.route("/", dashboardRoutes);
+  app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);

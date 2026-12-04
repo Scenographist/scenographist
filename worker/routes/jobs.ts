@@ -1,0 +1,251 @@
+// #14: the render queue as a job tree grouped by scene, scene-wide retry and
+// a job detail for the side panel. Reads #9's generation_jobs columns; adds
+// none and edits neither the queue consumer nor the GenerationJob object.
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv, Env } from "../env";
+import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/schema";
+import type { Scene } from "../../shared/scene";
+import { rateLimit } from "../middleware/rateLimit";
+import { ownedScene } from "../services/scene";
+import { tableColumns } from "../lib/schema-probe";
+import { ApiError, notFound } from "../lib/errors";
+
+/** #9's retryJob: new row from request_json, superseded_by on the old row, one queue message. */
+export type RetryJob = (env: Env, userId: string, jobId: string) => Promise<{ id: string }>;
+/** #9's estimate for re-running a stored job, in its credit unit; null when unpriced. */
+export type EstimateRetry = (env: Env, row: JobRow) => Promise<number | null>;
+export interface JobServices {
+  retry?: RetryJob;
+  estimate?: EstimateRetry;
+}
+export interface JobRow {
+  id: string;
+  user_id: string;
+  mode: string | null;
+  status: JobChild["status"];
+  provider: string | null;
+  provider_job_id: string | null;
+  error: string | null;
+  r2_key: string | null;
+  created_at: string;
+  updated_at: string;
+  kind?: string | null;
+  scene_id?: string | null;
+  object_id?: string | null;
+  quality?: string | null;
+  cost_credits?: number | null;
+  superseded_by?: string | null;
+  progress?: number | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  request_json?: string | null;
+  output_keys?: string | null;
+  triangle_count?: number | null;
+  bbox_width?: number | null;
+  bbox_depth?: number | null;
+  bbox_height?: number | null;
+}
+const filterSchema = z
+  .object({
+    scene: z.string().max(100).optional(),
+    status: z.enum(["queued", "running", "succeeded", "failed"]).optional(),
+    provider: z.string().max(100).optional(),
+    kind: z.string().max(100).optional(),
+    cursor: z.string().regex(/^\d+$/).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+const time = (v: string | null | undefined) => (v ? Date.parse(v) : NaN);
+export function duration(row: Pick<JobRow, "status" | "started_at" | "finished_at">, now = Date.now()) {
+  const start = time(row.started_at);
+  if (Number.isNaN(start)) return null;
+  if (row.status === "running") return now - start;
+  const end = time(row.finished_at);
+  return Number.isNaN(end) ? null : end - start;
+}
+function childProgress(j: JobChild) {
+  if (j.status === "succeeded" || j.status === "failed") return 1;
+  if (j.status === "running") {
+    // #9 may store progress as 0–1 or as a percentage.
+    const p = j.progress ?? 0;
+    return Math.min(1, Math.max(0, p > 1 ? p / 100 : p));
+  }
+  return 0;
+}
+/** Objects, not jobs: a superseded retry does not change the total. */
+export function summarise(rows: JobRow[], children: JobChild[], now = Date.now()): JobSceneGroup["summary"] {
+  const objects = rows.filter((r) => (r.kind ?? "object") === "object" && r.object_id);
+  const total = new Set(objects.map((r) => r.object_id)).size;
+  const done = new Set(objects.filter((r) => r.status === "succeeded").map((r) => r.object_id)).size;
+  const priced = rows.filter((r) => r.cost_credits !== null && r.cost_credits !== undefined);
+  const starts = rows.map((r) => time(r.started_at ?? r.created_at)).filter((v) => !Number.isNaN(v));
+  const ends = rows.map((r) => (r.status === "queued" || r.status === "running" ? now : time(r.finished_at ?? r.updated_at))).filter((v) => !Number.isNaN(v));
+  const live = children.filter((c) => !c.superseded);
+  return {
+    objectsDone: done,
+    objectsTotal: total,
+    credits: priced.length ? priced.reduce((s, r) => s + (r.cost_credits ?? 0), 0) : null,
+    elapsedMs: starts.length && ends.length ? Math.max(0, Math.max(...ends) - Math.min(...starts)) : 0,
+    progress: live.length ? live.reduce((s, c) => s + childProgress(c), 0) / live.length : 0,
+  };
+}
+
+export function createJobRoutes(services: JobServices = {}) {
+  const jobs = new Hono<AppEnv>();
+  async function columns(env: Env) {
+    const c = await tableColumns(env.DB, "generation_jobs");
+    return { has: (name: string) => c.has(name), grouped: c.has("scene_id") && c.has("kind") };
+  }
+  async function toChild(env: Env, row: JobRow, names: Map<string, string>): Promise<JobChild> {
+    return {
+      id: row.id,
+      kind: row.kind ?? (row.mode === "CAD" ? "cad" : "object"),
+      objectId: row.object_id ?? null,
+      objectName: row.object_id ? (names.get(row.object_id) ?? null) : null,
+      provider: row.provider,
+      quality: row.quality ?? null,
+      status: row.status,
+      progress: row.progress ?? null,
+      durationMs: duration(row),
+      cost: row.cost_credits ?? null,
+      retryCost: row.status === "failed" && services.estimate ? await services.estimate(env, row) : null,
+      superseded: !!row.superseded_by,
+      supersededBy: row.superseded_by ?? null,
+      error: row.error,
+      createdAt: row.created_at,
+    };
+  }
+  async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {
+    const cols = await columns(env);
+    if (!cols.grouped) return { available: false, scenes: [], nextCursor: null, active: false };
+    const where = ["j.user_id = ?"],
+      args: unknown[] = [userId];
+    if (filters.scene) (where.push("j.scene_id = ?"), args.push(filters.scene));
+    if (filters.status) (where.push("j.status = ?"), args.push(filters.status));
+    if (filters.provider) (where.push("j.provider = ?"), args.push(filters.provider));
+    if (filters.kind) (where.push("j.kind = ?"), args.push(filters.kind));
+    const { results } = await env.DB.prepare(
+      `SELECT j.* FROM generation_jobs j WHERE ${where.join(" AND ")} ORDER BY j.created_at DESC LIMIT 5000`,
+    )
+      .bind(...args)
+      .all<JobRow>();
+    const byScene = new Map<string | null, JobRow[]>();
+    for (const row of results) {
+      const key = row.scene_id ?? null;
+      byScene.set(key, [...(byScene.get(key) ?? []), row]);
+    }
+    const ids = Array.from(byScene.keys()).filter((k): k is string => !!k);
+    const scenes = new Map<string, { title: string; names: Map<string, string> }>();
+    if (ids.length) {
+      const { results: rows } = await env.DB.prepare(
+        `SELECT id,title,graph FROM scenes WHERE user_id=? AND id IN (${ids.map(() => "?").join(",")})`,
+      )
+        .bind(userId, ...ids)
+        .all<{ id: string; title: string; graph: string }>();
+      for (const r of rows) {
+        const graph = JSON.parse(r.graph) as Pick<Scene, "objects">;
+        scenes.set(r.id, { title: r.title, names: new Map(graph.objects.map((o) => [o.id, o.name])) });
+      }
+    }
+    // Groups in order of their latest job; jobs without a scene come last.
+    const ordered = Array.from(byScene.entries()).sort(([a, ra], [b, rb]) =>
+      a === null ? 1 : b === null ? -1 : rb[0].created_at.localeCompare(ra[0].created_at),
+    );
+    const offset = Number(filters.cursor ?? 0),
+      limit = filters.limit ?? 20;
+    const page = ordered.slice(offset, offset + limit);
+    const out: JobSceneGroup[] = [];
+    for (const [sceneId, rows] of page) {
+      const info = sceneId ? scenes.get(sceneId) : undefined;
+      const children = await Promise.all(rows.map((r) => toChild(env, r, info?.names ?? new Map())));
+      out.push({
+        sceneId,
+        title: info?.title ?? (sceneId ? "Deleted scene" : "No scene"),
+        summary: summarise(rows, children),
+        jobs: children,
+      });
+    }
+    return {
+      available: true,
+      scenes: out,
+      nextCursor: offset + limit < ordered.length ? String(offset + limit) : null,
+      active: results.some((r) => r.status === "queued" || r.status === "running"),
+    };
+  }
+  const parseFilters = (url: string) => {
+    const params = Object.fromEntries(new URL(url).searchParams);
+    const parsed = filterSchema.safeParse(params);
+    if (!parsed.success) throw new ApiError(400, "Invalid filters", parsed.error.flatten());
+    return parsed.data;
+  };
+  jobs.get("/api/jobs/tree", async (c) => c.json(await groups(c.env, c.get("userId"), parseFilters(c.req.url))));
+  jobs.get("/api/scenes/:sceneId/jobs", async (c) => {
+    await ownedScene(c.env.DB, c.req.param("sceneId"), c.get("userId"));
+    const filters = { ...parseFilters(c.req.url), scene: c.req.param("sceneId"), cursor: undefined };
+    const tree = await groups(c.env, c.get("userId"), filters);
+    return c.json(tree.scenes[0] ?? null);
+  });
+  jobs.post("/api/scenes/:sceneId/jobs/retry-failed", rateLimit("RL_GENERATION"), async (c) => {
+    const userId = c.get("userId"),
+      sceneId = c.req.param("sceneId");
+    await ownedScene(c.env.DB, sceneId, userId);
+    if (!services.retry || !(await columns(c.env)).grouped)
+      throw new ApiError(503, "Retry is unavailable until per-object jobs (#9) are deployed");
+    const { results } = await c.env.DB.prepare(
+      "SELECT id FROM generation_jobs WHERE user_id=? AND scene_id=? AND status='failed' AND superseded_by IS NULL ORDER BY created_at",
+    )
+      .bind(userId, sceneId)
+      .all<{ id: string }>();
+    const created: string[] = [];
+    for (const row of results) created.push((await services.retry(c.env, userId, row.id)).id);
+    return c.json({ retried: results.map((r) => r.id), jobs: created });
+  });
+  jobs.get("/api/generate/jobs/:id/detail", async (c) => {
+    const row = await c.env.DB.prepare("SELECT * FROM generation_jobs WHERE id=? AND user_id=?")
+      .bind(c.req.param("id"), c.get("userId"))
+      .first<JobRow>();
+    if (!row) throw notFound("Job not found");
+    let provenance: "exact" | "visual only" = "visual only";
+    if (row.scene_id && row.object_id) {
+      const scene = await c.env.DB.prepare("SELECT graph FROM scenes WHERE id=? AND user_id=?")
+        .bind(row.scene_id, row.user_id)
+        .first<{ graph: string }>();
+      const object = scene ? (JSON.parse(scene.graph) as Scene).objects.find((o) => o.id === row.object_id) : undefined;
+      // A model file from a generative provider is visual only whatever the box says.
+      if (object && object.asset && object.provenance === "exact") provenance = "exact";
+    }
+    let keys: string[] = [];
+    try {
+      keys = row.output_keys ? (JSON.parse(row.output_keys) as string[]) : [];
+    } catch {
+      keys = [];
+    }
+    if (!keys.length && row.r2_key) keys = [row.r2_key];
+    let request: unknown = null;
+    try {
+      request = row.request_json ? JSON.parse(row.request_json) : null;
+    } catch {
+      request = row.request_json;
+    }
+    const body: JobDetail = {
+      id: row.id,
+      request,
+      timeline: [
+        { label: "Created", at: row.created_at },
+        { label: "Started", at: row.started_at ?? null, detail: row.provider_job_id ? `Provider job ${row.provider_job_id}` : null },
+        { label: row.status === "failed" ? "Failed" : row.status === "succeeded" ? "Finished" : "Status", at: row.finished_at ?? (row.status === "succeeded" || row.status === "failed" ? row.updated_at : null), detail: row.status === "failed" ? row.error : row.status },
+      ].sort((a, b) => (a.at ?? "9999").localeCompare(b.at ?? "9999")),
+      outputs: keys
+        .filter((k) => k.startsWith(`users/${row.user_id}/`))
+        .map((key) => ({ key, url: `/api/assets/${key}`, provenance })),
+      triangles: row.triangle_count ?? null,
+      boundingBox:
+        row.bbox_width != null && row.bbox_depth != null && row.bbox_height != null
+          ? { width: row.bbox_width, depth: row.bbox_depth, height: row.bbox_height }
+          : null,
+    };
+    return c.json(body);
+  });
+  return jobs;
+}
