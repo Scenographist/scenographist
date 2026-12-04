@@ -21,6 +21,7 @@ import type { GenerationRequest } from "../queue";
 import { qualitySchema } from "../../shared/dress";
 import {
   defaultWorldParams,
+  newWorldObject,
   SPLAT_EXTENSIONS,
   type WorldParams,
 } from "../../shared/world";
@@ -50,33 +51,12 @@ const scanSchema = z
   })
   .strict();
 
-/** A world node at the scene's footprint, raised so its centre is mid-height. */
-export function worldNode(
+export const worldNode = (
   scene: Pick<Scene, "bounds">,
   objectId: string,
   name: string,
   params: WorldParams,
-): SceneObjectInput {
-  const { width, depth, height } = scene.bounds;
-  return {
-    id: objectId,
-    parentId: null,
-    name,
-    group: "world",
-    role: "environment",
-    kind: "world",
-    params,
-    position: { x: 0, y: height / 2, z: 0 },
-    size: { width, depth, height },
-    rotation: { x: 0, y: 0, z: 0 },
-    status: "blockout",
-    asset: null,
-    material: null,
-    notes: null,
-    visible: true,
-    locked: false,
-  };
-}
+): SceneObjectInput => newWorldObject(objectId, scene.bounds, name, params);
 
 /** Add a world node, or merge params into an existing one, as one batch. */
 async function putWorld(

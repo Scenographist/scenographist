@@ -7,6 +7,7 @@ import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
 import type { ReactNode } from "react";
+import { WorldInspector } from "./world-inspector";
 export function Inspector({
   scene,
   object,
@@ -61,6 +62,10 @@ export function Inspector({
         id: object.id,
         name,
       }))}
+      {object.kind === "world" ? (
+        <WorldInspector scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
+      ) : (
+      <>
       <label className="block text-xs">
         Status
         <select
@@ -150,6 +155,8 @@ export function Inspector({
         notes: notes || null,
       }))}
       {generate ?? <GenerateControls />}
+      </>
+      )}
       <section className="border-t pt-3 text-xs">
         <h3 className="mb-2">History</h3>
         {history.isLoading && <p>Loading history…</p>}

@@ -95,3 +95,37 @@ export function worldLoad(pointCount: number | null, layout: WorldLayout, qualit
 }
 
 export const BAKED_LIGHTING = "Lighting in a world is baked. Lights you add affect mesh objects only.";
+
+/** A new, empty world node covering the scene footprint (the World group). */
+export function newWorldObject(
+  id: string,
+  bounds: { width: number; depth: number; height: number },
+  name = "World",
+  params: Partial<WorldParams> = {},
+) {
+  return {
+    id,
+    parentId: null,
+    name,
+    group: "world" as const,
+    role: "environment",
+    kind: "world",
+    params: defaultWorldParams(params),
+    position: { x: 0, y: bounds.height / 2, z: 0 },
+    size: { ...bounds },
+    rotation: { x: 0, y: 0, z: 0 },
+    status: "blockout" as const,
+    asset: null,
+    material: null,
+    notes: null,
+    visible: true,
+    locked: false,
+  };
+}
+
+/** Bytes as "12.4 MB". */
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
