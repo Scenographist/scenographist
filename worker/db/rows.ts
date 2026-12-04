@@ -367,3 +367,39 @@ export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
     updatedAt: row.updated_at,
   };
 }
+
+export interface TakeRow {
+  id: string;
+  scene_id: string;
+  user_id: string;
+  parent_take_id: string | null;
+  number: number;
+  name: string;
+  summary: string;
+  snapshot?: string;
+  scene_revision: number;
+  thumbnail_r2_key: string | null;
+  created_at: string;
+  author?: string | null;
+}
+export function toTake(
+  row: TakeRow,
+  pointers: { currentTakeId: string | null; approvedTakeId: string | null },
+): import("../../shared/takes").Take {
+  return {
+    id: row.id,
+    sceneId: row.scene_id,
+    parentTakeId: row.parent_take_id,
+    number: row.number,
+    name: row.name,
+    summary: row.summary,
+    sceneRevision: row.scene_revision,
+    thumbnailKey: row.thumbnail_r2_key,
+    thumbnailUrl: assetUrl(row.thumbnail_r2_key),
+    author: row.author ?? "",
+    createdAt: row.created_at,
+    current: pointers.currentTakeId === row.id,
+    approved: pointers.approvedTakeId === row.id,
+    ...(row.snapshot ? { snapshot: JSON.parse(row.snapshot) } : {}),
+  };
+}

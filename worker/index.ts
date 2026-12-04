@@ -15,6 +15,7 @@ import assetRoutes from "./routes/assets";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
+import takeRoutes from "./routes/takes";
 import { handleGenerationBatch, type GenerationMessage } from "./queue";
 import type { Env } from "./env";
 
@@ -72,6 +73,7 @@ export function createApp(breakdownModel?: BreakdownModel) {
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
   app.route("/", dressRoutes);
+  app.route("/", takeRoutes);
 
   // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
   // endpoint returns index.html with a 200 and the client parses HTML as JSON.

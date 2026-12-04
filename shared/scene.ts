@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { dressSettingsSchema } from "./dress";
+import { takesSettingsSchema } from "./takes";
 
 // D1 rows are capped at 2,000,000 bytes; SQLite DO values at 8 MB.
 // Leave room for D1 metadata/columns and bound validation's quadratic work.
@@ -127,6 +128,7 @@ export const defaultBlockoutSettings: BlockoutSettings = {
 };
 registerSceneSetting("blockout", blockoutSettingsSchema);
 registerSceneSetting("dress", dressSettingsSchema);
+registerSceneSetting("takes", takesSettingsSchema);
 export function blockoutSettings(scene: { settings: Record<string, unknown> }) {
   const parsed = blockoutSettingsSchema.safeParse(scene.settings.blockout);
   return parsed.success ? parsed.data : defaultBlockoutSettings;

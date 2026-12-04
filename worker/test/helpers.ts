@@ -12,6 +12,7 @@ import app from "../index";
 export async function resetDatabase(): Promise<void> {
   const tables = [
     "breakdowns",
+    "takes",
     "scene_operations",
     "scenes",
     "generation_jobs",

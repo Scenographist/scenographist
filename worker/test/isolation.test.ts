@@ -64,6 +64,26 @@ describe("anonymous access", () => {
     ["GET", "/api/sprints"],
     ["GET", "/api/sprints/sprint-1"],
     ["POST", "/api/assets"],
+    // Dress (#9)
+    ["GET", "/api/dress/options"],
+    ["POST", "/api/scenes/scene-1/estimate"],
+    ["POST", "/api/scenes/scene-1/dress"],
+    ["POST", "/api/scenes/scene-1/dress-all"],
+    ["GET", "/api/scenes/scene-1/jobs"],
+    ["GET", "/api/scenes/scene-1/objects/object-1/candidates"],
+    ["POST", "/api/jobs/job-1/choose"],
+    ["POST", "/api/jobs/job-1/retry"],
+    ["POST", "/api/jobs/job-1/regenerate"],
+    ["POST", "/api/jobs/job-1/measure"],
+    // Takes (#10)
+    ["GET", "/api/scenes/scene-1/takes"],
+    ["POST", "/api/scenes/scene-1/takes"],
+    ["GET", "/api/takes/take-1"],
+    ["PATCH", "/api/takes/take-1"],
+    ["POST", "/api/takes/take-1/restore"],
+    ["POST", "/api/takes/take-1/branch"],
+    ["POST", "/api/takes/take-1/approve"],
+    ["GET", "/api/takes/take-1/diff/take-2"],
   ];
 
   it.each(protectedRoutes)("refuses %s %s without a session", async (method, path) => {

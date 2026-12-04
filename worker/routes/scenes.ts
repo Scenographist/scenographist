@@ -17,6 +17,7 @@ import {
 } from "../../shared/scene";
 import { sceneRequest, writeScene } from "../services/scene";
 import { ApiError } from "../lib/errors";
+import { createTake } from "../services/takes";
 
 export const createSceneSchema = z
   .object({
@@ -85,17 +86,22 @@ scenes.get("/api/projects/:id/scenes", async (c) => {
     .all<SceneRow>();
   return c.json(results.map(toScene));
 });
-scenes.post("/api/projects/:id/scenes", async (c) =>
-  c.json(
-    await createScene(
-      c.env,
-      c.get("userId"),
-      c.req.param("id"),
-      await parseBody(await c.req.json().catch(() => null), createSceneSchema),
+scenes.post("/api/projects/:id/scenes", async (c) => {
+  const scene = await createScene(
+    c.env,
+    c.get("userId"),
+    c.req.param("id"),
+    await parseBody(await c.req.json().catch(() => null), createSceneSchema),
+  );
+  // Every new scene starts with Take 1 (#10).
+  await createTake(c.env, c.get("userId"), scene.id, {});
+  return c.json(
+    toScene(
+      (await c.env.DB.prepare("SELECT * FROM scenes WHERE id=?").bind(scene.id).first<SceneRow>())!,
     ),
     201,
-  ),
-);
+  );
+});
 scenes.get("/api/scenes/:id", (c) =>
   sceneRequest(c.env, c.get("userId"), c.req.param("id"), "/snapshot"),
 );
