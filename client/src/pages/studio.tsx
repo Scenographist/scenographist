@@ -1,5 +1,5 @@
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useRoute } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScene } from "@/hooks/use-scene";
@@ -20,6 +20,17 @@ import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
+import {
+  BudgetBar,
+  chosenJob,
+  DressAllSheet,
+  DressControls,
+  DressedHeader,
+  DressEstimateLine,
+  progressExtras,
+  useSceneJobs,
+} from "@/components/studio/dress";
+import { apiRequest } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
 const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
@@ -39,6 +50,16 @@ export default function Studio() {
     [dockOpen, setDockOpen] = useState(true),
     [projectId, setProjectId] = useState("");
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const sceneJobs = useSceneJobs(id),
+    [dressAll, setDressAll] = useState(false),
+    measuredJobs = useRef(new Set<string>());
+  const extras = useMemo(
+    () =>
+      query.data && sceneJobs.data
+        ? progressExtras(query.data, sceneJobs.data.jobs)
+        : undefined,
+    [query.data, sceneJobs.data],
+  );
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id);
   }, [projects.data, projectId]);
@@ -210,8 +231,44 @@ export default function Studio() {
     );
   const panels = modePanels(mode, scene.discipline);
   const edit = (ops: SceneOp[]) => void query.edit(ops);
+  const objectJobs = sceneJobs.data?.jobs ?? [];
+  // Record a loaded model's triangles and box once per job (#9).
+  const onMeasured = (
+    _objectId: string,
+    asset: string,
+    measured: { triangleCount: number; bbox: { width: number; depth: number; height: number } },
+  ) => {
+    const job = objectJobs.find((j) => j.assetKey === asset);
+    if (!job || job.triangleCount !== null || measuredJobs.current.has(job.id)) return;
+    measuredJobs.current.add(job.id);
+    void apiRequest("POST", `/api/jobs/${job.id}/measure`, measured)
+      .then(() => sceneJobs.refetch())
+      .catch(() => measuredJobs.current.delete(job.id));
+  };
+  const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  const generate =
+    mode === "Dress" && selectedObject ? (
+      <DressControls
+        scene={scene}
+        object={selectedObject}
+        measured={chosenJob(selectedObject, objectJobs)?.bbox ?? null}
+      />
+    ) : undefined;
+  const outlinerHeader =
+    mode === "Dress" ? (
+      <div className="flex items-center justify-between">
+        <DressedHeader scene={scene} />
+        <Button size="sm" variant="outline" onClick={() => setDressAll(true)}>
+          Dress all
+        </Button>
+      </div>
+    ) : undefined;
   const centre = (
-    <div className="flex-1 relative min-h-0">
+    <div className="flex-1 relative min-h-0 flex flex-col">
+      {mode === "Dress" && (
+        <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
+      )}
+      <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
       {mode === "Blockout" ? (
         <BlockoutWorkspace
           scene={scene}
@@ -222,6 +279,7 @@ export default function Studio() {
           disabled={query.pending}
           assetUrl={resolveAsset}
           onDress={() => setMode("Dress")}
+          estimate={<DressEstimateLine scene={scene} />}
         />
       ) : (
         <Viewport
@@ -233,6 +291,8 @@ export default function Studio() {
           disabled={query.pending}
           assetUrl={resolveAsset}
           transformLocked={blockoutSettings(scene).structureLocked}
+          extras={mode === "Dress" ? extras : undefined}
+          onMeasured={onMeasured}
         />
       )}
       {scene.objects.length === 0 && mode !== "Blockout" && (
@@ -297,6 +357,7 @@ export default function Studio() {
               {mobilePanel === "Outliner" ? (
                 <Outliner
                   scene={scene}
+                  header={outlinerHeader}
                   selected={selected}
                   onSelect={choose}
                   onEdit={(ops) => void query.edit(ops)}
@@ -305,6 +366,7 @@ export default function Studio() {
               ) : mobilePanel === "Inspector" ? (
                 <Inspector
                   scene={scene}
+                  generate={generate}
                   object={scene.objects.find((o) => o.id === selected[0])}
                   onEdit={(ops) => void query.edit(ops)}
                   disabled={query.pending}
@@ -328,6 +390,7 @@ export default function Studio() {
             <ResizablePanel defaultSize={20} minSize={12}>
               <Outliner
                 scene={scene}
+                header={outlinerHeader}
                 selected={selected}
                 onSelect={choose}
                 onEdit={(ops) => void query.edit(ops)}
@@ -351,6 +414,7 @@ export default function Studio() {
             <ResizablePanel defaultSize={25} minSize={15}>
               <Inspector
                 scene={scene}
+                generate={generate}
                 object={scene.objects.find((o) => o.id === selected[0])}
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}

@@ -92,6 +92,8 @@ Secrets are set with `wrangler secret put` and never committed:
 | `STRIPE_SECRET_KEY`                         | Checkout, portal, product listing |
 | `STRIPE_WEBHOOK_SECRET`                     | Webhook signature verification    |
 | `MESHY_API_KEY`                             | 3D generation                     |
+| `TRIPO_API_KEY`                             | Second mesh provider (Tripo, #9); runs only once its register row is confirmed |
+| `WORLDLABS_API_KEY`                         | World layer (World Labs, #12); runs only once its register row is confirmed |
 
 `AI_GATEWAY_ID` is optional; setting it routes Workers AI calls through AI Gateway for caching and cost tracking.
 
@@ -221,7 +223,48 @@ Shortcuts: ⇧W wall, ⇧P platform, ⇧S stair, ⇧R ramp, ⇧O opening, ⇧C c
 
 Images are stored in R2 and returned as URLs. Nothing is returned as inline base64.
 
-**3D job lifecycle:** request → job row (`queued`) → queue consumer starts the Meshy task (`running`) → a Durable Object polls with backoff → model copied to R2 (`succeeded`) or `failed`. Jobs give up after roughly 20 minutes.
+**Job lifecycle:** request → `insertJob` checks the provider register and the
+adapter's secret (503 otherwise), stores `request_json` and the quoted
+`cost_credits`, inserts the row (`queued`) and sends one queue message →
+the consumer starts the provider task through the adapter for the message's
+`kind` and `provider` (`running`, `started_at`) → the `GenerationJob` Durable
+Object polls through the same adapter with backoff (progress saved, the scene's
+Durable Object told so open editors update) → every returned file is copied to
+R2 under its real format and content type, listed in `output_keys`, thumbnail
+copied (`succeeded`, `finished_at`), or `failed` with the provider's reason.
+Polling stops after 40 attempts (about 36 minutes).
+
+The queue body is a union on `kind`: `prompt` (whole-prompt 3D/CAD from
+`/api/generate` and `/api/iterate`), `object` (one scene object, #9) and
+`world` (#12). Adapters are registered per kind and provider in
+`worker/services/adapters.ts`; only the Meshy adapters read `MESHY_API_KEY`.
+The provider id is stored on every job row. A user may have 4 provider tasks
+running (`RUNNING_CAP`); further messages are re-queued with a delay, not
+failed. Start failures retry 3 times (`MAX_START_ATTEMPTS` = `max_retries`),
+with a longer delay when the provider is busy.
+
+**Dress (#9).** One job row and one queue message per object per run; no
+request creates a job for the whole scene.
+
+- `GET /api/dress/options` — providers with availability, the Draft/Final provider mapping, the credit unit
+- `POST /api/scenes/:id/estimate` — `{objects:[{objectId, quality, provider?}]}` → per-object and total credits and minutes
+- `POST /api/scenes/:id/dress` — `{objectId, quality, provider?, prompt?, referenceKey?}` → 202 job
+- `POST /api/scenes/:id/dress-all` — `{objects:[...]}` → 202 `{batchId, jobs, totalCredits}`; refused whole if any provider is unavailable
+- `GET /api/scenes/:id/jobs` — every job for the scene and credits spent
+- `GET /api/scenes/:id/objects/:objectId/candidates` — the latest four
+- `POST /api/jobs/:id/choose` — scene operation `set asset` + `set status` (draft/final); never moves or resizes; provenance becomes "visual only" on the server
+- `POST /api/jobs/:id/retry` — `retryJob`: new row from `request_json`, `superseded_by` on the old row
+- `POST /api/jobs/:id/regenerate` — another candidate with a new seed (`regenerateObject`, also used by #11)
+- `POST /api/jobs/:id/measure` — `{triangleCount, bbox}` measured by the client; null until posted
+
+`worker/services/pricing.ts` holds the credit unit (about US$0.02) and the price
+table keyed by kind, provider and quality; it is the only price table. Draft and
+Final both map to Meshy by default (Draft = preview, Final = preview + refine);
+a per-object provider override is accepted. Prices stay provisional while the
+providers' register rows are unconfirmed. The object prompt is built from the
+Blockout role, `scene.settings.dress.style`, the material and the box
+proportions, within 600 characters. `scene.settings.dress.triangleTarget` sets
+the budget bar (default 500,000).
 
 **Video and animation are unavailable.** The Express implementation ran an ffmpeg `zoompan` filter over a still image — a Ken Burns pan, not AI animation — and there is no ffmpeg on Workers. Rather than reproduce a feature that never did what its button implied, both endpoints return 503 with an explanation until a real image-to-video provider is wired up.
 

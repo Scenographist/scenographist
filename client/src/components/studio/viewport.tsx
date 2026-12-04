@@ -52,6 +52,15 @@ interface Props {
   cameraPose?: { position: [number, number, number]; target: [number, number, number] };
   /** Called once after the first frame with the canvas, for thumbnails. */
   onReady?: (canvas: HTMLCanvasElement) => void;
+  /** A loaded model's measured triangles and native box (#9). */
+  onMeasured?: (
+    objectId: string,
+    asset: string,
+    measured: {
+      triangleCount: number;
+      bbox: { width: number; depth: number; height: number };
+    },
+  ) => void;
 }
 export function Viewport({
   scene,
@@ -69,11 +78,12 @@ export function Viewport({
   extras,
   cameraPose,
   onReady,
+  onMeasured,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onReady }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onReady };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured };
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
@@ -240,13 +250,29 @@ export function Viewport({
             if (Math.min(size.x, size.y, size.z) <= 0)
               throw new Error("Asset has an empty bounding box");
             gltf.scene.position.sub(centre);
+            // Uniform scale to fit the box, centred, resting on its base (#9).
             const fit = new THREE.Group();
             fit.add(gltf.scene);
-            fit.scale.set(
+            const scale = Math.min(
               object.size.width / size.x,
               object.size.height / size.y,
               object.size.depth / size.z,
             );
+            fit.scale.setScalar(scale);
+            fit.position.y = -object.size.height / 2 + (size.y * scale) / 2;
+            let triangles = 0;
+            gltf.scene.traverse((node) => {
+              const mesh = node as THREE.Mesh;
+              if (!mesh.isMesh || !mesh.geometry) return;
+              const g = mesh.geometry;
+              triangles += Math.floor(
+                (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3,
+              );
+            });
+            latest.current.onMeasured?.(object.id, object.asset!, {
+              triangleCount: triangles,
+              bbox: { width: size.x, depth: size.z, height: size.y },
+            });
             if (shape) root.remove(shape);
             root.add(fit);
           })
