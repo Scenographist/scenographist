@@ -174,12 +174,17 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         violations,
       );
     const claimed = await c.env.DB.prepare(
-      "UPDATE breakdowns SET status='working' WHERE id=? AND user_id=? AND status='draft'",
+      "UPDATE breakdowns SET status='working' WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
     )
-      .bind(current.id, userId)
+      .bind(
+        current.id, userId,
+        JSON.stringify(current.rows), JSON.stringify(current.header),
+      )
       .run();
     if (!claimed.meta.changes)
-      throw new ApiError(409, "Breakdown confirmation is already running");
+      throw new ApiError(
+        409, "Breakdown changed or confirmation is already running; reload and retry",
+      );
     let sceneId: string | undefined;
     try {
       const scene = await createScene(c.env, userId, current.projectId, {
