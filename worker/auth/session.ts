@@ -15,13 +15,13 @@ export const SESSION_COOKIE = "scenographist_session";
 /** One week, matching the TTL the Express build used. */
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-async function hashToken(token: string): Promise<string> {
+export async function hashToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** 256 bits of CSPRNG output, base64url encoded. */
-function generateToken(): string {
+export function generateToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, "-")

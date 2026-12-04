@@ -57,6 +57,84 @@ export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
     throw new Error(`Setting already registered: ${key}`);
   settingRegistry.set(key, schema);
 }
+
+// ---------------------------------------------------------------------------
+// Kinds and settings added by #23 (parts and materials) and #24 (build sheet).
+// They live here, not in side-effect modules, so the Worker, the Durable
+// Object and the client always share one registry (see docs/scene-foundation.md).
+// ---------------------------------------------------------------------------
+const metres = z.number().finite().positive().max(10000);
+
+/**
+ * Blockout kinds `platform` and `stair` belong to #7. Until #7 lands they are
+ * registered here with permissive params so build-sheet templates (#24) have
+ * something to read; #7 replaces these definitions with its own schemas.
+ */
+registerKind("platform", {
+  params: z.object({}).passthrough(),
+  overlap: true,
+  bounds: true,
+});
+registerKind("stair", {
+  params: z
+    .object({ steps: z.number().int().min(1).max(100).optional() })
+    .passthrough(),
+  overlap: true,
+  bounds: true,
+});
+
+/** #24: a stepped platform entered by the designer; overall size is object.size. */
+export const steppedPlatformParamsSchema = z
+  .object({
+    steps: z.number().int().min(1).max(50),
+    treadDepth: metres,
+    riserHeight: metres,
+    thickness: z.number().finite().positive().max(0.2),
+  })
+  .strict();
+registerKind("stepped_platform", {
+  params: steppedPlatformParamsSchema,
+  overlap: true,
+  bounds: true,
+});
+
+/**
+ * #23: a visual split of a generated object. SceneObject.parentId is the
+ * object it belongs to. Parts take no part in bounds or overlap checks.
+ */
+export const partParamsSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+    /** Mesh index in the parent's GLB, or an R2 key of a split mesh. */
+    meshRef: z.union([z.number().int().nonnegative(), z.string().max(1024)]).nullable(),
+    source: z.enum(["manual", "automatic"]),
+    confidence: z.number().min(0).max(1).nullable(),
+    hidden: z.boolean(),
+    materialId: z.string().max(100).nullable(),
+  })
+  .strict();
+registerKind("part", { params: partParamsSchema, overlap: false, bounds: false });
+
+/** #23: the scene material palette, written only through `set scene setting`. */
+export const materialSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    name: z.string().min(1).max(200),
+    color: z.string().regex(/^#[0-9a-f]{6}$/i),
+    roughness: z.number().min(0).max(1),
+    metalness: z.number().min(0).max(1),
+  })
+  .strict();
+export type SceneMaterial = z.infer<typeof materialSchema>;
+export const PARTS_MATERIALS_KEY = "parts-materials";
+export const partsMaterialsSchema = z
+  .object({
+    materials: z.array(materialSchema).max(500),
+    locked: z.boolean(),
+  })
+  .strict();
+export type PartsMaterials = z.infer<typeof partsMaterialsSchema>;
+registerSceneSetting(PARTS_MATERIALS_KEY, partsMaterialsSchema);
 const text = z.string().max(2000);
 const objectFields = {
   id: z.string().min(1).max(100),

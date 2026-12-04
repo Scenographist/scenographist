@@ -9,7 +9,10 @@
  * default.
  */
 import { createMiddleware } from "hono/factory";
+import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
+import { bearerAuth } from "../auth/bearer";
+import { reviewLinkAuth } from "../review/auth";
 import { getSessionUser } from "../auth/session";
 import { unauthorized, forbidden } from "../lib/errors";
 
@@ -29,10 +32,42 @@ const PUBLIC_PATHS = new Set([
   "/api/stripe/prices",
 ]);
 
+/**
+ * Path prefix to authenticator. A request whose path starts with a prefix here
+ * is authenticated only by that authenticator; the session cookie is never
+ * consulted for it, and its credential is never accepted anywhere else.
+ * Everything not listed stays deny-by-default on the session check.
+ *
+ *  - /api/review/ : review-link token (#19), sets `review` instead of userId.
+ *  - /api/mcp     : API bearer token (#21), sets `user` and `userId`.
+ */
+export const AUTHENTICATORS: ReadonlyArray<{
+  prefix: string;
+  name: "link-token" | "bearer";
+  authenticate: MiddlewareHandler<AppEnv>;
+}> = [
+  { prefix: "/api/review/", name: "link-token", authenticate: reviewLinkAuth },
+  { prefix: "/api/mcp", name: "bearer", authenticate: bearerAuth },
+];
+
+export function authenticatorFor(pathname: string) {
+  return AUTHENTICATORS.find(
+    (a) =>
+      pathname.startsWith(a.prefix) &&
+      // "/api/mcp" must not also match "/api/mcpfoo".
+      (a.prefix.endsWith("/") ||
+        pathname.length === a.prefix.length ||
+        pathname[a.prefix.length] === "/"),
+  );
+}
+
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
-  if (PUBLIC_PATHS.has(new URL(c.req.url).pathname)) {
+  const pathname = new URL(c.req.url).pathname;
+  if (PUBLIC_PATHS.has(pathname)) {
     return next();
   }
+  const special = authenticatorFor(pathname);
+  if (special) return special.authenticate(c, next);
 
   const user = await getSessionUser(c);
   if (!user) {

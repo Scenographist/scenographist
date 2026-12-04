@@ -6,7 +6,14 @@ import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { onError } from "./lib/errors";
 import { requireAuth } from "./middleware/auth";
-import { rateLimit } from "./middleware/rateLimit";
+import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
+import reviewRoutes from "./routes/review";
+import exportRoutes from "./routes/exports";
+import tokenRoutes from "./routes/tokens";
+import mcpRoutes from "./routes/mcp";
+import buildSheetRoutes from "./routes/buildsheet";
+import imageLayoutRoutes from "./routes/imageLayout";
+import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
@@ -50,8 +57,14 @@ export function createApp(breakdownModel?: BreakdownModel) {
    */
   app.use("/api/*", requireAuth);
 
-  /** Baseline throttle; auth and generation routes add their own tighter limits. */
-  app.use("/api/*", rateLimit("RL_DEFAULT"));
+  /**
+   * Baseline throttle; auth and generation routes add their own tighter limits.
+   * Review links and MCP apply their own limiters and never spend this budget.
+   */
+  const defaultLimit = rateLimit("RL_DEFAULT");
+  app.use("/api/*", (c, next) =>
+    exemptFromDefaultLimit(c.req.path) ? next() : defaultLimit(c, next),
+  );
 
   app.get("/api/health", (c) =>
     c.json({
@@ -70,6 +83,13 @@ export function createApp(breakdownModel?: BreakdownModel) {
   app.route("/", assetRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
+  app.route("/", reviewRoutes);
+  app.route("/", exportRoutes);
+  app.route("/", tokenRoutes);
+  app.route("/", mcpRoutes);
+  app.route("/", buildSheetRoutes);
+  app.route("/", imageLayoutRoutes);
+  app.route("/", materialRoutes);
 
   // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
   // endpoint returns index.html with a 200 and the client parses HTML as JSON.
