@@ -325,4 +325,14 @@ describe("blockout geometry", () => {
     expect(kindRegistry.get("opening")!.overlap).toBe(false);
     expect(kindRegistry.get("figure")!.overlap).toBe(false);
   });
+
+  it("accepts an optional door or window type, hinge and swing on openings", () => {
+    const params = kindRegistry.get("opening")!.params;
+    expect(params.safeParse({}).success).toBe(true);
+    expect(params.safeParse({ type: "door", hinge: "left", swing: "out" }).success).toBe(true);
+    expect(params.safeParse({ type: "window" }).success).toBe(true);
+    expect(params.safeParse({ type: "hatch" }).success).toBe(false);
+    expect(params.safeParse({ hinge: "top" }).success).toBe(false);
+    expect(params.safeParse({ type: "door", colour: "red" }).success).toBe(false);
+  });
 });
