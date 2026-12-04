@@ -1,0 +1,86 @@
+# Dashboard and render queue (#13, #14)
+
+## Scene stages (#13)
+
+Each scene has a stage, stored in `scenes.stage` (migration
+`0004_scene_stage.sql`, with a CHECK constraint and an index on
+`(user_id, stage)`). The SceneGraph recomputes it on every accepted write, in
+the same D1 update as the snapshot, so the dashboard never reads a stale stage.
+`worker/services/stage.ts` derives it, checking in this order:
+
+1. **Handed off:** a handoff package for the scene succeeded
+   (`export_packages`, #20).
+2. **Lit:** the scene has a light or fixture, or a stored daylight setting
+   (`lens-arch.sun`). An empty lighting bar does not count.
+3. **Dressed:** at least one object has an asset.
+4. **Blockout:** the scene has objects.
+5. **Brief:** otherwise.
+
+`recomputeStage(env, sceneId, userId)` is exported for #20 to call after a
+package succeeds, since that write does not pass through the SceneGraph.
+
+## Dashboard
+
+`/` redirects to `/dashboard`. The page has:
+
+- A brief box with example briefs, discipline and project selects, up to six
+  reference images (uploaded through `POST /api/assets`), the cost line, and
+  "Start breakdown". That opens the New scene sheet with the brief filled in
+  and starts the breakdown. A project is created only if the user has none.
+- A "Needs you" strip: failed jobs (superseded jobs excluded), and review links
+  and unresolved comments from #19. Until #19 exists those two read "Not
+  available yet" rather than zero.
+- Filters by discipline, stage and handoff format, and a card per scene with
+  its footprint, object count, latest take, latest review decision and a
+  five-step stage bar.
+- Usage by scene, in credits, once #9's job columns exist.
+
+Endpoints:
+
+| Route | Returns |
+| --- | --- |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene. |
+| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments }`; `null` where the feature is not deployed. |
+| `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
+
+## Render queue (#14)
+
+`/queue` shows jobs as a tree grouped by scene, with a flat table toggle.
+
+- A scene row shows counts by status, combined progress and total cost. It
+  expands to one row per job: object, kind, quality, provider, status,
+  duration, cost and triangle count. Superseded jobs are struck through.
+- A job opens a side panel with its request, console, outputs and provenance.
+- Retry and "Retry all failed" ask for confirmation with the cost line first.
+- The tree polls only while a job is queued or running.
+
+Endpoints:
+
+| Route | Notes |
+| --- | --- |
+| `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
+| `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
+| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed, non-superseded jobs. |
+| `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
+
+The flat job list (`GET /api/generate/jobs`) now includes `sceneId` and
+`sceneTitle` when jobs carry a scene.
+
+## Seams
+
+This work does not alter `generation_jobs`, `worker/queue.ts` or
+`worker/durable/GenerationJob.ts`. Every column #9 adds (`kind`, `scene_id`,
+`object_id`, `quality`, `cost_credits`, `superseded_by`, `progress`,
+`triangle_count`, `bbox_*`, `started_at`, `finished_at`, `request_json`,
+`output_keys`) is probed with `pragma_table_info` before it is read. Missing
+columns or tables are reported as `null` or "not available", never as zero.
+The tests add these columns through a fixture
+(`worker/test/fixtures/dress-columns.ts`), not a migration.
+
+Retry needs #9's job service. `createApp(breakdownModel, jobServices)` accepts
+`{ retry, estimate }`; until #9 passes them, scene-wide retry answers 503 and
+the cost line reads "Estimate unavailable". The single-job Retry button calls
+#9's own `POST /api/generate/jobs/:id/retry`.
+
+#19 (reviews and comments) and #20 (handoff packages) are read the same way:
+by probing for their tables first.

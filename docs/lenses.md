@@ -1,0 +1,196 @@
+# Discipline lenses (#15, #16, #17, #18)
+
+Each lens adds object kinds and a scene setting to the scene document, a few
+pure maths modules under `shared/lens/`, and Studio panels under
+`client/src/components/lens/`. Nothing in a lens bypasses the scene's single
+write path: every lens edit is an ordinary scene operation sent to the
+SceneGraph Durable Object, validated by `validateScene` and logged like any
+other operation, with undo and history.
+
+## How a lens plugs in
+
+- **Kinds and settings.** `shared/lens/*/schema.ts` calls `registerKind` and
+  `registerSceneSetting`. `shared/registrations.ts` imports all four, and is
+  imported first by `worker/index.ts` and `client/src/main.tsx`, so the Worker
+  and the browser validate against the same registry.
+- **Scene rules.** `registerSceneRule(name, rule)` adds a check that runs at
+  the end of `validateScene`. Lenses use it for cross-references that a schema
+  alone cannot check (a shot's camera exists; a fixture's bar exists). A
+  violation has the code `invalid-reference` and returns 422.
+- **Assets in settings.** `registerSettingAssets(key, fn)` names the R2 keys a
+  setting holds (shot thumbnails, LOD models). The SceneGraph refuses with 400
+  any such key outside `users/<owner>/` or containing `..`, so one user cannot
+  point a scene at another user's files.
+- **Studio.** `client/src/components/lens/index.ts` registers the object
+  shapes, mode panels (`registerModePanel`) and Inspector sections
+  (`registerInspectorSection`). Panels talk to the viewport only through
+  `viewport-bridge.ts`: a camera view with a frame and guides, overlay objects,
+  a translation snap, a sun light, a frame capture and per-object mesh stats.
+  Panels clear what they set when they unmount.
+
+Generated objects carry the `visual only` provenance tag. Any lens result that
+measures a generated object (sightlines, clearances, colliders, schedules)
+measures its box, and says so.
+
+## Film lens (#15): Shoot mode
+
+Kinds: `camera` (sensor format and gate in mm, focal length, focus distance,
+aperture, aspect `2.39:1`, `1.85:1`, `16:9` or `4:3`) and `led_wall` (radius,
+height and arc of a vertical cylinder section). Setting: `lens-film`, the
+ordered shot list.
+
+- Field of view is `2·atan(gate / 2f)` on the gate cropped to the aspect ratio.
+- "Look through camera" puts the viewport at the camera with its vertical
+  field of view, letterboxed to the aspect ratio, with centre guides and
+  safe areas at 93% (action) and 90% (title).
+- The plan view draws each camera's frustum to its focus distance (capped at
+  30 m). Shots are reordered by drag and drop; numbers follow the order.
+- "Capture frame" renders the shot's camera view, uploads the PNG and stores
+  its key on the shot. A dolly stores start and end poses with a sampled path;
+  the slider previews the move.
+- **LED wall check.** Rays through the frame are intersected with the wall's
+  inner surface. The panel reports the share of the frame that lands on the
+  wall, the share of the wall in view, and warns when the frame leaves the
+  wall. Set pieces in front of the wall are not treated as occluding it.
+- Wall convention: the arc is centred on the wall object's local −Z and faces
+  its centre of curvature, which is `position + rotY(0, −h/2, −(zMin+zMax)/2)`.
+  The wall is checked against the scene bounds but **not** for overlap: its box
+  encloses the stage it wraps, so pieces standing inside the volume would
+  otherwise be refused.
+- A camera is checked for neither overlap nor bounds: a long lens can stand
+  outside the stage.
+
+Exports: shot list PDF (with thumbnails), camera plan PDF at 1:100, and a
+cameras USD file (`.usda`, `metersPerUnit = 0.01`, so focal length and
+aperture read in mm, and the scene id and provenance in `customLayerData`).
+
+## Stage lens (#16): Light mode
+
+Kinds: `seating_block` (rows, seats per row, spacing, rake, eye height, first
+row letter and seat number), `lighting_position` (bar or truss), `fixture`
+(type, mode, channel, universe, address, colour, purpose, the bar it hangs
+on, offset along the bar, focus point and beam angle) and `masking` (border or
+leg). Setting: `lens-stage`, the acting area polygon and target height. The
+default acting area is the stage bounds inset by 0.5 m.
+
+- **Light plot.** Add bars, then drag a fixture type from the tray onto a bar
+  (or click to hang it on the selected bar). New fixtures take the next
+  channel and the next free DMX address. Beam pools are drawn on the plan and,
+  for selected fixtures, as cones in the viewport. The patch table lists
+  channel, fixture, type, position, `universe.address`, colour and purpose.
+- **Sightlines.** Every seat's eye casts a ray to targets sampled on the acting
+  area at 1 m spacing and the target height. The work runs in a Web Worker
+  and recomputes when the scene changes. The plan shows a heat map per seat;
+  clicking a seat shows its view and the objects blocking it. The summary
+  reads "N% of seats see the full acting area" and names the set piece hidden
+  from the most seats. Seating, bars, fixtures and cameras do not occlude. An
+  object that contains a target (the platform a performer stands on) is
+  skipped for that target.
+- Pool diameter is `2 · throw · tan(beam / 2)`.
+
+Exports: ground plan PDF at 1:50 with centre line (CL) and setting line (SL),
+centre-line section PDF at 1:50, and an MVR 1.6 file. The MVR is a ZIP with
+`GeneralSceneDescription.xml` and one `.gdtf` file per fixture type at the
+root. Each fixture has `FixtureID`, `FixtureIDNumeric` and `UnitNumber`;
+matrices are in mm, Z up; `Address` is the absolute DMX address with
+`break="0"`.
+
+## Games lens (#17): Blockout mode
+
+Setting: `lens-games`, holding player metrics, platform target, kit grid and
+snap, and LOD keys per object.
+
+- **Player metrics** (popover): capsule height 1.8 m and radius 0.35 m, step
+  0.45 m, jump 1.2 m high and 3.5 m far, door 1.0 × 2.1 m, eye height 1.65 m.
+  Violations are outlined in coral in the viewport and listed in the panel:
+  narrow and low doors, gaps too wide to jump, steps higher than the jump,
+  and a raised surface with no neighbour, ramp, stair or lower stepping
+  surface within a jump.
+- **Overlays:** walkable surfaces, slopes over the limit, cover (low when the
+  top reaches half the capsule, high at full capsule height), collision boxes
+  (generated objects in violet, as visual only) and metric issues.
+- **Walk mode:** WASD to move, Q/E or arrows to turn, Shift to run, Esc to
+  stop. The capsule steps up anything no higher than the step height and is
+  stopped by anything taller. A minimap shows the path; its length and time
+  at run speed are reported.
+- **Budget strip:** triangles, materials, texture memory and draw calls for
+  the target platform. Measured in the browser from loaded geometry.
+- **LODs:** "Make LODs" simplifies the selected generated model in the
+  browser to half, a quarter and an eighth of its triangles, uploads each GLB
+  and stores the keys. The slider previews a level beside the original.
+- **Kit:** objects sharing an asset, or the same kind and size to the
+  centimetre, are grouped with counts. With kit snap on, the move gizmo snaps
+  to the grid; "Snap selected" snaps positions in X and Z.
+
+## Architecture and interiors lens (#18)
+
+Setting: `lens-arch`, holding units (metric or imperial), minimum route width,
+free space per furniture role and the stored sun setting.
+
+- **Blockout: dimensioned plan.** Walls, openings with door swings, rooms with
+  their areas, and a dimension string per wall. Lengths switch between metres
+  and feet and inches to the nearest 1/8 inch; areas stay in m² and add ft²
+  in imperial. Rooms are #7 volumes, or any object whose role starts with
+  "room".
+- **Clearances.** Each furniture object needs free space on its front (its
+  local +Z side). An object in that space is a conflict. Each straight route
+  between two doors is sampled for its narrowest width, and a route narrower
+  than the minimum reads "route narrows to X m, minimum Y m". Conflicts are
+  outlined in coral on the plan and in the viewport.
+- **Section cut:** click two points on the plan to see the section, with
+  levels and ceiling heights.
+- **Light: daylight.** Choose a bundled city, a date and a time. The sun's
+  position uses NOAA's general solar position equations, which NOAA states are
+  accurate to about one degree. North comes from #7's
+  `settings.blockout.northAngle` (0 until it exists). The viewport lights the
+  scene from the sun, with shadows and the day's sun path. Saving stores the
+  setting, which also moves the scene to the Lit stage on the dashboard. This
+  is a preview, not a compliance calculation.
+- **Dress: schedule.** Furniture is grouped by asset, or by name and size to
+  the centimetre. The schedule exports as CSV. "Replace from catalogue" swaps
+  the selected item for a generic catalogue item at its nominal size: rename,
+  resize keeping its base on the floor, finish and a note. The finishes board
+  groups objects by material.
+
+## Open questions and the answers this build uses
+
+These are working answers, stated in code comments and here. Each can change
+without a data migration.
+
+| Issue | Question | Answer used |
+| --- | --- | --- |
+| #15 | Sensor dimensions | Five formats bundled in `shared/lens/film/optics.ts`. The values have **not been checked against current manufacturer datasheets**; do that before release. Any sensor can be entered by hand. |
+| #15 | Safe areas | 93% action, 90% title. |
+| #15 | LED occlusion | Not modelled; the panel says so. |
+| #16 | Seat that sees "the full acting area" | Every 1 m sample target visible from the eye. |
+| #16 | GDTF profiles | Generic first-party profiles: dimmer only, or dimmer, pan and tilt for a moving head. `GDTFSpec` names include the `.gdtf` extension. |
+| #16 | Sheet sizes | ISO A sheets up to A0; a larger drawing gets a custom sheet rather than tiling. |
+| #17 | Cover thresholds | Half capsule height for low cover, full capsule height for high. |
+| #17 | Run speed, slope limit | 6 m/s and 45°. |
+| #17 | Platform budgets | Mobile 300k triangles, 50 materials, 256 MB textures, 150 draw calls; console 5M, 400, 2 GB, 2,000; PC 10M, 800, 4 GB, 4,000. These are working defaults, not platform-holder or engine limits. |
+| #18 | Catalogue | A static first-party list in `shared/lens/arch/schedule.ts`; no third-party data. |
+| #18 | Geocoding | None. Cities are bundled with fixed UTC offsets; daylight saving is not applied. |
+| #18 | Front of furniture | The object's local +Z side. |
+| #18 | Route width and free space | 0.90 m route; free space per role: chair 0.6, table 0.75, sofa 0.45, bed 0.6, desk 0.9, cabinet 0.9, otherwise 0.45 m. |
+| #18 | Opening params | Read defensively (`type`, `hinge`, `swing`) until #7 fixes them. |
+
+## Seams with other issues
+
+- **#7 (blockout kinds).** Lenses read `platform`, `stair`, `ramp`, `wall`,
+  `opening`, `volume`, `column` and `figure` by kind name, and
+  `settings.blockout` (`northAngle`, `centreLine`, `settingLine`). Until #7
+  lands these are absent, and the lenses fall back to roles and zeros.
+- **#9 (per-object generation).** LODs and the budget read the object's
+  `asset`. The games lens never writes the object's own asset.
+- **#20 (handoff packages).** `scheduleRows`, `colliders`, `camerasUsda` and
+  `rigMvr` are plain functions for the packager to call.
+
+## Export libraries
+
+PDF drawings use **pdf-lib** (pure JavaScript, no DOM, no native code), the
+only PDF library in the bundle. `worker/test/lens-film.test.ts` and
+`worker/test/lens-stage.test.ts` generate plan and section PDFs inside the
+Workers test pool, which shows they run in the Worker runtime as well as the
+browser. ZIP archives (MVR, GDTF) use **fflate**. Every drawing carries a
+provenance mark in its title block and PDF metadata, stating whether any
+visual-only object is drawn.
