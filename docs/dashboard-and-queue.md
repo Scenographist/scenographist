@@ -16,8 +16,10 @@ the same D1 update as the snapshot, so the dashboard never reads a stale stage.
 4. **Blockout:** the scene has objects.
 5. **Brief:** otherwise.
 
-`recomputeStage(env, sceneId, userId)` is exported for #20 to call after a
-package succeeds, since that write does not pass through the SceneGraph.
+`recomputeStage(env, sceneId, userId)` re-derives the stage outside the
+SceneGraph. #20's packager calls it (through `markHandedOff`) when a package
+succeeds, since that write does not pass through the SceneGraph, so the scene
+moves to Handed off without waiting for its next edit.
 
 ## Dashboard
 
