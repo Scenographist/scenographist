@@ -187,7 +187,8 @@ set status, set role, set asset, set material, set notes, set visible, set locke
 and set scene setting. No client operation accepts origin or provenance.
 Violation codes: non-finite, non-positive-size, out-of-bounds, missing-parent,
 parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation,
-object-locked, structure-locked, stair-geometry.
+object-locked, structure-locked, stair-geometry, invalid-reference (a lens
+setting naming an object that does not exist).
 Disciplines: stage, film, game, architecture, interior. Register new kinds and
 settings via the shared registries, not a second schema. **All lengths are metres.**
 
@@ -283,6 +284,12 @@ point is the highest box top; snapping is 0.1 m grid and 0.2 m edge tolerance.
 
 Shortcuts: ⇧W wall, ⇧P platform, ⇧S stair, ⇧R ramp, ⇧O opening, ⇧C column,
 ⇧V volume, ⇧F figure, Esc stops drawing; all are in the command palette.
+
+The discipline lenses (film cameras and shot list, stage light plot and
+sightlines, games metrics and walk mode, architecture plan, daylight and
+schedule) are described in [lenses](docs/lenses.md). The dashboard at
+`/dashboard` and the render queue at `/queue` are described in
+[dashboard and queue](docs/dashboard-and-queue.md).
 
 ### Generation
 

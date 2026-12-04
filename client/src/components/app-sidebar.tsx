@@ -1,4 +1,4 @@
-import { Box } from "lucide-react";
+import { Box, ListTree } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -193,9 +193,17 @@ export function AppSidebar() {
                 </SidebarMenuItem>
                 <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={location === "/projects/new"}>
-                  <Link href="/projects/new" data-testid="link-new-project">
+                  <Link href="/projects/new" data-testid="link-new-scene">
                     <PenLine className="h-4 w-4" />
-                    <span>New Project</span>
+                    <span>New scene</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location.startsWith("/queue")}>
+                  <Link href="/queue" data-testid="link-render-queue">
+                    <ListTree className="h-4 w-4" />
+                    <span>Render queue</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -232,7 +240,7 @@ export function AppSidebar() {
             <SidebarGroupLabel asChild>
               <CollapsibleTrigger className="flex w-full items-center gap-2 px-2 py-1.5 text-sm font-medium hover:text-foreground">
                 <FolderKanban className="h-4 w-4" />
-                Projects
+                Scenes by project
                 <ChevronDown className="ml-auto h-4 w-4 transition-transform group-data-[state=open]/collapsible:rotate-180" />
               </CollapsibleTrigger>
             </SidebarGroupLabel>

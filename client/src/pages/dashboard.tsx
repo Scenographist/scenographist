@@ -1,510 +1,279 @@
-import {WholeSceneParameters,useWholeSceneParameters} from "@/components/studio/whole-scene-parameters";
-import { useState, useRef, useEffect } from "react";
-import { useLocation } from "wouter";
-import { useMutation } from "@tanstack/react-query";
-import {
-  Send,
-  Check,
-  Paperclip,
-  Sparkles,
-  Box,
-  Users,
-  Loader2,
-  Clapperboard,
-  Theater,
-  Film,
-  Home,
-  Building2,
-  FileUp,
-  Type,
-  PenTool,
-  Clock,
-  FolderKanban,
-  HardDrive,
-  Cloud,
-  Settings2,
-  Image,
-  Video,
-  Boxes,
-  FileCode,
-  Camera,
-  Sun,
-  Palette,
-  ChevronDown,
-  ChevronUp,
-  X,
-} from "lucide-react";
+// #13: scenes moving through five stages. The brief box opens the New scene
+// flow (#6) at its Breakdown step; this page creates no scene itself.
+import { useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-} from "@/components/ui/dropdown-menu";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import { Separator } from "@/components/ui/separator";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CostLine } from "@/components/ui/cost-line";
+import { SceneCard } from "@/components/dashboard/scene-card";
+import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { categoryInfo, chatTypeInfo, styleOptions } from "@shared/schema";
-import type { ProjectCategory, ChatType, DesignIntent, SpatialConstraints, Project, ProjectChat } from "@shared/schema";
+import { apiRequest } from "@/lib/queryClient";
+import { disciplineSchema, type Discipline } from "@shared/scene";
+import {
+  sceneStages,
+  stageLabels,
+  type DashboardScene,
+  type NeedsYou,
+  type Project,
+  type SceneStage,
+  type UsageResponse,
+} from "@shared/schema";
 
-const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
-  "set-design": Clapperboard,
-  "stage-design": Theater,
-  "film-scenography": Film,
-  "interior-design": Home,
-  "architecture-concept": Building2,
+const examples = [
+  "A bare black-box stage for a two-hander: one table, two chairs, a doorway upstage centre.",
+  "Night market alley for a chase: six stalls, hanging lanterns, a camera on a dolly at eye height.",
+  "Derelict freighter cargo bay, two levels joined by a ramp, crates for cover.",
+  "Skyline terrace lounge: bar counter, eight lounge chairs, planters along the glass edge.",
+];
+const categoryFor: Record<Discipline, string> = {
+  stage: "stage-design",
+  film: "film-scenography",
+  game: "set-design",
+  architecture: "architecture-concept",
+  interior: "interior-design",
 };
+const MAX_REFERENCES = 6;
 
-const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
-  concept: Sparkles,
-  studio: Box,
-  production: Users,
-};
-
-type GenerationMode = "image" | "video" | "3d" | "cad";
-
-const generationModeIcons: Record<GenerationMode, React.ComponentType<{ className?: string }>> = {
-  image: Image,
-  video: Video,
-  "3d": Boxes,
-  cad: FileCode,
-};
-
-const cameraOptions = ["wide_shot", "isometric", "top_view", "eye_level", "aerial", "orthographic"];
-const lightingOptions = ["natural", "dramatic", "volumetric", "neon", "studio", "low_key", "high_key"];
-const materialOptions = ["concrete", "glass", "wood", "steel", "fabric", "led", "biomaterial"];
-
-export default function Dashboard() {
-  const [, setLocation] = useLocation();
+function BriefBox({ projects }: { projects: Project[] }) {
   const { toast } = useToast();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [isDragging, setIsDragging] = useState(false);
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-  };
-
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-
-    const files = Array.from(e.dataTransfer.files);
-    const imageFiles = files.filter(file => file.type.startsWith('image/'));
-
-    if (imageFiles.length > 0) {
-      toast({
-        title: "Images detected",
-        description: `You dropped ${imageFiles.length} image(s). File upload functionality is being integrated.`,
-      });
+  const [brief, setBrief] = useState(""),
+    [discipline, setDiscipline] = useState<Discipline>("stage"),
+    [references, setReferences] = useState<{ key: string; name: string }[]>([]),
+    [uploading, setUploading] = useState(false),
+    [starting, setStarting] = useState(false),
+    [projectId, setProjectId] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const chosenProject = projectId || projects[0]?.id || "";
+  async function upload(files: File[]) {
+    const room = MAX_REFERENCES - references.length;
+    if (files.length > room) toast({ title: `Up to ${MAX_REFERENCES} references`, variant: "destructive" });
+    setUploading(true);
+    try {
+      for (const f of files.slice(0, room)) {
+        const res = await fetch("/api/assets", {
+          method: "POST",
+          headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": f.name },
+          body: f,
+          credentials: "include",
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Upload failed (${res.status})`);
+        const { key } = (await res.json()) as { key: string };
+        setReferences((r) => [...r, { key, name: f.name }]);
+      }
+    } catch (e) {
+      toast({ title: "Upload failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+    } finally {
+      setUploading(false);
     }
-  };
-
-  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-
-
-  const parameters=useWholeSceneParameters();
-  const {message,setMessage,category,setCategory,chatType,setChatType,generationModes,setGenerationModes,designIntent,setDesignIntent,spatialConstraints,setSpatialConstraints,camera,setCamera,lighting,setLighting,materials,setMaterials,toggleGenerationMode,handleCategorySelect,handleStyleToggle,handleColorPaletteChange,handleBudgetChange,handleCameraChange,handleLightingChange,handleMaterialToggle,handleSpatialChange,outputOpen,setOutputOpen}=parameters;
-
-  useEffect(() => {
-    // Check for prompt in URL
-    const params = new URLSearchParams(window.location.search);
-    const urlPrompt = params.get('prompt');
-    if (urlPrompt) {
-      setMessage(decodeURIComponent(urlPrompt));
+  }
+  async function start() {
+    setStarting(true);
+    try {
+      // A scene needs a project. With none, create one to hold it; the scene
+      // itself is only created when the New scene flow is confirmed.
+      let id = chosenProject;
+      if (!id) {
+        const res = await apiRequest("POST", "/api/projects", {
+          title: brief.trim().slice(0, 50) || "Untitled",
+          category: categoryFor[discipline],
+          chatType: "concept",
+        });
+        id = ((await res.json()) as Project).id;
+      }
+      openNewScene({ projectId: id, brief, discipline, referenceKeys: references.map((r) => r.key), startBreakdown: true });
+    } catch (e) {
+      toast({ title: "Could not start the breakdown", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+    } finally {
+      setStarting(false);
     }
-
-    // Check for sketch in session storage
-    const sketch = sessionStorage.getItem('last_sketch');
-    if (sketch) {
-      // In a real app, we'd handle the image attachment here
-      toast({
-        title: "Sketch Loaded",
-        description: "Your sketch has been attached to the project vision.",
-      });
-      sessionStorage.removeItem('last_sketch');
-    }
-  }, []);
-
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 200)}px`;
-    }
-  }, [message]);
-
-  /**
-   * Create the project, its first chat, and send the opening message.
-   *
-   * All three steps live in mutationFn rather than being split across
-   * onSuccess. Previously the message POST ran in onSuccess and targeted
-   * `/api/projects/:id/messages`, an endpoint the server does not define: the
-   * project was created, the POST 404'd, TanStack Query routed the thrown
-   * error to onError, and the user saw "Failed to create project" over a
-   * project that had in fact been created — so retrying produced another
-   * orphan every time.
-   *
-   * Doing the work here means one loading state covers the whole sequence and
-   * a failure at any step is reported honestly.
-   */
-  const createProjectMutation = useMutation({
-    mutationFn: async () => {
-      const cleanMessage = message.replace(/\[[^\]]+\]/g, '').trim();
-      const projectTitle = cleanMessage.slice(0, 50) || "Untitled Project";
-
-      const projectRes = await apiRequest("POST", "/api/projects", {
-        title: projectTitle,
-        category: category || "set-design",
-        chatType,
-        designIntent: {
-          ...designIntent,
-          mood: designIntent.mood || cleanMessage,
-        },
-        spatialConstraints,
-      });
-      const project = (await projectRes.json()) as Project;
-
-      if (!message.trim()) return { project, messageSent: false };
-
-      const chatRes = await apiRequest("POST", `/api/projects/${project.id}/chats`, {
-        title: projectTitle,
-      });
-      const chat = (await chatRes.json()) as ProjectChat;
-
-      await apiRequest("POST", `/api/chats/${chat.id}/messages`, {
-        content: message,
-      });
-
-      return { project, messageSent: true };
-    },
-    onSuccess: ({ project }) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-      toast({
-        title: "Project created",
-        description: `${project.title} has been created successfully.`,
-      });
-      setLocation(`/projects/${project.id}`);
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Couldn't create project",
-        description: error.message || "Something went wrong. Please try again.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleSubmit = () => {
-    if (!message.trim()) return;
-    createProjectMutation.mutate();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
-
-  const TierIcon = chatTypeIcons[chatType];
-
-  const activeTokenCount = [
-    generationModes.length > 0,
-    category !== null,
-    designIntent.styles.length > 0,
-    designIntent.colorPalette.trim() !== '',
-    camera !== '',
-    lighting !== '',
-    materials.length > 0,
-    Object.values(spatialConstraints).some(v => v !== undefined),
-  ].filter(Boolean).length;
-
+  }
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex-1 flex flex-col items-center justify-center p-6">
-        <div className="max-w-2xl w-full text-center space-y-6">
-          <div className="space-y-2">
-            <h1 className="text-3xl font-semibold tracking-tight">Start a new project</h1>
-            <p className="text-muted-foreground whitespace-pre-line">
-              The first mark on the infinite black canvas…{"\n"}
-              is yours.{"\n"}
-              What form shall emerge from the silence?
-            </p>
-          </div>
-          
-          <div className="space-y-3">
-            <div className="flex flex-wrap justify-center gap-2">
-              {(Object.entries(generationModeIcons) as [GenerationMode, React.ComponentType<{ className?: string }>][]).map(([mode, Icon]) => (
-                <Button
-                  key={mode}
-                  variant={generationModes.includes(mode) ? "default" : "outline"}
-                  className="rounded-full gap-1.5"
-                  onClick={() => toggleGenerationMode(mode)}
-                  data-testid={`button-mode-${mode}`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span className="capitalize">{mode === "3d" ? "3D" : mode === "cad" ? "CAD" : mode}</span>
-                </Button>
-              ))}
-            </div>
-            
-            <div className="flex flex-wrap justify-center gap-2">
-              {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
-                const Icon = categoryIcons[key];
-                return (
-                  <Badge
-                    key={key}
-                    variant={category === key ? "default" : "outline"}
-                    className="cursor-pointer px-3 py-1.5 gap-1.5 rounded-full"
-                    onClick={() => handleCategorySelect(key)}
-                    data-testid={`badge-category-${key}`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {info.name}
-                  </Badge>
-                );
-              })}
-            </div>
-          </div>
+    <section className="border rounded-md p-4 space-y-3" aria-label="Brief">
+      <Textarea
+        value={brief}
+        onChange={(e) => setBrief(e.target.value)}
+        placeholder="Paste a design brief or a script page"
+        className="min-h-24"
+        aria-label="Brief"
+        data-testid="input-brief"
+      />
+      <div className="flex flex-wrap gap-2">
+        {examples.map((ex) => (
+          <button key={ex} type="button" onClick={() => setBrief(ex)} className="text-xs border rounded-full px-3 py-1 hover:border-primary text-left" data-testid="example-chip">
+            {ex.split(":")[0]}
+          </button>
+        ))}
+      </div>
+      {references.length > 0 && (
+        <ul className="flex flex-wrap gap-2 text-xs font-mono">
+          {references.map((r) => (
+            <li key={r.key} className="border rounded px-2 py-0.5 flex items-center gap-1">
+              {r.name}
+              <button aria-label={`Remove ${r.name}`} onClick={() => setReferences((x) => x.filter((y) => y.key !== r.key))}>
+                <X className="h-3 w-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="Discipline" className="border bg-background rounded p-2 text-sm capitalize" value={discipline} onChange={(e) => setDiscipline(e.target.value as Discipline)}>
+          {disciplineSchema.options.map((d) => (
+            <option key={d} value={d}>{d}</option>
+          ))}
+        </select>
+        {projects.length > 0 && (
+          <select aria-label="Project" className="border bg-background rounded p-2 text-sm max-w-48" value={chosenProject} onChange={(e) => setProjectId(e.target.value)}>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.title}</option>
+            ))}
+          </select>
+        )}
+        <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" data-testid="input-reference" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
+        <Button variant="outline" size="sm" disabled={uploading || references.length >= MAX_REFERENCES} onClick={() => file.current?.click()}>
+          <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${references.length}/${MAX_REFERENCES}`}
+        </Button>
+        <div className="ml-auto flex items-center gap-3">
+          {/* Breakdown price: unavailable until #9's price table has a breakdown row. */}
+          <CostLine />
+          <Button disabled={!brief.trim() || starting || uploading} onClick={() => void start()} data-testid="button-start-breakdown">
+            Start breakdown
+          </Button>
         </div>
       </div>
-      
-      <div 
-        className={`border-t bg-background p-4 transition-colors ${isDragging ? 'bg-accent/50 ring-2 ring-primary ring-inset' : ''}`}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-      >
-        <div className="max-w-3xl mx-auto space-y-3">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0 h-8 w-8 rounded-full"
-                  data-testid="button-attach"
-                >
-                  <Paperclip className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64 p-2">
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <FileUp className="h-4 w-4" />
-                  <span>Upload a file</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <PenTool className="h-4 w-4" />
-                  <span>Draw a sketch</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <HardDrive className="h-4 w-4" />
-                  <span>Connect Google Drive</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="gap-3 py-2 cursor-pointer">
-                  <Cloud className="h-4 w-4" />
-                  <span>Connect Microsoft OneDrive</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
-                    <Clock className="h-4 w-4" />
-                    <span>Recent</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuItem className="cursor-pointer">Recent Project 1</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer">Recent Project 2</DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-3 py-2 cursor-pointer">
-                    <FolderKanban className="h-4 w-4" />
-                    <span>Projects</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuItem className="cursor-pointer">All Projects</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer">Shared with me</DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            
-              <Textarea
-                ref={textareaRef}
-                placeholder="Describe your vision..."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="min-h-[32px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-sm font-mono"
-                rows={1}
-                data-testid="textarea-message"
-              />
-            
-            <div className="flex items-center gap-1 shrink-0">
-              <Popover open={tierPopoverOpen} onOpenChange={setTierPopoverOpen}>
-                <PopoverTrigger asChild>
-                  <Button 
-                    variant="outline" 
-                    className="rounded-full size-8 sm:h-8 sm:w-auto sm:px-3 px-0 flex items-center justify-center gap-1.5"
-                    data-testid="button-tier-selector"
-                  >
-                    <TierIcon className="h-4 w-4 shrink-0" />
-                    <span className="capitalize hidden sm:inline text-[11px] font-medium">{chatType}</span>
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent 
-                  align="center" 
-                  side="top"
-                  sideOffset={8}
-                  className="w-[calc(100vw-2rem)] sm:w-80 p-0"
-                  data-testid="popover-tier-options"
-                >
-                  <div className="p-2 space-y-1">
-                    {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
-                      ([key, info]) => {
-                        const Icon = chatTypeIcons[key];
-                        return (
-                          <button
-                            key={key}
-                            className={`w-full flex items-start gap-3 p-3 rounded-md text-left hover-elevate transition-colors ${
-                              chatType === key ? "bg-accent" : ""
-                            }`}
-                            onClick={() => {
-                              setChatType(key);
-                              setTierPopoverOpen(false);
-                            }}
-                            data-testid={`option-tier-${key}`}
-                          >
-                            <Icon className="h-5 w-5 mt-0.5 shrink-0" />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium">{info.name}</span>
-                                {chatType === key && (
-                                  <Check className="h-4 w-4 text-primary" />
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                {info.description}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      }
-                    )}
-                  </div>
-                  <Separator />
-                  <div className="p-3">
-                    <div className="flex items-center justify-between p-2 rounded-md bg-muted">
-                      <div className="flex items-center gap-2">
-                        <Users className="h-4 w-4" />
-                        <div>
-                          <p className="text-sm font-medium">Production</p>
-                          <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
-                        </div>
-                      </div>
-                      <Button size="sm" variant="default" data-testid="button-upgrade">
-                        Upgrade
-                      </Button>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
-              
-              <Button
-                size="icon"
-                disabled={!message.trim() || createProjectMutation.isPending}
-                onClick={handleSubmit}
-                className="rounded-full h-8 w-8 shrink-0"
-                data-testid="button-send"
-              >
-                {createProjectMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
-              </Button>
+    </section>
+  );
+}
+
+function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error | null }) {
+  const firstFailed = data?.failedJobs.scenes.find((s) => s.sceneId)?.sceneId;
+  const entry = (label: string, count: number | null | undefined, href: string | null) => (
+    <div className="border rounded-md p-3 flex-1 min-w-40">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      {count === null ? (
+        <p className="text-sm font-mono text-muted-foreground" title="Arrives with review links (#19)">Not available yet</p>
+      ) : href ? (
+        <Link href={href} className="text-2xl font-mono underline-offset-4 hover:underline">{count ?? "–"}</Link>
+      ) : (
+        <span className="text-2xl font-mono">{count ?? "–"}</span>
+      )}
+    </div>
+  );
+  if (error) return <p role="alert" className="text-sm text-destructive">Needs you: {error.message}</p>;
+  return (
+    <section aria-label="Needs you" className="space-y-2">
+      <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Needs you</h2>
+      <div className="flex flex-wrap gap-3">
+        {entry("Review links awaiting a decision", data ? data.reviews?.count ?? null : undefined, null)}
+        {entry("Comments unresolved", data ? data.comments?.count ?? null : undefined, null)}
+        {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.count ? (firstFailed && data.failedJobs.scenes.length === 1 ? `/studio/${firstFailed}` : "/queue?status=failed") : null)}
+      </div>
+    </section>
+  );
+}
+
+function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null }) {
+  return (
+    <section aria-label="Usage" className="border rounded-md p-4 space-y-2">
+      <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Cost per scene</h2>
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">{error.message}</p>
+      ) : !data ? (
+        <Skeleton className="h-16 w-full" />
+      ) : (
+        <>
+          {!data.available && <p className="text-xs text-muted-foreground">Per-object job costs arrive with Dress mode (#9).</p>}
+          <table className="w-full text-sm font-mono">
+            <thead className="text-xs text-muted-foreground text-left">
+              <tr><th className="font-normal">Scene</th><th className="font-normal text-right">Credits spent</th><th className="font-normal text-right">Objects</th><th className="font-normal text-right">Worlds</th></tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={r.sceneId} className="border-t">
+                  <td className="py-1">{r.title}</td>
+                  <td className="text-right">{r.credits === null ? "—" : `${r.credits} ${data.unit ?? ""}`.trim()}</td>
+                  <td className="text-right">{r.objects}</td>
+                  <td className="text-right">{r.worlds}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </section>
+  );
+}
+
+export default function Dashboard() {
+  const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
+  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
+  const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
+  const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const [discipline, setDiscipline] = useState<Discipline | "all">("all"),
+    [stage, setStage] = useState<SceneStage | "all">("all"),
+    [format, setFormat] = useState("all");
+  const formats = useMemo(() => Array.from(new Set((scenes.data ?? []).flatMap((s) => s.handoffFormats))).sort(), [scenes.data]);
+  const visible = (scenes.data ?? []).filter(
+    (s) =>
+      (discipline === "all" || s.discipline === discipline) &&
+      (stage === "all" || s.stage === stage) &&
+      (format === "all" || s.handoffFormats.includes(format)),
+  );
+  const firstRun = scenes.isSuccess && scenes.data.length === 0;
+  return (
+    <div className="flex-1 overflow-auto">
+      <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+        <header>
+          <h1 className="font-serif text-3xl">Scenes</h1>
+        </header>
+        <BriefBox projects={projects.data ?? []} />
+        {firstRun ? (
+          <section className="border rounded-md p-10 text-center space-y-4" data-testid="first-run">
+            <p className="text-muted-foreground max-w-xl mx-auto">
+              Every scene moves through five stages: a brief, a grey blockout at true scale, dressed with generated objects, lit, and handed off as files your department opens.
+            </p>
+            <Button onClick={() => openNewScene({ projectId: projects.data?.[0]?.id })}>New scene</Button>
+          </section>
+        ) : (
+          <>
+            <NeedsYouStrip data={needs.data} error={needs.error} />
+            <div className="flex flex-wrap gap-2 items-center text-sm">
+              <select aria-label="Filter by discipline" className="border bg-background rounded p-2 capitalize" value={discipline} onChange={(e) => setDiscipline(e.target.value as Discipline | "all")}>
+                <option value="all">All disciplines</option>
+                {disciplineSchema.options.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+              <select aria-label="Filter by stage" className="border bg-background rounded p-2" value={stage} onChange={(e) => setStage(e.target.value as SceneStage | "all")}>
+                <option value="all">All stages</option>
+                {sceneStages.map((s) => <option key={s} value={s}>{stageLabels[s]}</option>)}
+              </select>
+              <select aria-label="Handoff formats" className="border bg-background rounded p-2" value={format} onChange={(e) => setFormat(e.target.value)} disabled={!formats.length}>
+                <option value="all">{formats.length ? "All handoff formats" : "Handoff formats · none written yet"}</option>
+                {formats.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select>
             </div>
-          </div>
-          
-          <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <SheetTrigger asChild>
-              <Button 
-                variant="outline" 
-                size="icon" 
-                className="rounded-full shrink-0 relative"
-                data-testid="button-parameters"
-              >
-                <Settings2 className="h-4 w-4" />
-                {activeTokenCount > 0 && (
-                  <span 
-                    className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-primary text-[10px] font-medium text-primary-foreground flex items-center justify-center"
-                    data-testid="text-token-count"
-                  >
-                    {activeTokenCount}
-                  </span>
-                )}
-              </Button>
-            </SheetTrigger>
-            <SheetContent className="w-80 sm:w-96">
-              <SheetHeader>
-                <SheetTitle className="flex items-center gap-2">
-                  <Settings2 className="h-5 w-5" />
-                  Parameters
-                </SheetTitle>
-              </SheetHeader>
-              <WholeSceneParameters value={parameters} onDone={()=>setSettingsOpen(false)}/>
-            </SheetContent>
-          </Sheet>
-        </div>
-          
-          <p className="text-xs text-center text-muted-foreground">
-            AI-powered scenography for set design, architecture, and film visualization
-          </p>
-        </div>
+            {scenes.isLoading ? (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading scenes">
+                {[0, 1, 2].map((i) => <Skeleton key={i} className="h-36 w-full" />)}
+              </div>
+            ) : scenes.error ? (
+              <div role="alert" className="border rounded-md p-6 space-y-3">
+                <p>Scenes could not be loaded: {scenes.error.message}</p>
+                <Button variant="outline" onClick={() => void scenes.refetch()}>Retry</Button>
+              </div>
+            ) : visible.length ? (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {visible.map((s) => <SceneCard key={s.id} scene={s} />)}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No scenes match these filters.</p>
+            )}
+            <UsagePanel data={usage.data} error={usage.error} />
+          </>
+        )}
       </div>
     </div>
   );

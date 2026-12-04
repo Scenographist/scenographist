@@ -16,6 +16,11 @@ import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
 import { layoutFor, mountWorld } from "./world-renderer";
 import "./primitives";
+import {
+  useViewportBridge,
+  viewportBridge,
+  type ObjectStats,
+} from "./viewport-bridge";
 export type ViewportTool = "select" | "move" | "rotate" | "scale" | "measure";
 export { objectRenderers };
 export interface PlanDraw {
@@ -120,6 +125,7 @@ export function Viewport({
     setAssetErrors([]);
     setWorldNotes([]);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
     container.appendChild(renderer.domElement);
     const world = new THREE.Scene();
     world.background = new THREE.Color(0x111615);
@@ -227,6 +233,11 @@ export function Viewport({
         "ZYX",
       );
       const shape = objectRenderers.get(object.kind)?.(object);
+      shape?.traverse((m) => {
+        if (!(m as THREE.Mesh).isMesh) return;
+        m.castShadow = true;
+        m.receiveShadow = true;
+      });
       if (shape) root.add(shape);
       world.add(root);
       roots.set(object.id, root);
@@ -296,7 +307,12 @@ export function Viewport({
               bbox: { width: size.x, depth: size.z, height: size.y },
             });
             if (shape) root.remove(shape);
+            fit.traverse((m) => {
+              m.castShadow = true;
+              m.receiveShadow = true;
+            });
             root.add(fit);
+            publishStats();
           })
           .catch((e) => {
             if (!disposed && e.name !== "AbortError")
@@ -307,6 +323,37 @@ export function Viewport({
           });
       }
     }
+    // Per-object mesh statistics for the games lens budget (#17), measured
+    // here from what is loaded; nothing is stored.
+    const publishStats = () => {
+      const stats = new Map<string, ObjectStats>();
+      for (const [id, root] of Array.from(roots.entries())) {
+        let triangles = 0,
+          drawCalls = 0,
+          textureBytes = 0;
+        const materials = new Set<THREE.Material>();
+        root.traverse((node) => {
+          const mesh = node as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          drawCalls++;
+          const g = mesh.geometry;
+          triangles += (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
+          for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            if (materials.has(m)) continue;
+            materials.add(m);
+            for (const value of Object.values(m)) {
+              const image = (value as THREE.Texture | null)?.isTexture
+                ? ((value as THREE.Texture).image as { width?: number; height?: number } | null)
+                : null;
+              if (image?.width && image?.height) textureBytes += image.width * image.height * 4;
+            }
+          }
+        });
+        stats.set(id, { triangles: Math.round(triangles), materials: materials.size, textureBytes, drawCalls, measured: "browser" });
+      }
+      viewportBridge.setStats(stats);
+    };
+    publishStats();
     const chosen = scene.objects.filter((o) => selected.includes(o.id));
     let selectionHelper: THREE.Box3Helper | undefined;
     const box = combinedBox(chosen);
@@ -347,6 +394,9 @@ export function Viewport({
         tool === "move" ? "translate" : (tool as "rotate" | "scale"),
       );
       controls.setSpace("world");
+      // Lens snapping (the games kit grid, #17) on top of free movement.
+      if (tool === "move" && viewportBridge.get().snap)
+        controls.setTranslationSnap(viewportBridge.get().snap);
       controls.attach(group);
       world.add(controls.getHelper());
       controls.addEventListener("dragging-changed", (event) => {
@@ -564,10 +614,71 @@ export function Viewport({
     const started = performance.now();
     let last = started,
       frames = 0;
+    // Lens overlays, view override and sun from the bridge.
+    const overlayGroup = new THREE.Group();
+    world.add(overlayGroup);
+    const sun = new THREE.DirectionalLight(0xfff4e0, 3);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const extent = Math.max(scene.bounds.width, scene.bounds.depth);
+    Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 0.5, far: extent * 6 });
+    world.add(sun, sun.target);
+    let seenVersion = -1;
+    const syncBridge = () => {
+      const b = viewportBridge.get();
+      if (b.version === seenVersion) return;
+      seenVersion = b.version;
+      for (const child of overlayGroup.children.slice()) {
+        overlayGroup.remove(child);
+        disposeObject(child);
+      }
+      for (const make of Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
+      sun.visible = !!b.sun;
+      light.visible = !b.sun;
+      if (b.sun) {
+        const d = b.sun.direction;
+        sun.position.set(d.x * extent * 2, d.y * extent * 2, d.z * extent * 2);
+        sun.intensity = d.y > 0 ? 3 : 0;
+        const arc = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(b.sun.arc.map((p) => new THREE.Vector3(p.x * extent, p.y * extent, p.z * extent))),
+          new THREE.LineBasicMaterial({ color: 0xe9c97c }),
+        );
+        const marker = new THREE.Mesh(new THREE.SphereGeometry(extent * 0.03), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
+        marker.position.set(d.x * extent, d.y * extent, d.z * extent);
+        overlayGroup.add(arc, marker);
+      }
+    };
+    viewportBridge.registerCapture(() => {
+      renderer.render(world, camera);
+      return renderer.domElement.toDataURL("image/png");
+    });
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
-      orbit.update();
+      syncBridge();
+      const view = viewportBridge.get().view;
+      // Lens view overrides are perspective shots. The plan camera stays orthographic.
+      if (view && camera instanceof THREE.PerspectiveCamera) {
+        orbit.enabled = false;
+        camera.position.set(view.position.x, view.position.y, view.position.z);
+        camera.rotation.set(
+          THREE.MathUtils.degToRad(view.rotation.x),
+          THREE.MathUtils.degToRad(view.rotation.y),
+          THREE.MathUtils.degToRad(view.rotation.z),
+          "ZYX",
+        );
+        if (camera.fov !== view.fov) {
+          camera.fov = view.fov;
+          camera.updateProjectionMatrix();
+        }
+      } else {
+        if (!dragging) orbit.enabled = true;
+        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== 45) {
+          camera.fov = 45;
+          camera.updateProjectionMatrix();
+        }
+        orbit.update();
+      }
       if (selectionHelper && controls?.object) selectionHelper.box.setFromObject(controls.object);
       renderer.render(world, camera);
       if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
@@ -596,11 +707,14 @@ export function Viewport({
       disposed = true;
       abort.abort();
       worldDisposers.forEach((d) => d());
-      cameraState.current = {
-        position: camera.position.clone(),
-        target: orbit.target.clone(),
-        ...(plan ? { zoom: camera.zoom } : {}),
-      } as typeof cameraState.current;
+      viewportBridge.registerCapture(null);
+      // A lens view override is temporary; keep the orbit the user left.
+      if (!viewportBridge.get().view)
+        cameraState.current = {
+          position: camera.position.clone(),
+          target: orbit.target.clone(),
+          ...(plan ? { zoom: camera.zoom } : {}),
+        } as typeof cameraState.current;
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -628,9 +742,14 @@ export function Viewport({
   const settings = blockoutSettings(scene);
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
+  const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[300px]" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[300px] overflow-hidden" aria-label="Scene viewport">
       <div ref={host} className="absolute inset-0" />
+      {bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
+      {bridge.view && !bridge.view.aspect && bridge.view.label && (
+        <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
+      )}
       {error && (
         <p
           role="alert"
@@ -798,6 +917,24 @@ function addPlanOverlays(world: THREE.Scene, scene: Scene) {
   const slLabel = label("SL");
   slLabel.position.set(w + 1, y, settings.settingLine);
   world.add(cl, sl, clLabel, slLabel);
+}
+/**
+ * The camera frame at the shot's aspect ratio, letterboxed in the viewport,
+ * with centre guides and safe areas. Safe areas are drawn at 93% (action) and
+ * 90% (title), this build's choice pending the open question on #15.
+ */
+function FrameGuides({ aspect, label }: { aspect: number; label?: string }) {
+  return (
+    <div className="absolute inset-0 pointer-events-none flex items-center justify-center" data-testid="frame-guides">
+      <div className="relative w-full max-h-full border border-emerald-300/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]" style={{ aspectRatio: String(aspect) }}>
+        <div className="absolute inset-[3.5%] border border-dashed border-white/40" title="Action safe 93%" />
+        <div className="absolute inset-[5%] border border-dotted border-white/30" title="Title safe 90%" />
+        <div className="absolute left-1/2 top-0 bottom-0 border-l border-white/20" />
+        <div className="absolute top-1/2 left-0 right-0 border-t border-white/20" />
+        {label && <p className="absolute top-1 left-2 text-[11px] font-mono text-white/90">{label}</p>}
+      </div>
+    </div>
+  );
 }
 function disposeObject(root: THREE.Object3D) {
   root.traverse((object) => {
