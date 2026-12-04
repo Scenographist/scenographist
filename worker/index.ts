@@ -1,3 +1,6 @@
+import { createBreakdownRoutes } from "./routes/breakdown";
+import type { BreakdownModel } from "./services/breakdown";
+import sceneRoutes from "./routes/scenes";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
@@ -14,60 +17,72 @@ import generationRoutes from "./routes/generation";
 import { handleGenerationBatch, type GenerationMessage } from "./queue";
 import type { Env } from "./env";
 
-const app = new Hono<AppEnv>();
+export function createApp(breakdownModel?: BreakdownModel) {
+  const app = new Hono<AppEnv>();
 
-/**
- * Security headers on every response. Hono's built-in covers what the old
- * Express middleware set by hand (nosniff, frame-deny, referrer policy) and
- * adds a CSP.
- */
-app.use(
-  "*",
-  secureHeaders({
-    xFrameOptions: "DENY",
-    xContentTypeOptions: "nosniff",
-    referrerPolicy: "strict-origin-when-cross-origin",
-    permissionsPolicy: { geolocation: [], microphone: [], camera: [] },
-  }),
-);
+  /**
+   * Security headers on every response. Hono's built-in covers what the old
+   * Express middleware set by hand (nosniff, frame-deny, referrer policy) and
+   * adds a CSP.
+   */
+  app.use("*", async (c, next) => {
+    // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
+    if (
+      /^\/api\/scenes\/[^/]+\/live$/.test(c.req.path) &&
+      c.req.header("Upgrade")?.toLowerCase() === "websocket"
+    )
+      return next();
+    return secureHeaders({
+      xFrameOptions: "DENY",
+      xContentTypeOptions: "nosniff",
+      referrerPolicy: "strict-origin-when-cross-origin",
+      permissionsPolicy: { geolocation: [], microphone: [], camera: [] },
+    })(c, next);
+  });
 
-/**
- * Auth gate across the whole API surface, ahead of every route.
- *
- * This is deliberately deny-by-default: routes that should be reachable
- * anonymously are named in PUBLIC_PATHS, so adding a new endpoint gets it
- * protected automatically. The Express build inverted this — routes were open
- * unless someone remembered to add a check, and nobody ever did.
- */
-app.use("/api/*", requireAuth);
+  /**
+   * Auth gate across the whole API surface, ahead of every route.
+   *
+   * This is deliberately deny-by-default: routes that should be reachable
+   * anonymously are named in PUBLIC_PATHS, so adding a new endpoint gets it
+   * protected automatically. The Express build inverted this — routes were open
+   * unless someone remembered to add a check, and nobody ever did.
+   */
+  app.use("/api/*", requireAuth);
 
-/** Baseline throttle; auth and generation routes add their own tighter limits. */
-app.use("/api/*", rateLimit("RL_DEFAULT"));
+  /** Baseline throttle; auth and generation routes add their own tighter limits. */
+  app.use("/api/*", rateLimit("RL_DEFAULT"));
 
-app.get("/api/health", (c) =>
-  c.json({
-    status: "ok",
-    environment: c.env.ENVIRONMENT,
-    timestamp: new Date().toISOString(),
-  }),
-);
+  app.get("/api/health", (c) =>
+    c.json({
+      status: "ok",
+      environment: c.env.ENVIRONMENT,
+      timestamp: new Date().toISOString(),
+    }),
+  );
 
-app.route("/", authRoutes);
-app.route("/", projectRoutes);
-app.route("/", messageRoutes);
-app.route("/", taskRoutes);
-app.route("/", assetRoutes);
-app.route("/", billingRoutes);
-app.route("/", generationRoutes);
+  app.route("/", createBreakdownRoutes(breakdownModel));
+  app.route("/", sceneRoutes);
+  app.route("/", authRoutes);
+  app.route("/", projectRoutes);
+  app.route("/", messageRoutes);
+  app.route("/", taskRoutes);
+  app.route("/", assetRoutes);
+  app.route("/", billingRoutes);
+  app.route("/", generationRoutes);
 
-// Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
-// endpoint returns index.html with a 200 and the client parses HTML as JSON.
-// (This is exactly how the dashboard's POST to a nonexistent
-// /api/projects/:id/messages stayed invisible for so long.)
-app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
+  // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
+  // endpoint returns index.html with a 200 and the client parses HTML as JSON.
+  // (This is exactly how the dashboard's POST to a nonexistent
+  // /api/projects/:id/messages stayed invisible for so long.)
+  app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
-app.onError(onError);
+  app.onError(onError);
+  return app;
+}
+const app = createApp();
 
+export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 
 export default {

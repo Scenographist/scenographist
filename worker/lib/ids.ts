@@ -40,3 +40,6 @@ export function secureId(): string {
 export function now(): string {
   return new Date().toISOString();
 }
+
+export const sceneId = () => `scene-${crypto.randomUUID()}`;
+export const objectId = () => `object-${crypto.randomUUID()}`;

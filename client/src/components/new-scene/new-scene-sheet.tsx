@@ -1,0 +1,739 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { CostLine } from "@/components/ui/cost-line";
+import {
+  WholeSceneParameters,
+  useWholeSceneParameters,
+} from "@/components/studio/whole-scene-parameters";
+import { useDebouncedCallback } from "@/hooks/use-debounce";
+import { useShortcut } from "@/lib/shortcuts";
+import { formatLength } from "@/lib/units";
+import { apiRequest } from "@/lib/queryClient";
+import {
+  breakdownSummary,
+  type Breakdown,
+  type BreakdownRow,
+} from "@shared/breakdown";
+import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
+import type { Project } from "@shared/schema";
+export interface NewSceneInput {
+  projectId?: string;
+  brief?: string;
+  discipline?: Discipline;
+  referenceKeys?: string[];
+  startBreakdown?: boolean;
+}
+export function openNewScene(input: NewSceneInput = {}) {
+  window.dispatchEvent(
+    new CustomEvent("scenographist:new-scene", { detail: input }),
+  );
+}
+export function NewSceneSheet({ children }: { children?: ReactNode }) {
+  const [input, setInput] = useState<NewSceneInput | null>(null);
+  useEffect(() => {
+    const open = (e: Event) =>
+      setInput((e as CustomEvent<NewSceneInput>).detail);
+    window.addEventListener("scenographist:new-scene", open);
+    return () => window.removeEventListener("scenographist:new-scene", open);
+  }, []);
+  return (
+    <Sheet
+      open={input !== null}
+      onOpenChange={(open) => {
+        if (!open) setInput(null);
+      }}
+    >
+      <SheetContent className="w-full sm:max-w-5xl overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>New scene</SheetTitle>
+          <SheetDescription>
+            Brief → Breakdown → Confirm. No scene objects are saved before
+            confirmation.
+          </SheetDescription>
+        </SheetHeader>
+        {input &&
+          (children ?? (
+            <BreakdownFlow initial={input} onClose={() => setInput(null)} />
+          ))}
+      </SheetContent>
+    </Sheet>
+  );
+}
+function BreakdownFlow({
+  initial,
+  onClose,
+}: {
+  initial: NewSceneInput;
+  onClose: () => void;
+}) {
+  const [, navigate] = useLocation(),
+    parameters = useWholeSceneParameters(initial.brief ?? "");
+  const { message: brief, setMessage: setBrief } = parameters;
+  const { data: projects = [] } = useQuery<Project[]>({
+    queryKey: ["/api/projects"],
+  });
+  const [projectId, setProjectId] = useState(initial.projectId ?? ""),
+    [discipline, setDiscipline] = useState<Discipline>(
+      initial.discipline ?? "stage",
+    ),
+    [references, setReferences] = useState(initial.referenceKeys ?? []),
+    [fixed, setFixed] = useState(false),
+    [dimensions, setDimensions] = useState({
+      width: 24,
+      depth: 18,
+      height: 12,
+    });
+  const [step, setStep] = useState(initial.startBreakdown ? 1 : 0),
+    [breakdown, setBreakdown] = useState<Breakdown | null>(null),
+    [busy, setBusy] = useState(false),
+    [saving, setSaving] = useState(false),
+    [error, setError] = useState(""),
+    [hover, setHover] = useState<number | null>(null),
+    [uploading, setUploading] = useState(false);
+  const latest = useRef(breakdown);
+  latest.current = breakdown;
+  const dirty = useRef(false),
+    savingPromise = useRef<Promise<boolean> | null>(null),
+    started = useRef(false);
+  const storageKey = `breakdown-draft:${projectId}`;
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    if (savingPromise.current) {
+      if (!(await savingPromise.current)) return false;
+    }
+    const current = latest.current;
+    if (!dirty.current || !current) return true;
+    dirty.current = false;
+    setSaving(true);
+    const task = (async () => {
+      try {
+        const rows = current.rows.map(({ source, assumed, ...row }) => row);
+        const result = await apiRequest(
+          "PATCH",
+          `/api/breakdowns/${current.id}`,
+          { rows, header: current.header },
+        );
+        const saved = (await result.json()) as Breakdown;
+        if (!dirty.current) {
+          latest.current = saved;
+          setBreakdown(saved);
+        }
+        setError("");
+        return true;
+      } catch (e) {
+        dirty.current = true;
+        setError(e instanceof Error ? e.message : "Could not save edits");
+        return false;
+      } finally {
+        setSaving(false);
+        savingPromise.current = null;
+      }
+    })();
+    savingPromise.current = task;
+    return task;
+  }, []);
+  const debounceSave = useDebouncedCallback(
+    useCallback(() => {
+      void saveNow();
+    }, [saveNow]),
+    450,
+  );
+  function change(next: Breakdown) {
+    latest.current = next;
+    setBreakdown(next);
+    dirty.current = true;
+    debounceSave();
+  }
+  const start = useCallback(async () => {
+    if (!projectId) {
+      setError("Choose a project for the scene");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setStep(1);
+    try {
+      const res = await apiRequest("POST", "/api/breakdowns", {
+        projectId,
+        brief,
+        discipline,
+        referenceKeys: references,
+        ...(fixed ? { fixedDimensions: dimensions } : {}),
+      });
+      const b = (await res.json()) as Breakdown;
+      setBreakdown(b);
+      sessionStorage.setItem(`breakdown-draft:${projectId}`, b.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Breakdown failed");
+    } finally {
+      setBusy(false);
+    }
+  }, [projectId, brief, discipline, references, fixed, dimensions]);
+  useEffect(() => {
+    if (initial.startBreakdown && !started.current) {
+      started.current = true;
+      void start();
+    }
+  }, [initial.startBreakdown, start]);
+  useEffect(() => {
+    if (initial.startBreakdown || !projectId) return;
+    const id = sessionStorage.getItem(storageKey);
+    if (!id) return;
+    let active = true;
+    apiRequest("GET", `/api/breakdowns/${id}`)
+      .then((r) => r.json())
+      .then((b: Breakdown) => {
+        if (active && b.status !== "confirmed") {
+          setBreakdown(b);
+          setBrief(b.brief);
+          setDiscipline(b.discipline);
+          setReferences(b.referenceKeys);
+          setStep(1);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [projectId, storageKey, initial.startBreakdown]);
+  useEffect(() => {
+    if (breakdown?.status !== "working") return;
+    const timer = setInterval(() => {
+      apiRequest("GET", `/api/breakdowns/${breakdown.id}`)
+        .then((r) => r.json())
+        .then(setBreakdown)
+        .catch((e) => setError(e.message));
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [breakdown?.id, breakdown?.status]);
+  const confirm = useCallback(async () => {
+    if (!latest.current || busy) return;
+    if (!(await saveNow())) return;
+    if (dirty.current && !(await saveNow())) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await apiRequest(
+        "POST",
+        `/api/breakdowns/${latest.current.id}/confirm`,
+        {},
+      );
+      const scene = (await res.json()) as Scene;
+      sessionStorage.removeItem(storageKey);
+      navigate(`/studio/${scene.id}`);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Confirmation refused");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, saveNow, storageKey, navigate, onClose]);
+  useShortcut({
+    id: "breakdown-confirm",
+    label: "Draft blockout",
+    key: "mod+enter",
+    run: confirm,
+    enabled: () => step === 2 && !busy && breakdown?.status === "draft",
+  });
+  const empty = async () => {
+    if (!projectId) {
+      setError("Choose a project for the scene");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await apiRequest(
+        "POST",
+        `/api/projects/${projectId}/scenes`,
+        {
+          title: brief.trim().slice(0, 80) || "Untitled scene",
+          ...(fixed ? { bounds: dimensions } : {}),
+        },
+      );
+      const scene = (await res.json()) as Scene;
+      navigate(`/studio/${scene.id}`);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create scene");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const upload = async (files: File[]) => {
+    if (files.length + references.length > 6) {
+      setError("Choose up to six reference images");
+      return;
+    }
+    setUploading(true);
+    setError("");
+    try {
+      const keys: string[] = [];
+      for (const file of files) {
+        if (
+          !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(
+            file.type,
+          )
+        )
+          throw new Error("Use PNG, JPEG, WebP or GIF images");
+        if (file.size > 25 * 1024 * 1024)
+          throw new Error("Reference image exceeds 25 MB");
+        const res = await fetch("/api/assets", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": file.type },
+          body: file,
+        });
+        if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+        keys.push((await res.json()).key);
+      }
+      setReferences((values) => [...values, ...keys]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+  const active = hover === null ? null : breakdown?.rows[hover]?.source;
+  let summary;
+  try {
+    summary = breakdown
+      ? breakdownSummary(breakdown.rows, breakdown.fixedDimensions)
+      : null;
+  } catch {
+    summary = null;
+  }
+  const editRow = (index: number, patch: Partial<BreakdownRow>) => {
+    if (!breakdown) return;
+    change({
+      ...breakdown,
+      rows: breakdown.rows.map((row, i) =>
+        i === index ? { ...row, ...patch } : row,
+      ),
+    });
+  };
+  return (
+    <div className="py-5 space-y-5 text-xs font-mono">
+      <nav className="flex gap-6 border-b pb-3" aria-label="New scene steps">
+        {["Brief", "Breakdown", "Confirm"].map((name, i) => (
+          <span
+            key={name}
+            className={step === i ? "text-primary" : "text-muted-foreground"}
+          >
+            {i + 1} / {name}
+          </span>
+        ))}
+      </nav>
+      {error && (
+        <div
+          role="alert"
+          className="border border-destructive p-3 whitespace-pre-wrap break-words"
+        >
+          {error}
+        </div>
+      )}
+      {step === 0 && (
+        <>
+          <label className="block">
+            Project
+            <select
+              className="block w-full border bg-background p-2"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+            >
+              <option value="">Choose a project</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            Design brief or script page
+            <Textarea
+              className="min-h-40 mt-2"
+              value={brief}
+              onChange={(e) => setBrief(e.target.value)}
+              placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
+            />
+          </label>
+          <label className="block">
+            Discipline
+            <select
+              className="block w-full border bg-background p-2"
+              value={discipline}
+              onChange={(e) => setDiscipline(e.target.value as Discipline)}
+            >
+              {disciplineSchema.options.map((d) => (
+                <option key={d} value={d}>
+                  {d[0].toUpperCase() + d.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div
+            className="border border-dashed p-4"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              void upload(Array.from(e.dataTransfer.files));
+            }}
+          >
+            <label>
+              Reference images · {references.length}/6
+              <input
+                className="block my-2"
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                disabled={uploading || references.length >= 6}
+                onChange={(e) => void upload(Array.from(e.target.files ?? []))}
+              />
+            </label>
+            {uploading && <p role="status">Uploading images…</p>}
+            {references.map((key, i) => (
+              <div key={key} className="flex items-center gap-3">
+                <img
+                  alt={`Reference ${i + 1}`}
+                  className="h-12 w-12 object-cover"
+                  src={`/api/assets/${key}`}
+                />
+                <span>Reference {i + 1}</span>
+                <button
+                  className="underline"
+                  onClick={() =>
+                    setReferences((keys) => keys.filter((k) => k !== key))
+                  }
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+          <label className="flex gap-2">
+            <input
+              type="checkbox"
+              checked={fixed}
+              onChange={(e) => setFixed(e.target.checked)}
+            />
+            Fixed dimensions
+          </label>
+          {fixed && (
+            <div className="grid grid-cols-3 gap-3">
+              {(["width", "depth", "height"] as const).map((axis) => (
+                <label key={axis}>
+                  {axis} (m)
+                  <Input
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    value={dimensions[axis]}
+                    onChange={(e) =>
+                      setDimensions({
+                        ...dimensions,
+                        [axis]: e.target.valueAsNumber,
+                      })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          <details className="border p-3">
+            <summary>Advanced · whole-scene parameters</summary>
+            <WholeSceneParameters value={parameters} />
+          </details>
+          <CostLine />
+          <Button
+            disabled={busy || uploading || !brief.trim()}
+            onClick={() => void start()}
+          >
+            Start breakdown
+          </Button>
+        </>
+      )}
+      {step === 1 && (
+        <>
+          {busy || breakdown?.status === "working" ? (
+            <p role="status">Working · extracting scene elements…</p>
+          ) : breakdown?.status === "draft" ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span>
+                  {saving
+                    ? "Saving edits…"
+                    : "Draft breakdown · every cell is editable"}
+                </span>
+                <span>{summary?.elementCount ?? 0} elements</span>
+              </div>
+              <div className="grid sm:grid-cols-4 gap-3">
+                {(["period", "mood"] as const).map((key) => (
+                  <label key={key}>
+                    {key}
+                    <Input
+                      value={breakdown.header[key]}
+                      onChange={(e) =>
+                        change({
+                          ...breakdown,
+                          header: {
+                            ...breakdown.header,
+                            [key]: e.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+                <label>
+                  Palette
+                  <Input
+                    value={breakdown.header.palette.join(", ")}
+                    onChange={(e) =>
+                      change({
+                        ...breakdown,
+                        header: {
+                          ...breakdown.header,
+                          palette: e.target.value
+                            .split(",")
+                            .map((v) => v.trim())
+                            .filter(Boolean),
+                        },
+                      })
+                    }
+                  />
+                  <div className="flex gap-1 mt-1">
+                    {breakdown.header.palette.map((colour, i) => (
+                      <span
+                        key={i}
+                        className="h-3 w-3 border"
+                        style={{ backgroundColor: colour }}
+                      />
+                    ))}
+                  </div>
+                </label>
+                <label>
+                  Performers
+                  <Input
+                    type="number"
+                    min="0"
+                    value={breakdown.header.performerCount}
+                    onChange={(e) =>
+                      change({
+                        ...breakdown,
+                        header: {
+                          ...breakdown.header,
+                          performerCount: e.target.valueAsNumber,
+                        },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <div className="grid lg:grid-cols-[1fr_3fr] gap-4">
+                <div className="border p-3 whitespace-pre-wrap leading-6">
+                  {active ? (
+                    <>
+                      {brief.slice(0, active.start)}
+                      <mark>{brief.slice(active.start, active.end)}</mark>
+                      {brief.slice(active.end)}
+                    </>
+                  ) : (
+                    brief
+                  )}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr>
+                        {[
+                          "Element",
+                          "Type",
+                          "Qty",
+                          "Size (metres)",
+                          "Material",
+                          "Source",
+                        ].map((h) => (
+                          <th className="border-b p-2" key={h}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {breakdown.rows.map((row, i) => (
+                        <tr
+                          key={i}
+                          className="border-b"
+                          onMouseEnter={() => setHover(i)}
+                          onMouseLeave={() => setHover(null)}
+                          onFocus={() => setHover(i)}
+                        >
+                          <td>
+                            <Input
+                              aria-label={`Element ${i + 1}`}
+                              value={row.element}
+                              onChange={(e) =>
+                                editRow(i, { element: e.target.value })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Type ${i + 1}`}
+                              className="bg-background border p-1"
+                              value={row.type}
+                              onChange={(e) =>
+                                editRow(i, {
+                                  type: e.target.value as BreakdownRow["type"],
+                                })
+                              }
+                            >
+                              {["set", "prop", "light", "people"].map((t) => (
+                                <option key={t}>{t}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <Input
+                              aria-label={`Quantity ${i + 1}`}
+                              className="w-16"
+                              type="number"
+                              min="1"
+                              value={row.quantity}
+                              onChange={(e) =>
+                                editRow(i, { quantity: e.target.valueAsNumber })
+                              }
+                            />
+                          </td>
+                          <td>
+                            {(["width", "depth", "height"] as const).map(
+                              (axis) => (
+                                <label
+                                  key={axis}
+                                  className="inline-flex items-center"
+                                >
+                                  <span className="sr-only">{axis}</span>
+                                  <Input
+                                    aria-label={`${axis} ${i + 1}`}
+                                    type="number"
+                                    className="w-20"
+                                    step="0.1"
+                                    value={row.size[axis]}
+                                    onChange={(e) =>
+                                      editRow(i, {
+                                        size: {
+                                          ...row.size,
+                                          [axis]: e.target.valueAsNumber,
+                                        },
+                                      })
+                                    }
+                                  />
+                                  <span className="text-muted-foreground mr-1">
+                                    {formatLength(row.size[axis])}
+                                  </span>
+                                </label>
+                              ),
+                            )}
+                          </td>
+                          <td>
+                            <Input
+                              aria-label={`Material ${i + 1}`}
+                              value={row.material}
+                              onChange={(e) =>
+                                editRow(i, { material: e.target.value })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              aria-label={`Source ${i + 1}`}
+                              value={row.sourcePhrase ?? ""}
+                              onChange={(e) =>
+                                editRow(i, {
+                                  sourcePhrase: e.target.value || null,
+                                })
+                              }
+                            />
+                            {row.assumed && (
+                              <span className="text-amber-500">assumed</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <Button
+                disabled={saving}
+                onClick={async () => {
+                  if (await saveNow()) setStep(2);
+                }}
+              >
+                Review confirmation
+              </Button>
+            </>
+          ) : (
+            <div>
+              <p>No breakdown available. {breakdown?.error}</p>
+              <Button variant="outline" onClick={() => setStep(0)}>
+                Edit brief and retry
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      {step === 2 && breakdown && (
+        <>
+          <h2 className="font-serif text-2xl">Confirm blockout</h2>
+          <p>
+            {summary?.elementCount ?? 0} elements · footprint{" "}
+            {formatLength(summary?.width ?? 0)} ×{" "}
+            {formatLength(summary?.depth ?? 0)} · height{" "}
+            {formatLength(summary?.height ?? 0)}
+          </p>
+          <p className="text-muted-foreground">
+            One measured box per unit. Materials and confirmed dimensions are
+            retained. No meshes are generated.
+          </p>
+          <CostLine />
+          <p>Time estimate unavailable · local validation and save only</p>
+          <div className="flex gap-3">
+            <Button variant="outline" onClick={() => setStep(1)}>
+              Back to breakdown
+            </Button>
+            <Button disabled={busy || saving} onClick={() => void confirm()}>
+              {busy ? "Saving blockout…" : "Draft blockout"}{" "}
+              <kbd className="ml-3">⌘↵</kbd>
+            </Button>
+          </div>
+        </>
+      )}
+      <footer className="border-t pt-4 flex justify-between items-center">
+        <span className="text-muted-foreground">
+          No model call for an empty scene
+        </span>
+        <Button variant="outline" disabled={busy} onClick={() => void empty()}>
+          Create empty scene
+        </Button>
+      </footer>
+    </div>
+  );
+}

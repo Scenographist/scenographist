@@ -1,0 +1,140 @@
+# Scene foundation (#2, #3, #5, #6)
+
+The roadmap in #2 remains open. This implementation covers its scene document,
+Studio workspace and brief breakdown, not the other Phase 1–5 features.
+
+## Coordinates and validation
+
+All saved lengths are metres. The coordinate system is right handed, Y up, with
+origin at the footprint centre at floor level. Position is the centre of a box.
+Rotation is degrees about X, Y, Z, applied in that order (`ZYX` Euler in Three.js).
+Parent links organise the outliner; transforms are world-space, not inherited.
+`set-design` and `stage-design` default to stage; the other categories map to film,
+architecture and interior. Game is explicit. After creation use scene.discipline.
+
+Every write passes `validateScene`. Overlap uses conservative world axis-aligned
+bounds after rotation. Two sibling objects in the same group may touch, but may
+not intersect with positive volume. Parent/child and cross-group intersections
+are allowed (a figure can stand on a platform). Bounds checks still apply to all
+boxes, including hidden ones. Validation refuses the whole batch.
+
+Limits are **application budgets**, not claims about maximum platform capacity:
+
+- 1,000,000 UTF-8 bytes per scene; 500 objects.
+- At most 1,000 operations per batch, permitting a full 500-object replacement.
+- 100 recent log entries, trimmed to a 1 MB budget, retaining the most recent entry.
+- 100 concurrent WebSockets per scene; hibernation API used.
+
+Cloudflare's [D1 limits](https://developers.cloudflare.com/d1/platform/limits/)
+state a 2,000,000-byte row limit. [SQLite DO limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+state an 8 MB combined key/value limit. These were checked against Cloudflare's
+published documentation source on 4 December 2026. Scene and log values leave
+headroom; object count bounds quadratic overlap validation.
+
+## Persistence and live edits
+
+One SceneGraph Durable Object serialises all writes to a scene. D1 snapshot and
+operation log commit in one D1 batch; a cache is retained in DO storage. D1 wins
+on recovery. There is no cross-system transaction claim: a failed DO cache write
+after a successful D1 commit does not reject an accepted edit. No successful
+operation is acknowledged before its D1 snapshot and log are saved.
+
+Client batches carry baseRevision. Stale batches return 409. Geometry failures
+return 422 with typed details. Syntax, unknown fields/kinds/settings, and
+client-supplied origin/provenance return 400. Routes require a session and owner,
+returning 404 for other owners. All asset keys must be under users/{owner}/.
+HTTP writes consume the existing 100/minute API budget. WebSocket messages use
+the same serialised validator and revision check; reviewer sockets cannot write.
+
+The WebSocket spike found Hono's secureHeaders mutates immutable DO responses.
+Only secureHeaders is skipped on the exact scene live path for WebSocket upgrades;
+auth and baseline rate limiting remain. Ordinary DO HTTP responses are copied to
+mutable Responses before Hono adds security headers. The upgrade passed in the
+Workers pool and wrangler dev. Two-connection broadcasts and reviewer refusal are
+covered in the Workers pool. Deletion closes sockets, deletes the D1 scene/log,
+and clears DO storage; project deletion clears each associated object first.
+
+Provenance is never accepted from client input. Drawn/confirmed boxes are exact.
+Server model-proposed geometry and assets identified by generation_jobs.r2_key
+are visual only. Resizing a generated asset does not certify its geometry.
+
+## Extension points
+
+`shared/scene.ts` exports `registerKind(name, {params, bounds, overlap})` and
+`registerSceneSetting(key, zodSchema)`. Register additions in modules imported by
+both client and Worker; do not depend on a single isolate's runtime registration.
+Only box ships here and no settings keys ship here. `applyOps` is pure. New
+validation rules add a named SceneViolation code. Worker services write through
+`writeScene(env, userId, sceneId, batch, source, origin)`; origin is server-only.
+The browser renderer registry is `objectRenderers` in viewport.tsx; mode panels
+register with mode and Discipline through mode-panels.ts.
+
+## Brief breakdown
+
+The JSON-mode model is @cf/meta/llama-3.1-8b-instruct with a 4096-token output
+budget. [Workers AI JSON mode](https://developers.cloudflare.com/workers-ai/features/json-mode/)
+lists this model and response_format json_schema. JSON mode is not a guarantee:
+all returned rows/header are validated again before storage. Provider errors
+return 503; malformed structured output returns 502; insufficient briefs return
+422 naming missing information. Failed rows store model, duration and error.
+There is no fallback to free text. The request runs synchronously; status working
+and the polling read response allow a later move to a queue. Deployed latency,
+failure rate and context-window testing remain outstanding, not measured locally.
+
+References are at most six existing image assets owned by the caller. They are
+stored for later use, not sent to this text model. Source phrases are verified as
+verbatim substrings and offsets recomputed, including after edits. Unverified or
+missing phrases become assumed rows. Confirm expands quantity one object per
+unit, including people, under the 500-object cap. Header performer count is brief
+metadata, not a multiplier for people rows.
+
+Deterministic shelf packing assigns positions; model positions are never
+accepted. Without fixed dimensions the footprint is derived from current rows.
+With fixed dimensions a layout which does not fit is refused with violations,
+never partially saved. A scene is created only on confirm. A normal confirmation
+is idempotent after completion; concurrent confirms are refused while working.
+Confirmation's status and scene write span two services: recovery after a process
+crash during confirmation remains a follow-up; no automatic paid retry is made.
+No generation_jobs record, queue message, invented price or credit unit is added.
+`breakdownPrice()` is the sole unavailable-price integration point for #9.
+
+## Studio and design dependency
+
+Studio lives beside project chats at /studio and /studio/:id. Existing chat/image
+flows remain available. The Three.js chunk is lazy loaded. Orbit controls, a metre
+grid (up to 200 m around the origin), measured boxes and a 1.75 m viewport-only
+scale helper are free of model calls. Select, shift-select, move/rotate/scale and
+two-point measurement work on scene geometry. TransformControls commit on release.
+Read-only viewport props need no useScene hook and emit no edits. The browser
+uses GLB magic detection and shows a measured-box error fallback for OBJ stored
+under .glb or unsupported compression. A real Meshy output/decoder check still
+requires provider access.
+
+Whole-scene dashboard parameters are extracted for reuse in the New scene sheet's
+Advanced section. Existing project-detail parameter groups remain available.
+Primitive drawing, lock enforcement, dress actions/prices, lens panels and undo
+remain with #7/#9/#15–18/#11. A locked object disables gizmos and numeric transforms;
+server lock violations belong to #7.
+
+#4's private Claude Design canvas has not been read, prompt 0/1/2 artboards have
+not been generated or attached, and exact canvas tokens have not been verified.
+This is a functional implementation in the existing application theme, not a
+claim that #4 Deliverable 1 is complete. Shared units, provenance/status/cost
+components and shortcut registry provide the dependency surface for this draft.
+#4 should adopt/refine these rather than create duplicate registries/components.
+No fabricated price is shown; live breakdown remains explicitly unverified.
+
+## Validation
+
+`npm test` runs the existing Workers configuration then an independent jsdom
+client configuration (`npm run test:worker`, `npm run test:client`). The existing
+worker include pattern and setup file are unchanged. Pure shared modules are
+tested in worker/test; DOM/hook tests live under client. `PUT` also accepts optional title, discipline, bounds and registered settings, and broadcasts a refetch marker when metadata changes. Client tests cover
+optimistic rollback, live revision gaps and provenance, panel discipline choice,
+shortcut collisions/typing, and unavailable costs/units.
+
+`npm run check` checks both TypeScript targets; `npm run build` builds the client.
+Local Wrangler state must be external to the checkout because this repository
+tracks .wrangler artifacts. Onboarding's external config/state paths remain valid;
+regenerate that config after changing wrangler.toml, then apply local migrations.
+Do not reseed an existing development database without intentionally resetting it.

@@ -36,6 +36,14 @@ async function createTask(user: TestUser, title = "Review lighting") {
 
 describe("anonymous access", () => {
   const protectedRoutes: Array<[string, string]> = [
+    ["GET", "/api/projects/proj-1/scenes"],
+    ["POST", "/api/projects/proj-1/scenes"],
+    ["GET", "/api/scenes/scene-1"],
+    ["PUT", "/api/scenes/scene-1"],
+    ["DELETE", "/api/scenes/scene-1"],
+    ["POST", "/api/scenes/scene-1/ops"],
+    ["GET", "/api/scenes/scene-1/ops"],
+    ["GET", "/api/scenes/scene-1/live"],
     ["GET", "/api/projects"],
     ["POST", "/api/projects"],
     ["GET", "/api/projects/proj-1"],

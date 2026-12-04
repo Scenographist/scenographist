@@ -23,6 +23,11 @@ The backend runs on Cloudflare Workers. An earlier Express/Replit implementation
 
 ```
 worker/
+├── routes/scenes.ts       # Scene CRUD, operations, live WebSocket
+├── routes/breakdown.ts    # Brief extraction, edits, confirmation
+├── durable/SceneGraph.ts  # Serialised scene writes and broadcasts
+├── services/scene.ts      # Validated server-only scene write path
+├── services/breakdown.ts  # Workers AI JSON-mode extraction
 ├── index.ts              # Entry point: middleware, route mounting, queue consumer
 ├── env.ts                # Binding and context types
 ├── auth/
@@ -49,6 +54,8 @@ worker/
 └── test/                 # Vitest suites (workers pool)
 client/src/               # React app (unchanged structure)
 shared/schema.ts          # Types shared by client and worker
+shared/scene.ts           # Scene schema, kind/settings registries, operations, geometry
+shared/breakdown.ts       # Brief rows, source verification, deterministic layout
 migrations/               # D1 schema migrations
 seeds/dev.sql             # Local development seed data
 ```
@@ -77,14 +84,14 @@ npm run deploy
 
 Secrets are set with `wrangler secret put` and never committed:
 
-| Secret | Purpose |
-| --- | --- |
-| `SESSION_SECRET` | Session signing |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in |
-| `X_CLIENT_ID` / `X_CLIENT_SECRET` | X sign-in |
-| `STRIPE_SECRET_KEY` | Checkout, portal, product listing |
-| `STRIPE_WEBHOOK_SECRET` | Webhook signature verification |
-| `MESHY_API_KEY` | 3D generation |
+| Secret                                      | Purpose                           |
+| ------------------------------------------- | --------------------------------- |
+| `SESSION_SECRET`                            | Session signing                   |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in                    |
+| `X_CLIENT_ID` / `X_CLIENT_SECRET`           | X sign-in                         |
+| `STRIPE_SECRET_KEY`                         | Checkout, portal, product listing |
+| `STRIPE_WEBHOOK_SECRET`                     | Webhook signature verification    |
+| `MESHY_API_KEY`                             | 3D generation                     |
 
 `AI_GATEWAY_ID` is optional; setting it routes Workers AI calls through AI Gateway for caching and cost tracking.
 
@@ -121,6 +128,8 @@ Note that these use **fixed** windows, not sliding ones — a burst straddling a
 
 - Message content: 10,000 characters (enforced server-side)
 - Attachments per message: 10
+- Reference images per breakdown: 6, uploaded image keys owned by the caller
+- Scene: 500 objects / 1,000,000 UTF-8 bytes; lengths in metres
 - Upload size: 25 MB
 - Attachments must reference an uploaded R2 object; data URLs are rejected
 
@@ -134,6 +143,36 @@ Note that these use **fixed** windows, not sliding ones — a burst straddling a
 - `GET|POST /api/projects/:id/versions`
 
 Creating a project checks the requested `chatType` against the subscription tier recorded by the Stripe webhook.
+
+### Scenes and breakdowns
+
+- `GET|POST /api/projects/:id/scenes` — list/create scenes; optional discipline defaults from project category
+- `GET|PUT|DELETE /api/scenes/:id` — snapshot, replace objects/optional metadata with `baseRevision`, delete
+- `POST /api/scenes/:id/ops` — `{baseRevision, ops}`; rejects a stale revision (409) or invalid geometry (422 with violations)
+- `GET /api/scenes/:id/ops?since=N&objectId=...` — capped accepted operation history, optional object filter
+- `GET /api/scenes/:id/live` — authenticated owner WebSocket
+- `POST /api/breakdowns` — projectId, brief, discipline, up to six referenceKeys, optional fixedDimensions
+- `GET|PATCH /api/breakdowns/:id` — status/summary or edited rows/header
+- `POST /api/breakdowns/:id/confirm` — empty JSON body; one validated batch of exact boxes
+- `GET /api/breakdowns/price` — unavailable until #9 supplies a price
+
+Breakdowns persist `working`, `draft`, `confirmed` or `failed`. The first model
+call runs in the request; the read route supports polling `working`. Rows with no
+verified verbatim source phrase are marked assumed. Provider/validation failures
+return 503/502, never a free-text fallback.
+
+Operations: add, remove, move, resize, rotate, rename, reparent, set params,
+set status, set role, set asset, set material, set notes, set visible, set locked,
+and set scene setting. No client operation accepts origin or provenance.
+Violation codes: non-finite, non-positive-size, out-of-bounds, missing-parent,
+parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation.
+Disciplines: stage, film, game, architecture, interior. Register new kinds and
+settings via the shared registries, not a second schema. **All lengths are metres.**
+
+See [scene foundation](docs/scene-foundation.md) for coordinates, overlap policy,
+limits, recovery rules, extension points, test placement and outstanding design
+and live-provider validation. Studio is at `/studio` and `/studio/:id`, alongside
+existing project chats. No scene edit spends model credits.
 
 ### Generation
 
@@ -164,10 +203,10 @@ Tiers map from Stripe **price lookup keys**: set `concept`, `studio`, or `produc
 
 ## Plans
 
-| Plan | Includes |
-| --- | --- |
-| Concept | Image renders, limited CAD |
-| Studio | High-fidelity images, full CAD |
+| Plan       | Includes                             |
+| ---------- | ------------------------------------ |
+| Concept    | Image renders, limited CAD           |
+| Studio     | High-fidelity images, full CAD       |
 | Production | Team collaboration, priority support |
 
 ## Design System

@@ -229,3 +229,71 @@ export function toSprint(row: SprintRow): Sprint {
     status: row.status as Sprint["status"],
   };
 }
+
+export interface SceneRow {
+  id: string;
+  user_id: string;
+  project_id: string;
+  title: string;
+  discipline: import("../../shared/scene").Discipline;
+  bounds: string;
+  graph: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+export function toScene(row: SceneRow): import("../../shared/scene").Scene {
+  return {
+    ...JSON.parse(row.graph),
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    discipline: row.discipline,
+    bounds: JSON.parse(row.bounds),
+    revision: row.revision,
+  };
+}
+
+export interface BreakdownRowRecord {
+  id: string;
+  user_id: string;
+  project_id: string;
+  scene_id: string | null;
+  brief: string;
+  discipline: import("../../shared/scene").Discipline;
+  fixed_dimensions: string | null;
+  reference_keys: string;
+  header: string;
+  rows: string;
+  status: import("../../shared/breakdown").Breakdown["status"];
+  model_id: string;
+  duration_ms: number | null;
+  error: string | null;
+  quoted_credits: number | null;
+  created_at: string;
+  updated_at: string;
+}
+export function toBreakdown(
+  row: BreakdownRowRecord,
+): import("../../shared/breakdown").Breakdown {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    sceneId: row.scene_id,
+    brief: row.brief,
+    discipline: row.discipline,
+    fixedDimensions: row.fixed_dimensions
+      ? JSON.parse(row.fixed_dimensions)
+      : null,
+    referenceKeys: JSON.parse(row.reference_keys),
+    header: JSON.parse(row.header),
+    rows: JSON.parse(row.rows),
+    status: row.status,
+    modelId: row.model_id,
+    durationMs: row.duration_ms,
+    error: row.error,
+    quotedCredits: row.quoted_credits,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}

@@ -1,0 +1,234 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import {
+  createBreakdownSchema,
+  patchBreakdownSchema,
+  normalizeBreakdownRows,
+  layoutBreakdown,
+  breakdownSummary,
+  type Breakdown,
+} from "../../shared/breakdown";
+import { validateScene, type Scene } from "../../shared/scene";
+import { parseBody, ownedProject } from "./projects";
+import { createScene } from "./scenes";
+import { sceneRequest, writeScene } from "../services/scene";
+import { ApiError } from "../lib/errors";
+import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
+import {
+  runBreakdown,
+  breakdownPrice,
+  BREAKDOWN_MODEL,
+  type BreakdownModel,
+} from "../services/breakdown";
+import { rateLimit } from "../middleware/rateLimit";
+async function ownedBreakdown(db: D1Database, id: string, userId: string) {
+  const row = await db
+    .prepare("SELECT * FROM breakdowns WHERE id=? AND user_id=?")
+    .bind(id, userId)
+    .first<BreakdownRowRecord>();
+  if (!row) throw new ApiError(404, "Breakdown not found");
+  return toBreakdown(row);
+}
+const response = (b: Breakdown) => ({
+  ...b,
+  summary: breakdownSummary(b.rows, b.fixedDimensions),
+  price: breakdownPrice(),
+});
+export function createBreakdownRoutes(model?: BreakdownModel) {
+  const routes = new Hono<AppEnv>();
+  routes.get("/api/breakdowns/price", (c) => c.json(breakdownPrice()));
+  routes.post("/api/breakdowns", rateLimit("RL_GENERATION"), async (c) => {
+    const input = await parseBody(
+        await c.req.json().catch(() => null),
+        createBreakdownSchema,
+      ),
+      userId = c.get("userId");
+    await ownedProject(c.env.DB, input.projectId, userId);
+    for (const key of input.referenceKeys) {
+      if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
+        throw new ApiError(400, "Reference image must belong to you");
+      const asset = await c.env.BUCKET.head(key);
+      if (!asset || !asset.httpMetadata?.contentType?.startsWith("image/"))
+        throw new ApiError(
+          400,
+          "Reference key must identify an uploaded image",
+        );
+    }
+    const id = `breakdown-${crypto.randomUUID()}`,
+      time = new Date().toISOString();
+    await c.env.DB.prepare(
+      "INSERT INTO breakdowns(id,user_id,project_id,brief,discipline,fixed_dimensions,reference_keys,header,status,model_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'working',?,?,?)",
+    )
+      .bind(
+        id,
+        userId,
+        input.projectId,
+        input.brief,
+        input.discipline,
+        input.fixedDimensions ? JSON.stringify(input.fixedDimensions) : null,
+        JSON.stringify(input.referenceKeys),
+        JSON.stringify({
+          period: "",
+          mood: "",
+          palette: [],
+          performerCount: 0,
+        }),
+        BREAKDOWN_MODEL,
+        time,
+        time,
+      )
+      .run();
+    await runBreakdown(c.env, id, model);
+    return c.json(response(await ownedBreakdown(c.env.DB, id, userId)), 201);
+  });
+  routes.get("/api/breakdowns/:id", async (c) =>
+    c.json(
+      response(
+        await ownedBreakdown(c.env.DB, c.req.param("id"), c.get("userId")),
+      ),
+    ),
+  );
+  routes.patch("/api/breakdowns/:id", async (c) => {
+    const current = await ownedBreakdown(
+      c.env.DB,
+      c.req.param("id"),
+      c.get("userId"),
+    );
+    if (current.status !== "draft")
+      throw new ApiError(409, "Only a draft breakdown can be edited");
+    const body = await parseBody(
+      await c.req.json().catch(() => null),
+      patchBreakdownSchema,
+    );
+    let rows = current.rows;
+    if (body.rows)
+      try {
+        rows = normalizeBreakdownRows(
+          body.rows,
+          current.brief,
+          current.fixedDimensions,
+        );
+      } catch (e) {
+        throw new ApiError(
+          400,
+          e instanceof Error ? e.message : "Invalid rows",
+        );
+      }
+    const update = await c.env.DB.prepare(
+      "UPDATE breakdowns SET rows=?,header=?,updated_at=? WHERE id=? AND user_id=? AND status='draft'",
+    )
+      .bind(
+        JSON.stringify(rows),
+        JSON.stringify(body.header ?? current.header),
+        new Date().toISOString(),
+        current.id,
+        c.get("userId"),
+      )
+      .run();
+    if (!update.meta.changes)
+      throw new ApiError(409, "Breakdown changed; reload");
+    return c.json(
+      response(await ownedBreakdown(c.env.DB, current.id, c.get("userId"))),
+    );
+  });
+  routes.post("/api/breakdowns/:id/confirm", async (c) => {
+    await parseBody(
+      await c.req.json().catch(() => null),
+      z.object({}).strict(),
+    );
+    const current = await ownedBreakdown(
+        c.env.DB,
+        c.req.param("id"),
+        c.get("userId"),
+      ),
+      userId = c.get("userId");
+    if (current.status === "confirmed" && current.sceneId)
+      return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
+    if (current.status !== "draft")
+      throw new ApiError(409, "Breakdown must be a draft before confirmation");
+    let layout;
+    try {
+      layout = layoutBreakdown(current.rows, current.fixedDimensions);
+    } catch (e) {
+      throw new ApiError(
+        422,
+        e instanceof Error ? e.message : "Could not place objects",
+      );
+    }
+    const check: Scene = {
+      id: "pending",
+      projectId: current.projectId,
+      title: "Draft",
+      discipline: current.discipline,
+      revision: 0,
+      settings: {},
+      bounds: layout.bounds,
+      objects: layout.objects.map((o) => ({ ...o, provenance: "exact" })),
+    };
+    const violations = validateScene(check);
+    if (violations.length)
+      throw new ApiError(
+        422,
+        "Objects do not fit inside the footprint",
+        violations,
+      );
+    const claimed = await c.env.DB.prepare(
+      "UPDATE breakdowns SET status='working' WHERE id=? AND user_id=? AND status='draft'",
+    )
+      .bind(current.id, userId)
+      .run();
+    if (!claimed.meta.changes)
+      throw new ApiError(409, "Breakdown confirmation is already running");
+    let sceneId: string | undefined;
+    try {
+      const scene = await createScene(c.env, userId, current.projectId, {
+        title: current.header.period
+          ? `${current.header.period} scene`
+          : current.brief.slice(0, 80),
+        discipline: current.discipline,
+        bounds: layout.bounds,
+      });
+      sceneId = scene.id;
+      const result = await writeScene(
+        c.env,
+        userId,
+        scene.id,
+        {
+          baseRevision: 0,
+          ops: layout.objects.map((object) => ({ type: "add", object })),
+        },
+        "breakdown-confirm",
+        "drawn",
+      );
+      if (!result.ok) {
+        const error = (await result.json()) as {
+          error: string;
+          details: unknown;
+        };
+        throw new ApiError(
+          result.status === 422 ? 422 : 503,
+          error.error,
+          error.details,
+        );
+      }
+      await c.env.DB.prepare(
+        "UPDATE breakdowns SET status='confirmed',scene_id=?,updated_at=? WHERE id=? AND user_id=?",
+      )
+        .bind(scene.id, new Date().toISOString(), current.id, userId)
+        .run();
+      return result;
+    } catch (error) {
+      if (sceneId)
+        await sceneRequest(c.env, userId, sceneId, "/delete", "DELETE");
+      await c.env.DB.prepare(
+        "UPDATE breakdowns SET status='draft' WHERE id=? AND user_id=?",
+      )
+        .bind(current.id, userId)
+        .run();
+      throw error;
+    }
+  });
+  return routes;
+}
+export default createBreakdownRoutes();

@@ -273,3 +273,10 @@ export const taskPriorityInfo: Record<TaskPriority, { name: string; color: strin
   high: { name: "High", color: "default" },
   urgent: { name: "Urgent", color: "destructive" },
 };
+
+export * from "./scene";
+
+// Generation controls reuse one option source, including legacy dashboard values.
+export const generationCameraOptions = Array.from(new Set([...cameraOptions, "wide_shot", "top_view", "eye_level", "aerial", "orthographic"]));
+export const generationLightingOptions = Array.from(new Set([...lightingOptions.types, "volumetric", "studio", "low_key", "high_key"]));
+export const generationMaterialOptions = Array.from(new Set([...Object.values(materialOptions).flat(), "biomaterial"]));

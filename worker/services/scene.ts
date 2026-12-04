@@ -1,0 +1,66 @@
+import type { Env } from "../env";
+import type { SceneBatch, SceneOrigin } from "../../shared/scene";
+import { notFound } from "../lib/errors";
+import { type SceneRow } from "../db/rows";
+
+export async function ownedScene(db: D1Database, id: string, userId: string) {
+  const row = await db
+    .prepare("SELECT * FROM scenes WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .first<SceneRow>();
+  if (!row) throw notFound("Scene not found");
+  return row;
+}
+export async function sceneRequest(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  path: string,
+  method = "GET",
+  body?: unknown,
+  origin: SceneOrigin = "drawn",
+  source = "client",
+  role = "owner",
+) {
+  await ownedScene(env.DB, sceneId, userId);
+  const response = await env.SCENE_GRAPH.get(
+    env.SCENE_GRAPH.idFromName(sceneId),
+  ).fetch(
+    new Request(`https://scene${path}`, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Scene-Id": sceneId,
+        "X-User-Id": userId,
+        "X-Scene-Origin": origin,
+        "X-Scene-Source": source,
+        "X-Scene-Role": role,
+        ...(path === "/live" ? { Upgrade: "websocket" } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+  // Service-binding responses have immutable headers; Hono sets HTTP headers.
+  return response.status === 101
+    ? response
+    : new Response(response.body, response);
+}
+export function writeScene(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  batch: SceneBatch,
+  source: string,
+  origin: SceneOrigin,
+) {
+  return sceneRequest(
+    env,
+    userId,
+    sceneId,
+    "/ops",
+    "POST",
+    batch,
+    origin,
+    source,
+  );
+}

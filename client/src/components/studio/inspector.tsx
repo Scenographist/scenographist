@@ -1,0 +1,165 @@
+import { useQuery } from "@tanstack/react-query";
+import type { Scene, SceneObject, SceneOp, SceneLog } from "@shared/scene";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { Input } from "@/components/ui/input";
+import { formatLength } from "@/lib/units";
+import { GenerateControls } from "./generate-controls";
+export function Inspector({
+  scene,
+  object,
+  onEdit,
+  disabled,
+}: {
+  scene: Scene;
+  object?: SceneObject;
+  onEdit: (ops: SceneOp[]) => void;
+  disabled: boolean;
+}) {
+  const history = useQuery<SceneLog[]>({
+    queryKey: [`/api/scenes/${scene.id}/ops?since=0&objectId=${object?.id}`],
+    enabled: !!object,
+    staleTime: 0,
+  });
+  if (!object)
+    return (
+      <aside className="p-4 text-xs text-muted-foreground">
+        Select an object to inspect its transform and history.
+      </aside>
+    );
+  const field = (
+    name: string,
+    value: string,
+    op: (value: string) => SceneOp,
+  ) => (
+    <label className="block text-xs" key={name}>
+      {name}
+      <Input
+        key={`${object.id}-${name}-${value}`}
+        aria-label={name}
+        defaultValue={value}
+        disabled={disabled}
+        onBlur={(e) => {
+          if (e.target.value !== value) onEdit([op(e.target.value)]);
+        }}
+      />
+    </label>
+  );
+  return (
+    <aside className="p-4 space-y-4 overflow-auto h-full font-mono">
+      <div className="flex justify-between items-center">
+        <span className="text-xs uppercase tracking-wider">Inspector</span>
+        <ProvenanceTag value={object.provenance} />
+      </div>
+      {field("Name", object.name, (name) => ({
+        type: "rename",
+        id: object.id,
+        name,
+      }))}
+      <label className="block text-xs">
+        Status
+        <select
+          value={object.status}
+          disabled={disabled}
+          className="w-full border bg-background p-2"
+          onChange={(e) =>
+            onEdit([
+              {
+                type: "set status",
+                id: object.id,
+                status: e.target.value as SceneObject["status"],
+              },
+            ])
+          }
+        >
+          {["blockout", "draft", "final"].map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </label>
+      {(["position", "rotation", "size"] as const).map((transform) => (
+        <fieldset key={transform} disabled={disabled || object.locked}>
+          <legend className="text-xs capitalize mb-2">
+            {transform} · {transform === "rotation" ? "degrees" : "metres"}
+          </legend>
+          <div className="grid grid-cols-3 gap-2">
+            {Object.entries(object[transform]).map(([axis, value]) => (
+              <label className="text-[11px]" key={axis}>
+                {axis}
+                <Input
+                  key={`${object.id}-${transform}-${axis}-${value}`}
+                  aria-label={`${transform} ${axis}`}
+                  type="number"
+                  step="0.1"
+                  defaultValue={value}
+                  onBlur={(e) => {
+                    const v = e.target.valueAsNumber;
+                    if (Number.isFinite(v) && v !== value) {
+                      const next = { ...object[transform], [axis]: v };
+                      onEdit([
+                        transform === "position"
+                          ? {
+                              type: "move",
+                              id: object.id,
+                              position: next as SceneObject["position"],
+                            }
+                          : transform === "rotation"
+                            ? {
+                                type: "rotate",
+                                id: object.id,
+                                rotation: next as SceneObject["rotation"],
+                              }
+                            : {
+                                type: "resize",
+                                id: object.id,
+                                size: next as SceneObject["size"],
+                              },
+                      ]);
+                    }
+                  }}
+                />
+                <span className="text-muted-foreground">
+                  {transform === "rotation"
+                    ? `${value.toFixed(1)}°`
+                    : formatLength(value)}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+      {field("Material", object.material ?? "", (material) => ({
+        type: "set material",
+        id: object.id,
+        material: material || null,
+      }))}
+      {field("Notes", object.notes ?? "", (notes) => ({
+        type: "set notes",
+        id: object.id,
+        notes: notes || null,
+      }))}
+      <GenerateControls />
+      <section className="border-t pt-3 text-xs">
+        <h3 className="mb-2">History</h3>
+        {history.isLoading && <p>Loading history…</p>}
+        {history.error && <p role="alert">{history.error.message}</p>}
+        {history.data?.length === 0 && (
+          <p className="text-muted-foreground">No accepted operations.</p>
+        )}
+        <ol className="space-y-2">
+          {history.data
+            ?.slice()
+            .reverse()
+            .map((entry) => (
+              <li key={entry.revision}>
+                <time className="text-muted-foreground">
+                  {new Date(entry.time).toLocaleTimeString()}
+                </time>{" "}
+                · {entry.source}
+                <p>{entry.ops.map((op) => op.type).join(", ")}</p>
+              </li>
+            ))}
+        </ol>
+      </section>
+    </aside>
+  );
+}

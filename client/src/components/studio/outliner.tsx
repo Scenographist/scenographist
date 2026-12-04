@@ -1,0 +1,77 @@
+import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
+import type { Scene, SceneOp } from "@shared/scene";
+export function Outliner({
+  scene,
+  selected,
+  onSelect,
+  onEdit,
+  disabled,
+}: {
+  scene: Scene;
+  selected: string[];
+  onSelect: (id: string, extend: boolean) => void;
+  onEdit: (ops: SceneOp[]) => void;
+  disabled: boolean;
+}) {
+  return (
+    <nav
+      aria-label="Scene outliner"
+      className="p-3 overflow-auto h-full font-mono text-xs"
+    >
+      {(["set", "props", "people", "lights", "cameras", "world"] as const).map(
+        (group) => (
+          <section key={group} className="mb-5">
+            <h3 className="uppercase tracking-wider text-muted-foreground mb-2">
+              {group}
+            </h3>
+            {scene.objects
+              .filter((o) => o.group === group)
+              .map((o) => (
+                <div
+                  key={o.id}
+                  className={`flex items-center gap-1 py-1 border-l-2 ${selected.includes(o.id) ? "border-primary bg-primary/10" : "border-transparent"}`}
+                  style={{ paddingLeft: o.parentId ? 16 : 4 }}
+                >
+                  <button
+                    aria-label={o.name}
+                    className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
+                    onClick={(e) => onSelect(o.id, e.shiftKey)}
+                  >
+                    <StatusDot status={o.status} />
+                    <span className="truncate">{o.name}</span>
+                  </button>
+                  <button
+                    aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`}
+                    disabled={disabled}
+                    onClick={() =>
+                      onEdit([
+                        { type: "set visible", id: o.id, visible: !o.visible },
+                      ])
+                    }
+                  >
+                    {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                  </button>
+                  <button
+                    aria-label={`${o.locked ? "Unlock" : "Lock"} ${o.name}`}
+                    disabled={disabled}
+                    onClick={() =>
+                      onEdit([
+                        { type: "set locked", id: o.id, locked: !o.locked },
+                      ])
+                    }
+                    className="ml-1"
+                  >
+                    {o.locked ? <Lock size={13} /> : <Unlock size={13} />}
+                  </button>
+                </div>
+              ))}
+            {!scene.objects.some((o) => o.group === group) && (
+              <span className="text-muted-foreground/60">No objects</span>
+            )}
+          </section>
+        ),
+      )}
+    </nav>
+  );
+}
