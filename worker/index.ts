@@ -4,6 +4,8 @@ import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
+import { retryJob } from "./services/jobs";
+import { priceFor } from "./services/pricing";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
@@ -102,7 +104,23 @@ export function createApp(
   app.onError(onError);
   return app;
 }
-const app = createApp();
+/**
+ * #9's job service for the render queue (#14). A retry is priced from the
+ * job's own kind, provider and quality; prompt jobs and unpriced rows have no
+ * estimate, and the queue then shows "Estimate unavailable".
+ */
+export const jobServices: JobServices = {
+  retry: retryJob,
+  estimate: async (_env, row) => {
+    if (!row.kind || !row.provider || (row.quality !== "draft" && row.quality !== "final")) return null;
+    try {
+      return priceFor(row.kind, row.provider, row.quality).credits;
+    } catch {
+      return null;
+    }
+  },
+};
+const app = createApp(undefined, jobServices);
 
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";

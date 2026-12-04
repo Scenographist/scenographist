@@ -101,7 +101,7 @@ describe("retry failed", () => {
   it("retries each failed, non-superseded child once and nothing else", async () => {
     const res = await call(a.user, `/api/scenes/${a.scene.id}/jobs/retry-failed`, { method: "POST" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ retried: ["j-table"], jobs: ["retry-j-table"] });
+    expect(await res.json()).toEqual({ retried: ["j-table"], jobs: ["retry-j-table"], skipped: [] });
     expect(sent).toEqual(["retry-j-table"]);
     const rows = await env.DB.prepare("SELECT id, superseded_by FROM generation_jobs WHERE user_id=? ORDER BY id").bind(a.user.id).all<{ id: string; superseded_by: string | null }>();
     expect(Object.fromEntries(rows.results.map((r) => [r.id, r.superseded_by]))).toEqual({
@@ -116,9 +116,20 @@ describe("retry failed", () => {
     expect(tree.scenes[0].summary.objectsTotal).toBe(3);
     expect(tree.active).toBe(true);
   });
-  it("another user's scene returns 404, and without #9's service the route answers 503", async () => {
+  it("another user's scene returns 404, and without a retry service the route answers 503", async () => {
     expect((await call(b.user, `/api/scenes/${a.scene.id}/jobs/retry-failed`, { method: "POST" })).status).toBe(404);
-    expect((await requestAs(a.user, `/api/scenes/${a.scene.id}/jobs/retry-failed`, { method: "POST" })).status).toBe(503);
+    const bare = createApp();
+    const headers = new Headers({ Cookie: a.user.cookie, "cf-connecting-ip": `203.0.113.${Math.floor(Math.random() * 250)}` });
+    const res = await bare.fetch(new Request(`https://example.com/api/scenes/${a.scene.id}/jobs/retry-failed`, { method: "POST", headers }), env);
+    expect(res.status).toBe(503);
+  });
+  it("with #9's real retryJob, a job it refuses is skipped and reported, not fatal", async () => {
+    // The fixture's failed job has no stored request, so retryJob answers 409.
+    const res = await requestAs(a.user, `/api/scenes/${a.scene.id}/jobs/retry-failed`, { method: "POST" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { retried: string[]; skipped: { id: string; reason: string }[] };
+    expect(body.retried).toEqual([]);
+    expect(body.skipped).toEqual([{ id: "j-table", reason: "Job cannot be retried" }]);
   });
 });
 
@@ -142,5 +153,17 @@ describe("job detail and flat list", () => {
     const rows = (await (await requestAs(a.user, "/api/generate/jobs")).json()) as { id: string; sceneId: string; sceneTitle: string }[];
     expect(rows.find((r) => r.id === "j-table")).toMatchObject({ sceneId: a.scene.id, sceneTitle: "Lens scene" });
     expect(rows.some((r) => r.id === "j-b")).toBe(false);
+  });
+});
+
+describe("production job services", () => {
+  it("prices a retry from the job's kind, provider and quality, and leaves prompt jobs unpriced", async () => {
+    const { jobServices } = await import("../index");
+    const { priceFor } = await import("../services/pricing");
+    const row = { kind: "object", provider: "meshy", quality: "draft" } as Parameters<NonNullable<typeof jobServices.estimate>>[1];
+    expect(await jobServices.estimate!(env, row)).toBe(priceFor("object", "meshy", "draft").credits);
+    expect(await jobServices.estimate!(env, { ...row, kind: "prompt", quality: null })).toBeNull();
+    expect(await jobServices.estimate!(env, { ...row, provider: "nobody" })).toBeNull();
+    expect(jobServices.retry).toBeTypeOf("function");
   });
 });

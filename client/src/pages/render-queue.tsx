@@ -83,8 +83,13 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
                 title: `Retry ${failed.length} failed ${failed.length === 1 ? "job" : "jobs"} in ${group.title}`,
                 cost: total,
                 run: async () => {
-                  await apiRequest("POST", `/api/scenes/${group.sceneId}/jobs/retry-failed`);
+                  const res = await apiRequest("POST", `/api/scenes/${group.sceneId}/jobs/retry-failed`);
+                  const body = (await res.json()) as { retried: string[]; skipped?: { id: string; reason: string }[] };
                   await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+                  if (body.skipped?.length)
+                    throw new Error(
+                      `Retried ${body.retried.length}; skipped ${body.skipped.length}: ${body.skipped.map((s) => s.reason).join("; ")}`,
+                    );
                 },
               })
             }
