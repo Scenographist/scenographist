@@ -64,6 +64,8 @@ describe("job tree", () => {
     expect(failed).toMatchObject({ status: "failed", error: "Timed out", retryCost: 3, objectName: "Table", durationMs: 60000 });
     const superseded = group.jobs.find((j) => j.id === "j-chair-1")!;
     expect(superseded).toMatchObject({ superseded: true, supersededBy: "j-chair-2" });
+    expect(group.jobs.find((j) => j.id === "j-chair-2")!.triangleCount).toBe(12000);
+    expect(failed.triangleCount).toBeNull();
     expect(tree.active).toBe(false);
     const other = (await (await call(b.user, "/api/jobs/tree")).json()) as JobTree;
     expect(other.scenes.flatMap((s) => s.jobs.map((j) => j.id))).toEqual(["j-b"]);

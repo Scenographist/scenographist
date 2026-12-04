@@ -10,7 +10,7 @@ import {
   planWalls,
   sectionCut,
 } from "../../shared/lens/arch/plan";
-import { finishesBoard, scheduleCsv, scheduleRows } from "../../shared/lens/arch/schedule";
+import { finishSwatch, finishesBoard, scheduleCsv, scheduleRows } from "../../shared/lens/arch/schedule";
 import { sunDirection, sunPosition } from "../../shared/lens/arch/sun";
 import { defaultArchSettings } from "../../shared/lens/arch/schema";
 import { feetInches, formatArea, formatLengthIn } from "../../shared/units";
@@ -108,6 +108,10 @@ describe("schedule and finishes", () => {
   it("one swatch per material with the objects that use it", () => {
     const board = finishesBoard([chair("a", 0), chair("b", 1), obj("t", { name: "Table", material: "Walnut" })]);
     expect(board.map((f) => [f.name, f.objects.length])).toEqual([["Oak", 2], ["Walnut", 1]]);
+    expect(board.map((f) => f.swatch)).toEqual(["#c49a6c", "#5c3d2e"]);
+    expect(finishSwatch("#AABBCC")).toBe("#aabbcc");
+    expect(finishSwatch("Mystery finish")).toBe(finishSwatch("mystery finish"));
+    expect(finishSwatch("Mystery finish")).toMatch(/^hsl\(\d+ 25% 55%\)$/);
   });
 });
 

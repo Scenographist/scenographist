@@ -114,6 +114,7 @@ export function createJobRoutes(services: JobServices = {}) {
       supersededBy: row.superseded_by ?? null,
       error: row.error,
       createdAt: row.created_at,
+      triangleCount: row.triangle_count ?? null,
     };
   }
   async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {

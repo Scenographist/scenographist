@@ -30,7 +30,10 @@ package succeeds, since that write does not pass through the SceneGraph.
 - A "Needs you" strip: failed jobs (superseded jobs excluded), live review
   links with no decision yet (not revoked or expired), and unresolved
   top-level review comments. Until #19's tables exist the last two read "Not
-  available yet" rather than zero.
+  available yet" rather than zero. Each count is a link: to the scene when
+  one scene is affected, and failed jobs across several scenes to the queue
+  filtered to failed. Up to four affected scenes are listed under each count,
+  each a link to its scene.
 - Filters by discipline, stage and handoff format, and a card per scene with
   its footprint, object count, latest take, latest review decision and a
   five-step stage bar.
@@ -50,7 +53,11 @@ Endpoints:
 
 - A scene row shows counts by status, combined progress and total cost. It
   expands to one row per job: object, kind, quality, provider, status,
-  duration, cost and triangle count. Superseded jobs are struck through.
+  duration, cost and triangle count ("not yet measured" for a finished job
+  dress has not measured). Superseded jobs are struck through.
+- The flat table has the columns ID, scene, mode, status and created.
+- Empty, loading, error and "not available yet" states are shown as such; a
+  running job shows its status, a failed one its reason and a Retry button.
 - A job opens a side panel with its request, console, outputs and provenance.
 - Retry and "Retry all failed" ask for confirmation with the cost line first.
 - The tree polls only while a job is queued or running.

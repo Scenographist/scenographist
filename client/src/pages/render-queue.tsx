@@ -111,6 +111,7 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
               <TableHead>Status</TableHead>
               <TableHead>Duration</TableHead>
               <TableHead>Cost</TableHead>
+              <TableHead>Triangles</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -118,7 +119,7 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
             {group.jobs.map((j) =>
               j.superseded ? (
                 <TableRow key={j.id} className="text-muted-foreground line-through text-xs cursor-pointer" onClick={() => onOpen(j.id)} data-testid="superseded-row">
-                  <TableCell colSpan={9} className="py-1 font-mono">
+                  <TableCell colSpan={10} className="py-1 font-mono">
                     {j.id.slice(0, 8)} · {j.objectName ?? j.kind} · replaced by {j.supersededBy?.slice(0, 8)}
                   </TableCell>
                 </TableRow>
@@ -135,6 +136,7 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
                   </TableCell>
                   <TableCell>{formatDuration(j.durationMs)}</TableCell>
                   <TableCell>{credits(j.cost)}</TableCell>
+                  <TableCell>{j.triangleCount !== null ? j.triangleCount.toLocaleString() : j.status === "succeeded" ? "not yet measured" : "—"}</TableCell>
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     {j.status === "failed" && (
                       <Button
@@ -300,6 +302,8 @@ export default function RenderQueue() {
           <Skeleton className="h-40 w-full" />
         ) : flat.error ? (
           <p role="alert">{flat.error.message}</p>
+        ) : !flat.data?.length ? (
+          <p className="border rounded-md p-6 text-sm text-muted-foreground">No jobs yet. Dress a blockout in the Studio to queue one job per object.</p>
         ) : (
           <Table>
             <TableHeader>

@@ -345,6 +345,8 @@ export interface JobChild {
   supersededBy: string | null;
   error: string | null;
   createdAt: string;
+  /** Triangles dress measured on the output; null until measured. */
+  triangleCount: number | null;
 }
 export interface JobSceneGroup {
   sceneId: string | null;

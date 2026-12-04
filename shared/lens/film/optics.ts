@@ -14,9 +14,14 @@ import {
 import { aspectValue, type CameraParams, type LedWallParams } from "./schema";
 
 /**
- * Sensor gates in millimetres. Values are the manufacturers' published
- * recording-area dimensions as recalled for this build; docs/lenses.md lists
- * them as needing verification against the current datasheets before release.
+ * Sensor gates in millimetres. Checked in December 2026 against secondary
+ * sources and, for the ARRI formats, against photosite counts times pitch:
+ * ALEXA Mini LF open gate 4448 × 3096 at 8.25 µm = 36.70 × 25.54 mm;
+ * ALEXA 35 open gate 4608 × 3164 at 6.075 µm = 27.99 × 19.22 mm. Super 35
+ * 4-perf is the SMPTE camera aperture (0.980 × 0.735 in); Micro Four Thirds
+ * is the standard's 17.3 × 13.0 mm. Manufacturers' own datasheet pages could
+ * not be fetched from the build environment, so docs/lenses.md keeps a
+ * reminder to confirm them there before release.
  */
 export const sensorFormats = [
   { name: "Full frame 3:2", width: 36, height: 24 },

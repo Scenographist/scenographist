@@ -149,28 +149,42 @@ function BriefBox({ projects }: { projects: Project[] }) {
   );
 }
 
-function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error | null }) {
-  const firstFailed = data?.failedJobs.scenes.find((s) => s.sceneId)?.sceneId;
-  const entry = (label: string, count: number | null | undefined, href: string | null) => (
-    <div className="border rounded-md p-3 flex-1 min-w-40">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      {count === null ? (
-        <p className="text-sm font-mono text-muted-foreground" title="Arrives with review links (#19)">Not available yet</p>
-      ) : href ? (
-        <Link href={href} className="text-2xl font-mono underline-offset-4 hover:underline">{count ?? "–"}</Link>
-      ) : (
-        <span className="text-2xl font-mono">{count ?? "–"}</span>
-      )}
-    </div>
-  );
+export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error | null }) {
+  type Scenes = { sceneId: string | null; title: string | null; count: number }[];
+  // Each entry is a link: one scene opens it; several list each scene.
+  const entry = (label: string, count: number | null | undefined, scenes: Scenes | undefined, allHref: string | null) => {
+    const linked = (scenes ?? []).filter((s): s is Scenes[number] & { sceneId: string } => !!s.sceneId);
+    const href = allHref ?? (linked.length === 1 ? `/studio/${linked[0].sceneId}` : null);
+    return (
+      <div className="border rounded-md p-3 flex-1 min-w-40" data-testid={`needs-${label.split(" ")[0].toLowerCase()}`}>
+        <p className="text-xs text-muted-foreground">{label}</p>
+        {count === null ? (
+          <p className="text-sm font-mono text-muted-foreground" title="Arrives with review links (#19)">Not available yet</p>
+        ) : count && href ? (
+          <Link href={href} className="text-2xl font-mono underline-offset-4 hover:underline">{count}</Link>
+        ) : (
+          <span className="text-2xl font-mono">{count ?? "–"}</span>
+        )}
+        {count ? (
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {linked.slice(0, 4).map((s) => (
+              <li key={s.sceneId}>
+                <Link href={`/studio/${s.sceneId}`} className="hover:underline">{s.title ?? s.sceneId.slice(0, 8)} · {s.count}</Link>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    );
+  };
   if (error) return <p role="alert" className="text-sm text-destructive">Needs you: {error.message}</p>;
   return (
     <section aria-label="Needs you" className="space-y-2">
       <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Needs you</h2>
       <div className="flex flex-wrap gap-3">
-        {entry("Review links awaiting a decision", data ? data.reviews?.count ?? null : undefined, null)}
-        {entry("Comments unresolved", data ? data.comments?.count ?? null : undefined, null)}
-        {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.count ? (firstFailed && data.failedJobs.scenes.length === 1 ? `/studio/${firstFailed}` : "/queue?status=failed") : null)}
+        {entry("Review links awaiting a decision", data ? data.reviews?.count ?? null : undefined, data?.reviews?.scenes, null)}
+        {entry("Comments unresolved", data ? data.comments?.count ?? null : undefined, data?.comments?.scenes, null)}
+        {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.scenes, data && data.failedJobs.scenes.length > 1 ? "/queue?status=failed" : null)}
       </div>
     </section>
   );

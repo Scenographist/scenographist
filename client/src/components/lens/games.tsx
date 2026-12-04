@@ -1,5 +1,6 @@
 // Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
@@ -8,7 +9,11 @@ import type { SceneObject } from "@shared/scene";
 import { gamesSettings, platformBudgets, platformTargets, type GamesSettings } from "@shared/lens/games/schema";
 import {
   coverClass,
+  eyeLineOfSight,
   isWalkable,
+  jobTriangleCounts,
+  objectBudgets,
+  openingSize,
   kitPieces,
   lodTriangleCounts,
   pathTrace,
@@ -18,7 +23,8 @@ import {
   walkableSurfaces,
 } from "@shared/lens/games/metrics";
 import { colliders, stepCapsule } from "@shared/lens/games/collision";
-import type { Vec3 } from "@shared/lens/geometry";
+import { openingType, type Vec3 } from "@shared/lens/geometry";
+import type { JobSceneGroup } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
@@ -28,14 +34,35 @@ import { useViewportBridge, viewportBridge } from "@/components/studio/viewport-
 import { Footprints, NumberField, PlanSvg, Section, assetUrl, pts, setSetting, uploadBlob, useOverlay } from "./common";
 
 const CORAL = 0xf0806a;
+// One analysis overlay at a time; metric issues are always outlined.
 const overlays = {
+  none: "None",
   walkable: "Walkable",
-  steep: "Too steep",
-  cover: "Cover",
+  steep: "Slope angle",
   colliders: "Collision",
-  metrics: "Metric issues",
+  los: "Line of sight",
+  cover: "Cover height",
 } as const;
 type OverlayKey = keyof typeof overlays;
+function textSprite(text: string, color = "#f0806a") {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "rgba(15,23,42,0.85)";
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.fillStyle = color;
+    ctx.font = "bold 30px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 128, 32);
+  }
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }));
+  sprite.scale.set(1.2, 0.3, 1);
+  return sprite;
+}
+const isDoorObject = (o: SceneObject) => (o.kind === "opening" ? openingType(o) === "door" : /\bdoor/i.test(o.role) || /\bdoor/i.test(o.name));
 function boxEdges(o: Pick<SceneObject, "position" | "rotation" | "size">, color: number, grow = 0.02) {
   const m = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(o.size.width + grow, o.size.height + grow, o.size.depth + grow)),
@@ -60,14 +87,40 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
   const save = (patch: Partial<GamesSettings>) => onEdit([setSetting("lens-games", { ...m, ...patch })]);
   const violations = useMemo(() => playerMetrics(scene.objects, m), [scene.objects, m]);
   const flagged = new Set(violations.flatMap((v) => v.objectIds));
-  const [shown, setShown] = useState<Set<OverlayKey>>(new Set<OverlayKey>(["metrics"]));
-  const toggle = (k: OverlayKey) => setShown((s) => (s.has(k) ? (s.delete(k), new Set(s)) : new Set(s).add(k)));
+  const [overlay, setOverlay] = useState<OverlayKey>("none");
+  const [losPoints, setLosPoints] = useState<{ x: number; z: number }[]>([]);
+  const los = useMemo(
+    () => (losPoints.length === 2 ? eyeLineOfSight(losPoints[0], losPoints[1], scene.objects.filter((o) => o.visible), m.eyeHeight) : null),
+    [losPoints, scene.objects, m.eyeHeight],
+  );
+  const names = new Map(scene.objects.map((o) => [o.id, o.name]));
   useOverlay(
     "games-overlays",
     () => {
       const g = new THREE.Group();
       const objects = scene.objects.filter((o) => o.visible);
-      if (shown.has("metrics")) for (const o of objects.filter((o) => flagged.has(o.id))) g.add(boxEdges(o, CORAL, 0.06));
+      for (const o of objects.filter((o) => flagged.has(o.id))) {
+        g.add(boxEdges(o, CORAL, 0.06));
+        if (isDoorObject(o)) {
+          const size = openingSize(o);
+          const label = textSprite(`${size.width.toFixed(2)} × ${size.height.toFixed(2)} m`);
+          label.position.set(o.position.x, o.position.y + o.size.height / 2 + 0.3, o.position.z);
+          label.name = `door-size-${o.id}`;
+          g.add(label);
+        }
+      }
+      const shown = new Set([overlay]);
+      if (shown.has("los") && los) {
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(los.from.x, los.from.y, los.from.z), new THREE.Vector3(los.to.x, los.to.y, los.to.z)]),
+          new THREE.LineBasicMaterial({ color: los.clear ? 0x34d399 : CORAL }),
+        );
+        g.add(line);
+        for (const id of los.blockers) {
+          const o = objects.find((x) => x.id === id);
+          if (o) g.add(boxEdges(o, CORAL, 0.08));
+        }
+      }
       if (shown.has("walkable")) for (const o of walkableSurfaces(objects).filter((o) => isWalkable(o, m))) g.add(topPlate(o, 0x34d399));
       if (shown.has("steep")) for (const o of objects.filter((o) => slopeAngle(o) > m.slopeLimit)) g.add(boxEdges(o, 0xef4444, 0.04));
       if (shown.has("cover"))
@@ -79,7 +132,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
         for (const c of colliders(objects)) g.add(boxEdges({ position: c.position, rotation: c.rotation, size: c.size }, c.visualOnly ? 0xa78bfa : 0x94a3b8, 0.01));
       return g;
     },
-    [scene.objects, shown, m],
+    [scene.objects, overlay, m, los],
   );
   // Kit snapping drives the viewport's translation snap.
   useEffect(() => {
@@ -115,13 +168,43 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
         <select aria-label="Platform target" className="border rounded-sm bg-background text-xs px-1 h-8" value={m.target} disabled={disabled} onChange={(e) => save({ target: e.target.value as GamesSettings["target"] })}>
           {platformTargets.map((t) => <option key={t}>{t}</option>)}
         </select>
+      </div>
+      <div role="radiogroup" aria-label="Overlay" className="flex flex-wrap gap-1">
         {(Object.keys(overlays) as OverlayKey[]).map((k) => (
-          <Button key={k} size="sm" variant={shown.has(k) ? "default" : "ghost"} aria-pressed={shown.has(k)} onClick={() => toggle(k)}>
+          <Button
+            key={k}
+            size="sm"
+            role="radio"
+            variant={overlay === k ? "default" : "ghost"}
+            aria-checked={overlay === k}
+            onClick={() => {
+              setOverlay(k);
+              setLosPoints([]);
+            }}
+          >
             {overlays[k]}
           </Button>
         ))}
       </div>
+      {overlay === "los" && (
+        <div className="space-y-1" data-testid="line-of-sight">
+          <p className="text-xs text-muted-foreground">Click two points on the plan. Both eyes stand {m.eyeHeight} m above the surface under them.</p>
+          <PlanSvg scene={scene} label="Line of sight plan" className="w-full h-40 border rounded-sm" onClick={(p) => setLosPoints((l) => (l.length >= 2 ? [p] : [...l, p]))}>
+            <Footprints objects={scene.objects} highlight={new Set(los?.blockers ?? [])} />
+            {losPoints.map((p, i) => (
+              <circle key={i} cx={p.x} cy={p.z} r={0.15} fill="#6ee7b7" />
+            ))}
+            {los && <line x1={los.from.x} y1={los.from.z} x2={los.to.x} y2={los.to.z} stroke={los.clear ? "#34d399" : "#f0806a"} strokeWidth={0.06} />}
+          </PlanSvg>
+          {los && (
+            <p className={los.clear ? "text-xs text-emerald-300" : "text-xs text-[#f0806a]"} data-testid="los-result">
+              {los.clear ? "Clear" : `Blocked by ${los.blockers.map((id) => names.get(id) ?? id).join(", ")}`} · {Math.hypot(los.to.x - los.from.x, los.to.z - los.from.z).toFixed(2)} m
+            </p>
+          )}
+        </div>
+      )}
       <BudgetStrip target={m.target} />
+      <ObjectBudgetList scene={scene} m={m} onSelect={onSelect} disabled={disabled} save={save} />
       <Section title={violations.length ? `${violations.length} metric issue${violations.length > 1 ? "s" : ""}` : "Player metrics"}>
         {violations.length ? (
           <ul className="space-y-1" data-testid="metric-violations">
@@ -324,6 +407,113 @@ async function exportGlb(root: THREE.Object3D) {
   const result = await new GLTFExporter().parseAsync(root, { binary: true });
   return new Blob([result as ArrayBuffer], { type: "model/gltf-binary" });
 }
+/** Simplify an object's model in the browser, upload each level and store the keys. */
+async function makeLodsFor(
+  object: SceneObject,
+  m: GamesSettings,
+  save: (p: Partial<GamesSettings>) => void,
+  toast: ReturnType<typeof useToast>["toast"],
+) {
+  try {
+    const res = await fetch(assetUrl(object.asset!), { credentials: "include" });
+    if (!res.ok) throw new Error(`Asset HTTP ${res.status}`);
+    const gltf = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
+    const base = countTriangles(gltf.scene);
+    const targets = lodTriangleCounts(base).slice(1);
+    const keys: string[] = [];
+    for (const target of targets) {
+      const copy = gltf.scene.clone(true);
+      const meshes: THREE.Mesh[] = [];
+      copy.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+      });
+      for (const mesh of meshes) {
+        const g = mesh.geometry.clone();
+        g.deleteAttribute("normal");
+        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+        const remove = Math.floor(g.attributes.position.count * (1 - target / Math.max(1, base)));
+        mesh.geometry = tris > 4 && remove > 0 ? await new SimplifyModifier().modify(g, remove) : g;
+        mesh.geometry.computeVertexNormals();
+      }
+      keys.push(await uploadBlob(await exportGlb(copy), "model/gltf-binary"));
+    }
+    save({ lods: { ...m.lods, [object.id]: keys } });
+    toast({ title: "LODs made", description: `${object.name}: ${keys.length} levels at ${targets.map((t) => t.toLocaleString()).join(", ")} triangles` });
+  } catch (e) {
+    toast({ title: "LODs failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+  }
+}
+
+/**
+ * Per-object triangle budget. The count dress stored on the object's job is
+ * used when there is one, so it matches the queue; otherwise the browser's.
+ */
+export function ObjectBudgetList({
+  scene,
+  m,
+  onSelect,
+  disabled,
+  save,
+}: {
+  scene: PanelProps["scene"];
+  m: GamesSettings;
+  onSelect: PanelProps["onSelect"];
+  disabled: boolean;
+  save: (p: Partial<GamesSettings>) => void;
+}) {
+  const { toast } = useToast();
+  const { stats } = useViewportBridge();
+  const [busy, setBusy] = useState<string | null>(null);
+  const hasAssets = scene.objects.some((o) => o.asset);
+  const jobs = useQuery<JobSceneGroup>({ queryKey: [`/api/scenes/${scene.id}/jobs`], enabled: hasAssets, retry: false });
+  const rows = useMemo(
+    () =>
+      objectBudgets(
+        scene.objects,
+        platformBudgets[m.target].triangles,
+        jobTriangleCounts(jobs.data?.jobs ?? []),
+        new Map(Array.from(stats.entries()).map(([id, s]) => [id, s.triangles])),
+      ),
+    [scene.objects, m.target, jobs.data, stats],
+  );
+  if (!rows.length) return null;
+  return (
+    <Section title="Per-object budget">
+      <ul className="text-xs space-y-1" data-testid="object-budgets">
+        {rows.map((r) => (
+          <li key={r.objectId} className="flex items-center gap-2" data-over={r.over}>
+            <button className="hover:underline text-left flex-1 truncate" onClick={() => onSelect(r.objectId, false)}>
+              {r.name}
+            </button>
+            <span className={r.over ? "text-[#f0806a] font-mono" : "font-mono"} title={r.source === "job" ? "Stored by dress" : r.source === "browser" ? "Measured in this browser" : undefined}>
+              {r.triangles === null ? "not yet measured" : `${r.triangles.toLocaleString()} / ${r.share.toLocaleString()}`}
+            </span>
+            <ProvenanceTag value={r.provenance} />
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled || busy !== null}
+              onClick={async () => {
+                const o = scene.objects.find((x) => x.id === r.objectId);
+                if (!o) return;
+                setBusy(o.id);
+                try {
+                  await makeLodsFor(o, m, save, toast);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === r.objectId ? "Making…" : "Make LODs"}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[10px] text-muted-foreground">Each object's share is the {m.target} triangle budget split evenly across generated objects.</p>
+    </Section>
+  );
+}
+
 function LodTools({
   scene,
   selected,
@@ -371,32 +561,7 @@ function LodTools({
   const make = async () => {
     setBusy(true);
     try {
-      const res = await fetch(assetUrl(object.asset!), { credentials: "include" });
-      if (!res.ok) throw new Error(`Asset HTTP ${res.status}`);
-      const gltf = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
-      const base = countTriangles(gltf.scene);
-      const targets = lodTriangleCounts(base).slice(1);
-      const keys: string[] = [];
-      for (const target of targets) {
-        const copy = gltf.scene.clone(true);
-        const meshes: THREE.Mesh[] = [];
-        copy.traverse((o) => {
-          if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
-        });
-        for (const mesh of meshes) {
-          const g = mesh.geometry.clone();
-          g.deleteAttribute("normal");
-          const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
-          const remove = Math.floor(g.attributes.position.count * (1 - target / Math.max(1, base)));
-          mesh.geometry = tris > 4 && remove > 0 ? await new SimplifyModifier().modify(g, remove) : g;
-          mesh.geometry.computeVertexNormals();
-        }
-        keys.push(await uploadBlob(await exportGlb(copy), "model/gltf-binary"));
-      }
-      save({ lods: { ...m.lods, [object.id]: keys } });
-      toast({ title: "LODs made", description: `${keys.length} levels at ${targets.map((t) => t.toLocaleString()).join(", ")} triangles` });
-    } catch (e) {
-      toast({ title: "LODs failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+      await makeLodsFor(object, m, save, toast);
     } finally {
       setBusy(false);
     }

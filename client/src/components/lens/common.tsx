@@ -92,6 +92,15 @@ export function useSun(sun: SunLight | null) {
   }, [key]);
 }
 
+function toPlan(svg: SVGSVGElement, clientX: number, clientY: number): Vec2 | null {
+  const pt = svg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const m = svg.getScreenCTM();
+  if (!m) return null;
+  const p = pt.matrixTransform(m.inverse());
+  return { x: p.x, z: p.y };
+}
 /** A plan view in scene metres: x right, z down the page (so -Z is up). */
 export function PlanSvg({
   scene,
@@ -101,7 +110,10 @@ export function PlanSvg({
   onClick,
   className,
   fit = "bounds",
+  onPointer,
 }: {
+  /** Pointer down, move and up in plan metres, for dragging on the plan. */
+  onPointer?: (type: "down" | "move" | "up", p: Vec2) => void;
   fit?: "bounds" | "objects";
   scene: Scene;
   children?: ReactNode;
@@ -136,14 +148,31 @@ export function PlanSvg({
       onClick={
         onClick &&
         ((e) => {
-          const svg = e.currentTarget;
-          const pt = svg.createSVGPoint();
-          pt.x = e.clientX;
-          pt.y = e.clientY;
-          const m = svg.getScreenCTM();
-          if (!m) return;
-          const p = pt.matrixTransform(m.inverse());
-          onClick({ x: p.x, z: p.y });
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (p) onClick(p);
+        })
+      }
+      onPointerDown={
+        onPointer &&
+        ((e) => {
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (!p) return;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          onPointer("down", p);
+        })
+      }
+      onPointerMove={
+        onPointer &&
+        ((e) => {
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (p) onPointer("move", p);
+        })
+      }
+      onPointerUp={
+        onPointer &&
+        ((e) => {
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (p) onPointer("up", p);
         })
       }
     >

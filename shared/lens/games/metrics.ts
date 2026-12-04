@@ -10,7 +10,7 @@ import {
   openingType,
 } from "../geometry";
 import type { GamesSettings } from "./schema";
-import { colliders } from "./collision";
+import { colliders, surfaceHeight } from "./collision";
 
 export interface MetricViolation {
   kind: "narrow-door" | "low-door" | "gap-too-wide" | "gap-too-high";
@@ -197,4 +197,71 @@ export function snapPosition<T extends { x: number; z: number }>(p: T, grid: num
 /** LOD triangle targets: each level halves the one before. */
 export function lodTriangleCounts(lod0: number) {
   return [0, 1, 2, 3].map((level) => Math.max(1, Math.floor(lod0 / 2 ** level)));
+}
+/** Height of the walkable surface under a plan point (0 on the floor). */
+export function groundHeight(objects: SceneObject[], x: number, z: number) {
+  let top = 0;
+  for (const c of colliders(walkableSurfaces(objects))) {
+    const h = surfaceHeight(c, x, z);
+    if (h !== null && h > top) top = h;
+  }
+  return top;
+}
+/** Line of sight between two plan points, at eye height above the ground at each. */
+export function eyeLineOfSight(a: { x: number; z: number }, b: { x: number; z: number }, objects: SceneObject[], eyeHeight: number) {
+  const from = { x: a.x, y: groundHeight(objects, a.x, a.z) + eyeHeight, z: a.z };
+  const to = { x: b.x, y: groundHeight(objects, b.x, b.z) + eyeHeight, z: b.z };
+  return { from, to, ...lineOfSight(from, to, objects) };
+}
+export interface ObjectBudgetRow {
+  objectId: string;
+  name: string;
+  triangles: number | null;
+  /** "job" when dress stored the count, "browser" when measured here. */
+  source: "job" | "browser" | null;
+  share: number;
+  over: boolean;
+  provenance: SceneObject["provenance"];
+}
+/**
+ * Per-object triangle budget for objects with an asset. Each object's share
+ * is the platform's triangle budget split evenly across them (a working
+ * default). The count dress stored on the job wins over the browser's
+ * measurement, so the figure matches the queue and the Dress panel.
+ * Over-budget rows come first, then the largest.
+ */
+export function objectBudgets(
+  objects: SceneObject[],
+  budgetTriangles: number,
+  jobTriangles: Map<string, number>,
+  measured: Map<string, number>,
+): ObjectBudgetRow[] {
+  const withAsset = objects.filter((o) => o.asset);
+  const share = Math.floor(budgetTriangles / Math.max(1, withAsset.length));
+  return withAsset
+    .map((o) => {
+      const job = jobTriangles.get(o.id);
+      const seen = measured.get(o.id);
+      const triangles = job ?? (seen && seen > 0 ? seen : null);
+      return {
+        objectId: o.id,
+        name: o.name,
+        triangles,
+        source: job !== undefined ? ("job" as const) : triangles !== null ? ("browser" as const) : null,
+        share,
+        over: triangles !== null && triangles > share,
+        provenance: o.provenance,
+      };
+    })
+    .sort((a, b) => Number(b.over) - Number(a.over) || (b.triangles ?? -1) - (a.triangles ?? -1) || a.name.localeCompare(b.name));
+}
+/** Latest succeeded, current job's triangle count per object. */
+export function jobTriangleCounts(
+  jobs: { objectId: string | null; status: string; superseded: boolean; triangleCount: number | null; createdAt: string }[],
+) {
+  const out = new Map<string, number>();
+  const sorted = [...jobs].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const j of sorted)
+    if (j.objectId && j.status === "succeeded" && !j.superseded && j.triangleCount !== null) out.set(j.objectId, j.triangleCount);
+  return out;
 }
