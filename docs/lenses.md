@@ -172,7 +172,7 @@ without a data migration.
 | #18 | Geocoding | None. Cities are bundled with fixed UTC offsets; daylight saving is not applied. |
 | #18 | Front of furniture | The object's local +Z side. |
 | #18 | Route width and free space | 0.90 m route; free space per role: chair 0.6, table 0.75, sofa 0.45, bed 0.6, desk 0.9, cabinet 0.9, otherwise 0.45 m. |
-| #18 | Opening params | Read defensively (`type`, `hinge`, `swing`) until #7 fixes them. |
+| #18 | Door or window | #7's `opening` has no flag. A name or role saying "door" or "window" wins; otherwise a sill (`position.y − height/2`) above 0.3 m is a window. `hinge` and `swing` params are honoured if present; otherwise the door hinges at its start and swings into local +Z. |
 
 ## Seams with other issues
 

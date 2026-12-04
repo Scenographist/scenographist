@@ -1,3 +1,4 @@
+import { openingType } from "../../shared/lens/geometry";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetDatabase, registerUser, requestAs } from "./helpers";
 import { ops, read, sceneFor, obj } from "./lens-helpers";
@@ -124,5 +125,14 @@ describe("lens-arch setting", () => {
     const other = await registerUser("arch-other@example.test");
     expect((await requestAs(other, `/api/scenes/${scene.id}`)).status).toBe(404);
     expect((await ops(other, scene, [{ type: "set scene setting", key: "lens-arch", value }])).status).toBe(404);
+  });
+});
+
+describe("openings from #7", () => {
+  it("tells doors from windows by sill height when nothing names them", () => {
+    const base = { params: {}, name: "Opening", role: "", size: { width: 1, depth: 0.2, height: 2.1 } };
+    expect(openingType({ ...base, position: { x: 0, y: 1.05, z: 0 } })).toBe("door");
+    expect(openingType({ ...base, size: { width: 1, depth: 0.2, height: 1.2 }, position: { x: 0, y: 1.5, z: 0 } })).toBe("window");
+    expect(openingType({ ...base, name: "Window W1", position: { x: 0, y: 1.05, z: 0 } })).toBe("window");
   });
 });

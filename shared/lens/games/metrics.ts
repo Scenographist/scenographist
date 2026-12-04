@@ -7,6 +7,7 @@ import {
   planGap,
   segmentHitsObject,
   type Vec3,
+  openingType,
 } from "../geometry";
 import type { GamesSettings } from "./schema";
 import { colliders } from "./collision";
@@ -20,9 +21,7 @@ export interface MetricViolation {
 }
 const fmt = (v: number) => `${v.toFixed(2)} m`;
 const isDoor = (o: SceneObject) =>
-  o.kind === "opening"
-    ? (o.params as { type?: string }).type !== "window"
-    : /\bdoor/i.test(o.role) || /\bdoor/i.test(o.name);
+  o.kind === "opening" ? openingType(o) === "door" : /\bdoor/i.test(o.role) || /\bdoor/i.test(o.name);
 /** Clear width of an opening is the larger plan dimension; depth is the wall. */
 export function openingSize(o: Pick<SceneObject, "size">) {
   return { width: Math.max(o.size.width, o.size.depth), height: o.size.height };
