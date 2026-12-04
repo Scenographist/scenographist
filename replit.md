@@ -45,6 +45,7 @@ worker/
 │   ├── assets.ts         # R2 upload and download
 │   ├── dress.ts          # Per-object generation, candidates, estimate (#9)
 │   ├── takes.ts          # Take tree, restore, branch, approve, diff (#10)
+│   ├── commands.ts       # Command rail: propose, apply, undo (#11)
 │   └── billing.ts        # Stripe checkout, portal, products, webhook
 ├── services/
 │   ├── generation.ts     # Workers AI, prompt building, R2 storage
@@ -55,6 +56,8 @@ worker/
 │   ├── pricing.ts        # Credit unit, price table, estimate (#9)
 │   ├── providers.ts      # Provider register and status check (#8)
 │   ├── takes.ts          # createTake, restore, branch (#10)
+│   ├── dress.ts          # One object's job: prompt, provider, candidates (#9)
+│   ├── sceneCommands.ts  # Rail planner, model call, apply, undo (#11)
 │   └── stripe.ts         # Stripe REST client, webhook verification
 ├── durable/
 │   └── GenerationJob.ts  # Polls a long-running 3D job via alarms
@@ -67,6 +70,7 @@ shared/breakdown.ts       # Brief rows, source verification, deterministic layou
 shared/blockout-geometry.ts # Footprint, tallest point, snapping (#7)
 shared/dress.ts           # Job type, fit, dress settings (#9)
 shared/takes.ts           # Take types, diffScenes, summarise (#10)
+shared/scene-tools.ts     # Scene operations as typed tools (#11, #21)
 migrations/               # D1 schema migrations
 seeds/dev.sql             # Local development seed data
 ```
@@ -205,6 +209,24 @@ take is backfilled on first list. `scene.settings.takes` holds `currentTakeId`,
 The one-line change is written in code (for example "lowered ring truss 1.5 m");
 moves and size changes under 0.05 m are not listed. Takes never start a
 generation job. Panel: `T` (top bar, command palette), `⇧T` saves a take.
+
+### Command rail (#11)
+
+- `POST /api/scenes/:id/commands/propose` `{instruction, mentions?}` — rate-limited (`RL_GENERATION`); calls Workers AI (`@cf/meta/llama-3.1-8b-instruct`, JSON mode) and returns `{revision, rows, discarded}`. Rows are `operation` (object, before/after values, `credits`, `free`), `choice` (an ambiguous phrase and its candidate objects) or `blocked` (the shared validator's typed violation as the reason). Nothing is saved. A failed or unusable model reply is 503 with no rows; there is no fallback guess.
+- `POST /api/scenes/:id/commands/apply` `{instruction, calls}` — re-plans and prices the selected calls against the scene as it is now (costs, before values and provenance from the client are ignored; unknown fields are 400), sends the operations as one batch with source `rail`, starts one job per regenerate row through the jobs service, saves one take with `createTake`, and records a `scene_commands` row with the batch revision. 422 with the violation if any call is refused; 503 before any write if a regenerate provider is not configured.
+- `GET /api/scenes/:id/commands` — the last 50 rail commands.
+- `POST /api/commands/:id/undo` — rebuilds the scene before the batch from the latest earlier take plus the operation log, and sends the inverse (position, size, rotation, material, removed/added objects) as one new `rail` batch. A second undo is 409, as is a command whose batch has left the capped log. Credits spent on regenerate rows are not refunded.
+
+Tools (`shared/scene-tools.ts`, lengths in metres, rotations in degrees):
+`move`, `resize`, `rotate`, `set material`, `add` (a grey blockout primitive),
+`remove` wrap the matching scene operation and are free; `regenerate` starts a
+new candidate for an object (draft or final) and is priced from
+`worker/services/pricing.ts`. Each tool has a strict zod schema and a
+hand-written JSON Schema that a test keeps in agreement; the model and the
+apply route read the same registry. Client: the rail is one input line at the
+bottom of the viewport (`C` or the command palette); `@` picks an object, `/`
+lists the palette's actions, checked rows draw a dashed ghost, and Apply writes
+a Console line with an undo link.
 
 ### Blockout (#7)
 

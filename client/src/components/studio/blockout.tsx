@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
-import { Viewport, type PlanDraw, type ViewportTool } from "./viewport";
+import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 
 const toolKeys: Record<BlockoutKind, string> = {
   wall: "shift+w",
@@ -85,6 +85,7 @@ export function BlockoutWorkspace({
   assetUrl,
   onDress,
   estimate,
+  extras,
 }: {
   scene: Scene;
   selected: string[];
@@ -95,6 +96,8 @@ export function BlockoutWorkspace({
   assetUrl: (key: string) => string;
   onDress: () => void;
   estimate?: ReactNode;
+  /** Viewport overlays, e.g. the command rail's ghosts (#11). */
+  extras?: ViewportExtras;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const settings = blockoutSettings(scene);
@@ -126,6 +129,7 @@ export function BlockoutWorkspace({
     disabled,
     assetUrl,
     transformLocked: settings.structureLocked,
+    extras,
   };
   return (
     <div className="flex flex-col h-full">

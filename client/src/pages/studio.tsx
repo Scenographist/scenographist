@@ -15,7 +15,13 @@ import { Outliner } from "@/components/studio/outliner";
 import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
-import { StudioConsole } from "@/components/studio/console";
+import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
+import {
+  CommandRail,
+  type Applied,
+  type CommandRailHandle,
+} from "@/components/studio/command-rail";
+import type { ViewportExtras } from "@/components/studio/viewport";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
@@ -76,10 +82,29 @@ export default function Studio() {
       setHeaderActions({});
     };
   }, [id, setHeaderActions]);
+  // Command rail (#11): ghosts for checked rows and Console lines with undo.
+  const rail = useRef<CommandRailHandle>(null),
+    [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
+    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
+    [undone, setUndone] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setRailRows([]);
+    setGhosts(undefined);
+  }, [id]);
+  useEffect(
+    () =>
+      registerShortcut({
+        id: "command-rail",
+        label: "Command rail",
+        key: "c",
+        run: () => rail.current?.focus(),
+      }),
+    [],
+  );
   const sceneJobs = useSceneJobs(id),
     [dressAll, setDressAll] = useState(false),
     measuredJobs = useRef(new Set<string>());
-  const extras = useMemo(
+  const progress = useMemo(
     () =>
       query.data && sceneJobs.data
         ? progressExtras(query.data, sceneJobs.data.jobs)
@@ -272,6 +297,53 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  const dressProgress = mode === "Dress" ? progress : undefined;
+  const extras: ViewportExtras | undefined =
+    dressProgress && ghosts
+      ? (context) => {
+          const a = dressProgress(context),
+            b = ghosts(context);
+          return () => {
+            a?.();
+            b?.();
+          };
+        }
+      : (dressProgress ?? ghosts);
+  const undo = (commandId: string) =>
+    void apiRequest("POST", `/api/commands/${commandId}/undo`, {})
+      .then(() => {
+        setUndone((set) => new Set(set).add(commandId));
+        setRailRows((rows) => [
+          ...rows,
+          { time: new Date().toISOString(), message: "Undid rail command", failed: false },
+        ]);
+        void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
+      })
+      .catch((e: Error) =>
+        setRailRows((rows) => [
+          ...rows,
+          { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
+        ]),
+      );
+  const onApplied = (applied: Applied) =>
+    setRailRows((rows) => [
+      ...rows.slice(-49),
+      {
+        time: new Date().toISOString(),
+        message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
+        failed: false,
+        commandId: applied.command.id,
+        action: { label: "undo", run: () => undo(applied.command.id) },
+      },
+    ]);
+  const consoleRows = [
+    ...query.entries,
+    ...railRows.map(({ commandId, ...r }) =>
+      r.action && commandId && undone.has(commandId)
+        ? { ...r, action: { ...r.action, label: "undone", disabled: true } }
+        : r,
+    ),
+  ].sort((a, b) => a.time.localeCompare(b.time));
   const generate =
     mode === "Dress" && selectedObject ? (
       <DressControls
@@ -312,6 +384,7 @@ export default function Studio() {
           assetUrl={resolveAsset}
           onDress={() => setMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
+          extras={ghosts}
         />
       ) : (
         <Viewport
@@ -323,10 +396,16 @@ export default function Studio() {
           disabled={query.pending}
           assetUrl={resolveAsset}
           transformLocked={blockoutSettings(scene).structureLocked}
-          extras={mode === "Dress" ? extras : undefined}
+          extras={extras}
           onMeasured={onMeasured}
         />
       )}
+      <CommandRail
+        ref={rail}
+        scene={scene}
+        onGhosts={(g) => setGhosts(() => g)}
+        onApplied={onApplied}
+      />
       {scene.objects.length === 0 && mode !== "Blockout" && (
         <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
           Empty scene · switch to Blockout (1) to draw primitives, or use + New
@@ -483,7 +562,7 @@ export default function Studio() {
         {dockOpen && (
           <div className="max-h-44 overflow-auto border-t">
             {dock === "Console" ? (
-              <StudioConsole rows={query.entries} />
+              <StudioConsole rows={consoleRows} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
                 <p role="alert">{jobs.error.message}</p>
