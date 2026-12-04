@@ -40,6 +40,15 @@ describe("player metrics", () => {
   it("changing the jump distance changes the flags", () => {
     expect(playerMetrics([platform("a", -4), platform("b", 4)], { ...m, jumpDistance: 4.5 })).toEqual([]);
   });
+  it("flags a lone platform above the jump, unless a lower surface is a step up", () => {
+    const lone = playerMetrics([platform("ledge", 0)], m);
+    expect(lone.map((v) => [v.kind, v.objectIds])).toEqual([["gap-too-high", ["ledge"]]]);
+    expect(lone[0].measured).toBeCloseTo(3, 9);
+    const ledge = obj("ledge", { position: { x: 0, y: 1, z: 0 }, size: { width: 4, depth: 4, height: 2 } });
+    const crate = obj("crate", { position: { x: 3, y: 0.5, z: 0 }, size: { width: 1, depth: 1, height: 1 } });
+    expect(playerMetrics([ledge], m).map((v) => v.kind)).toEqual(["gap-too-high"]);
+    expect(playerMetrics([ledge, crate], m)).toEqual([]);
+  });
   it("a platform reached by a ramp is not flagged", () => {
     const ramp = obj("ramp", { kind: "ramp", position: { x: 0, y: 1.5, z: 4 }, size: { width: 2, depth: 4, height: 3 } });
     expect(playerMetrics([platform("a", 0), ramp, platform("far", 20)], m).some((v) => v.objectIds[0] === "a")).toBe(false);

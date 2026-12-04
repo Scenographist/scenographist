@@ -504,7 +504,7 @@ export function Viewport({
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[300px]" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[300px] overflow-hidden" aria-label="Scene viewport">
       <div ref={host} className="absolute inset-0" />
       {bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
       {bridge.view && !bridge.view.aspect && bridge.view.label && (

@@ -100,7 +100,9 @@ export function PlanSvg({
   padding = 1,
   onClick,
   className,
+  fit = "bounds",
 }: {
+  fit?: "bounds" | "objects";
   scene: Scene;
   children?: ReactNode;
   label: string;
@@ -109,6 +111,7 @@ export function PlanSvg({
   className?: string;
 }) {
   const { width, depth } = scene.bounds;
+  const fitObjects = fit === "objects" && scene.objects.length > 0;
   const box = scene.objects.reduce(
     (b, o) => {
       for (const p of footprint(o)) {
@@ -119,7 +122,9 @@ export function PlanSvg({
       }
       return b;
     },
-    { x0: -width / 2, x1: width / 2, z0: -depth / 2, z1: depth / 2 },
+    fitObjects
+      ? { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }
+      : { x0: -width / 2, x1: width / 2, z0: -depth / 2, z1: depth / 2 },
   );
   const vb = [box.x0 - padding, box.z0 - padding, box.x1 - box.x0 + 2 * padding, box.z1 - box.z0 + 2 * padding];
   return (

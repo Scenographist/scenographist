@@ -45,9 +45,11 @@ registerKind("camera", {
   overlap: false,
   bounds: false,
 });
+// A curved wall's box encloses the stage it wraps, so pieces standing inside
+// the volume would read as overlaps: the wall takes part in the bounds check only.
 registerKind("led_wall", {
   params: ledWallParamsSchema,
-  overlap: true,
+  overlap: false,
   bounds: true,
 });
 

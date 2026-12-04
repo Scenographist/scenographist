@@ -127,6 +127,17 @@ describe("film lens operations", () => {
     const own = await ops(user, scene, [{ type: "set scene setting", key: "lens-film", value: { shots: [shot({ thumbnail: `users/${user.id}/x.png` })] } }], 1);
     expect(own.status).toBe(200);
   });
+  it("accepts a set piece standing inside an LED volume", async () => {
+    const { user, scene } = await sceneFor("film6@example.test", "film");
+    const wall = input("wall", {
+      kind: "led_wall",
+      params: { radius: 6, height: 4, arc: 180 },
+      position: { x: 0, y: 2, z: -3 },
+      size: { width: 12, depth: 6, height: 4 },
+    });
+    const platform = input("plat", { position: { x: 0, y: 0.25, z: 0 }, size: { width: 4, depth: 3, height: 0.5 } });
+    expect((await ops(user, scene, [{ type: "add", object: wall }, { type: "add", object: platform }])).status).toBe(200);
+  });
   it("another user's camera and shot operations return 404", async () => {
     const { scene } = await sceneFor("film5@example.test", "film");
     const other = await registerUser("film-other@example.test");

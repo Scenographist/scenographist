@@ -113,7 +113,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
     const op = addObject({
       kind: "camera",
       name: `Camera ${String.fromCharCode(65 + cameras.length)}`,
-      group: "set",
+      group: "cameras",
       params: defaultCamera,
       position: { x: 0, y: 1.6, z },
       size: { width: 0.2, depth: 0.32, height: 0.18 },

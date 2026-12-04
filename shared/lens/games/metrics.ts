@@ -76,7 +76,26 @@ export function playerMetrics(objects: SceneObject[], m: GamesSettings): MetricV
       .map((n) => ({ n, gap: planGap(box, boxOf(n)), dy: Math.abs(boxOf(n).max.y - box.max.y) }))
       .sort((a, b) => a.gap - b.gap);
     const nearest = neighbours[0];
-    if (!nearest) continue;
+    if (!nearest) {
+      // No raised neighbour: a lower surface within a jump (a crate) is a
+      // stepping stone; otherwise the floor is the only way up.
+      const step = surfaces.some(
+        (n) =>
+          n.id !== o.id &&
+          !elevated.includes(n) &&
+          planGap(box, boxOf(n)) <= m.jumpDistance + 1e-9 &&
+          box.max.y - boxOf(n).max.y <= m.jumpHeight + 1e-9,
+      );
+      if (!step)
+        out.push({
+          kind: "gap-too-high",
+          objectIds: [o.id],
+          measured: box.max.y,
+          limit: m.jumpHeight,
+          message: `${o.name} is ${fmt(box.max.y)} up with no way onto it (jump ${fmt(m.jumpHeight)})`,
+        });
+      continue;
+    }
     if (nearest.gap > m.jumpDistance + 1e-9)
       out.push({
         kind: "gap-too-wide",

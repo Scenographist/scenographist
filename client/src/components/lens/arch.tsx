@@ -89,6 +89,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
       <PlanSvg
         scene={scene}
         label="Dimensioned plan"
+        fit="objects"
         className="w-full h-72 bg-muted/30 rounded-sm"
         padding={1.5}
         onClick={

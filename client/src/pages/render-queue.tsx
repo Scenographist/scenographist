@@ -247,7 +247,7 @@ export default function RenderQueue() {
         setFilters((f) => ({ ...f, [key]: e.target.value }));
       }}
     >
-      <option value="">All {label}s</option>
+      <option value="">{label === "status" ? "Any status" : `All ${label}s`}</option>
       {values.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
       {filters[key] && !values.some((v) => v.value === filters[key]) && <option value={filters[key]}>{filters[key]}</option>}
     </select>
