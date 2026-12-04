@@ -12,6 +12,7 @@ import type { Quality } from "../shared/dress";
 import { findAdapter, type StartInput } from "./services/adapters";
 import type { ProviderId } from "./services/providers";
 import { ApiError } from "./lib/errors";
+import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 
 interface Base {
   jobId: string;
@@ -45,8 +46,61 @@ export interface WorldMessage extends Base {
   request: Record<string, unknown>;
   referenceKey?: string | null;
 }
-export type GenerationMessage = PromptMessage | ObjectMessage | WorldMessage;
+/**
+ * Image to blockout (#22): one reference image to a layout result (JSON in
+ * output_keys). The adapter for the GPU host is Deliverable 2; until one is
+ * registered the start route answers 503 and no message is sent.
+ */
+export interface ImageLayoutMessage extends Base {
+  kind: "image_layout";
+  provider: ProviderId;
+  sceneId: string;
+  request: { assetKey: string; scale: number };
+  referenceKey: string;
+}
+export type GenerationMessage =
+  | PromptMessage
+  | ObjectMessage
+  | WorldMessage
+  | ImageLayoutMessage;
 export type GenerationRequest = Omit<GenerationMessage, "jobId">;
+
+/**
+ * Every body on the generation queue: generation messages as above, plus the
+ * handoff package messages (#20), one file per message. Export messages never
+ * touch generation_jobs.
+ */
+export type QueueBody = GenerationMessage | ExportMessage;
+
+export async function handleQueueBatch(
+  batch: MessageBatch<QueueBody>,
+  env: Env,
+): Promise<void> {
+  const generation: Message<GenerationMessage>[] = [];
+  for (const message of batch.messages) {
+    const body = message.body;
+    if (body.kind === "export") {
+      try {
+        const outcome = await handleExportMessage(body, env);
+        // The final message waits for the file messages; when retries run out
+        // the last file message settles the package itself.
+        if (outcome === "retry" && message.attempts < MAX_START_ATTEMPTS)
+          message.retry({ delaySeconds: 5 * message.attempts });
+        else message.ack();
+      } catch (error) {
+        console.error(`Export message failed for ${body.packageId}:`, error);
+        if (message.attempts < MAX_START_ATTEMPTS)
+          message.retry({ delaySeconds: 10 * message.attempts });
+        else message.ack();
+      }
+    } else generation.push(message as Message<GenerationMessage>);
+  }
+  if (generation.length)
+    await handleGenerationBatch(
+      { ...batch, messages: generation } as MessageBatch<GenerationMessage>,
+      env,
+    );
+}
 
 /** Equals max_retries for the consumer in wrangler.toml; keep them together. */
 export const MAX_START_ATTEMPTS = 3;

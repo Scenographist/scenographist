@@ -73,6 +73,34 @@ type = "ratelimit"
 namespace_id = "1003"
 simple = { limit = 100, period = 60 }
 
+# Review links (#19). Keyed by link id + cf-connecting-ip. Password attempts
+# and comment posts use the strict limit; asset reads have their own, higher
+# limit sized for a 60-mesh take opened by three reviewers behind one address.
+[[unsafe.bindings]]
+name = "RL_REVIEW_STRICT"
+type = "ratelimit"
+namespace_id = "1004"
+simple = { limit = 10, period = 60 }
+
+[[unsafe.bindings]]
+name = "RL_REVIEW"
+type = "ratelimit"
+namespace_id = "1005"
+simple = { limit = 120, period = 60 }
+
+[[unsafe.bindings]]
+name = "RL_REVIEW_ASSETS"
+type = "ratelimit"
+namespace_id = "1006"
+simple = { limit = 600, period = 60 }
+
+# MCP tool traffic (#21), keyed by user, separate from RL_DEFAULT.
+[[unsafe.bindings]]
+name = "RL_MCP"
+type = "ratelimit"
+namespace_id = "1007"
+simple = { limit = 120, period = 60 }
+
 [[durable_objects.bindings]]
 name = "SCENE_GRAPH"
 class_name = "SceneGraph"

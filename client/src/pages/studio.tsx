@@ -26,6 +26,21 @@ import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { registerFromImagePanel } from "@/components/studio/from-image";
+import { MaterialPalette } from "@/components/studio/material-palette";
+import { ExplodeSlider } from "@/components/studio/part-view";
+import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { ExportDialog } from "@/components/export/ExportDialog";
+import { ViewpointEditor } from "@/components/review/viewpoint-editor";
+import type { CameraPose } from "@/components/studio/viewport";
+import { BuildSheet } from "@/components/build-sheet/BuildSheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
 import {
@@ -41,6 +56,8 @@ import {
 import { apiRequest } from "@/lib/queryClient";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
+// #22: the From image entry point lives in Blockout mode.
+registerFromImagePanel();
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
 const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
 const resolveAsset = (key: string) =>
@@ -57,7 +74,24 @@ export default function Studio() {
     [tool, setTool] = useState<ViewportTool>("select"),
     [dock, setDock] = useState("Scene"),
     [dockOpen, setDockOpen] = useState(true),
-    [projectId, setProjectId] = useState("");
+    [projectId, setProjectId] = useState(""),
+    [isolated, setIsolated] = useState<string | null>(null),
+    [hovered, setHovered] = useState<string | null>(null),
+    [explode, setExplode] = useState(0),
+    [shareOpen, setShareOpen] = useState(false),
+    [exportOpen, setExportOpen] = useState(false),
+    [buildSheetFor, setBuildSheetFor] = useState<string | null>(null),
+    [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
+  const pose = useRef<CameraPose | null>(null);
+  const openShare = useCallback(() => setShareOpen(true), []);
+  const openExport = useCallback(() => setExportOpen(true), []);
+  useShareShortcut(openShare);
+  useShortcut({
+    id: "studio-export",
+    label: "Export handoff package",
+    key: "mod+shift+e",
+    run: openExport,
+  });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   // A copied take link opens the scene with that take selected (#10).
   const linkedTake = new URLSearchParams(useSearch()).get("take");
@@ -127,6 +161,9 @@ export default function Studio() {
   const scene = query.data;
   useEffect(() => {
     setSelected([]);
+    setIsolated(null);
+    setHovered(null);
+    setExplode(0);
   }, [id]);
   useEffect(() => {
     if (scene)
@@ -200,14 +237,26 @@ export default function Studio() {
           </p>
         )}
       </div>
-      <Button
-        size="sm"
-        onClick={() =>
-          openNewScene({ projectId: scene?.projectId ?? projectId })
-        }
-      >
-        + New scene <kbd className="ml-2">N</kbd>
-      </Button>
+      <div className="flex items-center gap-2">
+        {id && scene && (
+          <>
+            <Button size="sm" variant="outline" onClick={openShare}>
+              Share
+            </Button>
+            <Button size="sm" variant="outline" onClick={openExport}>
+              Export
+            </Button>
+          </>
+        )}
+        <Button
+          size="sm"
+          onClick={() =>
+            openNewScene({ projectId: scene?.projectId ?? projectId })
+          }
+        >
+          + New scene <kbd className="ml-2">N</kbd>
+        </Button>
+      </div>
     </header>
   );
   if (!id)
@@ -374,7 +423,7 @@ export default function Studio() {
         onOpenChange={setTakesOpen}
         initialTakeId={linkedTake}
       />
-      {mode === "Blockout" ? (
+      {mode === "Blockout" && !isolated ? (
         <BlockoutWorkspace
           scene={scene}
           selected={selected}
@@ -399,6 +448,12 @@ export default function Studio() {
           transformLocked={blockoutSettings(scene).structureLocked}
           extras={extras}
           onMeasured={onMeasured}
+          goTo={goTo}
+          onCamera={(p) => (pose.current = p)}
+          isolatedId={isolated}
+          hoveredId={hovered}
+          explode={explode}
+          onDoubleSelect={setIsolated}
         />
       )}
       <CommandRail
@@ -416,7 +471,21 @@ export default function Studio() {
     </div>
   );
   const panelArea = (
-    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto">
+    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto space-y-2">
+      {isolated && (
+        <div className="flex items-center gap-3">
+          <ExplodeSlider value={explode} onChange={setExplode} />
+          <Button size="sm" variant="ghost" onClick={() => setIsolated(null)}>
+            Exit part view
+          </Button>
+        </div>
+      )}
+      {selected.length === 1 &&
+        scene.objects.find((o) => o.id === selected[0])?.kind !== "part" && (
+          <Button size="sm" variant="outline" onClick={() => setBuildSheetFor(selected[0])}>
+            Build sheet
+          </Button>
+        )}
       {panels.length
         ? panels.map((p) => (
             <p.component
@@ -490,6 +559,10 @@ export default function Studio() {
                   onSelect={choose}
                   onEdit={(ops) => void query.edit(ops)}
                   disabled={query.pending}
+                  isolated={isolated}
+                  onIsolate={setIsolated}
+                  hovered={hovered}
+                  onHover={setHovered}
                 />
               ) : mobilePanel === "Inspector" ? (
                 <Inspector
@@ -517,6 +590,10 @@ export default function Studio() {
                 onSelect={choose}
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}
+                isolated={isolated}
+                onIsolate={setIsolated}
+                hovered={hovered}
+                onHover={setHovered}
               />
             </ResizablePanel>
             <ResizableHandle withHandle />
@@ -541,7 +618,7 @@ export default function Studio() {
       </div>
       <div className="border-t">
         <div className="flex items-center gap-1 p-1">
-          {["Console", "Outputs", "Scene"].map((name) => (
+          {["Console", "Outputs", "Materials", "Viewpoints", "Scene"].map((name) => (
             <Button
               size="sm"
               variant={dock === name && dockOpen ? "secondary" : "ghost"}
@@ -568,6 +645,19 @@ export default function Studio() {
           <div className="max-h-44 overflow-auto border-t">
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
+            ) : dock === "Viewpoints" ? (
+              <ViewpointEditor
+                sceneId={scene.id}
+                camera={() => pose.current}
+                onGoTo={setGoTo}
+              />
+            ) : dock === "Materials" ? (
+              <MaterialPalette
+                scene={scene}
+                onEdit={(ops) => void query.edit(ops)}
+                onSelect={setSelected}
+                disabled={query.pending}
+              />
             ) : dock === "Outputs" ? (
               jobs.error ? (
                 <p role="alert">{jobs.error.message}</p>
@@ -582,6 +672,38 @@ export default function Studio() {
           </div>
         )}
       </div>
+      <ShareSheet
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        projectId={scene.projectId}
+        sceneId={scene.id}
+      />
+      <ExportDialog
+        scene={scene}
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+      />
+      <Sheet
+        open={!!buildSheetFor}
+        onOpenChange={(open) => !open && setBuildSheetFor(null)}
+      >
+        <SheetContent side="right" className="w-full sm:max-w-4xl overflow-auto">
+          <SheetHeader>
+            <SheetTitle>Build sheet</SheetTitle>
+          </SheetHeader>
+          {buildSheetFor && (
+            <BuildSheet
+              sceneId={scene.id}
+              objectId={buildSheetFor}
+              onSceneChanged={() =>
+                void client.invalidateQueries({
+                  queryKey: ["/api/scenes", scene.id],
+                })
+              }
+            />
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

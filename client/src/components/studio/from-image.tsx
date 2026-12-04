@@ -1,0 +1,250 @@
+/**
+ * #22 Deliverable 1: "From image" in Blockout mode. Upload one PNG, JPEG or
+ * WebP, show the cost line and wait for confirmation, start the layout job,
+ * then review the proposed grey primitives beside the source image. Apply
+ * sends only the checked ids; the server rebuilds geometry and tags it
+ * "visual only". Discard writes nothing.
+ */
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { Scene, SceneViolation } from "@shared/scene";
+import { IMAGE_LAYOUT_NOTICE } from "@shared/image-layout";
+import { CostLine } from "@/components/ui/cost-line";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { Button } from "@/components/ui/button";
+import { formatLength } from "@/lib/units";
+import { registerModePanel } from "./mode-panels";
+
+interface Proposed {
+  sourceId: string;
+  objectId: string;
+  name: string;
+  size: { width: number; depth: number; height: number };
+  confidence: number | null;
+  state: "ok" | "flagged" | "refused";
+  violations: SceneViolation[];
+}
+type State =
+  | { step: "empty" }
+  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"] }
+  | { step: "working"; key: string; preview: string; jobId?: string }
+  | { step: "done"; preview: string; jobId: string; objects: Proposed[] }
+  | { step: "failed"; message: string; preview?: string };
+
+/** GET /api/scenes/:id/image-layouts/estimate: price is null until a row exists (#9). */
+interface Estimate {
+  configured: boolean;
+  price: { credits: number; minutes: number } | null;
+  unit: string;
+}
+
+const ACCEPT = ["image/png", "image/jpeg", "image/webp"];
+
+async function errorText(res: Response) {
+  try {
+    return ((await res.json()) as { error?: string }).error ?? res.statusText;
+  } catch {
+    return res.statusText;
+  }
+}
+
+export function FromImage({ scene }: { scene: Scene }) {
+  const client = useQueryClient();
+  const [state, setState] = useState<State>({ step: "empty" });
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [applyError, setApplyError] = useState<SceneViolation[] | string | null>(null);
+
+  async function upload(file: File) {
+    if (!ACCEPT.includes(file.type))
+      return setState({ step: "failed", message: "Use a PNG, JPEG or WebP image." });
+    const res = await fetch("/api/assets", {
+      method: "POST",
+      headers: { "Content-Type": file.type },
+      body: file,
+      credentials: "include",
+    });
+    if (!res.ok) return setState({ step: "failed", message: await errorText(res) });
+    const { key } = (await res.json()) as { key: string };
+    const preview = URL.createObjectURL(file);
+    setState({ step: "confirm", key, preview });
+    const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
+    if (!est?.ok) return;
+    const { price } = (await est.json()) as Estimate;
+    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price } : s));
+  }
+
+  async function start(key: string, preview: string) {
+    setState({ step: "working", key, preview });
+    const res = await fetch(`/api/scenes/${scene.id}/image-layouts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assetKey: key }),
+      credentials: "include",
+    });
+    if (res.status === 503)
+      return setState({
+        step: "failed",
+        preview,
+        message: "Image layout is not configured for this workspace yet, so nothing was run and nothing was charged.",
+      });
+    if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
+    const { jobId } = (await res.json()) as { jobId: string };
+    setState({ step: "working", key, preview, jobId });
+  }
+
+  const jobId = state.step === "working" ? state.jobId : undefined;
+  useEffect(() => {
+    if (!jobId || state.step !== "working") return;
+    let stop = false;
+    const preview = state.preview;
+    const poll = async () => {
+      const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${jobId}`, { credentials: "include" });
+      if (stop) return;
+      if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
+      const body = (await res.json()) as { status: string; error: string | null; objects: Proposed[] };
+      if (body.status === "succeeded") {
+        setChecked(new Set(body.objects.filter((o) => o.state !== "refused").map((o) => o.sourceId)));
+        setState({ step: "done", preview, jobId, objects: body.objects });
+      } else if (body.status === "failed")
+        setState({ step: "failed", preview, message: body.error ?? "The layout job failed." });
+      else setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => {
+      stop = true;
+    };
+  }, [jobId, scene.id]);
+
+  async function apply(id: string) {
+    setApplyError(null);
+    const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${id}/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseRevision: scene.revision, objectIds: Array.from(checked) }),
+      credentials: "include",
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string; details?: SceneViolation[] };
+      return setApplyError(Array.isArray(body.details) ? body.details : body.error ?? "Apply refused");
+    }
+    await client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
+    setState({ step: "empty" });
+  }
+
+  return (
+    <section aria-label="From image" className="space-y-2 text-xs font-mono">
+      <h3 className="uppercase tracking-wider">From image</h3>
+      <p className="text-muted-foreground">{IMAGE_LAYOUT_NOTICE}</p>
+      {state.step === "empty" && (
+        <label
+          className="block border border-dashed p-4 text-center cursor-pointer"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const file = e.dataTransfer.files[0];
+            if (file) void upload(file);
+          }}
+        >
+          Drop one reference image, or choose a file
+          <input
+            type="file"
+            aria-label="Reference image"
+            accept={ACCEPT.join(",")}
+            className="sr-only"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void upload(file);
+            }}
+          />
+        </label>
+      )}
+      {state.step === "confirm" && (
+        <div className="space-y-2">
+          <img src={state.preview} alt="Reference" className="max-h-32" />
+          {state.price ? (
+            <CostLine state="known" amount={state.price.credits} unit="credits" />
+          ) : (
+            <CostLine state="unavailable" />
+          )}
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => start(state.key, state.preview)}>
+              Make blockout
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {state.step === "working" && <p role="status">Reading the image into objects…</p>}
+      {state.step === "failed" && (
+        <div role="alert" className="space-y-2">
+          <p>{state.message}</p>
+          <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>
+            Start over
+          </Button>
+        </div>
+      )}
+      {state.step === "done" && (
+        <div className="flex gap-3">
+          <img src={state.preview} alt="Reference" className="max-h-40 w-1/3 object-contain" />
+          <div className="flex-1 space-y-1">
+            <ul>
+              {state.objects.map((o) => (
+                <li key={o.sourceId} className={`flex items-center gap-2 ${o.state === "flagged" ? "text-amber-500" : ""}`}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Include ${o.name}`}
+                    disabled={o.state === "refused"}
+                    checked={checked.has(o.sourceId)}
+                    onChange={(e) => {
+                      const next = new Set(checked);
+                      if (e.target.checked) next.add(o.sourceId);
+                      else next.delete(o.sourceId);
+                      setChecked(next);
+                    }}
+                  />
+                  <span className="inline-block h-3 w-3 bg-zinc-500" aria-hidden />
+                  <span className="flex-1">{o.name}</span>
+                  <span>
+                    {formatLength(o.size.width)} × {formatLength(o.size.depth)} × {formatLength(o.size.height)}
+                  </span>
+                  <ProvenanceTag value="visual only" />
+                  {o.violations.length > 0 && <span title={o.violations.map((v) => v.message).join("; ")}>{o.state}</span>}
+                </li>
+              ))}
+            </ul>
+            {applyError && (
+              <div role="alert">
+                {typeof applyError === "string"
+                  ? applyError
+                  : applyError.map((v, i) => <p key={i}>{v.code}: {v.message}</p>)}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <Button size="sm" disabled={!checked.size} onClick={() => apply(state.jobId)}>
+                Apply {checked.size}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>
+                Discard
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+let disposeFromImage: (() => void) | null = null;
+/** Register "From image" as a Blockout panel for every discipline. Idempotent. */
+export function registerFromImagePanel() {
+  if (!disposeFromImage)
+    disposeFromImage = registerModePanel({
+      id: "blockout-from-image",
+      mode: "Blockout",
+      disciplines: ["stage", "film", "game", "architecture", "interior"],
+      component: FromImage,
+    });
+  return disposeFromImage;
+}

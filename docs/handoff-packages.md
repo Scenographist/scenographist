@@ -1,0 +1,120 @@
+# Handoff packages (#20)
+
+Packages are planned from a scene, frozen into `export_packages.snapshot`, and
+written by the queue consumer one file per message to R2 under
+`users/{userId}/exports/{packageId}/`. Every file is labelled `exact` or
+`visual only`: a file is `exact` only if every object drawn in it is exact.
+Generated objects are always drawn as measured boxes in CAD/BIM files; their
+meshes are never written into IFC or DXF. No export calls a provider or a
+Workers AI model, creates a generation job, or spends credits.
+
+## API
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/scenes/:id/exports/plan` `{kind, options}` | The exact file tree, sizes, fidelity, warnings and target badges. Writes nothing. |
+| `POST /api/scenes/:id/exports` | 202 `{id}`. Inserts the package and one `export_files` row per planned file, sends one queue message per file and a final message. `RL_GENERATION`. |
+| `GET /api/exports/:id` | Status (queued, running, succeeded, failed), error, and each file with its status and download URL. |
+| `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. |
+
+`kind` is `previs`, `stage`, `engine` or `bim`; `options.target` (`ue5`,
+`unity6`, `godot4`) applies to the Engine pack. `options.takeId` exports a
+take's stored snapshot (#10) instead of the live scene; a take of another
+scene or another account is 404. Each dialog shows a
+"Copy as curl" command for the create request.
+
+## Queue
+
+Export messages share the generation queue with `kind: "export"`. Bodies
+without `kind` are generation messages and run unchanged; dress (#9) owns the
+eventual union and adapter dispatch. A writer failure is deterministic, so the
+file is marked failed at once; when every file has finished the package is
+settled as succeeded, or failed with a message naming each failed file. The
+final message retries while files are pending, and the last file message also
+settles the package, so the final message running out of retries is harmless.
+Failures never touch `generation_jobs`. No second queue was needed (see spike).
+
+## Pack contents and target status
+
+Only `Built in` targets appear in a file tree; every other badge carries its
+reason. The table is `worker/services/export/targets.ts`.
+
+| Pack | Target | Status | Files | Fidelity |
+| --- | --- | --- | --- | --- |
+| Previs | USD scene (shared writer, #15) | Built in | `previs/scene.usda` (root, sublayers the others), `previs/layout.usda`, `previs/assets.usda` when a generated object exists | each layer states its mark in `customLayerData.scenographistProvenance`; the manifest uses the same mark |
+| Previs | Generated meshes | Built in | `models/{objectId}.glb` (copied from the object's stored GLB) | visual only |
+| Previs | Cameras and lights layers | Built in | `previs/cameras.usda` (`camerasUsda`, #15) when cameras exist; `previs/lights.usda` (fixtures as `SphereLight` + `ShapingAPI`, aimed at focus) when fixtures exist | cameras: every visible object; lights: the fixtures |
+| Previs | Shot list PDF | Built in | `previs/shot-list.pdf` (`shotListPdf`, #15) when shots exist | every visible object |
+| Previs | Camera plan PDF | Built in | `previs/plan.pdf` (`filmPlanPdf`, #15) | every visible object |
+| Previs | World plate (PLY/SPZ) | Built in | `previs/world/{objectId}.{ply,spz}`, copied from the world's stored `splatKey` (#12). No glTF splat file. | visual only |
+| Stage | Layout DXF | Built in | `stage/layout.dxf` | per objects drawn |
+| Stage | Cut list CSV | Built in | `cut-lists/{objectId}.csv`, registered by the build sheet (#24), one per piece | the piece's fidelity |
+| Stage | Ground plan and section at 1:50 (PDF) | Built in | `stage/ground-plan.pdf`, `stage/section.pdf` (`stagePlanPdf`, `stageSectionPdf`, #16) | plan: every visible object; section: the objects the CL cuts |
+| Stage | MVR with GDTF | Built in | `stage/rig.mvr` (`rigMvr`, #16) when fixtures exist; generic GDTF profiles inside | every visible object |
+| Engine | Scene layout GLB | Built in | `engine/scene.glb` | per objects drawn |
+| Engine | Generated meshes | Built in | `models/{objectId}.glb` | visual only |
+| Engine | Manifest JSON | Built in | `engine/manifest.json` (units metres, Y up, per-engine import note, per-object `fbx`, `lods`, `collision`) | per objects drawn |
+| Engine | FBX | Built in when present | `models/{objectId}.fbx`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
+| Engine | Collision meshes | Built in | `engine/collision.glb`, one `UCX_{objectId}` node per collider from `colliders()` (#17): box, or wedge for ramps | visual only if any collider comes from a generated object |
+| Engine | LODs | Built in | `engine/lods/{objectId}_lod{n}.glb`, copied from the keys #17 persists in `settings["lens-games"].lods` | visual only |
+| Engine | Separate textures | Soon | Textures stay embedded in each generated GLB | |
+| BIM | IFC4 | Built in | `bim/scene.ifc` | per objects drawn |
+| BIM | DXF (interim for DWG) | Built in | `bim/scene.dxf` | per objects drawn |
+| BIM | DWG | Desktop only | Proprietary binary; ODA/RealDWG are desktop SDKs and no Worker-side writer was found. Save the DXF as DWG. | |
+| BIM | Schedule CSV | Built in | `bim/schedule.csv`, `scheduleRows`/`scheduleCsv` from lens-arch (#18): furniture grouped by asset, else name, size and finish | exact only if every scheduled object is |
+| BIM | USDZ for AR | Built in when present | `models/{objectId}.usdz`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
+
+A copied file (mesh, variant, LOD, splat) is listed only when its key is under
+the owner's `users/{userId}/` prefix and exists in R2. Variants are found from
+the dress job row whose `r2_key` or `output_keys` holds the object's asset.
+
+Objects drawn are the visible objects that are not `part` nodes (#23) or worlds (#12). Objects
+with status `blockout` export as grey boxes at their size; the plan warns
+"N objects are still blockout and will export as grey boxes". IFC writes each
+object as an `IfcBuildingElementProxy` extruded box with
+`Pset_ScenographistProvenance` (Provenance, Status, Group, ScenographistId);
+generated objects are named "… (visual only)". DXF uses 3DFACE entities on
+layers `EXACT` and `VISUAL_ONLY`. CAD/BIM files are Z up: scene (x, y, z) maps
+to (x, −z, y); all lengths are metres.
+
+## Spike record (4 December 2026)
+
+All writers are hand-written TypeScript with no new dependency. Each compiles
+under `tsconfig.worker.json` and runs in the vitest Workers pool
+(`worker/test/exports.test.ts`, 18 tests passing, including reading the GLB,
+IFC, DXF, CSV and manifest back). Workers-pool timers do not advance during
+compute, so CPU and memory were measured in Node 22 on a 500-object fixture
+(the scene object cap), 20 runs per writer, heap growth without GC between
+runs as an upper bound on memory:
+
+| Format | Writer | Workers pool | CPU per file | Output | Heap (20 runs) | Outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+| GLB assembly | `glb.ts`, one shared cube + node per object | pass | 7.3 ms | 116 KiB | 1.2 MiB | Built in |
+| USD | `usda.ts`, text layers | pass | 2.7 ms (3 layers) | 318 KiB | 5.4 MiB | Built in |
+| USDZ | none | — | — | — | — | Soon: needs usdc + zip + validation |
+| FBX | none | — | — | — | — | Desktop only |
+| IFC4 | `ifc.ts`, STEP text | pass | 23.9 ms | 502 KiB | 20.0 MiB | Built in |
+| DWG | none | — | — | — | — | Desktop only; DXF (`dxf.ts`, 20.0 ms, 404 KiB, 22.7 MiB) ships as interim |
+| LOD generation | none | — | — | — | — | Soon (#17) |
+
+The largest writer stays far below the Workers 30 s default CPU limit and
+128 MB memory per isolate. Copying a generated GLB reads one object at a time
+into memory; a mesh larger than about 100 MB would not fit with its output and
+is an open question for #9's Final-quality outputs.
+
+FBX and USDZ from the 3D providers (checked against `worker/services/adapters.ts`
+on 4 December 2026): **Meshy** returns every entry of `model_urls` (its API
+lists `glb`, `fbx`, `obj`, `usdz`), and dress stores each as
+`{prefix}.{format}` in `output_keys`, so Meshy objects export FBX and USDZ.
+**Tripo** returns only `output.model_url` (GLB), so Tripo objects have no FBX
+or USDZ; the targets are listed only when the file exists. No conversion is
+done in a Worker.
+
+## Open
+
+- Tripo FBX/USDZ would need a Tripo convert task in the adapter (#9); not requested here.
+- Opening `rig.mvr` in Vectorworks Spotlight or Lightwright, and the USD layers in previs tools, is untested (#15, #16).
+- MVR's planned size uses fixed UUIDs; the written file can differ by a few bytes of deflate output.
+- Files are delivered individually under a prefix; there is no archive writer.
+- Live link tab reads `GET /api/live-links` (#21). Push and pull stay disabled until a tool add-on exists.
+- Claude Design prompt 14 artboards have not been produced.

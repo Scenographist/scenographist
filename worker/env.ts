@@ -19,12 +19,20 @@ export interface Env {
   AI: Ai;
   ASSETS: Fetcher;
 
-  GENERATION_QUEUE: Queue<import("./queue").GenerationMessage>;
+  GENERATION_QUEUE: Queue<import("./queue").QueueBody>;
   GENERATION_JOB: DurableObjectNamespace;
 
   RL_AUTH: RateLimiter;
   RL_GENERATION: RateLimiter;
   RL_DEFAULT: RateLimiter;
+  /** Review links (#19): strict limit for password attempts and comment posts. */
+  RL_REVIEW_STRICT: RateLimiter;
+  /** Review links (#19): reads of the take and threads. */
+  RL_REVIEW: RateLimiter;
+  /** Review links (#19): token-scoped asset reads, a separate higher limit. */
+  RL_REVIEW_ASSETS: RateLimiter;
+  /** MCP tool traffic (#21), kept off the web app's RL_DEFAULT budget. */
+  RL_MCP: RateLimiter;
 
   ENVIRONMENT: string;
 
@@ -57,6 +65,19 @@ export interface Env {
 export interface Variables {
   userId: string;
   user: SessionUser;
+  /** Set by the review-link authenticator (#19) instead of userId. */
+  review?: ReviewContext;
+  /** Set by the bearer authenticator (#21) alongside user and userId. */
+  apiToken?: { id: string; clientKind: string; sceneId: string | null };
+}
+
+/** A reviewer reached through a review link; never a signed-in user. */
+export interface ReviewContext {
+  linkId: string;
+  ownerId: string;
+  sceneId: string;
+  takeId: string | null;
+  access: "view" | "comment";
 }
 
 export interface SessionUser {

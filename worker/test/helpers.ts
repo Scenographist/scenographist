@@ -11,6 +11,18 @@ import app from "../index";
 /** Clear all data between tests. Order respects foreign keys. */
 export async function resetDatabase(): Promise<void> {
   const tables = [
+    "review_decisions",
+    "review_comments",
+    "review_viewpoints",
+    "review_links",
+    "export_files",
+    "export_packages",
+    "mcp_proposals",
+    "scene_links",
+    "api_tokens",
+    "build_dimension_checks",
+    "build_parts",
+    "build_pieces",
     "breakdowns",
     "scene_commands",
     "takes",
@@ -60,6 +72,17 @@ export async function requestAs(
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Cookie", user.cookie);
+  return request(path, { ...init, headers });
+}
+
+/** Issue a request carrying an API bearer token (MCP prefix only). */
+export async function requestWithBearer(
+  token: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
   return request(path, { ...init, headers });
 }
 

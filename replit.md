@@ -127,6 +127,11 @@ Routes:
 
 Google links an existing account by email only when Google reports the address verified. X's OAuth 2.0 user endpoint returns no email, so an X sign-in always creates its own account rather than guessing at a link.
 
+Two path prefixes use a different authenticator, listed in `AUTHENTICATORS` in `worker/middleware/auth.ts`. Their credentials are accepted nowhere else, and the session cookie is never consulted for them:
+
+- `/api/review/` — review-link tokens (#19). Tokens are stored as SHA-256 hashes and shown once at creation. A password-protected link is unlocked once (bcrypt) for a 12-hour HMAC grant signed with `SESSION_SECRET`. The authenticator sets a reviewer context, never a user id.
+- `/api/mcp` — API bearer tokens (#21), sent as `Authorization: Bearer <token>`. Create one with `POST /api/tokens {label, clientKind, sceneId?}` (Settings › Data Controls); it is shown once and only its SHA-256 is stored. Revoke with `DELETE /api/tokens/:id`. The token routes accept the session cookie only, so a token cannot mint another token, and a bearer token gets 401 on every route outside `/api/mcp`.
+
 ## Authorization
 
 Every user-owned table carries a `user_id` foreign key, and every query filters on it. Reading or mutating another user's record returns **404, not 403**, so endpoints cannot be used to confirm which ids exist.
@@ -138,6 +143,10 @@ Cloudflare rate-limit bindings, keyed by user id when authenticated and by `cf-c
 - Auth endpoints: 10/min
 - Generation endpoints: 30/min
 - Everything else: 100/min
+- Review links (`/api/review/*`, keyed by link id plus `cf-connecting-ip`): unlock and comment posts 10/min (`RL_REVIEW_STRICT`), reads 120/min (`RL_REVIEW`), asset reads 600/min (`RL_REVIEW_ASSETS`)
+- MCP (`/api/mcp`, keyed by user): 120/min (`RL_MCP`)
+
+`/api/review/*` and `/api/mcp` are excluded from the 100/min default, so reviewers and tool traffic never spend the web app's budget.
 
 Note that these use **fixed** windows, not sliding ones — a burst straddling a boundary is counted against two windows.
 
@@ -325,6 +334,39 @@ proportions, within 600 characters. `scene.settings.dress.triangleTarget` sets
 the budget bar (default 500,000).
 
 **Video and animation are unavailable.** The Express implementation ran an ffmpeg `zoompan` filter over a still image — a Ken Burns pan, not AI animation — and there is no ffmpeg on Workers. Rather than reproduce a feature that never did what its button implied, both endpoints return 503 with an explanation until a real image-to-video provider is wired up.
+
+### Review links (#19)
+
+- Owner (session): `POST/GET /api/scenes/:id/review-links`, `DELETE /api/review-links/:id`, `GET/PUT /api/scenes/:id/viewpoints`, `GET /api/scenes/:id/review` (threads and decisions), `GET /api/review-status` (latest decision per scene, links awaiting a decision, unresolved comments)
+- Anonymous, under `/api/review/:token/`: snapshot, unlock, comments, decision, assets (only keys referenced by the link's snapshot), live (presence over the scene Durable Object; scene operations are refused)
+- Until takes (#10) exist a link freezes the scene revision it was created from. See `docs/review-links.md`.
+
+### Handoff packages (#20)
+
+- `POST /api/scenes/:id/exports/plan` — file tree, sizes, exact / visual only labels and warnings, writing nothing
+- `POST /api/scenes/:id/exports` — `{kind: previs|stage|engine|bim, options: {target?: ue5|unity6|godot4}}`, 202 with a package id; one queue message per file on the generation queue (`kind: "export"`)
+- `GET /api/exports/:id`, `GET /api/exports/:id/files/*` — status and downloads, owner only
+- Files land in R2 under `users/{userId}/exports/{packageId}/`. Exports call no provider and spend no credits. Formats, badges and the spike record are in `docs/handoff-packages.md`.
+
+### MCP server (#21)
+
+- `POST /api/mcp` — remote MCP server (Streamable HTTP, protocol 2025-06-18, JSON responses, stateless). Tools: `list_scenes`, `get_scene`, `get_object`, `changes_since`, `submit_ops` and the operation tools in `shared/scene-tools.ts`. Lengths are metres; provenance is derived by the server.
+- `GET /api/live-links?sceneId=` — Live link state for Blender, Unreal Engine and Unity. See `docs/mcp.md`.
+
+### Image to blockout (#22)
+
+- `POST /api/scenes/:id/image-layouts` (503 "not configured" until a host adapter exists), `GET /api/scenes/:id/image-layouts/:jobId`, `POST /api/scenes/:id/image-layouts/:jobId/apply`
+- The result is a draft layout from one image, **not measured space**; every object created from it is "visual only". See `docs/image-layout.md`.
+
+### Parts and materials (#23)
+
+- `POST /api/scenes/:id/materials/init`, `POST /api/scenes/:id/materials/replace` (`dryRun` returns the count). The palette lives in `scene.settings["parts-materials"]`; all other part and material edits go through `POST /api/scenes/:id/ops`. See `docs/parts-materials.md`.
+
+### Build sheet (#24)
+
+- `GET /api/scenes/:id/objects/:objectId/build-sheet` — sheet for exact `platform`, `stair` and `stepped_platform` objects; `blocked` for visual-only objects, `unavailable` for other kinds
+- `PATCH …/build-sheet/dimensions/:key {checked}`, `POST …/build-sheet/rebuild-exact` (free; replaces the object through scene operations)
+- `…/build-sheet.csv` (cut list in mm), `…/build-sheet.pdf` (A3 drawing); both state exact or visual only and mark unchecked dimensions. `…/build-sheet.step` is unavailable. No job, queue message or provider call. See `docs/build-sheet.md`.
 
 ### Providers (#8)
 

@@ -108,6 +108,10 @@ export function registerAdapter(adapter: ProviderAdapter) {
 export function findAdapter(kind: string, provider: string) {
   return adapters.get(keyOf(kind, provider));
 }
+/** Every adapter registered for a kind (#22 picks the image_layout host this way). */
+export function adaptersForKind(kind: string) {
+  return Array.from(adapters.values()).filter((a) => a.kind === kind);
+}
 /** The adapter and its secret, or a 503 naming what is not configured. */
 export function requireAdapter(env: Env, kind: string, provider: string) {
   const adapter = findAdapter(kind, provider);

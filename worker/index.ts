@@ -9,7 +9,14 @@ import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { onError } from "./lib/errors";
 import { requireAuth } from "./middleware/auth";
-import { rateLimit } from "./middleware/rateLimit";
+import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
+import reviewRoutes from "./routes/review";
+import exportRoutes from "./routes/exports";
+import tokenRoutes from "./routes/tokens";
+import mcpRoutes from "./routes/mcp";
+import buildSheetRoutes from "./routes/buildsheet";
+import imageLayoutRoutes from "./routes/imageLayout";
+import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
@@ -22,7 +29,7 @@ import takeRoutes from "./routes/takes";
 import { createCommandRoutes } from "./routes/commands";
 import worldRoutes from "./routes/worlds";
 import type { CommandModel } from "./services/sceneCommands";
-import { handleGenerationBatch, type GenerationMessage } from "./queue";
+import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
 
 /**
@@ -44,7 +51,7 @@ export function createApp(
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
-      /^\/api\/scenes\/[^/]+\/live$/.test(c.req.path) &&
+      /^\/api\/(scenes|review)\/[^/]+\/live$/.test(c.req.path) &&
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
@@ -66,8 +73,14 @@ export function createApp(
    */
   app.use("/api/*", requireAuth);
 
-  /** Baseline throttle; auth and generation routes add their own tighter limits. */
-  app.use("/api/*", rateLimit("RL_DEFAULT"));
+  /**
+   * Baseline throttle; auth and generation routes add their own tighter limits.
+   * Review links and MCP apply their own limiters and never spend this budget.
+   */
+  const defaultLimit = rateLimit("RL_DEFAULT");
+  app.use("/api/*", (c, next) =>
+    exemptFromDefaultLimit(c.req.path) ? next() : defaultLimit(c, next),
+  );
 
   app.get("/api/health", (c) =>
     c.json({
@@ -88,6 +101,13 @@ export function createApp(
   app.route("/", assetRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
+  app.route("/", reviewRoutes);
+  app.route("/", exportRoutes);
+  app.route("/", tokenRoutes);
+  app.route("/", mcpRoutes);
+  app.route("/", buildSheetRoutes);
+  app.route("/", imageLayoutRoutes);
+  app.route("/", materialRoutes);
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
   app.route("/", createCommandRoutes(commandModel));
@@ -109,7 +129,6 @@ export { GenerationJob } from "./durable/GenerationJob";
 
 export default {
   fetch: app.fetch,
-  /** Queue consumer for long-running 3D generation. */
-  queue: (batch: MessageBatch<GenerationMessage>, env: Env) =>
-    handleGenerationBatch(batch, env),
+  /** Queue consumer: 3D generation, and one file per message for exports (#20). */
+  queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
 };

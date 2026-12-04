@@ -26,7 +26,30 @@ interface Identity {
   sceneId: string;
   userId: string;
   role: string;
+  /** Reviewer sockets (#19): the review link, the typed name and a socket id. */
+  linkId?: string;
+  name?: string;
+  sid?: string;
+  camera?: unknown;
 }
+/**
+ * Reviewers on one link share the scene object with its editors. Bound them per
+ * link so one shared URL cannot use up the scene's socket budget.
+ */
+export const MAX_REVIEWERS_PER_LINK = 12;
+const presenceSchema = z
+  .object({
+    type: z.literal("presence"),
+    name: z.string().trim().min(1).max(80).optional(),
+    camera: z
+      .object({
+        position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(),
+        target: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 export class SceneGraph implements DurableObject {
   constructor(
     private state: DurableObjectState,
@@ -75,17 +98,55 @@ export class SceneGraph implements DurableObject {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
       role: request.headers.get("X-Scene-Role") ?? "owner",
-    };
+    } as Identity;
+    if (identity.role === "reviewer") {
+      identity.linkId = request.headers.get("X-Review-Link") ?? undefined;
+      identity.name = (request.headers.get("X-Reviewer-Name") ?? "").slice(0, 80) || "Reviewer";
+    }
     const scene = await this.load(identity);
     if (url.pathname === "/live") {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
         return new Response(null, { status: 426 });
       if (this.state.getWebSockets().length >= 100)
         throw new ApiError(503, "Scene connection limit reached");
+      if (
+        identity.role === "reviewer" &&
+        this.reviewers(identity.linkId).length >= MAX_REVIEWERS_PER_LINK
+      )
+        throw new ApiError(
+          503,
+          `This review link already has ${MAX_REVIEWERS_PER_LINK} reviewers connected; try again when someone leaves`,
+        );
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1]);
-      pair[1].serializeAttachment(identity);
+      if (identity.role === "reviewer") {
+        identity.sid = crypto.randomUUID();
+        pair[1].serializeAttachment(identity);
+        pair[1].send(
+          JSON.stringify({
+            type: "presence-state",
+            self: identity.sid,
+            peers: this.reviewers(identity.linkId)
+              .map((ws) => ws.deserializeAttachment() as Identity)
+              .filter((p) => p.sid !== identity.sid)
+              .map((p) => ({ sid: p.sid, name: p.name, camera: p.camera ?? null })),
+          }),
+        );
+        this.toLink(identity.linkId, { type: "presence", sid: identity.sid, name: identity.name, camera: null }, pair[1]);
+      } else pair[1].serializeAttachment(identity);
       return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+    // Internal (#19): comment rows and decisions go to reviewers on that link.
+    if (url.pathname === "/review-broadcast" && request.method === "POST") {
+      const { linkId, event } = (await request.json()) as { linkId: string; event: unknown };
+      this.toLink(linkId, event);
+      return new Response(null, { status: 204 });
+    }
+    // Internal (#19): a revoked link's sockets are closed at once.
+    if (url.pathname === "/review-close" && request.method === "POST") {
+      const { linkId } = (await request.json()) as { linkId: string };
+      for (const ws of this.reviewers(linkId)) ws.close(4403, "Review link revoked");
+      return new Response(null, { status: 204 });
     }
     if (request.method === "DELETE") {
       await this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?")
@@ -293,7 +354,9 @@ export class SceneGraph implements DurableObject {
       console.error("Scene cache write failed", e);
     }
     const event = JSON.stringify(entry);
+    // Reviewers look at a frozen take, not the live document.
     for (const ws of this.state.getWebSockets()) {
+      if ((ws.deserializeAttachment() as Identity | null)?.role === "reviewer") continue;
       try {
         ws.send(event);
       } catch {
@@ -305,6 +368,10 @@ export class SceneGraph implements DurableObject {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
     await this.state.blockConcurrencyWhile(async () => {
       const identity = ws.deserializeAttachment() as Identity;
+      if (identity.role === "reviewer") {
+        this.reviewerMessage(ws, identity, message);
+        return;
+      }
       if (identity.role !== "owner") return;
       try {
         if (
@@ -332,7 +399,54 @@ export class SceneGraph implements DurableObject {
       }
     });
   }
+  private reviewers(linkId: string | undefined) {
+    return this.state.getWebSockets().filter((ws) => {
+      const a = ws.deserializeAttachment() as Identity | null;
+      return a?.role === "reviewer" && a.linkId === linkId;
+    });
+  }
+  private toLink(linkId: string | undefined, event: unknown, except?: WebSocket) {
+    const data = JSON.stringify(event);
+    for (const ws of this.reviewers(linkId)) {
+      if (ws === except) continue;
+      try {
+        ws.send(data);
+      } catch {
+        /* closed socket; its close handler announces the leave */
+      }
+    }
+  }
+  private reviewerMessage(ws: WebSocket, identity: Identity, message: string | ArrayBuffer) {
+    let parsed: unknown = null;
+    try {
+      if (typeof message === "string" && message.length <= 4096) parsed = JSON.parse(message);
+    } catch {
+      /* fall through to refusal */
+    }
+    const presence = presenceSchema.safeParse(parsed);
+    if (!presence.success) {
+      // Scene operations (or anything else) from a reviewer change nothing.
+      ws.send(
+        JSON.stringify({
+          error: { error: "Reviewers cannot change the scene" },
+          status: 403,
+        }),
+      );
+      return;
+    }
+    if (presence.data.name) identity.name = presence.data.name;
+    if (presence.data.camera) identity.camera = presence.data.camera;
+    ws.serializeAttachment(identity);
+    this.toLink(
+      identity.linkId,
+      { type: "presence", sid: identity.sid, name: identity.name, camera: identity.camera ?? null },
+      ws,
+    );
+  }
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    const identity = ws.deserializeAttachment() as Identity | null;
+    if (identity?.role === "reviewer")
+      this.toLink(identity.linkId, { type: "leave", sid: identity.sid }, ws);
     ws.close(
       code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000,
       reason,

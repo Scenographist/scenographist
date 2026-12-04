@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/select";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
+import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
 type SettingsTab = "account" | "appearance" | "behavior" | "data";
 
@@ -676,6 +677,8 @@ export default function SettingsPage() {
       case "data":
         return (
           <div className="space-y-6">
+            <ApiTokensPanel />
+
             <div className="rounded-lg border p-4 space-y-3">
               <div className="flex items-center gap-3">
                 <HardDrive className="h-5 w-5 text-muted-foreground" />

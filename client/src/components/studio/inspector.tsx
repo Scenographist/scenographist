@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Scene, SceneObject, SceneOp, SceneLog } from "@shared/scene";
+import { paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
+import { PartInspector } from "./part-view";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Input } from "@/components/ui/input";
 import { formatLength } from "@/lib/units";
@@ -33,6 +34,19 @@ export function Inspector({
         Select an object to inspect its transform and history.
       </aside>
     );
+  if (object.kind === "part")
+    return (
+      <aside className="p-4 overflow-auto h-full">
+        <PartInspector
+          scene={scene}
+          part={object}
+          parent={scene.objects.find((o) => o.id === object.parentId)}
+          onEdit={onEdit}
+          disabled={disabled}
+        />
+      </aside>
+    );
+  const palette = paletteOf(scene);
   const field = (
     name: string,
     value: string,
@@ -146,11 +160,39 @@ export function Inspector({
           <Section scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
         ) : null;
       })()}
-      {field("Material", object.material ?? "", (material) => ({
-        type: "set material",
-        id: object.id,
-        material: material || null,
-      }))}
+      {palette ? (
+        <label className="block text-xs">
+          Material
+          <select
+            aria-label="Material"
+            value={object.material ?? ""}
+            disabled={disabled}
+            className="w-full border bg-background p-2"
+            onChange={(e) =>
+              onEdit([
+                {
+                  type: "set material",
+                  id: object.id,
+                  material: e.target.value || null,
+                },
+              ])
+            }
+          >
+            <option value="">No material</option>
+            {palette.materials.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        field("Material", object.material ?? "", (material) => ({
+          type: "set material",
+          id: object.id,
+          material: material || null,
+        }))
+      )}
       {field("Notes", object.notes ?? "", (notes) => ({
         type: "set notes",
         id: object.id,
