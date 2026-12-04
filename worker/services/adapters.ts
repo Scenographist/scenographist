@@ -20,6 +20,10 @@ import {
   type MeshyTask,
 } from "./meshy";
 import { createTripoTask, getTripoTask } from "./tripo";
+import { generateWorld, getWorldOperation, mediaFrom, pickSplat, type WorldPrompt } from "./worldlabs";
+import { sceneRequest, writeScene } from "./scene";
+import type { Scene } from "../../shared/scene";
+import type { WorldParams } from "../../shared/world";
 
 export type SecretName = Exclude<
   {
@@ -231,9 +235,119 @@ const tripoObject: ProviderAdapter = {
   },
 };
 
+/**
+ * Write a world node's params through the scene's Durable Object, so open
+ * editors receive it. Retries once on a revision race; a deleted node is left.
+ */
+export async function updateWorldNode(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+  change: Partial<WorldParams>,
+  status?: Scene["objects"][number]["status"],
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const read = await sceneRequest(env, userId, sceneId, "/snapshot");
+    if (!read.ok) return;
+    const scene = (await read.json()) as Scene;
+    const node = scene.objects.find((o) => o.id === objectId && o.kind === "world");
+    if (!node) return;
+    const response = await writeScene(
+      env,
+      userId,
+      sceneId,
+      {
+        baseRevision: scene.revision,
+        ops: [
+          { type: "set params", id: objectId, params: { ...node.params, ...change } },
+          ...(status ? [{ type: "set status" as const, id: objectId, status }] : []),
+        ],
+      },
+      "worlds",
+      "generated asset",
+    );
+    if (response.ok) return;
+    if (response.status !== 409) throw new Error(`World node update refused: ${response.status}`);
+  }
+}
+
+/** World Labs World API: one world per job (#12). Never reads MESHY_API_KEY. */
+export const worldlabsWorld: ProviderAdapter = {
+  kind: "world",
+  provider: "worldlabs",
+  secret: "WORLDLABS_API_KEY",
+  async start(key, input) {
+    const request = (input.request ?? {}) as { source?: string; textPrompt?: string; name?: string };
+    const quality = input.quality ?? "draft";
+    let prompt: WorldPrompt;
+    if (request.source === "image" || request.source === "panorama") {
+      if (!input.imageUrl) throw new Error("World image source needs an image");
+      prompt = {
+        type: "image",
+        image_prompt: mediaFrom(input.imageUrl),
+        is_pano: request.source === "panorama",
+        ...(input.prompt ? { text_prompt: input.prompt } : {}),
+      };
+    } else prompt = { type: "text", text_prompt: request.textPrompt ?? input.prompt };
+    const operation = await generateWorld(key, { prompt, quality, name: request.name, seed: input.seed });
+    return { taskId: operation.operation_id, stage: "generate", quality };
+  },
+  async poll(key, state) {
+    const op = await getWorldOperation(key, state.taskId);
+    if (op.error) return { status: "failed", error: op.error.message || "World generation failed" };
+    if (!op.done) {
+      const p = op.metadata?.progress;
+      return { status: "running", progress: typeof p === "number" ? p : (p?.percent ?? 0) };
+    }
+    const assets = op.response?.assets;
+    const splat = pickSplat(assets?.splats?.spz_urls ?? {}, state.quality ?? "draft");
+    if (!splat) return { status: "failed", error: "World API returned no splat" };
+    const outputs: Output[] = [{ url: splat.url, format: "spz", role: "splat" }];
+    if (assets?.mesh?.collider_mesh_url)
+      outputs.push({ url: assets.mesh.collider_mesh_url, format: "glb", role: "collider" });
+    const mesh = assets?.mesh?.hq_mesh_url ?? assets?.mesh?.full_res_mesh_url;
+    if (mesh) outputs.push({ url: mesh, format: "glb", role: "mesh" });
+    return {
+      status: "succeeded",
+      progress: 100,
+      outputs,
+      thumbnailUrl: assets?.thumbnail_url,
+      meta: { pointCount: splat.pointCount, tier: splat.tier, worldId: op.response?.world_id },
+    };
+  },
+  prefix: (job) => `users/${job.userId}/worlds/${job.objectId ?? "world"}/${job.jobId}/`,
+  async finish(env, job, stored, result) {
+    if (!job.sceneId || !job.objectId) return;
+    const splatKey = stored.byRole.splat ?? null;
+    await updateWorldNode(
+      env,
+      job.userId,
+      job.sceneId,
+      job.objectId,
+      {
+        state: "succeeded",
+        error: null,
+        splatKey,
+        splatFormat: splatKey ? splatKey.split(".").pop()! : null,
+        colliderKey: stored.byRole.collider ?? null,
+        meshKey: stored.byRole.mesh ?? null,
+        byteSize: splatKey ? (stored.bytes[splatKey] ?? null) : null,
+        pointCount: (result.meta?.pointCount as number | null | undefined) ?? null,
+      },
+      job.quality ?? "draft",
+    );
+  },
+  async failed(env, job, reason) {
+    if (!job.sceneId || !job.objectId) return;
+    await updateWorldNode(env, job.userId, job.sceneId, job.objectId, { state: "failed", error: reason.slice(0, 500) });
+  },
+};
+
 registerAdapter(meshyPrompt);
 registerAdapter(meshyObject);
 registerAdapter(tripoObject);
+registerAdapter(worldlabsWorld);
 
 /** Content types for stored outputs; unknown formats are stored as bytes. */
 export const contentTypes: Record<string, string> = {
@@ -245,6 +359,9 @@ export const contentTypes: Record<string, string> = {
   stl: "model/stl",
   ply: "application/octet-stream",
   spz: "application/octet-stream",
+  splat: "application/octet-stream",
+  ksplat: "application/octet-stream",
+  sog: "application/octet-stream",
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",

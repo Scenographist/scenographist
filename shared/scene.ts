@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { dressSettingsSchema } from "./dress";
 import { takesSettingsSchema } from "./takes";
+import { worldParamsSchema } from "./world";
 
 // D1 rows are capped at 2,000,000 bytes; SQLite DO values at 8 MB.
 // Leave room for D1 metadata/columns and bound validation's quadratic work.
@@ -103,6 +104,8 @@ const blockoutFlags: Record<BlockoutKind, { overlap: boolean; bounds: boolean }>
   };
 for (const kind of blockoutKinds)
   registerKind(kind, { params: blockoutParams[kind], ...blockoutFlags[kind] });
+// World layer (#12): a splat environment; it surrounds the set by design.
+registerKind("world", { params: worldParamsSchema, overlap: false, bounds: false });
 export const settingRegistry = new Map<string, z.ZodTypeAny>();
 export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
   if (settingRegistry.has(key))

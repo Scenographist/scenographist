@@ -205,6 +205,16 @@ export class SceneGraph implements DurableObject {
             target.provenance = "visual only";
         }
       }
+      if (target.kind === "world") {
+        // A world is never metre-true, whoever wrote it (#12).
+        target.provenance = "visual only";
+        const params = target.params as Record<string, unknown>;
+        for (const field of ["splatKey", "colliderKey", "meshKey"]) {
+          const key = params[field];
+          if (typeof key === "string" && (!key.startsWith(`users/${identity.userId}/`) || key.includes("..")))
+            throw new ApiError(400, "World files must belong to the scene owner");
+        }
+      }
       // Editing a generated mesh's size never silently certifies its geometry.
       provenance[target.id] = target.provenance;
     }

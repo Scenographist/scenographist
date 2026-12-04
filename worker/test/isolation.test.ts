@@ -89,6 +89,11 @@ describe("anonymous access", () => {
     ["POST", "/api/scenes/scene-1/commands/apply"],
     ["GET", "/api/scenes/scene-1/commands"],
     ["POST", "/api/commands/cmd-1/undo"],
+    // World layer (#12)
+    ["POST", "/api/scenes/scene-1/worlds"],
+    ["GET", "/api/scenes/scene-1/worlds/estimate"],
+    ["POST", "/api/scenes/scene-1/worlds/scans"],
+    ["PUT", "/api/worlds/scans/upload"],
   ];
 
   it.each(protectedRoutes)("refuses %s %s without a session", async (method, path) => {

@@ -26,6 +26,12 @@ export const priceTable: PriceRow[] = [
   // Tripo v3: untextured / textured text-to-model.
   { kind: "object", provider: "tripo", quality: "draft", credits: 5, minutes: 1 },
   { kind: "object", provider: "tripo", quality: "final", credits: 10, minutes: 2 },
+  // World API (#12), at $1 per 1,250 provider credits. Final is marble-1.1
+  // (1,500 base = $1.20) priced at the reported maximum per world, $2.48;
+  // Draft is the draft model (150 base = $0.12) scaled by the same headroom.
+  // Provisional until the register row for worldlabs is confirmed (#8).
+  { kind: "world", provider: "worldlabs", quality: "draft", credits: 13, minutes: 1 },
+  { kind: "world", provider: "worldlabs", quality: "final", credits: 124, minutes: 5 },
 ];
 
 export function priceFor(kind: string, provider: string, quality: Quality): PriceRow {

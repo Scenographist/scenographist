@@ -17,6 +17,7 @@ import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
 import { createCommandRoutes } from "./routes/commands";
+import worldRoutes from "./routes/worlds";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleGenerationBatch, type GenerationMessage } from "./queue";
 import type { Env } from "./env";
@@ -77,6 +78,7 @@ export function createApp(breakdownModel?: BreakdownModel, commandModel?: Comman
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", worldRoutes);
 
   // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
   // endpoint returns index.html with a 200 and the client parses HTML as JSON.
