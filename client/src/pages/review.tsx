@@ -25,16 +25,22 @@ interface Viewpoint {
   name: string;
   position: Vec3;
   target: Vec3;
+  fov?: number | null;
+  /** A film-lens camera (#15) in the take, offered as a stop. */
+  camera?: boolean;
 }
 interface ReviewData {
   link: {
     access: "view" | "comment";
+    takeId?: string;
     takeName: string;
     takeDate: string;
     sceneName: string;
   };
   scene: Scene;
   viewpoints: Viewpoint[];
+  /** objectId -> USDZ key dress (#9) stored for that object; empty or absent hides AR. */
+  ar?: Record<string, string>;
 }
 interface Thread {
   id: string;
@@ -195,7 +201,9 @@ function ReviewView({
   const [error, setError] = useState("");
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
-  const arFile = data.scene.objects.find((o) => o.asset?.toLowerCase().endsWith(".usdz"))?.asset;
+  // "View in your space" only when dress stored a USDZ for an object in this
+  // take: the picked object's own if it has one, otherwise the first.
+  const arFile = (draft && data.ar?.[draft.objectId]) || Object.values(data.ar ?? {})[0];
   const assetUrl = useCallback(
     (key: string) =>
       `/api/review/${encodeURIComponent(token)}/assets/${key}${grant ? `?grant=${encodeURIComponent(grant)}` : ""}`,
@@ -424,6 +432,7 @@ function ReviewView({
       assetUrl={assetUrl}
       readOnly
       goTo={view}
+      worldLayout={mobile ? "phone" : undefined}
       onCamera={onCamera}
       markers={markers}
       onPick={

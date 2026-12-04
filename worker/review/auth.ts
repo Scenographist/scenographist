@@ -20,7 +20,6 @@ export interface ReviewLinkRow {
   take_id: string | null;
   take_name: string;
   scene_revision: number;
-  snapshot: string;
   token_hash: string;
   access: "view" | "comment";
   expires_at: string | null;

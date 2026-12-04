@@ -114,3 +114,34 @@ it("moves between guided stops with the arrow keys and tags generated objects", 
   fireEvent.click(screen.getByText(/Objects in this take/));
   expect(screen.getByText("visual only")).toBeTruthy();
 });
+
+it("offers View in your space only when the take has a stored USDZ", async () => {
+  const body = (ar: Record<string, string>) => ({
+    link: { access: "view", takeName: "Take 2", takeDate: "2026-12-04T10:00:00Z", sceneName: "Main stage" },
+    scene,
+    viewpoints: [],
+    ar,
+  });
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => (url.endsWith("/comments") ? respond(200, { threads: [], decisions: [] }) : respond(200, body({})))),
+  );
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-phone");
+  expect(screen.queryByText("View in your space")).toBeNull();
+  cleanup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      url.endsWith("/comments")
+        ? respond(200, { threads: [], decisions: [] })
+        : respond(200, body({ gen: "users/u/models/bar.usdz" })),
+    ),
+  );
+  render(<ReviewPage token="t" />);
+  const link = (await screen.findByText("View in your space")).closest("a")!;
+  expect(link.getAttribute("rel")).toBe("ar");
+  expect(link.getAttribute("href")).toContain("bar.usdz");
+});

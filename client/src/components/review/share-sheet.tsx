@@ -21,10 +21,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import type { Scene } from "@shared/scene";
+import type { Take } from "@shared/takes";
 
 export interface ReviewLinkSummary {
   id: string;
   sceneId: string;
+  takeId: string;
   takeName: string;
   access: "view" | "comment";
   expiresAt: string | null;
@@ -65,6 +67,15 @@ export function ShareSheet({
   const [chosen, setChosen] = useState<string | undefined>(sceneId);
   useEffect(() => setChosen(sceneId ?? scenes.data?.[0]?.id), [sceneId, scenes.data]);
   const target = sceneId ?? chosen;
+  // Takes (#10) of the chosen scene, newest first; a link pins one of them.
+  const takes = useQuery<{ takes: Take[] }>({
+    queryKey: [`/api/scenes/${target}/takes`],
+    enabled: open && !!target,
+  });
+  const takeList = [...(takes.data?.takes ?? [])].sort((a, b) => b.number - a.number);
+  const [takeId, setTakeId] = useState<string | undefined>();
+  useEffect(() => setTakeId(undefined), [target]);
+  const pickedTake = takeId ?? takeList[0]?.id;
   const links = useQuery<ReviewLinkSummary[]>({
     queryKey: [`/api/scenes/${target}/review-links`],
     enabled: open && !!target,
@@ -75,7 +86,6 @@ export function ShareSheet({
   const [created, setCreated] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "working" | "failed">("idle");
   const [error, setError] = useState("");
-  const scene = sceneId ? undefined : scenes.data?.find((s) => s.id === target);
 
   async function create() {
     if (!target) return;
@@ -84,6 +94,7 @@ export function ShareSheet({
     try {
       const res = await apiRequest("POST", `/api/scenes/${target}/review-links`, {
         access,
+        ...(pickedTake ? { takeId: pickedTake } : {}),
         ...(EXPIRY[expiry] ? { expiresInHours: EXPIRY[expiry] } : {}),
         ...(password ? { password } : {}),
       });
@@ -110,31 +121,51 @@ export function ShareSheet({
         <SheetHeader>
           <SheetTitle>Share for review</SheetTitle>
           <SheetDescription>
-            A link to one take that opens without an account. Reviewers see the scene as it is now; later edits do not
+            A link to one take that opens without an account. Reviewers see that take; later edits and takes do not
             change what the link shows.
           </SheetDescription>
         </SheetHeader>
         <div className="space-y-4 py-4">
           {!sceneId && (
             <div className="space-y-1">
-              <Label>Take</Label>
+              <Label>Scene</Label>
               {scenes.data && scenes.data.length === 0 ? (
                 <p className="text-sm text-muted-foreground">This project has no scenes yet. Create one in Studio first.</p>
               ) : (
                 <Select value={target} onValueChange={setChosen}>
-                  <SelectTrigger data-testid="share-take">
+                  <SelectTrigger data-testid="share-scene">
                     <SelectValue placeholder="Choose a scene" />
                   </SelectTrigger>
                   <SelectContent>
                     {scenes.data?.map((s) => (
                       <SelectItem key={s.id} value={s.id}>
-                        {s.title} · revision {s.revision}
+                        {s.title}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               )}
-              {scene && <p className="text-xs text-muted-foreground">Take: revision {scene.revision}</p>}
+            </div>
+          )}
+          {target && (
+            <div className="space-y-1">
+              <Label>Take</Label>
+              <Select value={pickedTake} onValueChange={setTakeId}>
+                <SelectTrigger data-testid="share-take">
+                  <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Latest take"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {takeList.map((t, i) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name} · {new Date(t.createdAt).toLocaleDateString()}
+                      {i === 0 ? " · latest" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {takes.data && takeList.length === 0 && (
+                <p className="text-xs text-muted-foreground">No takes yet. Creating a link saves one from the scene as it is now.</p>
+              )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">

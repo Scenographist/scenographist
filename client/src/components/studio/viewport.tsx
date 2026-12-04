@@ -16,6 +16,7 @@ import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
 import { layoutFor, mountWorld } from "./world-renderer";
+import type { WorldLayout } from "@shared/world";
 import "./primitives";
 import {
   useViewportBridge,
@@ -42,6 +43,8 @@ type Vec3 = { x: number; y: number; z: number };
 export interface CameraPose {
   position: Vec3;
   target: Vec3;
+  /** Vertical field of view in degrees; the default 45 when absent. */
+  fov?: number | null;
 }
 /**
  * An overlay label drawn at a point in the scene (#19). With objectId the
@@ -74,6 +77,8 @@ interface Props {
   explode?: number;
   /** #23: double-click on an object (isolates it in Studio). */
   onDoubleSelect?: (id: string) => void;
+  /** Force the world layer's point budget (#12), e.g. "phone" on a review phone layout. */
+  worldLayout?: WorldLayout;
   assetUrl: (key: string) => string;
   readOnly?: boolean;
   selected?: string[];
@@ -128,6 +133,7 @@ export function Viewport({
   hoveredId = null,
   explode = 0,
   onDoubleSelect,
+  worldLayout,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
@@ -136,6 +142,7 @@ export function Viewport({
       orbit: OrbitControls;
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
+    baseFov = useRef(45),
     latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
   latest.current = { onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
@@ -360,7 +367,7 @@ export function Viewport({
               renderer,
               assetUrl: latest.current.assetUrl,
               loader,
-              layout: layoutFor(container.clientWidth),
+              layout: worldLayout ?? layoutFor(container.clientWidth),
               signal: abort.signal,
               note: (message) => {
                 if (!disposed) setWorldNotes((notes) => [...notes, message]);
@@ -811,8 +818,8 @@ export function Viewport({
         }
       } else {
         if (!dragging) orbit.enabled = true;
-        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== 45) {
-          camera.fov = 45;
+        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== baseFov.current) {
+          camera.fov = baseFov.current;
           camera.updateProjectionMatrix();
         }
         orbit.update();
@@ -902,6 +909,7 @@ export function Viewport({
     transformLocked,
     extras,
     cameraPose ? JSON.stringify(cameraPose) : "",
+    worldLayout,
     isolatedId,
     hoveredId,
     explode,
@@ -910,6 +918,8 @@ export function Viewport({
     const three = live.current;
     if (!goTo || !three) return;
     three.camera.position.set(goTo.position.x, goTo.position.y, goTo.position.z);
+    // The render loop holds this field of view until the next stop.
+    baseFov.current = goTo.fov ?? 45;
     three.orbit.target.set(goTo.target.x, goTo.target.y, goTo.target.z);
     three.orbit.update();
   }, [goTo?.key]);

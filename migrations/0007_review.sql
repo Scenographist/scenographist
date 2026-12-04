@@ -1,15 +1,13 @@
--- Review links (#19). A link points at one take; until takes (#10) land, the
--- link freezes the scene document it was created from in `snapshot` and
--- records that revision, and take_id stays NULL. Only the SHA-256 of the
--- token is stored, as for sessions.
+-- Review links (#19). A link points at one take (#10); the take's snapshot is
+-- what reviewers see, so the link stores no copy of the scene. Only the
+-- SHA-256 of the token is stored, as for sessions.
 CREATE TABLE review_links (
   id             TEXT PRIMARY KEY,
   user_id        TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   scene_id       TEXT NOT NULL REFERENCES scenes (id) ON DELETE CASCADE,
-  take_id        TEXT,
+  take_id        TEXT NOT NULL REFERENCES takes (id) ON DELETE CASCADE,
   take_name      TEXT NOT NULL,
   scene_revision INTEGER NOT NULL,
-  snapshot       TEXT NOT NULL,
   token_hash     TEXT NOT NULL UNIQUE,
   access         TEXT NOT NULL CHECK (access IN ('view','comment')),
   expires_at     TEXT,
@@ -22,13 +20,14 @@ CREATE TABLE review_links (
 CREATE INDEX idx_review_links_user ON review_links (user_id, created_at DESC);
 CREATE INDEX idx_review_links_scene ON review_links (scene_id);
 
--- Named camera stops. Stored per scene with an optional take id; takes (#10)
--- may copy them into each take.
+-- Named camera stops. A stop with a take id belongs to that take; a stop with
+-- no take id applies to every take of the scene. Film-lens cameras (#15) in
+-- the take are offered as further stops without being stored here.
 CREATE TABLE review_viewpoints (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   scene_id    TEXT NOT NULL REFERENCES scenes (id) ON DELETE CASCADE,
-  take_id     TEXT,
+  take_id     TEXT REFERENCES takes (id) ON DELETE CASCADE,
   name        TEXT NOT NULL,
   position_x  REAL NOT NULL, position_y REAL NOT NULL, position_z REAL NOT NULL,
   target_x    REAL NOT NULL, target_y   REAL NOT NULL, target_z   REAL NOT NULL,

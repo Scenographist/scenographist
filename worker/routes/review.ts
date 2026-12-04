@@ -2,13 +2,16 @@
  * Review links (#19).
  *
  * Owner routes (session cookie, deny-by-default like every app route):
- *   POST   /api/scenes/:id/review-links      create a link to the current take
+ *   POST   /api/scenes/:id/review-links      create a link to one take (#10)
  *   GET    /api/scenes/:id/review-links      list links with visits and last opened
  *   DELETE /api/review-links/:id             revoke
- *   GET    /api/scenes/:id/viewpoints        named stops, in order
+ *   GET    /api/scenes/:id/viewpoints        named stops, in order (?takeId=)
  *   PUT    /api/scenes/:id/viewpoints        create, rename and reorder stops
  *   GET    /api/scenes/:id/review            decisions and comment threads
- *   GET    /api/review-status                dashboard values (#13)
+ *
+ * The dashboard (#13, worker/routes/dashboard.ts) reads the latest decision
+ * per scene and the pending-review and unresolved-comment counts from these
+ * tables directly.
  *
  * Anonymous routes (review-link token, worker/review/auth.ts):
  *   POST /api/review/:token/unlock           password -> short-lived grant
@@ -20,16 +23,18 @@
  *   POST /api/review/:token/decision         approve / request changes
  *   GET  /api/review/:token/live             reviewer WebSocket (presence)
  *
- * The take is the scene document frozen when the link was made; takes (#10)
- * will supply take ids and snapshots. These routes read provenance from the
- * snapshot; they never compute or accept it. Nothing here creates a
- * generation job or calls a model.
+ * Reviewers see the take's snapshot from the takes table (#10). "Out of date"
+ * compares a pinned object with the same id in the scene's latest take. These
+ * routes read provenance from the snapshot; they never compute or accept it.
+ * Nothing here creates a generation job or calls a model.
  */
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env, ReviewContext } from "../env";
 import { ownedScene } from "../services/scene";
-import { toScene, type SceneRow } from "../db/rows";
+import { createTake } from "../services/takes";
+import { cameraOptics, cameraRay } from "../../shared/lens/film/optics";
+import type { CameraParams } from "../../shared/lens/film/schema";
 import { generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { ApiError, badRequest, forbidden, notFound } from "../lib/errors";
@@ -57,6 +62,8 @@ const name = z.string().trim().min(1).max(80);
 export const createLinkSchema = z
   .object({
     access: z.enum(["view", "comment"]),
+    /** The take to share; defaults to the scene's latest take. */
+    takeId: z.string().min(1).max(100).optional(),
     /** Hours from now; omit for no expiry. */
     expiresInHours: z.number().positive().max(24 * 365).optional(),
     password: z.string().min(4).max(200).optional(),
@@ -64,6 +71,8 @@ export const createLinkSchema = z
   .strict();
 const viewpointsSchema = z
   .object({
+    /** Stops for this take only; omitted, the stops apply to every take. */
+    takeId: z.string().min(1).max(100).nullable().optional(),
     viewpoints: z
       .array(
         z
@@ -104,6 +113,7 @@ const decisionSchema = z
   });
 
 interface ViewpointRow {
+  take_id: string | null;
   id: string;
   name: string;
   position_x: number;
@@ -145,6 +155,7 @@ const toViewpoint = (r: ViewpointRow) => ({
   target: { x: r.target_x, y: r.target_y, z: r.target_z },
   fov: r.fov,
   sortOrder: r.sort_order,
+  takeId: r.take_id,
 });
 const toDecision = (r: DecisionRow) => ({
   id: r.id,
@@ -185,19 +196,106 @@ export function threadsFor(rows: CommentRow[], snapshot: Scene | null, latest: S
   }));
 }
 
-async function latestScene(env: Env, sceneId: string, ownerId: string) {
-  const row = await env.DB.prepare("SELECT * FROM scenes WHERE id = ? AND user_id = ?")
-    .bind(sceneId, ownerId)
-    .first<SceneRow>();
-  return row ? toScene(row) : null;
+interface TakeSnapshotRow {
+  id: string;
+  scene_id: string;
+  name: string;
+  number: number;
+  scene_revision: number;
+  created_at: string;
+  snapshot: string;
 }
 
-async function viewpoints(db: D1Database, sceneId: string) {
+/** A take of the owner's scene, with its snapshot. */
+async function takeOf(env: Env, ownerId: string, takeId: string) {
+  const row = await env.DB.prepare(
+    "SELECT id, scene_id, name, number, scene_revision, created_at, snapshot FROM takes WHERE id = ? AND user_id = ?",
+  )
+    .bind(takeId, ownerId)
+    .first<TakeSnapshotRow>();
+  return row ? { ...row, scene: JSON.parse(row.snapshot) as Scene } : null;
+}
+
+/** The scene's latest take (highest number): what "out of date" compares to. */
+async function latestTake(env: Env, ownerId: string, sceneId: string) {
+  const row = await env.DB.prepare(
+    "SELECT id, scene_id, name, number, scene_revision, created_at, snapshot FROM takes WHERE scene_id = ? AND user_id = ? ORDER BY number DESC LIMIT 1",
+  )
+    .bind(sceneId, ownerId)
+    .first<TakeSnapshotRow>();
+  return row ? { ...row, scene: JSON.parse(row.snapshot) as Scene } : null;
+}
+
+async function linkTake(env: Env, link: ReviewLinkRow) {
+  const take = link.take_id ? await takeOf(env, link.user_id, link.take_id) : null;
+  if (!take) throw notFound("Review link not found");
+  return take;
+}
+
+/** Stored stops for a take: its own, then the scene-wide ones. */
+async function viewpoints(db: D1Database, sceneId: string, takeId: string | null) {
   const { results } = await db
-    .prepare("SELECT * FROM review_viewpoints WHERE scene_id = ? ORDER BY sort_order, created_at")
-    .bind(sceneId)
+    .prepare(
+      `SELECT * FROM review_viewpoints WHERE scene_id = ? AND (take_id IS NULL OR take_id = ?)
+       ORDER BY take_id IS NULL, sort_order, created_at`,
+    )
+    .bind(sceneId, takeId)
     .all<ViewpointRow>();
   return results.map(toViewpoint);
+}
+
+/**
+ * Film-lens cameras (#15) in the take, offered as stops: the camera's pose,
+ * looking down its axis to its focus distance, with its vertical field of view.
+ */
+export function cameraStops(scene: Scene) {
+  return scene.objects
+    .filter((o) => o.kind === "camera")
+    .map((o) => {
+      const p = o.params as CameraParams;
+      const forward = cameraRay(o, p, 0, 0);
+      const d = p.focusDistance;
+      return {
+        id: `camera:${o.id}`,
+        name: `${o.name}, ${p.focalLength} mm`,
+        position: o.position,
+        target: {
+          x: o.position.x + forward.x * d,
+          y: o.position.y + forward.y * d,
+          z: o.position.z + forward.z * d,
+        },
+        fov: cameraOptics(p).vertical,
+        sortOrder: 1000,
+        camera: true as const,
+      };
+    });
+}
+
+/** USDZ variants dress (#9) stored for the take's generated objects. */
+async function arFiles(env: Env, ownerId: string, scene: Scene) {
+  const assets = [...new Set(scene.objects.map((o) => o.asset).filter((a): a is string => !!a))];
+  if (!assets.length) return {} as Record<string, string>;
+  // D1 binds at most 100 parameters per statement.
+  const results: { r2_key: string; output_keys: string | null }[] = [];
+  for (let i = 0; i < assets.length; i += 90) {
+    const chunk = assets.slice(i, i + 90);
+    const page = await env.DB.prepare(
+      `SELECT r2_key, output_keys FROM generation_jobs WHERE user_id = ? AND r2_key IN (${chunk.map(() => "?").join(",")})`,
+    )
+      .bind(ownerId, ...chunk)
+      .all<{ r2_key: string; output_keys: string | null }>();
+    results.push(...page.results);
+  }
+  const byAsset = new Map<string, string>();
+  for (const r of results) {
+    const keys = JSON.parse(r.output_keys ?? "[]") as string[];
+    const usdz = keys.find((k) => k.toLowerCase().endsWith(".usdz"));
+    if (usdz) byAsset.set(r.r2_key, usdz);
+  }
+  const out: Record<string, string> = {};
+  for (const o of scene.objects)
+    if (o.asset && byAsset.has(o.asset)) out[o.id] = byAsset.get(o.asset)!;
+  return out;
 }
 
 function sceneStub(env: Env, sceneId: string) {
@@ -244,45 +342,6 @@ function toLinkSummary(r: ReviewLinkRow & { unresolved?: number; decision?: stri
   };
 }
 
-/** Dashboard values (#13 reads these instead of returning null). */
-export async function reviewStatus(db: D1Database, userId: string) {
-  const { results: decisions } = await db
-    .prepare(
-      `SELECT d.scene_id, d.decision, d.created_at FROM review_decisions d
-        WHERE d.user_id = ? AND d.created_at = (
-          SELECT MAX(created_at) FROM review_decisions x WHERE x.scene_id = d.scene_id)
-        ORDER BY d.created_at DESC`,
-    )
-    .bind(userId)
-    .all<{ scene_id: string; decision: string; created_at: string }>();
-  const nowIso = new Date().toISOString();
-  const awaiting = await db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM review_links l
-        WHERE l.user_id = ? AND l.access = 'comment' AND l.revoked_at IS NULL
-          AND (l.expires_at IS NULL OR l.expires_at > ?)
-          AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.link_id = l.id)`,
-    )
-    .bind(userId, nowIso)
-    .first<{ n: number }>();
-  const unresolved = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM review_comments WHERE user_id = ? AND parent_id IS NULL AND resolved_at IS NULL",
-    )
-    .bind(userId)
-    .first<{ n: number }>();
-  const seen = new Set<string>();
-  return {
-    scenes: decisions
-      .filter((d) => !seen.has(d.scene_id) && seen.add(d.scene_id))
-      .map((d) => ({ sceneId: d.scene_id, decision: d.decision, decidedAt: d.created_at })),
-    needsYou: {
-      reviewLinksAwaitingDecision: awaiting?.n ?? 0,
-      unresolvedComments: unresolved?.n ?? 0,
-    },
-  };
-}
-
 const review = new Hono<AppEnv>();
 
 // ---- Owner routes -----------------------------------------------------------
@@ -291,24 +350,33 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
   const body = await parseBody(c, createLinkSchema);
-  const scene = toScene(row);
+  let take = body.takeId
+    ? await takeOf(c.env, userId, body.takeId)
+    : await latestTake(c.env, userId, row.id);
+  if (body.takeId && (!take || take.scene_id !== row.id)) throw notFound("Take not found");
+  if (!take) {
+    // A scene always has at least one take; backfill one for an older scene.
+    await createTake(c.env, userId, row.id, {});
+    take = await latestTake(c.env, userId, row.id);
+  }
+  const chosen = take!;
   const token = generateToken();
   const linkId = newId("rvw");
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
     : null;
   await c.env.DB.prepare(
-    `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision, snapshot,
+    `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       linkId,
       userId,
-      scene.id,
-      `Revision ${scene.revision}`,
-      scene.revision,
-      JSON.stringify(scene),
+      row.id,
+      chosen.id,
+      chosen.name,
+      chosen.scene_revision,
       await hashToken(token),
       body.access,
       expiresAt,
@@ -361,8 +429,15 @@ review.delete("/api/review-links/:id", async (c) => {
 });
 
 review.get("/api/scenes/:id/viewpoints", async (c) => {
-  await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
-  return c.json(await viewpoints(c.env.DB, c.req.param("id")));
+  const userId = c.get("userId");
+  await ownedScene(c.env.DB, c.req.param("id"), userId);
+  const takeId = c.req.query("takeId") ?? null;
+  const take = takeId ? await takeOf(c.env, userId, takeId) : null;
+  if (takeId && (!take || take.scene_id !== c.req.param("id"))) throw notFound("Take not found");
+  return c.json({
+    viewpoints: await viewpoints(c.env.DB, c.req.param("id"), takeId),
+    cameras: take ? cameraStops(take.scene) : [],
+  });
 });
 
 review.put("/api/scenes/:id/viewpoints", async (c) => {
@@ -370,18 +445,26 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
     sceneId = c.req.param("id");
   await ownedScene(c.env.DB, sceneId, userId);
   const body = await parseBody(c, viewpointsSchema);
+  const takeId = body.takeId ?? null;
+  if (takeId) {
+    const take = await takeOf(c.env, userId, takeId);
+    if (!take || take.scene_id !== sceneId) throw notFound("Take not found");
+  }
   const time = new Date().toISOString();
   await c.env.DB.batch([
-    c.env.DB.prepare("DELETE FROM review_viewpoints WHERE scene_id = ? AND user_id = ?").bind(sceneId, userId),
+    c.env.DB.prepare(
+      "DELETE FROM review_viewpoints WHERE scene_id = ? AND user_id = ? AND take_id IS ?",
+    ).bind(sceneId, userId, takeId),
     ...body.viewpoints.map((v, i) =>
       c.env.DB.prepare(
         `INSERT INTO review_viewpoints (id, user_id, scene_id, take_id, name, position_x, position_y, position_z,
            target_x, target_y, target_z, fov, sort_order, created_at)
-         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         v.id && /^vp-[\w-]+$/.test(v.id) ? v.id : newId("vp"),
         userId,
         sceneId,
+        takeId,
         v.name,
         v.position.x,
         v.position.y,
@@ -395,13 +478,13 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
       ),
     ),
   ]);
-  return c.json(await viewpoints(c.env.DB, sceneId));
+  return c.json({ viewpoints: await viewpoints(c.env.DB, sceneId, takeId) });
 });
 
 review.get("/api/scenes/:id/review", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
-  const latest = toScene(row);
+  const latest = (await latestTake(c.env, userId, row.id))?.scene ?? null;
   const { results: links } = await c.env.DB.prepare(
     "SELECT * FROM review_links WHERE scene_id = ? AND user_id = ?",
   )
@@ -419,17 +502,19 @@ review.get("/api/scenes/:id/review", async (c) => {
     .all<DecisionRow>();
   return c.json({
     decisions: decisions.map(toDecision),
-    threads: links.flatMap((l) =>
-      threadsFor(
-        comments.filter((x) => x.link_id === l.id),
-        JSON.parse(l.snapshot) as Scene,
-        latest,
-      ).map((t) => ({ ...t, takeName: l.take_name })),
-    ),
+    threads: (
+      await Promise.all(
+        links.map(async (l) =>
+          threadsFor(
+            comments.filter((x) => x.link_id === l.id),
+            (await takeOf(c.env, userId, l.take_id!))?.scene ?? null,
+            latest,
+          ).map((t) => ({ ...t, takeName: l.take_name })),
+        ),
+      )
+    ).flat(),
   });
 });
-
-review.get("/api/review-status", async (c) => c.json(await reviewStatus(c.env.DB, c.get("userId"))));
 
 // ---- Anonymous routes (link token) -----------------------------------------
 
@@ -469,7 +554,10 @@ review.post("/api/review/:token/unlock", async (c) => {
 
 review.get("/api/review/:token", async (c) => {
   const { link } = await loadLink(c);
-  const scene = await latestScene(c.env, link.scene_id, link.user_id);
+  const take = await linkTake(c.env, link);
+  const scene = await c.env.DB.prepare("SELECT title FROM scenes WHERE id = ? AND user_id = ?")
+    .bind(link.scene_id, link.user_id)
+    .first<{ title: string }>();
   if (!scene) throw notFound("Review link not found");
   const openedAt = new Date().toISOString();
   await c.env.DB.prepare(
@@ -477,18 +565,22 @@ review.get("/api/review/:token", async (c) => {
   )
     .bind(openedAt, link.id)
     .run();
-  const snapshot = JSON.parse(link.snapshot) as Scene;
   return c.json({
     link: {
       access: link.access,
-      takeId: link.take_id,
-      takeName: link.take_name,
-      takeDate: link.created_at,
+      takeId: take.id,
+      takeName: take.name,
+      takeDate: take.created_at,
       sceneName: scene.title,
       expiresAt: link.expires_at,
     },
-    scene: snapshot,
-    viewpoints: await viewpoints(c.env.DB, link.scene_id),
+    scene: take.scene,
+    viewpoints: [
+      ...(await viewpoints(c.env.DB, link.scene_id, take.id)),
+      ...cameraStops(take.scene),
+    ],
+    // objectId -> USDZ key stored by dress (#9); empty hides "View in your space".
+    ar: await arFiles(c.env, link.user_id, take.scene),
   });
 });
 
@@ -498,7 +590,11 @@ async function threadsForLink(env: Env, link: ReviewLinkRow) {
   )
     .bind(link.id)
     .all<CommentRow>();
-  return threadsFor(results, JSON.parse(link.snapshot) as Scene, await latestScene(env, link.scene_id, link.user_id));
+  return threadsFor(
+    results,
+    (await linkTake(env, link)).scene,
+    (await latestTake(env, link.user_id, link.scene_id))?.scene ?? null,
+  );
 }
 
 review.get("/api/review/:token/comments", async (c) => {
@@ -515,9 +611,13 @@ review.get("/api/review/:token/assets/*", async (c) => {
   const { link } = await loadLink(c);
   const prefix = `/api/review/${c.req.param("token")}/assets/`;
   const key = decodeURIComponent(c.req.path.slice(prefix.length));
-  const snapshot = JSON.parse(link.snapshot) as Scene;
-  // Only keys this take references, and only the owner's namespace.
-  const allowed = new Set(snapshot.objects.map((o) => o.asset).filter((a): a is string => !!a));
+  const take = await linkTake(c.env, link);
+  // Only keys this take references (and their stored USDZ variants), and only
+  // the owner's namespace.
+  const allowed = new Set([
+    ...take.scene.objects.map((o) => o.asset).filter((a): a is string => !!a),
+    ...Object.values(await arFiles(c.env, link.user_id, take.scene)),
+  ]);
   if (!key || !allowed.has(key) || !key.startsWith(`users/${link.user_id}/`) || key.includes(".."))
     throw notFound("Asset not found");
   const object = await c.env.BUCKET.get(key);
@@ -533,7 +633,7 @@ review.post("/api/review/:token/comments", async (c) => {
   const { ctx, link } = await loadLink(c);
   requireComment(ctx);
   const body = await parseBody(c, commentSchema);
-  const snapshot = JSON.parse(link.snapshot) as Scene;
+  const snapshot = (await linkTake(c.env, link)).scene;
   let pin: number | null = null;
   if (body.parentId) {
     const parent = await c.env.DB.prepare(

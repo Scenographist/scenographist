@@ -1,9 +1,10 @@
 # Review links (#19)
 
-A review link opens one take of a scene without an account. Until takes (#10)
-land, a link freezes the scene document at creation into `review_links.snapshot`
-(take name "Revision N", `take_id` NULL); later edits do not change what the link
-shows. When #10 lands, link creation should take a take id and read its snapshot.
+A review link opens one take (#10) of a scene without an account. The owner
+picks the take; by default it is the latest, and a scene with no take gets one
+saved by `createTake` first. The link stores `take_id` and the take's name, and
+reviewers are served the take's snapshot from the `takes` table, so later edits
+and later takes do not change what the link shows.
 
 ## Routes
 
@@ -11,12 +12,16 @@ Owner routes use the session cookie (deny-by-default, like every app route):
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/scenes/:id/review-links` | `{access: view\|comment, expiresInHours?, password?}` → `{link, token, path}`. The token is returned once; only its SHA-256 is stored. |
+| `POST /api/scenes/:id/review-links` | `{access: view\|comment, takeId?, expiresInHours?, password?}` → `{link, token, path}`. `takeId` must be a take of this scene (404 otherwise). The token is returned once; only its SHA-256 is stored. |
 | `GET /api/scenes/:id/review-links` | Links with visit count, last opened, state, latest decision, open comments. |
 | `DELETE /api/review-links/:id` | Revoke; open reviewer sockets are closed (code 4403). |
-| `GET/PUT /api/scenes/:id/viewpoints` | Named stops (name, camera position and look-at target in metres, optional fov). PUT replaces the list in order. |
+| `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras}`: stored stops for the take (its own first, then scene-wide ones) and the take's film-lens cameras as stops. |
+| `PUT /api/scenes/:id/viewpoints` | `{takeId?, viewpoints}`: replaces the take's stops in order (no `takeId`: the scene-wide stops shown on every take). |
 | `GET /api/scenes/:id/review` | Decisions and comment threads for the scene, with "out of date" flags. |
-| `GET /api/review-status` | Dashboard values: latest decision per scene, and `needsYou.reviewLinksAwaitingDecision` / `unresolvedComments`. #13 reads these in place of null. |
+
+The dashboard (#13) reads the review tables directly: `latestReview` on
+`/api/dashboard/scenes` and `reviews` / `comments` on `/api/dashboard/needs-you`.
+There is no separate review-status route.
 
 Anonymous routes sit under `/api/review/:token/` and are authenticated by the
 link-token row of the authenticator table in `worker/middleware/auth.ts`
@@ -26,9 +31,9 @@ return 410; none returns scene data or assets.
 | Route | Limiter | Purpose |
 | --- | --- | --- |
 | `POST unlock` | RL_REVIEW_STRICT | `{password}` → `{grant, expiresAt}` |
-| `GET /` | RL_REVIEW | Take snapshot and viewpoints; counts a visit, sets last opened. |
+| `GET /` | RL_REVIEW | `{link, scene, viewpoints, ar}`: the take's snapshot, its stops (stored, then cameras), and `ar` (object id → USDZ key); counts a visit, sets last opened. |
 | `GET comments` | RL_REVIEW | Threads (with `outOfDate`) and decisions. |
-| `GET assets/<key>` | RL_REVIEW_ASSETS | Only R2 keys referenced by the take's objects, under the owner's prefix. `Cache-Control: private`. |
+| `GET assets/<key>` | RL_REVIEW_ASSETS | Only R2 keys referenced by the take's objects (and their USDZ variants), under the owner's prefix. `Cache-Control: private`. |
 | `POST comments` | RL_REVIEW_STRICT | New pin `{authorName, body, objectId, anchor}` or reply `{authorName, body, parentId}`. Comment links only (403 on view links). |
 | `POST comments/:id/resolve` | RL_REVIEW | Resolve a thread. Comment links only. |
 | `POST decision` | RL_REVIEW | `{decision: approved\|changes_requested, note, reviewerName}`; a request for changes without a non-empty note is 400. Comment links only. |
@@ -55,8 +60,18 @@ A pin stores the object id and the anchor in that object's local space, in
 metres (the viewport converts the hit point with the object's world matrix;
 objects carry no scale). Pin numbers count up per link. A pin is "out of date"
 when the pinned object's kind, params, position, size, rotation, asset, material
-or status differs between the link's take and the latest scene, or the object no
-longer exists. When #10 lands, compare against the latest take instead.
+or status differs between the link's take and the scene's latest take (highest
+take number), or the object no longer exists there. Unsaved edits do not mark
+pins out of date until they are saved as a take.
+
+## Stops
+
+Stops belong to a take (`review_viewpoints.take_id`) or, with a NULL take, to
+every take. Film-lens cameras (#15) in the take are added after the stored stops
+at read time: the camera's position, looking down its axis to its focus
+distance, with its vertical field of view, named "<camera>, <focal length> mm".
+Studio edits stops with `ViewpointEditor`
+(`client/src/components/review/viewpoint-editor.tsx`).
 
 ## Presence
 
@@ -79,18 +94,23 @@ numbered pins); guided stops along the bottom (arrow keys via the shortcut
 registry); a thread list with reply and resolve; the decision bar on comment
 links; objects with their exact / visual only tag and size. Below 768 px the
 viewport is full screen, stops are a swipe row and comments open in a bottom
-sheet. "View in your space" appears only when the take references a `.usdz`
-asset (none do until the BIM pack in #20 writes one).
+sheet. "View in your space" appears only when dress (#9) stored a `.usdz` key in
+`generation_jobs.output_keys` for an object's asset in the take. On the phone
+layout the world layer (#12) uses `PHONE_POINT_BUDGET` from `shared/world.ts`;
+the review page sets no budget of its own.
 
 The share sheet (`client/src/components/review/share-sheet.tsx`) replaces the
 project page's Share dialog and is registered as "Share for review" (mod+shift+S).
+It lists the scene's takes, newest first, and pins the latest unless another is
+picked.
 
 ## Outstanding
 
-- Takes (#10): links snapshot the scene instead of naming a take id.
-- Studio entry point for the share sheet and a viewpoint editor (saving the
-  current camera as a named stop) belong in `client/src/pages/studio.tsx`.
-- World layer (#12): no world exists yet, so no phone point budget is applied.
+- The viewport picks the world layout from its own width (640 px) while the
+  review page switches to the phone layout below 768 px; the viewport needs a
+  layout prop so the phone budget applies on every phone-layout review.
+- The viewport's `goTo` takes a pose without fov, so camera stops keep the
+  viewer's field of view.
 - Claude Design prompt 13 artboards have not been produced.
 - Whether comment links should require an email check is still open; today a
   typed name is enough, behind the strict limiter.
