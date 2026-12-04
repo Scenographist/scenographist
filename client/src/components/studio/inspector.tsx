@@ -4,16 +4,22 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Input } from "@/components/ui/input";
 import { formatLength } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
+import { blockoutKinds, blockoutSettings } from "@shared/scene";
+import { Switch } from "@/components/ui/switch";
+import type { ReactNode } from "react";
 export function Inspector({
   scene,
   object,
   onEdit,
   disabled,
+  generate,
 }: {
   scene: Scene;
   object?: SceneObject;
   onEdit: (ops: SceneOp[]) => void;
   disabled: boolean;
+  /** Mode-specific section, e.g. Dress mode's Generate controls (#9). */
+  generate?: ReactNode;
 }) {
   const history = useQuery<SceneLog[]>({
     queryKey: [`/api/scenes/${scene.id}/ops?since=0&objectId=${object?.id}`],
@@ -76,8 +82,14 @@ export function Inspector({
           ))}
         </select>
       </label>
+      {(blockoutKinds as readonly string[]).includes(object.kind) && (
+        <BlockoutFields scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
+      )}
       {(["position", "rotation", "size"] as const).map((transform) => (
-        <fieldset key={transform} disabled={disabled || object.locked}>
+        <fieldset
+          key={transform}
+          disabled={disabled || object.locked || blockoutSettings(scene).structureLocked}
+        >
           <legend className="text-xs capitalize mb-2">
             {transform} · {transform === "rotation" ? "degrees" : "metres"}
           </legend>
@@ -137,7 +149,7 @@ export function Inspector({
         id: object.id,
         notes: notes || null,
       }))}
-      <GenerateControls />
+      {generate ?? <GenerateControls />}
       <section className="border-t pt-3 text-xs">
         <h3 className="mb-2">History</h3>
         {history.isLoading && <p>Loading history…</p>}
@@ -161,5 +173,118 @@ export function Inspector({
         </ol>
       </section>
     </aside>
+  );
+}
+
+/** Blockout fields for a primitive (#7): edits go through scene operations. */
+export function BlockoutFields({
+  scene,
+  object,
+  onEdit,
+  disabled,
+}: {
+  scene: Scene;
+  object: SceneObject;
+  onEdit: (ops: SceneOp[]) => void;
+  disabled: boolean;
+}) {
+  const structure = blockoutSettings(scene).structureLocked;
+  const fixed = structure || object.locked;
+  const elevation = object.position.y - object.size.height / 2;
+  const number = (
+    label: string,
+    value: number,
+    apply: (v: number) => SceneOp[],
+    unit = "m",
+  ) => (
+    <label className="text-[11px]" key={label}>
+      {label}
+      <Input
+        key={`${object.id}-${label}-${value}`}
+        aria-label={label}
+        type="number"
+        step="0.1"
+        defaultValue={Number(value.toFixed(3))}
+        disabled={disabled || fixed}
+        onBlur={(e) => {
+          const v = e.target.valueAsNumber;
+          if (Number.isFinite(v) && Math.abs(v - value) > 1e-9) onEdit(apply(v));
+        }}
+      />
+      <span className="text-muted-foreground">
+        {unit === "m" ? formatLength(value) : `${value.toFixed(1)}°`}
+      </span>
+    </label>
+  );
+  const resize = (axis: "width" | "depth" | "height") => (v: number): SceneOp[] => {
+    const size = { ...object.size, [axis]: v };
+    // Height grows upward from the current elevation.
+    return axis === "height"
+      ? [
+          { type: "resize", id: object.id, size },
+          {
+            type: "move",
+            id: object.id,
+            position: { ...object.position, y: elevation + v / 2 },
+          },
+        ]
+      : [{ type: "resize", id: object.id, size }];
+  };
+  return (
+    <fieldset className="space-y-2 border-t pt-3" aria-label="Blockout">
+      <legend className="text-xs">Blockout · {object.kind}</legend>
+      <div className="grid grid-cols-3 gap-2">
+        {number("Width", object.size.width, resize("width"))}
+        {number("Depth", object.size.depth, resize("depth"))}
+        {number("Height", object.size.height, resize("height"))}
+        {number("Elevation", elevation, (v) => [
+          {
+            type: "move",
+            id: object.id,
+            position: { ...object.position, y: v + object.size.height / 2 },
+          },
+        ])}
+        {number(
+          "Rotation",
+          object.rotation.y,
+          (v) => [
+            { type: "rotate", id: object.id, rotation: { ...object.rotation, y: v } },
+          ],
+          "deg",
+        )}
+      </div>
+      {fixed && (
+        <p className="text-[11px] text-amber-400" role="note">
+          {structure
+            ? "Structure locked: position and size are fixed. Turn the switch off in the footer to edit them."
+            : "This object is locked: position and size are fixed."}
+        </p>
+      )}
+      <label className="block text-xs">
+        Role
+        <Input
+          key={`${object.id}-role-${object.role}`}
+          aria-label="Role"
+          placeholder="e.g. bar counter, proscenium frame"
+          defaultValue={object.role}
+          disabled={disabled}
+          onBlur={(e) => {
+            if (e.target.value !== object.role)
+              onEdit([{ type: "set role", id: object.id, role: e.target.value }]);
+          }}
+        />
+      </label>
+      <label className="flex items-center gap-2 text-xs">
+        <Switch
+          aria-label="Lock object"
+          checked={object.locked}
+          disabled={disabled}
+          onCheckedChange={(locked) =>
+            onEdit([{ type: "set locked", id: object.id, locked }])
+          }
+        />
+        Locked
+      </label>
+    </fieldset>
   );
 }

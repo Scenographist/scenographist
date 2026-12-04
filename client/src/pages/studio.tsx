@@ -18,7 +18,8 @@ import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
-import type { Scene } from "@shared/scene";
+import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
+import { BlockoutWorkspace } from "@/components/studio/blockout";
 import type { Project } from "@shared/schema";
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
 const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
@@ -208,6 +209,40 @@ export default function Studio() {
       </div>
     );
   const panels = modePanels(mode, scene.discipline);
+  const edit = (ops: SceneOp[]) => void query.edit(ops);
+  const centre = (
+    <div className="flex-1 relative min-h-0">
+      {mode === "Blockout" ? (
+        <BlockoutWorkspace
+          scene={scene}
+          selected={selected}
+          tool={tool}
+          onSelect={choose}
+          onEdit={edit}
+          disabled={query.pending}
+          assetUrl={resolveAsset}
+          onDress={() => setMode("Dress")}
+        />
+      ) : (
+        <Viewport
+          scene={scene}
+          selected={selected}
+          tool={tool}
+          onSelect={choose}
+          onEdit={edit}
+          disabled={query.pending}
+          assetUrl={resolveAsset}
+          transformLocked={blockoutSettings(scene).structureLocked}
+        />
+      )}
+      {scene.objects.length === 0 && mode !== "Blockout" && (
+        <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
+          Empty scene · switch to Blockout (1) to draw primitives, or use + New
+          scene to break down a brief.
+        </p>
+      )}
+    </div>
+  );
   return (
     <div className="flex flex-col flex-1 min-h-0 font-mono">
       {header}
@@ -276,23 +311,7 @@ export default function Studio() {
                 />
               ) : (
                 <div className="flex flex-col h-full">
-                  <div className="flex-1 relative">
-                    <Viewport
-                      scene={scene}
-                      selected={selected}
-                      tool={tool}
-                      onSelect={choose}
-                      onEdit={(ops) => void query.edit(ops)}
-                      disabled={query.pending}
-                      assetUrl={resolveAsset}
-                    />
-                    {scene.objects.length === 0 && (
-                      <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-                        Empty scene · use + New scene to break down a brief.
-                        Primitive drawing tools arrive with Blockout.
-                      </p>
-                    )}
-                  </div>
+                  {centre}
                   <div className="p-2 border-t text-xs text-muted-foreground">
                     {panels.length
                       ? panels.map((p) => (
@@ -318,23 +337,7 @@ export default function Studio() {
             <ResizableHandle withHandle />
             <ResizablePanel defaultSize={55} minSize={25}>
               <div className="flex flex-col h-full">
-                <div className="flex-1 relative">
-                  <Viewport
-                    scene={scene}
-                    selected={selected}
-                    tool={tool}
-                    onSelect={choose}
-                    onEdit={(ops) => void query.edit(ops)}
-                    disabled={query.pending}
-                    assetUrl={resolveAsset}
-                  />
-                  {scene.objects.length === 0 && (
-                    <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-                      Empty scene · use + New scene to break down a brief.
-                      Primitive drawing tools arrive with Blockout.
-                    </p>
-                  )}
-                </div>
+                {centre}
                 <div className="p-2 border-t text-xs text-muted-foreground">
                   {panels.length
                     ? panels.map((p) => (

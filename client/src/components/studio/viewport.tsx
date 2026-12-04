@@ -11,20 +11,26 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { formatLength } from "@/lib/units";
+import { blockoutSettings } from "@shared/scene";
+import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
+import { objectRenderers } from "./renderers";
+import "./primitives";
 export type ViewportTool = "select" | "move" | "rotate" | "scale" | "measure";
-export const objectRenderers = new Map<
-  string,
-  (object: SceneObject) => THREE.Object3D
->([
-  [
-    "box",
-    (o) =>
-      new THREE.Mesh(
-        new THREE.BoxGeometry(o.size.width, o.size.height, o.size.depth),
-        new THREE.MeshStandardMaterial({ color: 0x717875, roughness: 0.85 }),
-      ),
-  ],
-]);
+export { objectRenderers };
+export interface PlanDraw {
+  kind: string;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+/** Extra scene content a mode adds (progress rings, ghosts, tints, splats). */
+export type ViewportExtras = (context: {
+  world: THREE.Scene;
+  roots: Map<string, THREE.Object3D>;
+  camera: THREE.Camera;
+  renderer: THREE.WebGLRenderer;
+}) => void | (() => void);
 interface Props {
   scene: Scene;
   assetUrl: (key: string) => string;
@@ -34,6 +40,18 @@ interface Props {
   onSelect?: (id: string, extend: boolean) => void;
   onEdit?: (ops: SceneOp[]) => void;
   disabled?: boolean;
+  /** "plan" is a top-down orthographic view with plan overlays (#7). */
+  view?: "perspective" | "plan";
+  /** Blockout tool: dragging in plan draws this kind's footprint. */
+  drawKind?: string | null;
+  onDraw?: (draw: PlanDraw) => void;
+  /** Structure locked: no transform gizmos. */
+  transformLocked?: boolean;
+  extras?: ViewportExtras;
+  /** Fixed camera pose, e.g. the contact-sheet camera (#10). */
+  cameraPose?: { position: [number, number, number]; target: [number, number, number] };
+  /** Called once after the first frame with the canvas, for thumbnails. */
+  onReady?: (canvas: HTMLCanvasElement) => void;
 }
 export function Viewport({
   scene,
@@ -44,21 +62,40 @@ export function Viewport({
   onSelect,
   onEdit,
   disabled,
+  view = "perspective",
+  drawKind = null,
+  onDraw,
+  transformLocked = false,
+  extras,
+  cameraPose,
+  onReady,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
-    latest = useRef({ onSelect, onEdit, assetUrl }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onReady }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onReady };
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
-    [assetErrors, setAssetErrors] = useState<string[]>([]);
+    [assetErrors, setAssetErrors] = useState<string[]>([]),
+    [drawing, setDrawing] = useState<{
+      width: number;
+      depth: number;
+      left: number;
+      top: number;
+      snap: string;
+    } | null>(null),
+    [metrePixels, setMetrePixels] = useState(0);
+  const plan = view === "plan";
   useEffect(() => {
     const container = host.current;
     if (!container) return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        preserveDrawingBuffer: !!onReady,
+      });
     } catch {
       setError(
         "WebGL is unavailable. Use the outliner and numeric inspector to edit this scene.",
@@ -73,30 +110,61 @@ export function Viewport({
     container.appendChild(renderer.domElement);
     const world = new THREE.Scene();
     world.background = new THREE.Color(0x111615);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200000);
-    camera.position.copy(
-      cameraState.current?.position ??
-        new THREE.Vector3(
-          scene.bounds.width,
-          scene.bounds.height * 1.3,
-          scene.bounds.depth,
-        ),
-    );
+    const span = Math.max(scene.bounds.width, scene.bounds.depth) * 0.65;
+    const camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = plan
+      ? new THREE.OrthographicCamera(-span, span, span, -span, 0.1, 100000)
+      : new THREE.PerspectiveCamera(45, 1, 0.01, 200000);
+    const savedPose = cameraPose
+      ? {
+          position: new THREE.Vector3(...cameraPose.position),
+          target: new THREE.Vector3(...cameraPose.target),
+        }
+      : cameraState.current;
+    if (plan) {
+      // North-up plan: +x right, -z up the screen.
+      camera.up.set(0, 0, -1);
+      camera.position.set(
+        savedPose?.target.x ?? 0,
+        scene.bounds.height + 1000,
+        savedPose?.target.z ?? 0,
+      );
+    } else
+      camera.position.copy(
+        savedPose?.position ??
+          new THREE.Vector3(
+            scene.bounds.width,
+            scene.bounds.height * 1.3,
+            scene.bounds.depth,
+          ),
+      );
     const orbit = new OrbitControls(camera, renderer.domElement);
-    orbit.target.copy(
-      cameraState.current?.target ??
-        new THREE.Vector3(0, scene.bounds.height / 4, 0),
-    );
+    if (plan) {
+      orbit.enableRotate = false;
+      orbit.screenSpacePanning = true;
+      orbit.target.set(camera.position.x, 0, camera.position.z);
+      if (cameraState.current && (camera as THREE.OrthographicCamera).isOrthographicCamera)
+        camera.zoom = (cameraState.current as { zoom?: number }).zoom ?? 1;
+    } else
+      orbit.target.copy(
+        savedPose?.target ?? new THREE.Vector3(0, scene.bounds.height / 4, 0),
+      );
+    if (cameraPose) orbit.enabled = false;
+    camera.updateProjectionMatrix();
     orbit.update();
     world.add(new THREE.HemisphereLight(0xffffff, 0x292d30, 2));
     const light = new THREE.DirectionalLight(0xffffff, 2);
     light.position.set(10, 20, 10);
     world.add(light);
-    const gridSize = Math.min(
-      200,
-      Math.ceil(Math.max(scene.bounds.width, scene.bounds.depth)),
-    );
-    world.add(new THREE.GridHelper(gridSize, gridSize, 0x77837e, 0x2b3430));
+    // Even sizes keep grid lines on whole metres; majors every 5 m.
+    const gridSize =
+      Math.ceil(
+        Math.min(200, Math.max(scene.bounds.width, scene.bounds.depth) + 2) / 10,
+      ) * 10;
+    world.add(new THREE.GridHelper(gridSize, gridSize, 0x3a4440, 0x2b3430));
+    const major = new THREE.GridHelper(gridSize, gridSize / 5, 0x77837e, 0x5d6964);
+    major.position.y = 0.002;
+    world.add(major);
+    if (plan) addPlanOverlays(world, scene);
     const footprint = new THREE.Box3Helper(
       new THREE.Box3(
         new THREE.Vector3(-scene.bounds.width / 2, 0, -scene.bounds.depth / 2),
@@ -124,7 +192,7 @@ export function Viewport({
     head.position.y = 1.575;
     human.add(body, head);
     human.position.set(-scene.bounds.width / 2 - 1, 0, 0);
-    world.add(human);
+    if (!plan) world.add(human);
     const roots = new Map<string, THREE.Object3D>(),
       pickables: THREE.Object3D[] = [];
     const loader = new GLTFLoader();
@@ -210,6 +278,8 @@ export function Viewport({
     if (
       !readOnly &&
       !disabled &&
+      !transformLocked &&
+      !drawKind &&
       chosen.length &&
       !chosen.some((o) => o.locked) &&
       ["move", "rotate", "scale"].includes(tool)
@@ -294,10 +364,93 @@ export function Viewport({
       pointer = new THREE.Vector2();
     let down: { x: number; y: number } | undefined,
       first: THREE.Vector3 | undefined;
+    const ground = (e: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        (-(e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      ray.setFromCamera(pointer, camera);
+      return ray.ray.intersectPlane(
+        new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+        new THREE.Vector3(),
+      );
+    };
+    const edges = planEdges(scene.objects);
+    const snapPoint = (p: THREE.Vector3) => {
+      const x = snapCoordinate(p.x, edges.x),
+        z = snapCoordinate(p.z, edges.z);
+      return {
+        x: x.value,
+        z: z.value,
+        snap: x.snap === "edge" || z.snap === "edge" ? "edge" : "grid",
+      };
+    };
+    let start: { x: number; z: number } | undefined;
+    const preview = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 0.01, 1)),
+      new THREE.LineBasicMaterial({ color: 0x88e9bd }),
+    );
+    const indicator = new THREE.Mesh(
+      new THREE.RingGeometry(0.12, 0.2, 20).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xe9c97c, side: THREE.DoubleSide }),
+    );
+    preview.visible = indicator.visible = false;
+    world.add(preview, indicator);
+    const canDraw = plan && !!drawKind && !readOnly && !disabled;
     const onDown = (e: PointerEvent) => {
       down = { x: e.clientX, y: e.clientY };
+      if (!canDraw || e.button !== 0) return;
+      const p = ground(e);
+      if (!p) return;
+      start = snapPoint(p);
+      orbit.enabled = false;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!canDraw) return;
+      const p = ground(e);
+      if (!p) return;
+      const end = snapPoint(p);
+      indicator.visible = true;
+      indicator.position.set(end.x, 0.01, end.z);
+      (indicator.material as THREE.MeshBasicMaterial).color.set(
+        end.snap === "edge" ? 0xe9c97c : 0x88a39a,
+      );
+      if (!start) return;
+      const width = Math.abs(end.x - start.x),
+        depth = Math.abs(end.z - start.z);
+      preview.visible = width > 0 && depth > 0;
+      preview.scale.set(Math.max(width, 0.001), 1, Math.max(depth, 0.001));
+      preview.position.set((start.x + end.x) / 2, 0.02, (start.z + end.z) / 2);
+      const rect = renderer.domElement.getBoundingClientRect();
+      setDrawing({
+        width,
+        depth,
+        left: e.clientX - rect.left + 14,
+        top: e.clientY - rect.top + 14,
+        snap: end.snap,
+      });
     };
     const onUp = (e: PointerEvent) => {
+      if (canDraw && start) {
+        const p = ground(e);
+        const from = start;
+        start = undefined;
+        preview.visible = false;
+        orbit.enabled = !cameraPose;
+        setDrawing(null);
+        if (!p) return;
+        const end = snapPoint(p);
+        if (drawKind === "figure" || (end.x !== from.x && end.z !== from.z))
+          latest.current.onDraw?.({
+            kind: drawKind!,
+            x0: from.x,
+            z0: from.z,
+            x1: end.x,
+            z1: end.z,
+          });
+        return;
+      }
       if (
         readOnly ||
         dragging ||
@@ -341,17 +494,27 @@ export function Viewport({
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointermove", onMove);
     const resize = () => {
       const width = container.clientWidth,
         height = Math.max(container.clientHeight, 200);
       renderer.setSize(width, height);
-      camera.aspect = width / height;
+      if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        const ortho = camera as THREE.OrthographicCamera,
+          aspect = width / height;
+        ortho.left = -span * aspect;
+        ortho.right = span * aspect;
+        ortho.top = span;
+        ortho.bottom = -span;
+      } else (camera as THREE.PerspectiveCamera).aspect = width / height;
       camera.updateProjectionMatrix();
     };
+    const cleanupExtras = extras?.({ world, roots, camera, renderer });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
-    let last = performance.now(),
+    const started = performance.now();
+    let last = started,
       frames = 0;
     const render = () => {
       if (disposed) return;
@@ -359,13 +522,23 @@ export function Viewport({
       orbit.update();
       if (selectionHelper && controls?.object) selectionHelper.box.setFromObject(controls.object);
       renderer.render(world, camera);
+      if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
       frames++;
       const now = performance.now();
       if (now - last > 750) {
         const angle = (orbit.getAzimuthalAngle() * 180) / Math.PI;
         setStats(
-          `${Math.round((frames * 1000) / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris · orbit ${angle.toFixed(0)}°`,
+          plan
+            ? `${Math.round((frames * 1000) / (now - last))} fps · plan`
+            : `${Math.round((frames * 1000) / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris · orbit ${angle.toFixed(0)}°`,
         );
+        if (plan) {
+          const ortho = camera as THREE.OrthographicCamera;
+          setMetrePixels(
+            renderer.domElement.clientHeight /
+              ((ortho.top - ortho.bottom) / ortho.zoom),
+          );
+        }
         frames = 0;
         last = now;
       }
@@ -377,18 +550,34 @@ export function Viewport({
       cameraState.current = {
         position: camera.position.clone(),
         target: orbit.target.clone(),
-      };
+        ...(plan ? { zoom: camera.zoom } : {}),
+      } as typeof cameraState.current;
+      if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls?.dispose();
       orbit.dispose();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointermove", onMove);
       disposeObject(world);
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [scene, selected.join(","), tool, readOnly, disabled]);
+  }, [
+    scene,
+    selected.join(","),
+    tool,
+    readOnly,
+    disabled,
+    view,
+    drawKind,
+    transformLocked,
+    extras,
+    cameraPose ? JSON.stringify(cameraPose) : "",
+  ]);
+  const settings = blockoutSettings(scene);
+  const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   return (
     <div className="relative h-full min-h-[300px]" aria-label="Scene viewport">
@@ -403,7 +592,11 @@ export function Viewport({
       )}
       <div className="absolute bottom-3 left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1">
         <p>{stats}</p>
-        <p>Y up · metre grid · scale figure 1.75 m</p>
+        <p>
+          {plan
+            ? "Plan · 1 m grid, 5 m majors"
+            : "Y up · metre grid · scale figure 1.75 m"}
+        </p>
         {box && (
           <p>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
@@ -419,6 +612,46 @@ export function Viewport({
           </p>
         )}
       </div>
+      {plan && bar > 0 && (
+        <div
+          className="absolute bottom-3 right-3 pointer-events-none text-[11px] font-mono text-gray-300"
+          aria-label="Scale bar"
+        >
+          <div
+            className="h-1.5 border border-gray-300 border-t-0"
+            style={{ width: bar * metrePixels }}
+          />
+          <span>{formatLength(bar)}</span>
+        </div>
+      )}
+      {plan && scene.discipline === "architecture" && (
+        <div
+          className="absolute top-3 right-3 pointer-events-none text-[11px] font-mono text-gray-200 flex flex-col items-center"
+          aria-label={`North arrow, ${settings.northAngle.toFixed(0)} degrees`}
+        >
+          <svg
+            width="28"
+            height="28"
+            viewBox="-14 -14 28 28"
+            style={{ transform: `rotate(${settings.northAngle}deg)` }}
+          >
+            <path d="M0 -12 L6 8 L0 4 L-6 8 Z" fill="currentColor" />
+          </svg>
+          N
+        </div>
+      )}
+      {drawing && (
+        <div
+          role="status"
+          className="absolute pointer-events-none bg-background/90 border px-2 py-1 text-[11px] font-mono"
+          style={{ left: drawing.left, top: drawing.top }}
+        >
+          {formatLength(drawing.width)} × {formatLength(drawing.depth)}
+          <span className="ml-2 text-amber-400">
+            {drawing.snap === "edge" ? "◆ edge" : "◇ grid"}
+          </span>
+        </div>
+      )}
       {assetErrors.length > 0 && (
         <div
           role="alert"
@@ -431,6 +664,71 @@ export function Viewport({
       )}
     </div>
   );
+}
+/** The longest round length (1, 2, 5 × 10ⁿ m) that fits in about 120 px. */
+export function scaleBarLength(pixelsPerMetre: number) {
+  const target = 120 / pixelsPerMetre;
+  const power = 10 ** Math.floor(Math.log10(target));
+  for (const step of [5, 2, 1]) if (step * power <= target) return step * power;
+  return power;
+}
+/** Dash-dot line along a segment: 0.6 m dash, 0.15 m gap, 0.05 m dot. */
+function dashDot(from: THREE.Vector3, to: THREE.Vector3, color: number) {
+  const points: THREE.Vector3[] = [],
+    length = from.distanceTo(to),
+    dir = to.clone().sub(from).normalize();
+  const pattern = [0.6, 0.15, 0.05, 0.15];
+  for (let t = 0, i = 0; t < length; t += pattern[i % 4], i++)
+    if (i % 2 === 0)
+      points.push(
+        from.clone().addScaledVector(dir, t),
+        from.clone().addScaledVector(dir, Math.min(length, t + pattern[i % 4])),
+      );
+  return new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(points),
+    new THREE.LineBasicMaterial({ color }),
+  );
+}
+function label(text: string, color = "#e9c97c") {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 64;
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.font = "bold 40px monospace";
+    context.fillStyle = color;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(text, 64, 32);
+  }
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }),
+  );
+  sprite.scale.set(1.6, 0.8, 1);
+  return sprite;
+}
+/** Stage scenes draw CL and SL as labelled dash-dot lines (#7). */
+function addPlanOverlays(world: THREE.Scene, scene: Scene) {
+  if (scene.discipline !== "stage") return;
+  const settings = blockoutSettings(scene),
+    w = scene.bounds.width / 2,
+    d = scene.bounds.depth / 2,
+    y = 0.01;
+  const cl = dashDot(
+    new THREE.Vector3(settings.centreLine, y, -d),
+    new THREE.Vector3(settings.centreLine, y, d),
+    0xe9c97c,
+  );
+  const sl = dashDot(
+    new THREE.Vector3(-w, y, settings.settingLine),
+    new THREE.Vector3(w, y, settings.settingLine),
+    0xe9c97c,
+  );
+  const clLabel = label("CL");
+  clLabel.position.set(settings.centreLine, y, -d - 0.8);
+  const slLabel = label("SL");
+  slLabel.position.set(w + 1, y, settings.settingLine);
+  world.add(cl, sl, clLabel, slLabel);
 }
 function disposeObject(root: THREE.Object3D) {
   root.traverse((object) => {

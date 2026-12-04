@@ -165,7 +165,8 @@ Operations: add, remove, move, resize, rotate, rename, reparent, set params,
 set status, set role, set asset, set material, set notes, set visible, set locked,
 and set scene setting. No client operation accepts origin or provenance.
 Violation codes: non-finite, non-positive-size, out-of-bounds, missing-parent,
-parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation.
+parent-cycle, overlap, document-size, object-count, duplicate-id, invalid-operation,
+object-locked, structure-locked, stair-geometry.
 Disciplines: stage, film, game, architecture, interior. Register new kinds and
 settings via the shared registries, not a second schema. **All lengths are metres.**
 
@@ -173,6 +174,43 @@ See [scene foundation](docs/scene-foundation.md) for coordinates, overlap policy
 limits, recovery rules, extension points, test placement and outstanding design
 and live-provider validation. Studio is at `/studio` and `/studio/:id`, alongside
 existing project chats. No scene edit spends model credits.
+
+### Blockout (#7)
+
+Grey primitives at true scale, drawn in a plan and perspective split. Nothing in
+Blockout calls a model, writes a `generation_jobs` row or shows a cost.
+
+| Kind | Params (strict, positive metres) | Overlap | Notes |
+| --- | --- | --- | --- |
+| `wall` | `{}` | yes | box |
+| `platform` | `{deckThickness}` | yes | box; deck over legs/base |
+| `stair` | `{riser, going}` | yes | steps climb along +z; `round(height / riser)` steps must fit the depth (`stair-geometry`) |
+| `ramp` | `{}` | yes | wedge rising along +z; slope = height / depth |
+| `opening` | `{}` | no | void inside its parent wall (`parentId`); sill = elevation |
+| `column` | `{}` | yes | box |
+| `volume` | `{}` | no | translucent massing volume |
+| `figure` | `{}` | no | 1.75 m human proxy, group `people` |
+
+Size is `width × depth × height`; elevation is `position.y − height / 2`.
+All kinds check bounds. `scene.settings.blockout` (strict, via `set scene setting`
+only): `structureLocked` (boolean), `centreLine` (CL, x in metres), `settingLine`
+(SL, z in metres), `northAngle` (degrees, 0–360). Defaults: unlocked, CL and SL
+through the origin, north up the plan.
+
+**Lock rule** (in `applyOps`, so it runs in the scene Durable Object for every
+writer): with `structureLocked` on, or the object's `locked` flag on, `move`,
+`resize`, `rotate`, `reparent`, `set params` and `remove` are refused with the
+typed violation `structure-locked` or `object-locked` (422). Rename, set role,
+set asset, set status, set material, set notes, set visible and set locked stay
+allowed. Scene replacement (`PUT /api/scenes/:id`) sends only the operations that
+change something, so unchanged locked objects do not block it.
+
+Footer geometry comes from `shared/blockout-geometry.ts`: footprint area is the
+union of the plan extents of all primitives except openings and figures; tallest
+point is the highest box top; snapping is 0.1 m grid and 0.2 m edge tolerance.
+
+Shortcuts: ⇧W wall, ⇧P platform, ⇧S stair, ⇧R ramp, ⇧O opening, ⇧C column,
+⇧V volume, ⇧F figure, Esc stops drawing; all are in the command palette.
 
 ### Generation
 

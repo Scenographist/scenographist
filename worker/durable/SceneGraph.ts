@@ -11,6 +11,7 @@ import {
   sceneSchema,
   sceneReplacementSchema,
   operationSchema,
+  replacementOps,
   SceneValidationError,
   validateScene,
   type Scene,
@@ -120,7 +121,10 @@ export class SceneGraph implements DurableObject {
     if (url.pathname === "/replace" && request.method === "PUT") {
       const input=sceneReplacementSchema.parse(await request.json());
       const {objects,baseRevision,...metadata}=input;
-      return this.commit(identity,scene,{baseRevision,ops:[...scene.objects.map(o=>({type:"remove",id:o.id})),...objects.map(object=>({type:"add",object}))]},"drawn","replace",metadata);
+      const ops = replacementOps(scene.objects, objects);
+      // Even an unchanged replacement records a revision, so callers can rely on it.
+      const source = request.headers.get("X-Scene-Source");
+      return this.commit(identity,scene,{baseRevision,ops},"drawn",!source || source === "client" ? "replace" : source,metadata);
     }
     if (request.method === "POST" && url.pathname === "/ops") {
       if (
