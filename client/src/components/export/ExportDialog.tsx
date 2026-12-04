@@ -279,7 +279,7 @@ export function ExportDialog({
             )}
           </TabsContent>
           <TabsContent value="live">
-            <LiveLinkTab />
+            <LiveLinkTab sceneId={scene.id} />
           </TabsContent>
         </Tabs>
       </DialogContent>

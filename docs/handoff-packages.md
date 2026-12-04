@@ -18,7 +18,9 @@ Workers AI model, creates a generation job, or spends credits.
 | `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. |
 
 `kind` is `previs`, `stage`, `engine` or `bim`; `options.target` (`ue5`,
-`unity6`, `godot4`) applies to the Engine pack. Each dialog shows a
+`unity6`, `godot4`) applies to the Engine pack. `options.takeId` exports a
+take's stored snapshot (#10) instead of the live scene; a take of another
+scene or another account is 404. Each dialog shows a
 "Copy as curl" command for the create request.
 
 ## Queue
@@ -39,27 +41,34 @@ reason. The table is `worker/services/export/targets.ts`.
 
 | Pack | Target | Status | Files | Fidelity |
 | --- | --- | --- | --- | --- |
-| Previs | USD scene, layout and asset layers | Built in | `previs/scene.usda`, `previs/layout.usda`, `previs/assets.usda` | layout: exact only if all objects are; assets: visual only when any generated object exists |
+| Previs | USD scene (shared writer, #15) | Built in | `previs/scene.usda` (root, sublayers the others), `previs/layout.usda`, `previs/assets.usda` when a generated object exists | each layer states its mark in `customLayerData.scenographistProvenance`; the manifest uses the same mark |
 | Previs | Generated meshes | Built in | `models/{objectId}.glb` (copied from the object's stored GLB) | visual only |
-| Previs | Cameras and lights layers | Soon | Film lens (#15) | |
-| Previs | Shot list PDF, plan views PDF | Soon | Film lens (#15) chooses the PDF writer | |
-| Previs | World plate (PLY/SPZ) | Soon | World layer (#12); copied as visual only once a scene has a world. No glTF splat file. | |
+| Previs | Cameras and lights layers | Built in | `previs/cameras.usda` (`camerasUsda`, #15) when cameras exist; `previs/lights.usda` (fixtures as `SphereLight` + `ShapingAPI`, aimed at focus) when fixtures exist | cameras: every visible object; lights: the fixtures |
+| Previs | Shot list PDF | Built in | `previs/shot-list.pdf` (`shotListPdf`, #15) when shots exist | every visible object |
+| Previs | Camera plan PDF | Built in | `previs/plan.pdf` (`filmPlanPdf`, #15) | every visible object |
+| Previs | World plate (PLY/SPZ) | Built in | `previs/world/{objectId}.{ply,spz}`, copied from the world's stored `splatKey` (#12). No glTF splat file. | visual only |
 | Stage | Layout DXF | Built in | `stage/layout.dxf` | per objects drawn |
 | Stage | Cut list CSV | Built in | `cut-lists/{objectId}.csv`, registered by the build sheet (#24), one per piece | the piece's fidelity |
-| Stage | Ground plan and section at 1:50 (PDF), MVR with GDTF | Soon | Stage lens (#16) | |
+| Stage | Ground plan and section at 1:50 (PDF) | Built in | `stage/ground-plan.pdf`, `stage/section.pdf` (`stagePlanPdf`, `stageSectionPdf`, #16) | plan: every visible object; section: the objects the CL cuts |
+| Stage | MVR with GDTF | Built in | `stage/rig.mvr` (`rigMvr`, #16) when fixtures exist; generic GDTF profiles inside | every visible object |
 | Engine | Scene layout GLB | Built in | `engine/scene.glb` | per objects drawn |
 | Engine | Generated meshes | Built in | `models/{objectId}.glb` | visual only |
-| Engine | Manifest JSON | Built in | `engine/manifest.json` (units metres, Y up, per-engine import note) | per objects drawn |
-| Engine | FBX | Desktop only | Autodesk's FBX SDK is a desktop SDK | |
-| Engine | Collision meshes, LODs | Soon | Games lens (#17) | |
+| Engine | Manifest JSON | Built in | `engine/manifest.json` (units metres, Y up, per-engine import note, per-object `fbx`, `lods`, `collision`) | per objects drawn |
+| Engine | FBX | Built in when present | `models/{objectId}.fbx`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
+| Engine | Collision meshes | Built in | `engine/collision.glb`, one `UCX_{objectId}` node per collider from `colliders()` (#17): box, or wedge for ramps | visual only if any collider comes from a generated object |
+| Engine | LODs | Built in | `engine/lods/{objectId}_lod{n}.glb`, copied from the keys #17 persists in `settings["lens-games"].lods` | visual only |
 | Engine | Separate textures | Soon | Textures stay embedded in each generated GLB | |
 | BIM | IFC4 | Built in | `bim/scene.ifc` | per objects drawn |
 | BIM | DXF (interim for DWG) | Built in | `bim/scene.dxf` | per objects drawn |
-| BIM | DWG | Desktop only | Proprietary binary; ODA/RealDWG are desktop SDKs. Save the DXF as DWG. | |
-| BIM | Schedule CSV | Built in | `bim/schedule.csv`, grouped by group and kind until lens-arch (#18) | per objects drawn |
-| BIM | USDZ for AR | Soon | Needs a usdc writer, zip packaging and Quick Look validation | |
+| BIM | DWG | Desktop only | Proprietary binary; ODA/RealDWG are desktop SDKs and no Worker-side writer was found. Save the DXF as DWG. | |
+| BIM | Schedule CSV | Built in | `bim/schedule.csv`, `scheduleRows`/`scheduleCsv` from lens-arch (#18): furniture grouped by asset, else name, size and finish | exact only if every scheduled object is |
+| BIM | USDZ for AR | Built in when present | `models/{objectId}.usdz`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
 
-Objects drawn are the visible objects that are not `part` nodes (#23). Objects
+A copied file (mesh, variant, LOD, splat) is listed only when its key is under
+the owner's `users/{userId}/` prefix and exists in R2. Variants are found from
+the dress job row whose `r2_key` or `output_keys` holds the object's asset.
+
+Objects drawn are the visible objects that are not `part` nodes (#23) or worlds (#12). Objects
 with status `blockout` export as grey boxes at their size; the plan warns
 "N objects are still blockout and will export as grey boxes". IFC writes each
 object as an `IfcBuildingElementProxy` extruded box with
@@ -72,7 +81,7 @@ to (x, −z, y); all lengths are metres.
 
 All writers are hand-written TypeScript with no new dependency. Each compiles
 under `tsconfig.worker.json` and runs in the vitest Workers pool
-(`worker/test/exports.test.ts`, 12 tests passing, including reading the GLB,
+(`worker/test/exports.test.ts`, 18 tests passing, including reading the GLB,
 IFC, DXF, CSV and manifest back). Workers-pool timers do not advance during
 compute, so CPU and memory were measured in Node 22 on a 500-object fixture
 (the scene object cap), 20 runs per writer, heap growth without GC between
@@ -91,15 +100,21 @@ runs as an upper bound on memory:
 The largest writer stays far below the Workers 30 s default CPU limit and
 128 MB memory per isolate. Copying a generated GLB reads one object at a time
 into memory; a mesh larger than about 100 MB would not fit with its output and
-is an open question for #9's Final-quality outputs. Variants in `output_keys`
-(FBX, USDZ) do not exist until dress (#9) stores them; the copy reads
-`object.asset` (the GLB) today.
+is an open question for #9's Final-quality outputs.
+
+FBX and USDZ from the 3D providers (checked against `worker/services/adapters.ts`
+on 4 December 2026): **Meshy** returns every entry of `model_urls` (its API
+lists `glb`, `fbx`, `obj`, `usdz`), and dress stores each as
+`{prefix}.{format}` in `output_keys`, so Meshy objects export FBX and USDZ.
+**Tripo** returns only `output.model_url` (GLB), so Tripo objects have no FBX
+or USDZ; the targets are listed only when the file exists. No conversion is
+done in a Worker.
 
 ## Open
 
-- Previs splat plate, cameras, PDFs, MVR, LODs, collisions: blocked on #12, #15, #16, #17.
-- Reading FBX/USDZ variants from `output_keys`: blocked on #9.
-- Packages are exported from the scene as it stands at creation (snapshot), not pinned to a take (#10).
+- Tripo FBX/USDZ would need a Tripo convert task in the adapter (#9); not requested here.
+- Opening `rig.mvr` in Vectorworks Spotlight or Lightwright, and the USD layers in previs tools, is untested (#15, #16).
+- MVR's planned size uses fixed UUIDs; the written file can differ by a few bytes of deflate output.
 - Files are delivered individually under a prefix; there is no archive writer.
 - Live link tab reads `GET /api/live-links` (#21). Push and pull stay disabled until a tool add-on exists.
 - Claude Design prompt 14 artboards have not been produced.

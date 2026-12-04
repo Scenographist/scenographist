@@ -18,18 +18,28 @@ import { PACK_KINDS, type PackKind } from "../services/export/registry";
 import { ENGINE_TARGETS } from "../services/export/contributors";
 import { contentType } from "../services/export/handler";
 import type { QueueBody } from "../queue";
+import { ownedTake } from "../services/takes";
 
 export const exportRequestSchema = z
   .object({
     kind: z.enum(PACK_KINDS as [PackKind, ...PackKind[]]),
     options: z
-      .object({ target: z.enum(ENGINE_TARGETS).optional() })
+      .object({
+        target: z.enum(ENGINE_TARGETS).optional(),
+        /** Export a take's snapshot (#10) instead of the live scene. */
+        takeId: z.string().min(1).max(100).optional(),
+      })
       .strict()
       .default({}),
   })
   .strict();
 
-async function snapshot(env: Env, userId: string, sceneId: string) {
+async function snapshot(env: Env, userId: string, sceneId: string, takeId?: string) {
+  if (takeId) {
+    const take = await ownedTake(env, userId, takeId);
+    if (take.scene_id !== sceneId) throw notFound("Take not found");
+    return JSON.parse(take.snapshot) as Scene;
+  }
   const res = await sceneRequest(env, userId, sceneId, "/snapshot");
   if (!res.ok) throw notFound("Scene not found");
   return (await res.json()) as Scene;
@@ -37,7 +47,7 @@ async function snapshot(env: Env, userId: string, sceneId: string) {
 
 async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typeof exportRequestSchema>) {
   await ownedScene(env.DB, sceneId, userId);
-  const scene = await snapshot(env, userId, sceneId);
+  const scene = await snapshot(env, userId, sceneId, body.options.takeId);
   const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene }, body.kind);
   return { scene, plan: planPackage(scene, body.kind, extras) };
 }

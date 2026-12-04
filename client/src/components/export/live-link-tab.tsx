@@ -33,14 +33,14 @@ export const NOT_INSTALLED: LiveLinkClient[] = (["blender", "unreal", "unity"] a
 }));
 
 /**
- * Live link tab (#20). State comes from GET /api/live-links (#21). Until that
- * answers, every row reads 'not installed' with the buttons disabled. Push and
- * pull need a tool-side add-on, which no issue builds yet, so they stay
- * disabled with that reason.
+ * Live link tab (#20). State comes from GET /api/live-links (#21), scoped to
+ * the scene when one is given. Until that answers, every row reads 'not
+ * installed' with the buttons disabled. Push and pull need a tool-side
+ * add-on, which no issue builds yet, so they stay disabled with that reason.
  */
-export function LiveLinkTab() {
+export function LiveLinkTab({ sceneId }: { sceneId?: string } = {}) {
   const { data, isError } = useQuery<{ clients: LiveLinkClient[] }>({
-    queryKey: ["/api/live-links"],
+    queryKey: [sceneId ? `/api/live-links?sceneId=${encodeURIComponent(sceneId)}` : "/api/live-links"],
     retry: false,
   });
   const clients = !isError && data?.clients?.length ? data.clients : NOT_INSTALLED;

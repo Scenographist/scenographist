@@ -9,9 +9,12 @@ import type { Fidelity } from "./registry";
 export type Vec3 = [number, number, number];
 export type Mat3 = [Vec3, Vec3, Vec3]; // rows
 
-/** Objects drawn in geometry files: visible, and not a part of another mesh. */
+/**
+ * Objects drawn in geometry files: visible, not a part of another mesh, and
+ * not a world (#12), which is a splat copied as its own file, never a box.
+ */
 export function drawnObjects(scene: Scene): SceneObject[] {
-  return scene.objects.filter((o) => o.visible && o.kind !== "part");
+  return scene.objects.filter((o) => o.visible && o.kind !== "part" && o.kind !== "world");
 }
 
 export function fidelityOf(objects: Pick<SceneObject, "provenance">[]): Fidelity {

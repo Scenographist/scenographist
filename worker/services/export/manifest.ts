@@ -55,9 +55,11 @@ export function planPackage(
     warnings.push(
       `${missing.length} generated ${missing.length === 1 ? "object has" : "objects have"} no stored mesh and will export as ${missing.length === 1 ? "a box" : "boxes"} only`,
     );
-  if (generated.length && (kind === "bim" || kind === "stage"))
+  // BIM copies a USDZ when the dress job stored one; otherwise boxes only.
+  const boxed = generated.filter((o) => !files.some((f) => f.path === `models/${o.id}.usdz`));
+  if (boxed.length && (kind === "bim" || kind === "stage"))
     warnings.push(
-      `${generated.length} generated ${generated.length === 1 ? "object is" : "objects are"} written as measured boxes marked visual only; no generated mesh is written`,
+      `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as measured boxes marked visual only; no generated mesh is written`,
     );
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {

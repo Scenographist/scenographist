@@ -31,6 +31,8 @@ import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
+import { ViewpointEditor } from "@/components/review/viewpoint-editor";
+import type { CameraPose } from "@/components/studio/viewport";
 import { BuildSheet } from "@/components/build-sheet/BuildSheet";
 import {
   Sheet,
@@ -78,7 +80,9 @@ export default function Studio() {
     [explode, setExplode] = useState(0),
     [shareOpen, setShareOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
-    [buildSheetFor, setBuildSheetFor] = useState<string | null>(null);
+    [buildSheetFor, setBuildSheetFor] = useState<string | null>(null),
+    [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
+  const pose = useRef<CameraPose | null>(null);
   const openShare = useCallback(() => setShareOpen(true), []);
   const openExport = useCallback(() => setExportOpen(true), []);
   useShareShortcut(openShare);
@@ -444,6 +448,8 @@ export default function Studio() {
           transformLocked={blockoutSettings(scene).structureLocked}
           extras={extras}
           onMeasured={onMeasured}
+          goTo={goTo}
+          onCamera={(p) => (pose.current = p)}
           isolatedId={isolated}
           hoveredId={hovered}
           explode={explode}
@@ -612,7 +618,7 @@ export default function Studio() {
       </div>
       <div className="border-t">
         <div className="flex items-center gap-1 p-1">
-          {["Console", "Outputs", "Materials", "Scene"].map((name) => (
+          {["Console", "Outputs", "Materials", "Viewpoints", "Scene"].map((name) => (
             <Button
               size="sm"
               variant={dock === name && dockOpen ? "secondary" : "ghost"}
@@ -639,6 +645,12 @@ export default function Studio() {
           <div className="max-h-44 overflow-auto border-t">
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
+            ) : dock === "Viewpoints" ? (
+              <ViewpointEditor
+                sceneId={scene.id}
+                camera={() => pose.current}
+                onGoTo={setGoTo}
+              />
             ) : dock === "Materials" ? (
               <MaterialPalette
                 scene={scene}

@@ -4,8 +4,10 @@ import { resetDatabase, registerUser, request, requestAs, json, type TestUser } 
 import { writeScene } from "../services/scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { handleQueueBatch, type QueueBody } from "../queue";
-import { planPackage, blockoutWarning } from "../services/export/manifest";
-import { registerFileContributor } from "../services/export/registry";
+import { planPackage, blockoutWarning, loadExtras } from "../services/export/manifest";
+import { registerFileContributor, contributor, type ExportContext, type PackKind } from "../services/export/registry";
+import { defaultWorldParams } from "../../shared/world";
+import { readMvr } from "../../shared/export/mvr";
 import { parseCsv } from "../services/export/csv";
 import { readGlbJson } from "../services/export/glb";
 import { writeIfc, ifcGuid } from "../services/export/ifc";
@@ -57,7 +59,7 @@ beforeEach(async () => {
     user,
     `/api/scenes/${scene.id}/ops`,
     json("POST", {
-      baseRevision: 0,
+      baseRevision: scene.revision,
       ops: [
         { type: "add", object: object("riser", -4, { status: "blockout" }) },
         { type: "add", object: object("wall", 0, { name: 'Back wall, "upstage"' }) },
@@ -72,7 +74,7 @@ beforeEach(async () => {
     env,
     user.id,
     scene.id,
-    { baseRevision: 1, ops: [{ type: "add", object: object("chair", 4, { group: "props", asset: key }) }] },
+    { baseRevision: scene.revision + 1, ops: [{ type: "add", object: object("chair", 4, { group: "props", asset: key }) }] },
     "test",
     "generated asset",
   );
@@ -137,6 +139,7 @@ describe("export plan", () => {
       "models/chair.glb": "visual_only",
       "previs/assets.usda": "visual_only",
       "previs/layout.usda": "visual_only",
+      "previs/plan.pdf": "visual_only",
       "previs/scene.usda": "visual_only",
     });
   });
@@ -166,6 +169,19 @@ describe("export plan", () => {
     expect((await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim", provenance: "exact" }))).status).toBe(400);
     expect((await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "dwg" }))).status).toBe(400);
     expect((await request(`/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim" }))).status).toBe(401);
+  });
+});
+
+describe("export from a take", () => {
+  it("plans a take's snapshot and refuses a take of another scene", async () => {
+    const take = await env.DB.prepare("SELECT id FROM takes WHERE scene_id = ? ORDER BY number LIMIT 1").bind(scene.id).first<{ id: string }>();
+    // Take 1 was made when the scene was empty: the scene now has three objects.
+    const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim", options: { takeId: take!.id } }));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { warnings: string[] }).warnings).toContain("The scene has no visible objects");
+    const bad = await requestAs(other, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim", options: { takeId: take!.id } }));
+    expect(bad.status).toBe(404);
+    expect((await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim", options: { takeId: "take-nope" } }))).status).toBe(404);
   });
 });
 
@@ -218,17 +234,17 @@ describe("export jobs", () => {
     expect(jobs!.n).toBe(0);
   });
 
-  it("parses the schedule CSV back with one row per object in metres", async () => {
+  it("parses the schedule CSV back with the Architecture lens grouping, in metres", async () => {
     const id = await createPackage("bim");
     await handleQueueBatch(batch(sent.map((m) => m.body)), env);
     expect(((await (await status(id)).json()) as { status: string }).status).toBe("succeeded");
     const csv = await (await requestAs(user, `/api/exports/${id}/files/bim/schedule.csv`)).text();
     const rows = parseCsv(csv);
     expect(rows[0]).toEqual(SCHEDULE_HEADER);
-    expect(rows.slice(1)).toHaveLength(3);
-    const wall = rows.find((r) => r[2] === "wall")!;
-    expect(wall[3]).toBe('Back wall, "upstage"');
-    expect(Number(wall[SCHEDULE_HEADER.indexOf("depth_m")])).toBe(2);
+    expect(rows.slice(1).map((r) => r[0]).sort()).toEqual(['Back wall, "upstage"', "Object chair", "Object riser"]);
+    const chair = rows.find((r) => r[0] === "Object chair")!;
+    expect(Number(chair[SCHEDULE_HEADER.indexOf("Depth (m)")])).toBe(2);
+    expect(chair[SCHEDULE_HEADER.indexOf("Provenance")]).toBe("visual only");
     const ifc = new TextDecoder().decode(await (await requestAs(user, `/api/exports/${id}/files/bim/scene.ifc`)).arrayBuffer());
     expect(ifc.match(/IFCBUILDINGELEMENTPROXY\(/g)).toHaveLength(3);
     expect(ifc).toContain("(visual only)");
@@ -248,7 +264,7 @@ describe("export jobs", () => {
     await handleQueueBatch(batch(sent.map((m) => m.body)), env);
     const s = (await (await status(id)).json()) as { status: string; error: string; files: { path: string; status: string; error: string | null }[] };
     expect(s.status).toBe("failed");
-    expect(s.error).toMatch(/1 of 4 files could not be written/);
+    expect(s.error).toMatch(/1 of 5 files could not be written/);
     expect(s.files.find((f) => f.path === "models/chair.glb")).toMatchObject({ status: "failed" });
     expect(s.files.find((f) => f.path === "models/chair.glb")!.error).toMatch(/stored mesh for Object chair is missing/);
     const job = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = 'job-x'").first();
@@ -273,7 +289,7 @@ describe("export jobs", () => {
     const b = batch([{ jobId: "job-g", userId: user.id, prompt: "a chair" }], 3);
     await handleQueueBatch(b, env);
     const job = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = 'job-g'").first();
-    expect(job).toEqual({ status: "failed", error: "Could not start 3D generation" });
+    expect(job).toEqual({ status: "failed", error: "meshy generation is not configured" });
     expect(b.messages[0].acked).toBe(true);
   });
 });
@@ -305,5 +321,115 @@ describe("writers", () => {
     expect(writeIfc(rotated)).toContain("IFCRECTANGLEPROFILEDEF(.AREA.,$,");
     expect(ifcGuid("a")).toHaveLength(22);
     expect(ifcGuid("a")).not.toBe(ifcGuid("b"));
+  });
+});
+
+describe("lens writers and stored variants in packages", () => {
+  const ff = { sensorFormat: "Full frame 3:2", sensorWidth: 36, sensorHeight: 24, focalLength: 50, focusDistance: 5, aperture: 2.8, aspect: "16:9" };
+  const fixture = { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Front", positionId: "lx1", offset: 2, focus: { x: 0, y: 0, z: 0 }, beamAngle: 26 };
+  const exact = (id: string, over: object) => ({ ...object(id, 0), provenance: "exact" as const, ...over });
+  let rich: Scene, ctx: ExportContext;
+  beforeEach(async () => {
+    const prefix = `users/${user.id}`;
+    await env.BUCKET.put(`${prefix}/worlds/w/job-w/splat.spz`, new Uint8Array(40));
+    await env.BUCKET.put(`${prefix}/models/job-1.fbx`, new Uint8Array(30));
+    await env.BUCKET.put(`${prefix}/models/job-1.usdz`, new Uint8Array(20));
+    await env.BUCKET.put(`${prefix}/models/job-1-lod1.glb`, new Uint8Array(10));
+    // The dress job that stored the chair's mesh lists every format Meshy returned.
+    await env.DB.prepare(
+      "INSERT INTO generation_jobs (id, user_id, kind, mode, prompt, status, r2_key, output_keys) VALUES ('job-1', ?, 'object', '3D', 'a chair', 'succeeded', ?, ?)",
+    )
+      .bind(user.id, `${prefix}/models/job-1.glb`, JSON.stringify([`${prefix}/models/job-1.glb`, `${prefix}/models/job-1.fbx`, `${prefix}/models/job-1.usdz`]))
+      .run();
+    rich = {
+      ...scene,
+      settings: {
+        ...scene.settings,
+        "lens-film": { shots: [{ id: "s1", number: 1, cameraId: "cam", size: "WS", lens: 50, cameraHeight: 1.6, movement: "static", notes: "", thumbnail: null, dolly: null }] },
+        "lens-games": { capsuleHeight: 1.8, capsuleRadius: 0.35, stepHeight: 0.45, jumpHeight: 1.2, jumpDistance: 3.5, minDoorWidth: 1, minDoorHeight: 2.1, eyeHeight: 1.65, runSpeed: 6, slopeLimit: 45, target: "PC", kitGrid: 4, kitSnap: false, lods: { chair: [`${prefix}/models/job-1-lod1.glb`] } },
+      },
+      objects: [
+        ...scene.objects,
+        exact("cam", { kind: "camera", group: "cameras", name: "A camera", params: ff, position: { x: 0, y: 1.6, z: 6 } }),
+        exact("lx1", { kind: "lighting_position", group: "lights", params: { type: "bar", label: "LX1", length: 10, height: 7 }, position: { x: 0, y: 7, z: -2 }, size: { width: 10, depth: 0.1, height: 0.1 } }),
+        exact("f1", { kind: "fixture", group: "lights", name: "Profile 1", params: fixture }),
+        { ...exact("w", { kind: "world", group: "set", params: defaultWorldParams({ state: "succeeded", splatKey: `${prefix}/worlds/w/job-w/splat.spz`, splatFormat: "spz" }) }), provenance: "visual only" as const },
+      ],
+    } as Scene;
+    ctx = { env, userId: user.id, sceneId: scene.id, scene: rich };
+  });
+  const planned = async (kind: PackKind) => planPackage(rich, kind, await loadExtras(ctx, kind));
+  const written = async (path: string, plan: Awaited<ReturnType<typeof planned>>, kind: PackKind) => {
+    const f = plan.files.find((x) => x.path === path)!;
+    return contributor(f.writer)!.write(path, rich, (await loadExtras(ctx, kind))[f.writer], ctx);
+  };
+
+  it("previs: USD layers on the shared writer, cameras, lights, PDFs and the world splat", async () => {
+    const plan = await planned("previs");
+    const files = Object.fromEntries(plan.files.map((f) => [f.path, f.fidelity]));
+    expect(files).toMatchObject({
+      "previs/scene.usda": "visual_only",
+      "previs/cameras.usda": "visual_only",
+      "previs/lights.usda": "exact",
+      "previs/shot-list.pdf": "visual_only",
+      "previs/plan.pdf": "visual_only",
+      "previs/world/w.spz": "visual_only",
+    });
+    expect(plan.files.some((f) => /\.(gltf|glb)$/.test(f.path) && f.path.startsWith("previs/world"))).toBe(false);
+    const root = (await written("previs/scene.usda", plan, "previs")) as string;
+    expect(root).toContain("metersPerUnit = 0.01");
+    expect(root).toMatch(/subLayers = \[\s+@\.\/cameras\.usda@,\s+@\.\/lights\.usda@,\s+@\.\/assets\.usda@,\s+@\.\/layout\.usda@/);
+    const lights = (await written("previs/lights.usda", plan, "previs")) as string;
+    expect(lights).toContain('def SphereLight "f1"');
+    expect(lights).toContain('scenographistProvenance = "exact"');
+    const cams = (await written("previs/cameras.usda", plan, "previs")) as string;
+    expect(cams).toContain("float focalLength = 50");
+    expect(cams).toContain('scenographistProvenance = "visual only"');
+    const pdf = (await written("previs/plan.pdf", plan, "previs")) as Uint8Array;
+    expect(new TextDecoder().decode(pdf.slice(0, 5))).toBe("%PDF-");
+    expect(plan.files.find((f) => f.path === "previs/plan.pdf")!.estimatedBytes).toBe(pdf.byteLength);
+    expect(((await written("previs/world/w.spz", plan, "previs")) as Uint8Array).byteLength).toBe(40);
+  });
+
+  it("stage: 1:50 drawings and an MVR with GDTF fixtures", async () => {
+    const plan = await planned("stage");
+    expect(plan.files.map((f) => f.path)).toEqual(expect.arrayContaining(["stage/ground-plan.pdf", "stage/section.pdf", "stage/rig.mvr"]));
+    const mvr = readMvr((await written("stage/rig.mvr", plan, "stage")) as Uint8Array);
+    expect(mvr.fixtures).toHaveLength(1);
+  });
+
+  it("engine: collision meshes, persisted LODs and the provider's FBX", async () => {
+    const plan = await planned("engine");
+    const paths = plan.files.map((f) => f.path);
+    expect(paths).toEqual(expect.arrayContaining(["engine/collision.glb", "engine/lods/chair_lod1.glb", "models/chair.fbx", "models/chair.glb"]));
+    expect(plan.files.find((f) => f.path === "engine/collision.glb")!.fidelity).toBe("visual_only");
+    const glb = readGlbJson((await written("engine/collision.glb", plan, "engine")) as Uint8Array);
+    expect(glb.nodes.map((n: { name: string }) => n.name)).toContain("UCX_riser");
+    expect(glb.nodes.find((n: { name: string }) => n.name === "UCX_chair").extras.visualOnly).toBe(true);
+    const manifest = JSON.parse((await written("engine/manifest.json", plan, "engine")) as string);
+    expect(manifest.objects.find((o: { id: string }) => o.id === "chair")).toMatchObject({
+      fbx: "models/chair.fbx",
+      lods: ["engine/lods/chair_lod1.glb"],
+      collision: { node: "UCX_chair", fidelity: "visual_only" },
+    });
+    expect(((await written("models/chair.fbx", plan, "engine")) as Uint8Array).byteLength).toBe(30);
+  });
+
+  it("bim: copies the provider's USDZ and drops the boxes-only warning for it", async () => {
+    const plan = await planned("bim");
+    expect(plan.files.find((f) => f.path === "models/chair.usdz")).toMatchObject({ fidelity: "visual_only", estimatedBytes: 20 });
+    expect(plan.warnings.some((w) => w.includes("no generated mesh is written"))).toBe(false);
+  });
+
+  it("never copies another user's stored keys", async () => {
+    const foreign = {
+      ...rich,
+      objects: rich.objects.map((o) =>
+        o.kind === "world" ? { ...o, params: { ...(o.params as object), splatKey: `users/${other.id}/worlds/x.spz` } } : o,
+      ),
+    } as Scene;
+    const c = { ...ctx, scene: foreign };
+    const plan = planPackage(foreign, "previs", await loadExtras(c, "previs"));
+    expect(plan.files.some((f) => f.path.startsWith("previs/world/"))).toBe(false);
   });
 });
