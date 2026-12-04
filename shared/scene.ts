@@ -245,6 +245,9 @@ export const operationSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("set material"),
       ...id,
+      /** #23: set the material of one part of this object instead of the whole object. */
+      partId: z.string().min(1).max(100).optional(),
+      /** A palette material id once the scene has a palette; free text before that. */
       material: text.nullable(),
     })
     .strict(),
@@ -296,7 +299,10 @@ export type ViolationCode =
   | "document-size"
   | "object-count"
   | "duplicate-id"
-  | "invalid-operation";
+  | "invalid-operation"
+  | "unknown-material"
+  | "foreign-part"
+  | "material-in-use";
 export interface SceneViolation {
   code: ViolationCode;
   message: string;
@@ -329,6 +335,28 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
     if (op.type === "set scene setting") {
       if (!settingRegistry.get(op.key)?.safeParse(op.value).success)
         throw new Error(`Unknown or invalid scene setting: ${op.key}`);
+      if (op.key === PARTS_MATERIALS_KEY) {
+        // Removing a palette material that surfaces still use is refused with
+        // the count, so the designer can replace it first.
+        const kept = new Set(
+          (op.value as PartsMaterials).materials.map((m) => m.id),
+        );
+        const usage = materialUsage(next);
+        const removed = paletteOf(next)?.materials.filter(
+          (m) => !kept.has(m.id) && (usage.get(m.id)?.count ?? 0) > 0,
+        );
+        if (removed?.length)
+          throw new SceneValidationError(
+            removed.map((m) => {
+              const use = usage.get(m.id)!;
+              return {
+                code: "material-in-use",
+                message: `Material "${m.name}" is still used by ${use.count} surface${use.count === 1 ? "" : "s"}`,
+                objectIds: use.surfaces.map((s) => s.partId ?? s.objectId),
+              };
+            }),
+          );
+      }
       next.settings[op.key] = op.value;
       continue;
     }
@@ -344,6 +372,35 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
     if (op.type === "remove") {
       next.objects = next.objects.filter((o) => o.id !== op.id);
       continue;
+    }
+    if (op.type === "set material") {
+      const palette = paletteOf(next);
+      if (
+        palette &&
+        op.material !== null &&
+        !palette.materials.some((m) => m.id === op.material)
+      )
+        throw new SceneValidationError([
+          {
+            code: "unknown-material",
+            message: `Material is not in the scene palette: ${op.material}`,
+            objectIds: [op.partId ?? op.id],
+          },
+        ]);
+      if (op.partId !== undefined) {
+        const part = next.objects.find((o) => o.id === op.partId);
+        if (!part || part.kind !== "part" || part.parentId !== op.id)
+          throw new SceneValidationError([
+            {
+              code: "foreign-part",
+              message: `Part ${op.partId} does not belong to ${op.id}`,
+              objectIds: [op.partId, op.id],
+            },
+          ]);
+        part.params = { ...part.params, materialId: op.material };
+        checkParams(part);
+        continue;
+      }
     }
     const field = {
       move: "position",
@@ -431,10 +488,72 @@ export function distance(
 ) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
+/** The scene's material palette (#23), or null before one is created. */
+export function paletteOf(scene: Pick<Scene, "settings">): PartsMaterials | null {
+  const value = scene.settings[PARTS_MATERIALS_KEY];
+  const parsed = partsMaterialsSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export interface MaterialSurface {
+  objectId: string;
+  partId: string | null;
+  name: string;
+}
+/**
+ * Where each material is used, derived from the document (never stored).
+ * Keys are the value held on the surface: a palette id, or legacy free text.
+ * A part with its own material is one surface; an object is one surface.
+ */
+export function materialUsage(
+  scene: Pick<Scene, "objects">,
+): Map<string, { count: number; surfaces: MaterialSurface[] }> {
+  const usage = new Map<string, { count: number; surfaces: MaterialSurface[] }>();
+  const push = (key: string | null | undefined, surface: MaterialSurface) => {
+    if (!key) return;
+    const entry = usage.get(key) ?? { count: 0, surfaces: [] };
+    entry.count++;
+    entry.surfaces.push(surface);
+    usage.set(key, entry);
+  };
+  for (const o of scene.objects) {
+    if (o.kind === "part")
+      push(o.params.materialId as string | null, {
+        objectId: o.parentId ?? o.id,
+        partId: o.id,
+        name: String(o.params.name ?? o.name),
+      });
+    else push(o.material, { objectId: o.id, partId: null, name: o.name });
+  }
+  return usage;
+}
+
+/**
+ * The constraint a locked palette adds to every new object generation prompt
+ * in this scene, or null when the palette is unlocked or absent. The object
+ * prompt builder that applies it belongs to #9 (dress).
+ */
+export function paletteConstraint(scene: Pick<Scene, "settings">): string | null {
+  const palette = paletteOf(scene);
+  if (!palette?.locked || !palette.materials.length) return null;
+  return `Use only these materials: ${palette.materials.map((m) => m.name).join(", ")}.`;
+}
+
 export function validateScene(scene: Scene): SceneViolation[] {
   const errors: SceneViolation[] = [];
   const add = (code: ViolationCode, message: string, ...objectIds: string[]) =>
     errors.push({ code, message, objectIds });
+  const palette = paletteOf(scene);
+  if (palette) {
+    const known = new Set(palette.materials.map((m) => m.id));
+    for (const [key, use] of Array.from(materialUsage(scene)))
+      if (!known.has(key))
+        add(
+          "unknown-material",
+          `Material is not in the scene palette: ${key}`,
+          ...use.surfaces.map((s) => s.partId ?? s.objectId),
+        );
+  }
   if (bytes(scene) > MAX_SCENE_BYTES)
     add("document-size", `Scene exceeds ${MAX_SCENE_BYTES} bytes`);
   if (scene.objects.length > MAX_SCENE_OBJECTS) {
@@ -459,6 +578,8 @@ export function validateScene(scene: Scene): SceneViolation[] {
       add("non-positive-size", "Object size must be positive metres", o.id);
     if (o.parentId && !ids.has(o.parentId))
       add("missing-parent", "Parent does not exist", o.id);
+    if (o.kind === "part" && !o.parentId)
+      add("missing-parent", "A part needs the object it belongs to", o.id);
     const seen = new Set([o.id]);
     let parent = o.parentId;
     while (parent && ids.has(parent)) {
