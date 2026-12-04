@@ -35,7 +35,7 @@ export function createApp(breakdownModel?: BreakdownModel) {
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
-      /^\/api\/scenes\/[^/]+\/live$/.test(c.req.path) &&
+      /^\/api\/(scenes|review)\/[^/]+\/live$/.test(c.req.path) &&
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();

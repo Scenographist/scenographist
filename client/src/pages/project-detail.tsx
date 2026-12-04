@@ -1,5 +1,6 @@
 import { ParameterChoices } from "@/components/studio/generate-controls";
-import { useState, useRef, useEffect } from "react";
+import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -524,12 +525,8 @@ export default function ProjectDetail() {
     link.click();
   };
   
-  const handleShare = () => {
-    const shareUrl = window.location.href;
-    navigator.clipboard.writeText(shareUrl);
-    toast({ title: "Link copied", description: "Project link copied to clipboard." });
-    setShareDialogOpen(false);
-  };
+  const openShare = useCallback(() => setShareDialogOpen(true), []);
+  useShareShortcut(openShare);
   
   // Iterate mutation - calls /api/iterate for design refinement
   const iterateMutation = useMutation({
@@ -795,9 +792,9 @@ export default function ProjectDetail() {
                     <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-3">Modern Loft Interior</DropdownMenuItem>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-unshare">
+                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-review-links" onClick={openShare}>
                   <UserMinus className="h-4 w-4" />
-                  <span>Unshare Chat</span>
+                  <span>Manage review links</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
@@ -1939,32 +1936,8 @@ export default function ProjectDetail() {
         </DialogContent>
       </Dialog>
       
-      {/* Share Dialog */}
-      <Dialog open={shareDialogOpen} onOpenChange={setShareDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Share className="h-5 w-5" />
-              Share Project
-            </DialogTitle>
-            <DialogDescription>Share this project with others</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="flex items-center gap-2">
-              <Input
-                value={window.location.href}
-                readOnly
-                className="flex-1"
-                data-testid="input-share-link"
-              />
-              <Button onClick={handleShare} className="gap-2" data-testid="button-copy-link">
-                <Copy className="h-4 w-4" />
-                Copy
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Share sheet: review links to one take (#19) */}
+      <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />
     </div>
   );
 }

@@ -25,8 +25,34 @@ export const objectRenderers = new Map<
       ),
   ],
 ]);
+type Vec3 = { x: number; y: number; z: number };
+export interface CameraPose {
+  position: Vec3;
+  target: Vec3;
+}
+/**
+ * An overlay label drawn at a point in the scene. With objectId the position is
+ * in that object's local space (metres, before rotation about its centre);
+ * without, it is a world position.
+ */
+export interface ViewportMarker {
+  id: string;
+  label: string;
+  kind: "pin" | "presence";
+  position: Vec3;
+  objectId?: string | null;
+  muted?: boolean;
+  onClick?: () => void;
+}
 interface Props {
   scene: Scene;
+  /** Read-only surface picking (review pins): object id and local point. */
+  onPick?: (hit: { objectId: string; local: Vec3; world: Vec3 }) => void;
+  /** Controlled camera: moving to a new `key` flies the camera there. */
+  view?: CameraPose & { key: string };
+  /** Throttled camera pose reports (presence). */
+  onCamera?: (pose: CameraPose) => void;
+  markers?: ViewportMarker[];
   assetUrl: (key: string) => string;
   readOnly?: boolean;
   selected?: string[];
@@ -44,11 +70,23 @@ export function Viewport({
   onSelect,
   onEdit,
   disabled,
+  onPick,
+  view,
+  onCamera,
+  markers,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
-    latest = useRef({ onSelect, onEdit, assetUrl }),
+    overlay = useRef<HTMLDivElement>(null),
+    live = useRef<{
+      camera: THREE.PerspectiveCamera;
+      orbit: OrbitControls;
+      roots: Map<string, THREE.Object3D>;
+    }>(),
+    markerRef = useRef<ViewportMarker[]>([]),
+    latest = useRef({ onSelect, onEdit, assetUrl, onPick, onCamera }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl };
+  latest.current = { onSelect, onEdit, assetUrl, onPick, onCamera };
+  markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
@@ -76,6 +114,7 @@ export function Viewport({
     const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200000);
     camera.position.copy(
       cameraState.current?.position ??
+        (view ? new THREE.Vector3(view.position.x, view.position.y, view.position.z) : undefined) ??
         new THREE.Vector3(
           scene.bounds.width,
           scene.bounds.height * 1.3,
@@ -85,6 +124,7 @@ export function Viewport({
     const orbit = new OrbitControls(camera, renderer.domElement);
     orbit.target.copy(
       cameraState.current?.target ??
+        (view ? new THREE.Vector3(view.target.x, view.target.y, view.target.z) : undefined) ??
         new THREE.Vector3(0, scene.bounds.height / 4, 0),
     );
     orbit.update();
@@ -127,6 +167,17 @@ export function Viewport({
     world.add(human);
     const roots = new Map<string, THREE.Object3D>(),
       pickables: THREE.Object3D[] = [];
+    live.current = { camera, orbit, roots };
+    let lastPose = 0;
+    orbit.addEventListener("change", () => {
+      const now = performance.now();
+      if (!latest.current.onCamera || now - lastPose < 250) return;
+      lastPose = now;
+      latest.current.onCamera({
+        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+      });
+    });
     const loader = new GLTFLoader();
     const abort = new AbortController();
     for (const object of scene.objects) {
@@ -299,7 +350,7 @@ export function Viewport({
     };
     const onUp = (e: PointerEvent) => {
       if (
-        readOnly ||
+        (readOnly && !latest.current.onPick) ||
         dragging ||
         controls?.axis ||
         !down ||
@@ -337,6 +388,19 @@ export function Viewport({
       }
       let node: THREE.Object3D | undefined = hit?.object;
       while (node && !node.userData.objectId) node = node.parent ?? undefined;
+      if (readOnly) {
+        if (node && hit) {
+          const root = roots.get(node.userData.objectId)!;
+          root.updateMatrixWorld(true);
+          const local = root.worldToLocal(hit.point.clone());
+          latest.current.onPick?.({
+            objectId: node.userData.objectId,
+            local: { x: local.x, y: local.y, z: local.z },
+            world: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+          });
+        }
+        return;
+      }
       if (node) latest.current.onSelect?.(node.userData.objectId, e.shiftKey);
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
@@ -359,6 +423,7 @@ export function Viewport({
       orbit.update();
       if (selectionHelper && controls?.object) selectionHelper.box.setFromObject(controls.object);
       renderer.render(world, camera);
+      placeMarkers();
       frames++;
       const now = performance.now();
       if (now - last > 750) {
@@ -370,6 +435,30 @@ export function Viewport({
         last = now;
       }
     };
+    const projected = new THREE.Vector3();
+    function placeMarkers() {
+      const layer = overlay.current;
+      if (!layer || !markerRef.current.length) return;
+      const width = renderer.domElement.clientWidth,
+        height = renderer.domElement.clientHeight;
+      for (const marker of markerRef.current) {
+        const el = layer.querySelector<HTMLElement>(`[data-marker="${CSS.escape(marker.id)}"]`);
+        if (!el) continue;
+        projected.set(marker.position.x, marker.position.y, marker.position.z);
+        if (marker.objectId) {
+          const root = roots.get(marker.objectId);
+          if (!root) {
+            el.style.display = "none";
+            continue;
+          }
+          root.localToWorld(projected);
+        }
+        projected.project(camera);
+        const visible = projected.z > -1 && projected.z < 1;
+        el.style.display = visible ? "" : "none";
+        el.style.transform = `translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px) translate(-50%, -100%)`;
+      }
+    }
     render();
     return () => {
       disposed = true;
@@ -379,6 +468,7 @@ export function Viewport({
         target: orbit.target.clone(),
       };
       cancelAnimationFrame(frame);
+      live.current = undefined;
       observer.disconnect();
       controls?.dispose();
       orbit.dispose();
@@ -389,10 +479,39 @@ export function Viewport({
       renderer.domElement.remove();
     };
   }, [scene, selected.join(","), tool, readOnly, disabled]);
+  useEffect(() => {
+    const three = live.current;
+    if (!view || !three) return;
+    three.camera.position.set(view.position.x, view.position.y, view.position.z);
+    three.orbit.target.set(view.target.x, view.target.y, view.target.z);
+    three.orbit.update();
+  }, [view?.key]);
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   return (
     <div className="relative h-full min-h-[300px]" aria-label="Scene viewport">
       <div ref={host} className="absolute inset-0" />
+      {markers && markers.length > 0 && (
+        <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
+          {markers.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              data-marker={m.id}
+              onClick={m.onClick}
+              className={`absolute left-0 top-0 pointer-events-auto whitespace-nowrap rounded-sm border px-1.5 py-0.5 text-[11px] font-mono shadow ${
+                m.kind === "pin"
+                  ? m.muted
+                    ? "bg-background/80 text-muted-foreground border-dashed"
+                    : "bg-amber-400 text-black border-amber-600"
+                  : "bg-sky-500/90 text-white border-sky-700"
+              }`}
+              aria-label={m.kind === "pin" ? `Pin ${m.label}` : `${m.label} is looking here`}
+            >
+              {m.kind === "presence" ? `◉ ${m.label}` : m.label}
+            </button>
+          ))}
+        </div>
+      )}
       {error && (
         <p
           role="alert"
