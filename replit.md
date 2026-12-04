@@ -225,6 +225,20 @@ Images are stored in R2 and returned as URLs. Nothing is returned as inline base
 
 **Video and animation are unavailable.** The Express implementation ran an ffmpeg `zoompan` filter over a still image — a Ken Burns pan, not AI animation — and there is no ffmpeg on Workers. Rather than reproduce a feature that never did what its button implied, both endpoints return 503 with an explanation until a real image-to-video provider is wired up.
 
+### Providers (#8)
+
+[docs/providers.md](docs/providers.md) is the provider register: per provider or
+model, what it is used for, the primary source read and when, what the terms
+allow for delivering, storing and re-serving output, the confirmed price and a
+status (`confirmed`, `unconfirmed`, `blocked`). `worker/services/providers.ts`
+mirrors it as a typed constant; `generation_jobs.provider` is bound from its id
+union, and `assertProvider` refuses with 503 before a job row is inserted.
+
+**Rule: no provider adapter is merged into the Worker until its id has a row
+with status `confirmed`.** Meshy shipped before the register and keeps running
+while its row is `unconfirmed`; it is refused if the row becomes `blocked`.
+Generated output is always "visual only", never "exact".
+
 ### Assets
 
 - `POST /api/assets` — upload to R2 (binary body, `Content-Type` sets the type)

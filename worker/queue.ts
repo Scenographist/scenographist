@@ -8,6 +8,7 @@
  */
 import type { Env } from "./env";
 import { createTextTo3DTask, createImageTo3DTask } from "./services/meshy";
+import type { ProviderId } from "./services/providers";
 
 export interface GenerationMessage {
   jobId: string;
@@ -53,10 +54,11 @@ async function startJob(job: GenerationMessage, env: Env): Promise<void> {
     ? await createImageTo3DTask(apiKey, { imageUrl: job.imageUrl })
     : await createTextTo3DTask(apiKey, { prompt: job.prompt });
 
+  const provider: ProviderId = "meshy";
   await env.DB.prepare(
-    "UPDATE generation_jobs SET status = 'running', provider = 'meshy', provider_job_id = ?, updated_at = ? WHERE id = ?",
+    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, updated_at = ? WHERE id = ?",
   )
-    .bind(providerTaskId, new Date().toISOString(), job.jobId)
+    .bind(provider, providerTaskId, new Date().toISOString(), job.jobId)
     .run();
 
   // One object per job id, so a duplicate delivery cannot start a second poller.

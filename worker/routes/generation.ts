@@ -5,6 +5,7 @@ import { badRequest, notFound, serviceUnavailable, ApiError } from "../lib/error
 import { jobId, now } from "../lib/ids";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
+import { assertProvider } from "../services/providers";
 import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
 
 const generation = new Hono<AppEnv>();
@@ -97,6 +98,8 @@ async function enqueue3D(
   if (!c.env.MESHY_API_KEY) {
     throw serviceUnavailable("3D generation is not configured");
   }
+  // Both the 3D and the CAD mode go to Meshy; refuse if its terms are blocked.
+  assertProvider("meshy");
 
   const userId = c.get("userId");
   const id = jobId();
