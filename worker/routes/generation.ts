@@ -1,3 +1,4 @@
+import { hasColumns } from "../lib/schema-probe";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -152,8 +153,14 @@ generation.get("/api/generate/jobs/:id", async (c) => {
 });
 
 generation.get("/api/generate/jobs", async (c) => {
+  // #14's flat table: scene id and title once #9's scene_id column exists.
+  const scoped = await hasColumns(c.env.DB, "generation_jobs", "scene_id");
   const { results } = await c.env.DB.prepare(
-    "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+    scoped
+      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title
+         FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id
+         WHERE j.user_id = ? ORDER BY j.created_at DESC LIMIT 50`
+      : "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
   )
     .bind(c.get("userId"))
     .all<{
@@ -163,6 +170,8 @@ generation.get("/api/generate/jobs", async (c) => {
       r2_key: string | null;
       error: string | null;
       created_at: string;
+      scene_id?: string | null;
+      scene_title?: string | null;
     }>();
 
   return c.json(
@@ -173,6 +182,8 @@ generation.get("/api/generate/jobs", async (c) => {
       url: row.r2_key ? `/api/assets/${row.r2_key}` : null,
       error: row.error,
       createdAt: row.created_at,
+      sceneId: row.scene_id ?? null,
+      sceneTitle: row.scene_title ?? null,
     })),
   );
 });

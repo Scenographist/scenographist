@@ -1,0 +1,421 @@
+// Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { SimplifyModifier } from "three/addons/modifiers/SimplifyModifier.js";
+import type { SceneObject } from "@shared/scene";
+import { gamesSettings, platformBudgets, platformTargets, type GamesSettings } from "@shared/lens/games/schema";
+import {
+  coverClass,
+  isWalkable,
+  kitPieces,
+  lodTriangleCounts,
+  pathTrace,
+  playerMetrics,
+  slopeAngle,
+  snapPosition,
+  walkableSurfaces,
+} from "@shared/lens/games/metrics";
+import { colliders, stepCapsule } from "@shared/lens/games/collision";
+import type { Vec3 } from "@shared/lens/geometry";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { useToast } from "@/hooks/use-toast";
+import type { PanelProps } from "@/components/studio/mode-panels";
+import { useViewportBridge, viewportBridge } from "@/components/studio/viewport-bridge";
+import { Footprints, NumberField, PlanSvg, Section, assetUrl, pts, setSetting, uploadBlob, useOverlay } from "./common";
+
+const CORAL = 0xf0806a;
+const overlays = {
+  walkable: "Walkable",
+  steep: "Too steep",
+  cover: "Cover",
+  colliders: "Collision",
+  metrics: "Metric issues",
+} as const;
+type OverlayKey = keyof typeof overlays;
+function boxEdges(o: Pick<SceneObject, "position" | "rotation" | "size">, color: number, grow = 0.02) {
+  const m = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(o.size.width + grow, o.size.height + grow, o.size.depth + grow)),
+    new THREE.LineBasicMaterial({ color }),
+  );
+  m.position.set(o.position.x, o.position.y, o.position.z);
+  m.rotation.set(...([o.rotation.x, o.rotation.y, o.rotation.z].map(THREE.MathUtils.degToRad) as [number, number, number]), "ZYX");
+  return m;
+}
+function topPlate(o: SceneObject, color: number) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(o.size.width, o.size.depth).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false }),
+  );
+  m.position.set(o.position.x, o.position.y + o.size.height / 2 + 0.01, o.position.z);
+  m.rotation.y = THREE.MathUtils.degToRad(o.rotation.y);
+  return m;
+}
+
+export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
+  const m = gamesSettings(scene);
+  const save = (patch: Partial<GamesSettings>) => onEdit([setSetting("lens-games", { ...m, ...patch })]);
+  const violations = useMemo(() => playerMetrics(scene.objects, m), [scene.objects, m]);
+  const flagged = new Set(violations.flatMap((v) => v.objectIds));
+  const [shown, setShown] = useState<Set<OverlayKey>>(new Set<OverlayKey>(["metrics"]));
+  const toggle = (k: OverlayKey) => setShown((s) => (s.has(k) ? (s.delete(k), new Set(s)) : new Set(s).add(k)));
+  useOverlay(
+    "games-overlays",
+    () => {
+      const g = new THREE.Group();
+      const objects = scene.objects.filter((o) => o.visible);
+      if (shown.has("metrics")) for (const o of objects.filter((o) => flagged.has(o.id))) g.add(boxEdges(o, CORAL, 0.06));
+      if (shown.has("walkable")) for (const o of walkableSurfaces(objects).filter((o) => isWalkable(o, m))) g.add(topPlate(o, 0x34d399));
+      if (shown.has("steep")) for (const o of objects.filter((o) => slopeAngle(o) > m.slopeLimit)) g.add(boxEdges(o, 0xef4444, 0.04));
+      if (shown.has("cover"))
+        for (const o of objects.filter((o) => !["floor", "platform"].includes(o.kind) && o.group !== "lights")) {
+          const c = coverClass(o, m);
+          if (c !== "none") g.add(boxEdges(o, c === "high" ? 0x60a5fa : 0xfbbf24, 0.03));
+        }
+      if (shown.has("colliders"))
+        for (const c of colliders(objects)) g.add(boxEdges({ position: c.position, rotation: c.rotation, size: c.size }, c.visualOnly ? 0xa78bfa : 0x94a3b8, 0.01));
+      return g;
+    },
+    [scene.objects, shown, m],
+  );
+  // Kit snapping drives the viewport's translation snap.
+  useEffect(() => {
+    viewportBridge.setSnap(m.kitSnap ? m.kitGrid : null);
+    return () => viewportBridge.setSnap(null);
+  }, [m.kitSnap, m.kitGrid]);
+  return (
+    <div className="space-y-2 text-foreground" data-testid="games-blockout-panel">
+      <div className="flex flex-wrap items-center gap-1">
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="sm" variant="outline">Player metrics</Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-80 grid grid-cols-2 gap-2 font-mono">
+            {(
+              [
+                ["capsuleHeight", "Capsule height (m)"],
+                ["capsuleRadius", "Capsule radius (m)"],
+                ["stepHeight", "Step height (m)"],
+                ["jumpHeight", "Jump height (m)"],
+                ["jumpDistance", "Jump distance (m)"],
+                ["minDoorWidth", "Door width (m)"],
+                ["minDoorHeight", "Door height (m)"],
+                ["eyeHeight", "Eye height (m)"],
+                ["runSpeed", "Run speed (m/s)"],
+                ["slopeLimit", "Slope limit (°)"],
+              ] as const
+            ).map(([k, label]) => (
+              <NumberField key={k} label={label} value={m[k]} disabled={disabled} onCommit={(v) => save({ [k]: v })} />
+            ))}
+          </PopoverContent>
+        </Popover>
+        <select aria-label="Platform target" className="border rounded-sm bg-background text-xs px-1 h-8" value={m.target} disabled={disabled} onChange={(e) => save({ target: e.target.value as GamesSettings["target"] })}>
+          {platformTargets.map((t) => <option key={t}>{t}</option>)}
+        </select>
+        {(Object.keys(overlays) as OverlayKey[]).map((k) => (
+          <Button key={k} size="sm" variant={shown.has(k) ? "default" : "ghost"} aria-pressed={shown.has(k)} onClick={() => toggle(k)}>
+            {overlays[k]}
+          </Button>
+        ))}
+      </div>
+      <BudgetStrip target={m.target} />
+      <Section title={violations.length ? `${violations.length} metric issue${violations.length > 1 ? "s" : ""}` : "Player metrics"}>
+        {violations.length ? (
+          <ul className="space-y-1" data-testid="metric-violations">
+            {violations.map((v, i) => (
+              <li key={i}>
+                <button className="text-left text-xs text-[#f0806a] hover:underline" onClick={() => onSelect(v.objectIds[0], false)}>
+                  {v.message}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">Doors, gaps and heights fit the player capsule.</p>
+        )}
+      </Section>
+      <WalkMode scene={scene} m={m} />
+      <LodTools scene={scene} selected={selected} m={m} onEdit={onEdit} disabled={disabled} save={save} />
+      <Section
+        title="Kit"
+        action={
+          <label className="flex items-center gap-1 text-xs">
+            <input type="checkbox" aria-label="Snap to kit grid" checked={m.kitSnap} disabled={disabled} onChange={(e) => save({ kitSnap: e.target.checked })} />
+            Snap to {m.kitGrid} m grid
+          </label>
+        }
+      >
+        <div className="flex gap-2 items-end">
+          <NumberField label="Grid (m)" value={m.kitGrid} step={0.25} min={0.25} disabled={disabled} onCommit={(v) => save({ kitGrid: v })} />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled || !selected.length}
+            onClick={() =>
+              onEdit(
+                scene.objects
+                  .filter((o) => selected.includes(o.id))
+                  .map((o) => ({ type: "move" as const, id: o.id, position: snapPosition(o.position, m.kitGrid) })),
+              )
+            }
+          >
+            Snap selected
+          </Button>
+        </div>
+        <ul className="text-xs space-y-0.5" aria-label="Kit pieces">
+          {kitPieces(scene.objects).map((k) => (
+            <li key={k.key} className="flex items-center gap-2">
+              <button className="hover:underline text-left" onClick={() => k.objectIds.forEach((id, i) => onSelect(id, i > 0))}>
+                {k.count} × {k.label}
+              </button>
+              <ProvenanceTag value={k.provenance.includes("visual only") ? "visual only" : "exact"} />
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </div>
+  );
+}
+
+export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
+  const { stats } = useViewportBridge();
+  const totals = Array.from(stats.values()).reduce(
+    (t, s) => ({ triangles: t.triangles + s.triangles, materials: t.materials + s.materials, textureMB: t.textureMB + s.textureBytes / 1048576, drawCalls: t.drawCalls + s.drawCalls }),
+    { triangles: 0, materials: 0, textureMB: 0, drawCalls: 0 },
+  );
+  const budget = platformBudgets[target];
+  const cells = [
+    ["Triangles", totals.triangles, budget.triangles],
+    ["Materials", totals.materials, budget.materials],
+    ["Texture MB", Math.round(totals.textureMB), budget.textureMB],
+    ["Draw calls", totals.drawCalls, budget.drawCalls],
+  ] as const;
+  return (
+    <div className="grid grid-cols-4 gap-1" aria-label={`Budget for ${target}`} data-testid="budget-strip">
+      {cells.map(([label, used, limit]) => {
+        const ratio = used / limit;
+        return (
+          <div key={label} className="border rounded-sm p-1">
+            <p className="text-[10px] text-muted-foreground">{label}</p>
+            <p className={ratio > 1 ? "text-[#f0806a] text-xs" : "text-xs"}>
+              {used.toLocaleString()} / {limit.toLocaleString()}
+            </p>
+            <div className="h-1 bg-muted rounded-sm">
+              <div className={ratio > 1 ? "h-1 bg-[#f0806a]" : "h-1 bg-emerald-300"} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+            </div>
+          </div>
+        );
+      })}
+      <p className="col-span-4 text-[10px] text-muted-foreground">Measured in this browser from loaded geometry; budgets are working defaults, not platform limits.</p>
+    </div>
+  );
+}
+
+const walkKeys = new Set(["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "escape"]);
+function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }) {
+  const [walking, setWalking] = useState(false);
+  const [trace, setTrace] = useState<Vec3[]>([]);
+  const [pos, setPos] = useState<Vec3 & { yaw: number }>({ x: 0, y: 0, z: 0, yaw: 0 });
+  const list = useMemo(() => colliders(scene.objects), [scene.objects]);
+  const state = useRef({ ...pos, keys: new Set<string>() });
+  useEffect(() => {
+    if (!walking) return;
+    const start = stepCapsule({ x: 0, y: 0, z: scene.bounds.depth / 2 - 1 }, { x: 0, z: 0 }, list, m);
+    Object.assign(state.current, start, { yaw: 0 });
+    setTrace([start]);
+    const down = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (!walkKeys.has(k)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (k === "escape") setWalking(false);
+      else state.current.keys.add(k);
+    };
+    const up = (e: KeyboardEvent) => state.current.keys.delete(e.key.toLowerCase());
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    let frame = 0,
+      last = performance.now(),
+      lastTrace = start;
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const s = state.current,
+        k = s.keys;
+      const turn = (k.has("q") || k.has("arrowleft") ? 1 : 0) - (k.has("e") || k.has("arrowright") ? 1 : 0);
+      s.yaw += turn * 90 * dt;
+      const fwd = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
+      const side = (k.has("d") ? 1 : 0) - (k.has("a") ? 1 : 0);
+      const speed = m.runSpeed * (k.has("shift") ? 1 : 0.5) * dt;
+      const y = (s.yaw * Math.PI) / 180;
+      if (fwd || side) {
+        const move = { x: (-Math.sin(y) * fwd + Math.cos(y) * side) * speed, z: (-Math.cos(y) * fwd - Math.sin(y) * side) * speed };
+        const next = stepCapsule(s, move, list, m);
+        Object.assign(s, next);
+        if (Math.hypot(next.x - lastTrace.x, next.z - lastTrace.z) > 0.25) {
+          lastTrace = next;
+          setTrace((t) => [...t.slice(-999), next]);
+        }
+      }
+      viewportBridge.setView({
+        position: { x: s.x, y: s.y + m.eyeHeight, z: s.z },
+        rotation: { x: 0, y: s.yaw, z: 0 },
+        fov: 70,
+        label: "Walk · WASD move, Q/E turn, Shift run, Esc exit",
+      });
+      setPos({ x: s.x, y: s.y, z: s.z, yaw: s.yaw });
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      viewportBridge.setView(null);
+    };
+  }, [walking, list, m, scene.bounds.depth]);
+  const t = pathTrace(trace, m);
+  return (
+    <Section
+      title="Walk mode"
+      action={
+        <Button size="sm" variant={walking ? "default" : "outline"} onClick={() => setWalking((w) => !w)}>
+          {walking ? "Stop walking" : "Walk"}
+        </Button>
+      }
+    >
+      {walking && (
+        <>
+          <PlanSvg scene={scene} label="Minimap" className="w-full h-40 bg-muted/30 rounded-sm">
+            <Footprints objects={scene.objects} />
+            <polyline points={pts(trace)} fill="none" stroke="#6ee7b7" strokeWidth={0.08} />
+            <circle cx={pos.x} cy={pos.z} r={m.capsuleRadius} fill="#6ee7b7" />
+            <line
+              x1={pos.x}
+              y1={pos.z}
+              x2={pos.x - Math.sin((pos.yaw * Math.PI) / 180)}
+              y2={pos.z - Math.cos((pos.yaw * Math.PI) / 180)}
+              stroke="#6ee7b7"
+              strokeWidth={0.08}
+            />
+          </PlanSvg>
+          <p className="text-xs" data-testid="path-trace">
+            Path {t.length.toFixed(1)} m · {t.seconds.toFixed(1)} s at {m.runSpeed} m/s
+            <Button size="sm" variant="ghost" onClick={() => setTrace(trace.slice(-1))}>Reset trace</Button>
+          </p>
+        </>
+      )}
+    </Section>
+  );
+}
+
+function countTriangles(root: THREE.Object3D) {
+  let n = 0;
+  root.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry;
+    if ((o as THREE.Mesh).isMesh && g) n += (g.index ? g.index.count : g.attributes.position.count) / 3;
+  });
+  return Math.round(n);
+}
+async function exportGlb(root: THREE.Object3D) {
+  const result = await new GLTFExporter().parseAsync(root, { binary: true });
+  return new Blob([result as ArrayBuffer], { type: "model/gltf-binary" });
+}
+function LodTools({
+  scene,
+  selected,
+  m,
+  disabled,
+  save,
+}: {
+  scene: PanelProps["scene"];
+  selected: string[];
+  m: GamesSettings;
+  onEdit: PanelProps["onEdit"];
+  disabled: boolean;
+  save: (p: Partial<GamesSettings>) => void;
+}) {
+  const { toast } = useToast();
+  const { stats } = useViewportBridge();
+  const object = scene.objects.find((o) => selected.includes(o.id) && o.asset);
+  const lods = object ? (m.lods[object.id] ?? []) : [];
+  const [level, setLevel] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const lod0 = object ? (stats.get(object.id)?.triangles ?? 0) : 0;
+  useEffect(() => setLevel(0), [object?.id]);
+  // The chosen LOD is shown beside the original for comparison.
+  useOverlay(
+    "games-lod",
+    () => {
+      const g = new THREE.Group();
+      const key = level > 0 ? lods[level - 1] : null;
+      if (!object || !key) return g;
+      g.position.set(object.position.x + object.size.width + 0.5, object.position.y - object.size.height / 2, object.position.z);
+      fetch(assetUrl(key), { credentials: "include" })
+        .then((r) => r.arrayBuffer())
+        .then((data) => new GLTFLoader().parseAsync(data, ""))
+        .then((gltf) => {
+          const box = new THREE.Box3().setFromObject(gltf.scene);
+          gltf.scene.position.y -= box.min.y;
+          g.add(gltf.scene);
+        })
+        .catch(() => {});
+      return g;
+    },
+    [object?.id, level, lods.join()],
+  );
+  if (!object) return <Section title="LODs"><p className="text-xs text-muted-foreground">Select a generated object to make and preview LODs.</p></Section>;
+  const make = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(assetUrl(object.asset!), { credentials: "include" });
+      if (!res.ok) throw new Error(`Asset HTTP ${res.status}`);
+      const gltf = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
+      const base = countTriangles(gltf.scene);
+      const targets = lodTriangleCounts(base).slice(1);
+      const keys: string[] = [];
+      for (const target of targets) {
+        const copy = gltf.scene.clone(true);
+        const meshes: THREE.Mesh[] = [];
+        copy.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+        });
+        for (const mesh of meshes) {
+          const g = mesh.geometry.clone();
+          g.deleteAttribute("normal");
+          const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+          const remove = Math.floor(g.attributes.position.count * (1 - target / Math.max(1, base)));
+          mesh.geometry = tris > 4 && remove > 0 ? await new SimplifyModifier().modify(g, remove) : g;
+          mesh.geometry.computeVertexNormals();
+        }
+        keys.push(await uploadBlob(await exportGlb(copy), "model/gltf-binary"));
+      }
+      save({ lods: { ...m.lods, [object.id]: keys } });
+      toast({ title: "LODs made", description: `${keys.length} levels at ${targets.map((t) => t.toLocaleString()).join(", ")} triangles` });
+    } catch (e) {
+      toast({ title: "LODs failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section
+      title={`LODs · ${object.name}`}
+      action={
+        <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => void make()}>
+          {busy ? "Making LODs…" : lods.length ? "Remake LODs" : "Make LODs"}
+        </Button>
+      }
+    >
+      <label className="flex items-center gap-2 text-xs">
+        LOD {level}
+        <input type="range" aria-label="LOD level" min={0} max={lods.length} step={1} value={level} disabled={!lods.length} onChange={(e) => setLevel(Number(e.target.value))} />
+        {lod0 > 0 && <span>{lodTriangleCounts(lod0)[level].toLocaleString()} triangles target</span>}
+      </label>
+      <p className="text-[11px] text-muted-foreground">LODs are simplified in this browser; each level halves the triangles. The preview sits beside the original.</p>
+    </Section>
+  );
+}

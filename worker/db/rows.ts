@@ -239,6 +239,8 @@ export interface SceneRow {
   bounds: string;
   graph: string;
   revision: number;
+  /** #13; derived on write, never part of the scene document. */
+  stage?: string;
   created_at: string;
   updated_at: string;
 }

@@ -1,0 +1,8 @@
+// Side-effect module: every kind, scene setting and validation rule outside
+// shared/scene.ts registers here. Imported by the Worker (worker/index.ts) and
+// the client (client/src/main.tsx) so both validate the same document.
+// Blockout (#7) and other lenses add one import line each.
+import "./lens/film/schema";
+import "./lens/stage/schema";
+import "./lens/games/schema";
+import "./lens/arch/schema";

@@ -1,6 +1,9 @@
+import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import dashboardRoutes from "./routes/dashboard";
+import { createJobRoutes, type JobServices } from "./routes/jobs";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
@@ -22,7 +25,15 @@ import type { CommandModel } from "./services/sceneCommands";
 import { handleGenerationBatch, type GenerationMessage } from "./queue";
 import type { Env } from "./env";
 
-export function createApp(breakdownModel?: BreakdownModel, commandModel?: CommandModel) {
+/**
+ * jobServices: retry and estimate for the render queue.
+ * commandModel: the command-rail planner; tests inject a canned model.
+ */
+export function createApp(
+  breakdownModel?: BreakdownModel,
+  jobServices: JobServices = {},
+  commandModel?: CommandModel,
+) {
   const app = new Hono<AppEnv>();
 
   /**
@@ -68,6 +79,8 @@ export function createApp(breakdownModel?: BreakdownModel, commandModel?: Comman
 
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
+  app.route("/", dashboardRoutes);
+  app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);

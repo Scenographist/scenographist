@@ -16,7 +16,7 @@ import { defaultBlockoutSettings, operationSchema, type Scene, type SceneLog } f
 /** Canned model output; Workers AI is not available in local tests. */
 let reply: unknown = { calls: [] };
 let seen: CommandModelRequest | null = null;
-const app = createApp(undefined, async (_env, req) => {
+const app = createApp(undefined, {}, async (_env, req) => {
   seen = req;
   if (reply instanceof Error) throw reply;
   return reply;
