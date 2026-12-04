@@ -18,7 +18,7 @@ export interface Env {
   AI: Ai;
   ASSETS: Fetcher;
 
-  GENERATION_QUEUE: Queue<import("./queue").GenerationMessage>;
+  GENERATION_QUEUE: Queue<import("./queue").QueueBody>;
   GENERATION_JOB: DurableObjectNamespace;
 
   RL_AUTH: RateLimiter;

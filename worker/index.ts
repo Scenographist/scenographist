@@ -21,7 +21,7 @@ import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
-import { handleGenerationBatch, type GenerationMessage } from "./queue";
+import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
 
 export function createApp(breakdownModel?: BreakdownModel) {
@@ -107,7 +107,6 @@ export { GenerationJob } from "./durable/GenerationJob";
 
 export default {
   fetch: app.fetch,
-  /** Queue consumer for long-running 3D generation. */
-  queue: (batch: MessageBatch<GenerationMessage>, env: Env) =>
-    handleGenerationBatch(batch, env),
+  /** Queue consumer: 3D generation, and one file per message for exports (#20). */
+  queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
 };

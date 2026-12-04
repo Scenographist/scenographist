@@ -1,0 +1,70 @@
+/**
+ * Package planning (#20): a pure function from a scene, a pack kind and the
+ * contributors' loaded extras to the exact file tree, with fidelity per file
+ * and inline warnings. Nothing is written here.
+ */
+import type { Scene } from "../../../shared/scene";
+import "./contributors";
+import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } from "./registry";
+import { builtInWriters, EXPORT_TARGETS, type ExportTarget } from "./targets";
+import { drawnObjects } from "./geometry";
+
+export interface PackagePlan {
+  kind: PackKind;
+  files: PlannedFile[];
+  warnings: string[];
+  targets: ExportTarget[];
+  totalBytes: number;
+}
+
+export async function loadExtras(ctx: ExportContext, kind: PackKind) {
+  const extras: Record<string, unknown> = {};
+  for (const c of contributorsFor(kind)) extras[c.id] = c.load ? await c.load(ctx) : undefined;
+  return extras;
+}
+
+export function blockoutWarning(scene: Scene): string | null {
+  const n = drawnObjects(scene).filter((o) => o.status === "blockout").length;
+  if (!n) return null;
+  return `${n} ${n === 1 ? "object is" : "objects are"} still blockout and will export as grey boxes`;
+}
+
+export function planPackage(
+  scene: Scene,
+  kind: PackKind,
+  extras: Record<string, unknown>,
+): PackagePlan {
+  const allowed = builtInWriters(kind);
+  const files: PlannedFile[] = [];
+  for (const c of contributorsFor(kind)) {
+    if (!allowed.has(c.id)) continue; // a target that is not Built in writes nothing
+    for (const f of c.plan(scene, extras[c.id])) {
+      if (files.some((x) => x.path === f.path))
+        throw new Error(`Two writers planned ${f.path}`);
+      files.push(f);
+    }
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const warnings: string[] = [];
+  const blockout = blockoutWarning(scene);
+  if (blockout) warnings.push(blockout);
+  const generated = drawnObjects(scene).filter((o) => o.asset);
+  const copied = new Set(files.filter((f) => f.writer === "models").map((f) => f.path));
+  const missing = generated.filter((o) => !copied.has(`models/${o.id}.glb`));
+  if (contributorsFor(kind).some((c) => c.id === "models") && missing.length)
+    warnings.push(
+      `${missing.length} generated ${missing.length === 1 ? "object has" : "objects have"} no stored mesh and will export as ${missing.length === 1 ? "a box" : "boxes"} only`,
+    );
+  if (generated.length && (kind === "bim" || kind === "stage"))
+    warnings.push(
+      `${generated.length} generated ${generated.length === 1 ? "object is" : "objects are"} written as measured boxes marked visual only; no generated mesh is written`,
+    );
+  if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
+  return {
+    kind,
+    files,
+    warnings,
+    targets: EXPORT_TARGETS.filter((t) => t.pack === kind),
+    totalBytes: files.reduce((s, f) => s + f.estimatedBytes, 0),
+  };
+}
