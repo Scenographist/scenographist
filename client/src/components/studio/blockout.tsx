@@ -138,7 +138,7 @@ export function BlockoutWorkspace({
           role="toolbar"
           aria-orientation="vertical"
           aria-label="Blockout tools"
-          className="flex flex-col gap-1 border-r p-1"
+          className="flex flex-col gap-1 border-r p-1 min-h-0 overflow-y-auto"
         >
           {blockoutKinds.map((kind) => (
             <Button
