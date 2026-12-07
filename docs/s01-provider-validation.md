@@ -18,7 +18,10 @@ separate from its web-optimised preview. The tested file is the
 | Generator | `pygltflib@v1.16.5` |
 | Meshes / primitives | 1 / 1 |
 | Triangles | 1,231,332 |
-| Images | 1 embedded image, no external image URI |
+| Images | 1 embedded JPEG base-colour texture, no external image URI |
+| Material | double-sided opaque PBR; metallic 0, roughness 0.8, white base factor |
+| Primitive | mode 4 (triangles); indexed POSITION, NORMAL, TEXCOORD_0 |
+| Hierarchy | 1 scene → node 0 → mesh 0; identity 4×4 node matrix |
 | Required / used extensions | none |
 
 ## Browser result
@@ -49,10 +52,13 @@ actual bytes in the viewport. It attaches its result to the JSON test report.
 
 The fixture is not redistributed in Git. CI skips this one optional test when
 `PROVIDER_GLB_PATH` is absent; the four offline browser regressions still run.
-The sample exceeds the generic upload route's 25 MB limit, so the browser test
-fulfils the owned asset URL from the downloaded file. It neither changes that
-upload limit nor creates a provider job. Local queue/R2 round trips remain
-covered by the separate scene/export and authored-GLB tests.
+S08 reverified the original on 8 December 2026 through real local R2. The sample
+exceeds the generic upload route's 25 MB limit, so the opt-in browser test now
+stages its unchanged bytes with Wrangler's explicit `--local` R2 command in the
+disposable E2E bucket, matching the provider result storage path. It verifies
+the SHA-256 again after downloading through the real authenticated `/api/assets`
+route, then uses Studio's normal resolver. There is no intercepted asset
+response, upload-limit change, provider request or production storage access.
 
 ## User-specified Lizard Grunt candidate
 

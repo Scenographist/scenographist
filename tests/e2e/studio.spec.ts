@@ -203,13 +203,20 @@ test('loads and edits the original Meshy API-output GLB without an extra decoder
   expect(createHash('sha256').update(data).digest('hex')).toBe('4c6e27d06865e6bf031955cb118018478bf225f90996e002db5d13cee085d3b9');
   const document = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
   expect(document.extensionsRequired ?? []).toEqual([]);
-  const scene = await create(context, [object('Meshy original')]);
+  const scene = await create(context, [{ ...object('Meshy original'), size: { width: 2, height: 2, depth: 2 } }], { width: 8, depth: 6, height: 4 });
   const user = await (await context.request.get('/api/auth/user')).json();
   const key = `users/${user.id}/models/meshy-original.glb`;
   expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'set asset', id: 'Meshy original', asset: key }] } })).ok()).toBe(true);
-  // Preserve the application's owned asset URL/resolver while serving the
-  // 40 MB official fixture from disk (the generic upload route caps at 25 MB).
-  await page.route(`**/api/assets/${key}`, (route) => route.fulfill({ body: data, contentType: 'model/gltf-binary' }));
+  // Provider generation writes straight to R2; generic uploads cap at 25 MB.
+  // Stage the unchanged original in the disposable LOCAL bucket, then use the
+  // real authenticated asset route, with no intercepted browser responses.
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const { configPath, statePath } = JSON.parse(await readFile(new URL('../../.wrangler/e2e-runtime.json', import.meta.url), 'utf8'));
+  await promisify(execFile)(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'r2', 'object', 'put', `scenographist-assets/${key}`, '--local', '--file', process.env.PROVIDER_GLB_PATH!, '--content-type', 'model/gltf-binary', '--config', configPath, '--persist-to', statePath], { env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } });
+  const downloaded = await context.request.get(`/api/assets/${key}`);
+  expect(downloaded.ok()).toBe(true);
+  expect(createHash('sha256').update(await downloaded.body()).digest('hex')).toBe(createHash('sha256').update(data).digest('hex'));
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await studio(page, scene);
@@ -219,6 +226,15 @@ test('loads and edits the original Meshy API-output GLB without an extra decoder
   await numeric(page, 'position x', '2');
   await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
   await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects[0].position.x).toBe(2);
+  await page.reload();
+  await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+  await expect(page.getByLabel('Scene viewport').getByText(/1,231,\d+ tris/)).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Meshy original', exact: true }).click();
+  await expect(page.getByRole('spinbutton', { name: 'position x', exact: true })).toHaveValue('2');
+  await page.getByLabel('Scene viewport').locator('canvas').hover();
+  await page.mouse.wheel(0, -1000);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await testInfo.attach('meshy-original-r2-studio', { body: await page.screenshot(), contentType: 'image/png' });
   const stats = await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent();
   await testInfo.attach('provider-output-validation', { body: JSON.stringify({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), extensionsRequired: document.extensionsRequired ?? [], stats, errors }), contentType: 'application/json' });
   expect(errors).toEqual([]);

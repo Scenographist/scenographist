@@ -5,6 +5,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
 import { createModelCache, disposeObject } from "./model-cache";
+import { createStudioGLTFLoader } from "./gltf-loader";
 import {
   combinedBox,
   distance,
@@ -185,7 +186,7 @@ export function Viewport({
     rendererRef.current = renderer;
     cameraState.current = undefined;
     baseFov.current = 45;
-    const cache = createModelCache();
+    const cache = createModelCache(createStudioGLTFLoader(renderer));
     modelCache.current = cache;
     return () => {
       rendererRef.current = undefined;
@@ -454,7 +455,7 @@ export function Viewport({
             if (!disposed && e.name !== "AbortError")
               setAssetErrors((errors) => [
                 ...errors,
-                `${object.name}: ${e.message}. Box retained; compressed GLB may need a decoder.`,
+                `${object.name}: ${e.message}. Box retained.`,
               ]);
           });
       }
