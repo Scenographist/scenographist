@@ -85,8 +85,8 @@ Measured computed styles from the existing Platform v3 reference:
 Those measurements were shared on #4 for S03 to reconcile against #40's
 provisional token table. S01 preserves the merged design-system changes.
 
-The original #5 provider-output decoder verification also remains unverified:
-local GLB fixtures cannot prove compatibility with a real provider output. No
-provider keys are committed, and the Wrangler D1 ID is still a placeholder.
-No production deployment, paid generation, or production data mutation is part
-of local validation. Do not close #5 until those acceptance checks are supplied.
+The provider-output decoder check is now complete; see
+[the reproducible validation record](s01-provider-validation.md). Meshy's public
+original 40 MB API-output GLB rendered with its embedded texture and remained
+editable without an extra decoder. No provider key or paid generation was used.
+The generic upload cap and production configuration were unchanged.
