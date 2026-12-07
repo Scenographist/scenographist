@@ -69,7 +69,7 @@ describe("anonymous access", () => {
     ["POST", "/api/scenes/scene-1/estimate"],
     ["POST", "/api/scenes/scene-1/dress"],
     ["POST", "/api/scenes/scene-1/dress-all"],
-    ["GET", "/api/scenes/scene-1/jobs"],
+    ["GET", "/api/scenes/scene-1/dress/jobs"],
     ["GET", "/api/scenes/scene-1/objects/object-1/candidates"],
     ["POST", "/api/jobs/job-1/choose"],
     ["POST", "/api/jobs/job-1/retry"],
