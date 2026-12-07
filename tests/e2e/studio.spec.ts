@@ -191,3 +191,35 @@ test('measures two points and switches modes with registered shortcuts', async (
   await expect(page.getByRole('button', { name: 'Light 3', exact: true })).toHaveClass(/bg-primary/);
   expect(modelRequests).toBe(0);
 });
+
+// Optional reproducible provider check: supply the original public Meshy file
+// described in docs/s01-provider-validation.md. No key or paid request is used.
+test('loads and edits the original Meshy API-output GLB without an extra decoder', async ({ page, context }, testInfo) => {
+  test.skip(!process.env.PROVIDER_GLB_PATH, 'Set PROVIDER_GLB_PATH to the documented Meshy original output');
+  test.setTimeout(120_000);
+  const { readFile } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const data = await readFile(process.env.PROVIDER_GLB_PATH!);
+  expect(createHash('sha256').update(data).digest('hex')).toBe('4c6e27d06865e6bf031955cb118018478bf225f90996e002db5d13cee085d3b9');
+  const document = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
+  expect(document.extensionsRequired ?? []).toEqual([]);
+  const scene = await create(context, [object('Meshy original')]);
+  const user = await (await context.request.get('/api/auth/user')).json();
+  const key = `users/${user.id}/models/meshy-original.glb`;
+  expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'set asset', id: 'Meshy original', asset: key }] } })).ok()).toBe(true);
+  // Preserve the application's owned asset URL/resolver while serving the
+  // 40 MB official fixture from disk (the generic upload route caps at 25 MB).
+  await page.route(`**/api/assets/${key}`, (route) => route.fulfill({ body: data, contentType: 'model/gltf-binary' }));
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await studio(page, scene);
+  await expect(page.getByLabel('Scene viewport').getByText(/1,231,\d+ tris/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Box retained|extra decoder|not GLB/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Meshy original', exact: true }).click();
+  await numeric(page, 'position x', '2');
+  await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
+  await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects[0].position.x).toBe(2);
+  const stats = await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent();
+  await testInfo.attach('provider-output-validation', { body: JSON.stringify({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), extensionsRequired: document.extensionsRequired ?? [], stats, errors }), contentType: 'application/json' });
+  expect(errors).toEqual([]);
+});
