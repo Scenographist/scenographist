@@ -27,7 +27,7 @@ separate from its web-optimised preview. The tested file is the
 ## Browser result
 
 The original bytes were loaded through Studio's normal owned asset resolver in
-Chromium with software WebGL. The model rendered with its texture, produced no
+Chromium with WebGL. The model rendered with its texture, produced no
 page errors or measured-box fallback, and needed no Draco, Meshopt or Basis
 extension decoder. Selecting it, moving it to x = 2.0 m and reading the scene
 back confirmed it remained individually editable with its assigned 2.0 m box.

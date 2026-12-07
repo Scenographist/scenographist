@@ -86,5 +86,7 @@ for the lamp, Meshopt cubes and Draco/ETC1S chess scene. The exact Meshy export
 passed real local R2 loading, position persistence and reload, with no fallback.
 Its textured explorer rendering was also visually inspected. CI results are
 recorded in the PR/issue thread.
-Browser tests use Chromium software WebGL, not a claim of physical-device or
-GPU performance certification.
+The local run used Chromium WebGL2 via ANGLE Metal on Apple M3 Pro (queried
+from the renderer, not inferred from flags). Reports capture the actual WebGL
+renderer; `--enable-unsafe-swiftshader` only permits the software fallback.
+These are compatibility checks, not GPU performance certification.

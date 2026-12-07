@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import * as THREE from 'three';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
+import { rendererInfo } from './renderer-info';
 
 const object = (id: string, x = 0, parentId: string | null = null): SceneObjectInput => ({
   id, parentId, name: id, group: 'set', role: 'platform', kind: 'box', params: {},
@@ -168,7 +169,7 @@ test('renders the full 500-object budget and reports viewport performance', asyn
   await page.getByRole('button', { name: 'Box 250', exact: true }).click();
   await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
   const stats = await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent();
-  await testInfo.attach('large-scene-performance', { body: JSON.stringify({ objects: 500, firstReadyMs: Date.now() - started, stats, renderer: 'headless Chromium software WebGL' }), contentType: 'application/json' });
+  await testInfo.attach('large-scene-performance', { body: JSON.stringify({ objects: 500, firstReadyMs: Date.now() - started, stats, renderer: await rendererInfo(page) }), contentType: 'application/json' });
 });
 
 
@@ -236,7 +237,7 @@ test('loads and edits the original Meshy API-output GLB without an extra decoder
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await testInfo.attach('meshy-original-r2-studio', { body: await page.screenshot(), contentType: 'image/png' });
   const stats = await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent();
-  await testInfo.attach('provider-output-validation', { body: JSON.stringify({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), extensionsRequired: document.extensionsRequired ?? [], stats, errors }), contentType: 'application/json' });
+  await testInfo.attach('provider-output-validation', { body: JSON.stringify({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), extensionsRequired: document.extensionsRequired ?? [], stats, renderer: await rendererInfo(page), errors }), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
 

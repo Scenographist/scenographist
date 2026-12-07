@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import manifest from '../fixtures/gltf/manifest.json' with { type: 'json' };
+import { rendererInfo } from './renderer-info';
 
 const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 async function setup(context: BrowserContext) {
@@ -97,7 +98,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
   }
-  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), errors, external }), contentType: 'application/json' });
+  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer: await rendererInfo(page), errors, external }), contentType: 'application/json' });
   expect(errors).toEqual([]); expect(external).toEqual([]);
 });
 
