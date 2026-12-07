@@ -39,6 +39,8 @@ export interface ProposedObject {
   size: { width: number; depth: number; height: number };
   rotation: { x: number; y: number; z: number };
   confidence: number | null;
+  /** #31: R2 key of the reconstructed mesh, when the host made one. */
+  asset: string | null;
   /** "refused": cannot be applied (outside bounds or invalid). */
   state: "ok" | "flagged" | "refused";
   violations: SceneViolation[];
@@ -89,10 +91,13 @@ export function layoutAddOp(
         height: round(o.size.height * scale),
       },
       rotation: { ...o.rotation },
-      status: "blockout",
-      asset: null,
+      // #31: a reconstructed object carries its own mesh, as a draft.
+      status: o.assetKey ? "draft" : "blockout",
+      asset: o.assetKey ?? null,
       material: null,
-      notes: "Draft from an image; not measured.",
+      notes: o.assetKey
+        ? "Reconstructed from an image (SAM 3D); not measured."
+        : "Draft from an image; not measured.",
       visible: true,
       locked: false,
     },
@@ -131,6 +136,7 @@ export function proposeLayout(
       size: object.size,
       rotation: object.rotation,
       confidence: result.objects[i].confidence ?? null,
+      asset: result.objects[i].assetKey ?? null,
       state: refused ? "refused" : violations.length ? "flagged" : "ok",
       violations,
     };

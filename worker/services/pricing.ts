@@ -40,6 +40,12 @@ export const priceTable: PriceRow[] = [
   // row uses "draft".
   { kind: "breakdown", provider: "workersai", quality: "draft", credits: 1, minutes: 1 },
   { kind: "breakdown", provider: "workersai-vision", quality: "draft", credits: 2, minutes: 1 },
+  // Image to layout on our SAM 3D worker (#31), priced at its upper bound:
+  // 12 objects at about 30 s each plus a 60 s cold start is 420 GPU seconds,
+  // at RunPod Serverless flex A100 $0.00076/s (search excerpt, not read at
+  // source) that is $0.32 = 16 credits. Provisional until the owner picks the
+  // host and GPU; the sam3d register row is unconfirmed until then.
+  { kind: "image_layout", provider: "sam3d", quality: "draft", credits: 16, minutes: 5 },
 ];
 
 export function priceFor(kind: string, provider: string, quality: Quality): PriceRow {

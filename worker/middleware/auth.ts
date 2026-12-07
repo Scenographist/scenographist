@@ -40,14 +40,17 @@ const PUBLIC_PATHS = new Set([
  *
  *  - /api/review/ : review-link token (#19), sets `review` instead of userId.
  *  - /api/mcp     : API bearer token (#21), sets `user` and `userId`.
+ *  - /api/host-files/ : signed URL (#31); the route verifies the token in its
+ *    path and sets nothing. Only the GPU host's file reads and uploads.
  */
 export const AUTHENTICATORS: ReadonlyArray<{
   prefix: string;
-  name: "link-token" | "bearer";
+  name: "link-token" | "bearer" | "signed-url";
   authenticate: MiddlewareHandler<AppEnv>;
 }> = [
   { prefix: "/api/review/", name: "link-token", authenticate: reviewLinkAuth },
   { prefix: "/api/mcp", name: "bearer", authenticate: bearerAuth },
+  { prefix: "/api/host-files/", name: "signed-url", authenticate: (_c, next) => next() },
 ];
 
 export function authenticatorFor(pathname: string) {

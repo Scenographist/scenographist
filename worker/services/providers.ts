@@ -53,6 +53,12 @@ export const providers = {
     checkedOn: "2026-12-07",
     doc: "Workers AI vision model (Mistral Small 3.1)",
   },
+  // SAM 3D Objects (#31) on our own GPU worker, for image to layout. The model
+  // licence row in docs/providers.md was read at source; the hosting choice
+  // (RunPod Serverless) and the gated checkpoint download are not yet signed
+  // off, so this stays unconfirmed and assertProvider refuses it until the
+  // owner confirms. It also needs SAM3D_ENDPOINT, SAM3D_API_KEY, PUBLIC_ORIGIN.
+  sam3d: { termsStatus: "unconfirmed", checkedOn: "2026-12-07", doc: "SAM 3D Objects" },
 } as const satisfies Record<string, ProviderEntry>;
 
 export type ProviderId = keyof typeof providers;
