@@ -183,6 +183,8 @@ export function Viewport({
     renderer.shadowMap.enabled = true;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
+    cameraState.current = undefined;
+    baseFov.current = 45;
     const cache = createModelCache();
     modelCache.current = cache;
     return () => {
@@ -199,6 +201,8 @@ export function Viewport({
     const renderer = rendererRef.current;
     const models = modelCache.current;
     if (!container || !renderer || !models) return;
+    // Dress candidate swaps must not accumulate every previously seen model.
+    models.retain(new Set(scene.objects.flatMap((object) => object.asset ? [latest.current.assetUrl(object.asset)] : [])));
     let disposed = false,
       frame = 0;
     setError("");

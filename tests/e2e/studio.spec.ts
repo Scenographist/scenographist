@@ -132,7 +132,7 @@ test('keeps its WebGL context and loaded models across selection, tools and edit
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext;
     (window as any).webglContexts = 0;
-    HTMLCanvasElement.prototype.getContext = function (type: any, ...args: any[]) {
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: any, ...args: any[]) {
       if (type === 'webgl2') (window as any).webglContexts++;
       return original.call(this, type, ...args as [any]);
     } as typeof original;

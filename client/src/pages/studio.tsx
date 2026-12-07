@@ -164,6 +164,9 @@ export default function Studio() {
     setIsolated(null);
     setHovered(null);
     setExplode(0);
+    setGoTo(undefined);
+    pose.current = null;
+    measuredJobs.current.clear();
   }, [id]);
   useEffect(() => {
     if (scene)

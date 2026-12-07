@@ -40,3 +40,21 @@ it("refuses non-GLB or truncated files and retries failed loads", async () => {
   expect(fetcher).toHaveBeenCalledTimes(2);
   cache.dispose();
 });
+
+it("releases a swapped-out model without evicting assets still in the scene", async () => {
+  const oldScene = new THREE.Group(), liveScene = new THREE.Group();
+  const oldGeometry = new THREE.BoxGeometry(), liveGeometry = new THREE.BoxGeometry();
+  oldScene.add(new THREE.Mesh(oldGeometry)); liveScene.add(new THREE.Mesh(liveGeometry));
+  const oldDisposed = vi.spyOn(oldGeometry, "dispose"), liveDisposed = vi.spyOn(liveGeometry, "dispose");
+  loader.parseAsync.mockResolvedValueOnce({ scene: oldScene }).mockResolvedValueOnce({ scene: liveScene });
+  vi.stubGlobal("fetch", vi.fn(async () => glb()));
+  const cache = createModelCache();
+  await cache.load("/old.glb"); await cache.load("/live.glb");
+  cache.retain(new Set(["/live.glb"]));
+  await Promise.resolve();
+  expect(oldDisposed).toHaveBeenCalledTimes(1);
+  expect(liveDisposed).not.toHaveBeenCalled();
+  cache.dispose(); await Promise.resolve();
+  expect(oldDisposed).toHaveBeenCalledTimes(1);
+  expect(liveDisposed).toHaveBeenCalledTimes(1);
+});

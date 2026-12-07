@@ -50,12 +50,19 @@ export function createModelCache() {
             return gltf;
           })
           .catch((error) => {
-            models.delete(url);
+            if (models.get(url) === model) models.delete(url);
             throw error;
           });
         models.set(url, model);
       }
       return model;
+    },
+    retain(urls: Set<string>) {
+      for (const [url, promise] of Array.from(models)) {
+        if (urls.has(url)) continue;
+        models.delete(url);
+        void promise.then((gltf) => disposeObject(gltf.scene), () => {});
+      }
     },
     dispose() {
       disposed = true;

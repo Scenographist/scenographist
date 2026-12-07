@@ -89,3 +89,19 @@ it("refetches on reconnect and reconciles skipped revisions", async () => {
   await waitFor(() => expect(result.current.data?.revision).toBe(9));
   client.clear();
 });
+
+it("recovers the committed snapshot when the HTTP acknowledgement is lost", async () => {
+  const { client, wrapper } = setup();
+  client.setQueryData(["/api/scenes", "a"], scene("a"));
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") throw new TypeError("Connection interrupted");
+    return Response.json({ ...scene("a"), revision: 2, title: "Saved remotely" });
+  }));
+  const { result } = renderHook(() => useScene("a"), { wrapper });
+  await act(async () => { await result.current.edit([{ type: "set scene setting", key: "blockout", value: { structureLocked: false, centreLine: 0, settingLine: 0, northAngle: 0 } }]); });
+  expect(result.current.data?.revision).toBe(2);
+  expect(result.current.data?.title).toBe("Saved remotely");
+  expect(result.current.entries[0]).toMatchObject({ failed: true, message: "Connection interrupted" });
+  expect(result.current.pending).toBe(false);
+  client.clear();
+});
