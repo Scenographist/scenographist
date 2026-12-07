@@ -19,7 +19,18 @@ import {
   getTextTo3DTask,
   type MeshyTask,
 } from "./meshy";
-import { createTripoTask, getTripoTask } from "./tripo";
+import {
+  createTripoTask,
+  getTripoTask,
+  importTripoModel,
+  segmentTripoModel,
+  uploadTripoFile,
+  type SegmentGranularity,
+  type TripoTask,
+} from "./tripo";
+import { glbJson, glbParts } from "../../shared/glb-parts";
+import { splitOps } from "../../shared/parts-split";
+import { id as newId } from "../lib/ids";
 import { generateWorld, getWorldOperation, mediaFrom, pickSplat, type WorldPrompt } from "./worldlabs";
 import { sceneRequest, writeScene } from "./scene";
 import type { Scene } from "../../shared/scene";
@@ -42,6 +53,8 @@ export interface StartInput {
   imageUrl?: string;
   /** Kind-specific request (a world's source, a layout). */
   request?: Record<string, unknown>;
+  /** A stored model the provider must receive as a file upload (#32). */
+  file?: { blob: Blob; name: string };
 }
 export interface TaskState {
   taskId: string;
@@ -230,14 +243,122 @@ const tripoObject: ProviderAdapter = {
         thumbnailUrl: task.output?.rendered_image_url,
       };
     }
-    if (["failed", "cancelled", "banned", "expired", "unknown"].includes(task.status))
-      return {
-        status: "failed",
-        error: task.error_msg || `Tripo task ${task.status}`,
-      };
+    const failure = tripoFailed(task);
+    if (failure) return failure;
     return { status: "running", progress: task.progress ?? 0 };
   },
 };
+
+const TRIPO_FAILED = ["failed", "cancelled", "banned", "expired", "unknown"];
+const tripoFailed = (task: TripoTask) =>
+  TRIPO_FAILED.includes(task.status)
+    ? { status: "failed" as const, error: task.error_msg || `Tripo task ${task.status}` }
+    : null;
+
+export interface SegmentationRequest {
+  /** The object's GLB at the time of the request (R2 key). */
+  assetKey: string;
+  granularity: SegmentGranularity;
+  /** Tripo task that generated assetKey, when it came from a Tripo job. */
+  sourceTaskId?: string | null;
+}
+
+/**
+ * Split into parts (#32) on Tripo: upload the object's GLB, import it, then
+ * segment it. A GLB Tripo generated skips the upload and import. The stage
+ * carries the granularity so the import step can start the segment task.
+ * finish() reads the segmented GLB's parts and writes them under the object.
+ */
+export const tripoSegmentation: ProviderAdapter = {
+  kind: "segmentation",
+  provider: "tripo",
+  secret: "TRIPO_API_KEY",
+  async start(key, input) {
+    const request = input.request as unknown as SegmentationRequest;
+    if (request.sourceTaskId)
+      return {
+        taskId: await segmentTripoModel(key, request.sourceTaskId, request.granularity),
+        stage: "segment",
+        quality: input.quality,
+      };
+    if (!input.file) throw new Error("Segmentation needs the object's model file");
+    const token = await uploadTripoFile(key, input.file.blob, input.file.name);
+    return {
+      taskId: await importTripoModel(key, token),
+      stage: `import:${request.granularity}`,
+      quality: input.quality,
+    };
+  },
+  async poll(key, state) {
+    const task = await getTripoTask(key, state.taskId);
+    const failure = tripoFailed(task);
+    if (failure) return failure;
+    if (state.stage.startsWith("import:")) {
+      if (task.status !== "success") return { status: "running", progress: Math.round((task.progress ?? 0) / 4) };
+      const granularity = state.stage.slice("import:".length) as SegmentGranularity;
+      return {
+        status: "running",
+        progress: 25,
+        next: { taskId: await segmentTripoModel(key, state.taskId, granularity), stage: "segment" },
+      };
+    }
+    if (task.status !== "success") return { status: "running", progress: 25 + Math.round(((task.progress ?? 0) * 3) / 4) };
+    const url = task.output?.model_url;
+    if (!url) return { status: "failed", error: "Tripo returned no segmented model" };
+    return {
+      status: "succeeded",
+      progress: 100,
+      outputs: [{ url, format: "glb" }],
+      thumbnailUrl: task.output?.rendered_image_url,
+    };
+  },
+  async finish(env, job, stored) {
+    await applySegmentation(env, job, stored.byRole.glb ?? stored.primary);
+  },
+};
+
+/** Largest segmented GLB read back to find its parts. */
+export const MAX_SEGMENTED_BYTES = 100 * 1024 * 1024;
+
+/**
+ * Write a finished segmentation into the scene: the segmented GLB becomes the
+ * object's asset and each mesh becomes a part. Skipped when the object is gone
+ * or its asset changed while the job ran (the job's GLB stays in R2 and in the
+ * job row). Retries once on a revision race.
+ */
+export async function applySegmentation(
+  env: Env,
+  job: { jobId: string; userId: string; sceneId: string | null; objectId: string | null },
+  key: string | null,
+) {
+  if (!job.sceneId || !job.objectId || !key) return;
+  const row = await env.DB.prepare("SELECT request_json FROM generation_jobs WHERE id = ?")
+    .bind(job.jobId)
+    .first<{ request_json: string | null }>();
+  const request = (JSON.parse(row?.request_json ?? "{}") as { request?: SegmentationRequest }).request;
+  const object = await env.BUCKET.get(key);
+  if (!object) throw new Error("Segmented model is missing");
+  if (object.size > MAX_SEGMENTED_BYTES) throw new Error("Segmented model is too large to read");
+  const parts = glbParts(glbJson(new Uint8Array(await object.arrayBuffer())));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const read = await sceneRequest(env, job.userId, job.sceneId, "/snapshot");
+    if (!read.ok) return;
+    const scene = (await read.json()) as Scene;
+    const target = scene.objects.find((o) => o.id === job.objectId);
+    if (!target || (request && target.asset !== request.assetKey && target.asset !== key)) return;
+    const ops = splitOps(scene.objects, target, parts, key, () => newId("part"));
+    const response = await writeScene(
+      env,
+      job.userId,
+      job.sceneId,
+      { baseRevision: scene.revision, ops },
+      "parts",
+      "generated asset",
+    );
+    if (response.ok) return;
+    if (response.status !== 409) throw new Error(`Segmentation write refused: ${response.status}`);
+  }
+}
 
 /**
  * Write a world node's params through the scene's Durable Object, so open
@@ -352,6 +473,7 @@ registerAdapter(meshyPrompt);
 registerAdapter(meshyObject);
 registerAdapter(tripoObject);
 registerAdapter(worldlabsWorld);
+registerAdapter(tripoSegmentation);
 
 /** Content types for stored outputs; unknown formats are stored as bytes. */
 export const contentTypes: Record<string, string> = {

@@ -59,3 +59,51 @@ export async function createTripoTask(
 export function getTripoTask(key: string, id: string) {
   return tripoRequest<TripoTask>(key, `/v3/tasks/${encodeURIComponent(id)}`);
 }
+
+/* ---- Split into parts (#32): upload → import → segment ---- */
+
+/** Segmentation model named in Tripo's SDK for POST /v3/mesh/segment. */
+export const SEGMENT_MODEL = "v2.0-20260430";
+export type SegmentGranularity = "simple" | "balanced" | "detailed";
+/** POST /v3/files takes files up to 50 MB; larger ones need a presigned PUT. */
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** Multipart upload of one model file; returns Tripo's file_token. */
+export async function uploadTripoFile(key: string, file: Blob, name: string): Promise<string> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(400, "Models larger than 50 MB cannot be split");
+  const form = new FormData();
+  form.append("file", file, name);
+  const response = await fetch(`${TRIPO_API}/v3/files`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+  });
+  const payload = (await response.json().catch(() => null)) as {
+    code?: number;
+    data?: { file_token?: string };
+    message?: string;
+  } | null;
+  const token = payload?.data?.file_token;
+  if (!response.ok || payload?.code !== 0 || !token) {
+    console.error(`Tripo /v3/files failed: ${response.status} ${payload?.message ?? ""}`);
+    const retryable = response.status === 429 || response.status >= 500;
+    throw new ApiError(retryable ? 503 : 502, retryable ? "3D processing is busy. The job will be retried." : "3D processing rejected the model.");
+  }
+  return token;
+}
+
+/** Import an uploaded model so later tasks can name it by task id. */
+export async function importTripoModel(key: string, fileToken: string) {
+  const data = await tripoRequest<{ task_id: string }>(key, "/v3/models/import", { input: fileToken });
+  return data.task_id;
+}
+
+/** Segment a generated or imported model (a Tripo task id) into named parts. */
+export async function segmentTripoModel(key: string, taskId: string, granularity: SegmentGranularity) {
+  const data = await tripoRequest<{ task_id: string }>(key, "/v3/mesh/segment", {
+    input: taskId,
+    model: SEGMENT_MODEL,
+    segmentation_granularity: granularity,
+  });
+  return data.task_id;
+}

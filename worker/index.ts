@@ -30,6 +30,7 @@ import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
 import { createCommandRoutes } from "./routes/commands";
 import worldRoutes from "./routes/worlds";
+import { createPartRoutes } from "./routes/parts";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
@@ -94,6 +95,7 @@ export function createApp(
 
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
+  app.route("/", createPartRoutes());
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);

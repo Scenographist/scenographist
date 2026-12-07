@@ -363,6 +363,7 @@ the budget bar (default 500,000).
 ### Parts and materials (#23)
 
 - `POST /api/scenes/:id/materials/init`, `POST /api/scenes/:id/materials/replace` (`dryRun` returns the count). The palette lives in `scene.settings["parts-materials"]`; all other part and material edits go through `POST /api/scenes/:id/ops`. See `docs/parts-materials.md`.
+- Split into parts (#32): `GET|POST /api/scenes/:id/objects/:objectId/split[/estimate|/jobs|/:jobId/cancel]`. Job kind `segmentation` on Tripo; refused with 503 until a `segmentation` price row exists.
 
 ### Build sheet (#24)
 

@@ -66,6 +66,13 @@ export class GenerationJob implements DurableObject {
       return Response.json({ ok: true });
     }
 
+    // The row was already marked failed ("Cancelled") by the route (#32).
+    if (url.pathname === "/cancel" && request.method === "POST") {
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return Response.json({ ok: true });
+    }
+
     if (url.pathname === "/status") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       return Response.json({ job: job ?? null });
@@ -97,6 +104,14 @@ export class GenerationJob implements DurableObject {
     }
 
     if (result.status === "succeeded") {
+      // A cancel that raced this poll: the row is no longer running.
+      const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?")
+        .bind(job.jobId)
+        .first<{ status: string }>();
+      if (row && row.status !== "running" && row.status !== "queued") {
+        await this.state.storage.deleteAll();
+        return;
+      }
       await this.succeed(job, result);
       return;
     }
