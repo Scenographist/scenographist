@@ -1,0 +1,313 @@
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { json, registerUser, request, requestAs, type TestUser, resetDatabase } from "./helpers";
+import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { handleGenerationBatch, type GenerationMessage } from "../queue";
+import { priceTable } from "../services/pricing";
+import { glbJson, glbParts } from "../../shared/glb-parts";
+import { MAX_PARTS, placeParts, splitOps } from "../../shared/parts-split";
+import type { Scene, SceneObject } from "../../shared/scene";
+
+/** A GLB with only a JSON chunk: nodes, meshes and POSITION accessors with min/max. */
+export function makeGlb(parts: { name: string; min: number[]; max: number[]; t?: number[] }[], root = "Chair") {
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { name: root, children: parts.map((_, i) => i + 1) },
+      ...parts.map((p, i) => ({ name: p.name, mesh: i, ...(p.t ? { translation: p.t } : {}) })),
+    ],
+    meshes: parts.map((p) => ({ name: `${p.name}-mesh`, primitives: [{ attributes: { POSITION: 0 } }] })).map((m, i) => ({
+      ...m,
+      primitives: [{ attributes: { POSITION: i } }],
+    })),
+    accessors: parts.map((p) => ({ componentType: 5126, count: 8, type: "VEC3", min: p.min, max: p.max })),
+  };
+  let text = JSON.stringify(gltf);
+  while (text.length % 4) text += " ";
+  const body = new TextEncoder().encode(text);
+  const out = new Uint8Array(20 + body.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, out.length, true);
+  view.setUint32(12, body.length, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  out.set(body, 20);
+  return out;
+}
+
+const CHAIR = [
+  { name: "Seat", min: [-0.5, 0.4, -0.5], max: [0.5, 0.5, 0.5] },
+  { name: "Back", min: [-0.5, 0.5, 0.4], max: [0.5, 1.2, 0.5] },
+  { name: "Legs", min: [-0.5, 0, -0.5], max: [0.5, 0.4, 0.5] },
+];
+
+let user: TestUser, other: TestUser, scene: Scene, sent: GenerationMessage[];
+let tripo: { path: string; body: unknown }[];
+let segmentStatus: string;
+const restore: (() => void)[] = [];
+const ASSET = () => `users/${user.id}/models/job-src.glb`;
+
+beforeEach(async () => {
+  await resetDatabase();
+  user = await registerUser("parts@example.test");
+  other = await registerUser("parts-other@example.test");
+  scene = await createScene(user, { title: "Café set" });
+  await env.BUCKET.put(`users/${user.id}/models/job-src.glb`, makeGlb(CHAIR), { httpMetadata: { contentType: "model/gltf-binary" } });
+  await edit(user, scene.id, [
+    { type: "add", object: primitive("platform", "chair", { name: "Chair", asset: ASSET(), position: { x: 2, y: 0.6, z: 0 }, size: { width: 1, depth: 1, height: 1.2 } }) },
+  ]);
+  scene = await getScene(user, scene.id);
+  sent = [];
+  tripo = [];
+  segmentStatus = "success";
+  vi.spyOn(env.GENERATION_QUEUE, "send").mockImplementation(async (body) => {
+    sent.push(body as GenerationMessage);
+    return undefined as never;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.startsWith("https://openapi.tripo3d.ai/")) {
+      const path = url.slice("https://openapi.tripo3d.ai".length);
+      const body = init?.body instanceof FormData ? "form" : init?.body ? JSON.parse(String(init.body)) : null;
+      tripo.push({ path, body });
+      if (path === "/v3/files") return Response.json({ code: 0, data: { file_token: "ft-1" } });
+      if (path === "/v3/models/import") return Response.json({ code: 0, data: { task_id: "imp-1" } });
+      if (path === "/v3/mesh/segment") return Response.json({ code: 0, data: { task_id: "seg-1" } });
+      if (path === "/v3/tasks/imp-1") return Response.json({ code: 0, data: { task_id: "imp-1", status: "success" } });
+      if (path === "/v3/tasks/seg-1")
+        return Response.json({
+          code: 0,
+          data: { task_id: "seg-1", status: segmentStatus, progress: 40, output: { model_url: "https://cdn.test/seg.glb" } },
+        });
+      return Response.json({ code: 1, message: "unknown" }, { status: 404 });
+    }
+    if (url === "https://cdn.test/seg.glb") {
+      const bytes = makeGlb(CHAIR);
+      return new Response(bytes, { headers: { "Content-Length": String(bytes.length) } });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  while (restore.length) restore.pop()!();
+  delete (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY;
+});
+
+function configure() {
+  (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY = "tsk-test";
+  const row = { kind: "segmentation", provider: "tripo", quality: "draft" as const, credits: 3, minutes: 2 };
+  priceTable.push(row);
+  restore.push(() => void priceTable.splice(priceTable.indexOf(row), 1));
+}
+const split = (body: Record<string, unknown> = {}, as = user, objectId = "chair") =>
+  requestAs(as, `/api/scenes/${scene.id}/objects/${objectId}/split`, json("POST", body));
+async function run(message: GenerationMessage) {
+  await handleGenerationBatch(
+    {
+      queue: "test",
+      messages: [{ id: message.jobId, timestamp: new Date(), body: message, attempts: 1, ack() {}, retry() {} }],
+      ackAll() {},
+      retryAll() {},
+    } as unknown as MessageBatch<GenerationMessage>,
+    env,
+  );
+}
+const poll = (jobId: string) => runDurableObjectAlarm(env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId)));
+const partsOf = (s: Scene) => s.objects.filter((o) => o.kind === "part" && o.parentId === "chair");
+const row = async (id: string) =>
+  env.DB.prepare("SELECT * FROM generation_jobs WHERE id = ?").bind(id).first<Record<string, unknown>>();
+
+describe("GLB part reader", () => {
+  it("reads names, mesh indices, parents and transformed bounds from the JSON chunk", () => {
+    const parts = glbParts(glbJson(makeGlb([{ name: "Lamp", min: [0, 0, 0], max: [1, 2, 1], t: [10, 0, 0] }], "Desk")));
+    expect(parts).toEqual([{ meshIndex: 0, name: "Lamp", parentName: "Desk", min: [10, 0, 0], max: [11, 2, 1] }]);
+    expect(() => glbJson(new Uint8Array(40))).toThrow(/Not a GLB/);
+  });
+
+  it("places parts inside the object box the way the viewport fits the model", () => {
+    const placed = placeParts({ position: { x: 2, y: 0.6, z: 0 }, size: { width: 1, depth: 1, height: 1.2 }, rotation: { x: 0, y: 0, z: 0 } }, glbParts(glbJson(makeGlb(CHAIR))));
+    const seat = placed.find((p) => p.part.name === "Seat")!;
+    expect(seat.position).toEqual({ x: 2, y: 0.45, z: 0 });
+    expect(seat.size).toEqual({ width: 1, height: 0.1, depth: 1 });
+    // Rotated 90° about Y: the back (at +z) moves to +x.
+    const turned = placeParts({ position: { x: 0, y: 0.6, z: 0 }, size: { width: 1, depth: 1, height: 1.2 }, rotation: { x: 0, y: 90, z: 0 } }, glbParts(glbJson(makeGlb(CHAIR))));
+    expect(turned.find((p) => p.part.name === "Back")!.position.x).toBeCloseTo(0.45, 4);
+  });
+
+  it("refuses an empty or oversized segmentation", () => {
+    const chair = scene.objects.find((o) => o.id === "chair")!;
+    expect(() => splitOps(scene.objects, chair, [], "k", String)).toThrow(/no parts/);
+    const many = Array.from({ length: MAX_PARTS + 1 }, (_, i) => ({ meshIndex: i, name: `P${i}`, parentName: null, min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] }));
+    expect(() => splitOps(scene.objects, chair, many, "k", String)).toThrow(/more than/);
+  });
+});
+
+describe("split into parts", () => {
+  it("401 without a session, 404 for another user's scene, 400 for unknown fields", async () => {
+    expect((await request(`/api/scenes/${scene.id}/objects/chair/split`, json("POST", {}))).status).toBe(401);
+    expect((await split({}, other)).status).toBe(404);
+    expect((await requestAs(other, `/api/scenes/${scene.id}/objects/chair/split/estimate`)).status).toBe(404);
+    configure();
+    expect((await split({ granularity: "huge" })).status).toBe(400);
+    expect((await split({ colour: "red" })).status).toBe(400);
+    expect((await split({}, user, "nothing")).status).toBe(404);
+  });
+
+  it("refuses with 503 and writes nothing without the key or without a price row", async () => {
+    let res = await split();
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toMatch(/not configured/);
+    (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY = "tsk-test";
+    res = await split();
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toMatch(/no price/);
+    const estimate = (await (await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/estimate`)).json()) as { unavailable: string; price: null };
+    expect(estimate.price).toBeNull();
+    expect(estimate.unavailable).toMatch(/no price/);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first<{ n: number }>())!.n).toBe(0);
+    expect(tripo).toHaveLength(0);
+  });
+
+  it("409 for an object without a GLB model", async () => {
+    configure();
+    await edit(user, scene.id, [{ type: "add", object: primitive("platform", "bare", { position: { x: -4, y: 0.5, z: 0 } }) }]);
+    expect((await split({}, user, "bare")).status).toBe(409);
+  });
+
+  it("uploads, imports and segments, then writes the parts as visual-only nodes under the object", async () => {
+    configure();
+    const res = await split({ granularity: "detailed" });
+    expect(res.status).toBe(202);
+    const { job } = (await res.json()) as { job: { id: string; costCredits: number } };
+    expect(job.costCredits).toBe(3);
+    // A second click while it runs returns the same job instead of a new charge.
+    const again = (await (await split()).json()) as { job: { id: string }; existing: boolean };
+    expect(again).toMatchObject({ existing: true, job: { id: job.id } });
+    expect(sent).toHaveLength(1);
+
+    await run(sent[0]);
+    expect(tripo.map((t) => t.path)).toEqual(["/v3/files", "/v3/models/import"]);
+    expect(tripo[1].body).toEqual({ input: "ft-1" });
+    await poll(job.id); // import done → segment
+    expect(tripo.at(-1)).toEqual({
+      path: "/v3/mesh/segment",
+      body: { input: "imp-1", model: "v2.0-20260430", segmentation_granularity: "detailed" },
+    });
+    await poll(job.id); // segment done → store and write
+    expect(await row(job.id)).toMatchObject({ status: "succeeded", kind: "segmentation", provider: "tripo" });
+
+    const after = await getScene(user, scene.id);
+    const chair = after.objects.find((o) => o.id === "chair")!;
+    expect(chair.asset).toBe(`users/${user.id}/models/${job.id}.glb`);
+    const parts = partsOf(after);
+    expect(parts.map((p) => [p.name, (p.params as { meshRef: number }).meshRef, (p.params as { source: string }).source])).toEqual([
+      ["Seat", 0, "automatic"],
+      ["Back", 1, "automatic"],
+      ["Legs", 2, "automatic"],
+    ]);
+    expect(parts.every((p) => (p as SceneObject & { provenance?: string }).provenance === "visual only")).toBe(true);
+    expect(parts[0].notes).toBe("In Chair");
+  });
+
+  it("keeps an existing part's id, name, hidden state and material when its name matches", async () => {
+    configure();
+    await edit(user, scene.id, [
+      {
+        type: "add",
+        object: {
+          ...primitive("part", "seat-part", { parentId: "chair", name: "My seat" }),
+          params: { name: "seat", meshRef: null, source: "manual", confidence: null, hidden: true, materialId: "oak" },
+        },
+      },
+    ]);
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await poll(job.id);
+    await poll(job.id);
+    const parts = partsOf(await getScene(user, scene.id));
+    expect(parts).toHaveLength(3);
+    const seat = parts.find((p) => p.id === "seat-part")!;
+    expect(seat.params).toEqual({ name: "seat", meshRef: 0, source: "automatic", confidence: null, hidden: true, materialId: "oak" });
+    expect(seat.name).toBe("My seat");
+  });
+
+  it("segments a Tripo-generated model by its task id, without uploading it", async () => {
+    configure();
+    await env.DB.prepare(
+      "INSERT INTO generation_jobs (id, user_id, kind, status, prompt, provider, provider_job_id, r2_key, scene_id, object_id) VALUES ('job-src', ?, 'object', 'succeeded', 'chair', 'tripo', 'gen-7', ?, ?, 'chair')",
+    )
+      .bind(user.id, ASSET(), scene.id)
+      .run();
+    await split();
+    await run(sent.at(-1)!);
+    expect(tripo.map((t) => t.path)).toEqual(["/v3/mesh/segment"]);
+    expect((tripo[0].body as { input: string }).input).toBe("gen-7");
+  });
+
+  it("fails the job on a provider failure and leaves the scene alone; retry makes a new row", async () => {
+    configure();
+    segmentStatus = "failed";
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await poll(job.id);
+    await poll(job.id);
+    expect(await row(job.id)).toMatchObject({ status: "failed" });
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    const retry = await requestAs(user, `/api/jobs/${job.id}/retry`, { method: "POST" });
+    expect(retry.status).toBe(202);
+    expect(sent).toHaveLength(2);
+    const jobs = (await (await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/jobs`)).json()) as { jobs: { status: string }[] };
+    expect(jobs.jobs.map((j) => j.status)).toEqual(["queued"]);
+  });
+
+  it("does not write a malformed segmented file into the scene", async () => {
+    configure();
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url === "https://cdn.test/seg.glb") return new Response("not a glb", { headers: { "Content-Length": "9" } });
+      if (url.endsWith("/v3/files")) return Response.json({ code: 0, data: { file_token: "ft-1" } });
+      if (url.endsWith("/v3/models/import")) return Response.json({ code: 0, data: { task_id: "imp-1" } });
+      if (url.endsWith("/v3/mesh/segment")) return Response.json({ code: 0, data: { task_id: "seg-1" } });
+      return Response.json({ code: 0, data: { task_id: "x", status: "success", output: { model_url: "https://cdn.test/seg.glb" } } });
+    });
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await poll(job.id);
+    await poll(job.id);
+    expect(await row(job.id)).toMatchObject({ status: "failed" });
+    const after = await getScene(user, scene.id);
+    expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(ASSET());
+    expect(partsOf(after)).toHaveLength(0);
+  });
+
+  it("cancels a running split: the poller stops and nothing is written", async () => {
+    configure();
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    const cancel = await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" });
+    expect(cancel.status).toBe(200);
+    expect(await row(job.id)).toMatchObject({ status: "failed", error: "Cancelled" });
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    expect((await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" })).status).toBe(409);
+    expect((await requestAs(other, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("skips writing when the object's model changed while the split ran", async () => {
+    configure();
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await env.BUCKET.put(`users/${user.id}/models/other.glb`, makeGlb(CHAIR));
+    await edit(user, scene.id, [{ type: "set asset", id: "chair", asset: `users/${user.id}/models/other.glb` }]);
+    await poll(job.id);
+    await poll(job.id);
+    expect(await row(job.id)).toMatchObject({ status: "succeeded" });
+    const after = await getScene(user, scene.id);
+    expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(`users/${user.id}/models/other.glb`);
+    expect(partsOf(after)).toHaveLength(0);
+  });
+});

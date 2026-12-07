@@ -80,6 +80,13 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 - Convert format: `POST /v3/models/convert {input: task_id, format, ...}`.
 - Account: `GET /v3/account/balance` and `GET /v3/account/usage`.
 
+### Part segmentation on Tripo (#32, same SDK source)
+
+- Import a model we hold: upload it with `POST /v3/files`, then `POST /v3/models/import {input: <file_token | URL>}`. This returns a task id. The SDK's API.md says: "The import task ID can then be used as `original_model_task_id` everywhere."
+- Segment: `POST /v3/mesh/segment {input: <task_id>, model: "v2.0-20260430", segmentation_granularity: "simple" | "balanced" | "detailed", split_by_connectivity?, ref_image?}`. `input` must be a generation or import task id. The output is `output.model_url`, a GLB with one mesh per part.
+- Complete parts (not used yet): `POST /v3/mesh/complete {input: <segment task_id>, model: "v1.0-20250506", part_names, completion_mode: "ai_completion" | "quick_cap"}`.
+- **Price: unknown.** The SDK does not state it and the pricing page could not be read. `credits_consumed` on the finished task is the billed truth. With no price recorded, `pricing.ts` has no `segmentation` row and the split route refuses with 503 (see docs/parts-materials.md).
+
 ## Rodin
 
 | Field | Value |
@@ -182,6 +189,18 @@ Estimated cost per photo: about $0.05 to $0.12 for five objects, warm. The price
 | Attribution / notices | §3.a: give recipients "of ... products or services using them a copy of this Agreement". §3.e: disclose the provider's legal name and "state that Tencent is not affiliated". AUP item 12: machine-generated content placed in public must be identified as such. §5.a: we must put the §5(a)/(b) use restrictions in our own terms. "Powered by Tencent Hunyuan" is encouraged (§3.c) |
 | Price | n/a (open weights) |
 | Status | **blocked**. The licence forbids using or displaying output in the EU, UK and South Korea, and the product serves subscribers globally from Cloudflare's edge. Revisit only if the product geo-restricts this feature |
+
+### Segmentation alternatives (#32, read 2026-12-07)
+
+| Candidate | Licence (read at the repository's licence file) | Usable? |
+|---|---|---|
+| **Tripo `/v3/mesh/segment`** | Tripo terms (owner-confirmed row above) | **Yes, chosen.** Segments any GLB we upload, returns named part meshes. Price unknown (see Tripo) |
+| PartField (NVIDIA) | NVIDIA licence, non-commercial | No |
+| PartPacker (NVIDIA) | NVIDIA licence, non-commercial | No |
+| SAMesh | No licence file | No (no grant) |
+| GeoSAM2 | Apache-2.0 code; weight licence not verified | Maybe later, self-hosted. Needs a GPU host (see #31) |
+| SAMPart3D | MIT code; weight licence not verified | Maybe later, self-hosted. Needs a GPU host |
+| Meshy Auto Split | Not verified; works only on Meshy 6/7 models | No (cannot split arbitrary GLBs) |
 
 ## Workers AI vision model (Mistral Small 3.1)
 

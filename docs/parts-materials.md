@@ -21,7 +21,31 @@
 The designer's own prompt is kept as written in `generation_jobs.prompt`. The constrained text is what is sent: `refined_prompt` and `request_json.prompt`. The lead is shortened to keep the constraint whole within `OBJECT_PROMPT_LIMIT`. `POST /api/jobs/:id/regenerate` reuses the stored request as is, so it carries the palette from when that request was made.
 
 ## Parts when an object is regenerated
-A new candidate does not touch the scene. When a candidate is accepted (`set asset` with a different asset), the object's parts stay, with their names, hidden state and materials, but `params.meshRef` is cleared to null. Their mesh indices referred to the old GLB. A part with no `meshRef` is unmatched until the object is split again (Deliverable 2). The palette is never changed.
+A new candidate does not touch the scene. When a candidate is accepted (`set asset` with a different asset), the object's parts stay, with their names, hidden state and materials, but `params.meshRef` is cleared to null. Their mesh indices referred to the old GLB. A part with no `meshRef` is unmatched until the object is split again (see "Split into parts"). The palette is never changed.
+
+## Split into parts (#32)
+Hunyuan3D-Part stays **blocked** (territory). The segmentation provider is Tripo `/v3/mesh/segment`, on Tripo's confirmed register row. See docs/providers.md, "Segmentation alternatives".
+
+- **Job.** Kind `segmentation`, provider `tripo`, one `generation_jobs` row per run inserted through `insertJob`. It is started by the queue and polled by the GenerationJob object, like every other kind. The adapter is `tripoSegmentation` in `worker/services/adapters.ts`.
+  - If the object's GLB came from a Tripo object job, its task id is segmented directly.
+  - Otherwise the queue reads the GLB from R2 (at most 50 MB, Tripo's `/v3/files` limit), uploads it, imports it, then segments it. The stage `import:<granularity>` chains import to segment.
+- **Result.** `finish()` reads the segmented GLB's JSON chunk (`shared/glb-parts.ts`: mesh index, node name, parent node name, bounds with node transforms). It writes one batch through the scene's Durable Object (`shared/parts-split.ts`, origin "generated asset"):
+  - `set asset` to the segmented GLB;
+  - for each mesh, either update the existing part whose name matches (case-insensitive) or add a new one;
+  - a matched part keeps its id, name, hidden state and material; only `meshRef` and `source: automatic` change, plus its box;
+  - a new part is named after the GLB node, with its parent node in `notes`;
+  - unmatched old parts stay, with `meshRef` null.
+  - Boxes use the viewport's fit: uniform scale into the object box, centred, resting on its base, then the object's rotation.
+  - Every written part is **visual only**. At most 200 parts per split.
+- **Skipped writes.** If the object is gone, or its asset changed while the job ran, nothing is written; the GLB stays in R2 and on the job row. A file that is not a GLB, or has no parts, fails the job and leaves the scene alone.
+- **Routes.**
+  - `GET /api/scenes/:id/objects/:objectId/split/estimate` returns `{unavailable, price, hasModel, granularities, notice}`.
+  - `POST …/split {granularity?}` returns 202 `{job}`. While a split for the object is queued or running, it returns that job (200, `existing: true`) instead of starting and charging another.
+  - `GET …/split/jobs` lists recent runs.
+  - `POST …/split/:jobId/cancel` fails the row with "Cancelled" and stops its poller; a cancelled run is never written. A Tripo task already started keeps running at Tripo and may still be charged.
+  - Retry is `POST /api/jobs/:id/retry`.
+- **Client.** `client/src/components/studio/split-parts.tsx` is shown under the part list of an isolated object. It has the cost line, detail (simple / balanced / detailed), progress with Cancel, failure with Retry (not for a cancel) and the visual-only notice.
+- **Blocked on the owner: the price.** Tripo's segmentation price is not published where we could read it. `pricing.ts` has no `segmentation` row, so the estimate shows "unavailable" and the start route answers **503 "no price recorded"** without writing a row or calling Tripo. To enable it, the owner adds `{kind: "segmentation", provider: "tripo", quality: "draft", credits, minutes}` once the price is known (for example from `credits_consumed` on one test task), with `TRIPO_API_KEY` set.
 
 ## Not done here
-Deliverable 2 (segmentation jobs, adapter, price row, Split into parts) is blocked on the GPU host decision shared with #22, and on #8: the Hunyuan3D-Part register row is **blocked** (its licence excludes the EU, UK and South Korea), and no other segmentation row exists. Regenerating one part is shown disabled with the reason. The design artboards (prompt 8) were not produced.
+The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. The design artboards (prompt 8) were not produced.
