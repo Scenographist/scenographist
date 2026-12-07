@@ -408,9 +408,7 @@ Tiers map from Stripe **price lookup keys**: set `concept`, `studio`, or `produc
 
 ## Design System
 
-- Primary: Blue (#3B82F6)
-- Accent: Teal (#22D3BB)
-- Neutral grays, full dark mode support
+See [docs/design-system.md](docs/design-system.md) for the house rules, tokens, shared components and test placement.
 
 ## Legacy Express server
 
