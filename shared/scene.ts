@@ -692,6 +692,10 @@ export function replacementOps(
 ): SceneOp[] {
   const ops: SceneOp[] = [];
   const wanted = new Map(objects.map((o) => [o.id, o]));
+  if (wanted.size !== objects.length)
+    throw new SceneValidationError([
+      { code: "duplicate-id", message: "Duplicate object ids in replacement" },
+    ]);
   const live = new Map(current.map((o) => [o.id, o]));
   const same = (a: unknown, b: unknown) =>
     JSON.stringify(a) === JSON.stringify(b);
@@ -812,6 +816,10 @@ export function validateScene(scene: Scene): SceneViolation[] {
     )
       add("out-of-bounds", "Object lies outside the footprint or height", o.id);
   }
+  // Calculate each rotated box once. The pairwise loop is bounded by the
+  // object budget, but recomputing trigonometry for every pair made large
+  // scene edits unnecessarily expensive.
+  const boxes = new Map(scene.objects.map((o) => [o.id, objectBox(o)]));
   // Conservative rotated AABBs. Only sibling objects of the same group collide;
   // parent/child and cross-group intersections are intentional. Touching is allowed.
   for (let i = 0; i < scene.objects.length; i++)
@@ -825,8 +833,8 @@ export function validateScene(scene: Scene): SceneViolation[] {
         !kindRegistry.get(b.kind)?.overlap
       )
         continue;
-      const aa = objectBox(a),
-        bb = objectBox(b);
+      const aa = boxes.get(a.id)!,
+        bb = boxes.get(b.id)!;
       if (
         (["x", "y", "z"] as const).every(
           (k) =>
@@ -843,7 +851,7 @@ export function validateScene(scene: Scene): SceneViolation[] {
 
 export const sceneReplacementSchema = z.object({
   baseRevision: z.number().int().nonnegative(),
-  objects: z.array(objectInputSchema).max(MAX_SCENE_OBJECTS),
+  objects: z.array(objectInputSchema),
   title: z.string().min(1).max(200).optional(),
   discipline: disciplineSchema.optional(), bounds: boundsSchema.optional(), settings: settingsSchema.optional(),
 }).strict();
