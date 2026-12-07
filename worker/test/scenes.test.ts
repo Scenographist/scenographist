@@ -357,3 +357,12 @@ it("returns typed cap violations and keeps a capped service operation history", 
  const log=await (await requestAs(user,`/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json() as any[];
  expect(log).toHaveLength(100);expect(log[0].revision).toBe(scene.revision+3);expect(log[99].revision).toBe(scene.revision+102);
 });
+
+it("refuses finite inputs whose derived rotation or bounds overflow", async () => {
+  const response = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([add({
+    ...object(), rotation: { x: Number.MAX_VALUE, y: 0, z: 0 },
+  })]));
+  expect(response.status).toBe(422);
+  expect((await response.json() as { details: { code: string }[] }).details.some((v) => v.code === "non-finite")).toBe(true);
+  expect((await snapshot()).revision).toBe(scene.revision);
+});

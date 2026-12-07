@@ -1,54 +1,71 @@
 /**
- * World Inspector (#12): source, prompt, Draft or Final with the price in
- * credits and dollars before Generate, then point count, file size, collider,
- * exposure, tint and the clip box. The baked-lighting row is always shown and
- * cannot be dismissed.
+ * World inspector (#12): source, prompt, Draft or Final with its price before
+ * Generate, then point count, file size, collider, exposure, tint, the clip box
+ * and placement. The baked-lighting row is shown in every state and cannot be
+ * dismissed. Scan upload streams a finished splat file to the Worker and
+ * registers it as a world.
  */
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
-import { formatLength } from "@/lib/units";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Scene, SceneObject, SceneOp } from "@shared/scene";
+import type { GenerationJob } from "@shared/dress";
+import {
+  BAKED_LIGHTING,
+  MAX_SPLAT_BYTES,
+  SPLAT_EXTENSIONS,
+  worldFrame,
+  type WorldParams,
+  type WorldSource,
+} from "@shared/world";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Progress } from "@/components/ui/progress";
-import type { Scene, SceneObject, SceneOp } from "@shared/scene";
-import {
-  BAKED_LIGHTING,
-  formatBytes,
-  MAX_SPLAT_BYTES,
-  SPLAT_EXTENSIONS,
-  type WorldParams,
-  type WorldSource,
-} from "@shared/world";
-import { useSceneJobs } from "./dress";
+import { CostLine } from "@/components/ui/cost-line";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { apiRequest } from "@/lib/queryClient";
+import { formatLength } from "@/lib/units";
 
-interface WorldEstimate {
+interface Estimate {
   unit: string;
+  usdPerCredit: number;
   draft: { credits: number; usd: number; minutes: number };
   final: { credits: number; usd: number; minutes: number };
 }
-const SOURCES: { value: WorldSource; label: string }[] = [
-  { value: "text", label: "Text" },
-  { value: "image", label: "Image" },
-  { value: "panorama", label: "Panorama" },
-  { value: "scan", label: "Scan upload" },
-  { value: "blockout", label: "From blockout" },
+const SOURCES: { id: WorldSource; label: string }[] = [
+  { id: "text", label: "Text" },
+  { id: "image", label: "Image" },
+  { id: "panorama", label: "Panorama" },
+  { id: "scan", label: "Scan upload" },
+  { id: "blockout", label: "From blockout" },
 ];
-const invalidateScene = (client: ReturnType<typeof useQueryClient>, sceneId: string) =>
-  client.invalidateQueries({
-    predicate: (q) =>
-      (q.queryKey[0] === "/api/scenes" && q.queryKey[1] === sceneId) ||
-      (typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes/${sceneId}/`)),
-  });
+const LIMIT_MB = MAX_SPLAT_BYTES / 1024 / 1024;
 
-export function BakedLightingRow() {
-  return (
-    <p role="note" className="border-l-2 border-amber-400 bg-amber-400/10 p-2 text-xs">
-      {BAKED_LIGHTING}
-    </p>
-  );
+/** The readable part of an API error ("503: {json}" → its error text). */
+function errorText(message: string): string {
+  const body = message.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown };
+    return typeof parsed.error === "string" ? parsed.error : message;
+  } catch {
+    return message;
+  }
+}
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Message for a file over the recorded limit, or with a format Spark cannot load. */
+export function scanFileProblem(file: { name: string; size: number }): string | null {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(ext))
+    return `Use a splat file: ${SPLAT_EXTENSIONS.join(", ")}`;
+  if (file.size > MAX_SPLAT_BYTES)
+    return `${file.name} is ${formatBytes(file.size)}. Splat files can be at most ${LIMIT_MB} MB`;
+  return null;
 }
 
 export function WorldInspector({
@@ -63,245 +80,304 @@ export function WorldInspector({
   disabled: boolean;
 }) {
   const params = object.params as WorldParams;
-  const setParams = (change: Partial<WorldParams>) =>
-    onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
+  const client = useQueryClient();
   const [source, setSource] = useState<WorldSource>(params.source);
   const [prompt, setPrompt] = useState(params.prompt ?? "");
   const [quality, setQuality] = useState(params.quality);
   const [referenceKey, setReferenceKey] = useState<string | null>(null);
-  const client = useQueryClient();
-  const estimate = useQuery<WorldEstimate>({ queryKey: [`/api/scenes/${scene.id}/worlds/estimate`], staleTime: 60_000 });
-  const jobs = useSceneJobs(scene.id);
-  const job = jobs.data?.jobs.find((j) => j.objectId === object.id && j.kind === "world" && !j.supersededBy);
-  const generate = useMutation({
-    mutationFn: async () =>
-      (
-        await apiRequest("POST", `/api/scenes/${scene.id}/worlds`, {
-          source,
-          quality,
-          worldId: object.id,
-          ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
-          ...(referenceKey ? { referenceKey } : {}),
-        })
-      ).json(),
-    onSettled: () => invalidateScene(client, scene.id),
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const estimate = useQuery<Estimate>({ queryKey: [`/api/scenes/${scene.id}/worlds/estimate`] });
+  const jobs = useQuery<GenerationJob[]>({
+    queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`],
+    enabled: params.state === "failed",
   });
-  const retry = useMutation({
-    mutationFn: async (jobId: string) => (await apiRequest("POST", `/api/jobs/${jobId}/retry`, {})).json(),
-    onSettled: () => invalidateScene(client, scene.id),
-  });
-  const upload = useMutation({
-    mutationFn: async (file: File) => {
-      const res = await fetch("/api/assets", {
-        method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file,
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Upload failed");
-      return ((await res.json()) as { key: string }).key;
-    },
-    onSuccess: setReferenceKey,
-  });
-
-  const state = job?.status === "queued" || job?.status === "running" ? job.status : params.state;
+  const set = (change: Partial<WorldParams>) =>
+    onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
+  const working = params.state === "queued" || params.state === "running";
   const price = estimate.data?.[quality];
-  const needsImage = source === "image" || source === "panorama";
-  const canGenerate =
-    !disabled && !generate.isPending && (source === "text" ? !!prompt.trim() : needsImage ? !!referenceKey : true);
-  const clip = params.clip;
-  const number = (label: string, value: number, apply: (v: number) => void, step = 0.1) => (
-    <label className="text-[11px]" key={label}>
-      {label}
-      <Input
-        key={`${object.id}-${label}-${value}`}
-        type="number"
-        step={step}
-        aria-label={label}
-        defaultValue={value}
-        disabled={disabled}
-        onBlur={(e) => {
-          const v = Number(e.target.value);
-          if (Number.isFinite(v) && v !== value) apply(v);
-        }}
-      />
-    </label>
-  );
 
+  async function generate() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await apiRequest("POST", `/api/scenes/${scene.id}/worlds`, {
+        source,
+        quality,
+        worldId: object.id,
+        name: object.name,
+        ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
+        ...(referenceKey ? { referenceKey } : {}),
+      });
+    } catch (e) {
+      setMessage(errorText(e instanceof Error ? e.message : "Could not start the world"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function retry(jobId: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await apiRequest("POST", `/api/jobs/${jobId}/retry`, {});
+      await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
+    } catch (e) {
+      setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function uploadImage(file: File) {
+    setMessage("");
+    const res = await fetch("/api/assets", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+    if (!res.ok) {
+      setMessage(`Upload failed (${res.status})`);
+      return;
+    }
+    setReferenceKey(((await res.json()) as { key: string }).key);
+  }
+
+  const latestFailed = jobs.data?.find((j) => j.status === "failed" && !j.supersededBy);
   return (
-    <section aria-label="World" className="space-y-3 text-xs">
-      <BakedLightingRow />
-      <div role="radiogroup" aria-label="Source" className="flex flex-wrap gap-1">
+    <section aria-label="World" className="space-y-4" data-testid="world-inspector">
+      <div className="flex justify-between items-center">
+        <span className="text-xs uppercase tracking-wider">World · {params.state}</span>
+        <ProvenanceTag value={object.provenance} />
+      </div>
+      <p role="note" className="text-xs border border-amber-500/40 bg-amber-500/10 p-2" data-testid="baked-lighting">
+        {BAKED_LIGHTING}
+      </p>
+
+      <div role="radiogroup" aria-label="World source" className="flex flex-wrap gap-1">
         {SOURCES.map((s) => (
-          <Button
-            key={s.value}
+          <button
+            key={s.id}
             role="radio"
-            aria-checked={source === s.value}
-            size="sm"
-            variant={source === s.value ? "secondary" : "ghost"}
-            onClick={() => setSource(s.value)}
+            aria-checked={source === s.id}
+            disabled={disabled || working}
+            className={`border px-2 py-1 text-xs ${source === s.id ? "border-primary bg-primary/10" : ""}`}
+            onClick={() => setSource(s.id)}
           >
             {s.label}
-          </Button>
+          </button>
         ))}
       </div>
 
       {source === "scan" ? (
-        <ScanUpload scene={scene} object={object} />
+        <ScanUpload scene={scene} object={object} disabled={disabled} />
       ) : (
-        <div className="space-y-2">
-          <label className="block">
-            Prompt{source === "blockout" ? " (the scene's boxes are sent as the layout)" : ""}
-            <Textarea
-              aria-label="World prompt"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="a city skyline at dusk around a rooftop terrace"
-              maxLength={2000}
-            />
-          </label>
-          {needsImage && (
-            <label className="block">
-              {source === "panorama" ? "Panorama" : "Image"}
-              <input
+        <>
+          {(source === "image" || source === "panorama") && (
+            <label className="block text-xs">
+              {source === "panorama" ? "Panorama image" : "Reference image"}
+              <Input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                aria-label={`${source} file`}
-                className="block mt-1"
-                onChange={(e) => e.target.files?.[0] && upload.mutate(e.target.files[0])}
+                aria-label={source === "panorama" ? "Panorama image" : "Reference image"}
+                disabled={disabled || working}
+                onChange={(e) => e.target.files?.[0] && void uploadImage(e.target.files[0])}
               />
-              {upload.isPending && <span role="status">Uploading…</span>}
-              {upload.error && <span role="alert" className="text-destructive">{upload.error.message}</span>}
               {referenceKey && <span className="text-muted-foreground">Uploaded</span>}
             </label>
           )}
-          <div role="radiogroup" aria-label="Quality" className="space-y-1">
-            {(["draft", "final"] as const).map((q) => {
-              const p = estimate.data?.[q];
-              return (
-                <label key={q} className="flex items-center gap-2">
-                  <input type="radio" name={`quality-${object.id}`} checked={quality === q} onChange={() => setQuality(q)} />
-                  <span className="capitalize w-12">{q}</span>
-                  <span className="text-muted-foreground">
-                    {p ? `${p.credits} ${estimate.data!.unit} · $${p.usd.toFixed(2)} · ~${p.minutes} min` : estimate.isLoading ? "pricing…" : "no price"}
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-          <p className="font-mono text-muted-foreground" role="status">
-            {price ? `Estimate · ${price.credits} ${estimate.data!.unit} ($${price.usd.toFixed(2)})` : "Estimate unavailable · no price configured"}
-          </p>
-          <Button size="sm" disabled={!canGenerate} onClick={() => generate.mutate()}>
-            Generate {quality === "final" ? "Final" : "Draft"} world
-          </Button>
-          {generate.error && (
-            <p role="alert" className="text-destructive">
-              {generate.error.message}
+          {source === "blockout" && (
+            <p className="text-xs text-muted-foreground">
+              Sends the scene's {scene.objects.filter((o) => o.kind !== "world").length} object boxes, in metres, as
+              the layout.
             </p>
           )}
-        </div>
+          <label className="block text-xs">
+            Prompt
+            <Textarea
+              aria-label="World prompt"
+              value={prompt}
+              disabled={disabled || working}
+              placeholder="A city at dusk around a rooftop terrace"
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+          </label>
+          <div role="radiogroup" aria-label="World quality" className="grid grid-cols-2 gap-2">
+            {(["draft", "final"] as const).map((q) => (
+              <button
+                key={q}
+                role="radio"
+                aria-checked={quality === q}
+                disabled={disabled || working}
+                className={`border p-2 text-left text-xs ${quality === q ? "border-primary bg-primary/10" : ""}`}
+                onClick={() => setQuality(q)}
+              >
+                <span className="block capitalize">{q}</span>
+                <span className="text-muted-foreground" data-testid={`world-price-${q}`}>
+                  {estimate.data
+                    ? `${estimate.data[q].credits} ${estimate.data.unit} · $${estimate.data[q].usd.toFixed(2)}`
+                    : "…"}
+                </span>
+              </button>
+            ))}
+          </div>
+          {price ? (
+            <CostLine state="known" amount={price.credits} unit={estimate.data!.unit} />
+          ) : (
+            <CostLine state={estimate.isError ? "unavailable" : "estimating"} />
+          )}
+          <Button
+            className="w-full"
+            disabled={
+              disabled ||
+              busy ||
+              working ||
+              (source === "text" && !prompt.trim()) ||
+              ((source === "image" || source === "panorama") && !referenceKey)
+            }
+            onClick={() => void generate()}
+          >
+            {working ? "Generating…" : params.state === "succeeded" ? "Generate again" : "Generate"}
+            {price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}
+          </Button>
+        </>
       )}
-
-      {(state === "queued" || state === "running") && (
-        <div role="status" className="space-y-1">
-          <p>{state === "queued" ? "Queued" : `Generating · ${job?.progress ?? 0}%`}</p>
-          <Progress value={job?.progress ?? 0} />
-        </div>
+      {message && (
+        <p role="alert" className="text-xs text-destructive">
+          {message}
+        </p>
       )}
-      {state === "failed" && (
-        <div role="alert" className="border border-destructive p-2 space-y-2">
-          <p>Generation failed: {params.error ?? job?.error ?? "unknown reason"}</p>
-          {job && (
-            <Button size="sm" variant="outline" disabled={retry.isPending} onClick={() => retry.mutate(job.id)}>
-              Retry
+      {params.state === "failed" && (
+        <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
+          <p>Generation failed: {params.error ?? "no reason given"}</p>
+          {latestFailed && (
+            <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => void retry(latestFailed.id)}>
+              Retry{latestFailed.costCredits ? ` · ${latestFailed.costCredits} credits` : ""}
             </Button>
           )}
         </div>
       )}
 
       {params.state === "succeeded" && (
-        <div className="space-y-2 border-t pt-2">
-          <dl className="grid grid-cols-2 gap-1">
-            <dt className="text-muted-foreground">Points</dt>
-            <dd>{params.pointCount !== null ? params.pointCount.toLocaleString() : "not stated"}</dd>
-            <dt className="text-muted-foreground">File size</dt>
-            <dd>{params.byteSize !== null ? formatBytes(params.byteSize) : "unknown"}</dd>
-            <dt className="text-muted-foreground">Format</dt>
-            <dd>{params.splatFormat ?? "—"}</dd>
-            {params.capturedAt && (
-              <>
-                <dt className="text-muted-foreground">Captured</dt>
-                <dd>{params.capturedAt}</dd>
-              </>
-            )}
-            {params.location && (
-              <>
-                <dt className="text-muted-foreground">Location</dt>
-                <dd>{params.location}</dd>
-              </>
-            )}
-          </dl>
-          {params.colliderKey && (
-            <label className="flex items-center gap-2">
-              <Switch
-                aria-label="Show collider"
-                checked={params.showCollider}
-                disabled={disabled}
-                onCheckedChange={(v) => setParams({ showCollider: v })}
-              />
-              Show collider
-            </label>
-          )}
-          <label className="block">
-            Exposure · {params.exposure > 0 ? "+" : ""}
-            {params.exposure.toFixed(1)} stops (splat only)
-            <input
-              type="range"
-              aria-label="Exposure"
-              min={-4}
-              max={4}
-              step={0.1}
-              defaultValue={params.exposure}
-              disabled={disabled}
-              className="w-full"
-              onPointerUp={(e) => setParams({ exposure: Number((e.target as HTMLInputElement).value) })}
-              onKeyUp={(e) => setParams({ exposure: Number((e.target as HTMLInputElement).value) })}
-            />
-          </label>
-          <label className="flex items-center gap-2">
-            Tint (splat only)
-            <input
-              type="color"
-              aria-label="Tint"
-              value={params.tint}
-              disabled={disabled}
-              onChange={(e) => setParams({ tint: e.target.value })}
-            />
-          </label>
-        </div>
+        <WorldDisplay object={object} params={params} set={set} disabled={disabled} />
       )}
+    </section>
+  );
+}
 
-      <fieldset className="border-t pt-2 space-y-2" disabled={disabled}>
-        <legend>Clip box · metres</legend>
+function WorldDisplay({
+  object,
+  params,
+  set,
+  disabled,
+}: {
+  object: SceneObject;
+  params: WorldParams;
+  set: (change: Partial<WorldParams>) => void;
+  disabled: boolean;
+}) {
+  const frame = worldFrame(params);
+  const clip = params.clip;
+  const num = (label: string, value: number, apply: (v: number) => void, min?: number) => (
+    <label className="block text-[11px]" key={label}>
+      {label}
+      <Input
+        key={`${object.id}-${label}-${value}`}
+        aria-label={label}
+        type="number"
+        step="0.1"
+        min={min}
+        defaultValue={value.toFixed(1)}
+        disabled={disabled}
+        onBlur={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v) && v !== value && (min === undefined || v >= min)) apply(v);
+        }}
+      />
+    </label>
+  );
+  return (
+    <div className="space-y-3 text-xs" data-testid="world-display">
+      <dl className="grid grid-cols-2 gap-1">
+        <dt className="text-muted-foreground">Points</dt>
+        <dd data-testid="world-points">{params.pointCount === null ? "not stated" : params.pointCount.toLocaleString()}</dd>
+        <dt className="text-muted-foreground">File size</dt>
+        <dd data-testid="world-bytes">{params.byteSize === null ? "—" : formatBytes(params.byteSize)}</dd>
+        <dt className="text-muted-foreground">Format</dt>
+        <dd>{params.splatFormat ?? "—"}</dd>
+        <dt className="text-muted-foreground">Scale</dt>
+        <dd>× {frame.scale.toFixed(2)}{params.metricScale ? " (from the World API)" : ""}</dd>
+        <dt className="text-muted-foreground">Ground</dt>
+        <dd>{formatLength(frame.groundOffset)}</dd>
+        {params.source === "scan" && (
+          <>
+            <dt className="text-muted-foreground">Captured</dt>
+            <dd>{params.capturedAt ?? "—"}</dd>
+            <dt className="text-muted-foreground">Location</dt>
+            <dd>{params.location ?? "—"}</dd>
+          </>
+        )}
+      </dl>
+      <label className="flex items-center justify-between">
+        Show collider
+        <Switch
+          aria-label="Show collider"
+          checked={params.showCollider}
+          disabled={disabled || !params.colliderKey}
+          onCheckedChange={(showCollider) => set({ showCollider })}
+        />
+      </label>
+      {!params.colliderKey && <p className="text-muted-foreground">This world has no collider mesh.</p>}
+      <label className="flex items-center justify-between">
+        Flip upright (y-down file)
+        <Switch
+          aria-label="Flip upright"
+          checked={params.flipY ?? true}
+          disabled={disabled}
+          onCheckedChange={(flipY) => set({ flipY })}
+        />
+      </label>
+      <label className="block">
+        Exposure · {params.exposure > 0 ? "+" : ""}
+        {params.exposure.toFixed(1)} stops (splat only)
+        <input
+          type="range"
+          aria-label="Exposure"
+          min={-4}
+          max={4}
+          step={0.5}
+          defaultValue={params.exposure}
+          disabled={disabled}
+          className="w-full"
+          onPointerUp={(e) => set({ exposure: Number((e.target as HTMLInputElement).value) })}
+          onKeyUp={(e) => set({ exposure: Number((e.target as HTMLInputElement).value) })}
+        />
+      </label>
+      <label className="flex items-center justify-between">
+        Tint (splat only)
+        <input
+          type="color"
+          aria-label="Tint"
+          defaultValue={params.tint}
+          disabled={disabled}
+          onBlur={(e) => e.target.value !== params.tint && set({ tint: e.target.value })}
+        />
+      </label>
+      <fieldset className="border p-2 space-y-2" data-testid="clip-box">
+        <legend className="px-1">Clip box</legend>
         {clip ? (
           <>
-            <p className="text-muted-foreground">
+            <p data-testid="clip-size">
               {formatLength(clip.size.width)} × {formatLength(clip.size.depth)} × {formatLength(clip.size.height)}
             </p>
-            <div className="grid grid-cols-3 gap-2">
-              {(["x", "y", "z"] as const).map((axis) =>
-                number(`Clip centre ${axis}`, clip.centre[axis], (v) =>
-                  setParams({ clip: { ...clip, centre: { ...clip.centre, [axis]: v } } }),
-                ),
-              )}
-              {(["width", "depth", "height"] as const).map((axis) =>
-                number(`Clip ${axis}`, clip.size[axis], (v) => {
-                  if (v > 0) setParams({ clip: { ...clip, size: { ...clip.size, [axis]: v } } });
-                }),
-              )}
+            <div className="grid grid-cols-3 gap-1">
+              {num("Centre X (m)", clip.centre.x, (x) => set({ clip: { ...clip, centre: { ...clip.centre, x } } }))}
+              {num("Centre Y (m)", clip.centre.y, (y) => set({ clip: { ...clip, centre: { ...clip.centre, y } } }))}
+              {num("Centre Z (m)", clip.centre.z, (z) => set({ clip: { ...clip, centre: { ...clip.centre, z } } }))}
+              {num("Width (m)", clip.size.width, (width) => set({ clip: { ...clip, size: { ...clip.size, width } } }), 0.1)}
+              {num("Depth (m)", clip.size.depth, (depth) => set({ clip: { ...clip, size: { ...clip.size, depth } } }), 0.1)}
+              {num("Height (m)", clip.size.height, (height) => set({ clip: { ...clip, size: { ...clip.size, height } } }), 0.1)}
             </div>
-            <Button size="sm" variant="ghost" onClick={() => setParams({ clip: null })}>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={() => set({ clip: null })}>
               Remove clip box
             </Button>
           </>
@@ -309,110 +385,86 @@ export function WorldInspector({
           <Button
             size="sm"
             variant="outline"
+            disabled={disabled}
             onClick={() =>
-              setParams({
+              set({
                 clip: {
-                  centre: { x: 0, y: scene.bounds.height / 2, z: 0 },
-                  size: { width: scene.bounds.width * 2, depth: scene.bounds.depth * 2, height: scene.bounds.height },
+                  centre: { x: 0, y: object.size.height / 2, z: 0 },
+                  size: { width: object.size.width * 2, depth: object.size.depth * 2, height: object.size.height * 2 },
                 },
               })
             }
           >
-            Add clip box around the set
+            Add clip box
           </Button>
         )}
       </fieldset>
-    </section>
+    </div>
   );
 }
 
 type Stage = "idle" | "checking" | "uploading" | "registering" | "done" | "failed";
-const STAGE_LABELS: Record<Stage, string> = {
-  idle: "",
-  checking: "Checking file",
-  uploading: "Uploading splat",
-  registering: "Adding to scene",
-  done: "Done",
-  failed: "Failed",
-};
+const STAGES: { id: Exclude<Stage, "idle" | "done" | "failed">; label: string }[] = [
+  { id: "checking", label: "Check file" },
+  { id: "uploading", label: "Upload" },
+  { id: "registering", label: "Register world" },
+];
 
-/** XHR for upload progress; fetch has no upload progress events. */
-function putWithProgress(url: string, file: File, onProgress: (fraction: number) => void) {
-  return new Promise<{ key: string; size: number }>((resolve, reject) => {
+/** PUT the file with progress; resolves with the stored key. */
+function putScan(file: File, onProgress: (fraction: number) => void) {
+  return new Promise<{ key: string }>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
+    xhr.open("PUT", `/api/worlds/scans/upload?filename=${encodeURIComponent(file.name)}`);
     xhr.withCredentials = true;
-    xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
-      let body: { key?: string; size?: number; error?: string } = {};
-      try {
-        body = JSON.parse(xhr.responseText);
-      } catch {
-        /* not JSON */
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && body.key) resolve({ key: body.key, size: body.size ?? file.size });
-      else reject(new Error(body.error ?? `Upload failed (${xhr.status})`));
+      if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+      else reject(new Error(errorText(`${xhr.status}: ${xhr.responseText}`)));
     };
-    xhr.onerror = () => reject(new Error("Upload failed: network error"));
+    xhr.onerror = () => reject(new Error("The upload was interrupted"));
     xhr.send(file);
   });
 }
 
-/** Scan upload: file drop, named stages with progress, and a result card. */
-export function ScanUpload({ scene, object }: { scene: Scene; object: SceneObject }) {
+export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: SceneObject; disabled: boolean }) {
   const params = object.params as WorldParams;
   const [stage, setStage] = useState<Stage>("idle");
   const [progress, setProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [capturedAt, setCapturedAt] = useState(params.capturedAt ?? "");
   const [location, setLocation] = useState(params.location ?? "");
-  const [dragging, setDragging] = useState(false);
-  const client = useQueryClient();
-  const limit = `Splat files can be at most ${MAX_SPLAT_BYTES / 1024 / 1024} MB`;
+  const [result, setResult] = useState<WorldParams | null>(params.source === "scan" && params.splatKey ? params : null);
 
-  const start = async (file: File) => {
-    setError(null);
-    setProgress(0);
+  async function upload(file: File) {
+    setError("");
     setStage("checking");
-    const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (!(SPLAT_EXTENSIONS as readonly string[]).includes(extension)) {
+    const problem = scanFileProblem(file);
+    if (problem) {
+      setError(problem);
       setStage("failed");
-      setError(`Choose a splat file: ${SPLAT_EXTENSIONS.join(", ")}`);
-      return;
-    }
-    if (file.size > MAX_SPLAT_BYTES) {
-      setStage("failed");
-      setError(`${file.name} is ${formatBytes(file.size)}. ${limit}.`);
       return;
     }
     try {
       setStage("uploading");
-      const uploaded = await putWithProgress(
-        `/api/worlds/scans/upload?filename=${encodeURIComponent(file.name)}`,
-        file,
-        setProgress,
-      );
+      const { key } = await putScan(file, setProgress);
       setStage("registering");
-      await apiRequest("POST", `/api/scenes/${scene.id}/worlds/scans`, {
-        key: uploaded.key,
+      const res = await apiRequest("POST", `/api/scenes/${scene.id}/worlds/scans`, {
+        key,
         worldId: object.id,
-        name: object.name === "World" ? file.name.replace(/\.[^.]+$/, "") : object.name,
+        name: object.name,
         capturedAt: capturedAt || null,
         location: location || null,
       });
+      setResult(((await res.json()) as SceneObject).params as WorldParams);
       setStage("done");
-      void invalidateScene(client, scene.id);
     } catch (e) {
+      setError(errorText(e instanceof Error ? e.message : "Upload failed"));
       setStage("failed");
-      setError(e instanceof Error ? e.message : "Upload failed");
     }
-  };
-
-  const stages: Stage[] = ["checking", "uploading", "registering", "done"];
-  const busy = stage === "checking" || stage === "uploading" || stage === "registering";
+  }
+  const index = STAGES.findIndex((s) => s.id === stage);
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 text-xs" data-testid="scan-upload">
       <div className="grid grid-cols-2 gap-2">
         <label>
           Capture date
@@ -420,60 +472,65 @@ export function ScanUpload({ scene, object }: { scene: Scene; object: SceneObjec
         </label>
         <label>
           Location
-          <Input aria-label="Location" value={location} maxLength={200} onChange={(e) => setLocation(e.target.value)} />
+          <Input aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)} />
         </label>
       </div>
       <label
-        className={`block border border-dashed p-4 text-center cursor-pointer ${dragging ? "border-primary bg-primary/10" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
+        className="block border border-dashed p-4 text-center cursor-pointer"
+        onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
-          setDragging(false);
           const file = e.dataTransfer.files[0];
-          if (file && !busy) void start(file);
+          if (file && !disabled) void upload(file);
         }}
       >
-        Drop a splat file ({SPLAT_EXTENSIONS.join(", ")}, up to {MAX_SPLAT_BYTES / 1024 / 1024} MB) or choose one
+        Drop a splat file ({SPLAT_EXTENSIONS.join(", ")}), up to {LIMIT_MB} MB
         <input
           type="file"
           aria-label="Splat file"
-          accept={SPLAT_EXTENSIONS.map((e) => `.${e}`).join(",")}
           className="sr-only"
-          disabled={busy}
-          onChange={(e) => e.target.files?.[0] && void start(e.target.files[0])}
+          disabled={disabled || stage === "uploading" || stage === "registering"}
+          accept={SPLAT_EXTENSIONS.map((e) => `.${e}`).join(",")}
+          onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])}
         />
       </label>
       {stage !== "idle" && (
-        <div className="space-y-1">
-          <ol aria-label="Upload stages" className="flex gap-3">
-            {stages.map((s) => (
-              <li
-                key={s}
-                aria-current={stage === s ? "step" : undefined}
-                className={stage === s ? "font-semibold" : stages.indexOf(s) < stages.indexOf(stage) ? "text-muted-foreground line-through" : "text-muted-foreground"}
-              >
-                {STAGE_LABELS[s]}
-              </li>
-            ))}
-          </ol>
-          {stage === "uploading" && <Progress aria-label="Upload progress" value={Math.round(progress * 100)} />}
-        </div>
+        <ol className="flex gap-2" aria-label="Upload stages">
+          {STAGES.map((s, i) => (
+            <li
+              key={s.id}
+              aria-current={s.id === stage ? "step" : undefined}
+              className={
+                stage === "done" || i < index
+                  ? "text-emerald-500"
+                  : s.id === stage
+                    ? "text-primary"
+                    : "text-muted-foreground"
+              }
+            >
+              {s.label}
+              {s.id === "uploading" && stage === "uploading" ? ` ${Math.round(progress * 100)}%` : ""}
+            </li>
+          ))}
+        </ol>
+      )}
+      {stage === "uploading" && (
+        <progress className="w-full" max={1} value={progress} aria-label="Upload progress" />
       )}
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-destructive" data-testid="scan-error">
           {error}
         </p>
       )}
-      {stage === "done" && (
-        <article aria-label="Scan result" className="border p-2 space-y-1">
-          <p className="font-semibold">Scan added to the World group</p>
-          <p>Captured {capturedAt || "date not given"}</p>
-          <p>{location || "Location not given"}</p>
-        </article>
+      {result && (
+        <div className="border p-2" data-testid="scan-result">
+          <p className="font-medium">{object.name}</p>
+          <p>Captured {result.capturedAt ?? "—"} · {result.location ?? "location not given"}</p>
+          <p>
+            {result.pointCount === null ? "Point count not stated" : `${result.pointCount.toLocaleString()} points`}
+            {result.byteSize !== null ? ` · ${formatBytes(result.byteSize)}` : ""}
+          </p>
+        </div>
       )}
     </div>
   );

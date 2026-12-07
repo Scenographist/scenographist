@@ -150,6 +150,24 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Price | n/a (open weights; hosting cost tracked elsewhere) |
 | Status | **confirmed** (licence and commercial use answered at source). Caveat: no reverse-engineering clause (§1.b.iv) and indemnity (§5.b) |
 
+### SAM 3D Objects as provider `sam3d` (#31)
+
+- **Register row:** `unconfirmed` (2026-12-07). The model licence above was read at source. The hosting choice and the gated checkpoint download still need the owner's sign-off, so `assertProvider` refuses the provider until it is confirmed.
+- **Secrets:** `SAM3D_ENDPOINT`, `SAM3D_API_KEY`, plus the `PUBLIC_ORIGIN` variable.
+- **Runtime needs** (from the repository README): a GPU with at least 32 GB, Linux, CUDA 12.1, torch 2.5.1. Masks come from SAM 3 (also SAM License, gated checkpoints).
+
+### GPU hosts (#31, read 2026-12-07; prices are search excerpts, not read at source)
+
+| Host | GPU fit | Billing | API | Verdict |
+|---|---|---|---|---|
+| **RunPod Serverless** | L40S 48 GB, A100 80 GB, H100 | Per second, flex workers scale to zero. About $0.00053/s (L40S), $0.00076/s (A100), $0.00116/s (H100) | `POST /run`, `GET /status/:id`, `POST /cancel/:id`, bearer key; results kept 30 min | **Recommended.** Implemented in `worker/services/sam3d.ts` and `gpu/sam3d` |
+| Modal | A100, H100, L40S | Per second, scales to zero | Python-defined web endpoints | Good alternative; needs its own handler wrapper |
+| Cloudflare Containers | No GPU | — | — | No |
+| Fly.io GPUs | Deprecated | — | — | No |
+| SageMaker Serverless Inference | No GPU | — | — | No (real-time endpoints are always-on and cost more) |
+
+Estimated cost per photo: about $0.05 to $0.12 for five objects, warm. The price row uses a 12-object upper bound. No infrastructure has been bought and no job has been run.
+
 ## Hunyuan3D-Part
 
 | Field | Value |
@@ -207,6 +225,8 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Attribution | Unknown |
 | Price | *Search excerpt* (pricing page): API billed by compute time, "$0.0083 per second" (earlier blog: $0.50/minute, failed calls not billed). **No per-request price**, so one part costs whatever its generation seconds cost |
 | API shape (verbatim from spec) | The current spec has **no REST create endpoint** for text-to-CAD; only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, and `POST /user/text-to-cad/{id}` (feedback). Generation goes through WebSocket `GET /ws/ml/copilot` ("Zookeeper"). Send `{type:"user", content:"<prompt>"}` and a `{type:"ping"}` heartbeat about every 5 s. Continue a conversation with `conversation_id` (+ `replay=true`). Spec: "**ONLY KCL IS RETURNED.** ... All outputs are in KCL", to be executed through the Engine API `exec_kcl_project` or `zoo kcl snapshot` to get STEP/GLB/STL. The schema `TextToCadMultiFileIterationBody` (prompt + `source_ranges`) exists but is not wired to any path. **Modify** therefore means a follow-up message in the same copilot conversation. "One part per request" is not guaranteed: the copilot returns a KCL project (possibly multi-file). Export formats: `fbx, glb, gltf, obj, ply, step, stl, rhino` |
+| Re-checked 2026-12-07 | Spec re-read in full from `KittyCAD/kittycad.ts` `spec.json` (main). Still **no REST text-to-CAD create**; text-to-CAD paths are only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, `POST /user/text-to-cad/{id}` (feedback) and the websocket `GET /ws/ml/copilot` (`x-billable: true`). There is a billable REST conversion `POST /file/conversion/{src_format}/{output_format}`; `FileImportFormat` = acis, catia, creo, fbx, gltf, inventor, nx, obj, parasolid, ply, sldprt, step, stl, rhino; `FileExportFormat` = fbx, glb, gltf, obj, ply, step, stl, rhino. `POST /file/execute/{lang}` is tagged hidden and runs go, python or node, not KCL. zoo.dev itself is not reachable from the build environment, so terms and pricing remain unread |
+| Not needed for template pieces | Build-sheet STEP for template pieces (#33) is written in the Worker with no provider: their exact geometry is axis-aligned boxes. Zoo is needed only for pieces with no template |
 | Status | **unconfirmed** (terms not read at source; adapter design must change from the old REST create) |
 
 ## Workers AI models

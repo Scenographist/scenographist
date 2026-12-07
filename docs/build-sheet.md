@@ -39,14 +39,30 @@ riser height = height / steps). `stepped_platform` (params `steps`,
   `visual only`; line 2 lists unchecked dimensions (`(UNCHECKED)`) or `none`.
 - `GET …/build-sheet.pdf` — page 1: front, side and plan views at scale with
   dimensions in mm (`*` = unchecked) and an isometric (shrunk and labelled "not
-  to scale" when it would not fit); page 2+: the cut list with numbered parts,
+  to scale" when it would not fit); page 2: the exploded view (#33), an
+  isometric of the exact primitives pulled apart along the axis their centres
+  spread most (a deck lifts off its frame, stair steps separate along the run;
+  the spacing is not a dimension) and every cut-list part laid flat at scale
+  with a balloon carrying its part number and quantity, at the sheet's scale or
+  the next standard scale that fits A3 (keyword `exploded-scale:`); page 3+:
+  the cut list with numbered parts,
   total sheet material and estimated weight. Every page has the title block:
   scene, piece, date drawn, take, unchecked count, scale and EXACT / VISUAL ONLY.
   Scale is 1:20 when page 1 fits A3, else the next standard scale; the title
   block states the scale used. The take is the scene's latest take (#10), empty
   when there is none. PDF keywords repeat `provenance:`, `scale:`, `take:` and
   each `unchecked-dimension:<key>`.
-- `GET …/build-sheet.step` — 404 `{available:false}` with the reason.
+- `GET …/build-sheet.step` (#33) — for an exact piece, a STEP AP214 file
+  (`model/step`): one `MANIFOLD_SOLID_BREP` per exact template primitive, named
+  after it, in millimetres with Z up (file X = width, Y = front to back,
+  Z = up; nothing is mirrored). It is written in the Worker by
+  `worker/services/buildsheet/step.ts`: template primitives are axis-aligned
+  boxes, so six planar faces each need no CAD kernel and no provider, and cost
+  nothing. The header's `FILE_DESCRIPTION` names the scene, piece, take and the
+  unchecked-dimension count. The solids are the assembled masses (deck, frame,
+  steps), not individual cut parts; the cut list and the drawing remain the
+  workshop's source for parts. A piece that is not exact gets 404
+  `{available:false}` with the reason. The sheet's `step` field says which.
 
 ## Templates and assumptions
 
@@ -71,11 +87,27 @@ metres; `drawing.ts` writes the drawing and cut-list pages with the shared
 `build-sheet-cut-lists` with the #20 Stage pack: one `cut-lists/<object>.csv`
 per build piece in the scene, fidelity from the piece.
 
+## Validation
+
+STEP output was read back with OpenCASCADE (the `cadquery-ocp` Python
+bindings, outside the repository) for a platform (4.0 m x 3.0 m x 1.0 m), a stair
+(1.2 m x 1.5 m x 1.0 m) and a three-step stepped platform (2.0 m x 2.4 m x 1.2 m),
+as served by `GET …/build-sheet.step`: every file loaded as one root with one
+solid per primitive and six faces per solid, `BRepCheck_Analyzer` reported a
+valid shape, the volume equalled the sum of the primitives exactly (for
+example 12,000,000,000 mm³ for the platform, which also shows the faces point
+outward), and the bounding box equalled the piece's overall size in mm.
+`worker/test/buildsheet.test.ts` checks the structure (units, solid and face
+counts, edge senses, every reference resolving) on every run. Not yet tried:
+opening the files in a commercial CAD package (Fusion, SolidWorks, Rhino).
+
 ## Outstanding
 
-- Deliverable 2 (text-to-CAD provider, STEP files, cost confirmation) stays
-  blocked: `docs/providers.md` has no confirmed CAD provider. Its Zoo
-  text-to-CAD row is **unconfirmed** (terms not read at source, no per-request
-  price, no REST create endpoint).
-- The exploded view is not drawn; parts are numbered in the cut list.
-- Claude Design prompt 17 artboards were not produced.
+- Text-to-CAD for pieces with no template (Zoo) stays blocked. As of
+  2026-12-07 Zoo's API spec has no REST endpoint that creates a text-to-CAD
+  job: generation runs over the `GET /ws/ml/copilot` websocket and returns KCL
+  only, which then needs Zoo's engine to export STEP. Zoo's terms and pricing
+  pages could not be read from this environment, so output ownership, resale
+  through a third-party product and the per-call cost are unconfirmed. See
+  `docs/providers.md`.
+- Claude Design prompt 17 artboards were not produced (#34).

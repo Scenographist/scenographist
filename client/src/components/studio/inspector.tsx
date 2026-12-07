@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { PartInspector } from "./part-view";
+import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Input } from "@/components/ui/input";
 import { formatLength } from "@/lib/units";
@@ -9,7 +10,6 @@ import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
 import type { ReactNode } from "react";
 import { inspectorSection } from "./mode-panels";
-import { WorldInspector } from "./world-inspector";
 export function Inspector({
   scene,
   object,
@@ -47,6 +47,12 @@ export function Inspector({
         />
       </aside>
     );
+  if (object.kind === "world")
+    return (
+      <aside className="p-4 overflow-auto h-full font-mono">
+        <WorldInspector scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
+      </aside>
+    );
   const palette = paletteOf(scene);
   const field = (
     name: string,
@@ -77,10 +83,28 @@ export function Inspector({
         id: object.id,
         name,
       }))}
-      {object.kind === "world" ? (
-        <WorldInspector scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
-      ) : (
-      <>
+      {field("Role", object.role, (role) => ({ type: "set role", id: object.id, role }))}
+      <label className="block text-xs">
+        Parent
+        <select aria-label="Parent" value={object.parentId ?? ""}
+          disabled={disabled || object.locked || blockoutSettings(scene).structureLocked}
+          className="w-full border bg-background p-2"
+          onChange={(e) => onEdit([{ type: "reparent", id: object.id, parentId: e.target.value || null }])}>
+          <option value="">Scene root</option>
+          {scene.objects.filter((candidate) => {
+            // A descendant cannot become this object's parent.
+            const seen = new Set<string>();
+            let current: SceneObject | undefined = candidate;
+            while (current && !seen.has(current.id)) {
+              if (current.id === object.id) return false;
+              seen.add(current.id);
+              current = scene.objects.find((o) => o.id === current?.parentId);
+            }
+            return true;
+          }).map((parent) => <option key={parent.id} value={parent.id}>{parent.name}</option>)}
+        </select>
+        <span className="text-muted-foreground">Positions stay in world metres.</span>
+      </label>
       <label className="block text-xs">
         Status
         <select
@@ -204,8 +228,6 @@ export function Inspector({
         notes: notes || null,
       }))}
       {generate ?? <GenerateControls />}
-      </>
-      )}
       <section className="border-t pt-3 text-xs">
         <h3 className="mb-2">History</h3>
         {history.isLoading && <p>Loading history…</p>}

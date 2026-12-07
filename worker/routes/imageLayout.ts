@@ -19,6 +19,7 @@ import {
   applyImageLayoutSchema,
   startImageLayoutSchema,
   IMAGE_LAYOUT_NOTICE,
+  layoutKeysProblem,
 } from "../../shared/image-layout";
 import {
   applyLayoutOps,
@@ -27,7 +28,7 @@ import {
   type LayoutJob,
 } from "../services/imageLayout";
 import { insertJob } from "../services/jobs";
-import { adaptersForKind } from "../services/adapters";
+import { adapterProblem, adaptersForKind } from "../services/adapters";
 import { priceTable } from "../services/pricing";
 import type { JobRow } from "../db/rows";
 import type { GenerationRequest, ImageLayoutMessage } from "../queue";
@@ -39,9 +40,19 @@ import {
 
 export const IMAGE_LAYOUT_KIND = "image_layout";
 
-/** The kind's price row, or null: the cost line shows "unavailable" (#9). */
-export function imageLayoutPrice() {
-  const row = priceTable.find((r) => r.kind === IMAGE_LAYOUT_KIND);
+/**
+ * The layout host for this deployment: the first registered adapter whose
+ * secret, endpoint and origin are all set (#31: SAM 3D on our GPU worker).
+ */
+export function layoutHost(env: Env) {
+  return adaptersForKind(IMAGE_LAYOUT_KIND).find((a) => !adapterProblem(env, a)) ?? null;
+}
+
+/** The host's price row, or null: the cost line shows "unavailable" (#9). */
+export function imageLayoutPrice(provider?: string | null) {
+  const row = provider
+    ? priceTable.find((r) => r.kind === IMAGE_LAYOUT_KIND && r.provider === provider && r.quality === "draft")
+    : undefined;
   return row ? { credits: row.credits, minutes: row.minutes } : null;
 }
 
@@ -112,7 +123,7 @@ export function createImageLayoutRoutes() {
       const head = await c.env.BUCKET.head(input.assetKey);
       if (!head || !/^image\/(png|jpeg|webp)$/.test(head.httpMetadata?.contentType ?? ""))
         throw new ApiError(400, "Asset key must identify an uploaded PNG, JPEG or WebP image");
-      const adapter = adaptersForKind(IMAGE_LAYOUT_KIND)[0];
+      const adapter = layoutHost(c.env);
       if (!adapter)
         throw new ApiError(
           503,
@@ -131,6 +142,8 @@ export function createImageLayoutRoutes() {
           sceneId,
           request: { assetKey: input.assetKey, scale: input.scale ?? 1 },
           referenceKey: input.assetKey,
+          // A priced host records its cost on the row (#31).
+          ...(imageLayoutPrice(adapter.provider) ? { quality: "draft" as const } : {}),
         } satisfies Omit<ImageLayoutMessage, "jobId"> as unknown as GenerationRequest,
       });
       return c.json(
@@ -150,9 +163,11 @@ export function createImageLayoutRoutes() {
   /** Cost line before the run: configured state and the price row, if any. */
   routes.get("/api/scenes/:id/image-layouts/estimate", async (c) => {
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    const host = layoutHost(c.env);
     return c.json({
-      configured: adaptersForKind(IMAGE_LAYOUT_KIND).length > 0,
-      price: imageLayoutPrice(),
+      configured: !!host,
+      provider: host?.provider ?? null,
+      price: imageLayoutPrice(host?.provider),
       unit: "credits",
     });
   });
@@ -165,7 +180,9 @@ export function createImageLayoutRoutes() {
     const found = await job(c.env, userId, sceneId, jobId);
     if (found.status !== "succeeded")
       return c.json({ jobId, status: found.status, error: found.error, objects: [], notice: IMAGE_LAYOUT_NOTICE });
-    const parsed = parseLayoutResult(found.result);
+    const raw = parseLayoutResult(found.result);
+    const keys = raw.ok ? layoutKeysProblem(raw.result, `users/${userId}/layouts/${jobId}/`) : null;
+    const parsed = keys ? { ok: false as const, error: keys } : raw;
     if (!parsed.ok) {
       await failLayoutJob(c.env, jobId, parsed.error);
       return c.json({ jobId, status: "failed", error: parsed.error, objects: [], notice: IMAGE_LAYOUT_NOTICE });
@@ -180,6 +197,28 @@ export function createImageLayoutRoutes() {
     });
   });
 
+  /**
+   * Stop a queued or running layout job (#31). The row fails with
+   * "Cancelled", the poller stops and the host job is cancelled best effort;
+   * a cancelled job is never proposed or applied.
+   */
+  routes.post("/api/scenes/:id/image-layouts/:jobId/cancel", async (c) => {
+    const userId = c.get("userId"),
+      sceneId = c.req.param("id"),
+      jobId = c.req.param("jobId");
+    await ownedScene(c.env.DB, sceneId, userId);
+    const result = await c.env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'failed', error = 'Cancelled', finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND scene_id = ? AND kind = ? AND status IN ('queued','running')",
+    )
+      .bind(now(), now(), jobId, userId, sceneId, IMAGE_LAYOUT_KIND)
+      .run();
+    if (!result.meta.changes) throw new ApiError(409, "Only a queued or running layout job can be cancelled");
+    await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
+      .fetch("https://do/cancel", { method: "POST" })
+      .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+    return c.json({ cancelled: true });
+  });
+
   routes.post("/api/scenes/:id/image-layouts/:jobId/apply", async (c) => {
     const body = await parseBody(
       await c.req.json().catch(() => null),
@@ -192,6 +231,8 @@ export function createImageLayoutRoutes() {
     const found = await job(c.env, userId, sceneId, jobId);
     const parsed = found.status === "succeeded" ? parseLayoutResult(found.result) : null;
     if (!parsed?.ok) throw new ApiError(409, "Layout job has no valid result to apply");
+    const keys = layoutKeysProblem(parsed.result, `users/${userId}/layouts/${jobId}/`);
+    if (keys) throw new ApiError(409, keys);
     // #7 lets a structure-locked scene accept new objects, but a layout from
     // an image proposes set structure (walls, platforms, furniture blocks), so
     // it is refused here with the #7 violation code and nothing is written.

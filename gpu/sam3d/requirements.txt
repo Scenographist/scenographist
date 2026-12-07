@@ -1,0 +1,7 @@
+# Handler dependencies; the model stacks are installed from their repositories
+# in the Dockerfile.
+runpod>=1.7,<2
+requests>=2.32,<3
+pillow>=10,<12
+numpy>=1.26,<3
+trimesh>=4,<5

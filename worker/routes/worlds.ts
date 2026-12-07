@@ -13,7 +13,7 @@ import { ApiError, badRequest } from "../lib/errors";
 import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
-import { insertJob, quoteJob } from "../services/jobs";
+import { insertJob, objectJobs, quoteJob } from "../services/jobs";
 import { requireAdapter, updateWorldNode } from "../services/adapters";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -26,6 +26,7 @@ import {
   type WorldParams,
 } from "../../shared/world";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
+import { storedPointCount } from "../services/splatHeader";
 
 const PROVIDER = "worldlabs" as const;
 const id = z.string().min(1).max(100);
@@ -47,17 +48,21 @@ const scanSchema = z
     capturedAt: z.string().max(40).nullable().optional(),
     location: z.string().max(200).nullable().optional(),
     pointCount: z.number().int().nonnegative().nullable().optional(),
+    /** Off for a splat already stored y-up; on (the default) for y-down files. */
+    flipY: z.boolean().optional(),
     worldId: id.optional(),
   })
   .strict();
 
-export const worldNode = (
+/** A world node at the scene's footprint, raised so its centre is mid-height. */
+export function worldNode(
   scene: Pick<Scene, "bounds">,
   objectId: string,
   name: string,
   params: WorldParams,
-): SceneObjectInput => newWorldObject(objectId, scene.bounds, name, params);
-
+): SceneObjectInput {
+  return newWorldObject(scene.bounds, objectId, name, params) as SceneObjectInput;
+}
 /** Add a world node, or merge params into an existing one, as one batch. */
 async function putWorld(
   env: Env,
@@ -155,6 +160,13 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
   }
 });
 
+/** The world's runs, newest first, so a failed run can be retried. */
+worlds.get("/api/scenes/:id/worlds/:worldId/jobs", async (c) => {
+  const userId = c.get("userId");
+  await ownedScene(c.env.DB, c.req.param("id"), userId);
+  const jobs = await objectJobs(c.env, userId, c.req.param("id"), c.req.param("worldId"));
+  return c.json(jobs.filter((j) => j.kind === "world"));
+});
 /** Record an uploaded splat as a Scan world; no provider call. */
 worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
   const input = await parseBody(await c.req.json().catch(() => null), scanSchema);
@@ -166,6 +178,8 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
   if (!(SPLAT_EXTENSIONS as readonly string[]).includes(format)) throw badRequest("Not a splat file");
   const head = await c.env.BUCKET.head(input.key);
   if (!head) throw badRequest("Upload not found; upload the file first");
+  // The file's own header wins over a count the client sends.
+  const counted = await storedPointCount(c.env, input.key).catch(() => null);
   const scene = await readScene(c.env, userId, c.req.param("id"));
   const node = await putWorld(c.env, userId, scene, input.worldId, input.name ?? "Scan", {
     source: "scan",
@@ -174,7 +188,8 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
     splatKey: input.key,
     splatFormat: format,
     byteSize: head.size,
-    pointCount: input.pointCount ?? null,
+    pointCount: counted ?? input.pointCount ?? null,
+    flipY: input.flipY ?? true,
     capturedAt: input.capturedAt ?? null,
     location: input.location ?? null,
   });

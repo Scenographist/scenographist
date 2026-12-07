@@ -21,23 +21,36 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
 export function useScene(id: string | undefined) {
   const client = useQueryClient(),
     key = ["/api/scenes", id];
-  const query = useQuery<Scene>({ queryKey: key, enabled: !!id });
-  const [pending, setPending] = useState(false),
+  const [connection, setConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const query = useQuery<Scene>({
+    queryKey: key,
+    enabled: !!id,
+    // Reconcile changes while a socket is unavailable; ordinary live editing
+    // remains event-driven. Reconnect also refetches before accepting deltas.
+    refetchInterval: connection === "live" ? false : 5000,
+  });
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set()),
     [entries, setEntries] = useState<
       { time: string; message: string; failed: boolean }[]
     >([]);
-  const editing = useRef(false);
+  const editing = useRef(new Set<string>());
+  const activeId = useRef(id);
+  activeId.current = id;
   useEffect(() => setEntries([]), [id]);
   const report = useCallback(
-    (message: string, failed = false) =>
+    (message: string, failed = false) => {
+      if (activeId.current !== id) return;
       setEntries((rows) => [
         ...rows.slice(-99),
         { time: new Date().toISOString(), message, failed },
-      ]),
-    [],
+      ]);
+    },
+    [id],
   );
   useEffect(() => {
     if (!id) return;
+    setConnection("connecting");
+    let retries = 0;
     let closed = false,
       ws: WebSocket | undefined,
       timer: ReturnType<typeof setTimeout>;
@@ -46,6 +59,9 @@ export function useScene(id: string | undefined) {
         `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/scenes/${id}/live`,
       );
       ws.onopen = () => {
+        if (closed) return;
+        retries = 0;
+        setConnection("live");
         void client.invalidateQueries({ queryKey: ["/api/scenes", id] });
       };
       ws.onmessage = (e) => {
@@ -62,7 +78,7 @@ export function useScene(id: string | undefined) {
             return;
           }
           if (!event.revision) return;
-          if (editing.current) return;
+          if (editing.current.has(id)) return;
           client.setQueryData<Scene>(["/api/scenes", id], (current) => {
             if (!current) return current;
             const next = applyBroadcast(current, event);
@@ -77,7 +93,9 @@ export function useScene(id: string | undefined) {
         }
       };
       ws.onclose = () => {
-        if (!closed) timer = setTimeout(connect, 1500);
+        if (closed) return;
+        setConnection("reconnecting");
+        timer = setTimeout(connect, Math.min(1500 * 2 ** retries++, 15000));
       };
       ws.onerror = () => ws?.close();
     };
@@ -92,9 +110,9 @@ export function useScene(id: string | undefined) {
     async (ops: SceneOp[]) => {
       const key = ["/api/scenes", id];
       const previous = client.getQueryData<Scene>(key);
-      if (!previous || editing.current) return;
-      editing.current = true;
-      setPending(true);
+      if (!id || !previous || editing.current.has(id)) return;
+      editing.current.add(id);
+      setPendingIds((ids) => new Set(ids).add(id));
       try {
         await client.cancelQueries({ queryKey: key });
         client.setQueryData(key, applyOps(previous, ops));
@@ -109,12 +127,16 @@ export function useScene(id: string | undefined) {
         report(error instanceof Error ? error.message : "Edit refused", true);
         await client.invalidateQueries({ queryKey: key });
       } finally {
-        editing.current = false;
-        setPending(false);
+        editing.current.delete(id);
+        setPendingIds((ids) => {
+          const next = new Set(ids);
+          next.delete(id);
+          return next;
+        });
         await client.invalidateQueries({ queryKey: key });
       }
     },
     [id, client, report],
   );
-  return { ...query, edit, pending, entries };
+  return { ...query, edit, pending: !!id && pendingIds.has(id), entries, connection };
 }
