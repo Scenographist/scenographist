@@ -25,6 +25,13 @@ export const layoutObjectSchema = z
       .strict(),
     rotation: vec,
     confidence: z.number().min(0).max(1).optional(),
+    /**
+     * #31: R2 key of the object's reconstructed mesh (GLB) and splat (PLY),
+     * written by the layout host under the job's own folder. Checked again
+     * against that folder before anything is applied.
+     */
+    assetKey: z.string().min(1).max(1024).optional(),
+    splatKey: z.string().min(1).max(1024).optional(),
   })
   .strict();
 export const layoutResultSchema = z
@@ -54,6 +61,15 @@ export const applyImageLayoutSchema = z
     objectIds: z.array(z.string().min(1).max(60)).min(1).max(500),
   })
   .strict();
+
+/** #31: a result's files must sit in the job's own folder. */
+export function layoutKeysProblem(result: { objects: { id: string; assetKey?: string; splatKey?: string }[] }, folder: string) {
+  for (const o of result.objects)
+    for (const key of [o.assetKey, o.splatKey])
+      if (key !== undefined && (!key.startsWith(folder) || key.includes("..")))
+        return `Layout object ${o.id} names a file outside the job's folder`;
+  return null;
+}
 
 export const IMAGE_LAYOUT_NOTICE =
   "Draft layout from one image. Positions and sizes are estimates, not measured space.";

@@ -9,7 +9,8 @@
  */
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
-import { findAdapter, type StartInput } from "./services/adapters";
+import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
+import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
@@ -57,6 +58,8 @@ export interface ImageLayoutMessage extends Base {
   sceneId: string;
   request: { assetKey: string; scale: number };
   referenceKey: string;
+  /** Set when the host has a price row (#31), so the cost is recorded. */
+  quality?: Quality;
 }
 export type GenerationMessage =
   | PromptMessage
@@ -187,21 +190,30 @@ export async function startJob(
     provider: ProviderId = job.provider ?? "meshy";
   const adapter = findAdapter(kind, provider);
   if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
-  const key = env[adapter.secret] as string | undefined;
-  if (!key) throw new ApiError(503, `${provider} generation is not configured`);
+  if (adapterProblem(env, adapter)) throw new ApiError(503, `${provider} generation is not configured`);
+  const key = env[adapter.secret] as string;
 
   const input: StartInput = {
     jobId: job.jobId,
     userId: job.userId,
     prompt: job.prompt,
-    quality: "quality" in job ? job.quality : null,
+    quality: "quality" in job ? (job.quality ?? null) : null,
     seed: "seed" in job ? job.seed : undefined,
     imageUrl: "imageUrl" in job ? job.imageUrl : undefined,
     request: "request" in job ? job.request : undefined,
   };
-  if ("referenceKey" in job && job.referenceKey)
+  if (adapter.hostAccess) {
+    // A self-hosted worker fetches the image itself through a signed URL and
+    // uploads its files under the job's prefix (#31); no data URI is built.
+    const imageKey = "referenceKey" in job ? job.referenceKey : null;
+    if (!imageKey || !imageKey.startsWith(`users/${job.userId}/`) || imageKey.includes(".."))
+      throw new ApiError(400, "Reference image must belong to the job owner");
+    const uploadPrefix = adapter.prefix?.({ userId: job.userId, jobId: job.jobId });
+    if (!uploadPrefix?.endsWith("/")) throw new ApiError(500, "Host adapter needs a folder prefix");
+    input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, { imageKey, uploadPrefix });
+  } else if ("referenceKey" in job && job.referenceKey)
     input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
-  const task = await adapter.start(key, input);
+  const task = await adapter.start(key, input, adapterConfig(env, adapter));
 
   const time = new Date().toISOString();
   await env.DB.prepare(
