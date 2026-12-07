@@ -40,7 +40,7 @@ const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: s
 const statusColors: Record<ProjectStatus, string> = {
   draft: "bg-muted text-muted-foreground",
   active: "bg-primary/10 text-primary",
-  completed: "bg-accent/10 text-accent",
+  completed: "bg-muted text-foreground",
 };
 
 export default function Projects() {

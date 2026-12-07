@@ -928,7 +928,7 @@ export function Viewport({
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[300px] overflow-hidden" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[160px] overflow-hidden" aria-label="Scene viewport">
       <div ref={host} className="absolute inset-0" />
       {markers && markers.length > 0 && (
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -971,6 +971,17 @@ export function Viewport({
             ? "Plan · 1 m grid, 5 m majors"
             : "Y up · metre grid · scale figure 1.75 m"}
         </p>
+        {plan && bar > 0 && (
+          // In the left stack so it cannot collide with the caption when the
+          // plan pane is narrow (blockout split view).
+          <div aria-label="Scale bar">
+            <div
+              className="h-1.5 border border-gray-300 border-t-0"
+              style={{ width: bar * metrePixels }}
+            />
+            <span>{formatLength(bar)}</span>
+          </div>
+        )}
         {box && (
           <p>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
@@ -986,18 +997,7 @@ export function Viewport({
           </p>
         )}
       </div>
-      {plan && bar > 0 && (
-        <div
-          className="absolute bottom-3 right-3 pointer-events-none text-[11px] font-mono text-gray-300"
-          aria-label="Scale bar"
-        >
-          <div
-            className="h-1.5 border border-gray-300 border-t-0"
-            style={{ width: bar * metrePixels }}
-          />
-          <span>{formatLength(bar)}</span>
-        </div>
-      )}
+
       {plan && scene.discipline === "architecture" && (
         <div
           className="absolute top-3 right-3 pointer-events-none text-[11px] font-mono text-gray-200 flex flex-col items-center"

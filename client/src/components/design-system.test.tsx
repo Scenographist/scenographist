@@ -1,0 +1,125 @@
+import { afterEach, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { StatusDot } from "@/components/ui/status-dot";
+import { CostLine } from "@/components/ui/cost-line";
+import { CommandPalette } from "@/components/command-palette";
+import { registerShortcut } from "@/lib/shortcuts";
+import { formatLength } from "@/lib/units";
+import Gallery, { GALLERY_STATES } from "@/pages/gallery";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+
+afterEach(cleanup);
+// cmdk measures its list; jsdom has neither API.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+
+it("formats lengths in metres with one decimal and the unit", () => {
+  expect(formatLength(24)).toBe("24.0 m");
+  expect(formatLength(1.75)).toBe("1.8 m");
+});
+
+it("lists a command registered outside App.tsx in the palette and the overlay", () => {
+  const off = registerShortcut({ id: "test-cmd", label: "Frame selection", key: "shift+f", run: () => {} });
+  try {
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByText("Frame selection")).toBeTruthy();
+    expect(screen.getByText("shift+f")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    cleanup();
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: "?" });
+    expect(screen.getByPlaceholderText("Keyboard shortcuts")).toBeTruthy();
+    expect(screen.getByText("Frame selection")).toBeTruthy();
+  } finally {
+    off();
+  }
+});
+
+it("refuses two commands on the same key", () => {
+  const off = registerShortcut({ id: "a", label: "A", key: "g", run: () => {} });
+  try {
+    expect(() => registerShortcut({ id: "b", label: "B", key: "g", run: () => {} })).toThrow(/Duplicate shortcut/);
+  } finally {
+    off();
+  }
+});
+
+it("renders exactly the two provenance strings", () => {
+  render(
+    <>
+      <ProvenanceTag value="exact" />
+      <ProvenanceTag value="visual only" />
+    </>,
+  );
+  expect(screen.getByText("exact")).toBeTruthy();
+  expect(screen.getByText("visual only")).toBeTruthy();
+  // @ts-expect-error: the tag accepts no third value.
+  const bad = <ProvenanceTag value="approximate" />;
+  expect(bad).toBeTruthy();
+});
+
+it("defines the 'visual only' label string in one client file", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const hits: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) {
+        // A label is a JSX text node or a labels map entry, not a type or a comparison.
+        if (/["']visual only["']\s*:\s*["']visual only["']|>\s*visual only\s*</.test(readFileSync(full, "utf8")))
+          hits.push(path.relative(root, full));
+      }
+    }
+  };
+  walk(root);
+  expect(hits).toEqual([path.join("components", "ui", "provenance-tag.tsx")]);
+});
+
+it("renders blockout, draft and final dots", () => {
+  render(
+    <>
+      <StatusDot status="blockout" />
+      <StatusDot status="draft" />
+      <StatusDot status="final" />
+    </>,
+  );
+  for (const s of ["blockout", "draft", "final"]) expect(screen.getByLabelText(s)).toBeTruthy();
+});
+
+it("renders the cost line in its known, estimating and unavailable states", () => {
+  render(
+    <>
+      <CostLine state="known" amount={30} unit="credits" />
+      <CostLine state="estimating" />
+      <CostLine />
+    </>,
+  );
+  expect(screen.getByText("Estimate · 30 credits")).toBeTruthy();
+  expect(screen.getByText("Estimate · calculating…")).toBeTruthy();
+  // The unavailable state is a complete line with no amount passed, not an error.
+  expect(screen.getByText("Estimate unavailable · no price configured")).toBeTruthy();
+});
+
+it("shows every gallery row in all five states", () => {
+  const off = registerShortcut({ id: "gallery-cmd", label: "Toggle grid", key: "shift+g", run: () => {} });
+  try {
+    act(() => {
+      render(<Gallery />);
+    });
+    for (const row of ["status-dot", "provenance-tag", "cost-line", "controls"]) {
+      const section = screen.getByTestId(`gallery-${row}`);
+      for (const s of GALLERY_STATES) expect(section.querySelector(`[data-state="${s}"]`)).toBeTruthy();
+    }
+    expect(within(screen.getByTestId("gallery-shortcuts")).getByText("Toggle grid")).toBeTruthy();
+  } finally {
+    off();
+  }
+});

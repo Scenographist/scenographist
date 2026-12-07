@@ -424,6 +424,9 @@ export default function Studio() {
         initialTakeId={linkedTake}
       />
       {mode === "Blockout" && !isolated ? (
+        // Bottom padding keeps the footer (Dress this blockout, cost line)
+        // clear of the command rail, which floats over the bottom edge.
+        <div className="flex-1 min-h-0 flex flex-col pb-14" data-testid="blockout-area">
         <BlockoutWorkspace
           scene={scene}
           selected={selected}
@@ -436,6 +439,7 @@ export default function Studio() {
           estimate={<DressEstimateLine scene={scene} />}
           extras={ghosts}
         />
+        </div>
       ) : (
         <Viewport
           scene={scene}

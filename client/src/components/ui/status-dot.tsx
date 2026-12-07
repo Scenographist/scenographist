@@ -3,9 +3,9 @@ import type { SceneObject } from "@shared/scene";
 const dot = cva("inline-block h-1.5 w-1.5 rounded-full", {
   variants: {
     status: {
-      blockout: "bg-gray-400",
-      draft: "bg-amber-400",
-      final: "bg-emerald-300",
+      blockout: "bg-status-blockout",
+      draft: "bg-status-draft",
+      final: "bg-status-final",
     },
   },
 });
