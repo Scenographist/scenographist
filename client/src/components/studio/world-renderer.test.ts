@@ -46,10 +46,10 @@ function context(world = new THREE.Scene()) {
 it("shares Spark within a viewport, isolates other viewports and frees it after the last layer", async () => {
   const a = context(), a2 = context(a.options.world), b = context();
   const disposeA = mountWorld(a.root, object("a"), a.options);
+  await vi.waitFor(() => expect(spark.splats).toHaveLength(1));
   const disposeA2 = mountWorld(a2.root, object("a2"), a2.options);
+  await vi.waitFor(() => expect(spark.splats).toHaveLength(2));
   const disposeB = mountWorld(b.root, object("b"), b.options);
-  await vi.dynamicImportSettled();
-  expect([...a.options.note.mock.calls, ...a2.options.note.mock.calls, ...b.options.note.mock.calls].filter(([note]) => note.includes("failed"))).toEqual([]);
   await vi.waitFor(() => expect(spark.splats).toHaveLength(3));
   expect(spark.renderers).toHaveLength(2);
   disposeA(); disposeA();

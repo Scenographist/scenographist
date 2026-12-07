@@ -109,3 +109,30 @@ All 16 checks passed:
 - **A real World API world.** Generation, the orientation and placement of a Marble SPZ, and collider alignment all need `WORLDLABS_API_KEY` and paid credits, which were not used.
 - **Point budgets on a phone GPU.** They have not been measured on one; SwiftShader is not representative.
 - **Claude Design prompt 5 artboards.** These need the owner's Design project.
+
+## S07 integration regression
+
+PRs #43 and #46 overlapped in the World inspector and shared constructors.
+The integrated version retains #43's metre placement and header point counts,
+#44's nested outliner, and #46's distinct `/api/scenes/:id/dress/jobs` response
+(`{ jobs, creditsSpent }`). The render queue keeps `/api/scenes/:id/jobs`.
+One typed World constructor and one byte formatter are shared by client/server.
+
+`tests/e2e/studio.spec.ts` now exercises the real local upload/R2/resolver path
+with a deterministic 121-point `.splat` file, beside two editable mesh objects.
+It checks capture metadata, server-derived visual-only provenance, rendering,
+collapsed/expanded hierarchy, a persisted mesh edit, and reopen. The first run
+exposed an unhandled asynchronous error during scene rebuild. After the cleanup
+fix, the Chromium run passed with no page errors. The file is a synthetic format
+fixture, not a World Labs output or a physical-phone performance benchmark.
+
+Spark renderers are shared per viewport scene and released when the last world
+layer leaves it. Splat initialization failures become visible viewport notes;
+late decoded splats and colliders are disposed after navigation. Client lifecycle
+tests cover shared/isolate ownership, failed decode, cleanup during decoding and
+collider parsing after cleanup. The inspector also refuses generation while its
+price is unavailable and reports malformed upload responses instead of hanging.
+
+Real World Labs output/placement, a physical phone GPU benchmark and the original
+prompt-5 design deliverables still require the separate acceptance evidence
+listed above. No paid request or production provisioning was used for this check.
