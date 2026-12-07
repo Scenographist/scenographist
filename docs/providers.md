@@ -165,6 +165,17 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Price | n/a (open weights) |
 | Status | **blocked**. The licence forbids using or displaying output in the EU, UK and South Korea, and the product serves subscribers globally from Cloudflare's edge. Revisit only if the product geo-restricts this feature |
 
+## Workers AI vision model (Mistral Small 3.1)
+
+| Field | Value |
+|---|---|
+| Use in product | Reads up to six reference images with the brief breakdown. Issue #6. Register id `workersai-vision` |
+| Primary sources | Cloudflare docs source on GitHub, `src/content/workers-ai-models/mistral-small-3.1-24b-instruct.json` (read verbatim): messages with `image_url` data URIs, `guided_json`, 128,000-token context, "$0.351 per M input tokens / $0.555 per M output tokens". The model card at huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503 and the Cloudflare model page **could not be fetched** (DNS blocked in session) |
+| Date read | 2026-12-07 |
+| Licence | **Not read at source.** The model JSON names no terms link. Mistral's model card is reported to be Apache 2.0, but that was not read here |
+| Price | One breakdown with images is priced at 2 credits ($0.04) in `pricing.ts`; actual cost is well under that at the rates above |
+| Status | **unconfirmed**. The vision path stays off (`assertProvider`), and reference images are stored only, until the licence is read at source or the owner confirms the row. Llama 3.2 Vision and Llama 4 Scout were not chosen: their licences withhold multimodal rights from EU-domiciled licensees |
+
 ## Spark
 
 | Field | Value |
