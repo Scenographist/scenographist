@@ -46,7 +46,6 @@ worker/
 │   ├── dress.ts          # Per-object generation, candidates, estimate (#9)
 │   ├── takes.ts          # Take tree, restore, branch, approve, diff (#10)
 │   ├── commands.ts       # Command rail: propose, apply, undo (#11)
-│   ├── worlds.ts         # World layer: create, estimate, scans (#12)
 │   └── billing.ts        # Stripe checkout, portal, products, webhook
 ├── services/
 │   ├── generation.ts     # Workers AI, prompt building, R2 storage
@@ -59,8 +58,6 @@ worker/
 │   ├── takes.ts          # createTake, restore, branch (#10)
 │   ├── dress.ts          # One object's job: prompt, provider, candidates (#9)
 │   ├── sceneCommands.ts  # Rail planner, model call, apply, undo (#11)
-│   ├── worldlabs.ts      # World API client (#12)
-│   ├── worldLayout.ts    # From blockout: boxes as the world layout (#12)
 │   └── stripe.ts         # Stripe REST client, webhook verification
 ├── durable/
 │   └── GenerationJob.ts  # Polls a long-running 3D job via alarms
@@ -74,7 +71,6 @@ shared/blockout-geometry.ts # Footprint, tallest point, snapping (#7)
 shared/dress.ts           # Job type, fit, dress settings (#9)
 shared/takes.ts           # Take types, diffScenes, summarise (#10)
 shared/scene-tools.ts     # Scene operations as typed tools (#11, #21)
-shared/world.ts           # World kind params, point budgets, upload limit (#12)
 migrations/               # D1 schema migrations
 seeds/dev.sql             # Local development seed data
 ```
@@ -230,21 +226,6 @@ take is backfilled on first list. `scene.settings.takes` holds `currentTakeId`,
 The one-line change is written in code (for example "lowered ring truss 1.5 m");
 moves and size changes under 0.05 m are not listed. Takes never start a
 generation job. Panel: `T` (top bar, command palette), `⇧T` saves a take.
-
-### World layer (#12)
-
-A world is a scene object of kind `world` in the World group: a Gaussian-splat
-environment around the set. Overlap and bounds checks are off for the kind, and
-the server tags every world "visual only" whoever writes it; world file keys
-must be under the owner's `users/{id}/`.
-
-- `POST /api/scenes/:id/worlds` `{source: text|image|panorama|blockout, prompt?, quality, referenceKey?, worldId?, name?}` — rate-limited. Returns 202 with `{job, world}`: one `generation_jobs` row of kind `world` through `insertJob`, and one queue message. Returns 503 "not configured" when `WORLDLABS_API_KEY` is unset (MESHY_API_KEY is never read), and 503 while the World Labs register row is unconfirmed. Retry is `POST /api/jobs/:id/retry`.
-- `GET /api/scenes/:id/worlds/estimate` — Draft and Final from the price table, in credits and dollars. Draft is 13 credits, Final is 124 ($2.48, the reported maximum per world); both are provisional.
-- `POST /api/scenes/:id/worlds/scans` `{key, name?, capturedAt?, location?, pointCount?, worldId?}` — records an uploaded splat as a Scan world, with no provider call.
-
-The World API adapter (`worldlabsWorld` in `worker/services/adapters.ts`) stores the splat (SPZ, as returned; Draft keeps the 500k tier, Final full resolution), the collider GLB and the mesh GLB under `users/{u}/worlds/{world}/{job}/`, lists them in `output_keys`, and writes the node's params through the scene Durable Object. On failure it writes the provider's reason. "From blockout" sends the scene's current boxes (`worker/services/worldLayout.ts`) as text, because the API has no layout input.
-
-Client: Spark 2.x draws each world's splat beside the mesh objects, with a splat/mesh legend. "Show collider" draws the collider as a wireframe. Exposure (stops) and tint change the splat only, and the clip box cuts the world away outside it. Point budgets (`shared/world.ts`): 500,000 for Draft, 2,000,000 for Final, 150,000 for the phone layout (≤ 640 px). Above budget a world loads at reduced level of detail; below a quarter of the budget it shows "not loaded" with its point count. These are not yet measured on a phone GPU. The World Inspector always shows "Lighting in a world is baked. Lights you add affect mesh objects only." Scan upload runs the stages Checking file → Uploading splat → Adding to scene → Done, and ends in a result card with the capture date and location the designer enters. Add a world with "+ World" in the Outliner.
 
 ### Command rail (#11)
 
@@ -432,8 +413,7 @@ Generated output is always "visual only", never "exact".
 ### Assets
 
 - `POST /api/assets` — upload to R2 (binary body, `Content-Type` sets the type)
-- `GET /api/assets/*` — download; keys are namespaced per user and checked against the caller. Answers `Range` with 206 so the splat renderer can page large files
-- `PUT /api/worlds/scans/upload?filename=x.spz` — one streamed splat upload (`ply`, `spz`, `splat`, `ksplat`, `sog`). `Content-Length` is required (411 without it), the body is piped to R2 unbuffered, and a file over 100 MB is refused with 413 "Splat files can be at most 100 MB". The mechanism and limit are recorded on #12: 100 MB is the Workers request body limit on Free and Pro
+- `GET /api/assets/*` — download; keys are namespaced per user and checked against the caller
 
 ### Billing
 
