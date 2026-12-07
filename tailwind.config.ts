@@ -86,7 +86,7 @@ export default {
         status: {
           blockout: "hsl(220 9% 55%)",
           draft: "hsl(38 92% 55%)",
-          final: "hsl(210 20% 93%)",
+          final: "hsl(var(--primary))",
           online: "rgb(34 197 94)",
           away: "rgb(245 158 11)",
           busy: "rgb(239 68 68)",

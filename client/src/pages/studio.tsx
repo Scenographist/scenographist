@@ -164,6 +164,9 @@ export default function Studio() {
     setIsolated(null);
     setHovered(null);
     setExplode(0);
+    setGoTo(undefined);
+    pose.current = null;
+    measuredJobs.current.clear();
   }, [id]);
   useEffect(() => {
     if (scene)
@@ -533,6 +536,11 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
+        {id && query.connection !== "live" && (
+          <span role="status" className="ml-auto text-xs text-muted-foreground">
+            {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
+          </span>
+        )}
         {query.pending && (
           <span role="status" className="ml-auto text-xs">
             Saving…

@@ -4,10 +4,10 @@ The house rules for every Scenographist screen, the token table, and where the s
 
 ## Status of the source design
 
-The rules below are prompt 0 ("House rules") from #4. The tokens are meant to be read from the "Scenographist — Platform" canvas in Claude Design. **That canvas has not been reachable from any session that worked on this repository**, so:
+The rules below are prompt 0 ("House rules") from #4. The tokens are meant to be read from the "Scenographist — Platform" canvas in Claude Design. **S01 subsequently read the owner-supplied canvas and recorded measured values in `docs/s01-scene-audit.md` and on #4.** The table below still records #40's repository values pending S03's reconciliation, so:
 
 - Claude Design's reply to prompt 0 has not been attached to #4.
-- The token values below are the values in the repository (`client/src/index.css`, `tailwind.config.ts`, `client/index.html`). They have **not** been compared with the canvas. Each row says so.
+- The token values below are the values in the repository (`client/src/index.css`, `tailwind.config.ts`, `client/index.html`). S01 has recorded the differences against the canvas; the repository palette has not yet been reconciled to those measurements. Each row below still marks the provisional values.
 - Prompt 18 (component sheet and audit) has not been run. The gallery at `/dev/gallery` follows the component list in prompt 18 for the components that exist in the client.
 
 When someone with access to the canvas records the values, replace the "Repository value" column and remove the "not verified" notes.
@@ -46,7 +46,7 @@ All colours are HSL channel triples used as `hsl(var(--token))`. The dark theme 
 | Interface font | JetBrains Mono (`--font-mono`), set on `body` | All interface text | not verified |
 | Display font | Source Serif 4 (`--font-serif`) | Display lines, via `font-serif` | not verified |
 | Interface sizes | `text-xs` 11 px, `text-sm` 12.5 px (the `body` default) | Interface text | range from prompt 0 |
-| Status dots | blockout `220 9% 55%`, draft `38 92% 55%`, final `210 20% 93%` | `StatusDot` | n/a (repository decision) |
+| Status dots | blockout `220 9% 55%`, draft `38 92% 55%`, final `hsl(var(--primary))` | `StatusDot` | n/a (repository decision) |
 
 Inter is still loaded in `client/index.html` because older chat screens use `font-sans`. Remove it once those screens have been audited.
 
@@ -56,7 +56,7 @@ These are recorded so they can be reversed. They are not approved by the design 
 
 1. **Theme scope.** Dark is the default (`theme-provider.tsx`) and `<html>` starts with `class="dark"`, so there is no flash of the light theme. The light theme and the System option are still available in Settings and are not part of the house rules.
 2. **Colour overrides.** The colour presets and custom HSL fields were removed from Settings, and stored overrides are cleared. A user can no longer change `--primary` or `--accent`, so mint means only one thing.
-3. **The "final" status dot.** Prompt 1 colours the final dot mint, but prompt 0 limits mint to the primary action and the selection. Prompt 0 wins here, and the final dot is the foreground colour. Change `status.final` in `tailwind.config.ts` if the design owner decides otherwise.
+3. **The "final" status dot.** Issue #5 explicitly requires grey blockout, amber draft and mint final. S01 restored `status.final` to the shared primary mint when integrating #40. It is a semantic status colour, alongside the amber draft and error colours; it does not turn hover surfaces mint.
 4. **Accent.** In shadcn, `--accent` is the hover surface for menus, selects and command items. It was mint, which put mint on every hover. It is now a neutral surface. Pages that used `text-accent` as a mint highlight now use `text-foreground` or `text-muted-foreground`.
 
 ## Where things live
