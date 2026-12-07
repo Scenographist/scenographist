@@ -223,3 +223,59 @@ test('loads and edits the original Meshy API-output GLB without an extra decoder
   await testInfo.attach('provider-output-validation', { body: JSON.stringify({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), extensionsRequired: document.extensionsRequired ?? [], stats, errors }), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
+
+// User-specified Meshy candidate: preserve the ZIP member exactly, upload it
+// through the real local R2 route, and verify the downloaded bytes before use.
+test('loads the unrigged lizard candidate through local R2 with embedded PBR textures', async ({ page, context }, testInfo) => {
+  test.skip(!process.env.LIZARD_GLB_PATH, 'Set LIZARD_GLB_PATH to the documented unrigged ZIP member');
+  test.setTimeout(120_000);
+  const { readFile } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const data = await readFile(process.env.LIZARD_GLB_PATH!);
+  const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  expect(hash(data)).toBe('8b2319bd00ab353aa0b870cead2525221134242235519eb5b56b85aea21af825');
+  expect(data.readUInt32LE(0)).toBe(0x46546c67);
+  expect(data.readUInt32LE(4)).toBe(2);
+  expect(data.readUInt32LE(8)).toBe(data.length);
+  expect(data.readUInt32LE(16)).toBe(0x4e4f534a);
+  const document = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
+  expect(document.extensionsUsed ?? []).toEqual([]);
+  expect(document.extensionsRequired ?? []).toEqual([]);
+  expect(document.images.map((image: { mimeType: string; bufferView: number; uri?: string }) => ({ mimeType: image.mimeType, embedded: Number.isInteger(image.bufferView), external: !!image.uri }))).toEqual([
+    { mimeType: 'image/jpeg', embedded: true, external: false },
+    { mimeType: 'image/png', embedded: true, external: false },
+    { mimeType: 'image/png', embedded: true, external: false },
+  ]);
+  expect(document.materials[0].pbrMetallicRoughness.baseColorTexture.index).toBe(0);
+  expect(document.materials[0].pbrMetallicRoughness.metallicRoughnessTexture.index).toBe(1);
+  expect(document.materials[0].normalTexture.index).toBe(2);
+  expect(document.accessors[document.meshes[0].primitives[0].indices].count / 3).toBe(15_830);
+  const scene = await create(context, [object('Lizard grunt')], { width: 8, depth: 6, height: 4 });
+  const upload = await context.request.post('/api/assets', { data, headers: { 'Content-Type': 'model/gltf-binary' } });
+  expect(upload.status()).toBe(201);
+  const asset = await upload.json();
+  const downloaded = await context.request.get(`/api/assets/${asset.key}`);
+  expect(downloaded.ok()).toBe(true);
+  expect(hash(await downloaded.body())).toBe(hash(data));
+  expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'set asset', id: 'Lizard grunt', asset: asset.key }] } })).ok()).toBe(true);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await studio(page, scene);
+  await expect(page.getByLabel('Scene viewport').getByText(/16,\d+ tris/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Box retained|extra decoder|not GLB/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Lizard grunt', exact: true }).click();
+  await numeric(page, 'position x', '2');
+  await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
+  await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects[0].position.x).toBe(2);
+  await page.reload();
+  await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+  await expect(page.getByLabel('Scene viewport').getByText(/16,\d+ tris/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Box retained|extra decoder|not GLB/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Lizard grunt', exact: true }).click();
+  await page.getByLabel('Scene viewport').locator('canvas').hover();
+  await page.mouse.wheel(0, -1000);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await testInfo.attach('lizard-r2-studio', { body: await page.screenshot(), contentType: 'image/png' });
+  await testInfo.attach('lizard-validation', { body: JSON.stringify({ bytes: data.length, sha256: hash(data), extensionsUsed: document.extensionsUsed ?? [], extensionsRequired: document.extensionsRequired ?? [], images: document.images, errors }), contentType: 'application/json' });
+  expect(errors).toEqual([]);
+});
