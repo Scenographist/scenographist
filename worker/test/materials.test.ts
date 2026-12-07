@@ -196,6 +196,31 @@ describe("routes", () => {
     expect(((await res.json()) as Scene).objects.find((o) => o.id === "counter-top")!.provenance).toBe("visual only");
   });
 
+  it("nested parts inherit provenance regardless of document order, without tainting authored objects", async () => {
+    const key = `users/${user.id}/models/nested-gen.glb`;
+    await env.DB.prepare(
+      "INSERT INTO generation_jobs (id, user_id, mode, prompt, status, r2_key) VALUES ('nested-gen', ?, '3D', 'a stool', 'succeeded', ?)",
+    ).bind(user.id, key).run();
+    const child = { ...obj("authored-child", 2), parentId: "stool" };
+    // The descendant precedes its parent; hierarchy order is not constrained.
+    let res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
+      { type: "add", object: part("nested-leaf", "nested-region") },
+      { type: "add", object: part("nested-region", "stool") },
+      { type: "add", object: child },
+      { type: "add", object: part("authored-part", "authored-child") },
+    ], r(1)));
+    expect(res.status).toBe(200);
+    res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
+      { type: "set asset", id: "stool", asset: key },
+    ], r(2)));
+    expect(res.status).toBe(200);
+    const next = await res.json() as Scene;
+    expect(next.objects.find((o) => o.id === "nested-region")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "nested-leaf")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "authored-child")!.provenance).toBe("exact");
+    expect(next.objects.find((o) => o.id === "authored-part")!.provenance).toBe("exact");
+  });
+
   it("generated parents keep their tag when a part's material changes", async () => {
     // A part added by a model-proposed batch is visual only; material changes never certify it.
     const s = await snap();
