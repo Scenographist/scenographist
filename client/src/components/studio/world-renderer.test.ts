@@ -10,9 +10,14 @@ const spark = vi.hoisted(() => ({
   splats: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
   initialize: () => Promise.resolve(),
 }));
-vi.mock("@sparkjsdev/spark", async () => {
-  const { Group } = await import("three");
+const MockGroup = await vi.hoisted(async () => (await import("three")).Group);
+vi.mock("@sparkjsdev/spark", () => {
+  const Group = MockGroup;
   return {
+    SplatEdit: Group,
+    SplatEditSdf: Group,
+    SplatEditSdfType: { BOX: "box" },
+    SplatEditRgbaBlendMode: { MULTIPLY: "multiply" },
     SparkRenderer: class extends Group {
       dispose = vi.fn();
       constructor() { super(); spark.renderers.push(this); }
@@ -43,6 +48,8 @@ it("shares Spark within a viewport, isolates other viewports and frees it after 
   const disposeA = mountWorld(a.root, object("a"), a.options);
   const disposeA2 = mountWorld(a2.root, object("a2"), a2.options);
   const disposeB = mountWorld(b.root, object("b"), b.options);
+  await vi.dynamicImportSettled();
+  expect([...a.options.note.mock.calls, ...a2.options.note.mock.calls, ...b.options.note.mock.calls].filter(([note]) => note.includes("failed"))).toEqual([]);
   await vi.waitFor(() => expect(spark.splats).toHaveLength(3));
   expect(spark.renderers).toHaveLength(2);
   disposeA(); disposeA();
