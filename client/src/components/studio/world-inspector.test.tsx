@@ -20,17 +20,19 @@ const estimate = {
 };
 const bounds = { width: 20, depth: 16, height: 8 };
 const world = (params: Partial<WorldParams>): SceneObject => ({
-  ...newWorldObject(bounds, "w1", "City", defaultWorldParams(params)),
+  ...newWorldObject("w1", bounds, "City", params),
   provenance: "visual only",
 });
 const sceneWith = (objects: SceneObject[]): Scene =>
   ({ id: "s1", projectId: "p1", title: "Lounge", discipline: "interior", revision: 3, settings: {}, bounds, objects }) as Scene;
-function mount(object: SceneObject, calls: string[] = []) {
+function mount(object: SceneObject, calls: string[] = [], priceFailure = false) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
-      if (url.endsWith("/worlds/estimate")) return Response.json(estimate);
+      if (url.endsWith("/worlds/estimate")) return priceFailure
+        ? new Response(JSON.stringify({ error: "price unavailable" }), { status: 503 })
+        : Response.json(estimate);
       if (url.endsWith("/w1/jobs"))
         return Response.json([{ id: "job-9", kind: "world", status: "failed", supersededBy: null, costCredits: 13 }]);
       if (url.endsWith("/worlds") && init?.method === "POST")
@@ -122,6 +124,11 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
       onSelect={(id) => selected.push(id)}
       onEdit={(o) => ops.push(o)}
       disabled={false}
+      onAddWorld={() => {
+        const object = newWorldObject("new-world", bounds);
+        ops.push([{ type: "add", object }]);
+        selected.push(object.id);
+      }}
     />,
   );
   expect(screen.getByText("visual only")).toBeTruthy();
@@ -130,4 +137,54 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
   expect(add.object).toMatchObject({ kind: "world", group: "world" });
   expect(add.object).not.toHaveProperty("provenance");
   expect(selected).toEqual([add.object.id]);
+});
+
+it("does not allow generation when the price request fails", async () => {
+  mount(world({}), [], true);
+  fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
+  await screen.findByText("Estimate unavailable · no price configured");
+  expect((screen.getByRole("button", { name: /^Generate$/ }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+function fakeUpload(responseText: string) {
+  class FakeXhr {
+    status = 201;
+    responseText = responseText;
+    upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
+    onload?: () => void;
+    onerror?: () => void;
+    withCredentials = false;
+    open() {}
+    setRequestHeader() {}
+    send() {
+      this.upload.onprogress?.({ lengthComputable: true, loaded: 32, total: 32 });
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
+}
+
+it("uploads a scan through named stages and preserves capture metadata in the result", async () => {
+  mount(world({ source: "scan" }));
+  fakeUpload(JSON.stringify({ key: "users/u/worlds/scans/terrace.splat" }));
+  const fetched = vi.mocked(fetch);
+  fetched.mockImplementation(async () => Response.json(world({ source: "scan", capturedAt: "2026-11-30", location: "Rooftop", pointCount: 1, byteSize: 32 })));
+  fireEvent.change(screen.getByLabelText("Capture date"), { target: { value: "2026-11-30" } });
+  fireEvent.change(screen.getByLabelText("Location"), { target: { value: "Rooftop" } });
+  fireEvent.change(screen.getByLabelText("Splat file"), { target: { files: [new File([new Uint8Array(32)], "terrace.splat")] } });
+  const card = await screen.findByLabelText("Scan result");
+  expect(card.textContent).toContain("2026-11-30");
+  expect(card.textContent).toContain("Rooftop");
+  expect(card.textContent).toContain("1 points");
+  expect(screen.getByLabelText("Upload stages").textContent).toBe("Check fileUploadRegister world");
+  const call = fetched.mock.calls.find(([url]) => String(url).endsWith("/worlds/scans"));
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({ key: "users/u/worlds/scans/terrace.splat", worldId: "w1", name: "City", capturedAt: "2026-11-30", location: "Rooftop" });
+});
+
+it("reports malformed upload responses instead of leaving registration pending", async () => {
+  mount(world({ source: "scan" }));
+  fakeUpload("not JSON");
+  fireEvent.change(screen.getByLabelText("Splat file"), { target: { files: [new File([new Uint8Array(32)], "broken.splat")] } });
+  expect((await screen.findByRole("alert")).textContent).toContain("not JSON");
+  expect((screen.getByLabelText("Splat file") as HTMLInputElement).disabled).toBe(false);
 });

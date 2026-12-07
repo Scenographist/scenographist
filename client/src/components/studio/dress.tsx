@@ -44,7 +44,7 @@ interface SceneJobs {
 
 export function useSceneJobs(sceneId: string | undefined) {
   return useQuery<SceneJobs>({
-    queryKey: [`/api/scenes/${sceneId}/jobs`],
+    queryKey: [`/api/scenes/${sceneId}/dress/jobs`],
     enabled: !!sceneId,
     refetchInterval: (q) =>
       q.state.data?.jobs.some((j) => j.status === "queued" || j.status === "running")

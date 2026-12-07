@@ -46,6 +46,7 @@ worker/
 │   ├── dress.ts          # Per-object generation, candidates, estimate (#9)
 │   ├── takes.ts          # Take tree, restore, branch, approve, diff (#10)
 │   ├── commands.ts       # Command rail: propose, apply, undo (#11)
+│   ├── worlds.ts         # World layer: create, estimate, scans (#12)
 │   └── billing.ts        # Stripe checkout, portal, products, webhook
 ├── services/
 │   ├── generation.ts     # Workers AI, prompt building, R2 storage
@@ -58,6 +59,8 @@ worker/
 │   ├── takes.ts          # createTake, restore, branch (#10)
 │   ├── dress.ts          # One object's job: prompt, provider, candidates (#9)
 │   ├── sceneCommands.ts  # Rail planner, model call, apply, undo (#11)
+│   ├── worldlabs.ts      # World API client (#12)
+│   ├── worldLayout.ts    # From blockout: boxes as the world layout (#12)
 │   └── stripe.ts         # Stripe REST client, webhook verification
 ├── durable/
 │   └── GenerationJob.ts  # Polls a long-running 3D job via alarms
@@ -71,6 +74,7 @@ shared/blockout-geometry.ts # Footprint, tallest point, snapping (#7)
 shared/dress.ts           # Job type, fit, dress settings (#9)
 shared/takes.ts           # Take types, diffScenes, summarise (#10)
 shared/scene-tools.ts     # Scene operations as typed tools (#11, #21)
+shared/world.ts           # World kind params, point budgets, upload limit (#12)
 migrations/               # D1 schema migrations
 seeds/dev.sql             # Local development seed data
 ```
@@ -413,7 +417,8 @@ Generated output is always "visual only", never "exact".
 ### Assets
 
 - `POST /api/assets` — upload to R2 (binary body, `Content-Type` sets the type)
-- `GET /api/assets/*` — download; keys are namespaced per user and checked against the caller
+- `GET /api/assets/*` — download; keys are namespaced per user and checked against the caller. Answers `Range` with 206 so the splat renderer can page large files
+- `PUT /api/worlds/scans/upload?filename=x.spz` — one streamed splat upload (`ply`, `spz`, `splat`, `ksplat`, `sog`). `Content-Length` is required (411 without it), the body is piped to R2 unbuffered, and a file over 100 MB is refused with 413 "Splat files can be at most 100 MB". See the World layer section for the recorded mechanism and limits.
 
 ### Billing
 

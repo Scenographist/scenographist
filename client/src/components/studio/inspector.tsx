@@ -50,7 +50,7 @@ export function Inspector({
   if (object.kind === "world")
     return (
       <aside className="p-4 overflow-auto h-full font-mono">
-        <WorldInspector scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
+        <WorldInspector key={object.id} scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
       </aside>
     );
   const palette = paletteOf(scene);
