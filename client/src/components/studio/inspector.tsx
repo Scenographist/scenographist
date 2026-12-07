@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { PartInspector } from "./part-view";
+import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Input } from "@/components/ui/input";
 import { formatLength } from "@/lib/units";
@@ -44,6 +45,12 @@ export function Inspector({
           onEdit={onEdit}
           disabled={disabled}
         />
+      </aside>
+    );
+  if (object.kind === "world")
+    return (
+      <aside className="p-4 overflow-auto h-full font-mono">
+        <WorldInspector scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
       </aside>
     );
   const palette = paletteOf(scene);
