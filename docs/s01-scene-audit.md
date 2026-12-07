@@ -61,16 +61,50 @@ its own browser. End-to-end sources also compile under `npm run check`.
 Undo for rail/MCP commands is implemented by #11. General editor undo/redo is not
 an acceptance criterion of #3/#5 and is not claimed as complete by this audit.
 
-## External acceptance evidence still required
+## Design acceptance evidence
 
-The owner supplied both Claude design references and S01 read them in the
-signed-in browser. “Scenographist Next Stage” is the design brief and 19 prompts;
-its checklist reads **0 of 19 run**. “Scenographist - Platform” has nine pages,
-with Platform v3 still presenting Parameters, a single-model viewport, and
-Console/Outputs. These are useful references, but they do not contain #5's
-three requested scene-workspace artboards (none/one/several selected), or their
-empty/working/done/failed variants. Coordinate that remaining deliverable with
-S03. No Claude messages or design files were changed.
+The owner supplied both Claude references and S01 reviewed them in the signed-in
+browser. The original Platform had nine pages and no scene-editor artboards.
+S01 ran the house-rule review (prompt 0), then prompt 1 in that same design
+project, preserving the nine earlier pages. The project now has sixteen pages.
+
+Seven newly saved, individually named Studio pages cover:
+
+- No selection, including a 12.0 m two-point measurement.
+- One selected object with edge dimensions and a move gizmo.
+- Several selected objects with combined bounds and the Scene JSON dock.
+- Empty scene, with grid/helper and entry actions.
+- Working/loading, held at 9 of 15 objects.
+- Failed edit, showing X 14.0 m rejected and rolled back to X 6.0 m.
+- Failed load, showing the storage 502 message and Retry.
+
+All seven artboard frames were set and saved in the editor at **1440 × 900**;
+the export menu confirmed that size. The all-pages PNG export produced 2×
+2880 × 1800 images. The new scene states were inspected in the browser and in
+local exported PNGs. The exporter reported one unembedded image; the loading
+PNG lacks the small brand symbol, while its scene/editor content is intact.
+
+Review corrected the initial depth/elevation swap, base-centre positions and
+mirrored projection. The final scene frame is right-handed, Y up, with X width,
+Z depth, the origin at the footprint centre on the floor, and world-space box
+centres. Platform B reads X 6.0 / Y 1.4 / Z 1.0 m, size X 6.0 / Y 1.2 / Z 4.0 m;
+the chosen artboard camera has +Z toward the viewer. Its bounds violation and
+all dimension labels follow those numbers.
+
+These are design prototypes: the viewport is SVG, gizmos are illustrative,
+generation is simulated, readouts and history are sample data, and the JSON is
+an illustrative mirror rather than the canonical API payload. Empty/load-failed
+artboards list the grid/helper; production Create empty scene returns zero
+objects. Production uses the shared scene schema and real Three.js/operations
+path, covered separately by the tests above. Do not use prototype simulations
+as evidence of production persistence, geometry or paid generation.
+
+The artboards and their exported images remain private. Public attachment to
+#5 awaits the owner's explicit approval; private Claude URLs and image binaries
+are intentionally absent from this public repository. Do not close #5 until
+its remaining acceptance evidence is attached or explicitly resolved by the
+owner. The user-specified lizard candidate's original-export provenance also
+remains unverified; see the provider record below.
 
 Measured computed styles from the existing Platform v3 reference:
 
