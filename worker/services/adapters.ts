@@ -24,6 +24,7 @@ import { generateWorld, getWorldOperation, mediaFrom, pickSplat, type WorldPromp
 import { sceneRequest, writeScene } from "./scene";
 import type { Scene } from "../../shared/scene";
 import type { WorldParams } from "../../shared/world";
+import { storedPointCount } from "./splatHeader";
 
 export type SecretName = Exclude<
   {
@@ -317,13 +318,27 @@ export const worldlabsWorld: ProviderAdapter = {
       progress: 100,
       outputs,
       thumbnailUrl: assets?.thumbnail_url,
-      meta: { pointCount: splat.pointCount, tier: splat.tier, worldId: op.response?.world_id },
+      meta: {
+        pointCount: splat.pointCount,
+        tier: splat.tier,
+        worldId: op.response?.world_id,
+        // Placement in metres (World API semantics_metadata).
+        metricScale: assets?.splats?.semantics_metadata?.metric_scale_factor ?? null,
+        groundOffset: assets?.splats?.semantics_metadata?.ground_plane_offset ?? null,
+      },
     };
   },
   prefix: (job) => `users/${job.userId}/worlds/${job.objectId ?? "world"}/${job.jobId}/`,
   async finish(env, job, stored, result) {
     if (!job.sceneId || !job.objectId) return;
     const splatKey = stored.byRole.splat ?? null;
+    const finite = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const scale = finite(result.meta?.metricScale),
+      offset = finite(result.meta?.groundOffset);
+    // The full-resolution tier states no count: read it from the file header.
+    const pointCount =
+      (result.meta?.pointCount as number | null | undefined) ??
+      (splatKey ? await storedPointCount(env, splatKey).catch(() => null) : null);
     await updateWorldNode(
       env,
       job.userId,
@@ -337,7 +352,10 @@ export const worldlabsWorld: ProviderAdapter = {
         colliderKey: stored.byRole.collider ?? null,
         meshKey: stored.byRole.mesh ?? null,
         byteSize: splatKey ? (stored.bytes[splatKey] ?? null) : null,
-        pointCount: (result.meta?.pointCount as number | null | undefined) ?? null,
+        pointCount,
+        metricScale: scale !== null && scale > 0 && scale <= 100000 ? scale : null,
+        groundOffset: offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+        flipY: true,
       },
       job.quality ?? "draft",
     );

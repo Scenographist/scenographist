@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { SceneObject } from "@shared/scene";
-import { worldLoad, type WorldLayout, type WorldParams } from "@shared/world";
+import { worldFrame, worldLoad, type WorldLayout, type WorldParams } from "@shared/world";
 
 export interface WorldContext {
   world: THREE.Scene;
@@ -27,6 +27,22 @@ export function splatColour(params: Pick<WorldParams, "exposure" | "tint">) {
 
 export function layoutFor(width: number): WorldLayout {
   return width <= 640 ? "phone" : "desktop";
+}
+
+/**
+ * The group that places a world's splat and collider in scene metres: floor at
+ * the scene floor plus the World API's ground offset, scaled by its metric
+ * scale, and turned upright (180° about X) for y-down files. The splat and the
+ * collider share it, so the collider wireframe lines up with the splat.
+ */
+export function worldFrameGroup(object: Pick<SceneObject, "size" | "params">) {
+  const frame = worldFrame(object.params as WorldParams);
+  const group = new THREE.Group();
+  group.position.y = -object.size.height / 2 + frame.groundOffset;
+  group.rotation.x = frame.flipX;
+  group.scale.setScalar(frame.scale);
+  group.userData.worldFrame = true;
+  return group;
 }
 
 let sparkRenderer: { owner: THREE.Scene; object: THREE.Object3D } | null = null;
@@ -50,6 +66,9 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
     root.add(outline);
   }
   if (params.state !== "succeeded" || !params.splatKey) return () => disposers.forEach((d) => d());
+  const frame = worldFrameGroup(object);
+  root.add(frame);
+  disposers.push(() => root.remove(frame));
 
   const load = worldLoad(params.pointCount, context.layout, params.quality);
   if (load.mode === "not-loaded") {
@@ -73,23 +92,27 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
         url: context.assetUrl(params.splatKey!),
         ...(load.mode === "reduced" ? { lod: true, lodScale: load.lodScale } : {}),
       });
-      // World origin at the scene floor.
-      splat.position.y = -object.size.height / 2;
       splat.recolor = splatColour(params);
       splat.userData.worldSplat = object.id;
+      frame.add(splat);
       if (params.clip) {
         const { centre, size } = params.clip;
         const edit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0.02 });
         // Opacity 0 outside the box: invert applies the edit outside the SDF.
         const box = new SplatEditSdf({ type: SplatEditSdfType.BOX, opacity: 0, invert: true });
+        // The box is in scene metres (root space); attach keeps that placement
+        // inside the splat's scaled, flipped frame. The edit stays a child of
+        // the splat so it clips this world only.
         box.scale.set(size.width / 2, size.height / 2, size.depth / 2);
-        box.position.set(centre.x - object.position.x, centre.y - object.position.y + object.size.height / 2, centre.z - object.position.z);
-        edit.addSdf(box);
-        splat.add(edit);
+        box.position.set(centre.x - object.position.x, centre.y - object.position.y, centre.z - object.position.z);
+        edit.add(box);
+        root.add(edit);
+        root.updateMatrixWorld(true);
+        splat.attach(edit);
+        edit.userData.worldClipEdit = object.id;
       }
-      root.add(splat);
       disposers.push(() => {
-        root.remove(splat);
+        frame.remove(splat);
         splat.dispose();
       });
     })
@@ -104,9 +127,8 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
           const mesh = node as THREE.Mesh;
           if (mesh.isMesh) mesh.material = new THREE.MeshBasicMaterial({ color: 0x88e9bd, wireframe: true });
         });
-        gltf.scene.position.y = -object.size.height / 2;
         gltf.scene.userData.worldCollider = object.id;
-        root.add(gltf.scene);
+        frame.add(gltf.scene);
       })
       .catch((e: Error) => {
         if (e.name !== "AbortError") context.note(`${object.name}: collider failed to load (${e.message})`);

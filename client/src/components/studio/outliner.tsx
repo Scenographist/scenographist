@@ -3,6 +3,8 @@ import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneOp } from "@shared/scene";
 import { PartList, partParams } from "./part-view";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { defaultWorldParams, newWorldObject } from "@shared/world";
 export function Outliner({
   scene,
   selected,
@@ -79,6 +81,7 @@ export function Outliner({
                     <span className="truncate">
                       {o.kind === "part" ? partParams(o).name : o.name}
                     </span>
+                    {o.kind === "world" && <ProvenanceTag value={o.provenance} />}
                   </button>
                   <button
                     aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`}
@@ -107,6 +110,24 @@ export function Outliner({
               ))}
             {!scene.objects.some((o) => o.group === group) && (
               <span className="text-muted-foreground/60">No objects</span>
+            )}
+            {group === "world" && (
+              <button
+                className="block mt-2 text-primary disabled:opacity-50"
+                disabled={disabled}
+                onClick={() => {
+                  const id = `world-${crypto.randomUUID().slice(0, 8)}`;
+                  onEdit([
+                    {
+                      type: "add",
+                      object: newWorldObject(scene.bounds, id, "World", defaultWorldParams()),
+                    } as SceneOp,
+                  ]);
+                  onSelect(id, false);
+                }}
+              >
+                + Add world
+              </button>
             )}
           </section>
         ),
