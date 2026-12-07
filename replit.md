@@ -368,6 +368,7 @@ the budget bar (default 500,000).
 ### Parts and materials (#23)
 
 - `POST /api/scenes/:id/materials/init`, `POST /api/scenes/:id/materials/replace` (`dryRun` returns the count). The palette lives in `scene.settings["parts-materials"]`; all other part and material edits go through `POST /api/scenes/:id/ops`. See `docs/parts-materials.md`.
+- Image to layout host (#31): SAM 3D Objects on a RunPod worker (`gpu/sam3d`), adapter `worker/services/sam3d.ts`. It needs `SAM3D_ENDPOINT`, `SAM3D_API_KEY` and `PUBLIC_ORIGIN`, and a confirmed `sam3d` register row. The host reads and writes files only through signed `/api/host-files/` URLs. Cancel: `POST /api/scenes/:id/image-layouts/:jobId/cancel`. See `docs/image-layout.md`.
 
 ### Build sheet (#24)
 

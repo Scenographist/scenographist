@@ -2,7 +2,7 @@
  * Bindings available to every Worker request.
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
- * TRIPO_API_KEY, WORLDLABS_API_KEY)
+ * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -53,6 +53,19 @@ export interface Env {
   TRIPO_API_KEY?: string;
   /** World Labs World API (#12). Runs only once its register row is confirmed. */
   WORLDLABS_API_KEY?: string;
+
+  /**
+   * Self-hosted SAM 3D Objects worker for image to layout (#31): a RunPod
+   * Serverless endpoint URL (https://api.runpod.ai/v2/<endpoint id>) and its
+   * API key. Unset means image to layout is "not configured".
+   */
+  SAM3D_ENDPOINT?: string;
+  SAM3D_API_KEY?: string;
+  /**
+   * The Worker's public origin (https://app.example.com), used to sign the
+   * file URLs a GPU host reads and writes through (#31).
+   */
+  PUBLIC_ORIGIN?: string;
 
   /** Optional AI Gateway id; when set, Workers AI calls are routed through it. */
   AI_GATEWAY_ID?: string;

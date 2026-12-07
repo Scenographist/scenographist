@@ -150,6 +150,24 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Price | n/a (open weights; hosting cost tracked elsewhere) |
 | Status | **confirmed** (licence and commercial use answered at source). Caveat: no reverse-engineering clause (§1.b.iv) and indemnity (§5.b) |
 
+### SAM 3D Objects as provider `sam3d` (#31)
+
+- **Register row:** `unconfirmed` (2026-12-07). The model licence above was read at source. The hosting choice and the gated checkpoint download still need the owner's sign-off, so `assertProvider` refuses the provider until it is confirmed.
+- **Secrets:** `SAM3D_ENDPOINT`, `SAM3D_API_KEY`, plus the `PUBLIC_ORIGIN` variable.
+- **Runtime needs** (from the repository README): a GPU with at least 32 GB, Linux, CUDA 12.1, torch 2.5.1. Masks come from SAM 3 (also SAM License, gated checkpoints).
+
+### GPU hosts (#31, read 2026-12-07; prices are search excerpts, not read at source)
+
+| Host | GPU fit | Billing | API | Verdict |
+|---|---|---|---|---|
+| **RunPod Serverless** | L40S 48 GB, A100 80 GB, H100 | Per second, flex workers scale to zero. About $0.00053/s (L40S), $0.00076/s (A100), $0.00116/s (H100) | `POST /run`, `GET /status/:id`, `POST /cancel/:id`, bearer key; results kept 30 min | **Recommended.** Implemented in `worker/services/sam3d.ts` and `gpu/sam3d` |
+| Modal | A100, H100, L40S | Per second, scales to zero | Python-defined web endpoints | Good alternative; needs its own handler wrapper |
+| Cloudflare Containers | No GPU | — | — | No |
+| Fly.io GPUs | Deprecated | — | — | No |
+| SageMaker Serverless Inference | No GPU | — | — | No (real-time endpoints are always-on and cost more) |
+
+Estimated cost per photo: about $0.05 to $0.12 for five objects, warm. The price row uses a 12-object upper bound. No infrastructure has been bought and no job has been run.
+
 ## Hunyuan3D-Part
 
 | Field | Value |

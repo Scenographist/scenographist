@@ -21,6 +21,8 @@ interface Proposed {
   name: string;
   size: { width: number; depth: number; height: number };
   confidence: number | null;
+  /** #31: reconstructed mesh from the layout host, if any. */
+  asset?: string | null;
   state: "ok" | "flagged" | "refused";
   violations: SceneViolation[];
 }
@@ -85,7 +87,7 @@ export function FromImage({ scene }: { scene: Scene }) {
       return setState({
         step: "failed",
         preview,
-        message: "Image layout is not configured for this workspace yet, so nothing was run and nothing was charged.",
+        message: `${await errorText(res)}. Nothing was run and nothing was charged.`,
       });
     if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
     const { jobId } = (await res.json()) as { jobId: string };
@@ -176,7 +178,30 @@ export function FromImage({ scene }: { scene: Scene }) {
           </div>
         </div>
       )}
-      {state.step === "working" && <p role="status">Reading the image into objects…</p>}
+      {state.step === "working" && (
+        <div className="space-y-2">
+          <p role="status">Reading the image into objects…</p>
+          {state.jobId && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${state.jobId}/cancel`, {
+                  method: "POST",
+                  credentials: "include",
+                });
+                setState(
+                  res.ok
+                    ? { step: "failed", preview: state.preview, message: "Cancelled. A host job that had started may still be charged." }
+                    : { step: "failed", preview: state.preview, message: await errorText(res) },
+                );
+              }}
+            >
+              Cancel job
+            </Button>
+          )}
+        </div>
+      )}
       {state.step === "failed" && (
         <div role="alert" className="space-y-2">
           <p>{state.message}</p>
@@ -206,6 +231,7 @@ export function FromImage({ scene }: { scene: Scene }) {
                   />
                   <span className="inline-block h-3 w-3 bg-zinc-500" aria-hidden />
                   <span className="flex-1">{o.name}</span>
+                  {o.asset && <span data-testid={`mesh-${o.sourceId}`}>3D mesh</span>}
                   <span>
                     {formatLength(o.size.width)} × {formatLength(o.size.depth)} × {formatLength(o.size.height)}
                   </span>

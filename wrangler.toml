@@ -113,8 +113,10 @@ new_sqlite_classes = ["SceneGraph"]
 ENVIRONMENT = "development"
 # Public, non-secret config only. Secrets (SESSION_SECRET, GOOGLE_CLIENT_SECRET,
 # STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, MESHY_API_KEY, TRIPO_API_KEY,
-# WORLDLABS_API_KEY) are set with
+# WORLDLABS_API_KEY, SAM3D_API_KEY, SAM3D_ENDPOINT) are set with
 # `wrangler secret put NAME` and never live in this file.
+# PUBLIC_ORIGIN (the app's https origin, for signed GPU host file URLs, #31)
+# is public and may be set here per environment once a host is deployed.
 
 [env.production]
 name = "scenographist-production"
