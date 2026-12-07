@@ -373,7 +373,7 @@ the budget bar (default 500,000).
 
 - `GET /api/scenes/:id/objects/:objectId/build-sheet` — sheet for exact `platform`, `stair` and `stepped_platform` objects; `blocked` for visual-only objects, `unavailable` for other kinds
 - `PATCH …/build-sheet/dimensions/:key {checked}`, `POST …/build-sheet/rebuild-exact` (free; replaces the object through scene operations)
-- `…/build-sheet.csv` (cut list in mm), `…/build-sheet.pdf` (A3 drawing); both state exact or visual only and mark unchecked dimensions. `…/build-sheet.step` is unavailable. No job, queue message or provider call. See `docs/build-sheet.md`.
+- `…/build-sheet.csv` (cut list in mm), `…/build-sheet.pdf` (A3 drawing, exploded view, cut list); both state exact or visual only and mark unchecked dimensions. `…/build-sheet.step` is a STEP AP214 solid in mm for exact pieces, written in the Worker. No job, queue message or provider call. See `docs/build-sheet.md`.
 
 ### Providers (#8)
 

@@ -101,3 +101,95 @@ export function viewShapes(v: ViewInput, scale: number): Shape[] {
   }
   return shapes;
 }
+
+export interface ExplodedInput {
+  primitives: Primitive[];
+  overall: { width: number; depth: number; height: number };
+  parts: Array<{ partNo: number; name: string; quantity: number; lengthM: number; widthM: number; thicknessM: number; material: string }>;
+}
+
+/**
+ * Exploded view for the PDF (#33), matching the on-screen view: an isometric
+ * of the exact primitives pulled apart vertically, and every cut-list part
+ * laid flat at the drawing scale with a numbered balloon (part number and
+ * quantity) that matches the cut list. The pull-apart spacing is fixed on
+ * paper and is not a dimension; the flat parts are to scale.
+ */
+export function explodedShapes(v: ExplodedInput, scale: number): Shape[] {
+  const paper = (mm: number) => (mm * scale) / 1000;
+  const shapes: Shape[] = [];
+  const text = (x: number, y: number, t: string, size = 8) => shapes.push({ type: "text", at: { x, y }, text: t, size });
+  const { width: W, depth: D, height: H } = v.overall;
+  const cos = Math.cos(Math.PI / 6),
+    sin = Math.sin(Math.PI / 6);
+
+  // Assembly: primitives pulled apart along the axis their centres spread
+  // most (a platform's deck lifts off its frame; a stair's steps separate
+  // along the run), one fixed paper step per primitive.
+  const base = v.primitives.length
+    ? v.primitives
+    : [{ name: "", center: { x: 0, y: H / 2, z: D / 2 }, size: { width: W, depth: D, height: H } }];
+  const spread = (k: "x" | "y" | "z") => Math.max(...base.map((p) => p.center[k])) - Math.min(...base.map((p) => p.center[k]));
+  const axis = (["y", "z", "x"] as const).reduce((best, k) => (spread(k) > spread(best) + 1e-9 ? k : best), "y" as "x" | "y" | "z");
+  const prims = base.slice().sort((a, b) => a.center[axis] - b.center[axis]);
+  const lift = paper(12);
+  const iso = (x: number, y: number, z: number): Point => ({ x: (x - z) * cos, y: y + (x + z) * sin });
+  prims.forEach((p, i) => {
+    const off = { x: 0, y: 0, z: 0, [axis]: i * lift };
+    const [x0, x1] = [p.center.x - p.size.width / 2 + off.x, p.center.x + p.size.width / 2 + off.x];
+    const [y0, y1] = [p.center.y - p.size.height / 2 + off.y, p.center.y + p.size.height / 2 + off.y];
+    const [z0, z1] = [p.center.z - p.size.depth / 2 + off.z, p.center.z + p.size.depth / 2 + off.z];
+    const edges: Array<[[number, number, number], [number, number, number]]> = [
+      [[x0, y0, z0], [x1, y0, z0]], [[x0, y1, z0], [x1, y1, z0]], [[x0, y0, z1], [x1, y0, z1]], [[x0, y1, z1], [x1, y1, z1]],
+      [[x0, y0, z0], [x0, y1, z0]], [[x1, y0, z0], [x1, y1, z0]], [[x0, y0, z1], [x0, y1, z1]], [[x1, y0, z1], [x1, y1, z1]],
+      [[x0, y0, z0], [x0, y0, z1]], [[x1, y0, z0], [x1, y0, z1]], [[x0, y1, z0], [x0, y1, z1]], [[x1, y1, z0], [x1, y1, z1]],
+    ];
+    for (const [a, b] of edges) shapes.push(seg(iso(...a), iso(...b), 0.4));
+    if (p.name) {
+      const at = iso(x1, (y0 + y1) / 2, z0);
+      shapes.push(seg(at, { x: at.x + paper(6), y: at.y }, 0.3));
+      text(at.x + paper(7), at.y - paper(1), p.name, 7);
+    }
+  });
+  const pulled = (prims.length - 1) * lift;
+  const isoTop = H + (axis === "y" ? pulled : 0) + (W / 2 + D + (axis === "y" ? 0 : pulled)) * sin;
+  const isoLeft = (-W / 2 - D - (axis === "z" ? pulled : 0)) * cos;
+  text(isoLeft, isoTop + paper(8), "EXPLODED ASSEMBLY (isometric; layer spacing is not a dimension)", 9);
+
+  // Parts laid flat below the assembly, in cut-list order, wrapping into rows
+  // no wider than the assembly (or 4 m of drawing, whichever is wider).
+  const rowWidth = Math.max((W + D + pulled) * cos, 4);
+  const gap = paper(12);
+  let x = isoLeft,
+    y = -(W / 2) * sin - paper(30),
+    rowHeight = 0;
+  text(isoLeft, y + paper(10), "PARTS LAID FLAT (to scale; numbers match the cut list)", 9);
+  for (const part of v.parts) {
+    const L = part.lengthM,
+      Wd = part.widthM;
+    if (x > isoLeft && x + L > isoLeft + rowWidth) {
+      x = isoLeft;
+      y -= rowHeight + gap + paper(10);
+      rowHeight = 0;
+    }
+    shapes.push(rect(x, y - Wd, x + L, y));
+    // Balloon: a circle of 3.5 mm on paper with the part number, then quantity.
+    const r = paper(3.5),
+      c = { x: x + r, y: y + r + paper(1.5) };
+    shapes.push({
+      type: "poly",
+      closed: true,
+      width: 0.4,
+      points: Array.from({ length: 20 }, (_, k) => ({
+        x: c.x + r * Math.cos((2 * Math.PI * k) / 20),
+        y: c.y + r * Math.sin((2 * Math.PI * k) / 20),
+      })),
+    });
+    text(c.x - paper(1.2 * String(part.partNo).length), c.y - paper(1.2), String(part.partNo), 7);
+    const mm = (m: number) => Math.round(m * 1000);
+    text(c.x + r + paper(1.5), c.y - paper(1.2), `x${part.quantity}  ${mm(L)} x ${mm(Wd)} x ${mm(part.thicknessM)} mm  ${part.material}`, 6);
+    x += Math.max(L, paper(70)) + gap;
+    rowHeight = Math.max(rowHeight, Wd);
+  }
+  return shapes;
+}

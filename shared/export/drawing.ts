@@ -39,7 +39,10 @@ const sheets = [
   { name: "A0", w: 1189, h: 841 },
 ];
 const MARGIN = 15,
-  TITLE = 28;
+  TITLE = 28,
+  // Height kept clear above the title block for the scale bar, so a drawing
+  // that fills the sheet cannot run over it.
+  BAR = 9;
 export function extent(shapes: Shape[]) {
   const pts = shapes.flatMap((s) => (s.type === "poly" ? s.points : [s.at]));
   if (!pts.length) return { minX: 0, maxX: 1, minY: 0, maxY: 1 };
@@ -59,14 +62,14 @@ export function layout(shapes: Shape[], scale: number) {
   const wMm = ((e.maxX - e.minX) * 1000) / scale,
     hMm = ((e.maxY - e.minY) * 1000) / scale;
   const needW = wMm + 2 * MARGIN,
-    needH = hMm + 2 * MARGIN + TITLE;
+    needH = hMm + 2 * MARGIN + TITLE + BAR;
   const sheet = sheets.find((s) => s.w >= needW && s.h >= needH) ?? {
     name: "custom",
     w: Math.ceil(needW),
     h: Math.ceil(needH),
   };
   const ox = (sheet.w - wMm) / 2,
-    oy = MARGIN + TITLE + (sheet.h - MARGIN - TITLE - MARGIN - hMm) / 2;
+    oy = MARGIN + TITLE + BAR + (sheet.h - MARGIN - TITLE - BAR - MARGIN - hMm) / 2;
   return {
     sheet,
     /** Drawing metres to page millimetres, origin bottom-left. */
