@@ -157,6 +157,8 @@ Note that these use **fixed** windows, not sliding ones — a burst straddling a
 - Reference images per breakdown: 6, uploaded image keys owned by the caller
 - Scene: 500 objects / 1,000,000 UTF-8 bytes; lengths in metres
 - Upload size: 25 MB
+- Splat upload (`PUT /api/worlds/scans/upload`): 100 MB, one streamed PUT with Content-Length (411 without, 413 above)
+- World point budgets: Draft 500,000, Final 2,000,000, phone layout (≤ 640 px wide) 150,000; above a budget a world loads at reduced detail, below a quarter of it not at all
 - Attachments must reference an uploaded R2 object; data URLs are rejected
 
 ## API
@@ -341,6 +343,23 @@ proportions, within 600 characters. `scene.settings.dress.triangleTarget` sets
 the budget bar (default 500,000).
 
 **Video and animation are unavailable.** The Express implementation ran an ffmpeg `zoompan` filter over a still image — a Ken Burns pan, not AI animation — and there is no ffmpeg on Workers. Rather than reproduce a feature that never did what its button implied, both endpoints return 503 with an explanation until a real image-to-video provider is wired up.
+
+### World layer (#12)
+
+A world is a scene object of kind `world` in the World group. The server tags
+every world "visual only". **Lighting in a world is baked. Lights you add affect
+mesh objects only.** This row is shown in the inspector in every state.
+
+- `GET /api/scenes/:id/worlds/estimate` — Draft and Final in credits and dollars from the price table; no provider call
+- `POST /api/scenes/:id/worlds` — `{source: text|image|panorama|blockout, prompt?, quality, referenceKey?, worldId?, name?}` → 202 `{job, world}`; 503 "not configured" without `WORLDLABS_API_KEY`
+- `GET /api/scenes/:id/worlds/:worldId/jobs` — the world's runs, newest first (retry the failed one with `POST /api/jobs/:id/retry`)
+- `PUT /api/worlds/scans/upload?filename=` — streamed splat upload (ply, spz, splat, ksplat, sog)
+- `POST /api/scenes/:id/worlds/scans` — `{key, name?, capturedAt?, location?, pointCount?, flipY?, worldId?}` registers an upload as a Scan world; the point count is read from the file header when it can be
+- `GET /api/assets/*` answers `Range` with 206 for splat paging
+
+Placement: the splat and collider share one frame, scaled by the World API's
+`metric_scale_factor`, raised by its `ground_plane_offset` and turned 180° about X
+for y-down files (`flipY`, on by default). See `docs/world-layer.md`.
 
 ### Review links (#19)
 
