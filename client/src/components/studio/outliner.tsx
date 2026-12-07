@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Unlock } from "lucide-rea
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneOp } from "@shared/scene";
 import { PartList, partParams } from "./part-view";
+import { SplitParts } from "./split-parts";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { defaultWorldParams, newWorldObject } from "@shared/world";
 export function Outliner({
@@ -48,6 +49,7 @@ export function Outliner({
           onExit={onIsolate ? () => onIsolate(null) : undefined}
           disabled={disabled}
         />
+        <SplitParts sceneId={scene.id} object={isolatedObject} disabled={disabled} />
       </nav>
     );
   return (

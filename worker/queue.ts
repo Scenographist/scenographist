@@ -61,11 +61,25 @@ export interface ImageLayoutMessage extends Base {
   /** Set when the host has a price row (#31), so the cost is recorded. */
   quality?: Quality;
 }
+/**
+ * Split into parts (#32): segment one object's GLB. modelKey is the GLB the
+ * provider receives as an upload when it did not generate the model itself.
+ */
+export interface SegmentationMessage extends Base {
+  kind: "segmentation";
+  provider: ProviderId;
+  quality: Quality;
+  sceneId: string;
+  objectId: string;
+  request: { assetKey: string; granularity: "simple" | "balanced" | "detailed"; sourceTaskId?: string | null };
+  modelKey?: string | null;
+}
 export type GenerationMessage =
   | PromptMessage
   | ObjectMessage
   | WorldMessage
-  | ImageLayoutMessage;
+  | ImageLayoutMessage
+  | SegmentationMessage;
 export type GenerationRequest = Omit<GenerationMessage, "jobId">;
 
 /**
@@ -151,6 +165,23 @@ export async function handleGenerationBatch(
   }
 }
 
+/** Largest model sent to a provider as an upload (Tripo's /v3/files limit). */
+export const MAX_MODEL_BYTES = 50 * 1024 * 1024;
+
+/** A model file the owner holds in R2, as an upload body for the provider. */
+async function modelFile(env: Env, userId: string, key: string) {
+  if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
+    throw new ApiError(400, "Model must belong to the job owner");
+  const object = await env.BUCKET.get(key);
+  if (!object) throw new ApiError(400, "Model file not found");
+  if (object.size > MAX_MODEL_BYTES) throw new ApiError(400, "Models larger than 50 MB cannot be split");
+  const name = key.split("/").pop() || "model.glb";
+  return {
+    blob: new Blob([await object.arrayBuffer()], { type: object.httpMetadata?.contentType ?? "model/gltf-binary" }),
+    name,
+  };
+}
+
 /** Data URI for a reference image the owner uploaded, for providers that take one. */
 async function referenceImage(env: Env, userId: string, key: string) {
   if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
@@ -213,6 +244,7 @@ export async function startJob(
     input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, { imageKey, uploadPrefix });
   } else if ("referenceKey" in job && job.referenceKey)
     input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
+  if ("modelKey" in job && job.modelKey) input.file = await modelFile(env, job.userId, job.modelKey);
   const task = await adapter.start(key, input, adapterConfig(env, adapter));
 
   const time = new Date().toISOString();
