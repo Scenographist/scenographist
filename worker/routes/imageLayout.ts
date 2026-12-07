@@ -129,6 +129,8 @@ export function createImageLayoutRoutes() {
           503,
           "Image layout is not configured: no image-to-layout host is set up for this workspace",
         );
+      if (adapter.provider === "sam3d" && !imageLayoutPrice(adapter.provider))
+        throw new ApiError(503, "Image layout cost is unavailable until GPU measurements and pricing are approved");
       const scene = await ownedScene(c.env.DB, sceneId, userId);
       const job = await insertJob(c.env, {
         userId,

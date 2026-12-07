@@ -1,0 +1,7 @@
+{
+  "sam3d": {"commit": "f91db411c50efee93d8db7aeb323885650f6f722", "checkpoint_revision": "2e73555018d2741ccd486e56c24fac41155a1dc6", "repo": "facebook/sam-3d-objects"},
+  "sam3": {"commit": "31cb7e624e4fe95301b1be1d4e809111593d2e45", "checkpoint_revision": "3c879f39826c281e95690f02c7821c4de09afae7", "repo": "facebook/sam3"},
+  "checked_on": "2026-12-08",
+  "gpu_build_verified": false,
+  "gpu_inference_verified": false
+}
