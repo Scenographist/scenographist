@@ -24,7 +24,10 @@ import { CREDIT } from "../pricing";
 export const BLOCKED_REASON =
   "This object is generated, so its geometry is visual only. A workshop cannot build from it. Rebuild it as exact geometry to get a build sheet.";
 export const STEP_UNAVAILABLE_REASON =
-  "No STEP file: template pieces are drawn in the Worker, which has no CAD kernel, and the text-to-CAD provider is not configured yet.";
+  "No STEP file: this piece's geometry is visual only. Rebuild it as exact geometry first.";
+/** STEP for exact template pieces (#33): written in the Worker, no provider, no credits. */
+export const STEP_NOTE =
+  "STEP AP214, millimetres, Z up: one solid per exact template primitive (the assembled masses, not individual cut parts). Check the dimensions marked * before cutting.";
 export const unavailableReason = (kind: string) =>
   `No build-sheet template exists for the kind "${kind}". Templates exist for platform, stair and stepped_platform.`;
 
@@ -96,7 +99,7 @@ export interface ReadySheet {
   uncheckedCount: number;
   totals: TemplateResult["totals"];
   rebuildCost: { credits: 0; unit: typeof CREDIT.name; label: "free" };
-  step: { available: false; reason: string };
+  step: { available: true; format: "STEP AP214"; units: "mm"; note: string } | { available: false; reason: string };
 }
 export type Sheet =
   | ReadySheet
@@ -248,7 +251,10 @@ async function assemble(
     totals: result.totals,
     // No provider call, so no row in the #9 price table: a template rebuild is free.
     rebuildCost: { credits: 0, unit: CREDIT.name, label: "free" },
-    step: { available: false, reason: STEP_UNAVAILABLE_REASON },
+    step:
+      piece.fidelity === "exact"
+        ? { available: true, format: "STEP AP214", units: "mm", note: STEP_NOTE }
+        : { available: false, reason: STEP_UNAVAILABLE_REASON },
   };
 }
 

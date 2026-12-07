@@ -164,6 +164,9 @@ export default function Studio() {
     setIsolated(null);
     setHovered(null);
     setExplode(0);
+    setGoTo(undefined);
+    pose.current = null;
+    measuredJobs.current.clear();
   }, [id]);
   useEffect(() => {
     if (scene)
@@ -424,6 +427,9 @@ export default function Studio() {
         initialTakeId={linkedTake}
       />
       {mode === "Blockout" && !isolated ? (
+        // Bottom padding keeps the footer (Dress this blockout, cost line)
+        // clear of the command rail, which floats over the bottom edge.
+        <div className="flex-1 min-h-0 flex flex-col pb-14" data-testid="blockout-area">
         <BlockoutWorkspace
           scene={scene}
           selected={selected}
@@ -436,6 +442,7 @@ export default function Studio() {
           estimate={<DressEstimateLine scene={scene} />}
           extras={ghosts}
         />
+        </div>
       ) : (
         <Viewport
           scene={scene}
@@ -529,6 +536,11 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
+        {id && query.connection !== "live" && (
+          <span role="status" className="ml-auto text-xs text-muted-foreground">
+            {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
+          </span>
+        )}
         {query.pending && (
           <span role="status" className="ml-auto text-xs">
             Saving…

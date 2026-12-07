@@ -4,6 +4,8 @@ import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./h
 import { writeScene } from "../services/scene";
 import { TEMPLATES, steppedPlatformProblem } from "../services/buildsheet/templates";
 import { cutListCsv } from "../services/buildsheet/csv";
+import { explodedShapes } from "../services/buildsheet/views";
+import { stepFile, stepReal } from "../services/buildsheet/step";
 import { PDFDocument } from "pdf-lib";
 import { defaultBlockoutSettings, type Scene, type SceneObjectInput } from "../../shared/scene";
 
@@ -157,7 +159,7 @@ describe("build sheet routes", () => {
     expect(sheet.piece.fidelity).toBe("exact");
     // A new scene starts with its first take (#10); the title block names it.
     expect(sheet.takeName).toBe("Take 1");
-    expect(sheet.step.available).toBe(false);
+    expect(sheet.step.available).toBe(true); // #33: exact template pieces get STEP
     const stair = (await (await requestAs(user, sheetUrl("stair-a"))).json()) as any;
     expect(stair.state).toBe("ready");
     expect(stair.parts.find((p: any) => p.name === "Tread").quantity).toBe(5);
@@ -321,18 +323,29 @@ describe("build sheet routes", () => {
     expect(pdf.headers.get("content-type")).toBe("application/pdf");
     // One PDF writer: pdf-lib via shared/export/drawing.ts.
     const doc = await PDFDocument.load(new Uint8Array(await pdf.arrayBuffer()));
-    expect(doc.getPageCount()).toBe(2);
+    // Drawing, exploded view (#33), cut list.
+    expect(doc.getPageCount()).toBe(3);
     expect(doc.getTitle()).toBe("Build sheet: Platform A");
     expect(doc.getSubject()).toMatch(/^EXACT/);
     const keywords = doc.getKeywords() ?? "";
     expect(keywords).toContain("provenance:exact");
     expect(keywords).toContain("scale:1:20");
+    expect(keywords).toMatch(/exploded-scale:1:\d+/);
     expect(keywords).toContain("take:");
     expect(keywords).toContain("unchecked-dimension:overall_depth");
     expect(keywords).not.toContain("unchecked-dimension:overall_width");
+    // STEP (#33): written in the Worker from the exact primitives, millimetres, Z up.
     const step = await requestAs(user, sheetUrl("platform-a", ".step"));
-    expect(step.status).toBe(404);
-    expect(((await step.json()) as any).available).toBe(false);
+    expect(step.status).toBe(200);
+    expect(step.headers.get("content-type")).toBe("model/step");
+    const text = await step.text();
+    expect(text.startsWith("ISO-10303-21;")).toBe(true);
+    expect(text).toContain("AUTOMOTIVE_DESIGN");
+    expect(text).toContain("SI_UNIT(.MILLI.,.METRE.)");
+    expect((text.match(/MANIFOLD_SOLID_BREP\(/g) ?? []).length).toBe(sheet.primitives.length);
+    expect((text.match(/ADVANCED_FACE\(/g) ?? []).length).toBe(6 * sheet.primitives.length);
+    expect(text).toMatch(/unchecked dimension/);
+    expect(sheet.step.available).toBe(true);
   });
 
   it("creates no queue message or generation job", async () => {
@@ -358,5 +371,59 @@ describe("build sheet routes", () => {
       dimensions: [],
     });
     expect(text.split("\r\n")[0]).toBe('# Cut list,"A, B",P,Geometry: visual only,Lengths in mm');
+  });
+});
+
+describe("STEP writer (#33)", () => {
+  it("writes closed boxes in millimetres with Z up and outward faces", () => {
+    const text = stepFile({
+      name: "Deck's piece",
+      primitives: [{ name: "Deck", center: { x: 0, y: 0.95, z: 1.5 }, size: { width: 4, depth: 3, height: 0.1 } }],
+      timestamp: "2026-12-07T00:00:00",
+    });
+    // Apostrophes are doubled in Part 21 strings.
+    expect(text).toContain("'Deck''s piece'");
+    // x stays x, depth (z) becomes Y, up (y) becomes Z: corners (-2000,0,900) and (2000,3000,1000).
+    expect(text).toContain("CARTESIAN_POINT('',(-2000.,0.,900.))");
+    expect(text).toContain("CARTESIAN_POINT('',(2000.,3000.,1000.))");
+    // Twelve edges, each used by two faces in opposite senses.
+    const edges = text.match(/EDGE_CURVE\(/g) ?? [];
+    expect(edges.length).toBe(12);
+    const senses = (text.match(/ORIENTED_EDGE\('',\*,\*,#\d+,\.(T|F)\.\)/g) ?? []).map((m) => m.endsWith(".T.)"));
+    expect(senses.filter(Boolean).length).toBe(12);
+    expect(senses.filter((x) => !x).length).toBe(12);
+    // Every entity reference resolves.
+    const ids = new Set(Array.from(text.matchAll(/^#(\d+)=/gm), (m) => m[1]));
+    for (const m of text.matchAll(/#(\d+)/g)) expect(ids.has(m[1])).toBe(true);
+  });
+  it("formats reals with a decimal point and no negative zero", () => {
+    expect(stepReal(4000)).toBe("4000.");
+    expect(stepReal(-0)).toBe("0.");
+    expect(stepReal(12.5)).toBe("12.5");
+  });
+});
+
+describe("exploded view shapes (#33)", () => {
+  it("draws every cut-list part flat at scale with its balloon number and quantity", () => {
+    const o: SceneObjectInput = { id: "p", parentId: null, name: "P", group: "set", role: "", kind: "platform",
+      params: { deckThickness: 0.05 }, position: { x: 0, y: 0.5, z: 0 }, size: { width: 4, depth: 3, height: 1 },
+      rotation: { x: 0, y: 0, z: 0 }, status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false } as SceneObjectInput;
+    const t = TEMPLATES.platform(o as any);
+    const shapes = explodedShapes({ ...t, parts: t.parts }, 50);
+    const texts = shapes.filter((s) => s.type === "text").map((s) => (s as any).text as string);
+    expect(texts.some((x) => x.startsWith("EXPLODED ASSEMBLY"))).toBe(true);
+    expect(texts.some((x) => x.startsWith("PARTS LAID FLAT"))).toBe(true);
+    for (const part of t.parts) {
+      expect(texts).toContain(String(part.partNo));
+      expect(texts.some((x) => x.startsWith(`x${part.quantity}  ${Math.round(part.lengthM * 1000)} x`))).toBe(true);
+      // A closed four-point rectangle exactly length x width (metres) for the part.
+      expect(
+        shapes.some((s) => {
+          if (s.type !== "poly" || !s.closed || s.points.length !== 4) return false;
+          const xs = s.points.map((p) => p.x), ys = s.points.map((p) => p.y);
+          return Math.abs(Math.max(...xs) - Math.min(...xs) - part.lengthM) < 1e-9 && Math.abs(Math.max(...ys) - Math.min(...ys) - part.widthM) < 1e-9;
+        }),
+      ).toBe(true);
+    }
   });
 });

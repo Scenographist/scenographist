@@ -31,6 +31,8 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
 
 const Studio = lazy(() => import("@/pages/studio"));
+// Development-only component gallery (#4); tree-shaken from production builds.
+const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 const ReviewPage = lazy(() => import("@/pages/review"));
 
 interface HeaderActions {
@@ -212,6 +214,15 @@ function AppContent() {
         </Suspense>
         <Toaster />
       </ErrorBoundary>
+    );
+  }
+
+  // The gallery needs no account: it renders only shared components.
+  if (GalleryPage && /^\/dev\/gallery\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <GalleryPage />
+      </Suspense>
     );
   }
 

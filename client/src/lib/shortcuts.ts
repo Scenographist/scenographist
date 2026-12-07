@@ -43,8 +43,9 @@ export function useShortcut(command: Shortcut) {
   );
 }
 export function handleShortcut(e: KeyboardEvent) {
-  const target = e.target as HTMLElement | null;
-  const typing = target?.closest(
+  // A key event can target window or document, which have no closest().
+  const target = e.target as Partial<HTMLElement> | null;
+  const typing = target?.closest?.(
     "input,textarea,select,[contenteditable=true],[role=combobox]",
   );
   const key = [
@@ -63,4 +64,9 @@ export function handleShortcut(e: KeyboardEvent) {
     e.preventDefault();
     match.run();
   }
+}
+
+/** How a key is shown in the palette, the overlay and the gallery. */
+export function formatKey(key: string) {
+  return key ? key.replace("mod", "⌘ / Ctrl") : "";
 }

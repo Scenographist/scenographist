@@ -57,16 +57,6 @@ const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ classN
   { id: "data", label: "Data Controls", icon: Database },
 ];
 
-const colorPresets = [
-  { name: "Default Blue", primary: "217 91% 60%", accent: "174 72% 56%" },
-  { name: "Emerald", primary: "160 84% 39%", accent: "158 64% 52%" },
-  { name: "Rose", primary: "346 77% 49%", accent: "340 75% 55%" },
-  { name: "Amber", primary: "38 92% 50%", accent: "43 96% 56%" },
-  { name: "Violet", primary: "263 70% 50%", accent: "258 90% 66%" },
-  { name: "Cyan", primary: "189 94% 43%", accent: "186 94% 41%" },
-  { name: "Orange", primary: "25 95% 53%", accent: "21 90% 48%" },
-  { name: "Slate", primary: "215 20% 65%", accent: "215 25% 27%" },
-];
 
 const languages = [
   { code: "en", name: "English", native: "English" },
@@ -125,14 +115,6 @@ const plans = [
   },
 ];
 
-function isValidHSL(value: string): boolean {
-  const parts = value.trim().split(/\s+/);
-  if (parts.length !== 3) return false;
-  const h = parseFloat(parts[0]);
-  const s = parseFloat(parts[1]);
-  const l = parseFloat(parts[2]);
-  return !isNaN(h) && !isNaN(s) && !isNaN(l) && h >= 0 && h <= 360 && s >= 0 && s <= 100 && l >= 0 && l <= 100;
-}
 
 export default function SettingsPage() {
   const [, setLocation] = useLocation();
@@ -147,119 +129,38 @@ export default function SettingsPage() {
   const [improveModel, setImproveModel] = useState(false);
   const [personalizeWithHistory, setPersonalizeWithHistory] = useState(false);
   const [allowChatSharing, setAllowChatSharing] = useState(true);
-  const [selectedColorPreset, setSelectedColorPreset] = useState(0);
-  const [customPrimary, setCustomPrimary] = useState("");
-  const [customAccent, setCustomAccent] = useState("");
   const [interfaceDensity, setInterfaceDensity] = useState<"compact" | "default" | "comfortable">("default");
   const [selectedLanguage, setSelectedLanguage] = useState("en");
   const [currentPlan, setCurrentPlan] = useState("concept");
 
   useEffect(() => {
-    const storedPreset = localStorage.getItem("color-preset");
-    const storedCustomPrimary = localStorage.getItem("custom-primary");
-    const storedCustomAccent = localStorage.getItem("custom-accent");
     const storedLanguage = localStorage.getItem("language");
     
     if (storedLanguage) {
       setSelectedLanguage(storedLanguage);
     }
     
-    if (storedCustomPrimary || storedCustomAccent) {
-      if (storedCustomPrimary) {
-        setCustomPrimary(storedCustomPrimary);
-        document.documentElement.style.setProperty("--primary", storedCustomPrimary);
-      }
-      if (storedCustomAccent) {
-        setCustomAccent(storedCustomAccent);
-        document.documentElement.style.setProperty("--accent", storedCustomAccent);
-      }
-      setSelectedColorPreset(-1);
-    } else if (storedPreset) {
-      try {
-        const preset = JSON.parse(storedPreset);
-        const index = colorPresets.findIndex(p => p.primary === preset.primary && p.accent === preset.accent);
-        if (index !== -1) {
-          setSelectedColorPreset(index);
-        }
-        document.documentElement.style.setProperty("--primary", preset.primary);
-        document.documentElement.style.setProperty("--accent", preset.accent);
-      } catch {}
-    }
+    // Colour overrides were removed (house rules: mint is fixed). Clear any
+    // value an earlier version stored so it cannot linger.
+    for (const key of ["color-preset", "custom-primary", "custom-accent"]) localStorage.removeItem(key);
+    document.documentElement.style.removeProperty("--primary");
+    document.documentElement.style.removeProperty("--accent");
   }, []);
+
+  const resetToDefaults = () => {
+    setTheme("dark");
+    setInterfaceDensity("default");
+    setWrapLongLines(false);
+    setShowConversationPreviews(true);
+    setEnableStarryBackground(true);
+    toast({ title: "Reset complete", description: "Appearance is back to the defaults." });
+  };
 
   const handleClose = () => {
     setOpen(false);
     setTimeout(() => setLocation("/dashboard"), 150);
   };
 
-  const applyColorPreset = (index: number) => {
-    setSelectedColorPreset(index);
-    const preset = colorPresets[index];
-    document.documentElement.style.setProperty("--primary", preset.primary);
-    document.documentElement.style.setProperty("--accent", preset.accent);
-    localStorage.setItem("color-preset", JSON.stringify(preset));
-    setCustomPrimary("");
-    setCustomAccent("");
-    localStorage.removeItem("custom-primary");
-    localStorage.removeItem("custom-accent");
-  };
-
-  const applyCustomColors = () => {
-    const primaryValid = isValidHSL(customPrimary);
-    const accentValid = isValidHSL(customAccent);
-    
-    if (!primaryValid && customPrimary.trim()) {
-      toast({
-        title: "Invalid Primary Color",
-        description: "Please enter a valid HSL value (e.g., 217 91% 60%)",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    if (!accentValid && customAccent.trim()) {
-      toast({
-        title: "Invalid Accent Color",
-        description: "Please enter a valid HSL value (e.g., 174 72% 56%)",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    if (primaryValid) {
-      document.documentElement.style.setProperty("--primary", customPrimary.trim());
-      localStorage.setItem("custom-primary", customPrimary.trim());
-    }
-    if (accentValid) {
-      document.documentElement.style.setProperty("--accent", customAccent.trim());
-      localStorage.setItem("custom-accent", customAccent.trim());
-    }
-    
-    if (primaryValid || accentValid) {
-      localStorage.removeItem("color-preset");
-      setSelectedColorPreset(-1);
-      toast({
-        title: "Colors Applied",
-        description: "Your custom colors have been applied.",
-      });
-    }
-  };
-
-  const resetToDefaults = () => {
-    setSelectedColorPreset(0);
-    const defaultPreset = colorPresets[0];
-    document.documentElement.style.setProperty("--primary", defaultPreset.primary);
-    document.documentElement.style.setProperty("--accent", defaultPreset.accent);
-    localStorage.setItem("color-preset", JSON.stringify(defaultPreset));
-    setCustomPrimary("");
-    setCustomAccent("");
-    localStorage.removeItem("custom-primary");
-    localStorage.removeItem("custom-accent");
-    toast({
-      title: "Reset Complete",
-      description: "Colors have been reset to defaults.",
-    });
-  };
 
   const handleLanguageChange = (code: string) => {
     setSelectedLanguage(code);
@@ -480,75 +381,15 @@ export default function SettingsPage() {
             
             <Separator />
             
-            <div className="space-y-3">
-              <Label className="text-base font-medium">Color Theme</Label>
-              <p className="text-sm text-muted-foreground">
-                Choose a color palette that matches your style
+            <div className="space-y-1">
+              <Label className="text-base font-medium">Accent</Label>
+              <p className="text-sm text-muted-foreground" data-testid="text-accent-rule">
+                Mint marks the primary action and the current selection only. It is not configurable.
               </p>
-              <div className="grid grid-cols-2 gap-3">
-                {colorPresets.map((preset, index) => (
-                  <Button
-                    key={preset.name}
-                    variant={selectedColorPreset === index ? "default" : "outline"}
-                    size="lg"
-                    className="justify-start gap-3"
-                    onClick={() => applyColorPreset(index)}
-                    data-testid={`button-color-${preset.name.toLowerCase().replace(" ", "-")}`}
-                  >
-                    <div 
-                      className="h-5 w-5 rounded-full shrink-0 border" 
-                      style={{ backgroundColor: `hsl(${preset.primary})` }}
-                      data-testid={`swatch-color-${preset.name.toLowerCase().replace(" ", "-")}`}
-                    />
-                    <span className="text-sm">{preset.name}</span>
-                  </Button>
-                ))}
-              </div>
             </div>
-            
+
             <Separator />
-            
-            <div className="space-y-3">
-              <Label className="text-base font-medium">Custom Colors</Label>
-              <p className="text-sm text-muted-foreground">
-                Fine-tune your UI with custom HSL values
-              </p>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="primary-color" className="text-sm">Primary Color (HSL)</Label>
-                  <Input
-                    id="primary-color"
-                    placeholder="217 91% 60%"
-                    value={customPrimary}
-                    onChange={(e) => setCustomPrimary(e.target.value)}
-                    className="font-mono text-sm"
-                    data-testid="input-primary-color"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="accent-color" className="text-sm">Accent Color (HSL)</Label>
-                  <Input
-                    id="accent-color"
-                    placeholder="174 72% 56%"
-                    value={customAccent}
-                    onChange={(e) => setCustomAccent(e.target.value)}
-                    className="font-mono text-sm"
-                    data-testid="input-accent-color"
-                  />
-                </div>
-              </div>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={applyCustomColors}
-                data-testid="button-apply-colors"
-              >
-                Apply Custom Colors
-              </Button>
-            </div>
-            
-            <Separator />
-            
+
             <div className="space-y-3">
               <Label className="text-base font-medium">Interface Density</Label>
               <div className="grid grid-cols-3 gap-2">

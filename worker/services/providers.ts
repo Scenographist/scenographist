@@ -37,6 +37,22 @@ export const providers = {
     checkedOn: "2026-12-04",
     doc: "World Labs World API",
   },
+  // Workers AI text model behind the brief breakdown (#6). Shipped before the
+  // register, so it keeps running while its row is unconfirmed.
+  workersai: {
+    termsStatus: "unconfirmed",
+    checkedOn: "2026-12-04",
+    doc: "Workers AI models",
+    shipped: true,
+  },
+  // Mistral Small 3.1 on Workers AI reads reference images for the breakdown
+  // (#6). Its licence page could not be read at source, so it stays off until
+  // this row is confirmed; references are stored only until then.
+  "workersai-vision": {
+    termsStatus: "unconfirmed",
+    checkedOn: "2026-12-07",
+    doc: "Workers AI vision model (Mistral Small 3.1)",
+  },
 } as const satisfies Record<string, ProviderEntry>;
 
 export type ProviderId = keyof typeof providers;

@@ -11,6 +11,7 @@ import { getSheet, setDimensionChecked, STEP_UNAVAILABLE_REASON, type ReadySheet
 import { rebuildExact, rebuildSchema } from "../services/buildsheet/rebuild";
 import { cutListCsv } from "../services/buildsheet/csv";
 import { drawingPdf } from "../services/buildsheet/drawing";
+import { stepFile } from "../services/buildsheet/step";
 import { ApiError } from "../lib/errors";
 import "../services/buildsheet/register";
 
@@ -77,8 +78,19 @@ routes.get(`${base}.pdf`, async (c) => {
 });
 
 routes.get(`${base}.step`, async (c) => {
-  await readySheet(c);
-  return c.json({ error: STEP_UNAVAILABLE_REASON, available: false }, 404);
+  const sheet = await readySheet(c);
+  if (!sheet.step.available) return c.json({ error: STEP_UNAVAILABLE_REASON, available: false }, 404);
+  const body = stepFile({
+    name: sheet.piece.name,
+    primitives: sheet.primitives,
+    timestamp: new Date().toISOString().slice(0, 19),
+    description: `${sheet.scene.title} / ${sheet.piece.name} / take ${sheet.takeName ?? "-"} / ${sheet.uncheckedCount} unchecked dimension(s)`,
+  });
+  return c.body(body, 200, {
+    "Content-Type": "model/step",
+    "Content-Disposition": `attachment; filename="${fileName(sheet, "step")}"`,
+    "Cache-Control": "private, no-store",
+  });
 });
 
 export default routes;

@@ -1149,8 +1149,8 @@ export default function ProjectDetail() {
                     ))}
                     {sendMessageMutation.isPending && (
                       <div className="flex gap-4">
-                        <div className="h-8 w-8 shrink-0 rounded-full bg-accent/20 flex items-center justify-center">
-                          <Sparkles className="h-4 w-4 text-accent" />
+                        <div className="h-8 w-8 shrink-0 rounded-full bg-muted flex items-center justify-center">
+                          <Sparkles className="h-4 w-4 text-muted-foreground" />
                         </div>
                         <div className="flex flex-col gap-2 max-w-[80%]">
                           <div className="rounded-lg px-4 py-3 bg-card border">
@@ -1410,7 +1410,7 @@ export default function ProjectDetail() {
                       size="icon"
                       disabled={!message.trim() || sendMessageMutation.isPending}
                       onClick={handleSubmit}
-                      className="rounded-full shrink-0 h-8 w-8 bg-accent/20 text-accent hover:bg-accent/30 border-0"
+                      className="rounded-full shrink-0 h-8 w-8 bg-muted text-foreground hover:bg-accent border-0"
                       data-testid="button-send"
                     >
                       {sendMessageMutation.isPending ? (

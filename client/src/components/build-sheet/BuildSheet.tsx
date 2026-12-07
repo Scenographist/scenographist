@@ -59,7 +59,7 @@ export interface ReadySheet {
   dimensions: Dim[];
   uncheckedCount: number;
   totals: { sheetAreaM2: number; sheets: number; sheetSize: string; weightKg: number };
-  step: { available: false; reason: string };
+  step: { available: true; format: string; units: string; note: string } | { available: false; reason: string };
 }
 export type Sheet =
   | ReadySheet
@@ -127,9 +127,13 @@ export function BuildSheet({ sceneId, objectId, onSceneChanged }: BuildSheetProp
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline" size="sm"><a href={`${base}.pdf`} download>Drawing (PDF)</a></Button>
           <Button asChild variant="outline" size="sm"><a href={`${base}.csv`} download>Cut list (CSV)</a></Button>
-          <Button variant="outline" size="sm" disabled title={sheet.step.reason}>STEP unavailable</Button>
+          {sheet.step.available ? (
+            <Button asChild variant="outline" size="sm"><a href={`${base}.step`} download>Solid (STEP)</a></Button>
+          ) : (
+            <Button variant="outline" size="sm" disabled title={sheet.step.reason}>STEP unavailable</Button>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground">STEP: {sheet.step.reason}</p>
+        <p className="text-xs text-muted-foreground">STEP: {sheet.step.available ? sheet.step.note : sheet.step.reason}</p>
       </div>
       <aside className="space-y-4">
         <TitleBlock sheet={sheet} />

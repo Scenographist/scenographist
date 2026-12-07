@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneOp } from "@shared/scene";
 import { PartList, partParams } from "./part-view";
@@ -29,6 +29,7 @@ export function Outliner({
   hovered?: string | null;
   onHover?: (id: string | null) => void;
 }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const isolatedObject = isolated
     ? scene.objects.find((o) => o.id === isolated)
     : undefined;
@@ -55,64 +56,68 @@ export function Outliner({
       className="p-3 overflow-auto h-full font-mono text-xs"
     >
       {header}
-      {(["set", "props", "people", "lights", "cameras", "world"] as const).map(
-        (group) => (
-          <section key={group} className="mb-5">
-            <h3 className="uppercase tracking-wider text-muted-foreground mb-2">
-              {group}
-            </h3>
-            {scene.objects
-              .filter((o) => o.group === group)
-              .map((o) => (
+      {(["set", "props", "people", "lights", "cameras", "world"] as const).map((group) => {
+        const objects = scene.objects.filter((o) => o.group === group);
+        const ids = new Set(objects.map((o) => o.id));
+        const children = new Map<string | null, typeof objects>();
+        for (const object of objects) {
+          const parent = object.parentId && ids.has(object.parentId) ? object.parentId : null;
+          const siblings = children.get(parent) ?? [];
+          siblings.push(object);
+          children.set(parent, siblings);
+        }
+        const rows = (parent: string | null, depth: number): ReactNode =>
+          children.get(parent)?.map((o) => {
+            const hasChildren = children.has(o.id);
+            const expanded = !collapsed.has(o.id);
+            return (
+              <div key={o.id} role="treeitem" aria-level={depth + 1}
+                aria-selected={selected.includes(o.id)}
+                aria-expanded={hasChildren ? expanded : undefined}>
                 <div
-                  key={o.id}
                   className={`flex items-center gap-1 py-1 border-l-2 ${selected.includes(o.id) ? "border-primary bg-primary/10" : "border-transparent"}`}
-                  style={{ paddingLeft: o.parentId ? 16 : 4 }}
+                  style={{ paddingLeft: depth * 16 + 4 }}
                 >
+                  {hasChildren ? (
+                    <button aria-label={`${expanded ? "Collapse" : "Expand"} ${o.name}`}
+                      onClick={() => setCollapsed((current) => {
+                        const next = new Set(current);
+                        if (next.has(o.id)) next.delete(o.id); else next.add(o.id);
+                        return next;
+                      })}>
+                      {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+                  ) : <span className="w-3 shrink-0" />}
                   <button
                     aria-label={o.name}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
-                    onDoubleClick={() =>
-                      o.kind !== "part" && onIsolate?.(o.id)
-                    }
+                    onDoubleClick={() => o.kind !== "part" && onIsolate?.(o.id)}
                   >
                     <StatusDot status={o.status} />
-                    <span className="truncate">
-                      {o.kind === "part" ? partParams(o).name : o.name}
-                    </span>
+                    <span className="truncate">{o.kind === "part" ? partParams(o).name : o.name}</span>
                   </button>
-                  <button
-                    aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`}
-                    disabled={disabled}
-                    onClick={() =>
-                      onEdit([
-                        { type: "set visible", id: o.id, visible: !o.visible },
-                      ])
-                    }
-                  >
+                  <button aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`} disabled={disabled}
+                    onClick={() => onEdit([{ type: "set visible", id: o.id, visible: !o.visible }])}>
                     {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
                   </button>
-                  <button
-                    aria-label={`${o.locked ? "Unlock" : "Lock"} ${o.name}`}
-                    disabled={disabled}
-                    onClick={() =>
-                      onEdit([
-                        { type: "set locked", id: o.id, locked: !o.locked },
-                      ])
-                    }
-                    className="ml-1"
-                  >
+                  <button aria-label={`${o.locked ? "Unlock" : "Lock"} ${o.name}`} disabled={disabled}
+                    onClick={() => onEdit([{ type: "set locked", id: o.id, locked: !o.locked }])} className="ml-1">
                     {o.locked ? <Lock size={13} /> : <Unlock size={13} />}
                   </button>
                 </div>
-              ))}
-            {!scene.objects.some((o) => o.group === group) && (
-              <span className="text-muted-foreground/60">No objects</span>
-            )}
+                {hasChildren && expanded && <div role="group">{rows(o.id, depth + 1)}</div>}
+              </div>
+            );
+          });
+        return (
+          <section key={group} className="mb-5">
+            <h3 className="uppercase tracking-wider text-muted-foreground mb-2">{group}</h3>
+            <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>
+            {!objects.length && <span className="text-muted-foreground/60">No objects</span>}
           </section>
-        ),
-      )}
+        );
+      })}
     </nav>
   );
 }
