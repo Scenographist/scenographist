@@ -1,0 +1,29 @@
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import { spawn } from 'node:child_process';
+
+// A disposable local-only Worker: no AI binding, no secrets file, no production
+// D1/R2 data, no writes to the repository's tracked .wrangler runtime artifacts.
+const root = resolve(import.meta.dirname, '..');
+const temporary = await mkdtemp(join(tmpdir(), 'scenographist-e2e-'));
+const configPath = join(temporary, 'wrangler.toml');
+const statePath = join(temporary, 'state');
+let config = await readFile(join(root, 'wrangler.toml'), 'utf8');
+config = config
+  .replace(/\[ai\]\s*\nbinding = "AI"\s*\n/, '')
+  .replace('main = "worker/index.ts"', `main = ${JSON.stringify(join(root, 'worker/index.ts'))}`)
+  .replace('directory = "dist/public"', `directory = ${JSON.stringify(join(root, 'dist/public'))}`)
+  .replace('migrations_dir = "migrations"', `migrations_dir = ${JSON.stringify(join(root, 'migrations'))}`)
+  .replace('[vars]', '[vars]\nSESSION_SECRET = "local-e2e-only-not-a-production-secret"');
+await writeFile(configPath, config);
+const wrangler = join(root, 'node_modules/wrangler/bin/wrangler.js');
+const environment = { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: join(temporary, 'logs') };
+const migrate = spawn(process.execPath, [wrangler, 'd1', 'migrations', 'apply', 'scenographist', '--local', '--config', configPath, '--persist-to', statePath], { cwd: root, env: environment, stdio: 'inherit' });
+const migrationCode = await new Promise((resolve) => migrate.once('exit', resolve));
+if (migrationCode !== 0) { await rm(temporary, { recursive: true, force: true }); process.exit(1); }
+const server = spawn(process.execPath, [wrangler, 'dev', '--local', '--config', configPath, '--persist-to', statePath, '--ip', '127.0.0.1', '--port', '4180', '--inspector-port', '0'], { cwd: root, env: environment, stdio: 'inherit' });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));
+const code = await new Promise((resolve) => server.once('exit', resolve));
+await rm(temporary, { recursive: true, force: true });
+process.exit(code ?? 0);

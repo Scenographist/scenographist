@@ -805,6 +805,10 @@ export function validateScene(scene: Scene): SceneViolation[] {
     const box = objectBox(o),
       b = scene.bounds,
       eps = 1e-7;
+    if (![...Object.values(box.min), ...Object.values(box.max)].every(Number.isFinite)) {
+      add("non-finite", "Transform produces non-finite world bounds", o.id);
+      continue;
+    }
     if (
       kindRegistry.get(o.kind)?.bounds &&
       (box.min.x < -b.width / 2 - eps ||

@@ -76,6 +76,28 @@ export function Inspector({
         id: object.id,
         name,
       }))}
+      {field("Role", object.role, (role) => ({ type: "set role", id: object.id, role }))}
+      <label className="block text-xs">
+        Parent
+        <select aria-label="Parent" value={object.parentId ?? ""}
+          disabled={disabled || object.locked || blockoutSettings(scene).structureLocked}
+          className="w-full border bg-background p-2"
+          onChange={(e) => onEdit([{ type: "reparent", id: object.id, parentId: e.target.value || null }])}>
+          <option value="">Scene root</option>
+          {scene.objects.filter((candidate) => {
+            // A descendant cannot become this object's parent.
+            const seen = new Set<string>();
+            let current: SceneObject | undefined = candidate;
+            while (current && !seen.has(current.id)) {
+              if (current.id === object.id) return false;
+              seen.add(current.id);
+              current = scene.objects.find((o) => o.id === current?.parentId);
+            }
+            return true;
+          }).map((parent) => <option key={parent.id} value={parent.id}>{parent.name}</option>)}
+        </select>
+        <span className="text-muted-foreground">Positions stay in world metres.</span>
+      </label>
       <label className="block text-xs">
         Status
         <select
