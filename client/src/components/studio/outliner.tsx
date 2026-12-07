@@ -16,6 +16,7 @@ export function Outliner({
   hovered,
   onHover,
   header,
+  onAddWorld,
 }: {
   /** Add one empty World through the workspace edit path. */
   onAddWorld?: () => void;

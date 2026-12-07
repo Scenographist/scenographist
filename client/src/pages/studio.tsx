@@ -22,6 +22,7 @@ import {
   type CommandRailHandle,
 } from "@/components/studio/command-rail";
 import type { ViewportExtras } from "@/components/studio/viewport";
+import { newWorldObject } from "@shared/world";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
@@ -350,6 +351,11 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  const addWorld = () => {
+    const worldId = `world-${crypto.randomUUID()}`;
+    edit([{ type: "add", object: newWorldObject(worldId, scene.bounds) }]);
+    setSelected([worldId]);
+  };
   const dressProgress = mode === "Dress" ? progress : undefined;
   const extras: ViewportExtras | undefined =
     dressProgress && ghosts
@@ -599,6 +605,7 @@ export default function Studio() {
               <Outliner
                 scene={scene}
                 header={outlinerHeader}
+                onAddWorld={addWorld}
                 selected={selected}
                 onSelect={choose}
                 onEdit={(ops) => void query.edit(ops)}
