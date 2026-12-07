@@ -4,13 +4,14 @@ The house rules for every Scenographist screen, the token table, and where the s
 
 ## Status of the source design
 
-The rules below are prompt 0 ("House rules") from #4. The tokens are meant to be read from the "Scenographist — Platform" canvas in Claude Design. **That canvas has not been reachable from any session that worked on this repository**, so:
+The rules below are prompt 0 ("House rules") from #4. Token values come from the "Scenographist - Platform" canvas in Claude Design:
 
-- Claude Design's reply to prompt 0 has not been attached to #4.
-- The token values below are the values in the repository (`client/src/index.css`, `tailwind.config.ts`, `client/index.html`). They have **not** been compared with the canvas. Each row says so.
-- Prompt 18 (component sheet and audit) has not been run. The gallery at `/dev/gallery` follows the component list in prompt 18 for the components that exist in the client.
-
-When someone with access to the canvas records the values, replace the "Repository value" column and remove the "not verified" notes.
+- **Measured.** On 2026-12-07, S01 measured computed styles from the canvas's Platform v3 page in a signed-in browser and posted them on #4: ground, panel, text, mint, primary-button radius and the hairline border. They are marked "measured" below.
+- **Repository decision.** Every other value is a repository decision that has not been measured. These rows are marked so.
+- **Not done yet.**
+  - Claude Design's reply to prompt 0 has not been attached to #4. The "Scenographist Next Stage" project shows 0 of 19 prompts run.
+  - Prompt 18 (component sheet and audit) has not been run. The gallery at `/dev/gallery` follows prompt 18's component list for the components that exist in the client.
+  - Platform v3 still shows the original single-model Studio, so it has no artboards for the scene workspace or the later feature prompts.
 
 ## House rules
 
@@ -33,20 +34,25 @@ When someone with access to the canvas records the values, replace the "Reposito
 
 All colours are HSL channel triples used as `hsl(var(--token))`. The dark theme is the default.
 
-| Token | Repository value (dark) | Use | Verified against canvas |
+| Token | Value (dark) | Use | Source |
 | --- | --- | --- | --- |
-| `--background` | `220 15% 8%` | Ground | not verified |
-| `--card`, `--popover` | `220 15% 11%` | Raised surfaces | not verified |
-| `--border` | `220 13% 18%` | Hairline borders | not verified |
-| `--primary` | `174 62% 47%` | Mint: the primary action and the current selection | not verified |
-| `--ring` | `174 62% 47%` | Focus ring, which marks the current selection | not verified |
-| `--accent` | `220 15% 16%` | Neutral hover surface for menus and lists. It is not mint. | n/a (repository decision) |
-| `--destructive` | `0 72% 51%` | Errors and destructive actions | not verified |
-| Radii | `sm` 2 px, `md` 3 px, `lg` and `xl` 4 px | Button and Input use `md`; Card uses `lg` | range from prompt 0 |
-| Interface font | JetBrains Mono (`--font-mono`), set on `body` | All interface text | not verified |
-| Display font | Source Serif 4 (`--font-serif`) | Display lines, via `font-serif` | not verified |
-| Interface sizes | `text-xs` 11 px, `text-sm` 12.5 px (the `body` default) | Interface text | range from prompt 0 |
-| Status dots | blockout `220 9% 55%`, draft `38 92% 55%`, final `210 20% 93%` | `StatusDot` | n/a (repository decision) |
+| `--background` | `210 22% 3.5%` = `#07090b` | Ground | measured (body) |
+| `--card`, `--popover`, `--sidebar` | `210 23% 5.1%` = `#0a0d10` | Panels | measured (parameters panel) |
+| `--foreground` | `210 14% 91.4%` = `#e6e9ec` | Interface text | measured |
+| `--border` | `210 7% 11.4%` | Hairline: `rgba(255,255,255,0.08)` over the ground, stored opaque because Tailwind's `border-border` takes an HSL triple | measured (as rgba) |
+| `--primary`, `--ring` | `164.3 91.1% 64.7%` = `#53f7cc` | Mint: the primary action and the current selection | measured (Generate button) |
+| `--primary-foreground` | `210 22% 3.5%` = `#07090b` | Text on mint | measured (Generate label) |
+| `--accent`, `--secondary` | `210 15% 10%` | Neutral hover surface for menus and lists. It is not mint. | repository decision |
+| `--muted` / `--muted-foreground` | `210 15% 8%` / `210 9% 55%` | Quiet surfaces and secondary text | repository decision |
+| `--input` | `210 7% 14%` | Field borders | repository decision |
+| `--destructive` | `0 72% 51%` | Errors and destructive actions | repository decision |
+| Radii | `sm` 3 px; `md`, `lg` and `xl` 4 px | Button, Input, Badge and Card | measured (Generate button, 4 px) |
+| Interface font | JetBrains Mono (`--font-mono`) at 12.5 px, set on `body` | All interface text | measured |
+| Display font | Source Serif 4 (`--font-serif`) | Display lines, via `font-serif` | not measured |
+| Interface sizes | `text-xs` 11 px, `text-sm` 12.5 px | Interface text | 12.5 px measured; 11 px from prompt 0 |
+| Status dots | blockout `210 9% 55%`, draft `38 92% 55%`, final `210 14% 91.4%` | `StatusDot` | repository decision |
+
+The light theme keeps its earlier values. It is not part of the canvas.
 
 Inter is still loaded in `client/index.html` because older chat screens use `font-sans`. Remove it once those screens have been audited.
 
@@ -58,6 +64,25 @@ These are recorded so they can be reversed. They are not approved by the design 
 2. **Colour overrides.** The colour presets and custom HSL fields were removed from Settings, and stored overrides are cleared. A user can no longer change `--primary` or `--accent`, so mint means only one thing.
 3. **The "final" status dot.** Prompt 1 colours the final dot mint, but prompt 0 limits mint to the primary action and the selection. Prompt 0 wins here, and the final dot is the foreground colour. Change `status.final` in `tailwind.config.ts` if the design owner decides otherwise.
 4. **Accent.** In shadcn, `--accent` is the hover surface for menus, selects and command items. It was mint, which put mint on every hover. It is now a neutral surface. Pages that used `text-accent` as a mint highlight now use `text-foreground` or `text-muted-foreground`.
+
+## Audit of older screens (input to prompt 18)
+
+Prompt 18 says to list the differences and not change them yet. These are the places in the merged client that still disagree with the house rules:
+
+- **Hard-coded mint-like green** (`emerald-300/400/500`) used for things other than the primary action or the selection:
+  - `takes/takes-panel.tsx` (the Approved tag)
+  - `lens/film.tsx` (status line)
+  - `lens/games.tsx` (budget bar)
+  - `export/ExportDialog.tsx` ("Built in" status)
+  - `export/live-link-tab.tsx` (connected dot)
+  - `dashboard/scene-card.tsx` (current stage and approved)
+  - `studio/dress.tsx` (triangle budget bar)
+
+  The rule needs either a separate "ok" status colour or neutral styling.
+- **Selection drawn with `emerald-300`** instead of `primary`: `lens/stage.tsx` (table rows) and `lens/arch.tsx` (table rows).
+- **`rounded-full`** on pills and chips: for example the dashboard brief suggestions and `pages/project-detail.tsx`. The rule is radii of 3 to 4 px; status dots and avatars are the exception.
+- **`font-sans` (Inter)** is still used by the older chat screens: `pages/project-detail.tsx`, `pages/voice.tsx` and `pages/draw.tsx`.
+- **Shell.** There is no breadcrumb, clock or bottom status bar in `App.tsx`. The first open question in #4 (rebuild the frame or not) has no answer yet.
 
 ## Where things live
 
