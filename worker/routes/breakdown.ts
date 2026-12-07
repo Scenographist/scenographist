@@ -18,26 +18,44 @@ import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import {
   runBreakdown,
   breakdownPrice,
+  breakdownProvider,
+  recoverBreakdown,
   BREAKDOWN_MODEL,
+  BREAKDOWN_VISION_MODEL,
   type BreakdownModel,
 } from "../services/breakdown";
 import { rateLimit } from "../middleware/rateLimit";
-async function ownedBreakdown(db: D1Database, id: string, userId: string) {
+async function ownedRecord(db: D1Database, id: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM breakdowns WHERE id=? AND user_id=?")
     .bind(id, userId)
     .first<BreakdownRowRecord>();
   if (!row) throw new ApiError(404, "Breakdown not found");
-  return toBreakdown(row);
+  return row;
+}
+async function ownedBreakdown(db: D1Database, id: string, userId: string) {
+  return toBreakdown(await ownedRecord(db, id, userId));
+}
+/** Read, first recovering a run or confirmation an interrupted process left working. */
+async function readBreakdown(env: AppEnv["Bindings"], id: string, userId: string) {
+  const record = await ownedRecord(env.DB, id, userId);
+  if (await recoverBreakdown(env, record)) return ownedBreakdown(env.DB, id, userId);
+  return toBreakdown(record);
 }
 const response = (b: Breakdown) => ({
   ...b,
   summary: breakdownSummary(b.rows, b.fixedDimensions),
-  price: breakdownPrice(),
+  price: breakdownPrice(b.referenceKeys.length),
 });
 export function createBreakdownRoutes(model?: BreakdownModel) {
   const routes = new Hono<AppEnv>();
-  routes.get("/api/breakdowns/price", (c) => c.json(breakdownPrice()));
+  /** Price before any call: ?references=n prices a brief with n reference images. */
+  routes.get("/api/breakdowns/price", (c) => {
+    const n = Number(c.req.query("references") ?? 0);
+    if (!Number.isInteger(n) || n < 0 || n > 6)
+      throw new ApiError(400, "references must be a whole number from 0 to 6");
+    return c.json(breakdownPrice(n));
+  });
   routes.post("/api/breakdowns", rateLimit("RL_GENERATION"), async (c) => {
     const input = await parseBody(
         await c.req.json().catch(() => null),
@@ -74,7 +92,9 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
           palette: [],
           performerCount: 0,
         }),
-        BREAKDOWN_MODEL,
+        breakdownProvider(input.referenceKeys.length) === "workersai-vision"
+          ? BREAKDOWN_VISION_MODEL
+          : BREAKDOWN_MODEL,
         time,
         time,
       )
@@ -82,12 +102,28 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     await runBreakdown(c.env, id, model);
     return c.json(response(await ownedBreakdown(c.env.DB, id, userId)), 201);
   });
+  /**
+   * Run a failed breakdown again with its stored brief. One run at a time: the
+   * row moves from failed to working before the model is called, so a double
+   * click or a second tab gets 409 and is not charged twice.
+   */
+  routes.post("/api/breakdowns/:id/retry", rateLimit("RL_GENERATION"), async (c) => {
+    await parseBody(await c.req.json().catch(() => ({})), z.object({}).strict());
+    const userId = c.get("userId"),
+      current = await readBreakdown(c.env, c.req.param("id"), userId);
+    if (current.status !== "failed")
+      throw new ApiError(409, "Only a failed breakdown can be retried");
+    const claimed = await c.env.DB.prepare(
+      "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
+    )
+      .bind(new Date().toISOString(), current.id, userId)
+      .run();
+    if (!claimed.meta.changes) throw new ApiError(409, "The breakdown is already running");
+    await runBreakdown(c.env, current.id, model);
+    return c.json(response(await ownedBreakdown(c.env.DB, current.id, userId)));
+  });
   routes.get("/api/breakdowns/:id", async (c) =>
-    c.json(
-      response(
-        await ownedBreakdown(c.env.DB, c.req.param("id"), c.get("userId")),
-      ),
-    ),
+    c.json(response(await readBreakdown(c.env, c.req.param("id"), c.get("userId")))),
   );
   routes.patch("/api/breakdowns/:id", async (c) => {
     const current = await ownedBreakdown(
@@ -137,11 +173,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       await c.req.json().catch(() => null),
       z.object({}).strict(),
     );
-    const current = await ownedBreakdown(
-        c.env.DB,
-        c.req.param("id"),
-        c.get("userId"),
-      ),
+    const current = await readBreakdown(c.env, c.req.param("id"), c.get("userId")),
       userId = c.get("userId");
     if (current.status === "confirmed" && current.sceneId)
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
@@ -174,10 +206,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         violations,
       );
     const claimed = await c.env.DB.prepare(
-      "UPDATE breakdowns SET status='working' WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
+      "UPDATE breakdowns SET status='working', updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
     )
       .bind(
-        current.id, userId,
+        new Date().toISOString(), current.id, userId,
         JSON.stringify(current.rows), JSON.stringify(current.header),
       )
       .run();
@@ -195,6 +227,11 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         bounds: layout.bounds,
       });
       sceneId = scene.id;
+      // Recorded before the objects are written, so a crash after this point
+      // is finished or rolled back from the scene (recoverBreakdown).
+      await c.env.DB.prepare("UPDATE breakdowns SET scene_id=? WHERE id=? AND user_id=?")
+        .bind(scene.id, current.id, userId)
+        .run();
       const result = await writeScene(
         c.env,
         userId,
@@ -227,7 +264,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       if (sceneId)
         await sceneRequest(c.env, userId, sceneId, "/delete", "DELETE");
       await c.env.DB.prepare(
-        "UPDATE breakdowns SET status='draft' WHERE id=? AND user_id=?",
+        "UPDATE breakdowns SET status='draft', scene_id=NULL WHERE id=? AND user_id=?",
       )
         .bind(current.id, userId)
         .run();

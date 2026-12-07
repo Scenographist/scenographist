@@ -81,22 +81,47 @@ There is no fallback to free text. The request runs synchronously; status workin
 and the polling read response allow a later move to a queue. Deployed latency,
 failure rate and context-window testing remain outstanding, not measured locally.
 
-References are at most six existing image assets owned by the caller. They are
-stored for later use, not sent to this text model. Source phrases are verified as
-verbatim substrings and offsets recomputed, including after edits. Unverified or
-missing phrases become assumed rows. Confirm expands quantity one object per
-unit, including people, under the 500-object cap. Header performer count is brief
-metadata, not a multiplier for people rows.
+References are at most six existing image assets owned by the caller. With
+references, the breakdown runs on `@cf/mistralai/mistral-small-3.1-24b-instruct`
+(images as data URIs in `image_url`, schema as `guided_json`, per the model
+schema in the Cloudflare docs source), but only once the provider-register row
+`workersai-vision` is confirmed (`worker/services/providers.ts`). Its licence page
+could not be read at source on 2026-12-07, so the row is unconfirmed: references
+are stored, not sent, and the price line says so. PNG, JPEG and WebP up to 5 MB
+each (15 MB in all) are sent; other images are skipped. An element seen only in
+an image has no source phrase, so it is tagged assumed like any other inference.
+Source phrases are verified as verbatim substrings and offsets recomputed,
+including after edits. Unverified or missing phrases become assumed rows. Confirm
+expands quantity one object per unit, including people, under the 500-object
+cap. Header performer count is brief metadata, not a multiplier for people rows.
 
 Deterministic shelf packing assigns positions; model positions are never
 accepted. Without fixed dimensions the footprint is derived from current rows.
 With fixed dimensions a layout which does not fit is refused with violations,
 never partially saved. A scene is created only on confirm. A normal confirmation
 is idempotent after completion; concurrent confirms are refused while working.
-Confirmation's status and scene write span two services: recovery after a process
-crash during confirmation remains a follow-up; no automatic paid retry is made.
-No generation_jobs record, queue message, invented price or credit unit is added.
-`breakdownPrice()` is the sole unavailable-price integration point for #9.
+
+**Price.** `worker/services/pricing.ts` has two breakdown rows: `workersai` 1 credit
+(Llama 3.1 8B; a 4,096-token answer plus a script page is under $0.01) and
+`workersai-vision` 2 credits. `breakdownPrice(referenceCount)` returns credits,
+dollars, minutes and the model; the Brief step, the Dashboard box and the Retry
+button show it before any call, and the row stores `quoted_credits` and the model
+that actually ran. Confirm makes no model call and is shown as 0 credits.
+
+**Retry and recovery.** `POST /api/breakdowns/:id/retry` re-runs a failed
+breakdown; the failed→working claim makes a double submit a 409, not a second
+charge. A row left `working` longer than `STALE_WORKING_MS` (3 minutes) is
+recovered when read (`recoverBreakdown`): an interrupted model run becomes failed
+("interrupted, retry it"); an interrupted confirmation, whose scene id is now
+recorded before the objects are written, is marked confirmed if the scene has
+its objects, otherwise the scene is removed and the breakdown returns to draft.
+No paid call is retried automatically.
+
+The breakdown is not a `generation_jobs` row: it runs on the Workers AI binding,
+not a provider secret and a polled task, so it does not fit the #9 adapter
+contract. Its run fields (model, duration, error, quoted credits) stay on the
+breakdown row. Deployed latency, failure rate and context-window testing remain
+outstanding: they need a deployed preview with the AI binding.
 
 ## Studio and design dependency
 

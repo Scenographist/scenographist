@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SceneCard } from "@/components/dashboard/scene-card";
-import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { disciplineSchema, type Discipline } from "@shared/scene";
@@ -138,8 +138,7 @@ function BriefBox({ projects }: { projects: Project[] }) {
           <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${references.length}/${MAX_REFERENCES}`}
         </Button>
         <div className="ml-auto flex items-center gap-3">
-          {/* Breakdown price: unavailable until #9's price table has a breakdown row. */}
-          <CostLine />
+          <BriefPrice references={references.length} />
           <Button disabled={!brief.trim() || starting || uploading} onClick={() => void start()} data-testid="button-start-breakdown">
             Start breakdown
           </Button>
@@ -290,5 +289,16 @@ export default function Dashboard() {
         )}
       </div>
     </div>
+  );
+}
+
+/** The breakdown price from the price table, shown before Start breakdown. */
+function BriefPrice({ references }: { references: number }) {
+  const { data } = useQuery<BreakdownPrice>({ queryKey: [`/api/breakdowns/price?references=${references}`] });
+  if (!data) return <CostLine state="estimating" />;
+  return (
+    <span title={data.imagesNote ?? undefined} data-testid="brief-price">
+      <CostLine state="known" amount={data.credits} unit={data.unit} />
+    </span>
   );
 }

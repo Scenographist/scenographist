@@ -180,12 +180,17 @@ Creating a project checks the requested `chatType` against the subscription tier
 - `POST /api/breakdowns` — projectId, brief, discipline, up to six referenceKeys, optional fixedDimensions
 - `GET|PATCH /api/breakdowns/:id` — status/summary or edited rows/header
 - `POST /api/breakdowns/:id/confirm` — empty JSON body; one validated batch of exact boxes
-- `GET /api/breakdowns/price` — unavailable until #9 supplies a price
+- `POST /api/breakdowns/:id/retry` — empty JSON body; runs a `failed` breakdown again with its stored brief (409 unless failed)
+- `GET /api/breakdowns/price?references=n` — credits, dollars, minutes and model from the #9 price table (1 credit; 2 when reference images are read)
 
 Breakdowns persist `working`, `draft`, `confirmed` or `failed`. The first model
 call runs in the request; the read route supports polling `working`. Rows with no
 verified verbatim source phrase are marked assumed. Provider/validation failures
-return 503/502, never a free-text fallback.
+return 503/502, never a free-text fallback. A row left `working` for more than
+three minutes by an interrupted process is recovered on the next read: a model
+run becomes `failed`, a confirmation is finished (objects written) or rolled back
+to `draft` (scene removed). Reference images are read by the vision model only
+once its provider-register row is confirmed; until then they are stored only.
 
 Operations: add, remove, move, resize, rotate, rename, reparent, set params,
 set status, set role, set asset, set material, set notes, set visible, set locked,
