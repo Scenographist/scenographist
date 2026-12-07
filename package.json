@@ -10,7 +10,7 @@
     "build:client": "vite build",
     "build:legacy": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
-    "check": "tsc && tsc -p tsconfig.worker.json",
+    "check": "tsc && tsc -p tsconfig.worker.json && tsc -p tsconfig.e2e.json",
     "check:worker": "tsc -p tsconfig.worker.json",
     "deploy": "npm run build:client && wrangler deploy",
     "test": "npm run test:worker && npm run test:client",
@@ -20,7 +20,8 @@
     "db:seed": "wrangler d1 execute scenographist --local --file=seeds/dev.sql",
     "db:push": "drizzle-kit push",
     "test:worker": "vitest run",
-    "test:client": "vitest run --config vitest.client.config.ts"
+    "test:client": "vitest run --config vitest.client.config.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -115,6 +116,7 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@cloudflare/workers-types": "^5.20260821.1",
+    "@playwright/test": "^1.65.2",
     "@replit/vite-plugin-cartographer": "^0.4.4",
     "@replit/vite-plugin-dev-banner": "^0.1.1",
     "@replit/vite-plugin-runtime-error-modal": "^0.0.3",

@@ -33,6 +33,37 @@ import {
 } from "@shared/breakdown";
 import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+/** GET /api/breakdowns/price: one model call, priced from the #9 table. */
+export interface BreakdownPrice {
+  state: "known";
+  credits: number;
+  usd: number;
+  unit: string;
+  minutes: number;
+  model: string;
+  readsImages: boolean;
+  imagesNote: string | null;
+}
+/** The failed breakdown id an error response carries, if any. */
+export function failedBreakdownId(message: string): string | null {
+  const body = message.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body) as { details?: { breakdownId?: unknown } };
+    return typeof parsed.details?.breakdownId === "string" ? parsed.details.breakdownId : null;
+  } catch {
+    return null;
+  }
+}
+/** The readable part of an API error ("502: {json}" → its error text). */
+export function errorText(message: string): string {
+  const body = message.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown };
+    return typeof parsed.error === "string" ? parsed.error : message;
+  } catch {
+    return message;
+  }
+}
 export interface NewSceneInput {
   projectId?: string;
   brief?: string;
@@ -109,6 +140,9 @@ function BreakdownFlow({
     [uploading, setUploading] = useState(false);
   const latest = useRef(breakdown);
   latest.current = breakdown;
+  const { data: price } = useQuery<BreakdownPrice>({
+    queryKey: [`/api/breakdowns/price?references=${references.length}`],
+  });
   const dirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null),
     started = useRef(false);
@@ -180,11 +214,37 @@ function BreakdownFlow({
       setBreakdown(b);
       sessionStorage.setItem(`breakdown-draft:${projectId}`, b.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Breakdown failed");
+      const message = e instanceof Error ? e.message : "Breakdown failed";
+      setError(errorText(message));
+      // The run is stored as failed; load it so the failed state can retry it.
+      const failedId = failedBreakdownId(message);
+      if (failedId)
+        await apiRequest("GET", `/api/breakdowns/${failedId}`)
+          .then((r) => r.json())
+          .then((b: Breakdown) => setBreakdown(b))
+          .catch(() => undefined);
     } finally {
       setBusy(false);
     }
   }, [projectId, brief, discipline, references, fixed, dimensions]);
+  const retry = useCallback(async () => {
+    if (!latest.current) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await apiRequest("POST", `/api/breakdowns/${latest.current.id}/retry`, {});
+      setBreakdown((await res.json()) as Breakdown);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Breakdown failed";
+      setError(errorText(message));
+      await apiRequest("GET", `/api/breakdowns/${latest.current.id}`)
+        .then((r) => r.json())
+        .then((b: Breakdown) => setBreakdown(b))
+        .catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
   useEffect(() => {
     if (initial.startBreakdown && !started.current) {
       started.current = true;
@@ -460,7 +520,22 @@ function BreakdownFlow({
             <summary>Advanced · whole-scene parameters</summary>
             <WholeSceneParameters value={parameters} />
           </details>
-          <CostLine />
+          {price ? (
+            <div data-testid="breakdown-price">
+              <CostLine state="known" amount={price.credits} unit={price.unit} />
+              <p className="text-xs text-muted-foreground">
+                ${price.usd.toFixed(2)} · one model call ({price.model.split("/").pop()}) · about{" "}
+                {price.minutes} min
+              </p>
+              {price.imagesNote && (
+                <p className="text-xs text-muted-foreground" data-testid="images-note">
+                  {price.imagesNote}
+                </p>
+              )}
+            </div>
+          ) : (
+            <CostLine state="estimating" />
+          )}
           <Button
             disabled={busy || uploading || !brief.trim()}
             onClick={() => void start()}
@@ -691,11 +766,23 @@ function BreakdownFlow({
               </Button>
             </>
           ) : (
-            <div>
+            <div data-testid="breakdown-failed" className="space-y-3">
               <p>No breakdown available. {breakdown?.error}</p>
-              <Button variant="outline" onClick={() => setStep(0)}>
-                Edit brief and retry
-              </Button>
+              <p className="text-sm text-muted-foreground">
+                Nothing was added to a scene. A model or validation failure can be
+                retried as is; a brief that is too short needs editing first.
+              </p>
+              <div className="flex gap-3">
+                <Button variant="outline" onClick={() => setStep(0)}>
+                  Edit brief and retry
+                </Button>
+                {breakdown?.status === "failed" && (
+                  <Button disabled={busy} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                    Retry this brief
+                    {price ? ` · ${price.credits} ${price.unit}` : ""}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </>
@@ -713,8 +800,9 @@ function BreakdownFlow({
             One measured box per unit. Materials and confirmed dimensions are
             retained. No meshes are generated.
           </p>
-          <CostLine />
-          <p>Time estimate unavailable · local validation and save only</p>
+          {/* Confirm makes no model call: boxes are validated and saved. */}
+          <CostLine state="known" amount={0} unit={price?.unit ?? "credits"} />
+          <p>Time estimate · under a minute · validation and save only, no model call</p>
           <div className="flex gap-3">
             <Button variant="outline" onClick={() => setStep(1)}>
               Back to breakdown

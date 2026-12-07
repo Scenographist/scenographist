@@ -3,4 +3,7 @@ dist
 .DS_Store
 server/public
 vite.config.ts.*
-*.tar.gz.wrangler
+*.tar.gz
+.wrangler
+playwright-report/
+test-results/

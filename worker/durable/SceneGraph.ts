@@ -70,6 +70,8 @@ export class SceneGraph implements DurableObject {
         { error: e.message, details: e.violations },
         { status: 422 },
       );
+    if (e instanceof SyntaxError)
+      return Response.json({ error: "Invalid JSON operation batch" }, { status: 400 });
     if (e instanceof ApiError)
       return Response.json(
         { error: e.message, details: e.details },
@@ -188,7 +190,8 @@ export class SceneGraph implements DurableObject {
             e.ops.some((op) =>
               op.type === "add"
                 ? op.object.id === objectId
-                : "id" in op && op.id === objectId,
+                : ("id" in op && op.id === objectId) ||
+                  (op.type === "set material" && op.partId === objectId),
             ),
         ),
       );
@@ -304,8 +307,26 @@ export class SceneGraph implements DurableObject {
         ...(metadata ? {snapshotRequired:true} : {}),
         provenance,
       };
-    // D1 is the recovery source. Snapshot and operation log commit atomically;
-    // no DO cache can acknowledge an edit which failed to mirror to D1.
+    // Work out retention before committing. Trimming after the transaction
+    // could report a failed request after its edit was already persisted, or
+    // leave an over-budget history when D1 failed during that second write.
+    const encodedEntry = JSON.stringify(entry);
+    const log = await this.env.DB.prepare(
+      "SELECT revision,entry FROM scene_operations WHERE scene_id=? ORDER BY revision DESC",
+    )
+      .bind(scene.id)
+      .all<{ revision: number; entry: string }>();
+    let total = bytes(entry);
+    let cutoff = next.revision - MAX_SCENE_LOG;
+    for (const row of log.results) {
+      total += new TextEncoder().encode(row.entry).length;
+      if (total > MAX_SCENE_LOG_BYTES) {
+        cutoff = Math.max(cutoff, row.revision);
+        break;
+      }
+    }
+    // D1 is the recovery source. Snapshot, accepted batch and both retention
+    // limits share one transaction. Only then acknowledge or broadcast.
     const result = await this.env.DB.batch([
       this.env.DB.prepare(
         "UPDATE scenes SET graph=?,bounds=?,revision=?,updated_at=?,title=?,discipline=?,stage=? WHERE id=? AND user_id=? AND revision=?",
@@ -323,30 +344,13 @@ export class SceneGraph implements DurableObject {
       ),
       this.env.DB.prepare(
         "INSERT INTO scene_operations(scene_id,revision,entry) VALUES (?,?,?)",
-      ).bind(scene.id, next.revision, JSON.stringify(entry)),
+      ).bind(scene.id, next.revision, encodedEntry),
       this.env.DB.prepare(
         "DELETE FROM scene_operations WHERE scene_id=? AND revision<=?",
-      ).bind(scene.id, next.revision - MAX_SCENE_LOG),
+      ).bind(scene.id, cutoff),
     ]);
     if (!result[0].meta.changes)
       throw new ApiError(409, "Scene revision changed");
-    const log = await this.env.DB.prepare(
-      "SELECT revision,entry FROM scene_operations WHERE scene_id=? ORDER BY revision DESC",
-    )
-      .bind(scene.id)
-      .all<{ revision: number; entry: string }>();
-    let total = 0;
-    for (const row of log.results) {
-      total += new TextEncoder().encode(row.entry).length;
-      if (total > MAX_SCENE_LOG_BYTES && row.revision !== next.revision) {
-        await this.env.DB.prepare(
-          "DELETE FROM scene_operations WHERE scene_id=? AND revision<=?",
-        )
-          .bind(scene.id, row.revision)
-          .run();
-        break;
-      }
-    }
     // Cache failure cannot roll back a successful D1 commit. Reads recover from D1.
     try {
       await this.state.storage.put("scene", next);

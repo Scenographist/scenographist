@@ -22,9 +22,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== "undefined") {
       const stored = localStorage.getItem("theme") as Theme | null;
       if (stored) return stored;
-      return "system";
+      // House rules: the canvas is near-black, so dark is the default.
+      return "dark";
     }
-    return "system";
+    return "dark";
   });
 
   useEffect(() => {

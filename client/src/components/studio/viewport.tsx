@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
+import { createModelCache, disposeObject } from "./model-cache";
 import {
   combinedBox,
   distance,
@@ -137,6 +139,9 @@ export function Viewport({
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
+    dimensions = useRef<HTMLDivElement>(null),
+    rendererRef = useRef<THREE.WebGLRenderer>(),
+    modelCache = useRef<ReturnType<typeof createModelCache>>(),
     live = useRef<{
       camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
       orbit: OrbitControls;
@@ -161,29 +166,48 @@ export function Viewport({
     } | null>(null),
     [metrePixels, setMetrePixels] = useState(0);
   const plan = view === "plan";
+  // Keep the WebGL context and parsed models across selection, tool and
+  // document updates. Only changing scene/view tears down this viewport.
+  const sceneContent = JSON.stringify([scene.bounds, scene.settings, scene.objects]);
   useEffect(() => {
     const container = host.current;
     if (!container) return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        preserveDrawingBuffer: !!onReady,
-      });
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: !!onReady });
     } catch {
-      setError(
-        "WebGL is unavailable. Use the outliner and numeric inspector to edit this scene.",
-      );
+      setError("WebGL is unavailable. Use the outliner and numeric inspector to edit this scene.");
       return;
     }
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+    cameraState.current = undefined;
+    baseFov.current = 45;
+    const cache = createModelCache();
+    modelCache.current = cache;
+    return () => {
+      rendererRef.current = undefined;
+      modelCache.current = undefined;
+      cache.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
+    };
+  }, [scene.id, view, !!onReady]);
+  useEffect(() => {
+    const container = host.current;
+    const renderer = rendererRef.current;
+    const models = modelCache.current;
+    if (!container || !renderer || !models) return;
+    // Dress candidate swaps must not accumulate every previously seen model.
+    models.retain(new Set(scene.objects.flatMap((object) => object.asset ? [latest.current.assetUrl(object.asset)] : [])));
     let disposed = false,
       frame = 0;
     setError("");
     setAssetErrors([]);
     setWorldNotes([]);
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    container.appendChild(renderer.domElement);
     const world = new THREE.Scene();
     world.background = new THREE.Color(0x111615);
     const span = Math.max(scene.bounds.width, scene.bounds.depth) * 0.65;
@@ -381,22 +405,11 @@ export function Viewport({
       }
       if (object.visible) pickables.push(root);
       if (object.asset) {
-        fetch(latest.current.assetUrl(object.asset), {
-          credentials: "include",
-          signal: abort.signal,
-        })
-          .then(async (response) => {
-            if (!response.ok) throw new Error(`Asset HTTP ${response.status}`);
-            const data = await response.arrayBuffer();
-            if (new DataView(data).getUint32(0, true) !== 0x46546c67)
-              throw new Error(
-                "Stored asset is not GLB; showing its measured box",
-              );
-            const gltf = await loader.parseAsync(data, "");
-            if (disposed) {
-              disposeObject(gltf.scene);
-              return;
-            }
+        models.load(latest.current.assetUrl(object.asset))
+          .then((template) => {
+            if (disposed) return;
+            const gltf = { scene: cloneModel(template.scene) };
+            gltf.scene.traverse((node) => { node.userData.cachedAsset = true; });
             const box = new THREE.Box3().setFromObject(gltf.scene),
               size = box.getSize(new THREE.Vector3()),
               centre = box.getCenter(new THREE.Vector3());
@@ -426,7 +439,10 @@ export function Viewport({
               triangleCount: triangles,
               bbox: { width: size.x, depth: size.z, height: size.y },
             });
-            if (shape) root.remove(shape);
+            if (shape) {
+              root.remove(shape);
+              disposeObject(shape);
+            }
             fit.traverse((m) => {
               m.castShadow = true;
               m.receiveShadow = true;
@@ -474,7 +490,7 @@ export function Viewport({
       viewportBridge.setStats(stats);
     };
     publishStats();
-    const chosen = scene.objects.filter((o) => selected.includes(o.id));
+    const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
     let selectionHelper: THREE.Box3Helper | undefined;
     const box = combinedBox(chosen);
     if (box) {
@@ -497,7 +513,7 @@ export function Viewport({
       !drawKind &&
       chosen.length &&
       !chosen.some((o) => o.locked) &&
-      ["move", "rotate", "scale"].includes(tool)
+      ["select", "move", "rotate", "scale"].includes(tool)
     ) {
       const group = new THREE.Group();
       if (box)
@@ -506,14 +522,27 @@ export function Viewport({
           (box.min.y + box.max.y) / 2,
           (box.min.z + box.max.z) / 2,
         );
+      // Single-object scaling follows its local axes. Non-uniform world
+      // scaling of a rotated object introduces shear that our scene transform
+      // schema cannot represent. Multiple objects scale uniformly as a group.
+      if (tool === "scale" && chosen.length === 1)
+        group.rotation.copy(roots.get(chosen[0].id)!.rotation);
       world.add(group);
       world.updateMatrixWorld(true);
       for (const object of chosen) group.attach(roots.get(object.id)!);
       controls = new TransformControls(camera, renderer.domElement);
       controls.setMode(
-        tool === "move" ? "translate" : (tool as "rotate" | "scale"),
+        tool === "move" || tool === "select" ? "translate" : (tool as "rotate" | "scale"),
       );
-      controls.setSpace("world");
+      controls.setSpace(tool === "scale" ? "local" : "world");
+      controls.addEventListener("objectChange", () => {
+        if (tool !== "scale") return;
+        if (chosen.length > 1) {
+          const scale = [group.scale.x, group.scale.y, group.scale.z]
+            .sort((a, b) => Math.abs(b - 1) - Math.abs(a - 1))[0];
+          group.scale.setScalar(Math.max(0.001, scale));
+        } else group.scale.clampScalar(0.001, Infinity);
+      });
       // Lens snapping (the games kit grid, #17) on top of free movement.
       if (tool === "move" && viewportBridge.get().snap)
         controls.setTranslationSnap(viewportBridge.get().snap);
@@ -532,7 +561,7 @@ export function Viewport({
             quaternion = new THREE.Quaternion(),
             scale = new THREE.Vector3();
           root.matrixWorld.decompose(position, quaternion, scale);
-          if (tool === "move")
+          if (tool === "move" || tool === "select")
             ops.push({
               type: "move",
               id: object.id,
@@ -827,9 +856,19 @@ export function Viewport({
         }
         orbit.update();
       }
-      if (selectionHelper && controls?.object) selectionHelper.box.setFromObject(controls.object);
+      if (selectionHelper && controls?.object) {
+        // Measure the assigned boxes, including generated meshes that fit
+        // inside them. The visible mesh alone can be smaller than its box.
+        controls.object.updateMatrixWorld(true);
+        selectionHelper.box.makeEmpty();
+        for (const object of chosen) {
+          const half = new THREE.Vector3(object.size.width, object.size.height, object.size.depth).multiplyScalar(0.5);
+          selectionHelper.box.union(new THREE.Box3(half.clone().negate(), half).applyMatrix4(roots.get(object.id)!.matrixWorld));
+        }
+      }
       renderer.render(world, camera);
       placeMarkers();
+      placeDimensions();
       if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
       frames++;
       const now = performance.now();
@@ -855,8 +894,8 @@ export function Viewport({
     function placeMarkers() {
       const layer = overlay.current;
       if (!layer || !markerRef.current.length) return;
-      const width = renderer.domElement.clientWidth,
-        height = renderer.domElement.clientHeight;
+      const width = renderer!.domElement.clientWidth,
+        height = renderer!.domElement.clientHeight;
       for (const marker of markerRef.current) {
         const el = layer.querySelector<HTMLElement>(`[data-marker="${CSS.escape(marker.id)}"]`);
         if (!el) continue;
@@ -872,6 +911,26 @@ export function Viewport({
         projected.project(camera);
         el.style.display = projected.z > -1 && projected.z < 1 ? "" : "none";
         el.style.transform = `translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px) translate(-50%, -100%)`;
+      }
+    }
+    function placeDimensions() {
+      const layer = dimensions.current;
+      if (!layer) return;
+      const box = selectionHelper?.box;
+      for (const axis of ["width", "depth", "height"] as const) {
+        const element = layer.querySelector<HTMLElement>(`[data-dimension="${axis}"]`);
+        if (!element) continue;
+        if (!box || box.isEmpty()) { element.style.display = "none"; continue; }
+        const { min, max } = box;
+        projected.set(
+          axis === "width" ? (min.x + max.x) / 2 : max.x,
+          axis === "height" ? (min.y + max.y) / 2 : min.y,
+          axis === "depth" ? (min.z + max.z) / 2 : min.z,
+        ).project(camera);
+        element.style.display = projected.z > -1 && projected.z < 1 ? "" : "none";
+        element.style.transform = `translate(${((projected.x + 1) / 2) * renderer!.domElement.clientWidth}px, ${((1 - projected.y) / 2) * renderer!.domElement.clientHeight}px) translate(-50%, -100%)`;
+        const size = axis === "width" ? max.x - min.x : axis === "depth" ? max.z - min.z : max.y - min.y;
+        element.textContent = formatLength(size);
       }
     }
     render();
@@ -897,12 +956,12 @@ export function Viewport({
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("dblclick", onDouble);
-      disposeObject(world);
-      renderer.dispose();
-      renderer.domElement.remove();
+      disposeObject(world, true);
     };
   }, [
-    scene,
+    scene.id,
+    sceneContent,
+    !!onReady,
     selected.join(","),
     tool,
     readOnly,
@@ -931,8 +990,15 @@ export function Viewport({
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[300px] overflow-hidden" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[160px] overflow-hidden" aria-label="Scene viewport">
       <div ref={host} className="absolute inset-0" />
+      <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
+        {(["width", "depth", "height"] as const).map((axis) => (
+          <span key={axis} data-dimension={axis} aria-label={`Selection ${axis}`}
+            className="absolute left-0 top-0 bg-background/80 px-1 text-[11px] font-mono text-emerald-200"
+            style={{ display: "none" }} />
+        ))}
+      </div>
       {markers && markers.length > 0 && (
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
           {markers.map((m) => (
@@ -974,6 +1040,17 @@ export function Viewport({
             ? "Plan · 1 m grid, 5 m majors"
             : "Y up · metre grid · scale figure 1.75 m"}
         </p>
+        {plan && bar > 0 && (
+          // In the left stack so it cannot collide with the caption when the
+          // plan pane is narrow (blockout split view).
+          <div aria-label="Scale bar">
+            <div
+              className="h-1.5 border border-gray-300 border-t-0"
+              style={{ width: bar * metrePixels }}
+            />
+            <span>{formatLength(bar)}</span>
+          </div>
+        )}
         {box && (
           <p>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
@@ -981,6 +1058,7 @@ export function Viewport({
             {formatLength(box.max.y - box.min.y)}
           </p>
         )}
+        {tool === "scale" && selected.length > 1 && <p>Uniform group scale</p>}
         {tool === "measure" && (
           <p>
             {measurement === null
@@ -989,18 +1067,7 @@ export function Viewport({
           </p>
         )}
       </div>
-      {plan && bar > 0 && (
-        <div
-          className="absolute bottom-3 right-3 pointer-events-none text-[11px] font-mono text-gray-300"
-          aria-label="Scale bar"
-        >
-          <div
-            className="h-1.5 border border-gray-300 border-t-0"
-            style={{ width: bar * metrePixels }}
-          />
-          <span>{formatLength(bar)}</span>
-        </div>
-      )}
+
       {plan && scene.discipline === "architecture" && (
         <div
           className="absolute top-3 right-3 pointer-events-none text-[11px] font-mono text-gray-200 flex flex-col items-center"
@@ -1144,14 +1211,4 @@ function FrameGuides({ aspect, label }: { aspect: number; label?: string }) {
       </div>
     </div>
   );
-}
-function disposeObject(root: THREE.Object3D) {
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    mesh.geometry?.dispose();
-    const materials = Array.isArray(mesh.material)
-      ? mesh.material
-      : [mesh.material];
-    for (const material of materials) material?.dispose();
-  });
 }

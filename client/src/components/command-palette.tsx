@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useShortcuts, handleShortcut } from "@/lib/shortcuts";
+import { useShortcuts, handleShortcut, formatKey } from "@/lib/shortcuts";
 import {
   CommandDialog,
   CommandInput,
@@ -20,7 +20,7 @@ export function CommandPalette() {
         setOpen((v) => !v);
       } else if (
         e.key === "?" &&
-        !(e.target as HTMLElement)?.closest("input,textarea,select")
+        !(e.target as Partial<HTMLElement> | null)?.closest?.("input,textarea,select")
       ) {
         setHelp((v) => !v);
       } else handleShortcut(e);
@@ -57,7 +57,7 @@ export function CommandPalette() {
             >
               {command.label}
               <CommandShortcut>
-                {command.key ? command.key.replace("mod", "⌘ / Ctrl") : ""}
+                {formatKey(command.key)}
               </CommandShortcut>
             </CommandItem>
           ))}

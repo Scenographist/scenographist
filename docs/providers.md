@@ -165,6 +165,17 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Price | n/a (open weights) |
 | Status | **blocked**. The licence forbids using or displaying output in the EU, UK and South Korea, and the product serves subscribers globally from Cloudflare's edge. Revisit only if the product geo-restricts this feature |
 
+## Workers AI vision model (Mistral Small 3.1)
+
+| Field | Value |
+|---|---|
+| Use in product | Reads up to six reference images with the brief breakdown. Issue #6. Register id `workersai-vision` |
+| Primary sources | Cloudflare docs source on GitHub, `src/content/workers-ai-models/mistral-small-3.1-24b-instruct.json` (read verbatim): messages with `image_url` data URIs, `guided_json`, 128,000-token context, "$0.351 per M input tokens / $0.555 per M output tokens". The model card at huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503 and the Cloudflare model page **could not be fetched** (DNS blocked in session) |
+| Date read | 2026-12-07 |
+| Licence | **Not read at source.** The model JSON names no terms link. Mistral's model card is reported to be Apache 2.0, but that was not read here |
+| Price | One breakdown with images is priced at 2 credits ($0.04) in `pricing.ts`; actual cost is well under that at the rates above |
+| Status | **unconfirmed**. The vision path stays off (`assertProvider`), and reference images are stored only, until the licence is read at source or the owner confirms the row. Llama 3.2 Vision and Llama 4 Scout were not chosen: their licences withhold multimodal rights from EU-domiciled licensees |
+
 ## Spark
 
 | Field | Value |
@@ -196,6 +207,8 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Attribution | Unknown |
 | Price | *Search excerpt* (pricing page): API billed by compute time, "$0.0083 per second" (earlier blog: $0.50/minute, failed calls not billed). **No per-request price**, so one part costs whatever its generation seconds cost |
 | API shape (verbatim from spec) | The current spec has **no REST create endpoint** for text-to-CAD; only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, and `POST /user/text-to-cad/{id}` (feedback). Generation goes through WebSocket `GET /ws/ml/copilot` ("Zookeeper"). Send `{type:"user", content:"<prompt>"}` and a `{type:"ping"}` heartbeat about every 5 s. Continue a conversation with `conversation_id` (+ `replay=true`). Spec: "**ONLY KCL IS RETURNED.** ... All outputs are in KCL", to be executed through the Engine API `exec_kcl_project` or `zoo kcl snapshot` to get STEP/GLB/STL. The schema `TextToCadMultiFileIterationBody` (prompt + `source_ranges`) exists but is not wired to any path. **Modify** therefore means a follow-up message in the same copilot conversation. "One part per request" is not guaranteed: the copilot returns a KCL project (possibly multi-file). Export formats: `fbx, glb, gltf, obj, ply, step, stl, rhino` |
+| Re-checked 2026-12-07 | Spec re-read in full from `KittyCAD/kittycad.ts` `spec.json` (main). Still **no REST text-to-CAD create**; text-to-CAD paths are only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, `POST /user/text-to-cad/{id}` (feedback) and the websocket `GET /ws/ml/copilot` (`x-billable: true`). There is a billable REST conversion `POST /file/conversion/{src_format}/{output_format}`; `FileImportFormat` = acis, catia, creo, fbx, gltf, inventor, nx, obj, parasolid, ply, sldprt, step, stl, rhino; `FileExportFormat` = fbx, glb, gltf, obj, ply, step, stl, rhino. `POST /file/execute/{lang}` is tagged hidden and runs go, python or node, not KCL. zoo.dev itself is not reachable from the build environment, so terms and pricing remain unread |
+| Not needed for template pieces | Build-sheet STEP for template pieces (#33) is written in the Worker with no provider: their exact geometry is axis-aligned boxes. Zoo is needed only for pieces with no template |
 | Status | **unconfirmed** (terms not read at source; adapter design must change from the old REST create) |
 
 ## Workers AI models

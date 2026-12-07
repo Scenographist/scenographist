@@ -32,6 +32,14 @@ export const priceTable: PriceRow[] = [
   // Provisional until the register row for worldlabs is confirmed (#8).
   { kind: "world", provider: "worldlabs", quality: "draft", credits: 13, minutes: 1 },
   { kind: "world", provider: "worldlabs", quality: "final", credits: 124, minutes: 5 },
+  // Brief breakdown (#6): one Workers AI call. Llama 3.1 8B at $0.282 / M input
+  // and $0.827 / M output tokens; the 4,096-token output budget plus a script
+  // page is under $0.01, so one credit covers it. The vision model (Mistral
+  // Small 3.1: $0.351 / $0.555 per M tokens) also reads up to six images; two
+  // credits leave room for the image tokens. Quality is not a choice here; the
+  // row uses "draft".
+  { kind: "breakdown", provider: "workersai", quality: "draft", credits: 1, minutes: 1 },
+  { kind: "breakdown", provider: "workersai-vision", quality: "draft", credits: 2, minutes: 1 },
 ];
 
 export function priceFor(kind: string, provider: string, quality: Quality): PriceRow {
