@@ -4,7 +4,6 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneOp } from "@shared/scene";
 import { PartList, partParams } from "./part-view";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
-import { defaultWorldParams, newWorldObject } from "@shared/world";
 export function Outliner({
   scene,
   selected,
@@ -16,7 +15,10 @@ export function Outliner({
   hovered,
   onHover,
   header,
+  onAddWorld,
 }: {
+  /** Add one empty World through the workspace edit path. */
+  onAddWorld?: () => void;
   header?: ReactNode;
   scene: Scene;
   selected: string[];
@@ -118,21 +120,9 @@ export function Outliner({
             <h3 className="uppercase tracking-wider text-muted-foreground mb-2">{group}</h3>
             <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>
             {!objects.length && <span className="text-muted-foreground/60">No objects</span>}
-            {group === "world" && (
-              <button
-                className="block mt-2 text-primary disabled:opacity-50"
-                disabled={disabled}
-                onClick={() => {
-                  const id = `world-${crypto.randomUUID().slice(0, 8)}`;
-                  onEdit([
-                    {
-                      type: "add",
-                      object: newWorldObject(scene.bounds, id, "World", defaultWorldParams()),
-                    } as SceneOp,
-                  ]);
-                  onSelect(id, false);
-                }}
-              >
+            {group === "world" && onAddWorld && (
+              <button type="button" className="block mt-2 text-primary disabled:opacity-50"
+                disabled={disabled} onClick={onAddWorld}>
                 + Add world
               </button>
             )}

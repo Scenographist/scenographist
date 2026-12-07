@@ -169,8 +169,12 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   );
 });
 
-/** Every job for a scene: progress rings, outliner dots and the budget bar. */
-dress.get("/api/scenes/:id/jobs", async (c) => {
+/**
+ * Every job for a scene: progress rings, outliner dots and the budget bar.
+ * Its own path, because GET /api/scenes/:id/jobs is the render queue's scene
+ * group (#14), mounted first.
+ */
+dress.get("/api/scenes/:id/dress/jobs", async (c) => {
   const userId = c.get("userId");
   await ownedScene(c.env.DB, c.req.param("id"), userId);
   const { results } = await c.env.DB.prepare(

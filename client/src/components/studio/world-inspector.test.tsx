@@ -20,7 +20,7 @@ const estimate = {
 };
 const bounds = { width: 20, depth: 16, height: 8 };
 const world = (params: Partial<WorldParams>): SceneObject => ({
-  ...newWorldObject(bounds, "w1", "City", defaultWorldParams(params)),
+  ...newWorldObject("w1", bounds, "City", params),
   provenance: "visual only",
 });
 const sceneWith = (objects: SceneObject[]): Scene =>
@@ -122,6 +122,11 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
       onSelect={(id) => selected.push(id)}
       onEdit={(o) => ops.push(o)}
       disabled={false}
+      onAddWorld={() => {
+        const object = newWorldObject("new-world", bounds);
+        ops.push([{ type: "add", object }]);
+        selected.push(object.id);
+      }}
     />,
   );
   expect(screen.getByText("visual only")).toBeTruthy();

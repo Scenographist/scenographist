@@ -156,7 +156,7 @@ it("counts a scan's points from its header over the client's number, and keeps f
 });
 
 it("accepts a world stored before the placement fields, and the Outliner's added world", async () => {
-  const legacy = newWorldObject(scene.bounds, "world-old", "Old world", defaultWorldParams());
+  const legacy = newWorldObject("world-old", scene.bounds, "Old world", defaultWorldParams());
   const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [{ type: "add", object: legacy }] }));
   expect(res.status).toBe(200);
   const node = ((await res.json()) as Scene).objects.find((o) => o.id === "world-old")!;

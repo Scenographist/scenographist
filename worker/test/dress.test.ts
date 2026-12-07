@@ -116,7 +116,7 @@ describe("dress access", () => {
     const res = await requestAs(other, `/api/scenes/${scene.id}/dress`, json("POST", { objectId: "deck", quality: "draft" }));
     expect(res.status).toBe(404);
     expect((await requestAs(other, `/api/scenes/${scene.id}/estimate`, json("POST", { objects: [{ objectId: "deck", quality: "draft" }] }))).status).toBe(404);
-    expect((await requestAs(other, `/api/scenes/${scene.id}/jobs`)).status).toBe(404);
+    expect((await requestAs(other, `/api/scenes/${scene.id}/dress/jobs`)).status).toBe(404);
   });
 
   it("rejects unknown fields and undressable kinds", async () => {
@@ -165,6 +165,16 @@ describe("one job per object per run", () => {
     expect(rows.every((r) => r.batch_id === body.batchId && r.scene_id === scene.id)).toBe(true);
     expect(rows.reduce((s, r) => s + Number(r.cost_credits), 0)).toBe(quote.totalCredits);
     expect(body.totalCredits).toBe(quote.totalCredits);
+  });
+
+  it("lists the scene's jobs and credits spent in the shape the Studio reads", async () => {
+    const job = (await (await dressOne("deck")).json()) as GenerationJob;
+    const res = await requestAs(user, `/api/scenes/${scene.id}/dress/jobs`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { jobs: GenerationJob[]; creditsSpent: number };
+    expect(body.jobs.map((j) => j.id)).toEqual([job.id]);
+    expect(body.jobs[0]).toMatchObject({ objectId: "deck", status: "queued" });
+    expect(body.creditsSpent).toBe(job.costCredits);
   });
 
   it("refuses the whole run when any provider is not configured", async () => {

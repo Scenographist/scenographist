@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { qualitySchema } from "./dress";
+import type { SceneObjectInput } from "./scene";
 
 export const worldSources = ["text", "image", "panorama", "scan", "blockout"] as const;
 export type WorldSource = (typeof worldSources)[number];
@@ -112,17 +113,15 @@ export function worldFrame(params: Pick<WorldParams, "metricScale" | "groundOffs
     flipX: (params.flipY ?? true) ? Math.PI : 0,
   };
 }
-/**
- * A world node at the scene's footprint, raised so its centre is mid-height.
- * Used by the server routes and by the Outliner's "Add world".
- */
+export const BAKED_LIGHTING = "Lighting in a world is baked. Lights you add affect mesh objects only.";
+
+/** A new, empty world node covering the scene footprint (the World group). */
 export function newWorldObject(
-  bounds: { width: number; depth: number; height: number },
   id: string,
-  name: string,
-  params: WorldParams,
-) {
-  const { width, depth, height } = bounds;
+  bounds: { width: number; depth: number; height: number },
+  name = "World",
+  params: Partial<WorldParams> = {},
+): SceneObjectInput {
   return {
     id,
     parentId: null,
@@ -130,9 +129,9 @@ export function newWorldObject(
     group: "world" as const,
     role: "environment",
     kind: "world",
-    params,
-    position: { x: 0, y: height / 2, z: 0 },
-    size: { width, depth, height },
+    params: defaultWorldParams(params),
+    position: { x: 0, y: bounds.height / 2, z: 0 },
+    size: { ...bounds },
     rotation: { x: 0, y: 0, z: 0 },
     status: "blockout" as const,
     asset: null,
@@ -142,4 +141,10 @@ export function newWorldObject(
     locked: false,
   };
 }
-export const BAKED_LIGHTING = "Lighting in a world is baked. Lights you add affect mesh objects only.";
+
+/** Bytes as "12.4 MB". */
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
