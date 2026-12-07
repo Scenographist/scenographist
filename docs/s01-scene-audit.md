@@ -99,12 +99,13 @@ objects. Production uses the shared scene schema and real Three.js/operations
 path, covered separately by the tests above. Do not use prototype simulations
 as evidence of production persistence, geometry or paid generation.
 
-The artboards and their exported images remain private. Public attachment to
-#5 awaits the owner's explicit approval; private Claude URLs and image binaries
-are intentionally absent from this public repository. Do not close #5 until
-its remaining acceptance evidence is attached or explicitly resolved by the
-owner. The user-specified lizard candidate's original-export provenance also
-remains unverified; see the provider record below.
+The owner explicitly chose to keep the artboards and exported images private.
+Their private review is recorded here; Claude URLs and image binaries are
+intentionally absent from this public repository and public issue comments.
+The user-specified lizard candidate's original-export provenance remains
+unverified, so that acceptance check and #5 remain open; see the provider
+record below. Do not request public design disclosure again without a change
+in the owner's instructions.
 
 Measured computed styles from the existing Platform v3 reference:
 
