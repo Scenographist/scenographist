@@ -40,6 +40,16 @@ export const worldParamsSchema = z
     colliderKey: key,
     meshKey: key,
     showCollider: z.boolean(),
+    /**
+     * Placement of the splat against the metre-true set. metricScale and
+     * groundOffset come from the World API's semantics_metadata
+     * (metric_scale_factor, ground_plane_offset); null means 1 and 0. flipY
+     * turns a y-down splat (World API SPZ, INRIA PLY) upright; it defaults to
+     * on. Optional so worlds stored before these fields stay valid.
+     */
+    metricScale: positive.nullable().optional(),
+    groundOffset: finite.min(-1000).max(1000).nullable().optional(),
+    flipY: z.boolean().optional(),
     /** Scans only: from the designer, not file metadata. */
     capturedAt: z.string().max(40).nullable(),
     location: z.string().max(200).nullable(),
@@ -94,4 +104,42 @@ export function worldLoad(pointCount: number | null, layout: WorldLayout, qualit
   return lodScale >= 0.25 ? { mode: "reduced" as const, lodScale, budget } : { mode: "not-loaded" as const, lodScale: 0, budget };
 }
 
+/** The transform that places a world's splat and collider in scene metres. */
+export function worldFrame(params: Pick<WorldParams, "metricScale" | "groundOffset" | "flipY">) {
+  return {
+    scale: params.metricScale ?? 1,
+    groundOffset: params.groundOffset ?? 0,
+    flipX: (params.flipY ?? true) ? Math.PI : 0,
+  };
+}
+/**
+ * A world node at the scene's footprint, raised so its centre is mid-height.
+ * Used by the server routes and by the Outliner's "Add world".
+ */
+export function newWorldObject(
+  bounds: { width: number; depth: number; height: number },
+  id: string,
+  name: string,
+  params: WorldParams,
+) {
+  const { width, depth, height } = bounds;
+  return {
+    id,
+    parentId: null,
+    name,
+    group: "world" as const,
+    role: "environment",
+    kind: "world",
+    params,
+    position: { x: 0, y: height / 2, z: 0 },
+    size: { width, depth, height },
+    rotation: { x: 0, y: 0, z: 0 },
+    status: "blockout" as const,
+    asset: null,
+    material: null,
+    notes: null,
+    visible: true,
+    locked: false,
+  };
+}
 export const BAKED_LIGHTING = "Lighting in a world is baked. Lights you add affect mesh objects only.";

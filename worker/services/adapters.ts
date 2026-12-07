@@ -33,8 +33,10 @@ import { splitOps } from "../../shared/parts-split";
 import { id as newId } from "../lib/ids";
 import { generateWorld, getWorldOperation, mediaFrom, pickSplat, type WorldPrompt } from "./worldlabs";
 import { sceneRequest, writeScene } from "./scene";
+import { sam3dLayout } from "./sam3d";
 import type { Scene } from "../../shared/scene";
 import type { WorldParams } from "../../shared/world";
+import { storedPointCount } from "./splatHeader";
 
 export type SecretName = Exclude<
   {
@@ -55,15 +57,29 @@ export interface StartInput {
   request?: Record<string, unknown>;
   /** A stored model the provider must receive as a file upload (#32). */
   file?: { blob: Blob; name: string };
+  /** Signed URLs for a self-hosted worker (#31): read the input, write outputs. */
+  host?: { imageUrl: string; uploadUrl: string; expiresAt: string };
+}
+/** Non-secret settings an adapter reads besides its key (#31: the endpoint URL). */
+export interface AdapterConfig {
+  endpoint?: string;
 }
 export interface TaskState {
   taskId: string;
   /** Adapter-defined stage, e.g. Meshy preview → refine. */
   stage: string;
   quality: Quality | null;
+  /** Present when polled by the GenerationJob object. */
+  jobId?: string;
+  userId?: string;
 }
 export interface Output {
+  /** Download URL; or leave empty and give body or storedKey. */
   url: string;
+  /** Inline content to store as is (#31: the layout JSON). */
+  body?: string;
+  /** Already in R2 under the job's prefix (#31: uploaded by the host). */
+  storedKey?: string;
   /** File format as returned: glb, fbx, obj, usdz, spz, ply ... */
   format: string;
   /** Role of the file when an adapter returns several (splat, collider). */
@@ -83,8 +99,14 @@ export interface ProviderAdapter {
   kind: string;
   provider: ProviderId;
   secret: SecretName;
-  start(key: string, input: StartInput): Promise<TaskState>;
-  poll(key: string, state: TaskState): Promise<PollResult>;
+  /** Env var holding the endpoint URL of a self-hosted provider (#31). */
+  endpoint?: SecretName;
+  /** Needs PUBLIC_ORIGIN to sign host file URLs (#31). */
+  hostAccess?: boolean;
+  start(key: string, input: StartInput, config: AdapterConfig): Promise<TaskState>;
+  poll(key: string, state: TaskState, config: AdapterConfig): Promise<PollResult>;
+  /** Best effort: stop the provider task when the job is cancelled. */
+  cancel?(key: string, state: TaskState, config: AdapterConfig): Promise<void>;
   /**
    * Optional R2 prefix for outputs; default users/{userId}/models/{jobId}.
    * A prefix ending in "/" stores files as {prefix}{role or format}.{format}.
@@ -125,17 +147,25 @@ export function findAdapter(kind: string, provider: string) {
 export function adaptersForKind(kind: string) {
   return Array.from(adapters.values()).filter((a) => a.kind === kind);
 }
+/** What is missing for an adapter to run on this deployment, or null. */
+export function adapterProblem(env: Env, adapter: ProviderAdapter): string | null {
+  const missing = [adapter.secret, adapter.endpoint, adapter.hostAccess ? "PUBLIC_ORIGIN" : undefined].filter(
+    (name): name is string => !!name && !(env as unknown as Record<string, string | undefined>)[name],
+  );
+  return missing.length ? `${adapter.provider} generation is not configured (${missing.join(", ")} not set)` : null;
+}
+export function adapterConfig(env: Env, adapter: ProviderAdapter): AdapterConfig {
+  return adapter.endpoint ? { endpoint: env[adapter.endpoint] as string | undefined } : {};
+}
+
 /** The adapter and its secret, or a 503 naming what is not configured. */
 export function requireAdapter(env: Env, kind: string, provider: string) {
   const adapter = findAdapter(kind, provider);
   if (!adapter)
     throw serviceUnavailable(`No ${kind} adapter for provider ${provider}`);
-  const secret = env[adapter.secret] as string | undefined;
-  if (!secret)
-    throw serviceUnavailable(
-      `${provider} generation is not configured (${adapter.secret} is not set)`,
-    );
-  return { adapter, secret };
+  const problem = adapterProblem(env, adapter);
+  if (problem) throw serviceUnavailable(problem);
+  return { adapter, secret: env[adapter.secret] as string };
 }
 
 function meshyResult(task: MeshyTask): PollResult {
@@ -193,11 +223,11 @@ const meshyPrompt: ProviderAdapter = {
 const meshyObject: ProviderAdapter = {
   ...meshyPrompt,
   kind: "object",
-  async poll(key, state) {
+  async poll(key, state, config) {
     const result = await meshyPrompt.poll(key, {
       ...state,
       stage: state.stage === "refine" ? "text" : state.stage,
-    });
+    }, config);
     if (state.stage === "text" && state.quality === "final") {
       if (result.status === "succeeded")
         return {
@@ -438,13 +468,27 @@ export const worldlabsWorld: ProviderAdapter = {
       progress: 100,
       outputs,
       thumbnailUrl: assets?.thumbnail_url,
-      meta: { pointCount: splat.pointCount, tier: splat.tier, worldId: op.response?.world_id },
+      meta: {
+        pointCount: splat.pointCount,
+        tier: splat.tier,
+        worldId: op.response?.world_id,
+        // Placement in metres (World API semantics_metadata).
+        metricScale: assets?.splats?.semantics_metadata?.metric_scale_factor ?? null,
+        groundOffset: assets?.splats?.semantics_metadata?.ground_plane_offset ?? null,
+      },
     };
   },
   prefix: (job) => `users/${job.userId}/worlds/${job.objectId ?? "world"}/${job.jobId}/`,
   async finish(env, job, stored, result) {
     if (!job.sceneId || !job.objectId) return;
     const splatKey = stored.byRole.splat ?? null;
+    const finite = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const scale = finite(result.meta?.metricScale),
+      offset = finite(result.meta?.groundOffset);
+    // The full-resolution tier states no count: read it from the file header.
+    const pointCount =
+      (result.meta?.pointCount as number | null | undefined) ??
+      (splatKey ? await storedPointCount(env, splatKey).catch(() => null) : null);
     await updateWorldNode(
       env,
       job.userId,
@@ -458,7 +502,10 @@ export const worldlabsWorld: ProviderAdapter = {
         colliderKey: stored.byRole.collider ?? null,
         meshKey: stored.byRole.mesh ?? null,
         byteSize: splatKey ? (stored.bytes[splatKey] ?? null) : null,
-        pointCount: (result.meta?.pointCount as number | null | undefined) ?? null,
+        pointCount,
+        metricScale: scale !== null && scale > 0 && scale <= 100000 ? scale : null,
+        groundOffset: offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+        flipY: true,
       },
       job.quality ?? "draft",
     );
@@ -474,9 +521,11 @@ registerAdapter(meshyObject);
 registerAdapter(tripoObject);
 registerAdapter(worldlabsWorld);
 registerAdapter(tripoSegmentation);
+registerAdapter(sam3dLayout);
 
 /** Content types for stored outputs; unknown formats are stored as bytes. */
 export const contentTypes: Record<string, string> = {
+  json: "application/json",
   glb: "model/gltf-binary",
   gltf: "model/gltf+json",
   obj: "model/obj",

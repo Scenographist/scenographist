@@ -14,6 +14,8 @@
  */
 import type { Env } from "../env";
 import {
+  adapterConfig,
+  adapterProblem,
   contentTypes,
   findAdapter,
   type PollResult,
@@ -66,10 +68,16 @@ export class GenerationJob implements DurableObject {
       return Response.json({ ok: true });
     }
 
-    // The row was already marked failed ("Cancelled") by the route (#32).
+    // The row was already marked failed ("Cancelled") by the route.
     if (url.pathname === "/cancel" && request.method === "POST") {
+      const job = await this.state.storage.get<JobState>(STATE_KEY);
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
+      const adapter = job ? findAdapter(job.kind, job.provider) : undefined;
+      if (job && adapter?.cancel && !adapterProblem(this.env, adapter))
+        await adapter
+          .cancel(this.env[adapter.secret] as string, job, adapterConfig(this.env, adapter))
+          .catch((e) => console.error(`Job ${job.jobId} provider cancel failed:`, e));
       return Response.json({ ok: true });
     }
 
@@ -86,7 +94,7 @@ export class GenerationJob implements DurableObject {
     if (!job) return;
 
     const adapter = findAdapter(job.kind, job.provider);
-    const key = adapter ? (this.env[adapter.secret] as string | undefined) : undefined;
+    const key = adapter && !adapterProblem(this.env, adapter) ? (this.env[adapter.secret] as string) : undefined;
     if (!adapter || !key) {
       await this.fail(job, "Generation is not configured for this provider");
       return;
@@ -94,7 +102,7 @@ export class GenerationJob implements DurableObject {
 
     let result: PollResult;
     try {
-      result = await adapter.poll(key, job);
+      result = await adapter.poll(key, job, adapterConfig(this.env, adapter));
     } catch (error) {
       // A transient provider error shouldn't kill the job; re-arm and try again
       // until the attempt budget runs out.
@@ -189,8 +197,27 @@ export class GenerationJob implements DurableObject {
         const format = output.format.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
         const name = output.role ? `${output.role}.${format}` : format;
         const key = prefix.endsWith("/") ? `${prefix}${name}` : `${prefix}.${name}`;
+        if (output.storedKey) {
+          // Uploaded by a self-hosted worker through a signed URL (#31): it
+          // must sit under this job's own prefix and exist.
+          if (!prefix.endsWith("/") || !output.storedKey.startsWith(prefix) || output.storedKey.includes(".."))
+            throw new Error(`Output ${output.storedKey} is outside the job's folder`);
+          const head = await this.env.BUCKET.head(output.storedKey);
+          if (!head) throw new Error(`Output ${output.storedKey} was not uploaded`);
+          if (stored.keys.includes(output.storedKey)) continue;
+          stored.bytes[output.storedKey] = head.size;
+          stored.keys.push(output.storedKey);
+          if (output.role) stored.byRole[output.role] = output.storedKey;
+          continue;
+        }
         if (stored.keys.includes(key)) continue;
-        stored.bytes[key] = await this.copy(output.url, key, format, job);
+        if (output.body !== undefined) {
+          const put = await this.env.BUCKET.put(key, output.body, {
+            httpMetadata: { contentType: contentTypes[format] ?? "application/octet-stream" },
+            customMetadata: { userId: job.userId, jobId: job.jobId, format },
+          });
+          stored.bytes[key] = put?.size ?? output.body.length;
+        } else stored.bytes[key] = await this.copy(output.url, key, format, job);
         stored.keys.push(key);
         stored.byRole[output.role ?? format] = key;
       }
@@ -198,7 +225,7 @@ export class GenerationJob implements DurableObject {
         await this.fail(job, "Generation returned no files");
         return;
       }
-      stored.primary = stored.byRole.glb ?? stored.byRole.splat ?? stored.keys[0];
+      stored.primary = stored.byRole.layout ?? stored.byRole.glb ?? stored.byRole.splat ?? stored.keys[0];
       if (result.thumbnailUrl) {
         try {
           const thumb = prefix.endsWith("/") ? `${prefix}thumbnail.png` : `${prefix}-thumbnail.png`;

@@ -368,7 +368,10 @@ export function Viewport({
               metalness: partMaterial?.metalness ?? 0,
             }),
           )
-        : (objectRenderers.get(object.kind) ?? objectRenderers.get("box"))?.(object);
+        : object.kind === "world"
+          ? // A world is drawn by its splat (mountWorld), never as its footprint box.
+            undefined
+          : (objectRenderers.get(object.kind) ?? objectRenderers.get("box"))?.(object);
       if (object.id === hoveredId)
         shape?.traverse((node) => {
           const m = (node as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;

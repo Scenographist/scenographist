@@ -1,0 +1,166 @@
+/**
+ * World layer (#12): point counts read from stored splat headers, placement
+ * from the World API's semantics_metadata, and the world runs route.
+ */
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { createScene, getScene } from "./scene-fixtures";
+import { overrideProvider } from "../services/providers";
+import { handleGenerationBatch, type GenerationMessage } from "../queue";
+import { plyPointCount, splatPointCount, spzPointCount, storedPointCount } from "../services/splatHeader";
+import { defaultWorldParams, newWorldObject, worldFrame } from "../../shared/world";
+import type { Scene, SceneObject } from "../../shared/scene";
+import type { GenerationJob } from "../../shared/dress";
+
+/** An SPZ header: magic NGSP, version 2, numPoints, sh 0, fractional 12, flags 0, reserved. */
+function spzHeader(points: number) {
+  const raw = new Uint8Array(16 + 64);
+  const view = new DataView(raw.buffer);
+  view.setUint32(0, 0x5053474e, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, points, true);
+  raw[12] = 0;
+  raw[13] = 12;
+  return raw;
+}
+async function gzip(bytes: Uint8Array) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+const ply = (points: number) =>
+  new TextEncoder().encode(
+    `ply\nformat binary_little_endian 1.0\nelement vertex ${points}\nproperty float x\nproperty float y\nproperty float z\nend_header\n`,
+  );
+
+let user: TestUser, scene: Scene, sent: GenerationMessage[];
+const restore: (() => unknown)[] = [];
+let spzBody: Uint8Array;
+let semantics: Record<string, unknown> | undefined;
+
+beforeEach(async () => {
+  await resetDatabase();
+  user = await registerUser("place@example.test");
+  scene = await createScene(user, { title: "Skyline terrace lounge" });
+  sent = [];
+  semantics = { metric_scale_factor: 1.8, ground_plane_offset: -0.6 };
+  spzBody = await gzip(spzHeader(1_234_567));
+  vi.spyOn(env.GENERATION_QUEUE, "send").mockImplementation(async (body) => {
+    sent.push(body as GenerationMessage);
+    return undefined as never;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("worlds:generate")) return Response.json({ operation_id: "op-1", done: false });
+    if (url.startsWith("https://api.worldlabs.ai/"))
+      return Response.json({
+        operation_id: "op-1",
+        done: true,
+        response: {
+          world_id: "w-1",
+          assets: {
+            // Only the full-resolution tier: its point count comes from the file.
+            splats: { spz_urls: { full_res: "https://cdn.test/w.spz" }, ...(semantics ? { semantics_metadata: semantics } : {}) },
+            mesh: { collider_mesh_url: "https://cdn.test/collider.glb" },
+          },
+        },
+      });
+    if (url === "https://cdn.test/w.spz")
+      return new Response(spzBody, { headers: { "Content-Length": String(spzBody.length) } });
+    if (url.startsWith("https://cdn.test/"))
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Length": "3" } });
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  restore.push(overrideProvider("worldlabs", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "World Labs World API" }));
+  (env as { WORLDLABS_API_KEY?: string }).WORLDLABS_API_KEY = "wlt-test";
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  while (restore.length) restore.pop()!();
+  delete (env as { WORLDLABS_API_KEY?: string }).WORLDLABS_API_KEY;
+});
+async function run(message: GenerationMessage) {
+  await handleGenerationBatch(
+    {
+      queue: "test",
+      messages: [{ id: message.jobId, timestamp: new Date(), body: message, attempts: 1, ack() {}, retry() {} }],
+      ackAll() {},
+      retryAll() {},
+    } as unknown as MessageBatch<GenerationMessage>,
+    env,
+  );
+}
+async function generateFinal() {
+  const res = await requestAs(user, `/api/scenes/${scene.id}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "final" }));
+  expect(res.status).toBe(202);
+  const { job, world } = (await res.json()) as { job: GenerationJob; world: SceneObject };
+  await run(sent[0]);
+  await runDurableObjectAlarm(env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.id)));
+  const node = (await getScene(user, scene.id)).objects.find((o) => o.id === world.id)!;
+  return { job, node: node as SceneObject & { params: ReturnType<typeof defaultWorldParams> } };
+}
+
+it("reads point counts from PLY, SPZ (gzip or plain) and SPLAT headers", async () => {
+  expect(plyPointCount(ply(42))).toBe(42);
+  expect(plyPointCount(new TextEncoder().encode("not a ply"))).toBeNull();
+  expect(await spzPointCount(await gzip(spzHeader(7)))).toBe(7);
+  expect(await spzPointCount(spzHeader(9))).toBe(9);
+  expect(await spzPointCount(new Uint8Array([1, 2, 3]))).toBeNull();
+  expect(await splatPointCount(new Uint8Array(0), "splat", 32 * 10)).toBe(10);
+  expect(await splatPointCount(new Uint8Array(0), "splat", 33)).toBeNull();
+  expect(await splatPointCount(new Uint8Array(0), "ksplat", 100)).toBeNull();
+  // Only the first bytes are read from R2.
+  await env.BUCKET.put("users/u/worlds/scans/a.ply", new Uint8Array([...ply(5), ...new Uint8Array(200_000)]));
+  expect(await storedPointCount(env, "users/u/worlds/scans/a.ply")).toBe(5);
+  expect(await storedPointCount(env, "users/u/worlds/scans/missing.ply")).toBeNull();
+});
+
+it("stores the World API's metric scale and ground offset, and the file's point count for full resolution", async () => {
+  const { job, node } = await generateFinal();
+  expect(node.params).toMatchObject({
+    state: "succeeded",
+    splatFormat: "spz",
+    pointCount: 1_234_567,
+    metricScale: 1.8,
+    groundOffset: -0.6,
+    flipY: true,
+  });
+  expect(worldFrame(node.params)).toEqual({ scale: 1.8, groundOffset: -0.6, flipX: Math.PI });
+  const runs = (await (await requestAs(user, `/api/scenes/${scene.id}/worlds/${node.id}/jobs`)).json()) as GenerationJob[];
+  expect(runs.map((r) => [r.id, r.kind, r.status])).toEqual([[job.id, "world", "succeeded"]]);
+  const stranger = await registerUser("stranger@example.test");
+  expect((await requestAs(stranger, `/api/scenes/${scene.id}/worlds/${node.id}/jobs`)).status).toBe(404);
+});
+
+it("ignores missing or absurd semantics instead of guessing", async () => {
+  semantics = { metric_scale_factor: -3, ground_plane_offset: "x" };
+  const { node } = await generateFinal();
+  expect(node.params.metricScale).toBeNull();
+  expect(node.params.groundOffset).toBeNull();
+  expect(worldFrame(node.params)).toEqual({ scale: 1, groundOffset: 0, flipX: Math.PI });
+});
+
+it("counts a scan's points from its header over the client's number, and keeps flipY off when asked", async () => {
+  const body = ply(321);
+  const put = await requestAs(user, `/api/worlds/scans/upload?filename=lobby.ply`, {
+    method: "PUT",
+    body,
+    headers: { "Content-Length": String(body.length) },
+  });
+  const { key } = (await put.json()) as { key: string };
+  const res = await requestAs(user, `/api/scenes/${scene.id}/worlds/scans`, json("POST", { key, pointCount: 99, flipY: false }));
+  expect(res.status).toBe(201);
+  const node = (await res.json()) as SceneObject;
+  expect(node.params).toMatchObject({ pointCount: 321, flipY: false });
+  expect((await requestAs(user, `/api/scenes/${scene.id}/worlds/scans`, json("POST", { key, flipY: "yes" }))).status).toBe(400);
+});
+
+it("accepts a world stored before the placement fields, and the Outliner's added world", async () => {
+  const legacy = newWorldObject(scene.bounds, "world-old", "Old world", defaultWorldParams());
+  const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [{ type: "add", object: legacy }] }));
+  expect(res.status).toBe(200);
+  const node = ((await res.json()) as Scene).objects.find((o) => o.id === "world-old")!;
+  expect(node.provenance).toBe("visual only");
+  expect(node.params).not.toHaveProperty("metricScale");
+  expect(worldFrame(node.params as never)).toEqual({ scale: 1, groundOffset: 0, flipX: Math.PI });
+});
