@@ -23,7 +23,7 @@ const ready: Sheet = {
   dimensions: [{ key: "overall_width", label: "Overall width", valueM: 4, checked: false, checkedBy: null, checkedAt: null }],
   uncheckedCount: 1,
   totals: { sheetAreaM2: 12, sheets: 5, sheetSize: "2440 x 1220 mm", weightKg: 129.6 },
-  step: { available: false, reason: "No STEP file" },
+  step: { available: true, format: "STEP AP214", units: "mm", note: "STEP AP214, millimetres, Z up" },
 };
 
 function mount(sheet: Sheet) {
@@ -52,9 +52,16 @@ it("shows the sheet with title block, unchecked marks and a working Copy", async
   await screen.findByTestId("build-sheet");
   expect(screen.getByLabelText("Title block").textContent).toContain("1:20");
   expect(screen.getByText("unchecked *")).toBeTruthy();
-  expect(screen.getByText("STEP unavailable")).toHaveProperty("disabled", true);
+  expect(screen.getByText("Solid (STEP)").getAttribute("href")).toMatch(/\.step$/);
   fireEvent.click(screen.getByText("Copy"));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(ready.state === "ready" ? ready.piece.sourceText : ""));
+});
+
+it("disables STEP with the reason when the sheet has none", async () => {
+  mount({ ...ready, step: { available: false, reason: "No STEP file: visual only" } } as Sheet);
+  await screen.findByTestId("build-sheet");
+  expect(screen.getByText("STEP unavailable")).toHaveProperty("disabled", true);
+  expect(screen.getByText("STEP: No STEP file: visual only")).toBeTruthy();
 });
 
 it("shows the blocked state with the rebuild action for generated objects", async () => {
