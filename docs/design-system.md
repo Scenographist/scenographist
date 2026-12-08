@@ -147,3 +147,14 @@ Instrument Serif face; that explicit design requirement takes precedence over
 the generic suggestion to choose a different font. Private artboard screenshots
 are excluded from the public repository. Prompt 18 and feature-artboard
 reconciliation remain open until their prerequisites are completed.
+
+## Final component sheet and audit
+
+Prompt18 is complete in the owner's existing private project after prerequisites
+1–17. It includes every requested component, default/hover/selected/disabled/
+error states, relevant loading/empty states, shortcut notes, the updated
+filterable overlay and an audit of older references. Original approved pages
+are preserved. The full2400×6400artboard is accompanied by six verified2400×1600
+PNG export layouts because the editor's full-size export was transparent.
+See [the completion record](design-reconciliation.md#completion-record-2026-12-08).
+The owner's privacy instruction takes precedence over publishing design links.
