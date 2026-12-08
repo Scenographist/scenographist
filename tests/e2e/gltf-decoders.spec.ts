@@ -1,0 +1,127 @@
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import type { Scene, SceneObjectInput } from '../../shared/scene';
+import manifest from '../fixtures/gltf/manifest.json' with { type: 'json' };
+import { rendererInfo } from './renderer-info';
+
+const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+async function setup(context: BrowserContext) {
+  expect((await context.request.post('/api/auth/register', { data: { email: `glb-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Decoder regressions', category: 'stage-design', chatType: 'concept' } })).json();
+  async function scene(title: string, filled = false): Promise<Scene> {
+    const scene: Scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title, bounds: { width: 8, depth: 6, height: 4 } } })).json();
+    if (!filled) return scene;
+    const object: SceneObjectInput = { id: 'Fixture', name: 'Fixture', parentId: null, group: 'set', role: 'platform', kind: 'box', params: {}, position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, size: { width: 2, height: 2, depth: 2 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false };
+    return (await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'add', object }] } })).json();
+  }
+  return { scene };
+}
+async function upload(context: BrowserContext, data: Buffer) {
+  const response = await context.request.post('/api/assets', { data, headers: { 'Content-Type': 'model/gltf-binary' } });
+  expect(response.status()).toBe(201);
+  const asset = await response.json();
+  const downloaded = await context.request.get(`/api/assets/${asset.key}`);
+  expect(downloaded.ok()).toBe(true);
+  expect(hash(await downloaded.body())).toBe(hash(data));
+  return asset.key as string;
+}
+async function assign(context: BrowserContext, sceneId: string, asset: string) {
+  const scene: Scene = await (await context.request.get(`/api/scenes/${sceneId}`)).json();
+  expect((await context.request.post(`/api/scenes/${sceneId}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'set asset', id: 'Fixture', asset }] } })).ok()).toBe(true);
+}
+async function open(page: Page, scene: Scene) {
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+  await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+}
+async function switchScene(page: Page, scene: Scene) {
+  await page.evaluate((id) => history.pushState(null, '', `/studio/${id}`), scene.id);
+  await expect(page.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
+}
+
+for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 and Studio and releases resources on scene switch`, async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const fixtures = await setup(context), filled = await fixtures.scene(sample.name, true), empty = await fixtures.scene('Empty switch target');
+  const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
+  expect(hash(data)).toBe(sample.sha256);
+  const asset = await upload(context, data);
+  await assign(context, filled.id, asset);
+  const errors: string[] = [], external: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
+  await page.route('https://**/*', (route) => route.abort());
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (['http:', 'https:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:4180' && !['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)) external.push(request.url());
+  });
+  // Observe native workers/bitmaps, without modifying the production loader.
+  await page.addInitScript(() => {
+    const probe = (window as any).decoderProbe = { workers: 0, images: 0, started: 0, completed: 0 };
+    const Original = Worker;
+    window.Worker = class extends Original {
+      stopped = false;
+      constructor(url: string | URL, options?: WorkerOptions) { super(url, options); probe.workers++; probe.started++; this.addEventListener('message', (event) => { if (event.data.type === 'decode' || event.data.type === 'transcode') probe.completed++; }); }
+      terminate() { if (!this.stopped) { this.stopped = true; probe.workers--; } super.terminate(); }
+    };
+    const bitmaps = new WeakSet<ImageBitmap>(), create = window.createImageBitmap.bind(window), close = ImageBitmap.prototype.close;
+    window.createImageBitmap = (async (...args: any[]) => { const bitmap = await (create as any)(...args); bitmaps.add(bitmap); probe.images++; return bitmap; }) as typeof createImageBitmap;
+    ImageBitmap.prototype.close = function () { if (bitmaps.delete(this)) probe.images--; return close.call(this); };
+  });
+  await open(page, filled);
+  // The actual rendered asset has more triangles than the 12-triangle fallback.
+  const doc = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
+  const triangles = doc.meshes.reduce((n: number, m: any) => n + m.primitives.reduce((n: number, p: any) => n + (p.indices === undefined ? doc.accessors[p.attributes.POSITION].count : doc.accessors[p.indices].count) / 3, 0), 0);
+  // Box also has 12 triangles, so require its actual worker decode to finish.
+  await page.getByRole('button', { name: 'Fixture', exact: true }).click();
+  await expect.poll(async () => {
+    const result = await context.request.get(`/api/scenes/${filled.id}`);
+    const scene = await result.json();
+    return scene.objects[0].asset;
+  }).toBe(asset);
+  const stats = page.getByLabel('Scene viewport').getByText(/fps/).first();
+  if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
+  if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
+  await expect(page.getByText(/Box retained/)).toHaveCount(0);
+  await page.getByLabel('Scene viewport').locator('canvas').hover();
+  await page.mouse.wheel(0, -650);
+  await info.attach(`${sample.file}-render`, { body: await page.screenshot(), contentType: 'image/png' });
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const completed = await page.evaluate(() => (window as any).decoderProbe.completed);
+    await switchScene(page, empty);
+    await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.workers)).toBe(0);
+    await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.images)).toBe(0);
+    await switchScene(page, filled);
+    await expect(stats).toBeVisible();
+    if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(completed);
+    if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
+    await expect(page.getByText(/Box retained/)).toHaveCount(0);
+  }
+  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer: await rendererInfo(page), errors, external }), contentType: 'application/json' });
+  expect(errors).toEqual([]); expect(external).toEqual([]);
+});
+
+test('retains measured boxes for invalid and disguised OBJ GLBs and recovers with a valid asset', async ({ page, context }) => {
+  const { scene } = await setup(context), target = await scene('Invalid GLB', true);
+  const valid = await readFile(new URL('../fixtures/gltf/meshopt.glb', import.meta.url));
+  const corrupt = Buffer.from(valid); corrupt.writeUInt32LE(corrupt.length + 4, 8);
+  const wrongVersion = Buffer.from(valid); wrongVersion.writeUInt32LE(1, 4);
+  const invalid = [Buffer.from('v 0 0 0\nv 1 0 0\nf 1 2 3\n'), Buffer.from('not a GLB'), valid.subarray(0, 22), corrupt, wrongVersion];
+  const keys = await Promise.all(invalid.map((data) => upload(context, data)));
+  await assign(context, target.id, keys[0]);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
+  await open(page, target);
+  await page.getByRole('button', { name: 'Fixture', exact: true }).click();
+  for (const key of keys) {
+    await assign(context, target.id, key);
+    await expect(page.getByText(/Box retained/)).toBeVisible();
+    await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
+  }
+  await assign(context, target.id, await upload(context, valid));
+  await expect.poll(async () => Number((await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThan(300);
+  await expect(page.getByText(/Box retained/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
