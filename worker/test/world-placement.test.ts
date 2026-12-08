@@ -30,7 +30,7 @@ async function gzip(bytes: Uint8Array) {
 }
 const ply = (points: number) =>
   new TextEncoder().encode(
-    `ply\nformat binary_little_endian 1.0\nelement vertex ${points}\nproperty float x\nproperty float y\nproperty float z\nend_header\n`,
+    `ply\nformat binary_little_endian 1.0\nelement vertex ${points}\nproperty float x\nproperty float y\nproperty float z\nproperty float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nend_header\n`,
   );
 
 let user: TestUser, scene: Scene, sent: GenerationMessage[];
@@ -56,6 +56,7 @@ beforeEach(async () => {
       return Response.json({
         operation_id: "op-1",
         done: true,
+        cost: { total_credits: 1580, line_items: [] },
         response: {
           world_id: "w-1",
           assets: {
@@ -126,6 +127,9 @@ it("stores the World API's metric scale and ground offset, and the file's point 
     flipY: true,
   });
   expect(worldFrame(node.params)).toEqual({ scale: 1.8, groundOffset: -0.6, flipX: Math.PI });
+  const accountingKey = `users/${user.id}/worlds/${node.id}/${job.id}/accounting.json`;
+  const accounting = await env.BUCKET.get(accountingKey);
+  expect(await accounting!.json()).toMatchObject({ providerCredits: 1580, unit: "World API credits" });
   const runs = (await (await requestAs(user, `/api/scenes/${scene.id}/worlds/${node.id}/jobs`)).json()) as GenerationJob[];
   expect(runs.map((r) => [r.id, r.kind, r.status])).toEqual([[job.id, "world", "succeeded"]]);
   const stranger = await registerUser("stranger@example.test");

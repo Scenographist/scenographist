@@ -6,7 +6,7 @@ import { newWorldObject } from "@shared/world";
 import { mountWorld } from "./world-renderer";
 
 const spark = vi.hoisted(() => ({
-  renderers: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
+  renderers: [] as Array<{ dispose: ReturnType<typeof vi.fn>; lodSplatCount: number }>,
   splats: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
   initialize: () => Promise.resolve(),
 }));
@@ -20,7 +20,8 @@ vi.mock("@sparkjsdev/spark", () => {
     SplatEditRgbaBlendMode: { MULTIPLY: "multiply" },
     SparkRenderer: class extends Group {
       dispose = vi.fn();
-      constructor() { super(); spark.renderers.push(this); }
+      lodSplatCount: number;
+      constructor(options: { lodSplatCount: number }) { super(); this.lodSplatCount = options.lodSplatCount; spark.renderers.push(this); }
     },
     SplatMesh: class extends Group {
       initialized: Promise<this>;
@@ -101,4 +102,23 @@ it("does not attach a collider parsed after cleanup and disposes its geometry an
   dispose(); complete({ scene: collider });
   await vi.waitFor(() => resources.forEach((spy) => expect(spy).toHaveBeenCalledTimes(1)));
   expect(collider.parent).toBeNull();
+});
+
+it("sets the shared renderer LOD target and restores it after a lower-budget layer leaves", async () => {
+  const a = context(), b = context(a.options.world);
+  const final = object("final"); final.params = { ...final.params, quality: "final" };
+  const disposeA = mountWorld(a.root, final, a.options);
+  await vi.waitFor(() => expect(spark.renderers).toHaveLength(1));
+  expect(spark.renderers[0].lodSplatCount).toBe(2_000_000);
+  const disposeB = mountWorld(b.root, object("draft"), b.options);
+  await vi.waitFor(() => expect(spark.splats).toHaveLength(2));
+  expect(spark.renderers[0].lodSplatCount).toBe(500_000);
+  disposeB(); expect(spark.renderers[0].lodSplatCount).toBe(2_000_000);
+  disposeA();
+});
+it("does not create a renderer for unknown-count phone worlds", async () => {
+  const c = context(), unknown = object("unknown"); unknown.params = { ...unknown.params, pointCount: null };
+  const dispose = mountWorld(c.root, unknown, { ...c.options, layout: "phone" });
+  expect(c.options.note).toHaveBeenCalledWith(expect.stringContaining("unknown points"));
+  expect(spark.splats).toHaveLength(0); dispose();
 });

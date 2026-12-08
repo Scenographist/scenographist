@@ -99,9 +99,26 @@ assets.get("/api/assets/*", async (c) => {
     throw forbidden("Not your asset");
   }
 
-  // Range requests let the splat renderer page large worlds (#12).
+  // Resolve a single range against stored size; R2 may otherwise return a
+  // zero-length 206 for an offset beyond EOF. Invalid/multipart ranges are
+  // ignored (full response), as permitted by HTTP Range semantics.
   const ranged = c.req.header("range");
-  const object = await c.env.BUCKET.get(key, ranged ? { range: c.req.raw.headers } : undefined);
+  let requested: { offset: number; length: number } | undefined;
+  if (ranged) {
+    const head = await c.env.BUCKET.head(key);
+    if (!head) throw notFound("Asset not found");
+    const ifRange = c.req.header("if-range");
+    const match = /^bytes=(\d*)-(\d*)$/.exec(ranged);
+    if (match && (!ifRange || ifRange === head.httpEtag)) {
+      const suffix = match[1] === "", first = Number(match[1]), last = Number(match[2]);
+      const offset = suffix ? Math.max(0, head.size - last) : first;
+      const end = suffix || match[2] === "" ? head.size - 1 : Math.min(last, head.size - 1);
+      if ((!match[1] && !match[2]) || !Number.isSafeInteger(first) || !Number.isSafeInteger(last) || offset >= head.size || end < offset || (suffix && last === 0))
+        return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${head.size}`, "Accept-Ranges": "bytes", "Cache-Control": "private, no-store" } });
+      requested = { offset, length: end - offset + 1 };
+    }
+  }
+  const object = await c.env.BUCKET.get(key, requested ? { range: requested } : undefined);
   if (!object) throw notFound("Asset not found");
 
   const headers = new Headers();
@@ -112,7 +129,7 @@ assets.get("/api/assets/*", async (c) => {
   // another even though the URL is unguessable.
   headers.set("Cache-Control", "private, max-age=31536000, immutable");
   const range = object.range as { offset?: number; length?: number } | undefined;
-  if (ranged && range && "offset" in range) {
+  if (requested && range && "offset" in range) {
     const offset = range.offset ?? 0,
       length = range.length ?? object.size - offset;
     headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${object.size}`);
