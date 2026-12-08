@@ -168,6 +168,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     return c.json({ job, world: node }, 202);
   } catch (error) {
     await updateWorldNode(c.env, userId, scene.id, node.id, {
+      generationTag,
       state: "failed",
       error:
         error instanceof Error ? error.message : "Could not queue the world",
