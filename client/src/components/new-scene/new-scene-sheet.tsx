@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -36,6 +37,24 @@ import {
 } from "@shared/breakdown";
 import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
+/** A sample brief for "Use sample": illustrative text only, not a saved scene. */
+export const SAMPLE_BRIEF =
+  "INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage about 14 m across sits under a floating ring truss. Three stepped platforms rise upstage for a chorus of twelve, with a single spiral stair to the top step and two follow-spot towers at the edges.";
+const breakdownTypes = ["set", "prop", "light", "people"] as const;
+/** An error message, with a server "Brief is missing: …" shown as a list. */
+function ErrorMessage({ message }: { message: string }) {
+  const items = missingItems(message);
+  if (!items) return <>{message}</>;
+  return (
+    <>
+      Brief is missing:
+      <ul className="list-disc pl-5 mt-1" aria-label="Missing from the brief">
+        {items.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+    </>
+  );
+}
 /** GET /api/breakdowns/price: one model call, priced from the #9 table. */
 export interface BreakdownPrice {
   state: "known";
@@ -161,7 +180,9 @@ function BreakdownFlow({
     [error, setError] = useState(""),
     [hover, setHover] = useState<number | null>(null),
     [uploading, setUploading] = useState(false),
-    [closeRefused, setCloseRefused] = useState(false);
+    [closeRefused, setCloseRefused] = useState(false),
+    [precheck, setPrecheck] = useState<BriefCheck[] | null>(null);
+  const briefHelpId = useId();
   const latest = useRef(breakdown);
   latest.current = breakdown;
   const priceQuery = useQuery<BreakdownPrice>({
@@ -231,6 +252,13 @@ function BreakdownFlow({
     debounceSave();
   }
   const start = useCallback(async () => {
+    // Checked locally before any priced call: nothing is sent or charged.
+    if (!briefReady(brief)) {
+      setPrecheck(checkBrief(brief));
+      setStep(0);
+      return;
+    }
+    setPrecheck(null);
     if (!priceReady) {
       setError("Breakdown price unavailable. Retry the price before starting.");
       return;
@@ -288,11 +316,13 @@ function BreakdownFlow({
     }
   }, [priceReady]);
   useEffect(() => {
-    if (initial.startBreakdown && priceReady && !started.current) {
+    if (!initial.startBreakdown || started.current) return;
+    // A short supplied brief fails the precheck at once, without a quote.
+    if (priceReady || !briefReady(brief)) {
       started.current = true;
       void start();
     }
-  }, [initial.startBreakdown, start, priceReady]);
+  }, [initial.startBreakdown, start, priceReady, brief]);
   useEffect(() => {
     if (initial.startBreakdown || !projectId) return;
     const id = sessionStorage.getItem(storageKey);
@@ -415,6 +445,17 @@ function BreakdownFlow({
     }
   };
   const active = hover === null ? null : breakdown?.rows[hover]?.source;
+  // Every attributed phrase, numbered like its row; the active row wins overlaps.
+  const sourceMarks = (() => {
+    const all = (breakdown?.rows ?? [])
+      .map((row, i) => ({ index: i, source: row.source }))
+      .filter((m): m is { index: number; source: NonNullable<BreakdownRow["source"]> } => !!m.source && m.source.end <= brief.length);
+    const ordered = [...all.filter((m) => m.index === hover), ...all.filter((m) => m.index !== hover)];
+    const kept: typeof all = [];
+    for (const m of ordered)
+      if (!kept.some((k) => m.source.start < k.source.end && k.source.start < m.source.end)) kept.push(m);
+    return kept.sort((a, b) => a.source.start - b.source.start);
+  })();
   let summary;
   try {
     summary = breakdown
@@ -423,6 +464,26 @@ function BreakdownFlow({
   } catch {
     summary = null;
   }
+  const addRow = () => {
+    if (!breakdown) return;
+    change({
+      ...breakdown,
+      rows: [
+        ...breakdown.rows,
+        { element: "New element", type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true },
+      ],
+    });
+  };
+  const deleteRow = (index: number) => {
+    if (!breakdown || breakdown.rows.length <= 1) return;
+    setHover(null);
+    change({ ...breakdown, rows: breakdown.rows.filter((_, i) => i !== index) });
+  };
+  const typeCounts = breakdown
+    ? breakdownTypes
+        .map((t) => [t, breakdown.rows.filter((r) => r.type === t).reduce((n, r) => n + (Number.isFinite(r.quantity) ? r.quantity : 0), 0)] as const)
+        .filter(([, n]) => n > 0)
+    : [];
   const editRow = (index: number, patch: Partial<BreakdownRow>) => {
     if (!breakdown) return;
     change({
@@ -455,7 +516,7 @@ function BreakdownFlow({
           role="alert"
           className="border border-destructive p-3 whitespace-pre-wrap break-words"
         >
-          {error}
+          <ErrorMessage message={error} />
           {closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}
         </div>
       )}
@@ -476,15 +537,59 @@ function BreakdownFlow({
               ))}
             </select>
           </label>
-          <label className="block">
-            Design brief or script page
-            <Textarea
-              className="min-h-40 mt-2"
-              value={brief}
-              onChange={(e) => setBrief(e.target.value)}
-              placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
-            />
-          </label>
+          {precheck && (
+            <div role="alert" className="border border-destructive p-3 space-y-2" data-testid="brief-precheck">
+              <p>
+                Too short to break down: {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"}
+                {countWords(brief) < MIN_BRIEF_WORDS ? `, and at least ${MIN_BRIEF_WORDS} are needed` : ""}.
+              </p>
+              <ul className="space-y-1" aria-label="Brief checks">
+                {precheck.map((c) => (
+                  <li key={c.key} className="grid grid-cols-[1rem_1fr] gap-2">
+                    <span aria-hidden className={c.ok ? "text-primary" : c.blocking ? "text-destructive" : "text-amber-500"}>
+                      {c.ok ? "✓" : "✕"}
+                    </span>
+                    <span>
+                      <span className="sr-only">{c.ok ? "Passed: " : c.blocking ? "Failed: " : "Advisory: "}</span>
+                      {c.label} · {c.hint}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-muted-foreground">Nothing was generated and no credits were used.</p>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
+            <span className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => { setBrief(SAMPLE_BRIEF); setPrecheck(null); }}>
+                Use sample
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => { setBrief(""); setPrecheck(null); }}>
+                Clear
+              </Button>
+            </span>
+          </div>
+          <Textarea
+            id={`${briefHelpId}-brief`}
+            className="min-h-40"
+            value={brief}
+            onChange={(e) => { setBrief(e.target.value); setPrecheck(null); }}
+            aria-describedby={briefHelpId}
+            aria-invalid={precheck ? true : undefined}
+            placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
+          />
+          <p id={briefHelpId} className="flex flex-wrap justify-between gap-2 text-muted-foreground" data-testid="brief-readiness">
+            <span>
+              {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"} · {brief.length} characters ·{" "}
+              {!brief.trim()
+                ? `at least ${MIN_BRIEF_WORDS} words`
+                : countWords(brief) < MIN_BRIEF_WORDS
+                  ? `${MIN_BRIEF_WORDS - countWords(brief)} more word${MIN_BRIEF_WORDS - countWords(brief) === 1 ? "" : "s"} needed`
+                  : "ready to break down"}
+            </span>
+            <span>Scene headings (INT. / EXT.) set the location</span>
+          </p>
           <label className="block">
             Discipline
             <select
@@ -663,30 +768,42 @@ function BreakdownFlow({
               </div>
               <div className="grid lg:grid-cols-[1fr_3fr] gap-4">
                 <div role="region" aria-label="Brief source" className="border p-3 whitespace-pre-wrap leading-6">
-                  {active ? (
-                    <>
-                      {brief.slice(0, active.start)}
-                      <mark className="bg-primary/15 text-foreground">{brief.slice(active.start, active.end)}</mark>
-                      {brief.slice(active.end)}
-                    </>
-                  ) : (
-                    brief
-                  )}
+                  {sourceMarks.length
+                    ? sourceMarks.map((m, k) => {
+                        const from = k === 0 ? 0 : sourceMarks[k - 1].source.end;
+                        const text = brief.slice(m.source.start, m.source.end);
+                        const isActive = active && m.index === hover;
+                        return (
+                          <span key={m.index}>
+                            {brief.slice(from, m.source.start)}
+                            <sup aria-hidden className={isActive ? "text-primary" : "text-muted-foreground"}>{m.index + 1}</sup>
+                            {isActive ? (
+                              <mark className="bg-primary/15 text-foreground">{text}</mark>
+                            ) : (
+                              <span className="underline decoration-dotted underline-offset-4" data-source-row={m.index + 1}>{text}</span>
+                            )}
+                            {k === sourceMarks.length - 1 && brief.slice(m.source.end)}
+                          </span>
+                        );
+                      })
+                    : brief}
                 </div>
                 <div role="region" aria-label="Breakdown elements" tabIndex={0} className="overflow-x-auto">
                   <table className="w-full min-w-[56rem] border-collapse text-left">
                     <thead>
                       <tr>
                         {[
+                          "#",
                           "Element",
                           "Type",
                           "Qty",
                           units === "imperial" ? "Size (ft & in)" : "Size (metres)",
                           "Material",
                           "Source",
-                        ].map((h) => (
-                          <th className="border-b p-2" key={h}>
-                            {h}
+                          "",
+                        ].map((h, k) => (
+                          <th className="border-b p-2" key={k}>
+                            {h || <span className="sr-only">Actions</span>}
                           </th>
                         ))}
                       </tr>
@@ -701,6 +818,7 @@ function BreakdownFlow({
                           onFocus={() => setHover(i)}
                           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHover(null); }}
                         >
+                          <td className="p-2 text-muted-foreground">{i + 1}</td>
                           <td>
                             <Input
                               aria-label={`Element ${i + 1}`}
@@ -780,24 +898,42 @@ function BreakdownFlow({
                               <span className="text-amber-500">assumed</span>
                             )}
                           </td>
+                          <td>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Delete element ${i + 1}`}
+                              title={breakdown.rows.length <= 1 ? "A breakdown needs at least one element" : undefined}
+                              disabled={saving || breakdown.rows.length <= 1}
+                              onClick={() => deleteRow(i)}
+                            >
+                              ×
+                            </Button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               </div>
-              <Button
-                disabled={saving}
-                onClick={async () => {
-                  if (await saveNow()) setStep(2);
-                }}
-              >
-                Review confirmation
-              </Button>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button type="button" variant="outline" disabled={saving} onClick={addRow}>
+                  + Add element
+                </Button>
+                <Button
+                  disabled={saving}
+                  onClick={async () => {
+                    if (await saveNow()) setStep(2);
+                  }}
+                >
+                  Review confirmation
+                </Button>
+              </div>
             </>
           ) : (
             <div data-testid="breakdown-failed" className="space-y-3">
-              <p>No breakdown available. {breakdown?.error}</p>
+              <div>No breakdown available. {breakdown?.error && <ErrorMessage message={breakdown.error} />}</div>
               <p className="text-sm text-muted-foreground">
                 Nothing was added to a scene. A model or validation failure can be
                 retried as is; a brief that is too short needs editing first.
@@ -826,6 +962,33 @@ function BreakdownFlow({
             {formatLength(summary?.depth ?? 0)} · height{" "}
             {formatLength(summary?.height ?? 0)}
           </p>
+          <ul className="flex flex-wrap gap-2" aria-label="Blockout summary">
+            <li className="border px-2 py-0.5" data-testid="confirm-type-counts">
+              {typeCounts.map(([t, n]) => `${n} ${t}`).join(" · ") || "no units"}
+            </li>
+            <li className="border px-2 py-0.5 capitalize">{breakdown.discipline}</li>
+            <li className="border px-2 py-0.5">
+              {breakdown.fixedDimensions
+                ? `fixed ${formatLength(breakdown.fixedDimensions.width)} × ${formatLength(breakdown.fixedDimensions.depth)} × ${formatLength(breakdown.fixedDimensions.height)}`
+                : "footprint from brief"}
+            </li>
+          </ul>
+          {(breakdown.header.period || breakdown.header.mood || breakdown.header.palette.length > 0 || breakdown.header.performerCount > 0) && (
+            <p className="flex flex-wrap items-center gap-2 text-muted-foreground" data-testid="confirm-header">
+              {[breakdown.header.period, breakdown.header.mood].filter(Boolean).join(" · ")}
+              {breakdown.header.palette.length > 0 && (
+                <span className="flex gap-1" aria-hidden>
+                  {breakdown.header.palette.map((colour, i) => (
+                    <span key={i} className="h-3 w-3 border" style={{ backgroundColor: colour }} />
+                  ))}
+                </span>
+              )}
+              {breakdown.header.palette.length > 0 && <span className="sr-only">Palette: {breakdown.header.palette.join(", ")}</span>}
+              {breakdown.header.performerCount > 0 && (
+                <span>· {breakdown.header.performerCount} performer{breakdown.header.performerCount === 1 ? "" : "s"}</span>
+              )}
+            </p>
+          )}
           <p className="text-muted-foreground">
             One measured box per unit. Materials and confirmed dimensions are
             retained. No meshes are generated.
