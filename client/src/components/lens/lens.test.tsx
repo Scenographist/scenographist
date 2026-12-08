@@ -318,3 +318,15 @@ it("lens selection uses the primary token, not the old mint", async () => {
     expect(src).not.toMatch(/selected\.includes\([^)]*\)\s*\?\s*"(#6ee7b7|[^"]*emerald)/);
   }
 });
+
+it("games: the LOD readout shows measured triangles, with the halving target beside it", async () => {
+  const { LodCount } = await import("./games");
+  render(<LodCount level={0} lod0={10000} measured={10000} />);
+  expect(screen.getByTestId("lod-count").textContent).toBe("10,000 triangles");
+  cleanup();
+  render(<LodCount level={2} lod0={10000} measured={2734} />);
+  expect(screen.getByTestId("lod-count").textContent).toBe("2,734 triangles · target 2,500");
+  cleanup();
+  render(<LodCount level={1} lod0={10000} measured={undefined} />);
+  expect(screen.getByTestId("lod-count").textContent).toContain("measuring…");
+});
