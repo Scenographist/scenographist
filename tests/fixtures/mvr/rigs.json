@@ -785,7 +785,7 @@
             "address": 1,
             "colour": "#ffffff",
             "purpose": "key",
-            "positionId": "bar",
+            "positionId": "logical-position",
             "offset": 2,
             "focus": {
               "x": -1,
@@ -910,6 +910,42 @@
           "visible": true,
           "locked": false,
           "provenance": "visual only"
+        },
+        {
+          "id": "logical-position",
+          "parentId": "rig",
+          "name": "Logical facade position",
+          "group": "lights",
+          "role": "",
+          "kind": "lighting_position",
+          "params": {
+            "type": "truss",
+            "label": "Facade logical",
+            "length": 8,
+            "height": 6.096
+          },
+          "position": {
+            "x": -0.6096,
+            "y": 3.048,
+            "z": 1.2192
+          },
+          "rotation": {
+            "x": 20,
+            "y": -45,
+            "z": 33
+          },
+          "size": {
+            "width": 8,
+            "depth": 0.3,
+            "height": 0.3
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
         }
       ]
     }
