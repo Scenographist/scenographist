@@ -42,7 +42,13 @@ async function switchScene(page: Page, scene: Scene) {
 }
 
 for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 and Studio and releases resources on scene switch`, async ({ page, context }, info) => {
-  test.setTimeout(120_000);
+  // The combined chess fixture renders millions of triangles, including its
+  // shadow passes. CI's software renderer can spend >15s compiling its first
+  // frame. Keep the geometry threshold, with a separate rendering budget.
+  test.setTimeout(300_000);
+  const rendered = async (stats: ReturnType<Page['getByLabel']>, triangles: number) => {
+    if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: 60_000 }).toBeGreaterThanOrEqual(triangles);
+  };
   const fixtures = await setup(context), filled = await fixtures.scene(sample.name, true), empty = await fixtures.scene('Empty switch target');
   const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
   expect(hash(data)).toBe(sample.sha256);
@@ -82,7 +88,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     return scene.objects[0].asset;
   }).toBe(asset);
   const stats = page.getByLabel('Scene viewport').getByText(/fps/).first();
-  if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
+  await rendered(stats, triangles);
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
   await page.getByLabel('Scene viewport').locator('canvas').hover();
@@ -96,7 +102,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     await switchScene(page, filled);
     await expect(stats).toBeVisible();
     if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(completed);
-    if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
+    await rendered(stats, triangles);
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
   }
   await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer: await rendererInfo(page), errors, external }), contentType: 'application/json' });
