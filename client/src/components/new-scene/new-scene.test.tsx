@@ -23,7 +23,7 @@ const failed = {
   id: "breakdown-1",
   projectId: "p1",
   sceneId: null,
-  brief: "INT. OPERA HOUSE. A circular stage under a ring truss.",
+  brief: "INT. OPERA HOUSE, NIGHT. A circular stage under a floating ring truss, with stepped platforms.",
   discipline: "stage",
   fixedDimensions: null,
   referenceKeys: [],
@@ -229,4 +229,147 @@ it("waits for a refreshed quote before auto-starting a supplied brief", async ()
   act(() => openNewScene({ projectId: "cached-price", brief: failed.brief, startBreakdown: true }));
   await screen.findByRole("button", { name: "Retry price" });
   expect(submitted).toEqual([]);
+});
+
+function renderSheet() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  return render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+}
+const draftRow = (element: string, over: Record<string, unknown> = {}) => ({
+  element, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true, ...over,
+});
+
+it("prechecks a short brief supplied from the Dashboard without calling the breakdown", async () => {
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") posts.push(url);
+    if (url.includes("/price")) return Response.json(price);
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "short-brief", brief: "A stage with a ring truss.", startBreakdown: true }));
+  const alert = await screen.findByTestId("brief-precheck");
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(alert.textContent).toContain("Too short to break down: 6 words, and at least 12 are needed.");
+  expect(alert.textContent).toContain("Failed: Length · 6 words; at least 12 are needed");
+  expect(alert.textContent).toContain("Passed: Where it takes place");
+  expect(alert.textContent).toContain("Advisory: A sense of scale");
+  expect(alert.textContent).toContain("Nothing was generated and no credits were used.");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(posts).toEqual([]);
+  expect(screen.getByText("1 / Brief").className).toContain("text-primary");
+});
+
+it("shows a live word count, fills a sample, clears it and starts only a ready brief", async () => {
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { posts.push(url); return Response.json({ ...failed, status: "working", error: null }); }
+    if (url.includes("/price")) return Response.json(price);
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "word-count" }));
+  const field = screen.getByLabelText("Design brief or script page");
+  const help = screen.getByTestId("brief-readiness");
+  expect(field.getAttribute("aria-describedby")).toBe(help.id);
+  expect(help.textContent).toContain("0 words · 0 characters · at least 12 words");
+  fireEvent.change(field, { target: { value: "One two three four five" } });
+  expect(help.textContent).toContain("5 words · 23 characters · 7 more words needed");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  expect((await screen.findByTestId("brief-precheck")).textContent).toContain("5 words");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(posts).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
+  expect((field as HTMLTextAreaElement).value).toContain("INT. ORBITAL OPERA HOUSE");
+  expect(help.textContent).toContain("ready to break down");
+  expect(screen.queryByTestId("brief-precheck")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect((field as HTMLTextAreaElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  await waitFor(() => expect(posts).toEqual(["/api/breakdowns"]));
+});
+
+it("lists the items of a server 'Brief is missing' error and keeps Edit brief and retry", async () => {
+  const missing = "Brief is missing: a named place, objects to place";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST")
+      return Response.json({ error: missing, details: { breakdownId: "missing-run" } }, { status: 422 });
+    if (url.endsWith("missing-run")) return Response.json({ ...failed, id: "missing-run", error: missing });
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "missing-items", brief: failed.brief, startBreakdown: true }));
+  await screen.findByTestId("breakdown-failed");
+  const lists = await screen.findAllByRole("list", { name: "Missing from the brief" });
+  expect(within(lists[0]).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["a named place", "objects to place"]);
+  fireEvent.click(screen.getByRole("button", { name: "Edit brief and retry" }));
+  expect(screen.getByLabelText("Design brief or script page")).toHaveProperty("value", failed.brief);
+});
+
+it("adds and deletes breakdown rows through the saved draft and numbers every source phrase", async () => {
+  const p1 = "circular stage", p2 = "stepped platforms";
+  const s1 = failed.brief.indexOf(p1), s2 = failed.brief.indexOf(p2);
+  const draft = { ...failed, id: "rows-fixture", status: "draft", rows: [
+    draftRow("Stage", { sourcePhrase: p1, source: { start: s1, end: s1 + p1.length }, assumed: false }),
+    draftRow("Platforms", { sourcePhrase: p2, source: { start: s2, end: s2 + p2.length }, assumed: false }),
+  ] };
+  const writes: { rows: { element: string }[] }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (init?.method === "PATCH") { const body = JSON.parse(init.body as string); writes.push(body); return Response.json({ ...draft, rows: body.rows.map((r: object) => ({ ...r, source: null, assumed: true })) }); }
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "rows-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  const source = screen.getByRole("region", { name: "Brief source" });
+  expect(source.querySelector('[data-source-row="1"]')?.textContent).toBe(p1);
+  expect(source.querySelector('[data-source-row="2"]')?.textContent).toBe(p2);
+  expect(Array.from(source.querySelectorAll("sup")).map((s) => s.textContent)).toEqual(["1", "2"]);
+  fireEvent.focus(screen.getByLabelText("Element 2"));
+  expect(source.querySelector("mark")?.textContent).toBe(p2);
+  expect(source.querySelector('[data-source-row="1"]')?.textContent).toBe(p1);
+
+  expect(screen.getByText("2 elements")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "+ Add element" }));
+  expect(screen.getByLabelText("Element 3")).toHaveProperty("value", "New element");
+  expect(screen.getByText("3 elements")).toBeTruthy();
+  await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Stage", "Platforms", "New element"]));
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Delete element 1" }));
+  await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Platforms", "New element"]));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete element 2" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Delete element 2" }));
+  await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Platforms"]));
+  await waitFor(() => expect(screen.queryByLabelText("Element 2")).toBeNull());
+  expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", true);
+});
+
+it("summarises unit types, discipline, dimensions and the header on Confirm", async () => {
+  const draft = { ...failed, id: "confirm-fixture", status: "draft", discipline: "film",
+    fixedDimensions: { width: 24, depth: 18, height: 12 },
+    header: { period: "1920s", mood: "Smoky", palette: ["#112233", "#445566"], performerCount: 4 },
+    rows: [draftRow("Flats", { quantity: 6 }), draftRow("Key light", { type: "light" }), draftRow("Crowd", { type: "people" })] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (init?.method === "PATCH") return Response.json(draft);
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "confirm-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
+  const summary = await screen.findByRole("list", { name: "Blockout summary" });
+  expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "6 set · 1 light · 1 people", "film", "fixed 24.0 m × 18.0 m × 12.0 m",
+  ]);
+  const header = screen.getByTestId("confirm-header");
+  expect(header.textContent).toContain("1920s · Smoky");
+  expect(header.textContent).toContain("Palette: #112233, #445566");
+  expect(header.textContent).toContain("4 performers");
+  expect(header.querySelector('[aria-hidden="true"] span')).toBeTruthy();
 });
