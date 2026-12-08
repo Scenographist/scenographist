@@ -145,7 +145,11 @@ snap, and LOD keys per object.
   provenance tag and a "Make LODs" action.
 - **LODs:** "Make LODs" simplifies the selected generated model in the
   browser to half, a quarter and an eighth of its triangles, uploads each GLB
-  and stores the keys. The slider previews a level beside the original.
+  and stores the keys. The slider previews a level beside the original. Its
+  readout is the triangle count measured from the loaded file (LOD 0 from
+  the viewport's own count), with the halving target beside it. The
+  simplifier does not hit its target exactly. The "LODs made" notice also
+  reports measured counts.
 - **Kit:** objects sharing an asset, or the same kind and size to the
   centimetre, are grouped with counts. With kit snap on, the move gizmo snaps
   to the grid; "Snap selected" snaps positions in X and Z.

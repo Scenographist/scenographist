@@ -426,6 +426,7 @@ async function makeLodsFor(
     const base = countTriangles(gltf.scene);
     const targets = lodTriangleCounts(base).slice(1);
     const keys: string[] = [];
+    const measured: number[] = [];
     for (const target of targets) {
       const copy = gltf.scene.clone(true);
       const meshes: THREE.Mesh[] = [];
@@ -440,10 +441,12 @@ async function makeLodsFor(
         mesh.geometry = tris > 4 && remove > 0 ? await new SimplifyModifier().modify(g, remove) : g;
         mesh.geometry.computeVertexNormals();
       }
+      // The simplifier stops short of or past its target, so report what it made.
+      measured.push(countTriangles(copy));
       keys.push(await uploadBlob(await exportGlb(copy), "model/gltf-binary"));
     }
     save({ lods: { ...m.lods, [object.id]: keys } });
-    toast({ title: "LODs made", description: `${object.name}: ${keys.length} levels at ${targets.map((t) => t.toLocaleString()).join(", ")} triangles` });
+    toast({ title: "LODs made", description: `${object.name}: ${keys.length} levels at ${measured.map((t) => t.toLocaleString()).join(", ")} triangles (measured)` });
   } catch (e) {
     toast({ title: "LODs failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
   }
@@ -519,6 +522,18 @@ export function ObjectBudgetList({
   );
 }
 
+/** Measured triangles at a level, with the halving target beside it. */
+export function LodCount({ level, lod0, measured }: { level: number; lod0: number; measured: number | undefined }) {
+  if (!lod0) return null;
+  const target = lodTriangleCounts(lod0)[level];
+  return (
+    <span data-testid="lod-count">
+      {measured === undefined ? "measuring…" : `${measured.toLocaleString()} triangles`}
+      {level > 0 && <span className="text-muted-foreground"> · target {target.toLocaleString()}</span>}
+    </span>
+  );
+}
+
 function LodTools({
   scene,
   selected,
@@ -539,6 +554,8 @@ function LodTools({
   const lods = object ? (m.lods[object.id] ?? []) : [];
   const [level, setLevel] = useState(0);
   const [busy, setBusy] = useState(false);
+  // #17: triangle counts measured from each loaded LOD file, by key.
+  const [measured, setMeasured] = useState<Record<string, number>>({});
   const lod0 = object ? (stats.get(object.id)?.triangles ?? 0) : 0;
   useEffect(() => setLevel(0), [object?.id]);
   // The chosen LOD is shown beside the original for comparison.
@@ -553,6 +570,8 @@ function LodTools({
         .then((r) => r.arrayBuffer())
         .then((data) => new GLTFLoader().parseAsync(data, ""))
         .then((gltf) => {
+          const count = countTriangles(gltf.scene);
+          setMeasured((prev) => (prev[key] === count ? prev : { ...prev, [key]: count }));
           const box = new THREE.Box3().setFromObject(gltf.scene);
           gltf.scene.position.y -= box.min.y;
           g.add(gltf.scene);
@@ -583,9 +602,9 @@ function LodTools({
       <label className="flex items-center gap-2 text-xs">
         LOD {level}
         <input type="range" aria-label="LOD level" min={0} max={lods.length} step={1} value={level} disabled={!lods.length} onChange={(e) => setLevel(Number(e.target.value))} />
-        {lod0 > 0 && <span>{lodTriangleCounts(lod0)[level].toLocaleString()} triangles target</span>}
+        <LodCount level={level} lod0={lod0} measured={level > 0 ? measured[lods[level - 1]] : lod0} />
       </label>
-      <p className="text-[11px] text-muted-foreground">LODs are simplified in this browser; each level halves the triangles. The preview sits beside the original.</p>
+      <p className="text-[11px] text-muted-foreground">LODs are simplified in this browser; each level aims to halve the triangles, and the count shown is measured from the file. The preview sits beside the original.</p>
     </Section>
   );
 }
