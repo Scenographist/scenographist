@@ -39,7 +39,13 @@ async function audit(page: Page, name: string) {
       ),
       { mode: 0o600 },
     );
-    await page.screenshot({ path: resolve(root, name + ".png") });
+    // Preserve the failing node diagnostics when repeated private audits follow.
+    if (result.violations.length) await writeFile(
+      resolve(root, name + "-failed-" + Date.now() + ".json"),
+      JSON.stringify(result.violations, null, 2), { mode: 0o600 },
+    );
+    if (process.env.SCENOGRAPHIST_PRIVATE_AUDIT_SCREENSHOTS !== "0")
+      await page.screenshot({ path: resolve(root, name + ".png") });
   }
   // Public failures contain rule/counts, never private URLs, screenshots or HTML.
   expect
@@ -219,12 +225,14 @@ for (const viewport of [
       .getByRole("dialog", { name: "Replace material", exact: true })
       .getByRole("button", { name: "Cancel", exact: true })
       .click();
+    await expect(page.getByRole("dialog", { name: "Replace material", exact: true })).toHaveCount(0);
     await page
       .getByRole("button", { name: "Build sheet", exact: true })
       .click();
     await expect(page.getByTestId("build-sheet")).toBeVisible();
     await audit(page, `build-sheet-${viewport.width}`);
     await page.keyboard.press("Escape");
+    await expect(page.getByTestId("build-sheet")).toHaveCount(0);
     await page.getByRole("button", { name: "Export", exact: true }).click();
     await expect(
       page.getByRole("dialog", { name: "Export", exact: true }),
@@ -233,6 +241,7 @@ for (const viewport of [
     await expect(page.getByTestId("export-file-tree")).toBeVisible();
     await audit(page, `export-${viewport.width}`);
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Export", exact: true })).toHaveCount(0);
     await page.evaluate(() => {
       if (document.activeElement instanceof HTMLElement)
         document.activeElement.blur();
