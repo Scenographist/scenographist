@@ -58,6 +58,32 @@ existing protocol's requirement, not new 2026/OAuth/native-client conformance.
 | Build sheets #24 / #33 / custom CAD #41 | Template drawings/exploded views/cut lists/checks/STEP, plus strict custom rectangular parametric specs, explicit dimension grammar, deterministic cuts/repeats, owner preview/export and independent CAD read-back | General natural-language/curved modeling, scene/build-sheet integration and a future kernel/provider host require the recorded architecture/scope choice; no fabrication or structural certification |
 | Experiential/exhibition #47 | Portable zone/route/POI/grid/sequence/equipment schemas, geometry/viewing methods, indicative sourced power and seven handoff files per fixture | Owner choice between compatible optional presets and new disciplines is pending; no breaking enum change or hidden activation. Integrated planning UI/persistence/package contributors are not claimed shipped |
 
+## Reviewer socket lease correction
+
+The renewed #2/#19 audit reproduced an expired-link gap: HTTP refused access
+with 410, but already-open reviewer sockets could still exchange names and
+camera presence. Reviewer sockets now carry the authenticated deadline in their
+hibernation attachment: the earlier of the link expiry and signed password grant
+expiry. An unprotected link without an expiry keeps its unlimited lease.
+
+The scene's persisted alarm closes idle expired reviewers, then schedules the
+next deadline. Incoming presence and outgoing broadcasts enforce the same lease
+if an alarm is delayed. Owner sockets remain independent. Leaving, revocation
+and scene deletion clear obsolete deadlines. Legacy attachments without lease
+metadata require a fresh authenticated connection. No scene schema or D1
+migration is introduced, and no provider or model is called. The review page
+removes the viewport on refusal and displays the server's expiry/revocation
+reason. Expired password access can be unlocked again by reopening the link.
+
+Runtime regressions exercise actual D1/sockets, idle expiry after hibernation,
+ordered deadlines, shorter link/grant lifetimes, current unlimited versus legacy
+sockets and cleanup; a real Chromium case checks automatic viewport removal
+without navigation. Local/CI exact-head results are recorded with the PR and
+#2 issue report. These are access-control tests, not live-provider acceptance.
+The implementation uses the documented [hibernation attachments](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+and [runtime alarm/eviction test helpers](https://developers.cloudflare.com/workers/testing/vitest-integration/test-apis/),
+with the project's installed runtime and test integration retained.
+
 ## Complete-flow evidence
 
 Five new Worker integration cases use authored brief recordings for stage, film,

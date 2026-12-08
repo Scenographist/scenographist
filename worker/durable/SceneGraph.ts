@@ -29,6 +29,8 @@ interface Identity {
   role: string;
   /** Reviewer sockets (#19): the review link, the typed name and a socket id. */
   linkId?: string;
+  /** Persisted with the socket so lease enforcement survives hibernation. */
+  reviewExpiresAt?: number | null;
   name?: string;
   sid?: string;
   camera?: unknown;
@@ -104,13 +106,23 @@ export class SceneGraph implements DurableObject {
     } as Identity;
     if (identity.role === "reviewer") {
       identity.linkId = request.headers.get("X-Review-Link") ?? undefined;
+      if (url.pathname === "/live") {
+        const deadline = request.headers.get("X-Review-Expires-At");
+        if (deadline === null) throw new ApiError(401, "Review link authentication required");
+        identity.reviewExpiresAt = deadline === "" ? null : Number(deadline);
+        if (identity.reviewExpiresAt !== null && (!Number.isSafeInteger(identity.reviewExpiresAt) || identity.reviewExpiresAt <= Date.now()))
+          throw new ApiError(410, "Review access has expired");
+      }
       identity.name = (request.headers.get("X-Reviewer-Name") ?? "").slice(0, 80) || "Reviewer";
     }
+    this.expireReviewers();
     const scene = await this.load(identity);
     if (url.pathname === "/live") {
+      if (identity.role === "reviewer" && this.reviewExpired(identity))
+        throw new ApiError(410, "Review access has expired");
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
         return new Response(null, { status: 426 });
-      if (this.state.getWebSockets().length >= 100)
+      if (this.state.getWebSockets().filter(ws => ws.readyState === WebSocket.OPEN).length >= 100)
         throw new ApiError(503, "Scene connection limit reached");
       if (
         identity.role === "reviewer" &&
@@ -125,6 +137,12 @@ export class SceneGraph implements DurableObject {
       if (identity.role === "reviewer") {
         identity.sid = crypto.randomUUID();
         pair[1].serializeAttachment(identity);
+        try { await this.scheduleReviewExpiry(); }
+        catch (error) { pair[1].close(1011, "Reconnect"); throw error; }
+        if (this.reviewExpired(identity)) {
+          this.refuseReviewer(pair[1], identity);
+          return new Response(null, { status: 101, webSocket: pair[0] });
+        }
         pair[1].send(
           JSON.stringify({
             type: "presence-state",
@@ -149,6 +167,7 @@ export class SceneGraph implements DurableObject {
     if (url.pathname === "/review-close" && request.method === "POST") {
       const { linkId } = (await request.json()) as { linkId: string };
       for (const ws of this.reviewers(linkId)) ws.close(4403, "Review link revoked");
+      await this.scheduleReviewExpiry();
       return new Response(null, { status: 204 });
     }
     if (request.method === "DELETE") {
@@ -157,6 +176,7 @@ export class SceneGraph implements DurableObject {
         .run();
       for (const ws of this.state.getWebSockets())
         ws.close(1000, "Scene deleted");
+      await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return new Response(null, { status: 204 });
     }
@@ -434,16 +454,55 @@ export class SceneGraph implements DurableObject {
       }
     });
   }
+  private reviewExpired(identity: Identity, now = Date.now()) {
+    // Old sockets lack a lease; require reconnect through the HTTP auth gate.
+    return identity.reviewExpiresAt === undefined ||
+      (identity.reviewExpiresAt !== null && identity.reviewExpiresAt <= now);
+  }
+  private refuseReviewer(ws: WebSocket, identity: Identity) {
+    ws.close(4403, identity.reviewExpiresAt === undefined
+      ? "Review access needs authentication; reopen the link"
+      : "Review access has expired");
+  }
+  private expireReviewers() {
+    for (const ws of this.state.getWebSockets()) {
+      const identity = ws.deserializeAttachment() as Identity | null;
+      if (ws.readyState === WebSocket.OPEN && identity?.role === "reviewer" && this.reviewExpired(identity))
+        this.refuseReviewer(ws, identity);
+    }
+  }
+  private async scheduleReviewExpiry() {
+    let next: number | null = null;
+    const now = Date.now();
+    for (const ws of this.state.getWebSockets()) {
+      const identity = ws.deserializeAttachment() as Identity | null;
+      if (ws.readyState === WebSocket.OPEN && identity?.role === "reviewer" &&
+          typeof identity.reviewExpiresAt === "number" && identity.reviewExpiresAt > now)
+        next = next === null ? identity.reviewExpiresAt : Math.min(next, identity.reviewExpiresAt);
+    }
+    const current = await this.state.storage.getAlarm();
+    if (next === null) { if (current !== null) await this.state.storage.deleteAlarm(); }
+    else if (current !== next) await this.state.storage.setAlarm(next);
+  }
+  async alarm() {
+    this.expireReviewers();
+    await this.scheduleReviewExpiry();
+  }
   private reviewers(linkId: string | undefined) {
     return this.state.getWebSockets().filter((ws) => {
       const a = ws.deserializeAttachment() as Identity | null;
-      return a?.role === "reviewer" && a.linkId === linkId;
+      return ws.readyState === WebSocket.OPEN && a?.role === "reviewer" && a.linkId === linkId;
     });
   }
   private toLink(linkId: string | undefined, event: unknown, except?: WebSocket) {
     const data = JSON.stringify(event);
     for (const ws of this.reviewers(linkId)) {
       if (ws === except) continue;
+      const identity = ws.deserializeAttachment() as Identity;
+      if (this.reviewExpired(identity)) {
+        this.refuseReviewer(ws, identity);
+        continue;
+      }
       try {
         ws.send(data);
       } catch {
@@ -452,6 +511,10 @@ export class SceneGraph implements DurableObject {
     }
   }
   private reviewerMessage(ws: WebSocket, identity: Identity, message: string | ArrayBuffer) {
+    if (this.reviewExpired(identity)) {
+      this.expireReviewers();
+      return;
+    }
     let parsed: unknown = null;
     try {
       if (typeof message === "string" && message.length <= 4096) parsed = JSON.parse(message);
@@ -486,5 +549,6 @@ export class SceneGraph implements DurableObject {
       code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000,
       reason,
     );
+    if (identity?.role === "reviewer") await this.scheduleReviewExpiry();
   }
 }

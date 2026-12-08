@@ -42,7 +42,7 @@ class FakeSocket {
   static OPEN = 1;
   readyState = 0;
   onmessage?: (e: unknown) => void;
-  onclose?: (e: { code: number }) => void;
+  onclose?: (e: { code: number; reason?: string }) => void;
   send() {}
   close() {}
 }
@@ -179,6 +179,16 @@ it("shows a failed phone decision outside the closed comments drawer", async () 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+
+it("removes expired socket content and displays the server's expiry reason", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "view", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Main stage" });
+  act(() => FakeSocket.instances[0].onclose?.({ code: 4403, reason: "Review access has expired; reconnect" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("expired");
+  expect(screen.queryByRole("heading", { name: "Main stage" })).toBeNull();
+  expect(screen.queryByLabelText("Scene viewport")).toBeNull();
+});
 
 it("removes the open review content when the owner revokes its socket", async () => {
   vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "view", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
