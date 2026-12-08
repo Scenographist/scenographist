@@ -66,6 +66,18 @@ const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
 ];
 
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
+
+/**
+ * World generation spends credits, so it stays off until its price is
+ * verified. worker/services/pricing.ts marks the World rows (13 and 124
+ * credits) "provisional until the register row for worldlabs is confirmed",
+ * and GET /worlds/estimate does not say whether a price is verified. Set
+ * `verified` to true once the owner confirms the World Labs price; the
+ * estimate is still shown, labelled as not verified. Local scan import is
+ * free and is not affected.
+ */
+export const WORLD_PRICING = { verified: false };
+
 export function scanFileProblem(file: { name: string; size: number }): string | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (!(SPLAT_EXTENSIONS as readonly string[]).includes(ext)) {
@@ -107,7 +119,8 @@ export function WorldInspector({
     onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
   const working = params.state === "queued" || params.state === "running";
   const price = estimate.data?.[quality];
-  const priceReady = !!price && !estimate.isError && !estimate.isFetching;
+  const priceVerified = WORLD_PRICING.verified;
+  const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
   async function generate() {
     if (!priceReady) return;
@@ -231,7 +244,7 @@ export function WorldInspector({
                 <span className="block capitalize">{q}</span>
                 <span className="text-muted-foreground" data-testid={`world-price-${q}`}>
                   {estimate.data
-                    ? `${estimate.data[q].credits} ${estimate.data.unit} · $${estimate.data[q].usd.toFixed(2)}`
+                    ? `${estimate.data[q].credits} ${estimate.data.unit} · $${estimate.data[q].usd.toFixed(2)}${priceVerified ? "" : " · estimate, not verified"}`
                     : "…"}
                 </span>
               </button>
@@ -245,7 +258,9 @@ export function WorldInspector({
           {estimate.isError && <p role="alert" className="text-xs text-destructive">
             World estimate unavailable. <Button variant="outline" size="sm" disabled={estimate.isFetching} onClick={() => void estimate.refetch()}>Retry estimate</Button>
           </p>}
-          {price && !estimate.isError ? (
+          {!priceVerified ? (
+            <CostLine state="unavailable" unavailableReason="price unavailable until the World price is verified" />
+          ) : price && !estimate.isError ? (
             <CostLine state="known" amount={price.credits} unit={estimate.data!.unit} />
           ) : (
             <CostLine state={estimate.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
@@ -263,7 +278,7 @@ export function WorldInspector({
             onClick={() => void generate()}
           >
             {working ? "Generating…" : params.state === "succeeded" ? "Generate again" : "Generate"}
-            {price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}
+            {!priceVerified ? " · price unavailable" : price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}
           </Button>
         </>
       )}
@@ -277,7 +292,7 @@ export function WorldInspector({
           <p>Generation failed: {params.error ?? "no reason given"}</p>
           {latestFailed && (
             <Button size="sm" variant="outline" disabled={disabled || busy || !priceReady} onClick={() => void retry(latestFailed.id)}>
-              Retry{retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
+              Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
             </Button>
           )}
         </div>

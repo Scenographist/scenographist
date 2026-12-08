@@ -1,11 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { BAKED_LIGHTING, defaultWorldParams, newWorldObject, type WorldParams } from "@shared/world";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
-import { WorldInspector, scanFileProblem } from "./world-inspector";
+import { WORLD_PRICING, WorldInspector, scanFileProblem } from "./world-inspector";
 import { Outliner } from "./outliner";
 
 afterEach(() => {
@@ -61,25 +61,46 @@ it("shows the baked-lighting row and the visual-only tag in every state", () => 
   }
 });
 
-it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
+it("keeps World generation off with 'price unavailable' while the World price is not verified", async () => {
   const calls: string[] = [];
   mount(world({}), calls);
-  await waitFor(() => expect(screen.getByTestId("world-price-draft").textContent).toBe("13 credits · $0.26"));
-  expect(screen.getByTestId("world-price-final").textContent).toBe("124 credits · $2.48");
-  expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+  await waitFor(() => expect(screen.getByTestId("world-price-draft").textContent).toBe("13 credits · $0.26 · estimate, not verified"));
+  expect(screen.getByTestId("world-price-final").textContent).toBe("124 credits · $2.48 · estimate, not verified");
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "a city at dusk" } });
-  fireEvent.click(screen.getByRole("radio", { name: /final/i }));
-  fireEvent.click(screen.getByRole("button", { name: /^Generate · 124 credits/ }));
-  expect((await screen.findByRole("alert")).textContent).toContain("not configured");
-  expect(calls).toContain("POST /api/scenes/s1/worlds");
+  const generate = screen.getByRole("button", { name: "Generate · price unavailable" }) as HTMLButtonElement;
+  expect(generate.disabled).toBe(true);
+  expect(screen.getByText(/price unavailable until the World price is verified/)).toBeTruthy();
+  fireEvent.click(generate);
+  expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+  cleanup();
+  mount(world({ state: "failed", error: "Prompt was refused" }), calls);
+  expect(((await screen.findByRole("button", { name: "Retry · price unavailable" })) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("shows the provider's reason on failure and retries the failed run", async () => {
-  const calls: string[] = [];
-  mount(world({ state: "failed", error: "Prompt was refused" }), calls);
-  expect(screen.getByTestId("world-failed").textContent).toContain("Prompt was refused");
-  fireEvent.click(await screen.findByRole("button", { name: "Retry · 13 credits" }));
-  await waitFor(() => expect(calls).toContain("POST /api/jobs/job-9/retry"));
+describe("with a verified World price", () => {
+  beforeEach(() => { WORLD_PRICING.verified = true; });
+  afterEach(() => { WORLD_PRICING.verified = false; });
+
+  it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
+    const calls: string[] = [];
+    mount(world({}), calls);
+    await waitFor(() => expect(screen.getByTestId("world-price-draft").textContent).toBe("13 credits · $0.26"));
+    expect(screen.getByTestId("world-price-final").textContent).toBe("124 credits · $2.48");
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "a city at dusk" } });
+    fireEvent.click(screen.getByRole("radio", { name: /final/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate · 124 credits/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("not configured");
+    expect(calls).toContain("POST /api/scenes/s1/worlds");
+  });
+
+  it("shows the provider's reason on failure and retries the failed run", async () => {
+    const calls: string[] = [];
+    mount(world({ state: "failed", error: "Prompt was refused" }), calls);
+    expect(screen.getByTestId("world-failed").textContent).toContain("Prompt was refused");
+    fireEvent.click(await screen.findByRole("button", { name: "Retry · 13 credits" }));
+    await waitFor(() => expect(calls).toContain("POST /api/jobs/job-9/retry"));
+  });
 });
 
 it("shows points, size, collider, exposure, tint and a clip box in metres", () => {
@@ -141,7 +162,9 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
   expect(selected).toEqual([add.object.id]);
 });
 
-it("does not allow generation when the price request fails", async () => {
+it("does not allow generation when a verified price cannot be read", async () => {
+  WORLD_PRICING.verified = true;
+  onTestFinished(() => { WORLD_PRICING.verified = false; });
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
   await screen.findByText("Estimate unavailable · price could not be read");
