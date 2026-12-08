@@ -173,7 +173,7 @@ export function MaterialPalette({
             </select>
           </label>
           <p>
-            {replacing.count === null ? "Counting surfaces…" : `${replacing.count} explicit assignment${replacing.count === 1 ? "" : "s"} will change; ${replacing.affected.length} object${replacing.affected.length === 1 ? "" : "s"}/parts affected.`}
+            {replacing.count === null ? "Counting surfaces…" : `${replacing.count} explicit assignment${replacing.count === 1 ? "" : "s"} will change; ${replacing.affected.length} object${replacing.affected.length === 1 ? "" : "s"} or part${replacing.affected.length === 1 ? "" : "s"} affected.`}
           </p>
           <ul aria-label="Affected material surfaces" className="max-h-40 overflow-auto">
             {replacing.affected.map(surface => <li key={surface.id}>{surface.name} · {surface.id}{surface.inherited ? ' · inherits assignment' : ''}</li>)}

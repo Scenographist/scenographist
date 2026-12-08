@@ -22,7 +22,7 @@ test('materials, build sheets, export and anonymous review recover and remain us
   const palette = page.getByRole('region', { name: 'Material palette' });
   await expect(palette.getByText('Oak', { exact: true })).toBeVisible();
   await palette.getByRole('button', { name: 'Replace', exact: true }).click();
-  await expect(palette.getByText('1 surface will change.')).toBeVisible();
+  await expect(palette.getByText('1 explicit assignment will change; 1 object or part affected.')).toBeVisible();
   await palette.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
   await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();

@@ -40,6 +40,12 @@ it('keeps shared meshes with independent finishes or precise dimensions in separ
   expect(()=>cataloguePlan(s,['a'],'deleted-entry')).toThrow('Catalogue entry no longer exists');
   expect(catalogueReplaceOps(s.objects,selectedRows(s.objects,['a']),{id:'desk',name:'Desk',category:'work',width:1.6,depth:.8,height:.74,finish:'Laminate',notes:'Generic'})).toHaveLength(6);
 });
+it('refuses overlong catalogue annotations without dropping owner notes or partially mutating a row',()=>{
+  const s=assembly();s.objects.find(o=>o.id==='b')!.notes='x'.repeat(2000);
+  const before=structuredClone(s);
+  expect(()=>cataloguePlan(s,['a'],'desk')).toThrow(/note limit/);
+  expect(s).toEqual(before);
+});
 
 it('previews without writes, rejects stale/deleted choices, applies atomically and restores material content through undo/redo snapshots',async()=>{
   await resetDatabase();const {user,scene}=await sceneFor('catalogue-preview@example.test','architecture');
@@ -71,3 +77,17 @@ it('replaces a maximum-size 500-object row as one revision rather than a partial
   const next:Scene=(await result.json() as any).scene;
   expect(next.revision).toBe(live.revision+1);expect(next.objects).toHaveLength(500);expect(next.objects.every(o=>o.name==='Desk')).toBe(true);
 },30_000);
+
+it('does not report unchanged catalogue instances as affected or create empty history revisions',()=>{
+  const first=cataloguePlan(assembly(),['a'],'desk');
+  const again=cataloguePlan(first.next,['a'],'desk');
+  expect(again.changed).toBe(0);expect(again.affected).toEqual([]);
+});
+
+it('previews a locked nested mesh region as an assembly skip rather than failing after Apply',()=>{
+  const s=assembly();s.objects.find(o=>o.id==='cap')!.locked=true;
+  const plan=cataloguePlan(s,['a'],'desk');
+  expect(plan.affected.map(o=>o.id)).toEqual(['b']);
+  expect(plan.skipped.find(o=>o.id==='a')?.reason).toContain('cap');
+  expect(plan.next.objects.find(o=>o.id==='a')).toEqual(s.objects.find(o=>o.id==='a'));
+});

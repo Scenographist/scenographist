@@ -748,7 +748,7 @@ export function replacementOps(
     ]);
   const live = new Map(current.map((o) => [o.id, o]));
   const assetChanges = objects.filter(o => live.has(o.id) && live.get(o.id)!.asset !== o.asset).map(o => o.id);
-  const reboundParts = new Set(assetChanges.flatMap(id => meshPartsOf(objects,id).map(o=>o.id)));
+  const reboundParts = new Set(assetChanges.flatMap(id => [...meshPartsOf(current,id), ...meshPartsOf(objects,id)].map(o=>o.id)));
   const same = (a: unknown, b: unknown) =>
     JSON.stringify(a) === JSON.stringify(b);
   for (const o of current)
@@ -759,6 +759,8 @@ export function replacementOps(
     const before = live.get(o.id);
     if (!before || before.kind !== o.kind || before.group !== o.group) {
       ops.push({ type: "add", object: o });
+      if (o.kind === "part" && reboundParts.has(o.id))
+        ops.push({type:"set params",id:o.id,params:o.params});
       continue;
     }
     const id = o.id;

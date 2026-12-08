@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { applyOps, effectiveMaterialKey, meshPartsOf, paletteOf, partsMaterialsSchema, PARTS_MATERIALS_KEY, type Scene } from '../../shared/scene';
+import { applyOps, effectiveMaterialKey, meshPartsOf, paletteOf, partsMaterialsSchema, replacementOps, sceneContent, PARTS_MATERIALS_KEY, type Scene } from '../../shared/scene';
 import { obj } from './lens-helpers';
 import { initPaletteOps } from '../services/materials';
 import { sceneFor } from './lens-helpers';
@@ -72,4 +72,16 @@ it('restores disjoint palettes and their part assignments together across take v
   expect(paletteOf(result)!.materials[0]).toMatchObject({id:'a',name:'Owner a'});
   expect(result.objects.map(o=>effectiveMaterialKey(result,o))).toEqual(['a','a']);
   expect(result.objects.map(o=>o.provenance)).toEqual(live.objects.map(o=>o.provenance));
+});
+
+it('restores newly added and reparented part bindings after an asset invalidates the previous tree',()=>{
+  for(const mode of ['new','moved'] as const) {
+    const s=scene();s.objects[0].asset='users/u/old.glb';
+    if(mode==='new') s.objects=s.objects.filter(o=>o.kind!=='part');
+    const desired=structuredClone(s);desired.objects[0].asset='users/u/new.glb';
+    if(mode==='new') desired.objects.push(part('restored','root'));
+    else desired.objects.find(o=>o.id==='leg')!.parentId='authored';
+    const result=applyOps(s,replacementOps(s.objects,sceneContent(desired).objects));
+    expect(result.objects).toEqual(desired.objects);
+  }
 });

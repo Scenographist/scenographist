@@ -1,6 +1,6 @@
 // Furniture, fixtures and equipment schedule and finishes board (#18).
 // handoff-packages (#20) calls scheduleRows for the schedule CSV.
-import { materialName, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "../../scene";
+import { materialName, paletteOf, SceneValidationError, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "../../scene";
 import { isFurniture } from "./plan";
 
 export interface ScheduleRow {
@@ -171,6 +171,7 @@ export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[],
       const bottom = target.position.y - target.size.height / 2;
       const note = `Catalogue: ${item.id}`;
       const notes = target.notes?.split('\n').includes(note) ? target.notes : [target.notes, note].filter(Boolean).join('\n');
+      if(notes.length>2000) throw new SceneValidationError([{code:'invalid-operation',message:'Catalogue reference would exceed the note limit; shorten notes before replacement',objectIds:[id]}]);
       return [
         ...(target.asset ? [{type:'set asset' as const,id,asset:null}] : []),
         { type: "rename", id, name: item.name },

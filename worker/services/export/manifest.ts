@@ -26,9 +26,10 @@ export async function loadExtras(ctx: ExportContext, kind: PackKind) {
 }
 
 export function blockoutWarning(scene: Scene): string | null {
-  const n = drawnObjects(scene).filter((o) => o.status === "blockout").length;
+  const objects = drawnObjects(scene).filter((o) => o.status === "blockout"), n=objects.length;
   if (!n) return null;
-  return `${n} ${n === 1 ? "object is" : "objects are"} still blockout and will export as grey boxes`;
+  const preview=objects.some(o=>effectiveMaterialKey(scene,o)!==null);
+  return `${n} ${n === 1 ? "object is" : "objects are"} still blockout and will export as ${preview?'layout boxes with scene material previews':'grey boxes'}`;
 }
 
 export function planPackage(

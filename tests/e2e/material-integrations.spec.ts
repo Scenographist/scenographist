@@ -1,17 +1,24 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { PARTS_MATERIALS_KEY, sceneContent, type Scene, type SceneObjectInput } from '../../shared/scene';
-import { writeLayoutGlb, readGlbJson } from '../../worker/services/export/glb';
+import { cubeGlb } from './fixture-glb';
+const readGlbJson=(bytes:Buffer)=>JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12)).toString('utf8'));
 
 const palette={locked:false,materials:[{id:'owner-oak',name:'Owner Oak / custom',color:'#aabbcc',roughness:.4,metalness:.1},{id:'brass',name:'Owner brass',color:'#eedd88',roughness:.2,metalness:1}]};
 const object=(id:string,x:number,extra:Partial<SceneObjectInput>={}):SceneObjectInput=>({id,name:'Chair',kind:'box',group:'props',role:'chair',params:{},parentId:null,position:{x,y:.45,z:0},size:{width:.5,depth:.5,height:.9},rotation:{x:0,y:0,z:0},status:'draft',asset:null,material:'owner-oak',notes:'Owner notes',visible:true,locked:false,...extra});
+// Related cases reuse one authenticated owner; scene/project data stay separate.
+let ownerCookies:Awaited<ReturnType<BrowserContext['cookies']>>|undefined;
 async function setup(context:BrowserContext) {
   const api=context.request;
-  expect((await api.post('/api/auth/register',{data:{email:`material-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  if(ownerCookies) await context.addCookies(ownerCookies);
+  else {
+    expect((await api.post('/api/auth/register',{data:{email:`material-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+    ownerCookies=await context.cookies();
+  }
   const created=await api.post('/api/projects',{data:{title:'Material assemblies',category:'architecture-concept',chatType:'concept'}});
   expect(created.status()).toBe(201);const project=await created.json();
   const response=await api.post(`/api/projects/${project.id}/scenes`,{data:{title:'Material assembly',discipline:'architecture',bounds:{width:24,depth:18,height:12}}});
   expect(response.status()).toBe(201);const empty:Scene=await response.json();
-  const bytes=writeLayoutGlb({...empty,objects:[{...object('source',0,{material:null}),provenance:'exact'}]});
+  const bytes=cubeGlb();
   const uploaded=await api.post('/api/assets',{data:Buffer.from(bytes),headers:{'Content-Type':'model/gltf-binary'}});
   expect(uploaded.status()).toBe(201);const {key}=await uploaded.json();
   const part=(id:string,parentId:string,materialId:string|null)=>object(id,-4,{kind:'part',name:id,parentId,asset:null,material:null,params:{name:id,meshRef:0,source:'automatic',confidence:null,hidden:false,materialId},size:{width:.1,depth:.1,height:.1}});
@@ -89,11 +96,11 @@ test('previews inherited material effects, recalculates the target and refuses s
   const palette=page.getByRole('region',{name:'Material palette'}), oak=palette.getByRole('listitem').filter({hasText:'Owner Oak / custom'});
   await oak.getByRole('button',{name:'Replace',exact:true}).click();
   const preview=palette.getByRole('dialog',{name:'Replace material'});
-  await expect(preview).toContainText('3 explicit assignments will change; 4 objects/parts affected.');
+  await expect(preview).toContainText('3 explicit assignments will change; 4 objects or parts affected.');
   await expect(preview.getByLabel('Affected material surfaces')).toContainText('frame');
   await expect(preview.getByLabel('Affected material surfaces')).not.toContainText('cap');
   await preview.getByLabel('Replacement material').selectOption('');
-  await expect(preview).toContainText('4 objects/parts affected.');
+  await expect(preview).toContainText('4 objects or parts affected.');
   expect((await read()).revision).toBe(scene.revision);
   const live=await read();expect((await api.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:live.revision,ops:[{type:'set notes',id:'independent',notes:'Concurrent edit'}]}})).ok()).toBe(true);
   await expect(preview).toContainText('Scene changed.');

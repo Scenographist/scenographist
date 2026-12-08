@@ -25,7 +25,7 @@ it('keeps palette IDs, exact owner names and inherited part assignments consiste
   expect(writeIfc(scene)).toContain("'MaterialId',$,IFCIDENTIFIER('owner-finish')");
   expect(scene.objects[0].provenance).toBe('visual only');
   for(const pack of ['previs','stage','bim','engine'] as const) {
-    const plan=planPackage(scene,pack,{});
+    const plan=planPackage(scene,pack,{'engine-manifest':{target:'godot4'}});
     expect(plan.files.find(f=>f.path==='materials.json')?.fidelity).toBe('visual_only');
     expect(plan.warnings.join(' ')).toContain('not baked');
   }

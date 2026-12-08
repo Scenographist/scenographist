@@ -12,8 +12,14 @@ export function cataloguePlan(scene:Scene, selected:string[], itemId:string, ove
   if(!rows.length) throw new ApiError(400,'Select a furniture schedule row');
   const ids=new Set(rows.flatMap(r=>r.objectIds));
   const targets=scene.objects.filter(o=>ids.has(o.id)), structureLocked=blockoutSettings(scene).structureLocked;
-  const skipped=targets.filter(o=>o.locked||structureLocked).map(o=>({id:o.id,name:o.name,reason:structureLocked?'Structure is locked':'Geometry is locked'}));
-  const writable=targets.filter(o=>!o.locked&&!structureLocked), allowed=new Set(writable.map(o=>o.id));
+  const lockReason=(o:Scene['objects'][number])=>{
+    if(structureLocked) return 'Structure is locked';
+    if(o.locked) return 'Geometry is locked';
+    const part=meshPartsOf(scene.objects,o.id).find(p=>p.locked);
+    return part?`Part ${part.name} is geometry locked`:null;
+  };
+  const skipped=targets.flatMap(o=>{const reason=lockReason(o);return reason?[{id:o.id,name:o.name,reason}]:[];});
+  const writable=targets.filter(o=>!lockReason(o)), allowed=new Set(writable.map(o=>o.id));
   const ops:SceneOp[]=[];
   const palette=paletteOf(scene);
   let material=item.finish as string, createdMaterial:null|{id:string;name:string}=null;
@@ -30,7 +36,7 @@ export function cataloguePlan(scene:Scene, selected:string[], itemId:string, ove
   }
   ops.push(...catalogueReplaceOps(scene.objects,rows.map(r=>({...r,objectIds:r.objectIds.filter(id=>allowed.has(id))})),item,{material,overrideFinish}));
   const next=applyOps(scene,ops);
-  const affected=writable.map(o=>({id:o.id,name:o.name,from:materialName(scene,o.material),to:materialName(next,next.objects.find(n=>n.id===o.id)!.material),assetRemoved:!!o.asset}));
+  const affected=writable.filter(o=>JSON.stringify(o)!==JSON.stringify(next.objects.find(n=>n.id===o.id))).map(o=>({id:o.id,name:o.name,from:materialName(scene,o.material),to:materialName(next,next.objects.find(n=>n.id===o.id)!.material),assetRemoved:!!o.asset}));
   const parts=writable.filter(o=>o.asset).flatMap(o=>meshPartsOf(scene.objects,o.id).map(p=>({id:p.id,name:String(p.params.name),ownerId:o.id})));
   return {next, revision:scene.revision, changed:affected.length, rows:rows.map(r=>({key:r.key,item:r.item,objectIds:r.objectIds})),affected,skipped,parts,createdMaterial,violations:validateScene(next),warnings:parts.length||writable.some(o=>o.asset)?['The old generated asset is detached. Existing parts keep their IDs, names, materials and visual-only provenance; their old mesh references become unmatched. The stored source asset is retained for history.']:[]};
 }
