@@ -10,6 +10,7 @@ import "./contributors";
 import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } from "./registry";
 import { builtInWriters, EXPORT_TARGETS, type ExportTarget } from "./targets";
 import { drawnObjects } from "./geometry";
+import { ifcWarnings } from "./ifc-geometry";
 import { mvrWarnings } from "../../../shared/export/mvr";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 
@@ -27,9 +28,10 @@ export async function loadExtras(ctx: ExportContext, kind: PackKind) {
   return extras;
 }
 
-export function blockoutWarning(scene: Scene): string | null {
+export function blockoutWarning(scene: Scene, kind?:PackKind): string | null {
   const objects = drawnObjects(scene).filter((o) => o.status === "blockout"), n=objects.length;
   if (!n) return null;
+  if(kind==='bim')return `${n} ${n===1?'object is':'objects are'} still blockout; IFC uses supported authored parametric bodies or labelled bounding-box proxies.`;
   const preview=objects.some(o=>effectiveMaterialKey(scene,o)!==null);
   return `${n} ${n === 1 ? "object is" : "objects are"} still blockout and will export as ${preview?'layout boxes with scene material previews':'grey boxes'}`;
 }
@@ -57,8 +59,9 @@ export function planPackage(
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);
   }
   if (files.some((f) => f.writer === "stage-mvr")) warnings.push(...mvrWarnings(scene));
+  if(files.some(f=>f.writer==='ifc'))warnings.push(...ifcWarnings(scene));
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
-  const blockout = blockoutWarning(scene);
+  const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);
   const generated = drawnObjects(scene).filter((o) => o.asset);
   const copied = new Set(files.filter((f) => f.writer === "models").map((f) => f.path));
@@ -71,7 +74,7 @@ export function planPackage(
   const boxed = generated.filter((o) => !files.some((f) => f.path === `models/${o.id}.usdz`));
   if (boxed.length && (kind === "bim" || kind === "stage"))
     warnings.push(
-      `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as measured boxes marked visual only; no generated mesh is written`,
+      `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {

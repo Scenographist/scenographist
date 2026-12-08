@@ -4,7 +4,7 @@ Packages are planned from a scene, frozen into `export_packages.snapshot`, and
 written by the queue consumer one file per message to R2 under
 `users/{userId}/exports/{packageId}/`. Every file is labelled `exact` or
 `visual only`: a file is `exact` only if every object drawn in it is exact.
-Generated objects are always drawn as measured boxes in CAD/BIM files; their
+Generated objects are always drawn as nominal bounding-box proxies in CAD/BIM files; their
 meshes are never written into IFC or DXF. No export calls a provider or a
 Workers AI model, creates a generation job, or spends credits.
 
@@ -68,14 +68,22 @@ A copied file (mesh, variant, LOD, splat) is listed only when its key is under
 the owner's `users/{userId}/` prefix and exists in R2. Variants are found from
 the dress job row whose `r2_key` or `output_keys` holds the object's asset.
 
-Objects drawn are the visible objects that are not `part` nodes (#23) or worlds (#12). Objects
-with status `blockout` export as grey boxes at their size; the plan warns
-"N objects are still blockout and will export as grey boxes". IFC writes each
-object as an `IfcBuildingElementProxy` extruded box with
-`Pset_ScenographistProvenance` (Provenance, Status, Group, ScenographistId);
-generated objects are named "… (visual only)". DXF uses 3DFACE entities on
-layers `EXACT` and `VISUAL_ONLY`. CAD/BIM files are Z up: scene (x, y, z) maps
-to (x, −z, y); all lengths are metres.
+Objects drawn are visible objects excluding part nodes and splat worlds. IFC4
+reconstructs supported authored boxes and ramp/stair/stepped-platform profiles;
+other bodies remain explicitly labelled bounding-box proxies. Products retain
+generic `IfcBuildingElementProxy` BIM classes and source provenance. Native named
+material associations and `bim/schedule-map.json` link finishes and CSV records to
+source/IFC IDs without changing metre schedule columns. Full names remain in
+IfcText/descriptions; bounded native material labels are explained in warnings.
+Nested organizational groups preserve source hierarchy while world-space poses
+remain relative to the storey. No MVD certification or professional application
+import compatibility is asserted. See [the IFC geometry contract and independent
+readback evidence](s08-ifc-geometry.md).
+
+DXF still uses box 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers. CAD/BIM
+files are Z up: scene `(x,y,z)` maps to `(x,-z,y)`; lengths remain metres. Generated
+visual-only geometry is never promoted to dimensionally verified engineering
+geometry. Export planning and the IFC properties preserve these limitations.
 
 ## Spike record (4 December 2026)
 
@@ -152,6 +160,6 @@ cameras download keeps `/Cameras`.
 
 ## Scene material assignments
 
-All four packs include `materials.json` when the scene has material assignments. It preserves the full palette, owner-assigned names, explicit/effective object and nested-part IDs, hierarchy, source node hints and original geometry provenance. Its fidelity considers all recorded objects, including parts. GLB layout proxies use palette PBR values with sRGB colours converted to linear factors; USD layout proxies have display colours and material ID/name metadata; IFC proxies carry MaterialId/MaterialName custom properties. Schedule CSV resolves names and appends `Finish ID` without changing metre columns.
+All four packs include `materials.json` when the scene has material assignments. It preserves the full palette, owner-assigned names, explicit/effective object and nested-part IDs, hierarchy, source node hints and original geometry provenance. Its fidelity considers all recorded objects, including parts. GLB layout proxies use palette PBR values with sRGB colours converted to linear factors; USD layout proxies have display colours and material ID/name metadata; IFC generic proxies carry MaterialId/MaterialName custom properties and basic named IfcMaterial associations, with full Unicode names preserved in IfcText/descriptions. Schedule CSV resolves names and appends `Finish ID` without changing metre columns.
 
 Copied provider GLB/FBX/USDZ files are unchanged. Scene overrides are not baked into their textures or mesh primitives. No native USD shader network, IFC material-layer binding, calibrated material property or fabrication suitability is asserted. Export planning and the material manifest state these limits. See [the validation record](s08-material-integrations.md).

@@ -20,7 +20,8 @@ import {
   writeLightsUsda,
   writeRootUsda,
 } from "./usda";
-import { writeIfc } from "./ifc";
+import { writeIfc, writeIfcScheduleMap } from "./ifc";
+import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
 import { collisionFidelity, colliderName, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
@@ -244,7 +245,7 @@ pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);
 
 // ---- BIM ----
 pure("dxf-bim", ["bim"], [{ path: "bim/scene.dxf", write: writeDxf }]);
-pure("ifc", ["bim"], [{ path: "bim/scene.ifc", write: (s) => writeIfc(s, fixedTime) }]);
+pure("ifc", ["bim"], [{ path: "bim/scene.ifc", write: (s) => writeIfc(s, fixedTime),fidelity:ifcFidelity }]);
 
 /** Schedule CSV with the Architecture lens grouping (#18). */
 export const SCHEDULE_HEADER = scheduleCsv([]).split(",");
@@ -257,6 +258,11 @@ pure("schedule", ["bim"], [
     write: writeSchedule,
     fidelity: (s) =>
       scheduleRows(drawnObjects(s)).every((r) => r.provenance.every((p) => p === "exact")) ? "exact" : "visual_only",
+  },
+  {
+    path:'bim/schedule-map.json',
+    write:writeIfcScheduleMap,
+    fidelity:s=>scheduleRows(drawnObjects(s)).every(r=>r.provenance.every(p=>p==='exact'))?'exact':'visual_only',
   },
 ]);
 
