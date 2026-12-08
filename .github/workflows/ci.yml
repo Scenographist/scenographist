@@ -55,7 +55,11 @@ jobs:
         if: failure()
         with:
           name: studio-e2e-results
-          path: test-results/
+          # Keep private app/asset captures and image-bearing traces off public artifacts.
+          path: |
+            test-results/results.json
+            test-results/**/*.log
+            test-results/**/error-context.md
           retention-days: 7
 
   cad-readback:

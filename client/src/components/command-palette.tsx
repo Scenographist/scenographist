@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useShortcuts, handleShortcut, formatKey } from "@/lib/shortcuts";
 import {
   CommandDialog,
@@ -14,9 +14,15 @@ export function CommandPalette() {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
     [help, setHelp] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.repeat) return;
+      if (e.key === 'Escape' && (open || help)) {
+        e.preventDefault();
+        setOpen(false);
+        setHelp(false);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setOpen((v) => !(v || help));
@@ -34,9 +40,9 @@ export function CommandPalette() {
   }, [open, help]);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" aria-label="Open commands" onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" size="sm" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <CommandIcon aria-hidden />
-        <span className="hidden sm:inline">Commands</span><kbd className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
+        <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>
       <CommandDialog
         open={open || help}

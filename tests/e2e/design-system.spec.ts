@@ -32,7 +32,7 @@ for (const viewport of viewports) {
     await expect(page.getByLabel('Material, disabled preview', { exact: true })).toBeDisabled();
     await expect(page.getByTestId('gallery-cost-line').locator('[data-state="loading"]')).toContainText('calculating…');
     await expect(page.getByTestId('gallery-cost-line').locator('[data-state="empty"]')).toContainText('Estimate unavailable');
-    await page.getByRole('button', { name: 'Open commands', exact: true }).click();
+    await page.getByRole('button', { name: /^Open commands/ }).click();
     await page.getByPlaceholder('Find a command').fill('Preview selection');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: /Preview selection/ })).toHaveAttribute('aria-pressed', 'true');
@@ -74,7 +74,7 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
   failProjects = false;
   await page.getByRole('button', { name: 'Retry loading projects' }).click();
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Open commands', exact: true }).click();
+  await page.getByRole('button', { name: /^Open commands/ }).click();
   await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Find a command')).toBeFocused();
   await page.keyboard.press('Escape');

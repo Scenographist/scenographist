@@ -288,7 +288,7 @@ function Dimensions({ sheet, onCheck, pending }: { sheet: ReadySheet; pending: b
     <fieldset className="space-y-1">
       <legend className="mb-1 text-xs font-medium">Dimensions · a person checks each one (* = unchecked)</legend>
       {sheet.dimensions.map((d) => (
-        <label key={d.key} className={`flex items-center gap-2 ${d.checked ? "" : "text-amber-500"}`}>
+        <label key={d.key} className={`flex min-h-6 items-center gap-2 ${d.checked ? "" : "text-amber-500"}`}>
           <Checkbox checked={d.checked} disabled={pending} onCheckedChange={(v) => onCheck(d, v === true)} aria-label={`${d.label} checked`} />
           <span className="w-40">{d.label}</span>
           <span className="font-mono">{formatWorkshop(d.valueM)}</span>

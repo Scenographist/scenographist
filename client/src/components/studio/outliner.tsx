@@ -104,12 +104,12 @@ export function Outliner({
                     </span>
                     {o.kind === "world" && <ProvenanceTag value={o.provenance} />}
                   </button>
-                  <button aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`} disabled={disabled}
+                  <button className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring" aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`} disabled={disabled}
                     onClick={() => onEdit([{ type: "set visible", id: o.id, visible: !o.visible }])}>
                     {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
                   </button>
                   <button aria-label={`${o.locked ? "Unlock" : "Lock"} ${o.name}`} disabled={disabled}
-                    onClick={() => onEdit([{ type: "set locked", id: o.id, locked: !o.locked }])} className="ml-1">
+                    onClick={() => onEdit([{ type: "set locked", id: o.id, locked: !o.locked }])} className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring">
                     {o.locked ? <Lock size={13} /> : <Unlock size={13} />}
                   </button>
                 </div>
@@ -121,7 +121,7 @@ export function Outliner({
           <section key={group} className="mb-5">
             <h3 className="uppercase tracking-wider text-muted-foreground mb-2">{group}</h3>
             <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>
-            {!objects.length && <span className="text-muted-foreground/60">No objects</span>}
+            {!objects.length && <span className="text-muted-foreground">No objects</span>}
             {group === "world" && onAddWorld && (
               <button type="button" className="block mt-2 text-primary disabled:opacity-50"
                 disabled={disabled} onClick={onAddWorld}>
