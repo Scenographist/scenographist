@@ -83,7 +83,8 @@ export default function Studio() {
     [explode, setExplode] = useState(0),
     [shareOpen, setShareOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
-    [buildSheetFor, setBuildSheetFor] = useState<string | null>(null),
+    // null: closed; objectId null: open on the "No piece selected" state.
+    [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
   const openShare = useCallback(() => setShareOpen(true), []);
@@ -386,6 +387,9 @@ export default function Studio() {
     edit([{ type: "add", object: newWorldObject(worldId, scene.bounds) }]);
     setSelected([worldId]);
   };
+  // Build sheets are per piece; parts belong to their parent's sheet.
+  const buildSheetPieces = scene.objects.filter((o) => o.kind !== "part");
+  const buildSheetCandidate = selected.length === 1 && selectedObject && selectedObject.kind !== "part" ? selectedObject.id : null;
   const dressProgress = mode === "Dress" ? progress : undefined;
   const extras: ViewportExtras | undefined =
     dressProgress && ghosts
@@ -541,12 +545,9 @@ export default function Studio() {
           </Button>
         </div>
       )}
-      {selected.length === 1 &&
-        scene.objects.find((o) => o.id === selected[0])?.kind !== "part" && (
-          <Button size="sm" variant="outline" onClick={() => setBuildSheetFor(selected[0])}>
-            Build sheet
-          </Button>
-        )}
+      <Button size="sm" variant="outline" onClick={() => setBuildSheetFor({ objectId: buildSheetCandidate })}>
+        Build sheet
+      </Button>
       {panels.length
         ? panels.map((p) => (
             <p.component
@@ -762,7 +763,9 @@ export default function Studio() {
           {buildSheetFor && (
             <BuildSheet
               sceneId={scene.id}
-              objectId={buildSheetFor}
+              objectId={buildSheetFor.objectId}
+              pieces={buildSheetPieces}
+              onSelectPiece={(objectId) => setBuildSheetFor({ objectId })}
               onSceneChanged={() =>
                 void client.invalidateQueries({
                   queryKey: ["/api/scenes", scene.id],

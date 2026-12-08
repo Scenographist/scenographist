@@ -97,6 +97,14 @@ layout chooses a standard sheet/scale that fits instead of claiming a screen is
 physically 1:20. Imported meshes use the same blocked provenance as generated
 meshes (PR #63); only rebuilding with authored dimensions restores exact geometry.
 
+Handoff and Build Sheet keys go through the shared shortcut registry, which
+refuses two commands on one key. Studio opens both dialogs in Blockout mode,
+where Blockout's tools hold ⇧P/⇧S/⇧R/⇧C, Studio holds S (navigation), E, R and
+C, and New scene holds ⌘⏎. So the design's package keys P/S/E/B, Copy as curl,
+Build Sheet R (rebuild and export retry) and ⌘⏎ have no key yet: the controls
+are reached with Tab and Enter. The Build Sheet piece picker uses P and Copy
+source uses Y, which are free.
+
 Handoff PDF planning and writing now omit automatic wall-clock metadata. The
 visible drawing date remains, while repeated writes on the same date produce
 identical bytes and match the planned size. A deterministic two-time regression

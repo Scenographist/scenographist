@@ -25,6 +25,15 @@ import {
   type PackageStatus,
 } from "./types";
 
+/** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
+export function progressLine(status: PackageStatus) {
+  const total = status.files.length;
+  const written = status.files.filter((f) => f.status === "succeeded").length;
+  if (status.status === "succeeded") return `${written} of ${total} files written`;
+  if (status.status === "failed") return `${written} of ${total} files written · package failed`;
+  return `Writing ${written} of ${total} files`;
+}
+
 const STATUS_INTENT = { "Built in": "neutral", "Add-on": "neutral", Soon: "warning", "Desktop only": "neutral" } as const;
 
 /**
@@ -81,6 +90,8 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const curl = body ? curlFor(location.origin, scene.id, body) : "";
   const copied = copiedCommand === curl;
   const copyError = failedCommand === curl;
+  const failed = status.data?.status === "failed";
+  const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -257,10 +268,21 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     <Button variant="outline" disabled={status.isFetching} onClick={() => void status.refetch()}>Retry progress</Button>
                   </p>
                 )}
-                {status.data?.error && (
-                  <p className="text-sm text-destructive" role="alert">
-                    {status.data.error}
+                {status.data && status.data.files.length > 0 && (
+                  <p role="status" className="font-mono text-xs text-muted-foreground" data-testid="export-progress">
+                    {progressLine(status.data)}
                   </p>
+                )}
+                {(status.data?.error || (failed && failedFiles.length > 0)) && (
+                  <div className="text-sm text-destructive" role="alert">
+                    {status.data?.error && <p>{status.data.error}</p>}
+                    {failed && failedFiles.map((f) => (
+                      <p key={f.path}>
+                        Failed file: <span className="font-mono">{f.path}</span>
+                        {f.error ? ` — ${f.error}` : ""}
+                      </p>
+                    ))}
+                  </div>
                 )}
                 <ul className="font-mono text-xs space-y-0.5">
                   {status.data?.files.map((f) => (
