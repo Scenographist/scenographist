@@ -1,3 +1,4 @@
+import { partVisible } from "../../part-tree";
 import type { Scene } from "../../scene";
 import type { Vec2 } from "../geometry";
 import { unrotate, rotate } from "../geometry";
@@ -182,7 +183,7 @@ export function analyzeExhibition(
         ? polygonWithin(footprint.outline, zone.outline)
         : null,
       position: { ...object.position },
-      visible: object.visible,
+      visible: partVisible(scene.objects, object, objects),
       approximation: footprint.approximation,
       provenance: object.provenance,
     };

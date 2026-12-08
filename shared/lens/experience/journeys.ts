@@ -1,3 +1,4 @@
+import { partVisible } from "../../part-tree";
 import type { Scene } from "../../scene";
 import { validateExperiencePlan } from "./schema";
 import { distance, objectFootprint, routeClearance } from "./geometry";
@@ -41,6 +42,13 @@ export function analyzeJourneys(
       segments * zoneEdges * 4 +
       segments * scene.objects.length * 16,
   );
+  const objects = new Map(scene.objects.map((o) => [o.id, o]));
+  const obstacles = scene.objects.filter(
+    (o) =>
+      partVisible(scene.objects, o, objects) &&
+      !["world", "lights", "cameras", "people"].includes(o.group) &&
+      !["volume", "opening"].includes(o.kind),
+  );
   const routes = plan.routes.map((route) => {
     let lengthM = 0;
     const waypoints = route.points.map((position, index) => {
@@ -83,12 +91,6 @@ export function analyzeJourneys(
       plan.zones
         .filter((z) => pointLocation(p, z.outline) !== "outside")
         .map((z) => z.id),
-    );
-    const obstacles = scene.objects.filter(
-      (o) =>
-        o.visible &&
-        !["world", "lights", "cameras", "people"].includes(o.group) &&
-        !["volume", "opening"].includes(o.kind),
     );
     const conflicts = obstacles.flatMap((o) => {
       const footprint = objectFootprint(o),

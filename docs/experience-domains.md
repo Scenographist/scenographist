@@ -134,3 +134,15 @@ explicit finishes, unassigned authored children and visual-only provenance; six
 negative controls include changed material inheritance and forged provenance.
 These are authored offline/local-browser checks, not live provider, professional
 application, human-behavior or regulatory evaluations.
+
+## Visibility and inventories
+
+Visible plan obstacles use the Studio part-tree rule: a hidden part flag or a
+hidden part/mesh owner hides its descendant parts. Independent authored objects
+remain a visibility boundary even when grouped under another object. Journey
+conflicts and exhibition equipment visibility use that same effective state.
+This is a snapshot of visible plan-box geometry; hiding an item does not certify
+that a physical obstruction has been removed. Equipment, material assignments
+and indicative power inventories retain all explicitly referenced items,
+including hidden items. A viewport toggle does not remove a scheduled load or
+material requirement.
