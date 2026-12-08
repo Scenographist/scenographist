@@ -47,6 +47,7 @@ export interface TemplateResult {
     sheetAreaM2: number;
     sheets: number;
     sheetSize: string;
+    sheetDimensionsM?: { length: number; width: number };
     weightKg: number;
   };
 }
@@ -118,6 +119,7 @@ function finish(
       sheetAreaM2: round(area, 3),
       sheets: Math.ceil(round(area / (SHEET.length * SHEET.width), 6)),
       sheetSize: SHEET.label,
+      sheetDimensionsM: {length:SHEET.length, width:SHEET.width},
       weightKg: round(weight, 1),
     },
   };

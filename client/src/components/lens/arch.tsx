@@ -7,6 +7,7 @@ import { catalogue, finishesBoard, scheduleCsv, scheduleRows } from "@shared/len
 import { formatArea } from "@shared/units";
 import type { Vec2 } from "@shared/lens/geometry";
 import type { SceneOp } from "@shared/scene";
+import { LengthInput } from "@/components/ui/length-input";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { formatLength } from "@/lib/units";
@@ -102,18 +103,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
         </Button>
         <label className="text-xs flex items-center gap-1">
           Route ≥
-          <input
-            key={a.minRouteWidth}
-            type="number"
-            aria-label="Minimum route width"
-            step={0.05}
-            min={0.5}
-            className="w-16 border rounded-sm bg-background px-1"
-            defaultValue={a.minRouteWidth}
-            disabled={disabled}
-            onBlur={(e) => Number(e.target.value) > 0 && Number(e.target.value) !== a.minRouteWidth && save({ minRouteWidth: Number(e.target.value) })}
-          />
-          m
+          <LengthInput className="w-32" aria-label="Minimum route width" units={u} value={a.minRouteWidth} min={0.5} disabled={disabled} onCommit={v => save({ minRouteWidth:v })} />
         </label>
       </div>
       <PlanSvg
@@ -248,7 +238,7 @@ function SectionView({ section, units }: { section: ReturnType<typeof sectionCut
           </g>
         ))}
         {section.levels.map((l) => (
-          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">+{formatLength(l, units)}</text>
+          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">{l >= 0 ? "+" : ""}{formatLength(l, units)}</text>
         ))}
         {section.ceilings.map((c) => (
           <text key={c.id} x={0.1} y={-c.top + 0.3} fontSize={0.22} fill="currentColor">{c.name}: ceiling {formatLength(c.height, units)}</text>

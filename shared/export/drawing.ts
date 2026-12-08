@@ -3,6 +3,7 @@
 // the Workers pool by worker/test/lens-exports.test.ts. #16, #24 and #20
 // reuse this module and add no other PDF library.
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { METRES_PER_FOOT, type DisplayUnits } from "../units";
 import type { SceneObject } from "../scene";
 
 export const MM = 72 / 25.4; // PDF points per millimetre
@@ -30,6 +31,7 @@ export interface Drawing {
   scale: number;
   shapes: Shape[];
   mark: Mark;
+  units?: DisplayUnits;
 }
 const sheets = [
   { name: "A4", w: 297, h: 210 },
@@ -104,14 +106,14 @@ function titleBlock(page: PDFPage, font: PDFFont, bold: PDFFont, sheet: { w: num
   text(page, font, { x: sheet.w - MARGIN - 40, y: y + TITLE - 17 }, new Date().toISOString().slice(0, 10), 8);
 }
 /** Five-metre scale bar with one-metre ticks, at the drawing's scale. */
-function scaleBar(page: PDFPage, font: PDFFont, scale: number, at: Point) {
-  const metre = 1000 / scale;
+function scaleBar(page: PDFPage, font: PDFFont, scale: number, at: Point, units: DisplayUnits = "metric") {
+  const metre = (units === "imperial" ? METRES_PER_FOOT : 1) * 1000 / scale;
   line(page, at, { x: at.x + 5 * metre, y: at.y }, 1);
   for (let i = 0; i <= 5; i++) {
     line(page, { x: at.x + i * metre, y: at.y }, { x: at.x + i * metre, y: at.y + 2 }, 0.5);
     text(page, font, { x: at.x + i * metre - 0.8, y: at.y + 3 }, String(i), 6);
   }
-  text(page, font, { x: at.x + 5 * metre + 2, y: at.y - 1 }, "m", 7);
+  text(page, font, { x: at.x + 5 * metre + 2, y: at.y - 1 }, units === "imperial" ? "ft" : "m", 7);
 }
 export async function drawingPdf(d: Drawing): Promise<Uint8Array> {
   // Planning and queue writing must produce the same size. Automatic wall-
@@ -139,7 +141,7 @@ export async function drawingPdf(d: Drawing): Promise<Uint8Array> {
     for (let i = 1; i < pts.length; i++) line(page, pts[i - 1], pts[i], s.width ?? 0.6, s.colour, s.dash);
     if (s.closed && pts.length > 2) line(page, pts[pts.length - 1], pts[0], s.width ?? 0.6, s.colour, s.dash);
   }
-  scaleBar(page, font, d.scale, { x: MARGIN, y: MARGIN + TITLE + 2 });
+  scaleBar(page, font, d.scale, { x: MARGIN, y: MARGIN + TITLE + 2 }, d.units);
   titleBlock(page, font, bold, sheet, d);
   return doc.save();
 }

@@ -1,5 +1,6 @@
 // Plan, section and table serialisers for the lens exports (#15, #16). Pure:
 // handoff-packages (#20) calls the same functions from the queue consumer.
+import { displayUnitsFor, formatLengthIn } from "../units";
 import type { Scene, SceneObject } from "../scene";
 import { footprint } from "../lens/geometry";
 import { cameraOptics, frustumCorners } from "../lens/film/optics";
@@ -58,7 +59,7 @@ export function filmPlanShapes(scene: Scene, selectedCamera?: string): Shape[] {
       {
         type: "text",
         at: toPlan(cam.position),
-        text: `${cam.name} ${p.focalLength}mm ${cameraOptics(p).horizontal.toFixed(1)}deg h ${cam.position.y.toFixed(2)}m`,
+        text: `${cam.name} ${p.focalLength}mm ${cameraOptics(p).horizontal.toFixed(1)}deg h ${formatLengthIn(cam.position.y, displayUnitsFor(scene), 2)}`,
         size: 6,
         colour,
       },
@@ -69,8 +70,9 @@ export function filmPlanShapes(scene: Scene, selectedCamera?: string): Shape[] {
 export function filmPlanPdf(scene: Scene, selectedCamera?: string, scale = 100) {
   return drawingPdf({
     title: `${scene.title} — camera plan`,
-    subtitle: "Frustums drawn to scale at each camera's focus distance (max 30 m)",
+    subtitle: `Frustums drawn to scale at each camera's focus distance (max ${formatLengthIn(30, displayUnitsFor(scene))})`,
     scale,
+    units: displayUnitsFor(scene),
     shapes: filmPlanShapes(scene, selectedCamera),
     mark: provenanceMark(drawn(scene)),
   });
@@ -81,7 +83,7 @@ export function shotListRows(scene: Scene) {
     String(s.number),
     s.size,
     `${s.lens} mm`,
-    `${s.cameraHeight.toFixed(2)} m`,
+    formatLengthIn(s.cameraHeight, displayUnitsFor(scene), 2),
     s.movement,
     cams.get(s.cameraId) ?? "",
     s.notes,
@@ -138,6 +140,7 @@ export function stagePlanPdf(scene: Scene) {
     title: `${scene.title} — ground plan`,
     subtitle: "Ground plan with centre line (CL) and setting line (SL)",
     scale: 50,
+    units: displayUnitsFor(scene),
     shapes: stagePlanShapes(scene),
     mark: provenanceMark(drawn(scene)),
   });
@@ -160,11 +163,11 @@ export function stageSectionShapes(scene: Scene): Shape[] {
         dash: o.provenance === "visual only" ? [1.5, 1] : undefined,
         colour: GREY,
       },
-      { type: "text", at: { x: p.s0, y: p.y1 + 0.1 }, text: `${p.name} +${p.y1.toFixed(2)}`, size: 6 },
+      { type: "text", at: { x: p.s0, y: p.y1 + 0.1 }, text: `${p.name} ${p.y1 >= 0 ? "+" : ""}${formatLengthIn(p.y1, displayUnitsFor(scene), 2)}`, size: 6 },
     );
   }
   for (const level of cut.levels)
-    shapes.push({ type: "text", at: { x: cut.length + 0.3, y: level }, text: `+${level.toFixed(2)} m`, size: 6 });
+    shapes.push({ type: "text", at: { x: cut.length + 0.3, y: level }, text: `${level >= 0 ? "+" : ""}${formatLengthIn(level, displayUnitsFor(scene), 2)}`, size: 6 });
   return shapes;
 }
 export function stageSectionPdf(scene: Scene) {
@@ -175,6 +178,7 @@ export function stageSectionPdf(scene: Scene) {
     title: `${scene.title} — centre-line section`,
     subtitle: "Section on CL, looking stage left; upstage at left",
     scale: 50,
+    units: displayUnitsFor(scene),
     shapes: stageSectionShapes(scene),
     mark: provenanceMark(cutObjects),
   });

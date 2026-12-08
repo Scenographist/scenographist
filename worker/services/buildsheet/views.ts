@@ -4,6 +4,7 @@
  * the drawing scale, and an isometric of the exact primitives. Gaps and label
  * offsets are fixed on paper, so they are converted to metres at the scale.
  */
+import { formatWorkshopLength, type DisplayUnits } from "../../../shared/units";
 import type { Point, Shape } from "../../../shared/export/drawing";
 import type { Primitive } from "./templates";
 
@@ -13,6 +14,7 @@ export interface ViewInput {
   primitives: Primitive[];
   /** Dimension key to label text (mm, with " *" when unchecked). */
   labels?: Record<string, string>;
+  displayUnits?: DisplayUnits;
 }
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Shape => ({
@@ -103,6 +105,7 @@ export function viewShapes(v: ViewInput, scale: number): Shape[] {
 }
 
 export interface ExplodedInput {
+  displayUnits?: DisplayUnits;
   primitives: Primitive[];
   overall: { width: number; depth: number; height: number };
   parts: Array<{ partNo: number; name: string; quantity: number; lengthM: number; widthM: number; thicknessM: number; material: string }>;
@@ -186,8 +189,8 @@ export function explodedShapes(v: ExplodedInput, scale: number): Shape[] {
       })),
     });
     text(c.x - paper(1.2 * String(part.partNo).length), c.y - paper(1.2), String(part.partNo), 7);
-    const mm = (m: number) => Math.round(m * 1000);
-    text(c.x + r + paper(1.5), c.y - paper(1.2), `x${part.quantity}  ${mm(L)} x ${mm(Wd)} x ${mm(part.thicknessM)} mm  ${part.material}`, 6);
+    const dim = (m: number) => formatWorkshopLength(m, v.displayUnits);
+    text(c.x + r + paper(1.5), c.y - paper(1.2), `x${part.quantity}  ${dim(L)} x ${dim(Wd)} x ${dim(part.thicknessM)}  ${part.material}`, 6);
     x += Math.max(L, paper(70)) + gap;
     rowHeight = Math.max(rowHeight, Wd);
   }

@@ -415,7 +415,7 @@ describe("exploded view shapes (#33)", () => {
     expect(texts.some((x) => x.startsWith("PARTS LAID FLAT"))).toBe(true);
     for (const part of t.parts) {
       expect(texts).toContain(String(part.partNo));
-      expect(texts.some((x) => x.startsWith(`x${part.quantity}  ${Math.round(part.lengthM * 1000)} x`))).toBe(true);
+      expect(texts.some((x) => x.startsWith(`x${part.quantity}  ${Math.round(part.lengthM * 1000)} mm x`))).toBe(true);
       // A closed four-point rectangle exactly length x width (metres) for the part.
       expect(
         shapes.some((s) => {

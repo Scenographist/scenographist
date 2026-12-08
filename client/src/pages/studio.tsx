@@ -28,6 +28,7 @@ import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength, setDisplayUnits, useDisplayUnits } from "@/lib/units";
 import { archSettings } from "@shared/lens/arch/schema";
+import { displayUnitsFor } from '@shared/units';
 import { registerFromImagePanel } from "@/components/studio/from-image";
 import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
@@ -253,6 +254,12 @@ export default function Studio() {
       <div className="flex items-center gap-2">
         {id && scene && (
           <>
+            <label className="text-xs">Display units
+              <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
+                onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
+                <option value="metric">Metres</option><option value="imperial">Feet &amp; inches</option>
+              </select>
+            </label>
             <Button size="sm" variant="outline" onClick={openShare}>
               Share
             </Button>
@@ -305,8 +312,8 @@ export default function Studio() {
                     <h2 className="font-serif text-xl mb-3">{s.title}</h2>
                     <p className="text-xs font-mono text-muted-foreground">
                       {s.discipline} · {s.objects.length} objects ·{" "}
-                      {formatLength(s.bounds.width)} ×{" "}
-                      {formatLength(s.bounds.depth)}
+                      {formatLength(s.bounds.width, displayUnitsFor(s))} ×{" "}
+                      {formatLength(s.bounds.depth, displayUnitsFor(s))}
                     </p>
                   </article>
                 </Link>

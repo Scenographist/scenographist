@@ -3,6 +3,7 @@ import { paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } 
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
@@ -24,7 +25,7 @@ export function Inspector({
   /** Mode-specific section, e.g. Dress mode's Generate controls (#9). */
   generate?: ReactNode;
 }) {
-  useDisplayUnits();
+  const units = useDisplayUnits();
   const history = useQuery<SceneLog[]>({
     queryKey: [`/api/scenes/${scene.id}/ops?since=0&objectId=${object?.id}`],
     enabled: !!object,
@@ -104,7 +105,7 @@ export function Inspector({
             return true;
           }).map((parent) => <option key={parent.id} value={parent.id}>{parent.name}</option>)}
         </select>
-        <span className="text-muted-foreground">Positions stay in world metres.</span>
+        <span className="text-muted-foreground">Position fields accept m, cm, mm, ft and in.</span>
       </label>
       <label className="block text-xs">
         Status
@@ -136,44 +137,19 @@ export function Inspector({
           disabled={disabled || object.locked || blockoutSettings(scene).structureLocked}
         >
           <legend className="text-xs capitalize mb-2">
-            {transform} · {transform === "rotation" ? "degrees" : "metres"}
+            {transform} · {transform === "rotation" ? "degrees" : units === "imperial" ? "ft & in" : "metres"}
           </legend>
           <div className="grid grid-cols-3 gap-2">
             {Object.entries(object[transform]).map(([axis, value]) => (
               <label className="text-[11px]" key={axis}>
                 {axis}
-                <Input
+                {transform === "rotation" ? <Input
                   key={`${object.id}-${transform}-${axis}-${value}`}
-                  aria-label={`${transform} ${axis}`}
-                  type="number"
-                  step="0.1"
-                  defaultValue={value}
-                  onBlur={(e) => {
-                    const v = e.target.valueAsNumber;
-                    if (Number.isFinite(v) && v !== value) {
-                      const next = { ...object[transform], [axis]: v };
-                      onEdit([
-                        transform === "position"
-                          ? {
-                              type: "move",
-                              id: object.id,
-                              position: next as SceneObject["position"],
-                            }
-                          : transform === "rotation"
-                            ? {
-                                type: "rotate",
-                                id: object.id,
-                                rotation: next as SceneObject["rotation"],
-                              }
-                            : {
-                                type: "resize",
-                                id: object.id,
-                                size: next as SceneObject["size"],
-                              },
-                      ]);
-                    }
-                  }}
-                />
+                  aria-label={`${transform} ${axis}`} type="number" step="0.1" defaultValue={value}
+                  onBlur={e => { const v=e.target.valueAsNumber; if(Number.isFinite(v) && v!==value) onEdit([{type:'rotate',id:object.id,rotation:{...object.rotation,[axis]:v}}]); }}
+                /> : <LengthInput key={`${object.id}-${transform}-${axis}`} aria-label={`${transform} ${axis}`} value={value}
+                  min={transform === 'size' ? Number.MIN_VALUE : undefined}
+                  onCommit={v => onEdit([transform === 'position' ? {type:'move',id:object.id,position:{...object.position,[axis]:v}} : {type:'resize',id:object.id,size:{...object.size,[axis]:v}}])} />}
                 <span className="text-muted-foreground">
                   {transform === "rotation"
                     ? `${value.toFixed(1)}°`
@@ -279,7 +255,7 @@ export function BlockoutFields({
   ) => (
     <label className="text-[11px]" key={label}>
       {label}
-      <Input
+      {unit === 'm' ? <LengthInput aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
         key={`${object.id}-${label}-${value}`}
         aria-label={label}
         type="number"
@@ -290,7 +266,7 @@ export function BlockoutFields({
           const v = e.target.valueAsNumber;
           if (Number.isFinite(v) && Math.abs(v - value) > 1e-9) onEdit(apply(v));
         }}
-      />
+      />}
       <span className="text-muted-foreground">
         {unit === "m" ? formatLength(value) : `${value.toFixed(1)}°`}
       </span>

@@ -11,12 +11,12 @@
 import { PDFDocument } from "pdf-lib";
 import { drawingPdf as writeDrawing, layout, tablePdf, type Mark } from "../../../shared/export/drawing";
 import type { ReadySheet } from "./sheet";
-import { mm as toMm } from "./csv";
+import { formatWorkshopLength, formatArea } from "../../../shared/units";
 import { explodedShapes, viewShapes } from "./views";
 import { STANDARD_SCALES } from "./drawing-scale";
 
 export function dimensionLabels(sheet: ReadySheet): Record<string, string> {
-  return Object.fromEntries(sheet.dimensions.map((d) => [d.key, `${toMm(d.valueM)} mm${d.checked ? "" : " *"}`]));
+  return Object.fromEntries(sheet.dimensions.map((d) => [d.key, `${formatWorkshopLength(d.valueM, sheet.displayUnits)}${d.checked ? "" : " *"}`]));
 }
 
 export function titleLines(sheet: ReadySheet) {
@@ -41,6 +41,7 @@ export async function drawingPdf(sheet: ReadySheet): Promise<Uint8Array> {
     subtitle,
     scale,
     mark,
+    units: sheet.displayUnits,
     shapes: viewShapes({ ...sheet, labels: dimensionLabels(sheet) }, scale),
   });
   const explodedScale =
@@ -51,25 +52,27 @@ export async function drawingPdf(sheet: ReadySheet): Promise<Uint8Array> {
     subtitle: `${subtitle}   Scale 1:${explodedScale}`,
     scale: explodedScale,
     mark,
+    units: sheet.displayUnits,
     shapes: explodedShapes(sheet, explodedScale),
   });
   const cutList = await tablePdf({
     title: `Cut list: ${sheet.piece.name}`,
-    subtitle: `${subtitle}   Scale ${sheet.scale}   Total ${sheet.totals.sheetAreaM2} m2 (${sheet.totals.sheets} x ${sheet.totals.sheetSize}), ${sheet.totals.weightKg} kg`,
-    columns: ["No", "Name", "Qty", "Length mm", "Width mm", "Thick. mm", "Material", "Notes"],
+    subtitle: `${subtitle}   Scale ${sheet.scale}   Total ${formatArea(sheet.totals.sheetAreaM2, sheet.displayUnits)} (${sheet.totals.sheets} x ${sheet.totals.sheetDimensionsM ? [sheet.totals.sheetDimensionsM.length,sheet.totals.sheetDimensionsM.width].map(v=>formatWorkshopLength(v,sheet.displayUnits)).join(" x ") : sheet.totals.sheetSize}), ${sheet.totals.weightKg} kg`,
+    columns: ["No", "Name", "Qty", "Length", "Width", "Thickness", "Material", "Notes"],
     rows: sheet.parts.map((p) => [
       String(p.partNo),
       p.name,
       String(p.quantity),
-      String(toMm(p.lengthM)),
-      String(toMm(p.widthM)),
-      String(toMm(p.thicknessM)),
+      formatWorkshopLength(p.lengthM, sheet.displayUnits),
+      formatWorkshopLength(p.widthM, sheet.displayUnits),
+      formatWorkshopLength(p.thicknessM, sheet.displayUnits),
       p.material,
       p.notes,
     ]),
     mark,
   });
   const doc = await PDFDocument.load(drawing);
+  doc.setSubject(`${doc.getSubject()}; dimensions ${sheet.displayUnits === "imperial" ? "feet & inches" : "mm"}`);
   for (const bytes of [exploded, cutList]) {
     const src = await PDFDocument.load(bytes);
     for (const page of await doc.copyPages(src, src.getPageIndices())) doc.addPage(page);

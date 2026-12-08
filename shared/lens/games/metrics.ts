@@ -1,5 +1,6 @@
 // Player metrics, overlays and kit grouping for the games lens (#17).
 // Pure; computed in the browser with no credit cost.
+import { formatLengthIn, type DisplayUnits } from "../../units";
 import type { SceneObject } from "../../scene";
 import {
   boxOf,
@@ -19,7 +20,6 @@ export interface MetricViolation {
   limit: number;
   message: string;
 }
-const fmt = (v: number) => `${v.toFixed(2)} m`;
 const isDoor = (o: SceneObject) =>
   o.kind === "opening" ? openingType(o) === "door" : /\bdoor/i.test(o.role) || /\bdoor/i.test(o.name);
 /** Clear width of an opening is the larger plan dimension; depth is the wall. */
@@ -37,7 +37,8 @@ export function walkableSurfaces(objects: SceneObject[]) {
       Math.abs(o.rotation.z) < 1e-6,
   );
 }
-export function playerMetrics(objects: SceneObject[], m: GamesSettings): MetricViolation[] {
+export function playerMetrics(objects: SceneObject[], m: GamesSettings, units: DisplayUnits = "metric"): MetricViolation[] {
+  const fmt = (v: number) => formatLengthIn(v, units, 2);
   const out: MetricViolation[] = [];
   for (const o of objects.filter(isDoor)) {
     const size = openingSize(o);
@@ -169,7 +170,7 @@ export interface KitPiece {
   provenance: SceneObject["provenance"][];
 }
 /** Group objects sharing an asset, or the same kind and size to the centimetre. */
-export function kitPieces(objects: SceneObject[]): KitPiece[] {
+export function kitPieces(objects: SceneObject[], units: DisplayUnits = "metric"): KitPiece[] {
   const groups = new Map<string, KitPiece>();
   for (const o of objects) {
     if (["camera", "fixture", "seating_block", "lighting_position"].includes(o.kind)) continue;
@@ -179,7 +180,7 @@ export function kitPieces(objects: SceneObject[]): KitPiece[] {
       : `${o.kind}:${cm(o.size.width)}x${cm(o.size.depth)}x${cm(o.size.height)}`;
     const label = o.asset
       ? o.name
-      : `${o.kind} ${o.size.width.toFixed(2)} × ${o.size.depth.toFixed(2)} × ${o.size.height.toFixed(2)} m`;
+      : `${o.kind} ${[o.size.width, o.size.depth, o.size.height].map(v => formatLengthIn(v, units, 2)).join(" × ")}`;
     const group = groups.get(key) ?? { key, label, count: 0, objectIds: [], provenance: [] };
     group.count++;
     group.objectIds.push(o.id);

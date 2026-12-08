@@ -95,7 +95,7 @@ it("shows points, size, collider, exposure, tint and a clip box in metres", () =
   cleanup();
   const ops2 = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", clip: { centre: { x: 0, y: 4, z: 0 }, size: { width: 12.25, depth: 9, height: 6 } } }));
   expect(screen.getByTestId("clip-size").textContent).toBe("12.3 m × 9.0 m × 6.0 m");
-  const width = screen.getByLabelText("Width (m)");
+  const width = screen.getByLabelText("Width");
   fireEvent.change(width, { target: { value: "14" } });
   fireEvent.blur(width);
   expect((ops2.at(-1)![0] as unknown as { params: WorldParams }).params.clip!.size.width).toBe(14);

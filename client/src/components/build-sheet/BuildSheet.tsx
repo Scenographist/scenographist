@@ -1,15 +1,16 @@
 /**
  * Build sheet (#24): a workshop drawing for one set piece. Available only for
  * exact geometry; a generated object shows the blocked state and offers
- * "Rebuild as exact geometry". Lengths are stored in metres and shown in mm.
+ * "Rebuild as exact geometry". Lengths are stored in metres; metric workshop labels use mm, imperial labels use feet and inches.
  */
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { formatMillimetres } from "@/lib/units";
+import { formatWorkshop, formatArea, useDisplayUnits } from "@/lib/units";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LengthInput } from "@/components/ui/length-input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { SceneObject } from "@shared/scene";
@@ -58,7 +59,7 @@ export interface ReadySheet {
   parts: Part[];
   dimensions: Dim[];
   uncheckedCount: number;
-  totals: { sheetAreaM2: number; sheets: number; sheetSize: string; weightKg: number };
+  totals: { sheetAreaM2: number; sheets: number; sheetSize: string; sheetDimensionsM?: {length:number; width:number}; weightKg: number };
   step: { available: true; format: string; units: string; note: string } | { available: false; reason: string };
 }
 export type Sheet =
@@ -75,6 +76,7 @@ export interface BuildSheetProps {
 const provenance = (f: "exact" | "visual_only") => (f === "exact" ? "exact" : "visual only");
 
 export function BuildSheet({ sceneId, objectId, onSceneChanged }: BuildSheetProps) {
+  useDisplayUnits();
   const client = useQueryClient();
   const key = ["/api/scenes", sceneId, "objects", objectId, "build-sheet"];
   const query = useQuery<Sheet>({ queryKey: key, staleTime: 0 });
@@ -154,10 +156,10 @@ function View({ title, children, wide }: { title: string; children: ReactNode; w
 
 function dimText(sheet: ReadySheet, key: string) {
   const d = sheet.dimensions.find((x) => x.key === key);
-  return d ? `${formatMillimetres(d.valueM)}${d.checked ? "" : " *"}` : "";
+  return d ? `${formatWorkshop(d.valueM)}${d.checked ? "" : " *"}` : "";
 }
 
-/** Front, side or plan at a common pixel scale, dimensions in mm (* = unchecked). */
+/** Front, side or plan at a common pixel scale, dimensions in display units (* = unchecked). */
 function Orthographic({ sheet, view }: { sheet: ReadySheet; view: "front" | "side" | "plan" }) {
   const { width: W, depth: D, height: H } = sheet.overall;
   const [w, h] = view === "front" ? [W, H] : view === "side" ? [D, H] : [W, D];
@@ -255,7 +257,7 @@ function CutList({ sheet }: { sheet: ReadySheet }) {
             <td>{p.name}</td>
             <td className="font-mono">{p.quantity}</td>
             <td className="font-mono">
-              {formatMillimetres(p.lengthM)} × {formatMillimetres(p.widthM)} × {formatMillimetres(p.thicknessM)}
+              {formatWorkshop(p.lengthM)} × {formatWorkshop(p.widthM)} × {formatWorkshop(p.thicknessM)}
             </td>
             <td>{p.material}</td>
             <td className="text-muted-foreground">{p.notes}</td>
@@ -265,7 +267,7 @@ function CutList({ sheet }: { sheet: ReadySheet }) {
       <tfoot>
         <tr>
           <td colSpan={6} className="pt-2">
-            Total sheet material {sheet.totals.sheetAreaM2} m² ({sheet.totals.sheets} × {sheet.totals.sheetSize}) ·
+            Total sheet material {formatArea(sheet.totals.sheetAreaM2)} ({sheet.totals.sheets} × {sheet.totals.sheetDimensionsM ? `${formatWorkshop(sheet.totals.sheetDimensionsM.length)} × ${formatWorkshop(sheet.totals.sheetDimensionsM.width)}` : sheet.totals.sheetSize}) ·
             Estimated weight {sheet.totals.weightKg} kg
           </td>
         </tr>
@@ -282,7 +284,7 @@ function Dimensions({ sheet, onCheck, pending }: { sheet: ReadySheet; pending: b
         <label key={d.key} className={`flex items-center gap-2 ${d.checked ? "" : "text-amber-500"}`}>
           <Checkbox checked={d.checked} disabled={pending} onCheckedChange={(v) => onCheck(d, v === true)} aria-label={`${d.label} checked`} />
           <span className="w-40">{d.label}</span>
-          <span className="font-mono">{formatMillimetres(d.valueM)}</span>
+          <span className="font-mono">{formatWorkshop(d.valueM)}</span>
           <span className="text-xs">{d.checked ? `checked ${d.checkedAt?.slice(0, 10) ?? ""}` : "unchecked *"}</span>
         </label>
       ))}
@@ -342,6 +344,7 @@ function Blocked({
   base: string;
   onRebuilt: (sheet: Sheet) => void;
 }) {
+  const units = useDisplayUnits();
   const [open, setOpen] = useState(false);
   const size = sheet.object.size;
   const [form, setForm] = useState({
@@ -375,16 +378,16 @@ function Blocked({
   });
   const field = (key: keyof typeof form, label: string, step = 0.001) => (
     <div className="space-y-1">
-      <Label htmlFor={`bs-${key}`}>{label}</Label>
-      <Input
+      <Label htmlFor={`bs-${key}`}>{key === 'steps' ? label : `${label} (${units === 'imperial' ? 'ft & in' : 'm'})`}</Label>
+      {key !== 'steps' ? <LengthInput id={`bs-${key}`} value={form[key]} min={Number.MIN_VALUE} onCommit={v => setForm(f => ({...f,[key]:v}))} /> : <Input
         id={`bs-${key}`}
         type="number"
         step={step}
-        value={key === "steps" ? form[key] : Math.round(form[key] * 1000)}
+        value={form[key]}
         onChange={(e) =>
-          setForm((f) => ({ ...f, [key]: key === "steps" ? Number(e.target.value) : Number(e.target.value) / 1000 }))
+          setForm((f) => ({ ...f, [key]: Number(e.target.value) }))
         }
-      />
+      />}
     </div>
   );
   return (
@@ -404,13 +407,13 @@ function Blocked({
             rebuild.mutate();
           }}
         >
-          {field("width", "Overall width (mm)", 1)}
-          {field("depth", "Overall depth (mm)", 1)}
-          {field("height", "Overall height (mm)", 1)}
+          {field("width", "Overall width", 1)}
+          {field("depth", "Overall depth", 1)}
+          {field("height", "Overall height", 1)}
           {field("steps", "Number of steps", 1)}
-          {field("treadDepth", "Tread depth (mm)", 1)}
-          {field("riserHeight", "Riser height (mm)", 1)}
-          {field("thickness", "Material thickness (mm)", 1)}
+          {field("treadDepth", "Tread depth", 1)}
+          {field("riserHeight", "Riser height", 1)}
+          {field("thickness", "Material thickness", 1)}
           <div className="col-span-2 space-y-2">
             {/* A template rebuild has no provider call, so it costs 0 credits (#9). */}
             <p className="font-mono text-xs text-muted-foreground" role="status">

@@ -1,4 +1,4 @@
-import { formatLength } from "@/lib/units";
+import { formatLength, useDisplayUnits } from "@/lib/units";
 // Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -86,7 +86,8 @@ function topPlate(o: SceneObject, color: number) {
 export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
   const m = gamesSettings(scene);
   const save = (patch: Partial<GamesSettings>) => onEdit([setSetting("lens-games", { ...m, ...patch })]);
-  const violations = useMemo(() => playerMetrics(scene.objects, m), [scene.objects, m]);
+  const units = useDisplayUnits();
+  const violations = useMemo(() => playerMetrics(scene.objects, m, units), [scene.objects, m, units]);
   const flagged = new Set(violations.flatMap((v) => v.objectIds));
   const [overlay, setOverlay] = useState<OverlayKey>("none");
   const [losPoints, setLosPoints] = useState<{ x: number; z: number }[]>([]);
@@ -162,7 +163,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
                 ["slopeLimit", "Slope limit (°)"],
               ] as const
             ).map(([k, label]) => (
-              <NumberField key={k} label={label} value={m[k]} disabled={disabled} onCommit={(v) => save({ [k]: v })} />
+              <NumberField key={k} quantity={k === "runSpeed" || k === "slopeLimit" ? undefined : "length"} label={label} value={m[k]} disabled={disabled} onCommit={(v) => save({ [k]: v })} />
             ))}
           </PopoverContent>
         </Popover>
@@ -238,7 +239,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
         }
       >
         <div className="flex gap-2 items-end">
-          <NumberField label="Grid (m)" value={m.kitGrid} step={0.25} min={0.25} disabled={disabled} onCommit={(v) => save({ kitGrid: v })} />
+          <NumberField quantity="length" label="Grid (m)" value={m.kitGrid} step={0.25} min={0.25} disabled={disabled} onCommit={(v) => save({ kitGrid: v })} />
           <Button
             size="sm"
             variant="outline"
@@ -255,7 +256,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
           </Button>
         </div>
         <ul className="text-xs space-y-0.5" aria-label="Kit pieces">
-          {kitPieces(scene.objects).map((k) => (
+          {kitPieces(scene.objects, units).map((k) => (
             <li key={k.key} className="flex items-center gap-2">
               <button className="hover:underline text-left" onClick={() => k.objectIds.forEach((id, i) => onSelect(id, i > 0))}>
                 {k.count} × {k.label}

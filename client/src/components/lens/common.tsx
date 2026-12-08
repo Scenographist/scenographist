@@ -3,6 +3,8 @@ import { useEffect, type ReactNode } from "react";
 import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scene";
 import type { Vec2 } from "@shared/lens/geometry";
 import { footprint } from "@shared/lens/geometry";
+import { LengthInput } from '@/components/ui/length-input';
+import { useDisplayUnits } from '@/lib/units';
 import { viewportBridge, type SunLight, type ViewOverride } from "@/components/studio/viewport-bridge";
 
 export function newId(prefix: string) {
@@ -235,6 +237,7 @@ export function NumberField({
   step = 0.1,
   min,
   max,
+  quantity,
 }: {
   label: string;
   value: number;
@@ -243,11 +246,15 @@ export function NumberField({
   step?: number;
   min?: number;
   max?: number;
+  quantity?: 'length';
 }) {
+  const units = useDisplayUnits();
+  const length = quantity === 'length';
+  const displayLabel = length ? `${label.replace(/\s*\(m\)$/, '')} (${units === 'imperial' ? 'ft & in' : 'm'})` : label;
   return (
     <label className="block text-xs">
-      {label}
-      <input
+      {displayLabel}
+      {length ? <LengthInput aria-label={displayLabel} value={value} min={min} max={max} disabled={disabled} onCommit={onCommit} /> : <input
         key={value}
         type="number"
         aria-label={label}
@@ -259,9 +266,9 @@ export function NumberField({
         disabled={disabled}
         onBlur={(e) => {
           const v = Number(e.target.value);
-          if (Number.isFinite(v) && v !== value) onCommit(v);
+          if (e.target.value.trim() && Number.isFinite(v) && v !== value && (min === undefined || v >= min) && (max === undefined || v <= max)) onCommit(v);
         }}
-      />
+      />}
     </label>
   );
 }
