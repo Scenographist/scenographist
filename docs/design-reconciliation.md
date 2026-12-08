@@ -7,7 +7,7 @@ it deliberately excludes private design URLs, images and source exports.
 ## Sequence and evidence
 
 Prompt 0 (house rules) and Prompt 1 (seven Studio states) were reviewed by S01.
-S07 runs foundation prompts 2, 3 and 4 in order before the requested feature
+S07 ran foundation prompts 2, 3 and 4 in order before the requested feature
 prompts 8, 13, 14 and 17. Existing artboards are preserved. New prototypes are
 not evidence of working providers, persistence, format interchange or measured
 performance. Prompt 18 must follow all required prompts 1–17.
@@ -21,7 +21,7 @@ performance. Prompt 18 must follow all required prompts 1–17.
 | 13 Review | 14 desktop and 7 phone pages saved; actual editor frames corrected to 1440 × 900 and 390 × 844; phone failed-write PNG inspected | Prototype presence/pins are sample data; no real provider/account evidence |
 | 14 Handoff | Fifteen private package/live-link pages; actual editor frames corrected to 1440 × 900; failed-state PNG inspected | Badge and curl contracts reconciled; mock file sizes and write progress are not service evidence |
 | 17 Build sheet | Twelve private exact/blocked/rebuild/check/copy/export pages; actual frames corrected to 1440 × 900; completed-sheet PNG inspected; exact drawing and STEP opened locally | Prototype title labels truncate; estimates are illustrative; custom CAD remains #41 |
-| 18 Component sheet | Shared development gallery expanded under #4 | Final design sheet deferred until prerequisites |
+| 18 Component sheet | Full private2400×6400 sheet plus six2400×1600 export companions; all required components/states/shortcut notes, filterable overlay and21-comparison audit | Full-sheet PNG exporter produced transparency; companions were downloaded, checked for pixels and visually inspected. No full156-page visual QA claim |
 
 ## Implementation contracts to preserve
 
@@ -94,3 +94,35 @@ Handoff PDF planning and writing now omit automatic wall-clock metadata. The
 visible drawing date remains, while repeated writes on the same date produce
 identical bytes and match the planned size. A deterministic two-time regression
 reproduced the prior mismatch; 71 film/stage/export/build-sheet tests pass.
+
+## Completion record (2026-12-08)
+
+All original prerequisite prompts1–17 were produced before Prompt18. The final
+project contains156pages: the149 earlier pages remain unchanged by the final
+component-sheet step, which adds the full sheet and six export companions.
+The published editor's actual frame sizes were saved, rather than inferred
+from HTML dimensions. The shortcut overlay was opened, filtered for Measure,
+cleared and closed in the published preview. All six companion PNGs are
+2400×1600 with opaque, nonblank pixels and were visually inspected. The single
+full component sheet remains available despite the full-size PNG export defect.
+
+The private audit lists21 comparisons and separates intended workflow context
+from design drift and a matching item. Guest review keeps its own shell;
+workshop millimetres, clearance precision, fixed comparison cameras and
+workflow-specific provenance presentation are purposeful. Older reference
+artboards were not silently rewritten to follow the new sheet. The remaining
+prototype differences are an audit record, not evidence of production defects.
+
+Production reconciliation is covered by merged #54, #56, #65, #70, #71 and #74:
+fonts/tokens/gallery, keyboard and failure recovery, responsive brief tables,
+actual editable part geometry, catalogue/material consistency, measurement
+boundaries and selection tokens. The complete local current-main Chromium run
+passed30tests with2optional original-provider tests skipped; CI independently
+passed the same30cases and all7jobs on #74. The two skipped tests do not establish
+original provider-export provenance and remain outside design completion.
+
+The owner explicitly requested private designs. Accordingly, public records
+contain this verification summary and implementation contracts, with no private
+URLs, screenshots or source exports. This replaces public artboard attachment
+where the original issue requested it. No provider execution, external
+application import or safety certification is inferred from a design prototype.

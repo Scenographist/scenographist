@@ -32,7 +32,7 @@ export const exportRequestSchema = z
         takeId: z.string().min(1).max(100).optional(),
       })
       .strict()
-      .default({}),
+      .prefault({}),
   })
   .strict();
 
