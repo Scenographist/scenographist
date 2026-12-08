@@ -111,18 +111,19 @@ export function MaterialPalette({
       <ul className="space-y-1">
         {palette.materials.map((m) => {
           const use = usage.get(m.id);
+          const surfaceNames = use?.surfaces.slice(0, 3).map((s) => s.name).join(", ") || "unused";
           return (
             <li key={m.id} className="flex items-center gap-2">
               <button
                 className="flex flex-1 items-center gap-2 text-left"
-                aria-label={`Select surfaces using ${m.name}`}
+                aria-label={`Select surfaces using ${m.name} ${surfaceNames} ${use?.count ?? 0}`}
                 onClick={() => onSelect(use?.surfaces.map((s) => s.partId ?? s.objectId) ?? [])}
               >
                 <span aria-hidden className="inline-block h-5 w-5 rounded-full" style={sphereStyle(m)} />
-                <span className="flex-1 truncate">{m.name}</span>
+                <span className="flex-1 truncate">{m.name}</span>{" "}
                 <span className="text-muted-foreground truncate max-w-[40%]">
-                  {use?.surfaces.slice(0, 3).map((s) => s.name).join(", ") || "unused"}
-                </span>
+                  {surfaceNames}
+                </span>{" "}
                 <span data-testid={`count-${m.id}`}>{use?.count ?? 0}</span>
               </button>
               <button
