@@ -30,3 +30,12 @@ it('keeps palette IDs, exact owner names and inherited part assignments consiste
     expect(plan.warnings.join(' ')).toContain('not baked');
   }
 });
+
+it('preserves long owner names and non-BMP Unicode in IFC material text properties',()=>{
+  const name='Owner 🌳 / '+ 'A'.repeat(300);
+  const scene:Scene={id:'s',projectId:'p',title:'Unicode materials',discipline:'architecture',revision:1,bounds:{width:24,depth:18,height:12},settings:{[PARTS_MATERIALS_KEY]:{locked:false,materials:[{id:'owner',name,color:'#abcdef',roughness:.7,metalness:0}]}},objects:[obj('root',{material:'owner'})]};
+  const text=writeIfc(scene);
+  // STEP's 32-bit Unicode escape for U+1F333; IfcText has no 255-char label cap.
+  expect(text).toContain("'MaterialName',$,IFCTEXT('Owner \\X4\\0001F333\\X0\\ / "+'A'.repeat(300)+"')");
+  expect(readGlbJson(writeLayoutGlb(scene)).materials.find((m:any)=>m.extras?.materialId==='owner').name).toBe(name);
+});

@@ -42,6 +42,7 @@ function str(s: string) {
     const c = ch.codePointAt(0)!;
     if (c >= 32 && c < 127) out += ch === "\\" ? "\\\\" : ch;
     else if (c <= 0xffff) out += `\\X2\\${c.toString(16).toUpperCase().padStart(4, "0")}\\X0\\`;
+    else out += `\\X4\\${c.toString(16).toUpperCase().padStart(8, "0")}\\X0\\`;
   }
   return `'${out}'`;
 }
@@ -115,7 +116,7 @@ export function writeIfc(scene: Scene, timestamp = new Date().toISOString()): st
     );
     const material=surfaceMaterial(scene,o);
     const props = [
-      ...(material ? [add(`IFCPROPERTYSINGLEVALUE('MaterialId',$,IFCIDENTIFIER(${str(material.id)}),$)`),add(`IFCPROPERTYSINGLEVALUE('MaterialName',$,IFCLABEL(${str(material.name)}),$)`)] : []),
+      ...(material ? [add(`IFCPROPERTYSINGLEVALUE('MaterialId',$,IFCIDENTIFIER(${str(material.id)}),$)`),add(`IFCPROPERTYSINGLEVALUE('MaterialName',$,IFCTEXT(${str(material.name)}),$)`)] : []),
       add(`IFCPROPERTYSINGLEVALUE('Provenance',$,IFCLABEL(${str(o.provenance)}),$)`),
       add(`IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL(${str(o.status)}),$)`),
       add(`IFCPROPERTYSINGLEVALUE('Group',$,IFCLABEL(${str(o.group)}),$)`),
