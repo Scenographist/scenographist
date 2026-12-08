@@ -1,0 +1,49 @@
+import { expect, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+
+test("executes portable experiential geometry in Chromium without a scene-schema extension", async ({
+  page,
+}, info) => {
+  const port = Number(new URL(info.project.use.baseURL!).port) + 1;
+  await page.route("**/api/auth/user", (route) =>
+    route.fulfill({ status: 401, body: "{}" }),
+  );
+  await page.goto(`http://127.0.0.1:${port}/dev/gallery`);
+  const prefix = "/@fs" + fileURLToPath(new URL("../../", import.meta.url));
+  const result = await page.evaluate(async (prefix) => {
+    const load = (url: string) => import(url);
+    const [exhibition, journeys, av, sceneModule, fixture] = await Promise.all([
+      load(prefix + "shared/lens/experience/exhibition.ts"),
+      load(prefix + "shared/lens/experience/journeys.ts"),
+      load(prefix + "shared/lens/experience/audiovisual.ts"),
+      load(prefix + "shared/scene.ts"),
+      load(prefix + "tests/fixtures/experience/exhibition.json"),
+    ]);
+    const sample = fixture.default,
+      scene = sceneModule.sceneSchema.parse(sample.scene),
+      before = JSON.stringify(scene);
+    const a = exhibition.analyzeExhibition(sample.plan, scene, sample.options),
+      j = journeys.analyzeJourneys(sample.plan, scene);
+    const p = av.projectionGeometry(sample.av.projection);
+    return {
+      area: a.utilization.allocatedAreaM2,
+      inside: a.stands[0].withinVenue,
+      routeInside: a.routes[0].withinVenue,
+      length: j.routes[0].lengthM,
+      distanceRange: p.distanceRangeM,
+      led: av.ledSurface(sample.av.led).resolution,
+      disciplines: sceneModule.disciplineSchema.options,
+      unchanged: before === JSON.stringify(scene),
+    };
+  }, prefix);
+  expect(result).toEqual({
+    area: 20,
+    inside: false,
+    routeInside: false,
+    length: 8,
+    distanceRange: { min: 4.8, max: 8 },
+    led: { width: 1536, height: 1024 },
+    disciplines: ["stage", "film", "game", "architecture", "interior"],
+    unchanged: true,
+  });
+});
