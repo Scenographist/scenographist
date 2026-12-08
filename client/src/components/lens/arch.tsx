@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { formatLength } from "@/lib/units";
 import type { PanelProps } from "@/components/studio/mode-panels";
-import { Footprints, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useSun } from "./common";
+import { Footprints, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useSun, selectedStroke } from "./common";
 
 const CORAL = "#f0806a";
 function useArch(scene: PanelProps["scene"], onEdit: PanelProps["onEdit"]) {
@@ -133,7 +133,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
         ))}
         <Footprints objects={scene.objects.filter((o) => !walls.some((w) => w.id === o.id) && !openings.some((x) => x.id === o.id) && !rooms.some((r) => r.id === o.id))} selected={selected} onSelect={picking ? undefined : onSelect} highlight={showClear ? conflictIds : undefined} />
         {walls.map((w) => (
-          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke={selected.includes(w.id) ? "#6ee7b7" : "none"} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
+          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke="none" style={selected.includes(w.id) ? selectedStroke : undefined} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
         ))}
         {openings.map((o) => (
           <g key={o.id} data-testid={`opening-${o.type}`}>
@@ -203,7 +203,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
               {areas.rows.map((r) => (
                 <tr
                   key={r.id}
-                  className={selected.includes(r.id) ? "cursor-pointer bg-emerald-300/10" : "cursor-pointer hover:bg-muted/40"}
+                  className={selected.includes(r.id) ? "cursor-pointer bg-primary/10 text-primary" : "cursor-pointer hover:bg-muted/40"}
                   aria-selected={selected.includes(r.id)}
                   onClick={(e) => onSelect(r.id, e.shiftKey)}
                 >

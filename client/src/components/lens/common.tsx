@@ -3,6 +3,11 @@ import { useEffect, type ReactNode } from "react";
 import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scene";
 import type { Vec2 } from "@shared/lens/geometry";
 import { footprint } from "@shared/lens/geometry";
+
+/** The current selection in lens drawings: the primary token, as in the outliner (docs/design-system.md). */
+export const SELECTION_COLOUR = "hsl(var(--primary))";
+/** Inline style so the token's CSS variable resolves on SVG elements. */
+export const selectedStroke = { stroke: SELECTION_COLOUR } as const;
 import { viewportBridge, type SunLight, type ViewOverride } from "@/components/studio/viewport-bridge";
 
 export function newId(prefix: string) {
@@ -205,7 +210,8 @@ export function Footprints({
             points={pts(footprint(o))}
             fill={highlight?.has(o.id) ? "#f0806a33" : "currentColor"}
             fillOpacity={highlight?.has(o.id) ? 1 : 0.08}
-            stroke={selected.includes(o.id) ? "#6ee7b7" : highlight?.has(o.id) ? "#f0806a" : "currentColor"}
+            stroke={highlight?.has(o.id) ? "#f0806a" : "currentColor"}
+            style={selected.includes(o.id) ? selectedStroke : undefined}
             strokeOpacity={selected.includes(o.id) || highlight?.has(o.id) ? 1 : 0.4}
             strokeWidth={0.04}
             onClick={onSelect && ((e) => (e.stopPropagation(), onSelect(o.id, e.shiftKey)))}

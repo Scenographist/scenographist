@@ -58,6 +58,7 @@ These are recorded so they can be reversed. They are not approved by the design 
 2. **Colour overrides.** The colour presets and custom HSL fields were removed from Settings, and stored overrides are cleared. A user can no longer change `--primary` or `--accent`, so mint means only one thing.
 3. **The "final" status dot.** Issue #5 explicitly requires grey blockout, amber draft and mint final. S01 restored `status.final` to the shared primary mint when integrating #40. It is a semantic status colour, alongside the amber draft and error colours; it does not turn hover surfaces mint.
 4. **Accent.** In shadcn, `--accent` is the hover surface for menus, selects and command items. It was mint, which put mint on every hover. It is now a neutral surface. Pages that used `text-accent` as a mint highlight now use `text-foreground` or `text-muted-foreground`.
+5. **Selection in lens drawings.** Selected rows in the stage patch table and the architecture area table use `bg-primary/10 text-primary`, as the outliner does. Selected outlines in lens plans use `SELECTION_COLOUR` from `client/src/components/lens/common.tsx`, set as an inline style so the CSS variable resolves on SVG. The fixed `#6ee7b7` and `emerald-*` values that remain in the lenses are status and coverage overlays (clear line of sight, acting area, LED coverage, routes), not selection.
 
 ## Where things live
 

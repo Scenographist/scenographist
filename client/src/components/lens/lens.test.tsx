@@ -292,3 +292,15 @@ it("architecture: daylight reads as a preview and finishes show swatches", () =>
   mount(base("interior", [chair]), "Dress");
   expect((screen.getByTestId("finish-swatch") as HTMLElement).style.background).toBe("rgb(196, 154, 108)");
 });
+
+it("lens selection uses the primary token, not the old mint", async () => {
+  const { SELECTION_COLOUR, selectedStroke } = await import("./common");
+  expect(SELECTION_COLOUR).toBe("hsl(var(--primary))");
+  expect(selectedStroke).toEqual({ stroke: "hsl(var(--primary))" });
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  for (const file of ["stage.tsx", "arch.tsx", "common.tsx"]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), "client/src/components/lens", file), "utf8");
+    expect(src).not.toMatch(/selected\.includes\([^)]*\)\s*\?\s*"(#6ee7b7|[^"]*emerald)/);
+  }
+});
