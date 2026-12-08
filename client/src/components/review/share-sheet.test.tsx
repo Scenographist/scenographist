@@ -50,3 +50,17 @@ it("lists the scene's real takes, newest first, and pins the latest by default",
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ takeId: "take-2", access: "comment" });
 });
+
+it("does not claim clipboard success when permission is denied", async () => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => { throw new Error("Denied"); }) } });
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(1)] });
+    return init?.method === "POST" ? respond(201, { path: "/review/abc" }) : respond(200, []);
+  }));
+  render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+  await waitFor(() => expect((screen.getByTestId("share-create") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByTestId("share-create"));
+  await screen.findByText("Link created. Copy or select it before closing this sheet.");
+  expect(screen.queryByText(/^Copied\./)).toBeNull();
+  expect(screen.getByLabelText("Created review link")).toBeTruthy();
+});

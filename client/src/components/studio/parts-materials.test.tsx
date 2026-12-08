@@ -117,3 +117,29 @@ it("from image shows the price from the estimate route when a row exists", async
   });
   await screen.findByText("Estimate · 12 credits");
 });
+
+it("reports failed replacement counts and never enables an uncounted mutation", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Store unavailable" }), { status: 503 })));
+  wrap(<MaterialPalette scene={scene} onEdit={vi.fn()} onSelect={vi.fn()} disabled={false} />);
+  fireEvent.click(screen.getAllByText("Replace")[0]);
+  expect((await screen.findByRole("alert")).textContent).toContain("Store unavailable");
+  expect((screen.getByRole("dialog").querySelector("button") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("does not reopen a cancelled count dialog or overwrite a changed replacement", async () => {
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => { resolve = done; })));
+  wrap(<MaterialPalette scene={scene} onEdit={vi.fn()} onSelect={vi.fn()} disabled={false} />);
+  fireEvent.click(screen.getAllByText("Replace")[0]);
+  fireEvent.change(screen.getByLabelText("Replacement material"), { target: { value: "" } });
+  resolve(new Response(JSON.stringify({ changed: 2 })));
+  await screen.findByText("2 surfaces will change.");
+  expect((screen.getByLabelText("Replacement material") as HTMLSelectElement).value).toBe("");
+  fireEvent.click(screen.getByText("Cancel"));
+  fireEvent.click(screen.getAllByText("Replace")[0]);
+  fireEvent.click(screen.getByText("Cancel"));
+  resolve(new Response(JSON.stringify({ changed: 2 })));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});

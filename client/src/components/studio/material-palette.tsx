@@ -3,7 +3,7 @@
  * where it is used and a count, derived from the document. Writes are scene
  * operations; init and replace use the server routes that build one batch.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   materialUsage,
@@ -42,14 +42,18 @@ export function MaterialPalette({
   const usage = materialUsage(scene);
   const [replacing, setReplacing] = useState<{ from: string; to: string; count: number | null } | null>(null);
   const [error, setError] = useState("");
+  const [working, setWorking] = useState(false);
+  const counting = useRef(0);
   const refresh = () => client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
   const run = async (fn: () => Promise<unknown>) => {
     setError("");
+    setWorking(true);
     try {
       await fn();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Refused");
     } finally {
+      setWorking(false);
       await refresh();
     }
   };
@@ -62,7 +66,7 @@ export function MaterialPalette({
         </p>
         <Button
           size="sm"
-          disabled={disabled}
+          disabled={disabled || working}
           onClick={() => run(() => apiRequest("POST", `/api/scenes/${scene.id}/materials/init`, { baseRevision: scene.revision }))}
         >
           Create palette
@@ -81,7 +85,7 @@ export function MaterialPalette({
           <Switch
             aria-label="Lock palette"
             checked={palette.locked}
-            disabled={disabled}
+            disabled={disabled || working}
             onCheckedChange={(locked) => setPalette({ ...palette, locked })}
           />
         </label>
@@ -108,22 +112,26 @@ export function MaterialPalette({
               </button>
               <button
                 className="underline"
-                disabled={disabled || !use}
-                onClick={async () => {
+                disabled={disabled || working || !use}
+                onClick={() => {
+                  const request = ++counting.current;
+                  setError("");
                   const to = palette.materials.find((x) => x.id !== m.id)?.id ?? "";
                   setReplacing({ from: m.id, to, count: null });
-                  const res = await apiRequest("POST", `/api/scenes/${scene.id}/materials/replace`, {
+                  void apiRequest("POST", `/api/scenes/${scene.id}/materials/replace`, {
                     baseRevision: scene.revision, from: m.id, to: to || null, dryRun: true,
+                  }).then((res) => res.json()).then(({ changed }: { changed: number }) => {
+                    if (counting.current === request) setReplacing((current) => current?.from === m.id ? { ...current, count: changed } : current);
+                  }).catch((e: unknown) => {
+                    if (counting.current === request) setError(e instanceof Error ? e.message : "Could not count surfaces");
                   });
-                  const { changed } = (await res.json()) as { changed: number };
-                  setReplacing({ from: m.id, to, count: changed });
                 }}
               >
                 Replace
               </button>
               <button
                 className="underline"
-                disabled={disabled}
+                disabled={disabled || working}
                 onClick={() => {
                   const name = prompt("Rename material", m.name)?.trim();
                   if (name && name !== m.name)
@@ -134,7 +142,7 @@ export function MaterialPalette({
               </button>
               <button
                 className="underline"
-                disabled={disabled}
+                disabled={disabled || working}
                 onClick={() => setPalette({ ...palette, materials: palette.materials.filter((x) => x.id !== m.id) })}
               >
                 Delete
@@ -165,7 +173,7 @@ export function MaterialPalette({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={disabled || !replacing.count}
+              disabled={disabled || working || !replacing.count}
               onClick={() =>
                 run(async () => {
                   await apiRequest("POST", `/api/scenes/${scene.id}/materials/replace`, {
@@ -177,14 +185,14 @@ export function MaterialPalette({
             >
               Replace {replacing.count ?? ""}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setReplacing(null)}>Cancel</Button>
+            <Button size="sm" variant="outline" onClick={() => { counting.current++; setReplacing(null); setError(""); }}>Cancel</Button>
           </div>
         </div>
       )}
       <Button
         size="sm"
         variant="outline"
-        disabled={disabled}
+        disabled={disabled || working}
         onClick={() => {
           const name = prompt("Material name")?.trim();
           if (!name) return;

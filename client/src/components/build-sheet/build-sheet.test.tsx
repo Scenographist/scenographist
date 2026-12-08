@@ -71,3 +71,22 @@ it("shows the blocked state with the rebuild action for generated objects", asyn
   expect(screen.getByLabelText("Number of steps")).toBeTruthy();
   expect(screen.getByText(/free/)).toBeTruthy();
 });
+
+it("shows a refused dimension check without claiming it was saved", async () => {
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Revision changed" }), { status: 409 })));
+  fireEvent.click(screen.getByLabelText("Overall width checked"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Revision changed");
+  expect(screen.getByText("unchecked *")).toBeTruthy();
+});
+
+it("offers selectable source when clipboard access fails", async () => {
+  Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => { throw new Error("Denied"); }) } });
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  fireEvent.click(screen.getByText("Copy"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Clipboard unavailable");
+  expect(screen.getByTestId("build-sheet-source").tabIndex).toBe(0);
+  expect(screen.queryByText("Copied")).toBeNull();
+});

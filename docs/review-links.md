@@ -114,3 +114,7 @@ picked.
 - Claude Design prompt 13 artboards have not been produced.
 - Whether comment links should require an email check is still open; today a
   typed name is enough, behind the strict limiter.
+
+### Share-sheet feedback
+
+Copy feedback is based on clipboard success. A denied/unavailable clipboard leaves the created URL selectable and does not claim it was copied. Take and link query errors expose Retry; link creation waits for the take list. Revoke errors are visible and do not silently remove the link.
