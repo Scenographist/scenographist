@@ -154,12 +154,12 @@ denial leaves a keyboard-selectable curl command and never claims it was copied.
 The existing three-step package workflow and server contracts are preserved.
 
 
-Follow-up local validation: all146client tests and all three TypeScript targets
-pass. The three request-identity regressions failed before the fix (3failed,
-10passed), then all17targeted cases passed, including close/reopen, clipboard,
+Follow-up local validation: all 146 client tests and all three TypeScript targets
+pass. The three request-identity regressions failed before the fix (3 failed,
+10 passed), then all 17 targeted cases passed, including close/reopen, clipboard,
 progress-read and terminal-package retry behavior. The two real local D1/R2
-Chromium reconciliation cases passed in19.6s; separate actual segmented-part and
-MCP browser cases also passed. The browser test injects a503progress response and
+Chromium reconciliation cases passed in 19.6 s; separate actual segmented-part and
+MCP browser cases also passed. The browser test injects a 503 progress response and
 clipboard refusal, then retrieves the actual completed local export; it does not
 claim a real provider outage or generated output. Captures cover desktop parts
 and build sheet, tablet handoff recovery and phone review. Initial expanded runs
