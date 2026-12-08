@@ -356,7 +356,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
           className="border bg-background/95"
         >
           {picker.map((o, i) => (
-            <li key={o.id}>
+            <li key={o.id} role="presentation">
               <button
                 id={`command-rail-option-${i}`}
                 role="option"
@@ -369,7 +369,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
             </li>
           ))}
           {slash.map((a, i) => (
-            <li key={a.id}>
+            <li key={a.id} role="presentation">
               <button
                 id={`command-rail-option-${i}`}
                 role="option"

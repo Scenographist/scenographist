@@ -473,7 +473,11 @@ export default function Studio() {
       <TakesPanel
         scene={scene}
         open={takesOpen}
-        onOpenChange={setTakesOpen}
+        onOpenChange={(next) => {
+          setTakesOpen(next);
+          // The take a rail row opened is focused once; a later open starts as usual.
+          if (!next) setRailTake(null);
+        }}
         initialTakeId={railTake ?? linkedTake}
       />
       {mode === "Blockout" && !isolated ? (

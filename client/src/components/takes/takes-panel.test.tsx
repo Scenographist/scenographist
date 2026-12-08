@@ -77,13 +77,13 @@ function Labels() {
     </ul>
   );
 }
-function setup(initialTakeId: string | null = null) {
+function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean) => void = () => {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } },
   });
   render(
     <QueryClientProvider client={client}>
-      <TakesPanel scene={scene} open onOpenChange={() => {}} initialTakeId={initialTakeId} />
+      <TakesPanel scene={scene} open onOpenChange={onOpenChange} initialTakeId={initialTakeId} />
       <Labels />
     </QueryClientProvider>,
   );
@@ -324,4 +324,28 @@ it("fits a phone width: the sheet is full width below sm and 720 px above", asyn
   expect(dialog.className).toContain("w-full");
   expect(dialog.className).toContain("sm:w-[720px]");
   expect(screen.getByLabelText("Take tree")).toBeTruthy();
+});
+
+it("focused-take keys work only in the tree, where the focused take is shown", async () => {
+  await setup("t3");
+  expect(within(screen.getByTestId("palette")).getByText("Takes: branch from Take 3")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Contact sheet" }));
+  const palette = within(screen.getByTestId("palette"));
+  expect(palette.queryByText(/Takes: (branch|approve|rename|restore|copy link)/)).toBeNull();
+  expect(palette.getByText("Takes: save a take")).toBeTruthy();
+  for (const key of ["b", "a", "F2", "l"]) fireEvent.keyDown(document.body, { key });
+  expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+  expect(screen.queryByLabelText("Take name")).toBeNull();
+});
+
+it("rename: Escape in the field cancels the rename and leaves the panel open", async () => {
+  const onOpenChange = vi.fn();
+  await setup(null, onOpenChange);
+  fireEvent.click(within(row(1)).getByRole("button", { name: /Rename/ }));
+  fireEvent.keyDown(screen.getByLabelText("Take name"), { key: "Escape" });
+  expect(screen.queryByLabelText("Take name")).toBeNull();
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  // Escape elsewhere still closes the panel.
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Take 1 · / }), { key: "Escape" });
+  expect(onOpenChange).toHaveBeenCalledWith(false);
 });

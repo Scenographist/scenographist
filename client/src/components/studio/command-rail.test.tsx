@@ -216,6 +216,8 @@ it("@ and / pickers move with ↑/↓, pick with Enter, and Escape closes withou
   expect(input.getAttribute("aria-activedescendant")).toBe("command-rail-option-0");
   fireEvent.keyDown(input, { key: "ArrowDown" });
   const options = screen.getAllByRole("option");
+  // The listbox owns its options directly: the list items are presentational.
+  expect(screen.getByRole("listbox").querySelectorAll("li:not([role=presentation])")).toHaveLength(0);
   expect(options[1].getAttribute("aria-selected")).toBe("true");
   expect(input.getAttribute("aria-activedescendant")).toBe(options[1].id);
   fireEvent.keyDown(input, { key: "Enter" });

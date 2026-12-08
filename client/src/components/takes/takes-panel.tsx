@@ -476,37 +476,38 @@ export function TakesPanel({
     document.querySelector<HTMLElement>(`[data-take-row="${next.id}"]`)?.focus();
   };
   // Palette entries and keys for the panel's actions, on the focused take.
-  // Keys are registered only while the panel is open. ⇧R (restore in the
-  // design) is Blockout's ramp tool, so restore stays palette-only.
+  // Keys are registered only while the panel is open, and the focused-take
+  // actions only in the tree, where the focused take and its rename field are
+  // shown. ⇧R (restore in the design) is Blockout's ramp tool, so restore stays
+  // palette-only.
   useEffect(() => {
     if (!open || !focused) return;
     const idle = () => !pending;
     const off = [
       registerShortcut({ id: "takes-save", label: "Takes: save a take", key: "shift+t", run: save, enabled: idle }),
-      registerShortcut({
-        id: "takes-restore",
-        label: `Takes: restore Take ${focused.number}`,
-        key: "",
-        run: () => takeAction("restore", focused),
-        enabled: () => idle() && !why("restore", focused),
-      }),
-      registerShortcut({ id: "takes-branch", label: `Takes: branch from Take ${focused.number}`, key: "b", run: () => takeAction("branch", focused), enabled: idle }),
-      registerShortcut({
-        id: "takes-approve",
-        label: `Takes: approve Take ${focused.number}`,
-        key: "a",
-        run: () => takeAction("approve", focused),
-        enabled: () => idle() && !why("approve", focused),
-      }),
-      registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
-      registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
-      ...(view === "tree"
-        ? [
-            registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
-            registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
-          ]
-        : []),
     ];
+    if (view === "tree")
+      off.push(
+        registerShortcut({
+          id: "takes-restore",
+          label: `Takes: restore Take ${focused.number}`,
+          key: "",
+          run: () => takeAction("restore", focused),
+          enabled: () => idle() && !why("restore", focused),
+        }),
+        registerShortcut({ id: "takes-branch", label: `Takes: branch from Take ${focused.number}`, key: "b", run: () => takeAction("branch", focused), enabled: idle }),
+        registerShortcut({
+          id: "takes-approve",
+          label: `Takes: approve Take ${focused.number}`,
+          key: "a",
+          run: () => takeAction("approve", focused),
+          enabled: () => idle() && !why("approve", focused),
+        }),
+        registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
+        registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
+        registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
+        registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
+      );
     return () => off.forEach((fn) => fn());
   }, [open, focused?.id, focused?.number, focused?.current, focused?.approved, scene.id, pending, view, tree.length]);
   const missing = takes.find((t) => !t.thumbnailKey && t.id !== rendering);
@@ -525,7 +526,14 @@ export function TakesPanel({
   const pendingRequest = pending ? action.variables : undefined;
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono">
+      <SheetContent
+        side="right"
+        className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
+        // Escape in the rename field cancels the rename; it must not also close the panel.
+        onEscapeKeyDown={(e) => {
+          if ((e.target as Partial<HTMLElement> | null)?.closest?.("[data-rename-field]")) e.preventDefault();
+        }}
+      >
         <SheetHeader>
           <SheetTitle>Takes</SheetTitle>
         </SheetHeader>
@@ -637,6 +645,7 @@ export function TakesPanel({
                           <span className="flex flex-wrap items-center gap-1">
                             <Input
                               autoFocus
+                              data-rename-field
                               aria-label="Take name"
                               value={renameValue}
                               aria-invalid={!!renameError}

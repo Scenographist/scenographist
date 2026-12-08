@@ -200,7 +200,7 @@ Deliberate differences from the prototype, kept because of existing bindings:
 - Restore take stays palette-only: the prototype's ⇧R is Blockout's ramp tool.
   W (wipe), C (contact sheet), V (viewport), D (compare) and N (rename) are Studio
   or rail keys, so Takes uses B (branch), A (approve), L (copy link), F2 (rename)
-  and ↑ ↓, registered only while the panel is open. Save take keeps ⇧T.
+  and ↑ ↓, registered only while the panel shows the tree. Save take keeps ⇧T.
 - ⌘/Ctrl+Enter to apply is handled inside the rail, because the New scene sheet
   registers it globally; the palette lists "Command rail: apply selected".
 - "Undo last command only" is palette-only; ⌘Z is left for the editor's undo.
