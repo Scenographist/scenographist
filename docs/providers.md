@@ -88,8 +88,13 @@ Primary sources read 2026-12-08 (no longer inaccessible):
   true. Optional reference images override those controls and are not wired here.
   The provider advertises150MB; Scenographist retains its conservative50MiB
   multipart input/100MiB output limits.
-- Existing task IDs expire after7days. Older source tasks are reimported from
-  owned R2 bytes. Upload→import remains supported; the newer direct-file-token
+- [Task metadata](https://developers.tripo3d.ai/en/docs/task-query) advertises
+  at least seven full days of retention; `files_expire_at` is authoritative when
+  available. Current local history lacks that deadline, so the task-ID shortcut
+  conservatively requires parseable, nonfuture creation within seven days plus
+  completion freshness. A recent local finish cannot extend an old task's
+  eligibility. Other source tasks are reimported from owned R2 bytes.
+  Upload→import remains supported; the newer direct-file-token
   path is optional, not a reason to duplicate the existing adapter.
 - [Global API pricing](https://developers.tripo3d.ai/en/pricing) lists basic
   Segmentation at**$0.40 per task**, distinct from Smart Segmentation and part

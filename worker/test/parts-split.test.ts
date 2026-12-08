@@ -328,6 +328,21 @@ it("reimports expired Tripo source tasks from owned R2 instead of using an expir
   await split();await run(sent[0]);expect(tripo.map(call=>call.path)).toEqual(["/v3/files","/v3/models/import"]);
 });
 
+it.each([
+  ["old", "2000-01-01T00:00:00Z"],
+  ["invalid", "not-a-date"],
+  ["future", "2100-01-01T00:00:00Z"],
+])("does not extend task-ID eligibility with a recent local completion and %s creation time", async (_label, createdAt) => {
+  configure();
+  await env.DB.prepare(
+    "INSERT INTO generation_jobs (id,user_id,kind,status,prompt,provider,provider_job_id,r2_key,scene_id,object_id,created_at,finished_at) VALUES ('delayed-src',?,'object','succeeded','chair','tripo','old-remote-task',?,?,'chair',?,CURRENT_TIMESTAMP)",
+  ).bind(user.id, ASSET(), scene.id, createdAt).run();
+  expect((await split()).status).toBe(202);
+  await run(sent[0]);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+  expect(tripo.some(call => call.path === "/v3/mesh/segment")).toBe(false);
+});
+
 it("records settled provider credits separately from the product quote",async()=>{
   configure();const {job}=await(await split()).json() as {job:{id:string}};await run(sent[0]);await poll(job.id);await poll(job.id);
   const accounting=await env.BUCKET.get(`users/${user.id}/models/${job.id}.accounting.json`);

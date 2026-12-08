@@ -76,6 +76,12 @@ A failed replacement-count request displays the server refusal and leaves Apply 
   active job and one queue send. Completed/failed rows release the slot. No
   provider work is deleted or silently cancelled by migration.
 - Seven-day-old Tripo source task IDs fall back to the owned-file import path.
+  Eligibility uses a parseable, nonfuture local creation timestamp as well as
+  completion freshness. A delayed observation of completion cannot renew an old
+  task's eligibility. This is a conservative fallback window, not an observed
+  provider expiry: the current local history does not persist Tripo's authoritative
+  `files_expire_at`. Recent valid source tasks retain the no-upload shortcut;
+  old, invalid or future-dated records use the existing owned-file path.
   Product pricing remains gated; the separately exposed provider quote is not
   authorization to spend. CPU/API fixtures are authored deterministic data,
   not successful paid segmentation evidence.

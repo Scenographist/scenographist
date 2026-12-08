@@ -78,10 +78,16 @@ async function segmentationRows(
   return results;
 }
 
-/** The Tripo task that generated this GLB, when Tripo made it: no upload needed. */
+/** A conservatively recent Tripo source: local completion cannot renew retention. */
 async function tripoSource(env: Env, userId: string, assetKey: string) {
   const row = await env.DB.prepare(
-    "SELECT provider_job_id FROM generation_jobs WHERE user_id = ? AND provider = 'tripo' AND kind = 'object' AND status = 'succeeded' AND r2_key = ? AND julianday(COALESCE(finished_at, created_at)) > julianday('now', '-7 days') ORDER BY created_at DESC LIMIT 1",
+    `SELECT provider_job_id FROM generation_jobs
+     WHERE user_id = ? AND provider = 'tripo' AND kind = 'object'
+       AND status = 'succeeded' AND r2_key = ?
+       AND julianday(created_at) > julianday('now', '-7 days')
+       AND julianday(created_at) <= julianday('now')
+       AND julianday(COALESCE(finished_at, created_at)) > julianday('now', '-7 days')
+     ORDER BY created_at DESC LIMIT 1`,
   )
     .bind(userId, assetKey)
     .first<{ provider_job_id: string | null }>();
