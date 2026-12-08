@@ -135,3 +135,23 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       # Static BuildKit validation only: no dependency compilation or checkpoints.
       - run: docker buildx build --check --platform linux/amd64 gpu/sam3d
+
+  deployment-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check:deployment
+      - run: npm run test:deployment
+      - run: npm run preflight -- --target local --json
+      # No account token, provisioning, inference or remote deployment.
+      - run: npm run build
+      - run: npx wrangler deploy --dry-run --outdir test-results/deployment/default
+      - run: npx wrangler deploy --env preview --dry-run --outdir test-results/deployment/preview
+      - run: npx wrangler deploy --env production --dry-run --outdir test-results/deployment/production
+      - run: node --import tsx scripts/deployment/ci-smoke.ts

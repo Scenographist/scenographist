@@ -82,39 +82,36 @@ seeds/dev.sql             # Local development seed data
 ## Local Development
 
 ```bash
-npm install
+npm ci
 npm run db:migrate     # apply D1 migrations locally
 npm run db:seed        # load dev data (dev@scenographist.test / devpassword)
-npm run dev            # build the client, then run wrangler dev
+npm run dev            # local-only bindings; no AI/provider credentials
 npm test               # vitest against local D1/R2
 npm run check          # typecheck client and worker
 ```
 
 ## Deployment
 
-```bash
-wrangler d1 create scenographist        # paste the id into wrangler.toml
-wrangler r2 bucket create scenographist-assets
-wrangler queues create scenographist-generation
-wrangler queues create scenographist-generation-dlq
-npm run db:migrate:remote
-npm run deploy
+Deployment configuration is not production-ready until owner-supplied resources,
+origin, secret presence and feature gates pass the reproducible preflight.
+The checked-in preview/production environments are isolated templates with
+explicit placeholder IDs; no infrastructure is assumed to exist.
+
+```sh
+npm run preflight -- --target local
+npm run preflight -- --target preview --intent deployment/preview.local.json --online
 ```
 
-Secrets are set with `wrangler secret put` and never committed:
+`npm run deploy` and `npm run db:migrate:remote` reject implicit targets. They
+require the explicit named environment, reviewed intent and successful online
+metadata checks. Do not run remote writes, purchase hosting or change DNS without
+explicit owner authorization. CI tests packaging/local services and never deploys.
 
-| Secret                                      | Purpose                           |
-| ------------------------------------------- | --------------------------------- |
-| `SESSION_SECRET`                            | Session signing                   |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in                    |
-| `X_CLIENT_ID` / `X_CLIENT_SECRET`           | X sign-in                         |
-| `STRIPE_SECRET_KEY`                         | Checkout, portal, product listing |
-| `STRIPE_WEBHOOK_SECRET`                     | Webhook signature verification    |
-| `MESHY_API_KEY`                             | 3D generation                     |
-| `TRIPO_API_KEY`                             | Second mesh provider (Tripo, #9); runs only once its register row is confirmed |
-| `WORLDLABS_API_KEY`                         | World layer (World Labs, #12); runs only once its register row is confirmed |
-
-`AI_GATEWAY_ID` is optional; setting it routes Workers AI calls through AI Gateway for caching and cost tracking.
+See [deployment runbooks and owner checklists](docs/deployment.md) for local,
+preview/production, initialization, backup/restore, assets, queues, GPU hosting
+and rollback. Secrets are never committed; AI Gateway is optional and is not
+configured merely by having an AI binding. Existing provider pricing/licence
+and live-acceptance gates remain in [providers.md](docs/providers.md).
 
 ## Authentication
 

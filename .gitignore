@@ -19,3 +19,12 @@ gpu/sam3d/signed-job*.json
 gpu/sam3d/evidence/
 sam3d-build-records/
 /export-fixtures/
+
+# Runtime credentials and local deployment declarations.
+.dev.vars*
+.env*
+!.dev.vars.example
+!.env.example
+/deployment/*.local.json
+/deployment/*.secrets.json
+/deployment/*.sql
