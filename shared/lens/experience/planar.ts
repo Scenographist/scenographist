@@ -90,13 +90,15 @@ export function segmentContact(
     ls = distance(c, d);
   const fraction = (p: Vec2, origin: Vec2, v: Vec2, l: number) =>
     clamp(((p.x - origin.x) * v.x + (p.z - origin.z) * v.z) / (l * l));
-  if (lr === 0 || ls === 0) {
-    const p = lr === 0 ? a : c,
-      u = lr === 0 ? c : a,
-      v = lr === 0 ? d : b;
+  // Below the declared spatial tolerance, treat the segment as its first
+  // point. This also prevents lr*lr underflow for finite subnormal input.
+  if (lr <= PLAN_EPSILON_M || ls <= PLAN_EPSILON_M) {
+    const p = lr <= PLAN_EPSILON_M ? a : c,
+      u = lr <= PLAN_EPSILON_M ? c : a,
+      v = lr <= PLAN_EPSILON_M ? d : b;
     if (!onSegment(p, u, v)) return null;
-    const ta = lr === 0 ? 0 : fraction(p, a, r, lr),
-      tb = ls === 0 ? 0 : fraction(p, c, s, ls);
+    const ta = lr <= PLAN_EPSILON_M ? 0 : fraction(p, a, r, lr),
+      tb = ls <= PLAN_EPSILON_M ? 0 : fraction(p, c, s, ls);
     return { kind: "touch", a: [ta, ta], b: [tb, tb], points: [{ ...p }] };
   }
   const den = cross(r, s);

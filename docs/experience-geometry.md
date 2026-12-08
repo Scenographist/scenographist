@@ -58,6 +58,8 @@ The estimated work budget is two million comparisons; over-budget input fails be
 the nested analysis. Intersection, zone-relationship and route-pair detail lists
 are capped at 1,000 with complete count/truncation flags. Plan contact tolerances
 are 1e-9 m; these are floating-point calculations, not exact-arithmetic proofs.
+Sub-tolerance segments use point-contact semantics to avoid squared-length
+underflow; a regression checks that finite tiny routes never return NaN contacts.
 The shared shoelace area now subtracts a vertex origin first, preserving small
 footprint precision far from zero. Source geometry is never rounded or mutated.
 
@@ -131,7 +133,7 @@ provider, infrastructure or paid operation is involved.
 
 ## Observed validation
 
-Local checks on refreshed main `b7e80d5`: 671 Worker tests (33 new computation
+Initial local checks on refreshed main `b7e80d5`: 671 Worker tests (33 new computation
 cases), 165 client tests (three new cases), all three TypeScript targets, three
 security checks and dependency audit with zero findings passed. The direct
 Chromium module test and all five World cases passed together (six cases, 22 s).
@@ -141,6 +143,9 @@ assertions. The existing pacing fix is already in pending #88 and is not
 duplicated here. The initial module-test attempt used the wrong Vite root and
 returned 404; it now uses the existing allowed project source paths, with no
 filesystem-policy change. Exact PR-head full CI results are recorded on #47/PR.
+The later finite-tiny-route regression failed before correction; after the
+point-contact guard, all 45 focused Worker cases (34 new plus 11 existing), three
+client cases, TypeScript targets and the 40-file independent readback passed.
 
 ## Integration coordination
 

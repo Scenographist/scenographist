@@ -105,6 +105,24 @@ describe("original reference experiences", () => {
     });
 });
 describe("route topology and circulation geometry", () => {
+  it("keeps sub-tolerance route contacts finite rather than dividing squared underflow", () => {
+    const { scene, plan } = empty();
+    plan.routes = [
+      route("tiny-a", [point(0, 0), point(1e-200, 0)]),
+      route("tiny-b", [point(0, 0), point(0, 1e-200)]),
+    ];
+    const a = analyzeJourneys(plan, scene),
+      contact = a.intersections[0];
+    expect(contact.kind).toBe("touch");
+    expect(
+      [
+        ...contact.chainageA,
+        ...contact.chainageB,
+        ...contact.points.flatMap((p) => [p.x, p.z]),
+      ].every(Number.isFinite),
+    ).toBe(true);
+    expect(a.routePairs[0].centrelineGapM).toBe(0);
+  });
   it("distinguishes crossing, touching, reversed overlap and parallel separation", () => {
     expect(
       segmentContact(point(-1, 0), point(1, 0), point(0, -1), point(0, 1)),
