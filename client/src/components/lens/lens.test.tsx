@@ -176,6 +176,20 @@ it("architecture: switches units, shows areas and replaces furniture from the ca
   expect(desk.position.y).toBeCloseTo(0.37);
 });
 
+it("architecture: a catalogue swap replaces the whole schedule row, not just the selected object", () => {
+  const chair = (id: string, x: number) =>
+    obj({ id, kind: "box", name: "Chair", role: "chair", group: "props", size: { width: 0.5, depth: 0.5, height: 0.9 }, position: { x, y: 0.45, z: 1 } });
+  const stool = obj({ id: "st", kind: "box", name: "Stool", role: "chair", group: "props", size: { width: 0.4, depth: 0.4, height: 0.7 }, position: { x: 4.5, y: 0.35, z: 1 } });
+  let scene = base("architecture", [chair("c1", -4), chair("c2", -1), chair("c3", 2), stool]);
+  const m = mount(scene, "Dress", ["c2"]);
+  expect(screen.getByText(/Replace Chair ×3 \(3 items\) with/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Catalogue item"), { target: { value: "desk" } });
+  scene = accept(scene, m.edits[0]);
+  for (const id of ["c1", "c2", "c3"]) expect(scene.objects.find((o) => o.id === id)).toMatchObject({ name: "Desk", material: "Laminate" });
+  expect(scene.objects.find((o) => o.id === "st")!.name).toBe("Stool");
+  expect(scene.objects.find((o) => o.id === "c3")!.position.x).toBe(2);
+});
+
 it("architecture: daylight previews the sun and saves the setting", () => {
   let scene = base("interior");
   const a = mount(scene, "Light");

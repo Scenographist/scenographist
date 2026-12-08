@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { archSettings, northAngle, type ArchSettings } from "@shared/lens/arch/schema";
 import { areaTable, clearances, dimensionStrings, planOpenings, planRooms, planWalls, sectionCut, isFurniture } from "@shared/lens/arch/plan";
 import { cities, sunDirection, sunPath, sunPosition } from "@shared/lens/arch/sun";
-import { catalogue, finishesBoard, scheduleCsv, scheduleRows } from "@shared/lens/arch/schedule";
+import { catalogue, catalogueReplaceOps, finishesBoard, scheduleCsv, scheduleRows, selectedRows } from "@shared/lens/arch/schedule";
 import { formatArea } from "@shared/units";
 import type { Vec2 } from "@shared/lens/geometry";
 import type { SceneOp } from "@shared/scene";
@@ -330,19 +330,13 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
   const { a } = useArch(scene, onEdit);
   const rows = scheduleRows(scene.objects);
   const finishes = finishesBoard(scene.objects);
-  const target = scene.objects.find((o) => selected.includes(o.id) && isFurniture(o));
+  // #18: a catalogue swap replaces every object in the selected schedule rows.
+  const targets = selectedRows(scene.objects, selected);
+  const count = targets.reduce((n, r) => n + r.quantity, 0);
   const replace = (id: string) => {
     const item = catalogue.find((c) => c.id === id);
-    if (!item || !target) return;
-    const bottom = target.position.y - target.size.height / 2;
-    const ops: SceneOp[] = [
-      { type: "rename", id: target.id, name: item.name },
-      { type: "resize", id: target.id, size: { width: item.width, depth: item.depth, height: item.height } },
-      { type: "move", id: target.id, position: { ...target.position, y: bottom + item.height / 2 } },
-      { type: "set material", id: target.id, material: item.finish },
-      { type: "set notes", id: target.id, notes: `Catalogue: ${item.id}` },
-    ];
-    onEdit(ops);
+    if (!item || !targets.length) return;
+    onEdit(catalogueReplaceOps(scene.objects, targets, item));
   };
   return (
     <div className="space-y-2 text-foreground" data-testid="arch-schedule-panel">
@@ -378,9 +372,9 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
         )}
       </Section>
       <Section title="Replace from catalogue">
-        {target ? (
+        {targets.length ? (
           <label className="text-xs block">
-            Replace {target.name} with
+            Replace {targets.map((r) => `${r.item} ×${r.quantity}`).join(", ")} ({count} item{count === 1 ? "" : "s"}) with
             <select aria-label="Catalogue item" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value="" disabled={disabled} onChange={(e) => replace(e.target.value)}>
               <option value="" disabled>Choose an item…</option>
               {catalogue.map((c) => (
@@ -391,7 +385,7 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
             </select>
           </label>
         ) : (
-          <p className="text-xs text-muted-foreground">Select a furniture object to swap it for a generic catalogue item at its nominal size.</p>
+          <p className="text-xs text-muted-foreground">Select a furniture object, or click a schedule row, to swap the whole row for a generic catalogue item at its nominal size.</p>
         )}
       </Section>
       <Section title="Finishes">

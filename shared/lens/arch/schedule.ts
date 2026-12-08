@@ -1,6 +1,6 @@
 // Furniture, fixtures and equipment schedule and finishes board (#18).
 // handoff-packages (#20) calls scheduleRows for the schedule CSV.
-import type { SceneObject } from "../../scene";
+import type { SceneObject, SceneOp } from "../../scene";
 import { isFurniture } from "./plan";
 
 export interface ScheduleRow {
@@ -131,3 +131,32 @@ export const catalogue = [
   { id: "counter-bar", name: "Bar counter section", category: "fixtures", width: 2.4, depth: 0.6, height: 1.1, finish: "Stone", notes: "Generic" },
 ] as const;
 export type CatalogueItem = (typeof catalogue)[number];
+
+/**
+ * Schedule rows touched by a selection: every row that holds a selected
+ * furniture object. Replacing from the catalogue applies to whole rows, so
+ * the schedule never splits one line item into two by accident.
+ */
+export function selectedRows(objects: SceneObject[], selected: string[]) {
+  const ids = new Set(selected);
+  return scheduleRows(objects).filter((r) => r.objectIds.some((id) => ids.has(id)));
+}
+
+/** Operations that swap every object of the given rows for a catalogue item, each resting where it stood. */
+export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[], item: CatalogueItem): SceneOp[] {
+  const byId = new Map(objects.map((o) => [o.id, o]));
+  return rows.flatMap((r) =>
+    r.objectIds.flatMap((id): SceneOp[] => {
+      const target = byId.get(id);
+      if (!target || target.locked) return [];
+      const bottom = target.position.y - target.size.height / 2;
+      return [
+        { type: "rename", id, name: item.name },
+        { type: "resize", id, size: { width: item.width, depth: item.depth, height: item.height } },
+        { type: "move", id, position: { ...target.position, y: bottom + item.height / 2 } },
+        { type: "set material", id, material: item.finish },
+        { type: "set notes", id, notes: `Catalogue: ${item.id}` },
+      ];
+    }),
+  );
+}
