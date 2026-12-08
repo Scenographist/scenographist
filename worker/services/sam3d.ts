@@ -305,7 +305,7 @@ export const sam3dLayout: ProviderAdapter = {
       };
     const parsed = hostOutputSchema.safeParse(job.output);
     if (!parsed.success) {
-      const issue = parsed.error.errors[0];
+      const issue = parsed.error.issues[0];
       return {
         status: "failed",
         error: `SAM 3D host output did not match the contract${issue ? `: ${issue.path.join(".")} ${issue.message}` : ""}`,

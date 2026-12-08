@@ -47,10 +47,10 @@ import type { Scene, SceneObject } from "../../shared/scene";
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    const issue = parsed.error.errors[0];
+    const issue = parsed.error.issues[0];
     throw badRequest(
       issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid request body",
-      parsed.error.errors,
+      parsed.error.issues,
     );
   }
   return parsed.data;

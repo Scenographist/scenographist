@@ -217,7 +217,7 @@ export function findTool(name: string): SceneTool | undefined {
 
 /** A tool call as the model, the rail and the MCP server send it. */
 export const toolCallSchema = z
-  .object({ tool: z.enum(sceneToolNames), input: z.record(z.unknown()) })
+  .object({ tool: z.enum(sceneToolNames), input: z.record(z.string(), z.unknown()) })
   .strict();
 export type ToolCall = z.infer<typeof toolCallSchema>;
 
@@ -227,7 +227,9 @@ export function parseToolCall(raw: unknown): { tool: SceneTool; input: Record<st
   if (!call.success) return null;
   const tool = findTool(call.data.tool)!;
   const input = tool.input.safeParse(call.data.input);
-  return input.success ? { tool, input: input.data } : null;
+  if (!input.success) return null;
+  const record = z.record(z.string(), z.unknown()).safeParse(input.data);
+  return record.success ? { tool, input: record.data } : null;
 }
 
 /** The object a call acts on; add calls name a new id. */

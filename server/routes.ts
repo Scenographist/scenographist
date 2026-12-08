@@ -102,7 +102,7 @@ export async function registerRoutes(
         return res.status(400).json({ 
           success: false, 
           error: "Validation failed", 
-          details: error.errors 
+          details: error.issues 
         });
       }
       console.error("Generation error:", error);
@@ -143,7 +143,7 @@ export async function registerRoutes(
         return res.status(400).json({ 
           success: false, 
           error: "Validation failed", 
-          details: error.errors 
+          details: error.issues 
         });
       }
       console.error("Animation error:", error);
@@ -206,7 +206,7 @@ export async function registerRoutes(
         return res.status(400).json({ 
           success: false, 
           error: "Validation failed", 
-          details: error.errors 
+          details: error.issues 
         });
       }
       console.error("Iteration error:", error);
@@ -245,7 +245,7 @@ export async function registerRoutes(
       res.status(201).json(project);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
+        return res.status(400).json({ error: error.issues });
       }
       res.status(500).json({ error: "Failed to create project" });
     }
@@ -261,7 +261,7 @@ export async function registerRoutes(
       res.json(project);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
+        return res.status(400).json({ error: error.issues });
       }
       res.status(500).json({ error: "Failed to update project" });
     }
@@ -441,7 +441,7 @@ export async function registerRoutes(
       res.status(201).json(task);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
+        return res.status(400).json({ error: error.issues });
       }
       res.status(500).json({ error: "Failed to create task" });
     }

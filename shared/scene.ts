@@ -220,7 +220,7 @@ const objectFields = {
   group: groupSchema,
   role: text,
   kind: z.string().max(100),
-  params: z.record(z.unknown()),
+  params: z.record(z.string(), z.unknown()),
   position: vectorSchema,
   size: sizeSchema,
   rotation: vectorSchema,
@@ -254,7 +254,7 @@ export const sceneObjectSchema = z
 export type SceneObject = z.infer<typeof sceneObjectSchema>;
 export type SceneObjectInput = z.infer<typeof objectInputSchema>;
 export const settingsSchema = z
-  .record(z.unknown())
+  .record(z.string(), z.unknown())
   .superRefine((settings, ctx) => {
     for (const [key, value] of Object.entries(settings))
       if (!settingRegistry.get(key)?.safeParse(value).success)
@@ -304,7 +304,7 @@ export const operationSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("set params"),
       ...id,
-      params: z.record(z.unknown()),
+      params: z.record(z.string(), z.unknown()),
     })
     .strict(),
   z
