@@ -78,10 +78,30 @@ test("renders actual repeated-node parts, preserves original materials, hides an
   // Four tetrahedron primitives have16 triangles; bounding-box placeholders
   // would add36 triangles and the whole parent would double-render its parts.
   await expect.poll(triangles).toBe(baseline + 16);
+  // Recorded job progress only: no provider job is created or charged. Keep
+  // the real estimate endpoint so the unapproved product-price gate stays on.
+  let polls = 0;
+  await page.route(`**/api/scenes/${scene.id}/objects/assembly/split/jobs`, async (route) => {
+    polls++;
+    await route.fulfill({
+      status: polls === 2 ? 503 : 200,
+      contentType: "application/json",
+      body: JSON.stringify(polls === 2 ? { error: "Interrupted split progress fixture" }
+        : { jobs: [{ id: "recorded-split", status: "running", progress: polls === 1 ? 10 : 80, error: null }] }),
+    });
+  });
   await page.getByRole("button", { name: "Assembly", exact: true }).dblclick();
   await expect(
     page.getByRole("region", { name: "Parts of Assembly" }),
   ).toBeVisible();
+  const split = page.getByRole("region", { name: "Split into parts", exact: true });
+  await expect(split.getByTestId("split-running")).toContainText("10%");
+  await expect(split.getByRole("alert")).toHaveText("Interrupted split progress fixture");
+  await info.attach("recorded-split-progress-interrupted", { body: await page.screenshot(), contentType: "image/png" });
+  await expect(split.getByTestId("split-running")).toContainText("80%");
+  await expect(split.getByRole("alert")).toHaveCount(0);
+  await expect(split.getByText("Estimate unavailable · no price configured")).toBeVisible();
+  await info.attach("recorded-split-progress-recovered", { body: await page.screenshot(), contentType: "image/png" });
   await page
     .getByRole("button", { name: "Panel", exact: true })
     .first()

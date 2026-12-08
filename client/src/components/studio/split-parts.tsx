@@ -59,6 +59,7 @@ export function SplitParts({
   const [job, setJob] = useState<SplitJob | null>(null);
   const [granularity, setGranularity] = useState<Granularity>("balanced");
   const [error, setError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0),
     sequence = useRef(0),
@@ -74,6 +75,7 @@ export function SplitParts({
         ((await res.json()) as { jobs: SplitJob[] }).jobs[0] ?? null;
       if (current !== generation.current || request !== sequence.current)
         return;
+      setPollError(null);
       setJob((previous) => {
         if (
           previous &&
@@ -85,8 +87,8 @@ export function SplitParts({
         return latest;
       });
     } catch (e) {
-      if (current === generation.current)
-        setError(e instanceof Error ? e.message : "Could not load split jobs");
+      if (current === generation.current && request === sequence.current)
+        setPollError(e instanceof Error ? e.message : "Could not load split jobs");
     }
   }, [base, client, sceneId]);
 
@@ -119,6 +121,7 @@ export function SplitParts({
     setEstimate(null);
     setJob(null);
     setError(null);
+    setPollError(null);
     setBusy(false);
     const abort = new AbortController();
     void loadEstimate(abort.signal);
@@ -172,16 +175,17 @@ export function SplitParts({
         aria-label="Split into parts"
         className="mt-4 space-y-2 font-mono text-xs border-t pt-3"
       >
-        {error ? (
+        {error || pollError ? (
           <>
             <p role="alert" className="text-destructive">
-              {error}
+              {error ?? pollError}
             </p>
             <Button
               size="sm"
               variant="outline"
               onClick={() => {
                 setError(null);
+                setPollError(null);
                 void loadEstimate();
                 void refresh();
               }}
@@ -289,9 +293,9 @@ export function SplitParts({
       {job?.status === "succeeded" && (
         <p data-testid="split-done">Parts updated from the last split.</p>
       )}
-      {error && (
+      {(error || pollError) && (
         <p role="alert" className="text-destructive">
-          {error}
+          {error ?? pollError}
         </p>
       )}
       <p className="text-muted-foreground">{estimate.notice}</p>
