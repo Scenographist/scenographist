@@ -1,4 +1,5 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -50,8 +51,10 @@ beforeEach(async () => {
       if (url.endsWith("worlds:generate")) return Response.json({ operation_id: "op-1", done: false });
       return Response.json(operation);
     }
-    if (url.startsWith("https://cdn.test/"))
-      return new Response(new Uint8Array([1, 2, 3, 4, 5, 6]), { headers: { "Content-Length": "6" } });
+    if (url.startsWith("https://cdn.test/")){
+      const bytes=url.endsWith(".spz")?providerSpz():providerGlb();
+      return new Response(bytes,{headers:{"Content-Length":String(bytes.length)}});
+    }
     throw new Error(`Unexpected fetch ${url}`);
   });
 });
@@ -131,6 +134,16 @@ describe("world routes", () => {
 });
 
 describe("generation", () => {
+  it.each([true,false])("keeps a newer world request when an older result succeeds=%s",async(success)=>{
+    configure();
+    const first=await (await create({})).json() as {job:GenerationJob;world:SceneObject};
+    await run(sent[0]);
+    await create({worldId:first.world.id,prompt:"A newer request"});
+    if(!success)operation={operation_id:"op-1",done:true,error:{message:"Old failure"}};
+    await complete(first.job.id);
+    const current=worldOf(await getScene(user,scene.id));
+    expect(current.params).toMatchObject({state:"queued",prompt:"A newer request",error:null,splatKey:null});
+  });
   it("creates one job of kind world, then stores splat, collider and mesh and writes the node", async () => {
     configure();
     const res = await create({});
@@ -159,8 +172,8 @@ describe("generation", () => {
       splatFormat: "spz",
       colliderKey: `${prefix}collider.glb`,
       meshKey: `${prefix}mesh.glb`,
-      pointCount: 500_000,
-      byteSize: 6,
+      pointCount: 1, // Stored bytes win over the provider's advertised 500k tier.
+      byteSize: providerSpz().length,
     });
     expect(node.status).toBe("draft");
     expect(node.provenance).toBe("visual only");
@@ -284,4 +297,12 @@ describe("pure world modules", () => {
     expect(worldLoad(2_000_000, "phone", "final")).toMatchObject({ mode: "not-loaded", budget: PHONE_POINT_BUDGET });
     expect(worldLoad(PHONE_POINT_BUDGET * 2, "phone", "draft")).toMatchObject({ mode: "reduced", lodScale: 0.5 });
   });
+});
+
+it("does not submit a queued world after a newer request replaced it",async()=>{
+  configure();const first=await (await create({})).json() as {job:GenerationJob;world:SceneObject};
+  await create({worldId:first.world.id,prompt:"Only submit the current request"});
+  await run(sent[0]);expect(worldApi).toHaveLength(0);
+  expect((await jobRows()).find(row=>row.id===first.job.id)).toMatchObject({status:"failed",error:expect.stringMatching(/superseded/)});
+  expect(worldOf(await getScene(user,scene.id)).params).toMatchObject({state:"queued",error:null,prompt:"Only submit the current request"});
 });

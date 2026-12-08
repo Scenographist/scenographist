@@ -6,7 +6,7 @@
  * docs/providers.md and stay provisional while those rows are unconfirmed.
  */
 import type { Quality } from "../../shared/dress";
-import { badRequest } from "../lib/errors";
+import { badRequest, serviceUnavailable } from "../lib/errors";
 
 /** One credit: the unit shown to designers. Roughly US$0.02 of provider cost. */
 export const CREDIT = { name: "credits", usd: 0.02 } as const;
@@ -44,11 +44,23 @@ export const priceTable: PriceRow[] = [
   // measured GPU seconds and approves a row. No guessed price is offered.
 ];
 
-export function priceFor(kind: string, provider: string, quality: Quality): PriceRow {
+export function priceFor(
+  kind: string,
+  provider: string,
+  quality: Quality,
+): PriceRow {
   const row = priceTable.find(
     (r) => r.kind === kind && r.provider === provider && r.quality === quality,
   );
-  if (!row) throw badRequest(`No price for ${kind} on ${provider} at ${quality}`);
+  if (!row)
+    throw badRequest(`No price for ${kind} on ${provider} at ${quality}`);
+  if (
+    !Number.isFinite(row.credits) ||
+    row.credits <= 0 ||
+    !Number.isFinite(row.minutes) ||
+    row.minutes <= 0
+  )
+    throw serviceUnavailable("The recorded provider quote is invalid");
   return row;
 }
 

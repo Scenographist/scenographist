@@ -1,0 +1,65 @@
+import type { Env } from "../env";
+import type { Scene } from "../../shared/scene";
+import { ApiError } from "../lib/errors";
+import { sceneRequest } from "./scene";
+
+/** Repeat before submission and polling, which may initiate a paid next stage. */
+export async function assertJobSource(
+  env: Env,
+  job: {
+    jobId: string;
+    userId: string;
+    kind: string;
+    sceneId?: string | null;
+    objectId?: string | null;
+    request?: Record<string, unknown>;
+  },
+) {
+  if (!job.sceneId) return;
+  if (
+    !(await env.DB.prepare("SELECT id FROM scenes WHERE id = ? AND user_id = ?")
+      .bind(job.sceneId, job.userId)
+      .first())
+  )
+    throw new ApiError(409, "The source scene was removed");
+  if (job.kind !== "segmentation" && job.kind !== "world") return;
+  let request = job.request;
+  if (!request) {
+    const row = await env.DB.prepare(
+      "SELECT request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
+    )
+      .bind(job.jobId, job.userId)
+      .first<{ request_json: string | null }>();
+    try {
+      request =
+        (
+          JSON.parse(row?.request_json ?? "{}") as {
+            request?: Record<string, unknown>;
+          }
+        ).request ?? {};
+    } catch {
+      throw new ApiError(409, "The source request is invalid");
+    }
+  }
+  const response = await sceneRequest(
+    env,
+    job.userId,
+    job.sceneId,
+    "/snapshot",
+  );
+  if (!response.ok) throw new ApiError(409, "The source scene was removed");
+  const scene = (await response.json()) as Scene,
+    target = scene.objects.find((object) => object.id === job.objectId);
+  if (!target) throw new ApiError(409, "The source object was removed");
+  if (job.kind === "segmentation" && target.asset !== request.assetKey)
+    throw new ApiError(
+      409,
+      "The source model was replaced before segmentation completed",
+    );
+  if (
+    job.kind === "world" &&
+    (request.generationTag || target.params.generationTag) &&
+    request.generationTag !== target.params.generationTag
+  )
+    throw new ApiError(409, "The world request was superseded");
+}

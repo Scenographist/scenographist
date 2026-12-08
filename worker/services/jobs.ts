@@ -25,6 +25,7 @@ export interface JobInput {
   prompt?: string;
   batchId?: string | null;
   candidateIndex?: number | null;
+  retryOf?: string;
 }
 
 const quality = (request: GenerationRequest): Quality | null =>
@@ -58,8 +59,8 @@ export async function insertJob(env: Env, input: JobInput) {
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       request_json, created_at, updated_at, dedupe_key, retry_of)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         jobId,
@@ -80,9 +81,18 @@ export async function insertJob(env: Env, input: JobInput) {
         time,
         time,
         dedupeKey,
+        input.retryOf ?? null,
       )
       .run();
   } catch (error) {
+    if (input.retryOf) {
+      const next = await env.DB.prepare(
+        "SELECT * FROM generation_jobs WHERE retry_of = ? AND user_id = ?",
+      )
+        .bind(input.retryOf, input.userId)
+        .first<JobRow>();
+      if (next) return toJob(next);
+    }
     if (dedupeKey) {
       const existing = await env.DB.prepare(
         "SELECT * FROM generation_jobs WHERE dedupe_key = ? AND kind = 'segmentation' AND status IN ('queued','running') LIMIT 1",
@@ -151,6 +161,7 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     prompt: old.prompt,
     batchId: old.batch_id,
     candidateIndex: old.candidate_index,
+    retryOf: old.id,
   });
   await env.DB.prepare(
     "UPDATE generation_jobs SET superseded_by = ?, updated_at = ? WHERE id = ? AND user_id = ?",

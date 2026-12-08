@@ -36,7 +36,7 @@ import { sceneRequest, writeScene } from "./scene";
 import { sam3dLayout } from "./sam3d";
 import type { Scene } from "../../shared/scene";
 import type { WorldParams } from "../../shared/world";
-import { storedPointCount } from "./splatHeader";
+import { validateStoredSplat } from "../lib/splatAsset";
 
 export type SecretName = Exclude<
   {
@@ -149,7 +149,7 @@ export function adaptersForKind(kind: string) {
 }
 /** What is missing for an adapter to run on this deployment, or null. */
 export function adapterProblem(env: Env, adapter: ProviderAdapter): string | null {
-  const missing = [adapter.secret, adapter.endpoint, adapter.hostAccess ? "PUBLIC_ORIGIN" : undefined].filter(
+  const missing = [adapter.secret, adapter.endpoint, adapter.hostAccess ? "PUBLIC_ORIGIN" : undefined, adapter.hostAccess ? "SESSION_SECRET" : undefined].filter(
     (name): name is string => !!name && !(env as unknown as Record<string, string | undefined>)[name],
   );
   return missing.length ? `${adapter.provider} generation is not configured (${missing.join(", ")} not set)` : null;
@@ -406,13 +406,35 @@ export async function updateWorldNode(
   objectId: string,
   change: Partial<WorldParams>,
   status?: Scene["objects"][number]["status"],
+  sourceJobId?: string,
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const read = await sceneRequest(env, userId, sceneId, "/snapshot");
     if (!read.ok) return;
     const scene = (await read.json()) as Scene;
-    const node = scene.objects.find((o) => o.id === objectId && o.kind === "world");
+    const node = scene.objects.find(
+      (o) => o.id === objectId && o.kind === "world",
+    );
     if (!node) return;
+    if (sourceJobId) {
+      const latest = await env.DB.prepare(
+        "SELECT id,request_json FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world' ORDER BY rowid DESC LIMIT 1",
+      )
+        .bind(userId, sceneId, objectId)
+        .first<{ id: string; request_json: string | null }>();
+      if (latest?.id !== sourceJobId) return;
+      const tag = (
+        JSON.parse(latest.request_json ?? "{}") as {
+          request?: { generationTag?: string };
+        }
+      ).request?.generationTag;
+      if (
+        tag
+          ? (node.params as WorldParams).generationTag !== tag
+          : (node.params as WorldParams).generationTag
+      )
+        return;
+    }
     const response = await writeScene(
       env,
       userId,
@@ -420,15 +442,22 @@ export async function updateWorldNode(
       {
         baseRevision: scene.revision,
         ops: [
-          { type: "set params", id: objectId, params: { ...node.params, ...change } },
-          ...(status ? [{ type: "set status" as const, id: objectId, status }] : []),
+          {
+            type: "set params",
+            id: objectId,
+            params: { ...node.params, ...change },
+          },
+          ...(status
+            ? [{ type: "set status" as const, id: objectId, status }]
+            : []),
         ],
       },
       "worlds",
       "generated asset",
     );
     if (response.ok) return;
-    if (response.status !== 409) throw new Error(`World node update refused: ${response.status}`);
+    if (response.status !== 409)
+      throw new Error(`World node update refused: ${response.status}`);
   }
 }
 
@@ -438,7 +467,11 @@ export const worldlabsWorld: ProviderAdapter = {
   provider: "worldlabs",
   secret: "WORLDLABS_API_KEY",
   async start(key, input) {
-    const request = (input.request ?? {}) as { source?: string; textPrompt?: string; name?: string };
+    const request = (input.request ?? {}) as {
+      source?: string;
+      textPrompt?: string;
+      name?: string;
+    };
     const quality = input.quality ?? "draft";
     let prompt: WorldPrompt;
     if (request.source === "image" || request.source === "panorama") {
@@ -449,28 +482,69 @@ export const worldlabsWorld: ProviderAdapter = {
         is_pano: request.source === "panorama",
         ...(input.prompt ? { text_prompt: input.prompt } : {}),
       };
-    } else prompt = { type: "text", text_prompt: request.textPrompt ?? input.prompt };
-    const operation = await generateWorld(key, { prompt, quality, name: request.name, seed: input.seed });
+    } else
+      prompt = {
+        type: "text",
+        text_prompt: request.textPrompt ?? input.prompt,
+      };
+    const operation = await generateWorld(key, {
+      prompt,
+      quality,
+      name: request.name,
+      seed: input.seed,
+    });
     return { taskId: operation.operation_id, stage: "generate", quality };
   },
   async poll(key, state) {
     const op = await getWorldOperation(key, state.taskId);
-    if (op.error) return { status: "failed", error: op.error.message || "World generation failed" };
+    if (op.error)
+      return {
+        status: "failed",
+        error: op.error.message || "World generation failed",
+      };
     if (!op.done) {
       const p = op.metadata?.progress;
-      return { status: "running", progress: typeof p === "number" ? p : (p?.percent ?? 0) };
+      return {
+        status: "running",
+        progress: typeof p === "number" ? p : (p?.percent ?? 0),
+      };
     }
     const assets = op.response?.assets;
-    const splat = pickSplat(assets?.splats?.spz_urls ?? {}, state.quality ?? "draft");
-    if (!splat) return { status: "failed", error: "World API returned no splat" };
-    const outputs: Output[] = [{ url: splat.url, format: "spz", role: "splat" }];
+    const splat = pickSplat(
+      assets?.splats?.spz_urls ?? {},
+      state.quality ?? "draft",
+    );
+    if (!splat)
+      return { status: "failed", error: "World API returned no splat" };
+    const outputs: Output[] = [
+      { url: splat.url, format: "spz", role: "splat" },
+    ];
     if (assets?.mesh?.collider_mesh_url)
-      outputs.push({ url: assets.mesh.collider_mesh_url, format: "glb", role: "collider" });
+      outputs.push({
+        url: assets.mesh.collider_mesh_url,
+        format: "glb",
+        role: "collider",
+      });
     const mesh = assets?.mesh?.hq_mesh_url ?? assets?.mesh?.full_res_mesh_url;
     if (mesh) outputs.push({ url: mesh, format: "glb", role: "mesh" });
     const providerCredits = op.cost?.total_credits;
-    if (typeof providerCredits === "number" && Number.isFinite(providerCredits) && providerCredits >= 0)
-      outputs.push({ url: "", role: "accounting", format: "json", body: JSON.stringify({ provider: "worldlabs", operationId: op.operation_id, providerCredits, unit: "World API credits", source: "operation.cost.total_credits" }) });
+    if (
+      typeof providerCredits === "number" &&
+      Number.isFinite(providerCredits) &&
+      providerCredits >= 0
+    )
+      outputs.push({
+        url: "",
+        role: "accounting",
+        format: "json",
+        body: JSON.stringify({
+          provider: "worldlabs",
+          operationId: op.operation_id,
+          providerCredits,
+          unit: "World API credits",
+          source: "operation.cost.total_credits",
+        }),
+      });
     return {
       status: "succeeded",
       progress: 100,
@@ -481,24 +555,33 @@ export const worldlabsWorld: ProviderAdapter = {
         tier: splat.tier,
         worldId: op.response?.world_id,
         // Settled provider accounting, separate from Scenographist credit quotes.
-        providerCredits: typeof providerCredits === "number" && Number.isFinite(providerCredits) && providerCredits >= 0 ? providerCredits : null,
+        providerCredits:
+          typeof providerCredits === "number" &&
+          Number.isFinite(providerCredits) &&
+          providerCredits >= 0
+            ? providerCredits
+            : null,
         // Placement in metres (World API semantics_metadata).
-        metricScale: assets?.splats?.semantics_metadata?.metric_scale_factor ?? null,
-        groundOffset: assets?.splats?.semantics_metadata?.ground_plane_offset ?? null,
+        metricScale:
+          assets?.splats?.semantics_metadata?.metric_scale_factor ?? null,
+        groundOffset:
+          assets?.splats?.semantics_metadata?.ground_plane_offset ?? null,
       },
     };
   },
-  prefix: (job) => `users/${job.userId}/worlds/${job.objectId ?? "world"}/${job.jobId}/`,
+  prefix: (job) =>
+    `users/${job.userId}/worlds/${job.objectId ?? "world"}/${job.jobId}/`,
   async finish(env, job, stored, result) {
     if (!job.sceneId || !job.objectId) return;
     const splatKey = stored.byRole.splat ?? null;
-    const finite = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const finite = (v: unknown) =>
+      typeof v === "number" && Number.isFinite(v) ? v : null;
     const scale = finite(result.meta?.metricScale),
       offset = finite(result.meta?.groundOffset);
     // The full-resolution tier states no count: read it from the file header.
-    const pointCount =
-      (result.meta?.pointCount as number | null | undefined) ??
-      (splatKey ? await storedPointCount(env, splatKey).catch(() => null) : null);
+    const pointCount = splatKey
+      ? await validateStoredSplat(env, splatKey)
+      : null;
     await updateWorldNode(
       env,
       job.userId,
@@ -513,16 +596,27 @@ export const worldlabsWorld: ProviderAdapter = {
         meshKey: stored.byRole.mesh ?? null,
         byteSize: splatKey ? (stored.bytes[splatKey] ?? null) : null,
         pointCount,
-        metricScale: scale !== null && scale > 0 && scale <= 100000 ? scale : null,
-        groundOffset: offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+        metricScale:
+          scale !== null && scale > 0 && scale <= 100000 ? scale : null,
+        groundOffset:
+          offset !== null && Math.abs(offset) <= 1000 ? offset : null,
         flipY: true,
       },
       job.quality ?? "draft",
+      job.jobId,
     );
   },
   async failed(env, job, reason) {
     if (!job.sceneId || !job.objectId) return;
-    await updateWorldNode(env, job.userId, job.sceneId, job.objectId, { state: "failed", error: reason.slice(0, 500) });
+    await updateWorldNode(
+      env,
+      job.userId,
+      job.sceneId,
+      job.objectId,
+      { state: "failed", error: reason.slice(0, 500) },
+      undefined,
+      job.jobId,
+    );
   },
 };
 
