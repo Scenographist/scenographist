@@ -1,12 +1,16 @@
 import { formatLength, useDisplayUnits } from "@/lib/units";
+import { formatArea } from "@shared/units";
 // Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { SceneObject } from "@shared/scene";
 import { gamesSettings, platformBudgets, platformTargets, type GamesSettings, verifiedLodKeys } from "@shared/lens/games/schema";
 import {
+  areaSummary,
   coverClass,
   eyeLineOfSight,
+  observerVisibility,
+  routeSegments,
   isWalkable,
   jobTriangleCounts,
   objectBudgets,
@@ -44,6 +48,24 @@ const overlays = {
   cover: "Cover height",
 } as const;
 type OverlayKey = keyof typeof overlays;
+// What each overlay's colours mean; the same colours the overlay draws.
+const legends: Record<Exclude<OverlayKey, "none">, [string, string][]> = {
+  walkable: [["#34d399", "Walkable surface (within the slope limit)"]],
+  steep: [["#ef4444", "Slope over the limit"]],
+  colliders: [
+    ["#94a3b8", "Collider from exact geometry"],
+    ["#a78bfa", "Collider from a generated object's box · visual only"],
+  ],
+  los: [
+    ["#34d399", "Clear line of sight / visible cell"],
+    ["#f0806a", "Blocked line of sight / hidden cell"],
+  ],
+  cover: [
+    ["#fbbf24", "Low cover (half capsule height)"],
+    ["#60a5fa", "High cover (capsule height)"],
+  ],
+};
+
 function textSprite(text: string, color = "#f0806a") {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -91,6 +113,13 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
   const flagged = new Set(violations.flatMap((v) => v.objectIds));
   const [overlay, setOverlay] = useState<OverlayKey>("none");
   const [losPoints, setLosPoints] = useState<{ x: number; z: number }[]>([]);
+  const [losMode, setLosMode] = useState<"points" | "observer">("points");
+  const [observer, setObserver] = useState<{ x: number; z: number } | null>(null);
+  const seen = useMemo(
+    () => (observer ? observerVisibility(observer, scene.objects.filter((o) => o.visible), m, scene.bounds) : null),
+    [observer, scene.objects, m, scene.bounds],
+  );
+  const areas = useMemo(() => areaSummary(scene.objects, m, violations), [scene.objects, m, violations]);
   const los = useMemo(
     () => (losPoints.length === 2 ? eyeLineOfSight(losPoints[0], losPoints[1], scene.objects.filter((o) => o.visible), m.eyeHeight) : null),
     [losPoints, scene.objects, m.eyeHeight],
@@ -182,25 +211,71 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
             onClick={() => {
               setOverlay(k);
               setLosPoints([]);
+              setObserver(null);
             }}
           >
             {overlays[k]}
           </Button>
         ))}
       </div>
+      {overlay !== "none" && (
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]" aria-label="Overlay legend" data-testid="overlay-legend">
+          {legends[overlay].map(([colour, label]) => (
+            <li key={label} className="flex items-center gap-1">
+              <span aria-hidden className="inline-block h-2 w-3 rounded-sm" style={{ background: colour }} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      )}
       {overlay === "los" && (
         <div className="space-y-1" data-testid="line-of-sight">
-          <p className="text-xs text-muted-foreground">Click two points on the plan. Both eyes stand {m.eyeHeight} m above the surface under them.</p>
+          <div role="group" aria-label="Line of sight check" className="flex gap-1">
+            {(["points", "observer"] as const).map((k) => (
+              <Button
+                key={k}
+                size="sm"
+                aria-pressed={losMode === k}
+                variant={losMode === k ? "default" : "ghost"}
+                onClick={() => {
+                  setLosMode(k);
+                  setLosPoints([]);
+                  setObserver(null);
+                }}
+              >
+                {k === "points" ? "Two points" : "Observer"}
+              </Button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {losMode === "points"
+              ? `Click two points on the plan. Both eyes stand ${formatLength(m.eyeHeight, undefined, 2)} above the surface under them.`
+              : `Click where an observer stands. Their eye is ${formatLength(m.eyeHeight, undefined, 2)} above the surface; every reachable cell is checked at the same eye height.`}
+          </p>
           <PlanSvg scene={scene} label="Line of sight plan" className="w-full h-40 border rounded-sm" onClick={(p) => {
               // Keep picked points on the stage; the plan has margins.
               const { width, depth } = scene.bounds;
               const q = { x: Math.max(-width / 2, Math.min(width / 2, p.x)), z: Math.max(-depth / 2, Math.min(depth / 2, p.z)) };
-              setLosPoints((l) => (l.length >= 2 ? [q] : [...l, q]));
+              if (losMode === "observer") setObserver(q);
+              else setLosPoints((l) => (l.length >= 2 ? [q] : [...l, q]));
             }}>
+            {seen?.cells.map((c, i) => (
+              <rect
+                key={i}
+                x={c.x - seen.step / 2}
+                y={c.z - seen.step / 2}
+                width={seen.step}
+                height={seen.step}
+                fill={c.visible ? "#34d399" : "#f0806a"}
+                fillOpacity={c.visible ? 0.25 : 0.12}
+                data-visible={c.visible}
+              />
+            ))}
             <Footprints objects={scene.objects} highlight={new Set(los?.blockers ?? [])} />
             {losPoints.map((p, i) => (
               <circle key={i} cx={p.x} cy={p.z} r={0.15} fill="#6ee7b7" />
             ))}
+            {observer && <circle cx={observer.x} cy={observer.z} r={0.2} fill="#6ee7b7" stroke="#000" strokeWidth={0.04} data-testid="observer" />}
             {los && <line x1={los.from.x} y1={los.from.z} x2={los.to.x} y2={los.to.z} stroke={los.clear ? "#34d399" : "#f0806a"} strokeWidth={0.06} />}
           </PlanSvg>
           {los && (
@@ -208,8 +283,45 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
               {los.clear ? "Clear" : `Blocked by ${los.blockers.map((id) => names.get(id) ?? id).join(", ")}`} · {formatLength(Math.hypot(los.to.x - los.from.x, los.to.z - los.from.z), undefined, 2)}
             </p>
           )}
+          {seen && (
+            <div className="text-xs space-y-0.5" data-testid="observer-summary">
+              <p>{seen.visible} of {seen.total} reachable cells visible from the observer (cells {formatLength(seen.step, undefined, 1)} across).</p>
+              {seen.cover.length ? (
+                <ul aria-label="Cover hiding cells">
+                  {seen.cover.map((c) => (
+                    <li key={c.id} className="flex items-center gap-1">
+                      {c.name} · {c.cover} cover · hides {c.cells} cell{c.cells === 1 ? "" : "s"}
+                      {c.visualOnly && <ProvenanceTag value="visual only" />}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">No cover hides any cell from this observer.</p>
+              )}
+              <p className="text-[11px] text-muted-foreground">Geometric estimate from object boxes, not an engine visibility result.</p>
+            </div>
+          )}
         </div>
       )}
+      <Section title="Areas">
+        <p className="text-xs" data-testid="walkable-area">
+          Walkable {formatArea(areas.walkableArea, units)} across {areas.walkableCount} surface{areas.walkableCount === 1 ? "" : "s"}
+        </p>
+        {areas.failing.length > 0 ? (
+          <ul className="text-xs space-y-0.5" aria-label="Surfaces failing the metrics">
+            {areas.failing.map((f) => (
+              <li key={f.id}>
+                <button className="text-left text-[#f0806a] hover:underline" onClick={() => onSelect(f.id, false)}>
+                  {f.name} · {f.reason === "steep" ? `steeper than ${m.slopeLimit}°` : "fails a jump or gap metric"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">No surface fails the slope, jump or gap metrics.</p>
+        )}
+        <p className="text-[11px] text-muted-foreground">Box top areas from the scene; a geometric estimate, not a navmesh.</p>
+      </Section>
       <BudgetStrip target={m.target} />
       <ObjectBudgetList scene={scene} m={m} onSelect={onSelect} disabled={disabled} task={lodTask} />
       <Section title={violations.length ? `${violations.length} metric issue${violations.length > 1 ? "s" : ""}` : "Player metrics"}>
@@ -305,11 +417,15 @@ export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
   );
 }
 
-const walkKeys = new Set(["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "escape"]);
+// Walk mode captures its keys while walking; R drops a route waypoint at the player.
+const walkKeys = new Set(["w", "a", "s", "d", "q", "e", "r", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "escape"]);
 function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }) {
   const [walking, setWalking] = useState(false);
   const [trace, setTrace] = useState<Vec3[]>([]);
   const [pos, setPos] = useState<Vec3 & { yaw: number }>({ x: 0, y: 0, z: 0, yaw: 0 });
+  const [waypoints, setWaypoints] = useState<{ x: number; z: number }[]>([]);
+  const route = useMemo(() => routeSegments(waypoints, scene.objects.filter((o) => o.visible), m), [waypoints, scene.objects, m]);
+  const dropAtPlayer = () => setWaypoints((w) => [...w, { x: state.current.x, z: state.current.z }]);
   const list = useMemo(() => colliders(scene.objects), [scene.objects]);
   const state = useRef({ ...pos, keys: new Set<string>() });
   useEffect(() => {
@@ -323,7 +439,9 @@ function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }
       e.preventDefault();
       e.stopPropagation();
       if (k === "escape") setWalking(false);
-      else state.current.keys.add(k);
+      else if (k === "r") {
+        if (!e.repeat) setWaypoints((w) => [...w, { x: state.current.x, z: state.current.z }]);
+      } else state.current.keys.add(k);
     };
     const up = (e: KeyboardEvent) => state.current.keys.delete(e.key.toLowerCase());
     window.addEventListener("keydown", down, true);
@@ -380,9 +498,18 @@ function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }
     >
       {walking && (
         <>
-          <PlanSvg scene={scene} label="Minimap" className="w-full h-40 bg-muted/30 rounded-sm">
+          <PlanSvg scene={scene} label="Minimap" className="w-full h-40 bg-muted/30 rounded-sm" onClick={(p) => setWaypoints((w) => [...w, p])}>
             <Footprints objects={scene.objects} />
             <polyline points={pts(trace)} fill="none" stroke="#6ee7b7" strokeWidth={0.08} />
+            {route.segments.map((sg, i) => (
+              <line key={`seg-${i}`} x1={sg.from.x} y1={sg.from.z} x2={sg.to.x} y2={sg.to.z} stroke={sg.blockers.length ? "#f0806a" : "#fbbf24"} strokeWidth={0.07} strokeDasharray="0.25 0.12" />
+            ))}
+            {waypoints.map((p, i) => (
+              <g key={`wp-${i}`}>
+                <circle cx={p.x} cy={p.z} r={0.18} fill="#fbbf24" />
+                <text x={p.x + 0.25} y={p.z - 0.2} fontSize={0.4} fill="#fbbf24">{i + 1}</text>
+              </g>
+            ))}
             <circle cx={pos.x} cy={pos.z} r={m.capsuleRadius} fill="#6ee7b7" />
             <line
               x1={pos.x}
@@ -397,6 +524,34 @@ function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }
             Path {formatLength(t.length)} · {t.seconds.toFixed(1)} s at {m.runSpeed} m/s
             <Button size="sm" variant="ghost" onClick={() => setTrace(trace.slice(-1))}>Reset trace</Button>
           </p>
+          <div className="space-y-1" data-testid="route">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[11px] uppercase tracking-wider">Route · {waypoints.length} waypoint{waypoints.length === 1 ? "" : "s"}</span>
+              <Button size="sm" variant="outline" onClick={dropAtPlayer}>Waypoint at player <kbd className="ml-1">R</kbd></Button>
+              <Button size="sm" variant="ghost" disabled={!waypoints.length} onClick={() => setWaypoints([])}>Clear route</Button>
+            </div>
+            {waypoints.length < 2 ? (
+              <p className="text-xs text-muted-foreground" data-testid="route-empty">
+                No route yet. Walk with W A S D and press R to drop waypoints, or click the minimap. Two or more waypoints give a length and run time.
+              </p>
+            ) : (
+              <>
+                <p className="text-xs" data-testid="route-summary">
+                  Route {formatLength(route.length)} · {route.runSeconds.toFixed(1)} s at run speed ({m.runSpeed} m/s) · {route.walkSeconds.toFixed(1)} s walking ({m.runSpeed * 0.5} m/s)
+                </p>
+                <ol className="text-xs space-y-0.5" aria-label="Route segments">
+                  {route.segments.map((sg, i) => (
+                    <li key={i} className={sg.blockers.length ? "text-[#f0806a]" : undefined}>
+                      {i + 1} → {i + 2} · {formatLength(sg.length)}
+                      {sg.blockers.length > 0 &&
+                        ` · blocked: ${sg.blockers.map((b) => `${b.name} rises ${formatLength(b.rise, undefined, 2)}, above the ${formatLength(m.stepHeight, undefined, 2)} step${b.visualOnly ? " (visual only box)" : ""}`).join("; ")}`}
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+            <p className="text-[11px] text-muted-foreground">Straight segments checked against collider boxes: a geometric estimate, not a navmesh path.</p>
+          </div>
         </>
       )}
     </Section>

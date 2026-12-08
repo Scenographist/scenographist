@@ -265,3 +265,112 @@ export function jobTriangleCounts(
     if (j.objectId && j.status === "succeeded" && !j.superseded && j.triangleCount !== null) out.set(j.objectId, j.triangleCount);
   return out;
 }
+
+// --- Areas, routes and observer visibility (#17 design pass) ----------------
+// All three are geometric estimates from the scene's boxes, not engine
+// navmesh or visibility results. Generated objects count by their measured
+// box and are flagged visual only.
+
+/** Walkable top area in square metres, and the surfaces failing the metrics. */
+export function areaSummary(objects: SceneObject[], m: GamesSettings, violations: MetricViolation[] = playerMetrics(objects, m)) {
+  const surfaces = walkableSurfaces(objects);
+  const walkable = surfaces.filter((o) => isWalkable(o, m));
+  const flagged = new Set(violations.flatMap((v) => v.objectIds));
+  const failing = surfaces
+    .filter((o) => !isWalkable(o, m) || flagged.has(o.id))
+    .map((o) => ({ id: o.id, name: o.name, reason: !isWalkable(o, m) ? ("steep" as const) : ("unreachable" as const) }));
+  return { walkableArea: walkable.reduce((s, o) => s + o.size.width * o.size.depth, 0), walkableCount: walkable.length, failing };
+}
+
+export interface RouteBlocker {
+  id: string;
+  name: string;
+  /** Height of the blocker's top above the ground where the segment starts. */
+  rise: number;
+  visualOnly: boolean;
+}
+export interface RouteSegment {
+  from: Vec3;
+  to: Vec3;
+  length: number;
+  blockers: RouteBlocker[];
+}
+/**
+ * A waypoint route on the ground. A segment is blocked by any collider it
+ * crosses that is taller than the step height above the ground at either end.
+ * Times use run speed and walk speed (half run speed, as walk mode moves).
+ */
+export function routeSegments(points: { x: number; z: number }[], objects: SceneObject[], m: GamesSettings) {
+  const solid = colliders(objects);
+  const names = new Map(objects.map((o) => [o.id, o.name]));
+  const ground = points.map((p) => ({ x: p.x, y: groundHeight(objects, p.x, p.z), z: p.z }));
+  const segments: RouteSegment[] = [];
+  for (let i = 1; i < ground.length; i++) {
+    const a = ground[i - 1],
+      b = ground[i];
+    const lift = m.stepHeight + 0.01;
+    const blockers = solid
+      .filter((c) => segmentHitsObject({ x: a.x, y: a.y + lift, z: a.z }, { x: b.x, y: b.y + lift, z: b.z }, c, 1e-4) !== null)
+      .map((c) => ({
+        id: c.objectId,
+        name: names.get(c.objectId) ?? c.objectId,
+        rise: c.position.y + c.size.height / 2 - Math.min(a.y, b.y),
+        visualOnly: c.visualOnly,
+      }));
+    segments.push({ from: a, to: b, length: Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z), blockers });
+  }
+  const length = segments.reduce((s, x) => s + x.length, 0);
+  return { segments, length, runSeconds: length / m.runSpeed, walkSeconds: length / (m.runSpeed * 0.5) };
+}
+
+export interface VisibilityCell {
+  x: number;
+  z: number;
+  visible: boolean;
+}
+/**
+ * What an observer standing at a plan point sees: reachable cells sampled on
+ * a grid over the bounds (a cell is reachable when nothing taller than the
+ * step height stands on it), each visible when the line from the observer's
+ * eye to a player's eye there is clear. Cover objects (coverClass low/high)
+ * are listed with the number of cells they hide.
+ */
+export function observerVisibility(
+  observer: { x: number; z: number },
+  objects: SceneObject[],
+  m: GamesSettings,
+  bounds: { width: number; depth: number },
+  spacing = 1,
+) {
+  const solid = colliders(objects);
+  const step = Math.max(spacing, Math.sqrt((bounds.width * bounds.depth) / 2500));
+  const eye = { x: observer.x, y: groundHeight(objects, observer.x, observer.z) + m.eyeHeight, z: observer.z };
+  const cells: VisibilityCell[] = [];
+  const hidden = new Map<string, number>();
+  const nx = Math.max(1, Math.round(bounds.width / step)),
+    nz = Math.max(1, Math.round(bounds.depth / step));
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < nz; j++) {
+      const x = -bounds.width / 2 + ((i + 0.5) / nx) * bounds.width,
+        z = -bounds.depth / 2 + ((j + 0.5) / nz) * bounds.depth;
+      const g = groundHeight(objects, x, z);
+      const knee = { x, y: g + m.stepHeight + 0.01, z };
+      const blocked = solid.some((c) => {
+        const b = boxOf(c);
+        const top = surfaceHeight(c, x, z);
+        return top !== null && knee.y >= b.min.y && knee.y <= top;
+      });
+      if (blocked) continue;
+      const target = { x, y: g + m.eyeHeight, z };
+      const hits = solid.filter((c) => segmentHitsObject(eye, target, c, 1e-4) !== null).map((c) => c.objectId);
+      for (const id of hits) hidden.set(id, (hidden.get(id) ?? 0) + 1);
+      cells.push({ x, z, visible: hits.length === 0 });
+    }
+  const byId = new Map(objects.map((o) => [o.id, o]));
+  const cover = Array.from(hidden.entries())
+    .map(([id, cells]) => ({ id, cells, o: byId.get(id)! }))
+    .filter(({ o }) => o && !["floor", "platform"].includes(o.kind) && coverClass(o, m) !== "none")
+    .map(({ id, cells, o }) => ({ id, name: o.name, cover: coverClass(o, m), cells, visualOnly: o.provenance === "visual only" || o.asset !== null }))
+    .sort((a, b) => b.cells - a.cells);
+  return { eye, cells, visible: cells.filter((c) => c.visible).length, total: cells.length, step, cover };
+}
