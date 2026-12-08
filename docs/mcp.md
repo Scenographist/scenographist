@@ -119,3 +119,18 @@ sent that were refused as conflicts.
 
 `RL_MCP` (120 requests / 60 s per user) applies to `/api/mcp`, which is exempt
 from `RL_DEFAULT`; exhausting it does not affect the browser session's budget.
+
+## Current specification boundary (2026-12-08 audit)
+
+The implementation explicitly negotiates 2025-06-18/2025-03-26. It is not a claim
+of full [2026-07-28 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+or [authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+conformance. The newer specification revises streaming/cancellation/session
+behavior and requires OAuth protected-resource discovery when its authorization
+profile is implemented. Dynamic client registration is now deprecated in favor
+of client metadata documents; it is not the only current discovery option.
+The current static app-token endpoint remains useful for configured-header
+clients, with tests for owner isolation/revocation/cost-before-apply/conflicts.
+Native remote connectors needing OAuth discovery remain an engineering follow-up
+plus receiving-client verification; no installed Blender/Unreal/Unity/Claude
+connection is claimed from an HTTP fixture test.
