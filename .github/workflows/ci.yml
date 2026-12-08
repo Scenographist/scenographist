@@ -56,6 +56,31 @@ jobs:
       - run: node --import tsx script/evaluate-cad-parts.ts /tmp/scenographist-cad
       - run: python scripts/check-cad-step.py /tmp/scenographist-cad
 
+  # Every export format opened by an independent parser (pymvr, pygdtf, ezdxf,
+  # ifcopenshell, usd-core, pygltflib), not by our own reader.
+  export-parsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/export-fixtures.ts export-fixtures
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/export-validate-requirements.txt
+      - run: python scripts/validate_exports.py export-fixtures
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: export-fixtures
+          path: export-fixtures/
+          retention-days: 7
+
   sam3d-cpu:
     runs-on: ubuntu-latest
     steps:

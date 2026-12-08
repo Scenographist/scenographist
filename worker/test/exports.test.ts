@@ -387,6 +387,8 @@ describe("lens writers and stored variants in packages", () => {
     expect(lights).toContain('scenographistProvenance = "exact"');
     const cams = (await written("previs/cameras.usda", plan, "previs")) as string;
     expect(cams).toContain("float focalLength = 50");
+    // Under the root's default prim, so a reference to the package keeps them.
+    expect(cams).toMatch(/defaultPrim = "Scene"[\s\S]*def Xform "Scene"\s*\{\s*def Scope "Cameras"\s*\{\s*def Camera/);
     expect(cams).toContain('scenographistProvenance = "visual only"');
     const pdf = (await written("previs/plan.pdf", plan, "previs")) as Uint8Array;
     expect(new TextDecoder().decode(pdf.slice(0, 5))).toBe("%PDF-");
