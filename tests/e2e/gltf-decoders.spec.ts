@@ -4,10 +4,12 @@ import { createHash } from 'node:crypto';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import manifest from '../fixtures/gltf/manifest.json' with { type: 'json' };
 import { rendererInfo } from './renderer-info';
+import { fixtureOwner } from './fixture-auth';
+let fixtureGroup=0;
 
 const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 async function setup(context: BrowserContext) {
-  expect((await context.request.post('/api/auth/register', { data: { email: `glb-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  await fixtureOwner(context,`glb-${Math.floor(fixtureGroup++/2)}`);
   const project = await (await context.request.post('/api/projects', { data: { title: 'Decoder regressions', category: 'stage-design', chatType: 'concept' } })).json();
   async function scene(title: string, filled = false): Promise<Scene> {
     const scene: Scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title, bounds: { width: 8, depth: 6, height: 4 } } })).json();

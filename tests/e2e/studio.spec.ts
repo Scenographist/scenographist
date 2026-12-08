@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { cubeGlb } from './fixture-glb';
+import { fixtureOwner } from './fixture-auth';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { rendererInfo } from './renderer-info';
 
@@ -9,10 +10,10 @@ const object = (id: string, x = 0, parentId: string | null = null): SceneObjectI
   rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null,
   notes: null, visible: true, locked: false,
 });
+let fixtureGroup=0;
 async function create(context: BrowserContext, objects: SceneObjectInput[], bounds = { width: 24, depth: 18, height: 12 }) {
   const api = context.request;
-  const registered = await api.post('/api/auth/register', { data: { email: `e2e-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } });
-  expect(registered.status()).toBe(201);
+  await fixtureOwner(context,`studio-${Math.floor(fixtureGroup++/2)}`);
   const project = await (await api.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
   const response = await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds } });
   expect(response.status()).toBe(201);

@@ -1,19 +1,14 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { PARTS_MATERIALS_KEY, sceneContent, type Scene, type SceneObjectInput } from '../../shared/scene';
 import { cubeGlb } from './fixture-glb';
+import { fixtureOwner } from './fixture-auth';
 const readGlbJson=(bytes:Buffer)=>JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12)).toString('utf8'));
 
 const palette={locked:false,materials:[{id:'owner-oak',name:'Owner Oak / custom',color:'#aabbcc',roughness:.4,metalness:.1},{id:'brass',name:'Owner brass',color:'#eedd88',roughness:.2,metalness:1}]};
 const object=(id:string,x:number,extra:Partial<SceneObjectInput>={}):SceneObjectInput=>({id,name:'Chair',kind:'box',group:'props',role:'chair',params:{},parentId:null,position:{x,y:.45,z:0},size:{width:.5,depth:.5,height:.9},rotation:{x:0,y:0,z:0},status:'draft',asset:null,material:'owner-oak',notes:'Owner notes',visible:true,locked:false,...extra});
-// Related cases reuse one authenticated owner; scene/project data stay separate.
-let ownerCookies:Awaited<ReturnType<BrowserContext['cookies']>>|undefined;
 async function setup(context:BrowserContext) {
   const api=context.request;
-  if(ownerCookies) await context.addCookies(ownerCookies);
-  else {
-    expect((await api.post('/api/auth/register',{data:{email:`material-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
-    ownerCookies=await context.cookies();
-  }
+  await fixtureOwner(context,'materials');
   const created=await api.post('/api/projects',{data:{title:'Material assemblies',category:'architecture-concept',chatType:'concept'}});
   expect(created.status()).toBe(201);const project=await created.json();
   const response=await api.post(`/api/projects/${project.id}/scenes`,{data:{title:'Material assembly',discipline:'architecture',bounds:{width:24,depth:18,height:12}}});
