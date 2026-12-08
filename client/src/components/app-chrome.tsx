@@ -4,7 +4,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 
 const routeLabels: Record<string, string> = {
   dashboard: "Scenes", studio: "Studio", projects: "Projects", settings: "Settings",
-  queue: "Render queue", apps: "Apps", files: "Files", tasks: "Tasks", voice: "Voice", draw: "Draw",
+  queue: "Render queue", apps: "Apps", files: "Files", tasks: "Tasks", voice: "Voice", draw: "Draw", admin: "Operations",
 };
 
 /** The existing route determines the breadcrumb; no second navigation registry. */
