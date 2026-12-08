@@ -170,6 +170,54 @@ describe("routes", () => {
     expect(((await res2.json()) as { details: { code: string }[] }).details[0].code).toBe("missing-parent");
   });
 
+  it("uploaded meshes and their parts are visual only without a generation-job record", async () => {
+    const key = `users/${user.id}/uploads/external.glb`;
+    const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
+      { type: "set asset", id: "counter", asset: key },
+    ], r(1)));
+    expect(res.status).toBe(200);
+    const next = await res.json() as Scene;
+    expect(next.objects.find((o) => o.id === "counter")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "counter-top")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "stool")!.provenance).toBe("exact");
+    const logs = await (await requestAs(user, `/api/scenes/${scene.id}/ops?since=${r(1)}`)).json() as { provenance: Record<string, string> }[];
+    expect(logs.at(-1)?.provenance["counter-top"]).toBe("visual only");
+  });
+
+  it("repairs legacy asset labels and records untouched mesh-part changes in the operation log", async () => {
+    const legacy = structuredClone(scene);
+    legacy.objects.find((o) => o.id === "counter")!.asset = `users/${user.id}/uploads/legacy.glb`;
+    await env.DB.prepare("UPDATE scenes SET graph=? WHERE id=?").bind(JSON.stringify(legacy), scene.id).run();
+    const response = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
+      { type: "rename", id: "rail", name: "Brass rail" },
+    ], r(1)));
+    expect(response.status).toBe(200);
+    const next = await response.json() as Scene;
+    expect(next.objects.find((o) => o.id === "counter")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "counter-top")!.provenance).toBe("visual only");
+    const logs = await (await requestAs(user, `/api/scenes/${scene.id}/ops?since=${r(1)}`)).json() as { provenance: Record<string, string> }[];
+    expect(logs.at(-1)?.provenance).toMatchObject({ counter: "visual only", "counter-top": "visual only" });
+  });
+
+  it("does not certify imported meshes added inline or taint independent authored children", async () => {
+    const imported = { ...obj("imported", -6), asset: `users/${user.id}/uploads/original.glb` };
+    const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
+      { type: "add", object: part("imported-part", "imported") },
+      { type: "add", object: imported },
+      { type: "add", object: { ...obj("authored", 6), parentId: "imported" } },
+    ], r(1)));
+    expect(res.status).toBe(200);
+    const next = await res.json() as Scene;
+    expect(next.objects.find((o) => o.id === "imported")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "imported-part")!.provenance).toBe("visual only");
+    expect(next.objects.find((o) => o.id === "authored")!.provenance).toBe("exact");
+    const removedAsset = await requestAs(user, `/api/scenes/${scene.id}/ops`, ops([
+      { type: "set asset", id: "imported", asset: null },
+    ], r(2)));
+    expect(removedAsset.status).toBe(200);
+    expect(((await removedAsset.json()) as Scene).objects.find((o) => o.id === "imported")!.provenance).toBe("visual only");
+  });
+
   it("a part drawn on a generated object is visual only, like its parent", async () => {
     const key = `users/${user.id}/models/job-gen.glb`;
     await env.DB.prepare(

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { resetDatabase, registerUser, requestAs } from "./helpers";
 import { input, obj, ops, read, sceneFor } from "./lens-helpers";
@@ -199,4 +199,24 @@ describe("film exports", () => {
     expect(Number(/float horizontalAperture = ([\d.]+)/.exec(cameras[1][0])![1])).toBeCloseTo(24.89, 6);
     expect(usda).toContain('scenographistProvenance = "exact"');
   });
+});
+
+// Package planning measures the same PDF writer before the queue writes it.
+it("keeps PDF bytes stable when planning and writing occur at different times", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-12-08T09:00:00Z"));
+    const scene = filmScene();
+    const plan = await filmPlanPdf(scene);
+    const shots = await shotListPdf(scene);
+    vi.setSystemTime(new Date("2026-12-08T18:45:29Z"));
+    expect(await filmPlanPdf(scene)).toEqual(plan);
+    expect(await shotListPdf(scene)).toEqual(shots);
+    const doc = await PDFDocument.load(plan, { updateMetadata: false });
+    expect(doc.getPageCount()).toBe(1);
+    expect(doc.getCreationDate()).toBeUndefined();
+    expect(doc.getModificationDate()).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
 });

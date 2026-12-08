@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import {
   applyOps,
   type Scene,
@@ -18,6 +18,8 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
       object.provenance = event.provenance[object.id];
   return next;
 }
+const readSnapshot = getQueryFn({ on401: "throw" });
+
 export function useScene(id: string | undefined) {
   const client = useQueryClient(),
     key = ["/api/scenes", id];
@@ -25,6 +27,13 @@ export function useScene(id: string | undefined) {
   const query = useQuery<Scene>({
     queryKey: key,
     enabled: !!id,
+    queryFn: async (context) => {
+      const incoming = await readSnapshot(context) as Scene;
+      // A reconnect read can start before a socket edit and finish after it.
+      // Revision order, not network completion order, decides which document wins.
+      const current = client.getQueryData<Scene>(context.queryKey);
+      return current && current.revision > incoming.revision ? current : incoming;
+    },
     // Reconcile changes while a socket is unavailable; ordinary live editing
     // remains event-driven. Reconnect also refetches before accepting deltas.
     refetchInterval: connection === "live" ? false : 5000,

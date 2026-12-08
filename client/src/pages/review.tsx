@@ -104,6 +104,12 @@ export default function ReviewPage({ token }: { token: string }) {
     };
   }, [call]);
 
+  const refuse = useCallback((failure: Failure) => {
+    setData(null);
+    setFailure(failure);
+    sessionStorage.removeItem(grantKey(token));
+  }, [token]);
+
   if (failure?.passwordRequired)
     return (
       <PasswordGate
@@ -137,7 +143,7 @@ export default function ReviewPage({ token }: { token: string }) {
         <p className="animate-pulse text-muted-foreground">Opening the take…</p>
       </Centered>
     );
-  return <ReviewView token={token} grant={grant} data={data} call={call} />;
+  return <ReviewView token={token} grant={grant} data={data} call={call} onRefused={refuse} />;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -183,11 +189,13 @@ function ReviewView({
   grant,
   data,
   call,
+  onRefused,
 }: {
   token: string;
   grant: string;
   data: ReviewData;
   call: (path: string, init?: RequestInit) => Promise<any>;
+  onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
   const canComment = data.link.access === "comment";
@@ -221,7 +229,7 @@ function ReviewView({
     setDecisions(body.decisions);
   }, [call]);
   useEffect(() => {
-    void refresh().catch(() => undefined);
+    void refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load comments"));
   }, [refresh]);
 
   // Presence and live comment rows through the scene's Durable Object.
@@ -249,7 +257,9 @@ function ReviewView({
         else if (event.type === "decision") setDecisions((d) => [event.decision, ...d]);
       };
       ws.onclose = (e) => {
-        if (!closed && e.code !== 4403) timer = setTimeout(connect, 2000);
+        if (closed) return;
+        if (e.code === 4403) onRefused({ status: 410, message: "This review link has been revoked" });
+        else timer = setTimeout(connect, 2000);
       };
     };
     connect();
@@ -258,7 +268,7 @@ function ReviewView({
       clearTimeout(timer);
       socket.current?.close();
     };
-  }, [token, grant]);
+  }, [token, grant, onRefused]);
 
   const onCamera = useCallback((camera: CameraPose) => {
     if (socket.current?.readyState === WebSocket.OPEN)
@@ -331,6 +341,7 @@ function ReviewView({
         maxLength={80}
         onChange={(e) => setName(e.target.value)}
       />
+      {error && <p role="alert" className="w-full text-sm text-destructive">{error}</p>}
     </header>
   );
 
@@ -357,11 +368,6 @@ function ReviewView({
 
   const threadList = (
     <div className="space-y-3 p-3">
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
       {draft && (
         <PinDraft
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
@@ -520,7 +526,7 @@ function PinDraft({
       <p className="text-sm flex items-center gap-2">
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
-      <Textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} placeholder="What should change?" />
+      <Textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} aria-label="Comment on pinned object" placeholder="What should change?" />
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled || !body.trim() || working}>
@@ -544,20 +550,28 @@ function ReplyBox({
   onResolve: () => Promise<void>;
 }) {
   const [body, setBody] = useState("");
+  const [working, setWorking] = useState(false);
   return (
     <form
+      aria-busy={working}
       className="flex gap-1"
       onSubmit={async (e) => {
         e.preventDefault();
-        await onReply(body.trim()).catch(() => undefined);
-        setBody("");
+        if (working || disabled || !body.trim()) return;
+        setWorking(true);
+        try { await onReply(body.trim()); setBody(""); }
+        catch { /* The parent shows the error; preserve the draft for retry. */ }
+        finally { setWorking(false); }
       }}
     >
-      <Input className="h-7 text-xs" placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
-      <Button size="sm" className="h-7" disabled={disabled || !body.trim()}>
+      <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
+      <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
         Reply
       </Button>
-      <Button size="sm" className="h-7" type="button" variant="outline" onClick={() => void onResolve().catch(() => undefined)}>
+      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} onClick={async () => {
+        setWorking(true);
+        try { await onResolve(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
+      }}>
         Resolve
       </Button>
     </form>
@@ -600,6 +614,7 @@ function DecisionBar({
           <Input
             className="h-8 flex-1 min-w-[12rem]"
             autoFocus
+            aria-label="Requested changes"
             placeholder="What needs to change? (required)"
             value={note}
             onChange={(e) => setNote(e.target.value)}

@@ -1,0 +1,109 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import type { Scene, SceneObjectInput } from '../../shared/scene';
+
+test('materials, build sheets, export and anonymous review recover and remain usable', async ({ page, context }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect((await context.request.post('/api/auth/register', { data: { email: `handoff-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
+  let scene: Scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage' } })).json();
+  const object: SceneObjectInput = {
+    id: 'platform-a', parentId: null, name: 'Platform A', group: 'set', role: 'platform', kind: 'platform',
+    params: { deckThickness: .1 }, position: { x: 0, y: .5, z: 0 }, size: { width: 4, height: 1, depth: 3 },
+    rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: 'Oak', notes: null, visible: true, locked: false,
+  };
+  const added = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'add', object }] } });
+  expect(added.ok()).toBe(true); scene = await added.json();
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Materials', exact: true }).click();
+  await page.getByRole('button', { name: 'Create palette', exact: true }).click();
+  const palette = page.getByRole('region', { name: 'Material palette' });
+  await expect(palette.getByText('Oak', { exact: true })).toBeVisible();
+  await palette.getByRole('button', { name: 'Replace', exact: true }).click();
+  await expect(palette.getByText('1 surface will change.')).toBeVisible();
+  await palette.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+  await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Platform A', exact: true }).click();
+  await page.getByRole('button', { name: 'Build sheet', exact: true }).click();
+  await expect(page.getByTestId('build-sheet')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Solid (STEP)' })).toBeVisible();
+  await testInfo.attach('build-sheet-desktop', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A review link pins a saved take, not unsaved editor changes.
+  expect((await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Platform review' } })).status()).toBe(201);
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByLabel('Access', { exact: true })).toBeVisible();
+  await page.getByTestId('share-create').click();
+  const link = page.getByLabel('Created review link');
+  await expect(link).toHaveValue(/\/review\//);
+  const url = await link.inputValue();
+  const reviewerContext = await page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const reviewer = await reviewerContext.newPage();
+  const snapshot = await (await reviewerContext.request.get(url.replace('/review/', '/api/review/'))).json();
+  expect(snapshot.scene.objects.map((o: { id: string }) => o.id)).toContain('platform-a');
+  await reviewer.goto(url);
+  await expect(reviewer.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  await expect(reviewer.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
+  await reviewer.getByLabel('Your name', { exact: true }).fill('Review fixture');
+  await reviewer.getByRole('button', { name: 'Request changes', exact: true }).click();
+  await reviewer.getByPlaceholder('What needs to change? (required)', { exact: true }).fill('Check the platform clearance.');
+  await reviewer.getByRole('button', { name: 'Send request', exact: true }).click();
+  await expect(reviewer.getByText('Changes requested by Review fixture', { exact: true })).toBeVisible();
+  await testInfo.attach('review-phone', { body: await reviewer.screenshot(), contentType: 'image/png' });
+  expect(await reviewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const revoked = page.waitForResponse((response) => response.request().method() === 'DELETE' && response.url().includes('/api/review-links/'));
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  expect((await revoked).status()).toBe(204);
+  await expect(reviewer.getByRole('alert')).toContainText(/revoked/i);
+  await reviewer.reload();
+  await expect(reviewer.getByRole('alert')).toContainText(/revoked/i);
+  await reviewerContext.close();
+});
+
+
+test('parts stay editable and visual only through keyboard selection, explode, hide and material edits', async ({ page, context }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect((await context.request.post('/api/auth/register', { data: { email: `parts-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Skyline terrace lounge', category: 'interior-design', chatType: 'concept' } })).json();
+  const scene: Scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Parts fixture' } })).json();
+  const glb = await readFile(new URL('../fixtures/gltf/meshopt.glb', import.meta.url));
+  const upload = await context.request.post('/api/assets', { data: glb, headers: { 'Content-Type': 'model/gltf-binary' } });
+  expect(upload.status()).toBe(201);
+  const { key } = await upload.json();
+  const parent: SceneObjectInput = { id: 'counter', parentId: null, name: 'Bar counter', group: 'props', role: 'counter', kind: 'box', params: {}, position: { x: 0, y: 1, z: 0 }, size: { width: 2, height: 2, depth: 2 }, rotation: { x: 0, y: 0, z: 0 }, status: 'draft', asset: key, material: 'steel', notes: null, visible: true, locked: false };
+  const part: SceneObjectInput = { ...parent, id: 'top', name: 'Top', parentId: 'counter', kind: 'part', asset: null, material: null, params: { name: 'Top', meshRef: 0, source: 'manual', confidence: null, hidden: false, materialId: 'steel' } };
+  expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [
+    { type: 'add', object: parent }, { type: 'add', object: part },
+    { type: 'set scene setting', key: 'parts-materials', value: { locked: false, materials: [{ id: 'steel', name: 'Steel', color: '#8899aa', roughness: .2, metalness: 1 }, { id: 'oak', name: 'Oak', color: '#a07850', roughness: .7, metalness: 0 }] } },
+  ] } })).ok()).toBe(true);
+  await page.goto(`/studio/${scene.id}`);
+  await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+  await page.getByRole('button', { name: 'Bar counter', exact: true }).dblclick();
+  await expect(page.getByRole('region', { name: 'Parts of Bar counter' })).toBeVisible();
+  const top = page.getByRole('button', { name: 'Top', exact: true });
+  await top.focus(); await top.press('Enter');
+  const inspector = page.getByRole('region', { name: 'Part', exact: true });
+  await expect(inspector.getByText('visual only', { exact: true })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'Regenerate this part' })).toBeDisabled();
+  await page.getByLabel('Exploded view', { exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByLabel('Exploded view', { exact: true })).toHaveValue('0.05');
+  await page.getByLabel('Part material', { exact: true }).selectOption('oak');
+  await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json()).objects.find((o: { id: string }) => o.id === 'top').params.materialId).toBe('oak');
+  await inspector.getByRole('button', { name: 'Hide part', exact: true }).click();
+  await expect(inspector.getByRole('button', { name: 'Show part', exact: true })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Show part', exact: true }).click();
+  await expect(inspector.getByRole('button', { name: 'Hide part', exact: true })).toBeVisible();
+  await testInfo.attach('parts-editable-desktop', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Bar counter', exact: true }).dblclick();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  await expect(page.getByLabel('Part material', { exact: true })).toHaveValue('oak');
+  await expect(page.getByRole('region', { name: 'Part', exact: true }).getByText('visual only', { exact: true })).toBeVisible();
+});

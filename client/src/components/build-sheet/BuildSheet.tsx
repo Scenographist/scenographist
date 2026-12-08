@@ -122,6 +122,7 @@ export function BuildSheet({ sceneId, objectId, onSceneChanged }: BuildSheetProp
           <View title="Isometric"><Isometric sheet={sheet} /></View>
           <View title="Exploded" wide><Exploded parts={sheet.parts} /></View>
         </div>
+        {check.error && <p role="alert" className="text-destructive">Could not save dimension check: {check.error.message}</p>}
         <CutList sheet={sheet} />
         <Dimensions sheet={sheet} pending={check.isPending} onCheck={(d, checked) => check.mutate({ key: d.key, checked })} />
         <div className="flex flex-wrap gap-2">
@@ -313,6 +314,7 @@ function TitleBlock({ sheet }: { sheet: ReadySheet }) {
 
 function SourcePanel({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   return (
     <section aria-label="Parametric source">
       <div className="mb-1 flex items-center justify-between">
@@ -321,14 +323,19 @@ function SourcePanel({ text }: { text: string }) {
           variant="ghost"
           size="sm"
           onClick={async () => {
-            await navigator.clipboard.writeText(text);
-            setCopied(true);
+            setCopied(false);
+            setCopyError(false);
+            try {
+              await navigator.clipboard.writeText(text);
+              setCopied(true);
+            } catch { setCopyError(true); }
           }}
         >
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="max-h-80 overflow-auto rounded bg-muted p-2 font-mono text-[11px]" data-testid="build-sheet-source">{text}</pre>
+      {copyError && <p role="alert">Clipboard unavailable. Select the source below to copy it.</p>}
+      <pre tabIndex={0} aria-label="Parametric source" className="max-h-80 overflow-auto rounded bg-muted p-2 font-mono text-[11px]" data-testid="build-sheet-source">{text}</pre>
     </section>
   );
 }

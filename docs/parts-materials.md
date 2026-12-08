@@ -49,3 +49,7 @@ Hunyuan3D-Part stays **blocked** (territory). The segmentation provider is Tripo
 
 ## Not done here
 The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. The design artboards (prompt 8) were not produced.
+
+### Request recovery
+
+A failed replacement-count request displays the server refusal and leaves Apply disabled. Closing the dialog invalidates pending counts; a late response cannot reopen it or replace a changed target. Apply/init requests disable duplicate submissions while pending.

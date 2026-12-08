@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 /** Parts below this confidence are drawn with a dashed outline. */
 export const LOW_CONFIDENCE = 0.5;
 export const REGENERATE_PART_UNAVAILABLE =
-  "Regenerating a single part is unavailable: no provider exposes it yet.";
+  "Part regeneration is not enabled. Regenerate the whole object in Dress mode.";
 
 export interface PartParams {
   name: string;
@@ -148,7 +148,13 @@ export function PartList({
             key={p.id}
             data-testid={`part-row-${p.id}`}
             onMouseEnter={() => onHover?.(p.id)}
-            onMouseLeave={() => onHover?.(null)}
+            onMouseLeave={(event) => {
+              if (!event.currentTarget.contains(document.activeElement)) onHover?.(null);
+            }}
+            onFocus={() => onHover?.(p.id)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onHover?.(null);
+            }}
             className={`flex items-center gap-1 py-1 px-1 ${low ? "border border-dashed" : "border-l-2"} ${selected.includes(p.id) ? "border-primary bg-primary/10" : hovered === p.id ? "bg-muted" : "border-transparent"}`}
           >
             <button

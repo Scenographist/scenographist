@@ -55,8 +55,12 @@ covered in the Workers pool. Deletion closes sockets, deletes the D1 scene/log,
 and clears DO storage; project deletion clears each associated object first.
 
 Provenance is never accepted from client input. Drawn/confirmed boxes are exact.
-Server model-proposed geometry and assets identified by generation_jobs.r2_key
-are visual only. Resizing a generated asset does not certify its geometry.
+Server model-proposed geometry and all mesh assets (including uploads without a
+generation-job record) are visual only. A measured envelope or a resize does
+not certify the attached mesh. Older asset-backed exact labels are repaired on
+the next committed revision, including descendants that are mesh parts; independent
+authored children retain their own provenance. Removing an asset does not
+automatically certify the remaining object. Exact rebuilds use authored geometry.
 
 ## Extension points
 

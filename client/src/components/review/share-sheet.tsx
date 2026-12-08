@@ -83,6 +83,7 @@ export function ShareSheet({
   const [access, setAccess] = useState<"view" | "comment">("comment");
   const [expiry, setExpiry] = useState<keyof typeof EXPIRY>("7d");
   const [password, setPassword] = useState("");
+  const [copied, setCopied] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "working" | "failed">("idle");
   const [error, setError] = useState("");
@@ -102,7 +103,8 @@ export function ShareSheet({
       const url = `${location.origin}${body.path}`;
       setCreated(url);
       setPassword("");
-      await navigator.clipboard?.writeText(url).catch(() => undefined);
+      setCopied(false);
+      if (navigator.clipboard) await navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => undefined);
       setState("idle");
       await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
     } catch (e) {
@@ -111,8 +113,16 @@ export function ShareSheet({
     }
   }
   async function revoke(id: string) {
-    await apiRequest("DELETE", `/api/review-links/${id}`);
-    await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
+    setState("working");
+    setError("");
+    try {
+      await apiRequest("DELETE", `/api/review-links/${id}`);
+      await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
+      setState("idle");
+    } catch (e) {
+      setState("failed");
+      setError(e instanceof Error ? e.message : "Could not revoke link");
+    }
   }
 
   return (
@@ -128,12 +138,12 @@ export function ShareSheet({
         <div className="space-y-4 py-4">
           {!sceneId && (
             <div className="space-y-1">
-              <Label>Scene</Label>
+              <Label htmlFor="share-scene">Scene</Label>
               {scenes.data && scenes.data.length === 0 ? (
                 <p className="text-sm text-muted-foreground">This project has no scenes yet. Create one in Studio first.</p>
               ) : (
                 <Select value={target} onValueChange={setChosen}>
-                  <SelectTrigger data-testid="share-scene">
+                  <SelectTrigger id="share-scene" data-testid="share-scene">
                     <SelectValue placeholder="Choose a scene" />
                   </SelectTrigger>
                   <SelectContent>
@@ -149,9 +159,9 @@ export function ShareSheet({
           )}
           {target && (
             <div className="space-y-1">
-              <Label>Take</Label>
+              <Label htmlFor="share-take">Take</Label>
               <Select value={pickedTake} onValueChange={setTakeId}>
-                <SelectTrigger data-testid="share-take">
+                <SelectTrigger id="share-take" data-testid="share-take">
                   <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Latest take"} />
                 </SelectTrigger>
                 <SelectContent>
@@ -170,9 +180,9 @@ export function ShareSheet({
           )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label>Access</Label>
+              <Label htmlFor="share-access">Access</Label>
               <Select value={access} onValueChange={(v) => setAccess(v as "view" | "comment")}>
-                <SelectTrigger data-testid="share-access">
+                <SelectTrigger id="share-access" data-testid="share-access">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -182,9 +192,9 @@ export function ShareSheet({
               </Select>
             </div>
             <div className="space-y-1">
-              <Label>Expires</Label>
+              <Label htmlFor="share-expiry">Expires</Label>
               <Select value={expiry} onValueChange={(v) => setExpiry(v as keyof typeof EXPIRY)}>
-                <SelectTrigger data-testid="share-expiry">
+                <SelectTrigger id="share-expiry" data-testid="share-expiry">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -209,7 +219,7 @@ export function ShareSheet({
           </div>
           <Button
             className="w-full"
-            disabled={!target || state === "working" || (password.length > 0 && password.length < 4)}
+            disabled={!target || takes.isLoading || !!takes.error || state === "working" || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >
@@ -222,10 +232,13 @@ export function ShareSheet({
           )}
           {created && (
             <div className="space-y-1 rounded border p-2">
-              <p className="text-xs text-muted-foreground">Copied. This is the only time the link is shown.</p>
+              <p className="text-xs text-muted-foreground">{copied ? "Copied. This is the only time the link is shown." : "Link created. Copy or select it before closing this sheet."}</p>
               <div className="flex gap-2">
-                <Input readOnly value={created} data-testid="share-url" />
-                <Button variant="outline" onClick={() => navigator.clipboard?.writeText(created)}>
+                <Input aria-label="Created review link" readOnly value={created} data-testid="share-url" />
+                <Button variant="outline" onClick={() => {
+                  setCopied(false);
+                  if (navigator.clipboard) void navigator.clipboard.writeText(created).then(() => setCopied(true)).catch(() => undefined);
+                }}>
                   Copy
                 </Button>
               </div>
@@ -234,6 +247,8 @@ export function ShareSheet({
         </div>
         <div className="space-y-2">
           <h3 className="text-sm font-medium">Links</h3>
+          {takes.error && <p role="alert">Could not load takes. <Button variant="outline" onClick={() => void takes.refetch()}>Retry takes</Button></p>}
+          {links.error && <p role="alert">Could not load review links. <Button variant="outline" onClick={() => void links.refetch()}>Retry links</Button></p>}
           {links.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
           {links.data?.length === 0 && <p className="text-sm text-muted-foreground">No links yet.</p>}
           <ul className="divide-y border rounded">
@@ -255,7 +270,7 @@ export function ShareSheet({
                   </p>
                 </div>
                 {l.state === "active" && (
-                  <Button size="sm" variant="ghost" onClick={() => revoke(l.id)}>
+                  <Button size="sm" variant="ghost" disabled={state === "working"} onClick={() => revoke(l.id)}>
                     Revoke
                   </Button>
                 )}
