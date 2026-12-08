@@ -19,6 +19,23 @@ A separate build/test dependency follow-up removes the remaining development-tre
 advisories and checks the full dependency tree in CI. Its final merge/CI status
 is recorded in the accompanying #2 issue update; an open PR is not completion.
 
+### Renewed engineering checks
+
+#81/#83/#85 completed the renewed design and asynchronous UI audit; #86 hardened
+brief persistence and evaluation; #90/#91 completed the renewed World boundary
+fixes. #93 merged the SAM host validation/installation/diagnostics fixes with 37
+CPU tests and all seven PR/post-merge checks passing. #94 merged split-progress
+recovery after two failed-before regressions and all seven PR checks; exact
+post-merge evidence is maintained in the #32/#2 issue updates. No paid model
+results or private design artifacts are implied by those checks.
+
+The subsequent MCP audit reproduced an HTTP transport defect: a valid edit with
+an unsupported `MCP-Protocol-Version` executed rather than returning 400. The
+header guard now refuses it before RPC dispatch, including empty/combined header
+values and unsupported GET/DELETE revisions, while preserving authentication,
+both advertised 2025 versions and headerless negotiation. This implements the
+existing protocol's requirement, not new 2026/OAuth/native-client conformance.
+
 | Area / original issues | Verified engineering | Remaining acceptance boundary |
 | --- | --- | --- |
 | Scene foundation #3 | Strict shared document, object hierarchy, metre coordinates, server provenance, D1/DO persistence, revisions, operation history, lock/bounds/overlap validation, authorization and concurrent/live writes | Production deployment is a separate operational action |
@@ -36,7 +53,7 @@ is recorded in the accompanying #2 issue update; an open PR is not completion.
 | Review #19 | Pinned take access, comments/decisions, owner isolation, reviewer sockets, mobile recovery and immediate revocation | AR requires an actual compatible USDZ asset |
 | Handoff #20 | Plans match queued files; private R2 downloads, honest target availability, no generation charges; independent format readers | Native unavailable formats and professional application imports remain unavailable/unverified. Worker peak-memory/long-duration hardware evidence is not invented |
 | MCP #21 | Static-token configured-header clients, tools/schema consistency, scene operations/conflicts, costs, token revocation/rate isolation; truthful activity labels and fresh/polled link state; primary client documentation and supported 2025 server revisions recorded | OAuth discovery/current 2026 protocol and native remote connectors remain a separate engineering/integration follow-up. Token existence is not proof that a professional application is installed or connected |
-| Image layout #22 / SAM #31 | Separate editable visual-only objects; host/adapter/GPU worker, masks/GLB/PLY/poses, signed job-scoped uploads, cancellation/timeouts, pinned dependencies and diagnostics; 19 CPU tests | Gated model permission, real GPU build/lock, reconstruction quality/VRAM/latency/utilization, owner-approved host deployment and price require the actual environment |
+| Image layout #22 / SAM #31 | Separate editable visual-only objects; host/adapter/GPU worker, masks/GLB/PLY/poses, signed job-scoped uploads, cancellation/timeouts, pinned dependencies and diagnostics; 37 CPU tests | Gated model permission, real GPU build/lock, reconstruction quality/VRAM/latency/utilization, owner-approved host deployment and price require the actual environment |
 | Parts/materials #23 / segmentation #32 | Nested stable IDs, transforms/materials/visibility, actual part roots, isolate/explode, palette/history/export assignment, malformed/oversized GLB checks, atomic active-job claim and retries | Tripo API price is sourced; product quote awaits owner choice. Actual paid semantic quality and unavailable confidence are not fabricated. Part regeneration stays honestly disabled; Hunyuan remains ineligible |
 | Build sheets #24 / #33 / custom CAD #41 | Template drawings/exploded views/cut lists/checks/STEP, plus strict custom rectangular parametric specs, explicit dimension grammar, deterministic cuts/repeats, owner preview/export and independent CAD read-back | General natural-language/curved modeling, scene/build-sheet integration and a future kernel/provider host require the recorded architecture/scope choice; no fabrication or structural certification |
 | Experiential/exhibition #47 | Portable zone/route/POI/grid/sequence/equipment schemas, geometry/viewing methods, indicative sourced power and seven handoff files per fixture | Owner choice between compatible optional presets and new disciplines is pending; no breaking enum change or hidden activation. Integrated planning UI/persistence/package contributors are not claimed shipped |
