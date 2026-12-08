@@ -28,6 +28,7 @@ import { formatLength } from "@/lib/units";
 import { apiRequest } from "@/lib/queryClient";
 import {
   breakdownSummary,
+  REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
   type Breakdown,
   type BreakdownRow,
 } from "@shared/breakdown";
@@ -345,15 +346,15 @@ function BreakdownFlow({
     setError("");
     try {
       const keys: string[] = [];
+      if (files.reduce((total, file) => total + file.size, 0) > MAX_REFERENCE_TOTAL_BYTES)
+        throw new Error("Reference images must total at most 15 MB");
       for (const file of files) {
-        if (
-          !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(
-            file.type,
-          )
-        )
-          throw new Error("Use PNG, JPEG, WebP or GIF images");
-        if (file.size > 25 * 1024 * 1024)
-          throw new Error("Reference image exceeds 25 MB");
+        if (!(REFERENCE_IMAGE_TYPES as readonly string[]).includes(file.type))
+          throw new Error("Use PNG, JPEG or WebP images");
+        if (!file.size || file.size > MAX_REFERENCE_IMAGE_BYTES)
+          throw new Error("Each reference image must be non-empty and at most 5 MB");
+      }
+      for (const file of files) {
         const res = await fetch("/api/assets", {
           method: "POST",
           credentials: "include",
@@ -462,7 +463,7 @@ function BreakdownFlow({
                 className="block my-2"
                 type="file"
                 multiple
-                accept="image/png,image/jpeg,image/webp,image/gif"
+                accept={REFERENCE_IMAGE_TYPES.join(",")}
                 disabled={uploading || references.length >= 6}
                 onChange={(e) => void upload(Array.from(e.target.files ?? []))}
               />
@@ -622,19 +623,19 @@ function BreakdownFlow({
                 </label>
               </div>
               <div className="grid lg:grid-cols-[1fr_3fr] gap-4">
-                <div className="border p-3 whitespace-pre-wrap leading-6">
+                <div role="region" aria-label="Brief source" className="border p-3 whitespace-pre-wrap leading-6">
                   {active ? (
                     <>
                       {brief.slice(0, active.start)}
-                      <mark>{brief.slice(active.start, active.end)}</mark>
+                      <mark className="bg-primary/15 text-foreground">{brief.slice(active.start, active.end)}</mark>
                       {brief.slice(active.end)}
                     </>
                   ) : (
                     brief
                   )}
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left">
+                <div role="region" aria-label="Breakdown elements" tabIndex={0} className="overflow-x-auto">
+                  <table className="w-full min-w-[56rem] border-collapse text-left">
                     <thead>
                       <tr>
                         {[
@@ -657,12 +658,14 @@ function BreakdownFlow({
                           key={i}
                           className="border-b"
                           onMouseEnter={() => setHover(i)}
-                          onMouseLeave={() => setHover(null)}
+                          onMouseLeave={(event) => { if (!event.currentTarget.contains(document.activeElement)) setHover(null); }}
                           onFocus={() => setHover(i)}
+                          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHover(null); }}
                         >
                           <td>
                             <Input
                               aria-label={`Element ${i + 1}`}
+                              className="min-w-32"
                               value={row.element}
                               onChange={(e) =>
                                 editRow(i, { element: e.target.value })
@@ -720,7 +723,7 @@ function BreakdownFlow({
                                       })
                                     }
                                   />
-                                  <span className="text-muted-foreground mr-1">
+                                  <span className="text-muted-foreground mr-1 whitespace-nowrap">
                                     {formatLength(row.size[axis])}
                                   </span>
                                 </label>
@@ -730,6 +733,7 @@ function BreakdownFlow({
                           <td>
                             <Input
                               aria-label={`Material ${i + 1}`}
+                              className="min-w-28"
                               value={row.material}
                               onChange={(e) =>
                                 editRow(i, { material: e.target.value })
@@ -739,6 +743,7 @@ function BreakdownFlow({
                           <td>
                             <Input
                               aria-label={`Source ${i + 1}`}
+                              className="min-w-40"
                               value={row.sourcePhrase ?? ""}
                               onChange={(e) =>
                                 editRow(i, {

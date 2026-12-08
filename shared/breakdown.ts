@@ -5,9 +5,12 @@ import {
   MAX_SCENE_OBJECTS,
   type SceneObjectInput,
 } from "./scene";
+export const REFERENCE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const MAX_REFERENCE_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_REFERENCE_TOTAL_BYTES = 15 * 1024 * 1024;
 export const breakdownRowInputSchema = z
   .object({
-    element: z.string().min(1).max(200),
+    element: z.string().trim().min(1).max(200),
     type: z.enum(["set", "prop", "light", "people"]),
     quantity: z.number().int().min(1).max(MAX_SCENE_OBJECTS),
     size: boundsSchema,
