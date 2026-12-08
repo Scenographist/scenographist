@@ -26,7 +26,8 @@ submitted. Screenshots and traces are off.
 The final fixture explicitly emulates a phone with touch and 2× device scale.
 It verifies actual CSS viewport widths, excluding a scaled desktop false pass.
 Stroke samples arrive on rendered frames; controls use standard Playwright
-native touch taps. Control assertions require trusted touch down/up, a trusted
+native touch taps. Stroke injection uses the same default primary contact as
+Playwright taps, with a separate secondary contact for the multi-touch case. Control assertions require trusted touch down/up, a trusted
 click and the original history/pixel result. No DOM click, mouse fallback,
 retry, target-area change or timeout increase is used.
 
@@ -43,7 +44,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 | Additional contacts | A second touch and release cannot draw a palm path, finish the primary stroke or add another undo action |
 | Independent driver | A captured stroke on a plain canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
 
-The current mobile fixture passes **16 local cases (32.9 s)** in bundled Chrome
+The current mobile fixture passes **16 local cases (25.4 s)** in bundled Chrome
 159.0.8154.6 under Node 22.23.4. The unchanged application code passes all
 **434 client tests**. Four TypeScript targets, production build, four privacy
 checks and three security smoke tests passed during implementation; exact final

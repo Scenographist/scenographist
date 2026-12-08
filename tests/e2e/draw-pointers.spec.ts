@@ -9,6 +9,7 @@ test.afterEach(async ({ page }, info) => {
     })));
   }
 });
+// Use CDP's default primary contact (also used by Playwright taps) throughout.
 type Input = "touch" | "pen" | "mouse";
 type Point = [number, number];
 const path: Point[] = [[.15, .2], [.23, .3], [.31, .4], [.4, .35], [.48, .5], [.56, .6], [.64, .55], [.72, .65], [.8, .75]];
@@ -66,7 +67,7 @@ async function pointer(cdp: CDPSession, input: Input, type: "down" | "move" | "u
   if (input === "touch") {
     await cdp.send("Input.dispatchTouchEvent", {
       type: { down: "touchStart", move: "touchMove", up: "touchEnd", cancel: "touchCancel" }[type] as "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
-      touchPoints: type === "up" || type === "cancel" ? [] : [{ ...point, id: 7, radiusX: 1, radiusY: 1, force: .5 }],
+      touchPoints: type === "up" || type === "cancel" ? [] : [{ ...point, id: 0, radiusX: 1, radiusY: 1, force: .5 }],
     });
   } else {
     if (type === "cancel") throw new Error("Use touchCancel or lost capture for cancellation");
@@ -234,9 +235,9 @@ for (const width of [320, 390]) {
     const points = await coordinates(page, path), palm = (await coordinates(page, [[.9, .05]]))[0];
     await pointer(cdp, "touch", "down", points[0]);
     await pointer(cdp, "touch", "move", points[1]);
-    const primary = { ...points[1], id: 7, force: .5 };
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary, { ...palm, id: 8, force: .5 }] });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary, { ...palm, x: palm.x - 10, id: 8, force: .5 }] });
+    const primary = { ...points[1], id: 0, force: .5 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary, { ...palm, id: 1, force: .5 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary, { ...palm, x: palm.x - 10, id: 1, force: .5 }] });
     // CDP touchMove supplies the remaining active contacts; touchEnd ends the sequence.
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary] });
     await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
