@@ -25,6 +25,8 @@ export const gamesSettingsSchema = z
     kitSnap: z.boolean(),
     /** LOD keys per object id, LOD1 first. LOD0 is the object's own asset. */
     lods: z.record(z.string().max(100), z.array(z.string().max(1024)).max(3)),
+    /** Exact source file used to generate each set. Legacy sets are unverified. */
+    lodSources: z.record(z.string().max(100), z.string().max(1024)).default({}),
   })
   .strict();
 export type GamesSettings = z.infer<typeof gamesSettingsSchema>;
@@ -45,14 +47,25 @@ export const defaultGamesSettings: GamesSettings = {
   kitGrid: 4,
   kitSnap: false,
   lods: {},
+  lodSources: {},
 };
 registerSceneSetting("lens-games", gamesSettingsSchema);
-registerSettingAssets("lens-games", (value) =>
-  Object.values((value as GamesSettings).lods).flat(),
-);
+registerSettingAssets("lens-games", (value) => [
+  ...Object.values((value as GamesSettings).lods).flat(),
+  ...Object.values((value as GamesSettings).lodSources ?? {}),
+]);
 export function gamesSettings(scene: Pick<Scene, "settings">): GamesSettings {
   const parsed = gamesSettingsSchema.safeParse(scene.settings["lens-games"]);
   return parsed.success ? parsed.data : defaultGamesSettings;
+}
+/** Unbound or stale LODs remain in history but cannot be previewed/exported. */
+export function verifiedLodKeys(
+  settings: GamesSettings,
+  object: { id: string; asset?: string | null },
+): string[] {
+  return object.asset && settings.lodSources[object.id] === object.asset
+    ? (settings.lods[object.id] ?? [])
+    : [];
 }
 /**
  * Per-platform budgets. The brief names the targets but gives no numbers;
@@ -64,6 +77,16 @@ export const platformBudgets: Record<
   { triangles: number; materials: number; textureMB: number; drawCalls: number }
 > = {
   mobile: { triangles: 300_000, materials: 50, textureMB: 256, drawCalls: 150 },
-  console: { triangles: 5_000_000, materials: 400, textureMB: 2048, drawCalls: 2000 },
-  PC: { triangles: 10_000_000, materials: 800, textureMB: 4096, drawCalls: 4000 },
+  console: {
+    triangles: 5_000_000,
+    materials: 400,
+    textureMB: 2048,
+    drawCalls: 2000,
+  },
+  PC: {
+    triangles: 10_000_000,
+    materials: 800,
+    textureMB: 4096,
+    drawCalls: 4000,
+  },
 };

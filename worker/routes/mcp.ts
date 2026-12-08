@@ -7,10 +7,18 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { rateLimit } from "../middleware/rateLimit";
 import { unauthorized } from "../lib/errors";
-import { handleRpc } from "../services/mcp/server";
+import { handleRpc, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
 
 const mcp = new Hono<AppEnv>();
 mcp.use("/api/mcp", rateLimit("RL_MCP"));
+mcp.use("/api/mcp", async (c, next) => {
+  // The stateless 2025 transport accepts headerless legacy clients, but an
+  // explicit unsupported revision must fail before parsing or dispatching RPC.
+  const version = c.req.header("MCP-Protocol-Version");
+  if (version !== undefined && !SUPPORTED_PROTOCOLS.includes(version))
+    return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP protocol version" } }, 400);
+  await next();
+});
 
 mcp.post("/api/mcp", async (c) => {
   const token = c.get("apiToken");

@@ -14,14 +14,18 @@ def segment(image, processor, prompts, maximum=12):
     for prompt in prompts:
         processor.reset_all_prompts(state)
         out = processor.set_text_prompt(state=state, prompt=prompt)
+        if len(out["masks"]) != len(out["scores"]):
+            raise ValueError("SAM 3 mask and score counts do not match")
         for mask, score in zip(out["masks"], out["scores"]):
             m = mask.detach().cpu().numpy() if hasattr(mask, "detach") else np.asarray(mask)
-            m = m.squeeze()
-            if m.shape != (image.height, image.width):
-                raise ValueError("SAM 3 mask dimensions do not match the image")
+            # Remove the model channel only, preserving one-pixel image axes.
+            if m.ndim == 3 and m.shape[0] == 1:
+                m = m[0]
+            if m.shape != (image.height, image.width) or m.dtype != np.bool_:
+                raise ValueError("SAM 3 must return a binary mask matching the image")
             labels.append(prompt)
             scores.append(float(score))
-            masks.append(m.astype(bool))
+            masks.append(m)
             # Retain only the best distinct masks, rather than all prompts'
             # full-resolution outputs. Bounds CPU memory across concept prompts.
             from handler import validate_masks

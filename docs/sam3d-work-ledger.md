@@ -1,5 +1,49 @@
 # SAM 3D engineering work ledger (#31)
 
+## Renewed audit on main07e1924 (8 December2026)
+
+The existing #50/#53/#68 implementation is preserved. All24 tracked
+`gpu/sam3d` files, issue comments and related PRs were read before editing.
+The pinned source-interface audit and19-test baseline passed again. Public
+metadata for both exact checkpoint revisions still reports manual gates and
+custom licences; no weights or permissions were acquired.
+
+New CPU regressions reproduced mask channel/shape and binary-validation gaps,
+late success after the final upload deadline, GLB chunk overrun acceptance,
+unmanifested/configured-outside weights passing preflight, conda approval/drift
+being ignored, credential-bearing conda transcripts, infinite cost totals and
+unbounded/mis-scoped health checks returning a successful CLI status.
+
+The follow-up fixes these boundaries without changing contract2, shared scene
+schemas, coordinates, signed grants, price rows or provider clearance. Current
+local checks:37 deterministic CPU tests (Python3.9.6 existing environment),
+22 SAM Worker tests, all three TypeScript targets, shell syntax, diff checks
+and exact upstream AST pins passed. [PR93](https://github.com/Scenographist/scenographist/pull/93)
+merged as 6d73941 after all seven PR CI jobs passed. Post-merge
+[main run48018592972](https://github.com/Scenographist/scenographist/actions/runs/48018592972)
+also passed all seven: 37 CPU tests on Python3.11/hash lock, 638 Worker / 160 client /
+3 security tests, all TypeScript targets/build/audit zero, static BuildKit and
+independent export/CAD/MVR checks, plus 33 Chromium cases/three intentional skips
+(6.7 min). The skips are two optional external assets and the opt-in hardware
+observation. Static BuildKit is not a full CUDA build or reconstruction.
+
+GPU verify mode now requires six owner-approved files and replays/compares
+hashed conda artifacts as well as the pip freeze. No approved GPU lock was
+fabricated. Model manifests cover all non-cache snapshot files, reject links,
+and bind configured paths to the verified inventory. Health output has byte
+and idle-read limits plus a cooperative between-chunk deadline; it is not a
+hard interrupt of an arbitrarily slow socket or proof of model readiness.
+
+External gates remain owner checkpoint access, Linux/CUDA build and complete
+approved GPU lock, actual inference/quality/VRAM/latency/utilization evidence,
+host deployment/credentials, measured pricing and provider enablement. No
+compatible NVIDIA runtime or Docker daemon exists locally. No paid job,
+provisioning, gated acceptance, secrets exposure or false GPU result occurred.
+The [issue31 evidence](https://github.com/Scenographist/scenographist/issues/31#issuecomment-7510593389)
+records the external checks still outstanding. The earlier record below is history.
+
+## Previous implementation record
+
 Current task: harden the proposed implementation in PR #50 in an isolated
 checkout/branch `codex/sam3d-deployment-hardening`, based on PR #50 head
 `4d60d9f38d4aa2ebb797f04a33ca2b3d63c4aa05`. No other session's checkout changed.

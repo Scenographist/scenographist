@@ -62,7 +62,7 @@ export function scheduleRows(objects: SceneObject[]): ScheduleRow[] {
 export function scheduleCsv(rows: ScheduleRow[], scene?: Pick<Scene,'settings'>) {
   const cell = (v: string | number | null) => {
     const s = v === null ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const dimension = (v: number) => v !== 0 && Math.abs(v) < 0.001 ? String(v) : v.toFixed(3);
   return [

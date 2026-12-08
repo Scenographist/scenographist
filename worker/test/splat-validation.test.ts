@@ -61,3 +61,20 @@ it("serves byte ranges and returns 416 for unsatisfiable ranges without a server
   const response=await requestAs(user,`/api/assets/${key}`,{headers:{Range:'bytes=100-200'}});
   expect(response.status).toBe(416);expect(response.headers.get('Content-Range')).toBe('bytes */64');
 });
+
+
+it("requires Gaussian fields to belong to the PLY vertex element", () => {
+  const fields = 'property float x\nproperty float y\nproperty float z\nproperty float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\n';
+  const valid = `ply\nformat ascii 1.0\nelement vertex 10\n${fields}end_header\n`;
+  expect(plyPointCount(strToU8(valid))).toBe(10);
+  expect(plyPointCount(strToU8(valid.replace('element vertex 10', 'element vertex 10  ')))).toBe(10);
+  expect(plyPointCount(strToU8(valid.replace('property float opacity', 'element unrelated 10\nproperty float opacity')))).toBeNull();
+  expect(plyPointCount(strToU8(valid.replace('property float opacity', 'element  unrelated\t10\nproperty float opacity')))).toBeNull();
+  expect(plyPointCount(strToU8(valid.replace('property float opacity', 'element unrelated nope\nproperty float opacity')))).toBeNull();
+  expect(plyPointCount(strToU8(valid.replace('element vertex 10', 'comment end_header is below\nelement vertex 10')))).toBe(10);
+});
+
+it("rejects duplicate PLY vertex declarations even if the first has zero points", () => {
+  const header = 'ply\nformat ascii 1.0\nelement vertex 0\nelement vertex 10\nproperty uint packed_position\nproperty uint packed_rotation\nproperty uint packed_scale\nproperty uint packed_color\nend_header\n';
+  expect(plyPointCount(strToU8(header))).toBeNull();
+});

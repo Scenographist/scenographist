@@ -46,6 +46,15 @@ Conclusion used for this implementation:
 (202, no body), `ping`, `tools/list`, `tools/call`. Batches are not accepted
 (removed in 2025-06-18).
 
+An explicit `MCP-Protocol-Version` HTTP header must name `2025-06-18` or
+`2025-03-26`. Unsupported, empty or combined values return HTTP400 before RPC
+dispatch, including on GET/DELETE. Authentication and rate limits run first.
+Headerless legacy clients remain accepted, following the stateless fallback in
+the [advertised transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#protocol-version-header).
+The initialize body's version negotiation remains separate: a newer client
+without an unsupported HTTP header receives the supported server revision and
+can decide whether to proceed. This guard adds no 2026/OAuth conformance claim.
+
 ### Tools
 
 `tools/list` is built from the #11 registry in `shared/scene-tools.ts`: `move`,

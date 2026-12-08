@@ -46,10 +46,15 @@ export function constructCadPart(raw:unknown){
  const spec=cadPartSchema.parse(raw),ids=new Set<string>(),solids:CadSolid[]=[];
  for(const component of spec.components){
   if(ids.has(component.id))throw new Error('Component IDs must be unique');ids.add(component.id);
-  let pieces=[bounds({x:0,y:0,z:0},component.size)];
+  const body=bounds({x:0,y:0,z:0},component.size);
+  let pieces=[body];
   for(const cut of component.subtract){
    const hole=bounds(cut.center,cut.size);
    if(!pieces.some(piece=>intersection(piece,hole)))throw new Error(`Cut does not intersect remaining geometry: ${component.id}`);
+   // Measure the opening in the component, not an oversized cutting tool.
+   // Use the original body: prior cuts split pieces along artificial seams.
+   const opening=intersection(body,hole)!;
+   if(opening.min.some((n,i)=>opening.max[i]-n+EPS<spec.minimumFeature))throw new Error(`Cut feature below minimum size: ${component.id}`);
    pieces=pieces.flatMap(piece=>subtract(piece,hole));
    if(pieces.length>MAX_CAD_SOLIDS)throw new Error('CAD solid budget exceeded');
   }

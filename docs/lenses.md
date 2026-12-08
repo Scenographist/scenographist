@@ -145,20 +145,24 @@ snap, and LOD keys per object.
   at run speed are reported.
 - **Budget strip:** triangles, materials, texture memory and draw calls for
   the target platform. Measured in the browser from loaded geometry.
-- **Per-object budget:** every object with an asset, over budget first. Its
-  triangle count is the one dress stored on the object's latest current job
-  (`triangleCount` on `GET /api/scenes/:id/jobs`), so it matches the queue
-  and Dress; until dress has measured it, the browser's count, and "not yet
-  measured" before the model loads. Each object's share is the platform's
-  triangle budget split evenly across these objects. Each row has its
-  provenance tag and a "Make LODs" action.
-- **LODs:** "Make LODs" simplifies the selected generated model in the
-  browser to half, a quarter and an eighth of its triangles, uploads each GLB
-  and stores the keys. The slider previews a level beside the original. Its
-  readout is the triangle count measured from the loaded file (LOD 0 from
-  the viewport's own count), with the halving target beside it. The
-  simplifier does not hit its target exactly. The "LODs made" notice also
-  reports measured counts.
+- **Per-object budget:** every object with an asset, over budget first. The
+  full current source file is measured with instance multiplicity, independently
+  of placeholders or hidden part roots. This fresh measurement wins over a
+  stored count from a succeeded job with the same asset key; otherwise the row
+  says "not yet measured". Studio corrects older stored counts when needed.
+  Each object's share is the platform's budget split evenly across these objects.
+- **LODs:** static attribute-aware Meshopt simplification targets half, a
+  quarter and an eighth of source triangles within a fixed approximate error
+  bound. Targets may be missed or levels identical. Each exported GLB is decoded
+  with Studio's configured Draco/Meshopt/KTX2 pipeline and measured before saving.
+  Actual file/geometry bytes and processing times are shown; smaller topology
+  can mean larger files. Unsupported features, including KTX2 texture export,
+  are explicitly refused. Source geometry and provenance remain unchanged.
+  The slider previews uploaded levels using the original source scale, with
+  measured counts beside targets. Saved LODs are bound to the exact source asset;
+  legacy/unbound or replaced-source sets require remaking before preview/export.
+  Cancellation, scene/revision changes and resource disposal are covered by
+  [the LOD validation record](s08-lod-geometry.md).
 - **Kit:** objects sharing an asset, or the same kind and size to the
   centimetre, are grouped with counts. With kit snap on, the move gizmo snaps
   to the grid; "Snap selected" snaps positions in X and Z.

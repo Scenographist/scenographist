@@ -37,21 +37,24 @@ metre-true. The adapter now stores `metricScale` and `groundOffset` from
 `assets.splats.semantics_metadata`. Out-of-range values are dropped rather than
 guessed. `flipY: true` is also stored.
 
-`worldFrameGroup` builds one group for each world. It sets the floor at the scene
-floor plus the ground offset, applies uniform scale by the metric scale, and
-rotates 180° about X when `flipY` is set. The splat and the collider are both
-children of this group, so the collider wireframe lines up with the splat.
+`worldFrameGroup` applies uniform metric scale, subtracts the ground offset in
+raw coordinates and then rotates 180° about X when `flipY` is set. This makes the
+translation positive with the flip on and negative with it off. The splat and
+collider share this transform; actual provider collider alignment remains an
+external acceptance check.
 
 These fields are optional in the params schema, so worlds stored earlier stay
 valid; they read as scale 1, offset 0 and flip on.
 
-**Source of the convention.** The World API reference could not be read, because
-docs.worldlabs.ai is blocked from the build container. The convention comes from
-two public integrations: image-blaster's `SplatRenderer`/`WorldCollider`
-(three.js and Spark: group `position=[0, ground_plane_offset, 0]`,
-`rotation=[π,0,0]`, `scale=metric_scale_factor`) and Mixar's Blender importer
-(180° about X for Marble SPZ). Check it against a real World API world when the
-key is set.
+**Primary convention verified on 2026-12-08.** The [official third-party rendering
+guide](https://docs.worldlabs.ai/api/rendering-spz) specifies centre × metric scale,
+then y minus ground offset, then renderer-axis conversion; linear Gaussian sizes
+receive scale only. Spark handles decoded linear sizes before the shared group
+transform. Earlier integrations informed the original implementation while the
+primary page was inaccessible; this audit supersedes that source limitation.
+A new regression reproduced a 0.6 m ground error with flip off, scale 2 and offset
+0.3 m. Both flip settings now match the documented formula. No live provider
+output is substituted by this analytic test.
 
 ## Clip box
 
@@ -115,7 +118,7 @@ All 16 checks passed:
 
 - **A real World API world.** Generation, the orientation and placement of a Marble SPZ, and collider alignment all need `WORLDLABS_API_KEY` and paid credits, which were not used.
 - **Point budgets on a phone GPU.** They have not been measured on one; SwiftShader is not representative.
-- **Claude Design prompt 5 artboards.** These need the owner's Design project.
+- **Design evidence.** Prompt 5 was subsequently produced in the authorized private Design project. Private artboard URLs and exports are not published in this repository. This is no longer a missing-artboard blocker.
 
 ## S07 integration regression
 
@@ -140,9 +143,9 @@ tests cover shared/isolate ownership, failed decode, cleanup during decoding and
 collider parsing after cleanup. The inspector also refuses generation while its
 price is unavailable and reports malformed upload responses instead of hanging.
 
-Real World Labs output/placement, a physical phone GPU benchmark and the original
-prompt-5 design deliverables still require the separate acceptance evidence
-listed above. No paid request or production provisioning was used for this check.
+Real World Labs output/placement and a physical phone GPU benchmark still
+require the separate acceptance evidence listed above. Prompt 5 design
+deliverables were subsequently completed privately, as recorded above. No paid request or production provisioning was used for this check.
 
 ## Scan transfer recovery (#12 follow-up)
 
@@ -192,3 +195,106 @@ product pricing. See [provider register](providers.md#world-labs) for current
 pricing, commercial terms and the announced service retirement. The source's
 metric fields are verified; actual World Labs output alignment remains a live
 acceptance dependency. No provider replacement is silently selected.
+
+
+## Renewed lifecycle and validation audit (2026-12-08)
+
+Both #43 and #46 are merged. This follow-up preserves their unique placement,
+outliner and Dress routing fixes. S08's separate #87–#89 provider job, generation
+ordering and full provider-output validation work is not duplicated here.
+
+Reproduced regressions and fixes:
+
+- A rotated World rotated its scene-space clip centre a second time. Both the
+  outline and the SDF now retain scene-space centre, size and orientation inside
+  the world's flipped/scaled frame. Matrix tests combine a 90° yaw, 2× metric
+  scale and 0.3 m ground offset. These are deterministic transform checks, not
+  evidence of alignment against an actual Marble output.
+- Hiding a World left its asset request running. Each mount now owns an abortable
+  authenticated fetch and passes a stream to Spark. Removal/navigation aborts
+  splat and collider transfers. The bridge closes at cancellation/error because
+  Spark's next-chunk callback expects EOF; transport errors are retained and
+  partial data is never reported as loaded. Parsing already in flight is disposed
+  after it settles. Spark does not expose a hard cancellation interface for its
+  CPU LOD builder, so aborting download is not a claim of immediate termination
+  of an already-running build.
+- Replacing collider materials with wireframe released GPU textures but leaked
+  native ImageBitmaps. The shared owned-texture disposer closes them once.
+- PLY header checks incorrectly accepted Gaussian fields from another element.
+  Only vertex fields count, and `end_header` must be a complete header line.
+  A follow-up tokenizes element declarations so renderer-supported spacing does
+  not hide an element boundary; malformed declarations and duplicate vertex
+  elements are rejected even when the first declares zero points. Chromium also loads a header-only whitespace variant
+  of the CC0 PLY; its binary point payload remains unchanged.
+  This remains a bounded container/header check, not complete point validation.
+- A cached estimate survived a failed refresh and still enabled Generate.
+  Generate and Retry now require a successful completed estimate refresh, with
+  an explicit Retry estimate action. Failed reads do not say prices are absent.
+  Retry shows the current quote for the failed job's quality. Failed reference
+  uploads are caught; an earlier reference is cleared before replacement.
+- Spark's LOD-only output has zero base-array splats while still rendering its
+  LOD data. The legend now reports LOD readiness and the server-recorded source
+  count separately. Known files within budget skip unnecessary LOD construction.
+  The renderer target controls selection, not full source download or memory.
+
+The provider controls show the official retirement notice without selecting or
+activating a replacement. Current commercial terms, API contracts, billing units
+and product/provider price separation remain in [the provider register](providers.md#world-labs-world-api).
+No live provider calls, paid requests, provisioning or new terms acceptance were
+performed.
+
+### Reproduce
+
+```sh
+npm ci
+npm run check
+npm test
+npm run test:e2e -- tests/e2e/world-validation.spec.ts tests/e2e/gltf-decoders.spec.ts
+# Opt-in, current desktop renderer only; default CI skips this observation.
+WORLD_LAYER_BENCHMARK=1 npm run test:e2e -- tests/e2e/world-benchmark.spec.ts
+```
+
+The application limit is 104,857,600 bytes (100 MiB). Cloudflare's request limit
+is determined by the domain plan; [current platform limits](https://developers.cloudflare.com/workers/platform/limits/)
+list 100 MB for Free/Pro and 200 MB for Business. Local R2 streaming tests do not
+verify the deployed edge boundary or prove the account's domain plan. Validate
+that boundary on the owner's authorized deployment before advertising it.
+
+### Remaining acceptance evidence
+
+- An existing legitimately reusable World API SPZ plus its collider and semantics
+  metadata, with permission to test, or an explicitly authorized live generation:
+  actual provider orientation, scale, ground and collider alignment remain open.
+- Physical phone GPU tests and representative production-size captured worlds.
+  Desktop phone-size emulation is not a phone GPU benchmark. GPU resident memory
+  was not measured. Existing point budgets remain provisional.
+- An owner decision about the retiring World API and any replacement's independent
+  terms, credentials, billing and schema. Local scan support is independent.
+- The initial benchmark's degenerate repeated-centre workload stalled in Spark's
+  Tiny LoD builder for 90 seconds. Its failure is retained in the work ledger;
+  a spatial grid is used for useful synthetic observations. This does not prove
+  all malformed or adversarial LOD inputs terminate promptly.
+
+
+### Available desktop GPU observation
+
+[Recorded observations](world-budget-observations-2026-12-08.json) retain source
+hashes, bytes, canvas sizes, readiness timing, all four displayed FPS samples and
+actual WebGL renderer metadata. The 11-case local run used Chromium with ANGLE
+Metal on Apple M3 Pro. Readiness is upload + registration + decoder readiness,
+not a separate GPU-upload or production-network latency measurement. FPS samples
+begin after 2.25 seconds of settling and cover only the current fixed camera.
+
+| Workload | Source points | Bytes | Canvas | Readiness | Four displayed FPS samples |
+|---|---:|---:|---|---:|---|
+| Unchanged CC0 cat SPZ | 105,128 | 1,997,316 | 650 × 426 | 275 ms | 60, 60, 60, 60 |
+| Synthetic grid, phone-size desktop emulation | 150,000 | 4,800,000 | 390 × 200 | 201 ms | 23, 22, 22, 22 |
+| Synthetic grid, Draft | 500,000 | 16,000,000 | 650 × 426 | 438 ms | 11, 11, 11, 11 |
+| Synthetic grid, reduced LOD target 500k | 1,000,000 | 32,000,000 | 650 × 426 | 2,083 ms | 7, 7, 7, 7 |
+
+The grid preserves ten fixture covariances/colours at generated positions; it is
+not a captured environment or a claim of equivalent real-world rendering cost.
+The poor larger-grid frame rates do not establish a production-ready budget.
+The renderer target is not an exact aggregate point or resident-memory cap.
+Physical-phone, representative production-world and sustained camera-motion
+benchmarks remain outstanding. No GPU memory value is invented (`null`).

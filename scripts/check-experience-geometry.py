@@ -1,0 +1,94 @@
+"""Independent stdlib readback of five offline prototypes, not application compatibility."""
+import csv
+import json
+import math
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+# Authored analytical oracles, not measured from the generated files.
+EXPECTED = {
+    "museum": ([18], 16, 240),
+    "immersive-installation": ([18, 18], 112, 400),
+    "exhibition": ([8], 20, 130),
+    "festival": ([36, 36], 200, 1200),
+    "experiential-retail": ([14.5], 18, 120),
+}
+
+
+def invalid_constant(value):
+    raise ValueError("Nonfinite JSON number")
+
+
+def read_json(path):
+    return json.loads(path.read_text(), parse_constant=invalid_constant)
+
+
+def verify(root):
+    for name, (lengths, allocated, venue) in EXPECTED.items():
+        directory = root / ("authored-" + name)
+        data = read_json(directory / "geometry-analysis.json")
+        assert data["version"] == 1 and data["units"] == "m"
+        assert [r["lengthM"] for r in data["journeys"]["routes"]] == lengths
+        utilization = data["exhibition"]["utilization"]
+        assert utilization["allocatedAreaM2"] == allocated
+        assert utilization["venueAreaM2"] == venue
+        assert math.isclose(utilization["fraction"], allocated / venue, abs_tol=1e-12)
+        assert data["av"]["surface"]["areaM2"] == 9
+        assert data["av"]["projection"]["distanceRangeM"] == {"min": 4.8, "max": 8}
+        assert data["av"]["led"]["resolution"] == {"width": 1536, "height": 1024}
+        assert data["av"]["led"]["inputEvidence"]["kind"] == "explicit-input"
+        layout = read_json(directory / "exhibition-layout.json")
+        assert layout["units"] == "m" and len(layout["zones"]) == 3
+        assert layout["indicativePower"]["knownRatedWatts"] == 0
+        assert layout["indicativePower"]["unknownItems"] == 4
+        for filename, count in [("graphics.csv", 1), ("av-equipment.csv", 2), ("installation-components.csv", 4), ("experience-zones.csv", 3), ("visitor-routes.csv", len(lengths))]:
+            with (directory / filename).open(newline="") as stream:
+                rows = list(csv.DictReader(stream, strict=True))
+            assert len(rows) == count and all(None not in row for row in rows)
+            if filename in ["graphics.csv", "av-equipment.csv", "installation-components.csv"]:
+                assert all(row["Rated W (indicative)"] == "" and row["Power source"] == "unknown" for row in rows)
+            if filename == "visitor-routes.csv":
+                assert [float(row["Distance (m)"]) for row in rows] == lengths
+            if filename == "installation-components.csv":
+                assert {row["Object ID"] for row in rows} == {"graphic", "screen", "speaker", "stand"}
+                assert next(r for r in rows if r["Object ID"] == "screen")["Provenance"] == "visual only"
+        assert "no fire" in (directory / "README.txt").read_text()
+    return {"fixtures": 5, "jsonFiles": 10, "csvFiles": 25, "readmeFiles": 5, "failures": 0}
+
+
+def self_test(root):
+    # Ensure plausible but wrong geometry, units and invented known power fail.
+    for change in ["area", "units", "power", "missing"]:
+        with tempfile.TemporaryDirectory(prefix="experience-negative-") as temp:
+            copy = Path(temp) / "results"
+            shutil.copytree(root, copy)
+            directory = copy / "authored-museum"
+            if change in ["area", "units"]:
+                target = directory / "geometry-analysis.json"
+                data = read_json(target)
+                if change == "area":
+                    data["exhibition"]["utilization"]["allocatedAreaM2"] += 1
+                else:
+                    data["units"] = "ft"
+                target.write_text(json.dumps(data))
+            elif change == "power":
+                target = directory / "graphics.csv"
+                target.write_text(target.read_text().replace('"unknown"', '"manufacturer"'))
+            else:
+                (directory / "graphics.csv").unlink()
+            try:
+                verify(copy)
+            except (AssertionError, ValueError, FileNotFoundError):
+                continue
+            raise AssertionError("Negative control was accepted: " + change)
+    return 4
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    result = verify(root)
+    if "--self-test" in sys.argv[2:]:
+        result["rejectedNegativeControls"] = self_test(root)
+    print(json.dumps(result))

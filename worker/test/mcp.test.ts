@@ -111,6 +111,48 @@ describe("MCP authentication", () => {
 });
 
 describe("MCP protocol", () => {
+  it("refuses unsupported HTTP protocol versions before executing scene tools", async () => {
+    const before = await sceneJson(user);
+    const commands = await count("scene_commands"), takes = await count("takes");
+    for (const version of ["2026-07-28", "2025-11-25", "2024-11-05", "invalid", "", "2025-06-18, 2025-03-26"]) {
+      const init = json("POST", { jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "move", arguments: { sceneId, id: "truss", position: { x: 0, y: 7.5, z: 0 } },
+      } });
+      const headers = new Headers(init.headers);
+      headers.set("MCP-Protocol-Version", version);
+      const res = await requestWithBearer(token, "/api/mcp", { ...init, headers });
+      expect(res.status, version || "empty header").toBe(400);
+      expect((await res.json()) as any).toMatchObject({ error: { message: "Unsupported MCP protocol version" } });
+    }
+    expect(await sceneJson(user)).toEqual(before);
+    expect(await count("scene_commands")).toBe(commands);
+    expect(await count("takes")).toBe(takes);
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("checks protocol headers on GET and DELETE while preserving authentication", async () => {
+    for (const method of ["GET", "DELETE"]) {
+      const headers = { "MCP-Protocol-Version": "unsupported" };
+      expect((await requestWithBearer(token, "/api/mcp", { method, headers })).status).toBe(400);
+      expect((await request("/api/mcp", { method, headers })).status).toBe(401);
+      expect((await requestWithBearer(token, "/api/mcp", { method, headers: { "MCP-Protocol-Version": "2025-06-18" } })).status).toBe(405);
+    }
+  });
+
+  it("keeps both advertised HTTP revisions and headerless legacy negotiation", async () => {
+    for (const version of ["2025-06-18", "2025-03-26"]) {
+      const init = json("POST", { jsonrpc: "2.0", id: 1, method: "ping" });
+      const headers = new Headers(init.headers);
+      headers.set("MCP-Protocol-Version", version);
+      const res = await requestWithBearer(token, "/api/mcp", { ...init, headers });
+      expect(res.status).toBe(200);
+      expect((await res.json()) as any).toMatchObject({ result: {} });
+    }
+    expect((await rpc(token, "ping")).status).toBe(200);
+    const init = await rpc(token, "initialize", { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "newer client", version: "1" } });
+    expect((await init.json()) as any).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+  });
+
   it("lists the #11 registry: same names and input schemas, plus sceneId", async () => {
     const init = (await (
       await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })

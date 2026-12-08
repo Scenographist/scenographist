@@ -1,0 +1,150 @@
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { smoke } from "./smoke";
+import { prepareLocal } from "./local";
+const temporary = mkdtempSync(
+  join(tmpdir(), "scenographist-deployment-smoke-"),
+);
+let child: ReturnType<typeof spawn> | undefined,
+  exited = false;
+let stage = "initialize";
+try {
+  const prepared = prepareLocal(process.cwd(), temporary),
+    state = join(temporary, ".wrangler/state"),
+    restored = join(temporary, "restored");
+  const exec = promisify(execFile);
+  async function wrangler(args: string[]) {
+    return exec(
+      process.execPath,
+      [prepared.wrangler, ...args, "--config", prepared.configPath],
+      {
+        cwd: temporary,
+        env: { ...prepared.env, CI: "1" },
+        maxBuffer: 1024 * 1024,
+      },
+    );
+  }
+  await wrangler([
+    "d1",
+    "migrations",
+    "apply",
+    "DB",
+    "--local",
+    "--persist-to",
+    state,
+  ]);
+  await wrangler([
+    "d1",
+    "execute",
+    "DB",
+    "--local",
+    "--persist-to",
+    state,
+    "--command",
+    "CREATE TABLE deployment_smoke_witness(value TEXT NOT NULL); INSERT INTO deployment_smoke_witness VALUES ('roundtrip-known');",
+  ]);
+  const snapshot = join(temporary, "backup.sql");
+  stage = "export";
+  await wrangler(["d1", "export", "DB", "--local", "--output", snapshot]);
+  stage = "restore";
+  await wrangler([
+    "d1",
+    "execute",
+    "DB",
+    "--local",
+    "--persist-to",
+    restored,
+    "--file",
+    snapshot,
+  ]);
+  stage = "readback";
+  const proof = await wrangler([
+    "d1",
+    "execute",
+    "DB",
+    "--local",
+    "--persist-to",
+    restored,
+    "--command",
+    "SELECT value FROM deployment_smoke_witness",
+    "--json",
+  ]);
+  const parsed = JSON.parse(proof.stdout);
+  if (
+    parsed[0]?.results?.length !== 1 ||
+    parsed[0].results[0].value !== "roundtrip-known"
+  )
+    throw new Error();
+  console.log(
+    "Local D1 export/restore preserved the exact witness row. This is not a remote or full D1/R2/Durable Object disaster-recovery exercise.",
+  );
+  stage = "runtime";
+  const portServer = createServer();
+  portServer.listen(0, "127.0.0.1");
+  await once(portServer, "listening");
+  const address = portServer.address();
+  if (!address || typeof address === "string") throw new Error();
+  const port = address.port;
+  await new Promise<void>((done) => portServer.close(() => done()));
+  child = spawn(
+    process.execPath,
+    [
+      prepared.wrangler,
+      "dev",
+      "--local",
+      "--config",
+      prepared.configPath,
+      "--persist-to",
+      restored,
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--inspector-port",
+      "0",
+    ],
+    { cwd: temporary, env: prepared.env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  child.stdout?.resume();
+  child.stderr?.resume();
+  child.once("exit", () => {
+    exited = true;
+  });
+  const started = Date.now();
+  let ready = false;
+  while (!exited && Date.now() - started < 90_000) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+        signal: AbortSignal.timeout(1000),
+      });
+      await response.body?.cancel();
+      if (response.ok) {
+        ready = true;
+        break;
+      }
+    } catch {}
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  if (!ready) throw new Error();
+  await smoke(`http://127.0.0.1:${port}`, "development");
+  console.log(
+    "Local compiled Worker smoke passed against restored local D1: health environment, anonymous API denial and SPA. AI/remote credentials/bindings were excluded.",
+  );
+} catch {
+  console.error(
+    `ERROR LOCAL_SMOKE: Local stage ${stage} failed; raw process details are suppressed.`,
+  );
+  process.exitCode = 1;
+} finally {
+  if (child && !exited) {
+    const ended = once(child, "exit");
+    child.kill("SIGTERM");
+    await ended;
+  }
+  rmSync(temporary, { recursive: true, force: true });
+}

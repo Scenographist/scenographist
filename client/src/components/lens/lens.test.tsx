@@ -268,7 +268,7 @@ it("games: per-object budget uses dress's stored triangle count, over budget fir
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
-      new Response(JSON.stringify({ sceneId: "s", title: "t", summary: {}, jobs: [{ objectId: "big", status: "succeeded", superseded: false, triangleCount: 400000, createdAt: "2026-12-04T12:00:00Z" }] })),
+      new Response(JSON.stringify({ sceneId: "s", title: "t", summary: {}, jobs: [{ objectId: "big", status: "succeeded", supersededBy: null, assetKey: "users/u/models/big.glb", triangleCount: 400000, createdAt: "2026-12-04T12:00:00Z" }] })),
     ),
   );
   const gen = (id: string) => obj({ id, kind: "box", name: id, asset: `users/u/models/${id}.glb`, provenance: "visual only", status: "draft" });

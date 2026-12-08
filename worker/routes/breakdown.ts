@@ -118,11 +118,12 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     c.json(response(await readBreakdown(c.env, c.req.param("id"), c.get("userId")))),
   );
   routes.patch("/api/breakdowns/:id", async (c) => {
-    const current = await ownedBreakdown(
+    const record = await ownedRecord(
       c.env.DB,
       c.req.param("id"),
       c.get("userId"),
     );
+    const current = toBreakdown(record);
     if (current.status !== "draft")
       throw new ApiError(409, "Only a draft breakdown can be edited");
     const body = await parseBody(
@@ -144,7 +145,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         );
       }
     const update = await c.env.DB.prepare(
-      "UPDATE breakdowns SET rows=?,header=?,updated_at=? WHERE id=? AND user_id=? AND status='draft'",
+      "UPDATE breakdowns SET rows=?,header=?,updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
     )
       .bind(
         JSON.stringify(rows),
@@ -152,6 +153,8 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         new Date().toISOString(),
         current.id,
         c.get("userId"),
+        record.rows,
+        record.header,
       )
       .run();
     if (!update.meta.changes)

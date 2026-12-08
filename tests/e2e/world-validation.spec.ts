@@ -85,10 +85,16 @@ test('loads all five real splat formats through authenticated local R2 and Studi
   await fixtureOwner(context,'world');
   // One owner, independent projects/scenes. Avoid exhausting the production
   // registration rate limit when this runs after the full browser suite.
-  for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(fixture.file,async()=>{
+  for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ply',points:10,whitespace:true},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(`${fixture.file}${'whitespace' in fixture ? ' with element whitespace' : ''}`,async()=>{
   const project=await(await context.request.post('/api/projects',{data:{title:fixture.file,category:'stage-design',chatType:'concept'}})).json();
   const scene=await(await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:fixture.file}})).json();
-  const bytes=await readFile(`tests/fixtures/world/${fixture.file}`), started=performance.now();
+  const original=await readFile(`tests/fixtures/world/${fixture.file}`), started=performance.now();
+  let bytes=original;
+  if ('whitespace' in fixture) {
+    const line=Buffer.from('element vertex 10\n'), offset=original.indexOf(line);
+    expect(offset).toBeGreaterThan(0);
+    bytes=Buffer.concat([original.subarray(0,offset),Buffer.from('element  vertex\t10  \n'),original.subarray(offset+line.length)]);
+  }
   const uploaded=await context.request.put(`/api/worlds/scans/upload?filename=${fixture.file}`,{data:bytes,headers:{'Content-Type':'application/octet-stream','Content-Length':String(bytes.length)}});
   expect(uploaded.status()).toBe(201);const {key}=await uploaded.json();
   const registered=await context.request.post(`/api/scenes/${scene.id}/worlds/scans`,{data:{key,pointCount:1,name:fixture.file}});
@@ -99,8 +105,39 @@ test('loads all five real splat formats through authenticated local R2 and Studi
   await expect(page.getByLabel('Viewport legend')).toContainText(`${fixture.points.toLocaleString('en-US')} splats loaded`,{timeout:30000});
   await expect(page.getByLabel('Scene viewport').getByText(/fps/).last()).toContainText('tris');
   await page.getByLabel('Scene viewport').locator('canvas').hover();await page.mouse.wheel(0,-650);
-  await info.attach('world-format-result',{body:JSON.stringify({file:fixture.file,points:fixture.points,bytes:bytes.length,uploadAndRenderMs:performance.now()-started,stats:await page.getByLabel('Scene viewport').getByText(/fps/).last().textContent(),renderer:'Chromium desktop; not a physical phone benchmark'}),contentType:'application/json'});
+  await info.attach('world-format-result',{body:JSON.stringify({file:fixture.file,variant:'whitespace' in fixture?'element-whitespace':'original-fixture',points:fixture.points,bytes:bytes.length,uploadAndRenderMs:performance.now()-started,stats:await page.getByLabel('Scene viewport').getByText(/fps/).last().textContent(),renderer:'Chromium desktop; not a physical phone benchmark'}),contentType:'application/json'});
   await info.attach('world-format',{body:await page.screenshot(),contentType:'image/png'});
   expect(errors).toEqual([]);
   });
+});
+
+test('stops an in-flight splat transfer when its world is hidden', async ({ page, context }) => {
+  await fixtureOwner(context, 'world-transfer-lifecycle');
+  const api = context.request;
+  const project = await (await api.post('/api/projects', { data: { title: 'World transfer cancellation', category: 'stage-design', chatType: 'concept' } })).json();
+  const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'World transfer cancellation' } })).json();
+  const bytes = await readFile('tests/fixtures/world/sample.spz');
+  const upload = await api.put('/api/worlds/scans/upload?filename=cancel-load.spz', { data: bytes });
+  expect(upload.status()).toBe(201);
+  const { key } = await upload.json();
+  const world = await (await api.post(`/api/scenes/${scene.id}/worlds/scans`, { data: { key } })).json();
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  let held = false, cancelled = false, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await context.route(`**/api/assets/${key}`, async route => {
+    held = true;
+    await gate;
+    await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: bytes }).catch(() => {});
+  });
+  page.on('requestfailed', request => { if (request.url().includes(key)) cancelled = true; });
+  try {
+    await page.goto(`/studio/${scene.id}`);
+    await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+    await expect.poll(() => held).toBe(true);
+    const current = await (await api.get(`/api/scenes/${scene.id}`)).json();
+    expect((await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: current.revision, ops: [{ type: 'set visible', id: world.id, visible: false }] } })).status()).toBe(200);
+    await expect.poll(() => cancelled, { timeout: 2500 }).toBe(true);
+    await expect(page.getByLabel('Viewport legend').getByText(/splats loaded/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { release(); }
 });

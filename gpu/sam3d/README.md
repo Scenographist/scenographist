@@ -32,6 +32,12 @@ the manifest hashes files but does not authenticate their source. Any external
 backbone assets referenced by the pipeline must also be owner-prepared offline;
 the first model-load diagnostic is the acceptance check for completeness.
 Mount models read-only. The image never downloads gated weights during build.
+The manifest inventories every non-cache file in both model directories; extra,
+missing or changed files fail preflight. Materialize symlinks before generating
+it, including directory links, so checkpoint files cannot escape the inventory.
+`SAM3_CHECKPOINT` and `SAM3D_CONFIG` must resolve to files in that inventory.
+When using a custom model root, update these paths together. Manifests verify
+owner-supplied bytes; they do not independently authenticate download receipts.
 
 ## 2. Reproducible candidate build
 
@@ -53,18 +59,28 @@ docker rm "$container"
 ```
 
 The candidate build checks installed dependencies and records full freezes,
-constraints, source pins, conda explicit URLs and both SAM licences. Preserve
+constraints, source pins, SHA-256 conda explicit locks and both SAM licences. Preserve
 build logs privately; do not call this a verified lock/build before it passes.
-After successful build and hardware review, copy the `.constraints` and
-`.freeze` files for both environments into `gpu/sam3d/locks/`, then rebuild:
+After successful build and hardware review, copy the `.constraints`, `.freeze` and
+`.conda-explicit.txt` files for both environments into `gpu/sam3d/locks/`
+(six files), then rebuild:
 
 ```sh
 docker build --platform linux/amd64 --build-arg LOCK_MODE=verify \
   -t scenographist-sam3d:locked gpu/sam3d
 ```
 
-Verify mode constrains transitive resolution and compares the actual freeze
-with the approved freeze. Deploy the tested resulting image **digest**, not a
+Verify mode checks all six approvals before fetching/installing dependencies,
+creates both conda environments from their approved explicit artifact URLs, then
+constrains pip resolution and compares the installed pip freeze **and** conda
+package URLs/checksums against the approvals. It fails if either drifts. The
+recorder uses the pinned micromamba's `list --explicit --sha256 --no-pip`, removes
+its known banner and adds the required `@EXPLICIT` marker. Missing archive
+SHA-256 values fail recording; do not fabricate or substitute hashes. Credential
+or query-bearing URLs are refused before either transcript is written.
+Editable/VCS packages still follow the pinned sources and must match the actual
+approved freeze. This does not claim bit-identical compiler output or offline
+availability of every package; a successful real CUDA rebuild is still required. Deploy the tested resulting image **digest**, not a
 mutable tag. The checked-in CPU lock already contains all dependency hashes;
 the approved GPU lock remains a real-build artifact, not fabricated evidence.
 System apt packages are recorded by the base/build provenance, not a claim of
@@ -98,8 +114,9 @@ Checks include model revision/checksum manifests, CUDA availability and VRAM,
 package consistency, and actual construction of both offline model stacks.
 RunPod startup runs these readiness checks before accepting work. A successful
 check means models load; it does not mean reconstruction quality is approved.
-No Docker or GPU was available in this engineering session, so these checks
-remain unrun. The pinned cu121 reconstruction stack excludes Blackwell.
+No Docker daemon or compatible NVIDIA/CUDA GPU was available in this
+engineering session, so these checks remain unrun. The local Apple Metal GPU
+is not a supported substitute for these pinned CUDA stacks. The pinned cu121 reconstruction stack excludes Blackwell.
 
 ## 4. RunPod endpoint (owner action)
 
@@ -144,7 +161,13 @@ python gpu/sam3d/diagnostics.py --host-health
 
 An idle endpoint with zero warm workers is not proof of GPU readiness. Check
 worker startup logs privately and run the explicit owner-approved smoke job.
-Never paste signed URLs or API keys into diagnostics reports.
+Never paste signed URLs or API keys into diagnostics reports. The health command
+accepts one RunPod endpoint ID, makes only a GET, refuses redirects, streams at
+most 64 KiB and uses 5 s connect / 15 s idle-read timeouts. A 30 s cooperative deadline is
+checked between chunks; this is not an independent hard wall-clock interrupt of
+a slow socket. Responses close on every outcome. An unhealthy result exits 1;
+a valid transport/schema check exits 0 and still does not prove model readiness.
+`--load-models` requires `--gpu`; the flag cannot silently skip loading.
 
 ## 5. Hardware acceptance and pricing
 
@@ -161,7 +184,7 @@ For a permitted image with several distinct objects, record:
   and independent edits. Confirm every applied reconstruction remains visual
   only, including after reload/export; single-view scale is not measurement.
 - Malformed input and oversized/pixel-bomb images, failed transfers, timeout,
-  cancellation before/during work, host restart, lost response and duplicate
+  cancellation before/during work, expiry during the final upload, host restart, lost response and duplicate
   delivery. Check partial uploads are not published/applied.
 
 The optional recorder runs real inference on the already-authorized host and
@@ -193,3 +216,20 @@ Account for retries, billed minimums, active/idle worker policy and variable
 cold starts. After the owner approves the evidence and budget, add the measured
 price row and confirm the provider register. Keep #31 open until a real host
 reconstruction has passed; mocks/static checks do not satisfy that dependency.
+
+
+## Renewed CPU boundary validation
+
+The renewed audit preserved #50/#53/#68's adapter, contract 2, coordinate mapping,
+model environments and gates. New deterministic CPU regressions cover binary
+SAM3 masks and mask/score counts, one-pixel image axes, deadline checks after each
+upload, GLB chunk boundaries, complete model manifests/configured paths, conda
+approval/drift, credential-safe transcripts, bounded health reads/exit status and
+finite cost arithmetic. GLB checks validate the container envelope and JSON
+metadata, not full geometry/material conformance. RunPod's execution policy must
+still enforce a hard timeout during CUDA calls; the handler checks between
+stages and after transfers. Interrupted jobs do not yield a success contract.
+
+No gated checkpoint was downloaded and no real reconstruction, CUDA image build,
+GPU utilization, quality, latency, approved full GPU lock or host price is inferred
+from these CPU fixtures. Keep #31 open for the owner-controlled evidence above.

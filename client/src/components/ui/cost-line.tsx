@@ -2,10 +2,12 @@ export function CostLine({
   amount,
   unit,
   state = "unavailable",
+  unavailableReason = "no price configured",
 }: {
   amount?: number;
   unit?: string;
   state?: "known" | "estimating" | "unavailable";
+  unavailableReason?: string;
 }) {
   return (
     <p className="text-xs text-muted-foreground font-mono" role="status">
@@ -13,7 +15,7 @@ export function CostLine({
         ? `Estimate · ${amount} ${unit.trim()}`
         : state === "estimating"
           ? "Estimate · calculating…"
-          : "Estimate unavailable · no price configured"}
+          : `Estimate unavailable · ${unavailableReason}`}
     </p>
   );
 }

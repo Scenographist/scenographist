@@ -41,12 +41,13 @@ export function addObject(
 export function setSetting(key: string, value: unknown): SceneOp {
   return { type: "set scene setting", key, value };
 }
-export async function uploadBlob(blob: Blob, type: string): Promise<string> {
+export async function uploadBlob(blob: Blob, type: string, signal?:AbortSignal): Promise<string> {
   const res = await fetch("/api/assets", {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": type },
     body: blob,
+    signal,
   });
   if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
   return (await res.json()).key as string;

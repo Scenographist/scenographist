@@ -88,8 +88,15 @@ Primary sources read 2026-12-08 (no longer inaccessible):
   true. Optional reference images override those controls and are not wired here.
   The provider advertises150MB; Scenographist retains its conservative50MiB
   multipart input/100MiB output limits.
-- Existing task IDs expire after7days. Older source tasks are reimported from
-  owned R2 bytes. Upload→import remains supported; the newer direct-file-token
+- [Task metadata](https://developers.tripo3d.ai/en/docs/task-query) advertises
+  at least seven full days of retention; `files_expire_at` is authoritative when
+  available. Current local history lacks that deadline, so the task-ID shortcut
+  conservatively requires parseable, nonfuture creation within seven days plus
+  completion freshness. A recent local finish cannot extend an old task's
+  eligibility. Other source tasks are reimported from owned R2 bytes.
+  Eligibility is rechecked at dispatch/manual retry, not only at initial enqueue;
+  the owned backup must pass size and geometry validation before upload.
+  Upload→import remains supported; the newer direct-file-token
   path is optional, not a reason to duplicate the existing adapter.
 - [Global API pricing](https://developers.tripo3d.ai/en/pricing) lists basic
   Segmentation at**$0.40 per task**, distinct from Smart Segmentation and part
@@ -132,7 +139,7 @@ Primary sources read 2026-12-08 (no longer inaccessible):
 | Commercial use | Terms§3.3(b,d) permit paid/API commercial output use and downstream licensing, subject to API restrictions, attribution, order forms and service terms. Free-account outputs retain noncommercial restrictions. This source verification does not accept terms for the owner |
 | R2 storage | API§2.10 requires observing documented/order-form retention restrictions; verify the owner's applicable agreement. Download legitimate assets before provider CDN retirement; no perpetual hosting entitlement is inferred |
 | Attribution | Follow applicable API attribution requirements and order form |
-| Provider billing | $1/1250providercredits. Text/non-pano: Draft230($0.184), Standard1580($1.264). Pano:150/1500($0.12/$1.20). Multi-image/video:250/1600. Plus is dynamic1500–3000; it is not the selected Standard model. Settled operation.cost.total_credits is recorded separately from product quotes |
+| Provider billing | $1/1250providercredits. Text/non-pano: Draft230($0.184), Standard1580($1.264). Pano:150/1500($0.12/$1.20). Multi-image/video:250/1600. Plus world generation is dynamic1500–3000 before any pano charge (text total1580–3080); it is not the selected Standard model. Settled operation.cost.total_credits is recorded separately from product quotes |
 | Product quote | Existing13Draft/124Final Scenographist credits remain unchanged. These are product prices, not exact provider charges. Owner pricing policy is separate |
 | Status | Existing owner confirmation2026-12-04 preserved; no paid jobs run during this audit. Marble/World API ends2027-01-08; CDN assets remain only through2027-02-28. Atlas is a separate product/account/key/API, requiring an owner migration decision |
 
@@ -172,7 +179,7 @@ Primary sources read 2026-12-08 (no longer inaccessible):
 | Primary sources | https://github.com/facebookresearch/sam-3d-objects/blob/main/LICENSE and README (read verbatim via raw.githubusercontent.com) |
 | Date read | 2026-12-04 |
 | Licence | "SAM License", Last Updated November 19, 2025. README: "The SAM 3D Objects model checkpoints and code are licensed under [SAM License](./LICENSE)." |
-| Commercial use / deliver to users | **Yes, with no field-of-use or commercial restriction.** §1.a: "a non-exclusive, worldwide, non-transferable and royalty-free limited license ... to use, reproduce, distribute, copy, create derivative works of, and make modifications to the SAM Materials". Patent grant: "to make, have made, use, offer to sell, sell, import". Limits are trade controls and ITAR, and §1.b.v bars "military or warfare purposes, nuclear ... espionage ... guns or illegal weapons" |
+| Commercial use / deliver to users | **Commercial use is permitted subject to SAM License conditions, including trade-control and prohibited-end-use restrictions.** §1.a: "a non-exclusive, worldwide, non-transferable and royalty-free limited license ... to use, reproduce, distribute, copy, create derivative works of, and make modifications to the SAM Materials". Patent grant: "to make, have made, use, offer to sell, sell, import". Limits are trade controls and ITAR, and §1.b.v bars "military or warfare purposes, nuclear ... espionage ... guns or illegal weapons" |
 | Store and serve output again | **Yes (not restricted).** The licence places no restriction on outputs; §3 only disclaims warranty on "ANY OUTPUT AND RESULTS" |
 | Attribution / notices | If we distribute the materials (weights or code), "provide a copy of this Agreement". Research publications must acknowledge. No output attribution |
 | Price | n/a (open weights; hosting cost tracked elsewhere) |

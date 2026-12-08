@@ -7,7 +7,7 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
-import { glbJson } from "../shared/glb-parts";
+import { glbJson, glbParts } from "../shared/glb-parts";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
@@ -18,6 +18,7 @@ import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
+import { recentTripoSource } from "./services/tripo";
 
 interface Base {
   jobId: string;
@@ -181,10 +182,29 @@ async function modelFile(env: Env, userId: string, key: string) {
   if (object.size > MAX_MODEL_BYTES) throw new ApiError(400, "Models larger than 50 MB cannot be split");
   const name = key.split("/").pop() || "model.glb";
   const bytes = await object.arrayBuffer();
-  glbJson(new Uint8Array(bytes)); // Refuse malformed/external-resource GLBs before paid upload.
+  try {
+    if (!glbParts(glbJson(new Uint8Array(bytes))).length) throw new Error("No mesh geometry");
+  } catch {
+    throw new ApiError(400, "Model must be a valid self-contained GLB before splitting");
+  }
   return {
     blob: new Blob([bytes], { type: object.httpMetadata?.contentType ?? "model/gltf-binary" }),
     name,
+  };
+}
+
+/** Revalidate cached source IDs without rewriting persisted request history. */
+async function segmentationSourceInput(env: Env, job: SegmentationMessage): Promise<Pick<StartInput, "request" | "file">> {
+  if (!job.request.sourceTaskId) return {};
+  const source = await recentTripoSource(env.DB, job.userId, job.request.assetKey);
+  if (source === job.request.sourceTaskId) return {};
+  if (job.modelKey && job.modelKey !== job.request.assetKey)
+    throw new ApiError(400, "Segmentation backup must match the source asset");
+  return {
+    request: { ...job.request, sourceTaskId: null },
+    // Older records may already carry modelKey. The existing file-loading
+    // path handles those once; task-ID-only requests need their backup here.
+    ...(job.modelKey ? {} : { file: await modelFile(env, job.userId, job.request.assetKey) }),
   };
 }
 
@@ -247,6 +267,7 @@ export async function startJob(
     seed: "seed" in job ? job.seed : undefined,
     imageUrl: "imageUrl" in job ? job.imageUrl : undefined,
     request: "request" in job ? job.request : undefined,
+    ...(job.kind === "segmentation" && provider === "tripo" ? await segmentationSourceInput(env, job) : {}),
   };
 
   {

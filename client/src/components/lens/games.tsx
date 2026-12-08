@@ -1,13 +1,9 @@
 import { formatLength, useDisplayUnits } from "@/lib/units";
 // Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { SimplifyModifier } from "three/addons/modifiers/SimplifyModifier.js";
 import type { SceneObject } from "@shared/scene";
-import { gamesSettings, platformBudgets, platformTargets, type GamesSettings } from "@shared/lens/games/schema";
+import { gamesSettings, platformBudgets, platformTargets, type GamesSettings, verifiedLodKeys } from "@shared/lens/games/schema";
 import {
   coverClass,
   eyeLineOfSight,
@@ -25,14 +21,17 @@ import {
 } from "@shared/lens/games/metrics";
 import { colliders, stepCapsule } from "@shared/lens/games/collision";
 import { openingType, type Vec3 } from "@shared/lens/geometry";
-import type { JobSceneGroup } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
-import { useToast } from "@/hooks/use-toast";
 import type { PanelProps } from "@/components/studio/mode-panels";
 import { useViewportBridge, viewportBridge } from "@/components/studio/viewport-bridge";
-import { Footprints, NumberField, PlanSvg, Section, assetUrl, pts, setSetting, uploadBlob, useOverlay } from "./common";
+import { Footprints, NumberField, PlanSvg, Section, assetUrl, pts, setSetting, useOverlay } from "./common";
+
+import { useSceneJobs } from '@/components/studio/dress';
+import { loadOwnedModel } from '@/components/studio/owned-model';
+import { measureGeometry } from '@/lib/geometry-measure';
+import { useLodTask, type LodTask } from './lod-task';
 
 const CORAL = 0xf0806a;
 // One analysis overlay at a time; metric issues are always outlined.
@@ -85,6 +84,7 @@ function topPlate(o: SceneObject, color: number) {
 
 export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
   const m = gamesSettings(scene);
+  const lodTask = useLodTask(scene);
   const save = (patch: Partial<GamesSettings>) => onEdit([setSetting("lens-games", { ...m, ...patch })]);
   const units = useDisplayUnits();
   const violations = useMemo(() => playerMetrics(scene.objects, m, units), [scene.objects, m, units]);
@@ -211,7 +211,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
         </div>
       )}
       <BudgetStrip target={m.target} />
-      <ObjectBudgetList scene={scene} m={m} onSelect={onSelect} disabled={disabled} save={save} />
+      <ObjectBudgetList scene={scene} m={m} onSelect={onSelect} disabled={disabled} task={lodTask} />
       <Section title={violations.length ? `${violations.length} metric issue${violations.length > 1 ? "s" : ""}` : "Player metrics"}>
         {violations.length ? (
           <ul className="space-y-1" data-testid="metric-violations">
@@ -228,7 +228,8 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
         )}
       </Section>
       <WalkMode scene={scene} m={m} />
-      <LodTools scene={scene} selected={selected} m={m} onEdit={onEdit} disabled={disabled} save={save} />
+      <LodTools scene={scene} selected={selected} m={m} disabled={disabled} task={lodTask} />
+      <LodProgress task={lodTask} scene={scene} />
       <Section
         title="Kit"
         action={
@@ -280,7 +281,7 @@ export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
   const cells = [
     ["Triangles", totals.triangles, budget.triangles],
     ["Materials", totals.materials, budget.materials],
-    ["Texture MB", Math.round(totals.textureMB), budget.textureMB],
+    ["Texture MB (est.)", Math.round(totals.textureMB), budget.textureMB],
     ["Draw calls", totals.drawCalls, budget.drawCalls],
   ] as const;
   return (
@@ -299,7 +300,7 @@ export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
           </div>
         );
       })}
-      <p className="col-span-4 text-[10px] text-muted-foreground">Measured in this browser from loaded geometry; budgets are working defaults, not platform limits.</p>
+      <p className="col-span-4 text-[10px] text-muted-foreground">Measured in this browser from loaded geometry; budgets are working defaults, not platform limits. Texture bytes estimate RGBA pixels per object; shared textures, mipmaps and compression can change actual GPU memory.</p>
     </div>
   );
 }
@@ -402,87 +403,44 @@ function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }
   );
 }
 
-function countTriangles(root: THREE.Object3D) {
-  let n = 0;
-  root.traverse((o) => {
-    const g = (o as THREE.Mesh).geometry;
-    if ((o as THREE.Mesh).isMesh && g) n += (g.index ? g.index.count : g.attributes.position.count) / 3;
-  });
-  return Math.round(n);
-}
-async function exportGlb(root: THREE.Object3D) {
-  const result = await new GLTFExporter().parseAsync(root, { binary: true });
-  return new Blob([result as ArrayBuffer], { type: "model/gltf-binary" });
-}
-/** Simplify an object's model in the browser, upload each level and store the keys. */
-async function makeLodsFor(
-  object: SceneObject,
-  m: GamesSettings,
-  save: (p: Partial<GamesSettings>) => void,
-  toast: ReturnType<typeof useToast>["toast"],
-) {
-  try {
-    const res = await fetch(assetUrl(object.asset!), { credentials: "include" });
-    if (!res.ok) throw new Error(`Asset HTTP ${res.status}`);
-    const gltf = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
-    const base = countTriangles(gltf.scene);
-    const targets = lodTriangleCounts(base).slice(1);
-    const keys: string[] = [];
-    const measured: number[] = [];
-    for (const target of targets) {
-      const copy = gltf.scene.clone(true);
-      const meshes: THREE.Mesh[] = [];
-      copy.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
-      });
-      for (const mesh of meshes) {
-        const g = mesh.geometry.clone();
-        g.deleteAttribute("normal");
-        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
-        const remove = Math.floor(g.attributes.position.count * (1 - target / Math.max(1, base)));
-        mesh.geometry = tris > 4 && remove > 0 ? await new SimplifyModifier().modify(g, remove) : g;
-        mesh.geometry.computeVertexNormals();
-      }
-      // The simplifier stops short of or past its target, so report what it made.
-      measured.push(countTriangles(copy));
-      keys.push(await uploadBlob(await exportGlb(copy), "model/gltf-binary"));
-    }
-    save({ lods: { ...m.lods, [object.id]: keys } });
-    toast({ title: "LODs made", description: `${object.name}: ${keys.length} levels at ${measured.map((t) => t.toLocaleString()).join(", ")} triangles (measured)` });
-  } catch (e) {
-    toast({ title: "LODs failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
-  }
-}
-
-/**
- * Per-object triangle budget. The count dress stored on the object's job is
- * used when there is one, so it matches the queue; otherwise the browser's.
- */
+/** Counts for exact current files, independent of mounted placeholders/parts. */
 export function ObjectBudgetList({
   scene,
   m,
   onSelect,
   disabled,
-  save,
+  task,
 }: {
   scene: PanelProps["scene"];
   m: GamesSettings;
   onSelect: PanelProps["onSelect"];
   disabled: boolean;
-  save: (p: Partial<GamesSettings>) => void;
+  task: LodTask;
 }) {
-  const { toast } = useToast();
   const { stats } = useViewportBridge();
-  const [busy, setBusy] = useState<string | null>(null);
-  const hasAssets = scene.objects.some((o) => o.asset);
-  const jobs = useQuery<JobSceneGroup>({ queryKey: [`/api/scenes/${scene.id}/jobs`], enabled: hasAssets, retry: false });
+  const jobs = useSceneJobs(scene.id);
   const rows = useMemo(
     () =>
       objectBudgets(
         scene.objects,
         platformBudgets[m.target].triangles,
-        jobTriangleCounts(jobs.data?.jobs ?? []),
-        new Map(Array.from(stats.entries()).map(([id, s]) => [id, s.triangles])),
+        jobTriangleCounts(
+          (jobs.data?.jobs ?? [])
+            .filter((j) =>
+              scene.objects.some(
+                (o) => o.id === j.objectId && o.asset === j.assetKey,
+              ),
+            )
+            .map((j) => ({ ...j, superseded: !!j.supersededBy })),
+        ),
+        new Map(
+          scene.objects.flatMap((o) => {
+            const a = stats.get(o.id)?.asset;
+            return a && a.key === o.asset
+              ? [[o.id, a.triangles] as [string, number]]
+              : [];
+          }),
+        ),
       ),
     [scene.objects, m.target, jobs.data, stats],
   );
@@ -491,47 +449,77 @@ export function ObjectBudgetList({
     <Section title="Per-object budget">
       <ul className="text-xs space-y-1" data-testid="object-budgets">
         {rows.map((r) => (
-          <li key={r.objectId} className="flex items-center gap-2" data-over={r.over}>
-            <button className="hover:underline text-left flex-1 truncate" onClick={() => onSelect(r.objectId, false)}>
+          <li
+            key={r.objectId}
+            className="flex items-center gap-2"
+            data-over={r.over}
+          >
+            <button
+              className="hover:underline text-left flex-1 truncate"
+              onClick={() => onSelect(r.objectId, false)}
+            >
               {r.name}
             </button>
-            <span className={r.over ? "text-[#f0806a] font-mono" : "font-mono"} title={r.source === "job" ? "Stored by dress" : r.source === "browser" ? "Measured in this browser" : undefined}>
-              {r.triangles === null ? "not yet measured" : `${r.triangles.toLocaleString()} / ${r.share.toLocaleString()}`}
+            <span
+              className={r.over ? "text-[#f0806a] font-mono" : "font-mono"}
+              title={
+                r.source === "job"
+                  ? "Stored by dress"
+                  : r.source === "browser"
+                    ? "Measured in this browser"
+                    : undefined
+              }
+            >
+              {r.triangles === null
+                ? "not yet measured"
+                : `${r.triangles.toLocaleString()} / ${r.share.toLocaleString()}`}
             </span>
             <ProvenanceTag value={r.provenance} />
             <Button
               size="sm"
               variant="ghost"
-              disabled={disabled || busy !== null}
-              onClick={async () => {
+              disabled={disabled || task.busy !== null}
+              onClick={() => {
                 const o = scene.objects.find((x) => x.id === r.objectId);
-                if (!o) return;
-                setBusy(o.id);
-                try {
-                  await makeLodsFor(o, m, save, toast);
-                } finally {
-                  setBusy(null);
-                }
+                if (o) void task.start(o);
               }}
             >
-              {busy === r.objectId ? "Making…" : "Make LODs"}
+              {task.busy === r.objectId ? "Making…" : "Make LODs"}
             </Button>
           </li>
         ))}
       </ul>
-      <p className="text-[10px] text-muted-foreground">Each object's share is the {m.target} triangle budget split evenly across generated objects.</p>
+      <p className="text-[10px] text-muted-foreground">
+        Each object's share is the {m.target} triangle budget split evenly
+        across generated objects.
+      </p>
     </Section>
   );
 }
 
 /** Measured triangles at a level, with the halving target beside it. */
-export function LodCount({ level, lod0, measured }: { level: number; lod0: number; measured: number | undefined }) {
+export function LodCount({
+  level,
+  lod0,
+  measured,
+}: {
+  level: number;
+  lod0: number;
+  measured: number | undefined;
+}) {
   if (!lod0) return null;
   const target = lodTriangleCounts(lod0)[level];
   return (
     <span data-testid="lod-count">
-      {measured === undefined ? "measuring…" : `${measured.toLocaleString()} triangles`}
-      {level > 0 && <span className="text-muted-foreground"> · target {target.toLocaleString()}</span>}
+      {measured === undefined
+        ? "measuring…"
+        : `${measured.toLocaleString()} triangles`}
+      {level > 0 && (
+        <span className="text-muted-foreground">
+          {" "}
+          · target {target.toLocaleString()}
+        </span>
+      )}
     </span>
   );
 }
@@ -541,72 +529,209 @@ function LodTools({
   selected,
   m,
   disabled,
-  save,
+  task,
 }: {
   scene: PanelProps["scene"];
   selected: string[];
   m: GamesSettings;
-  onEdit: PanelProps["onEdit"];
   disabled: boolean;
-  save: (p: Partial<GamesSettings>) => void;
+  task: LodTask;
 }) {
-  const { toast } = useToast();
   const { stats } = useViewportBridge();
   const object = scene.objects.find((o) => selected.includes(o.id) && o.asset);
-  const lods = object ? (m.lods[object.id] ?? []) : [];
-  const [level, setLevel] = useState(0);
-  const [busy, setBusy] = useState(false);
-  // #17: triangle counts measured from each loaded LOD file, by key.
+  const lods = object ? verifiedLodKeys(m, object) : [];
+  const [level, setLevel] = useState(0),
+    [error, setError] = useState("");
   const [measured, setMeasured] = useState<Record<string, number>>({});
-  const lod0 = object ? (stats.get(object.id)?.triangles ?? 0) : 0;
-  useEffect(() => setLevel(0), [object?.id]);
-  // The chosen LOD is shown beside the original for comparison.
-  useOverlay(
-    "games-lod",
-    () => {
-      const g = new THREE.Group();
-      const key = level > 0 ? lods[level - 1] : null;
-      if (!object || !key) return g;
-      g.position.set(object.position.x + object.size.width + 0.5, object.position.y - object.size.height / 2, object.position.z);
-      fetch(assetUrl(key), { credentials: "include" })
-        .then((r) => r.arrayBuffer())
-        .then((data) => new GLTFLoader().parseAsync(data, ""))
-        .then((gltf) => {
-          const count = countTriangles(gltf.scene);
-          setMeasured((prev) => (prev[key] === count ? prev : { ...prev, [key]: count }));
-          const box = new THREE.Box3().setFromObject(gltf.scene);
-          gltf.scene.position.y -= box.min.y;
-          g.add(gltf.scene);
+  const asset = object ? stats.get(object.id)?.asset : undefined;
+  const source = asset?.key === object?.asset ? asset : undefined;
+  const lod0 = source?.triangles ?? 0,
+    key = level > 0 ? lods[level - 1] : undefined;
+  useEffect(() => {
+    setLevel(0);
+    setError("");
+  }, [scene.id, object?.id, object?.asset]);
+  // Each live viewport owns its preview, decoders and materials. Fit with the
+  // ORIGINAL bounds so simplification cannot conceal shrinkage by rescaling.
+  useEffect(() => {
+    setError("");
+    if (!object || !key || !source) return;
+    viewportBridge.setManagedOverlay("games-lod", (_, renderer) => {
+      const group = new THREE.Group(),
+        controller = new AbortController();
+      let release: (() => void) | undefined;
+      group.position.set(
+        object.position.x + object.size.width + 0.5,
+        object.position.y,
+        object.position.z,
+      );
+      group.rotation.set(
+        THREE.MathUtils.degToRad(object.rotation.x),
+        THREE.MathUtils.degToRad(object.rotation.y),
+        THREE.MathUtils.degToRad(object.rotation.z),
+        "ZYX",
+      );
+      void loadOwnedModel(assetUrl(key), renderer, controller.signal)
+        .then((model) => {
+          release = model.release;
+          if (controller.signal.aborted) {
+            release();
+            return;
+          }
+          const box = new THREE.Box3(
+            new THREE.Vector3().fromArray(source.bounds.min),
+            new THREE.Vector3().fromArray(source.bounds.max),
+          );
+          const size = box.getSize(new THREE.Vector3()),
+            centre = box.getCenter(new THREE.Vector3());
+          const scale = Math.min(
+            object.size.width / size.x,
+            object.size.height / size.y,
+            object.size.depth / size.z,
+          );
+          model.gltf.scene.position.sub(centre);
+          const fit = new THREE.Group();
+          fit.scale.setScalar(scale);
+          fit.position.y = -object.size.height / 2 + (size.y * scale) / 2;
+          fit.add(model.gltf.scene);
+          group.add(fit);
+          const triangles = measureGeometry(model.gltf.scene).triangles;
+          setMeasured((previous) => ({ ...previous, [key]: triangles }));
         })
-        .catch(() => {});
-      return g;
-    },
-    [object?.id, level, lods.join()],
-  );
-  if (!object) return <Section title="LODs"><p className="text-xs text-muted-foreground">Select a generated object to make and preview LODs.</p></Section>;
-  const make = async () => {
-    setBusy(true);
-    try {
-      await makeLodsFor(object, m, save, toast);
-    } finally {
-      setBusy(false);
-    }
-  };
+        .catch((e) => {
+          if (!controller.signal.aborted)
+            setError(e instanceof Error ? e.message : "LOD preview failed");
+        });
+      return {
+        object: group,
+        dispose: () => {
+          controller.abort();
+          group.clear();
+          release?.();
+        },
+      };
+    });
+    return () => viewportBridge.setManagedOverlay("games-lod", null);
+  }, [scene.id, object, key, source]);
+  if (!object)
+    return (
+      <Section title="LODs">
+        <p className="text-xs text-muted-foreground">
+          Select an object with a stored model to make and preview LODs.
+        </p>
+      </Section>
+    );
   return (
     <Section
       title={`LODs · ${object.name}`}
       action={
-        <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => void make()}>
-          {busy ? "Making LODs…" : lods.length ? "Remake LODs" : "Make LODs"}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || task.busy !== null}
+          onClick={() => void task.start(object)}
+        >
+          {task.busy === object.id
+            ? "Making LODs…"
+            : lods.length
+              ? "Remake LODs"
+              : "Make LODs"}
         </Button>
       }
     >
       <label className="flex items-center gap-2 text-xs">
         LOD {level}
-        <input type="range" aria-label="LOD level" min={0} max={lods.length} step={1} value={level} disabled={!lods.length} onChange={(e) => setLevel(Number(e.target.value))} />
-        <LodCount level={level} lod0={lod0} measured={level > 0 ? measured[lods[level - 1]] : lod0} />
+        <input
+          type="range"
+          aria-label="LOD level"
+          min={0}
+          max={lods.length}
+          step={1}
+          value={Math.min(level, lods.length)}
+          disabled={!lods.length}
+          onChange={(e) => setLevel(Number(e.target.value))}
+        />
+        <LodCount
+          level={level}
+          lod0={lod0}
+          measured={level > 0 ? measured[key ?? ""] : lod0}
+        />
       </label>
-      <p className="text-[11px] text-muted-foreground">LODs are simplified in this browser; each level aims to halve the triangles, and the count shown is measured from the file. The preview sits beside the original.</p>
+      {!!m.lods[object.id]?.length && !lods.length && (
+        <p role="status" className="text-xs">
+          Saved LOD source is unverified or changed. Remake LODs before preview
+          or export.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs">
+          {error}
+        </p>
+      )}
+      <p className="text-[11px] text-muted-foreground">
+        Static Meshopt simplification preserves supported vertex streams and
+        material boundaries. Each file is decoded and measured before saving.
+        Fidelity bounds may prevent the halving target. Preview uses the
+        original model's scale.
+      </p>
     </Section>
+  );
+}
+
+function LodProgress({
+  task,
+  scene,
+}: {
+  task: LodTask;
+  scene: PanelProps["scene"];
+}) {
+  const report =
+    task.report &&
+    scene.objects.some(
+      (o) =>
+        o.id === task.report!.objectId && o.asset === task.report!.sourceAsset,
+    )
+      ? task.report
+      : null;
+  return (
+    <div className="text-xs space-y-1" data-testid="lod-progress">
+      {task.progress && <p role="status">{task.progress}</p>}
+      {task.error && <p role="alert">{task.error}</p>}
+      {task.canCancel && (
+        <Button size="sm" variant="outline" onClick={task.cancel}>
+          Cancel LODs
+        </Button>
+      )}
+      {report && (
+        <div data-testid="lod-report">
+          <p>
+            Source: {report.source.triangles.toLocaleString()} triangles ·{" "}
+            {report.source.vertices.toLocaleString()} attribute vertices ·{" "}
+            {report.sourceBytes.toLocaleString()} file bytes ·{" "}
+            {report.source.geometryBytes.toLocaleString()} geometry bytes ·
+            fetch {report.fetchMs.toFixed(0)} ms · decode{" "}
+            {report.decodeMs.toFixed(0)} ms
+          </p>
+          {report.levels.map((l) => (
+            <p key={l.level}>
+              LOD {l.level}: {l.measured.triangles.toLocaleString()} triangles
+              (target {l.target.toLocaleString()}) ·{" "}
+              {l.measured.vertices.toLocaleString()} attribute vertices ·{" "}
+              {l.fileBytes.toLocaleString()} file bytes ·{" "}
+              {l.measured.geometryBytes.toLocaleString()} geometry bytes ·
+              simplify {l.simplifyMs.toFixed(0)} ms · verify{" "}
+              {l.verifyMs.toFixed(0)} ms · approximate relative error{" "}
+              {(l.error * 100).toFixed(3)}%
+            </p>
+          ))}
+          <p>
+            Geometry bytes count unique typed-array ranges, excluding textures,
+            JS heap, WASM and GPU allocations. Attribute vertices include
+            instances; draw calls exclude camera and shadow passes. Error is an
+            approximation, not an engineering accuracy guarantee.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }

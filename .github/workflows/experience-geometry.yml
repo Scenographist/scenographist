@@ -1,0 +1,32 @@
+name: Experience geometry
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: experience-geometry-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  experience-geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - run: node --import tsx script/evaluate-experience-geometry.ts test-results/experience-geometry
+      - run: python scripts/check-experience-geometry.py test-results/experience-geometry --self-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experience-geometry
+          path: test-results/experience-geometry/
+          retention-days: 7
