@@ -338,7 +338,12 @@ export const tripoSegmentation: ProviderAdapter = {
     return {
       status: "succeeded",
       progress: 100,
-      outputs: [{ url, format: "glb" }],
+      outputs: [
+        { url, format: "glb" },
+        ...(typeof task.credits_consumed === "number" && Number.isFinite(task.credits_consumed) && task.credits_consumed >= 0
+          ? [{ url: "", role: "accounting", format: "json", body: JSON.stringify({ provider: "tripo", taskId: task.task_id, providerCredits: task.credits_consumed, ...(task.currency === "USD" && typeof task.cost_amount === "string" && /^\d+(?:\.\d+)?$/.test(task.cost_amount) ? { amount: task.cost_amount, currency: task.currency } : {}), source: "task.credits_consumed" }) }]
+          : []),
+      ],
       thumbnailUrl: task.output?.rendered_image_url,
     };
   },

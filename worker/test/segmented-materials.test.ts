@@ -13,7 +13,7 @@ const initial=():Scene=>({id:'s',projectId:'p',title:'Assembly',revision:1,disci
 it('retains nested mesh hierarchy, instance identities, owner labels and overrides across reordered source nodes',()=>{
   const first=initial();
   const split=applyOps(first,splitOps(first.objects,first.objects[0],source(),'users/u/new.glb',i=>`part-${i}`));
-  expect(meshPartsOf(split.objects,'root').map(p=>[p.id,p.parentId,p.params.meshRef])).toEqual([['part-0','root',0],['part-1','part-0',0]]);
+  expect(meshPartsOf(split.objects,'root').map(p=>[p.id,p.parentId,p.params.meshRef])).toEqual([['part-0','root','node:1'],['part-1','part-0','node:2']]);
   const edited=applyOps(split,[{type:'rename',id:'part-1',name:'Owner cap label'},{type:'set params',id:'part-1',params:{...split.objects[2].params,name:'Owner surface name',hidden:true,materialId:'Brass'}}]);
   const again=applyOps(edited,splitOps(edited.objects,edited.objects[0],source(true),'users/u/next.glb',i=>`new-${i}`));
   const cap=again.objects.find(o=>o.id==='part-1')!;

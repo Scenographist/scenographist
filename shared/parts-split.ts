@@ -88,7 +88,7 @@ export function splitOps(
   const byPath=unique(existing,p=>(p.params as unknown as PartParams).sourcePath);
   const byName=unique(existing,p=>String(p.params.name).toLowerCase());
   const paths=unique(parts,p=>p.sourcePath), names=unique(parts,p=>p.name.toLowerCase());
-  const byNode=unique(existing,p=>typeof p.params.sourceNodeIndex==='number'?String(p.params.sourceNodeIndex):undefined);
+  const byNode=unique(existing,p=>typeof p.params.sourceNodeIndex==='number'?String(p.params.sourceNodeIndex):typeof p.params.meshRef==='string'?/^node:(\d+)$/.exec(p.params.meshRef)?.[1]:undefined);
   const used = new Set<string>(), allocated = new Set(objects.map(o=>o.id));
   const placed=placeParts(object,parts).map((placement,index)=>{
     const p=placement.part;
@@ -116,11 +116,12 @@ export function splitOps(
     if(match?.parentId===object.id && sourceParent && canParent(id,sourceParent)) parentId=sourceParent;
     if(!parentId || !canParent(id,parentId)) parentId=match?.parentId ?? object.id;
     parents.set(id,parentId);
+    const meshRef=part.nodeIndex===undefined?part.meshIndex:`node:${part.nodeIndex}`;
     const identity={...(part.sourcePath?{sourcePath:part.sourcePath}:{}),...(part.nodeIndex===undefined?{}:{sourceNodeIndex:part.nodeIndex})};
     if (match) {
       const {sourcePath,sourceNodeIndex,...params} = match.params as unknown as PartParams;
       ops.push(
-        { type: "set params", id, params: { ...params, ...identity, meshRef: part.meshIndex, source: "automatic" } as never },
+        { type: "set params", id, params: { ...params, ...identity, meshRef, source: "automatic" } as never },
         { type: "move", id, position },
         { type: "resize", id, size },
       );
@@ -135,7 +136,7 @@ export function splitOps(
       group: object.group,
       role: part.parentName ?? part.name,
       kind: "part",
-      params: { name: part.name, ...identity, meshRef: part.meshIndex, source: "automatic", confidence: null, hidden: false, materialId: null },
+      params: { name: part.name, ...identity, meshRef, source: "automatic", confidence: null, hidden: false, materialId: null },
       position,
       size,
       rotation: { ...object.rotation },
@@ -148,5 +149,9 @@ export function splitOps(
     };
     ops.push({ type: "add", object: node });
   });
+  for(const stale of existing) if(!used.has(stale.id) && stale.params.meshRef!==null) {
+    const {sourceNodeIndex,...params}=stale.params;
+    ops.push({type:'set params',id:stale.id,params:{...params,meshRef:null}});
+  }
   return ops;
 }

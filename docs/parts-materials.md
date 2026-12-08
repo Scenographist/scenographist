@@ -45,7 +45,7 @@ Hunyuan3D-Part stays **blocked** (territory). The segmentation provider is Tripo
   - `POST …/split/:jobId/cancel` fails the row with "Cancelled" and stops its poller; a cancelled run is never written. A Tripo task already started keeps running at Tripo and may still be charged.
   - Retry is `POST /api/jobs/:id/retry`.
 - **Client.** `client/src/components/studio/split-parts.tsx` is shown under the part list of an isolated object. It has the cost line, detail (simple / balanced / detailed), progress with Cancel, failure with Retry (not for a cancel) and the visual-only notice.
-- **Blocked on the owner: the price.** Tripo's segmentation price is not published where we could read it. `pricing.ts` has no `segmentation` row, so the estimate shows "unavailable" and the start route answers **503 "no price recorded"** without writing a row or calling Tripo. To enable it, the owner adds `{kind: "segmentation", provider: "tripo", quality: "draft", credits, minutes}` once the price is known (for example from `credits_consumed` on one test task), with `TRIPO_API_KEY` set.
+- **Blocked on the owner: the price.** Tripo's current primary global API list price is verified at $0.40 (40 provider credits), read2026-12-08. The Scenographist product quote remains an owner decision. `pricing.ts` has no `segmentation` row, so the estimate shows "unavailable" and the start route answers **503 "no price recorded"** without writing a row or calling Tripo. To enable it, the owner adds `{kind: "segmentation", provider: "tripo", quality: "draft", credits, minutes}` after the product price is approved; settled provider billing is separately recorded from `credits_consumed`, with `TRIPO_API_KEY` set.
 
 ## Not done here
 The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. Studio design artboards remain private and are outside this public validation record.
@@ -53,6 +53,39 @@ The segmentation price row (above). Part completion (`/v3/mesh/complete`, which 
 ### Request recovery
 
 A failed replacement-count request displays the server refusal and leaves Apply disabled. Closing the dialog invalidates pending counts; a late response cannot reopen it or replace a changed target. Apply/init requests disable duplicate submissions while pending.
+
+
+## Segmentation validation follow-up (S07)
+
+- Shared GLB envelope validation is used by Studio and the Worker: valid GLB2
+  length/chunks, embedded resources, bounded JSON, finite transforms/bounds,
+  affine matrices, normalized quaternions and bounded acyclic node traversal.
+  Invalid external assets are rejected before job insertion/provider upload.
+  These checks use declared POSITION bounds; they do not certify every vertex.
+- New mesh references use `node:N`, preserving separate instances of the same
+  mesh. Numeric mesh indices remain compatible. Mesh-parent hierarchy becomes
+  nested part parents; group-only ancestry remains represented by names/notes.
+  Unique source hints preserve repeated-name IDs/materials/hidden state. Ambiguous
+  legacy names remain unmatched rather than assigning overrides by occurrence.
+  Provider reordering without a unique source hint has no semantic identity guarantee.
+- Regenerating an owning asset clears references through nested part chains,
+  stopping at independent object/asset boundaries. Unmatched old parts remain
+  editable but their stale mesh reference is cleared, including repeated apply.
+- Migration0011 adds a nullable active-submission key and partial unique index.
+  Historical/in-flight rows are preserved; new concurrent submissions share one
+  active job and one queue send. Completed/failed rows release the slot. No
+  provider work is deleted or silently cancelled by migration.
+- Seven-day-old Tripo source task IDs fall back to the owned-file import path.
+  Product pricing remains gated; the separately exposed provider quote is not
+  authorization to spend. CPU/API fixtures are authored deterministic data,
+  not successful paid segmentation evidence.
+
+The actual part-mesh rendering and request-recovery UI follow-up is tracked in
+S07's next focused PR. Until that follow-up merges, the shipped isolated view
+still uses part boxes. The reusable authored corpus covers nested groups/mesh
+parents, repeated names/instances, multiple materials, mirrored and rotated
+transforms, millimetre coordinates and invalid documents; see
+`tests/fixtures/parts/README.md`.
 
 ## S08 material and catalogue integration
 

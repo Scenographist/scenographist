@@ -80,12 +80,32 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 - Convert format: `POST /v3/models/convert {input: task_id, format, ...}`.
 - Account: `GET /v3/account/balance` and `GET /v3/account/usage`.
 
-### Part segmentation on Tripo (#32, same SDK source)
+### Part segmentation on Tripo (#32, primary docs checked2026-12-08)
 
-- Import a model we hold: upload it with `POST /v3/files`, then `POST /v3/models/import {input: <file_token | URL>}`. This returns a task id. The SDK's API.md says: "The import task ID can then be used as `original_model_task_id` everywhere."
-- Segment: `POST /v3/mesh/segment {input: <task_id>, model: "v2.0-20260430", segmentation_granularity: "simple" | "balanced" | "detailed", split_by_connectivity?, ref_image?}`. `input` must be a generation or import task id. The output is `output.model_url`, a GLB with one mesh per part.
-- Complete parts (not used yet): `POST /v3/mesh/complete {input: <segment task_id>, model: "v1.0-20250506", part_names, completion_mode: "ai_completion" | "quick_cap"}`.
-- **Price: unknown.** The SDK does not state it and the pricing page could not be read. `credits_consumed` on the finished task is the billed truth. With no price recorded, `pricing.ts` has no `segmentation` row and the split route refuses with 503 (see docs/parts-materials.md).
+- [Segmentation contract](https://developers.tripo3d.ai/en/docs/mesh-segment):
+  `POST /v3/mesh/segment`, model`v2.0-20260430`, accepts a task ID, file token
+  or URL. Simple/balanced/detailed granularity; connectivity splitting defaults
+  true. Optional reference images override those controls and are not wired here.
+  The provider advertises150MB; Scenographist retains its conservative50MiB
+  multipart input/100MiB output limits.
+- Existing task IDs expire after7days. Older source tasks are reimported from
+  owned R2 bytes. Upload→import remains supported; the newer direct-file-token
+  path is optional, not a reason to duplicate the existing adapter.
+- [Global API pricing](https://developers.tripo3d.ai/en/pricing) lists basic
+  Segmentation at**$0.40 per task**, distinct from Smart Segmentation and part
+  completion. [Billing](https://developers.tripo3d.ai/en/docs/billing) defines
+  1providercredit=$0.01; task results retain`credits_consumed` and add
+  `cost_amount`/`currency`. Successful split accounting is saved alongside the
+  GLB; it never overwrites Scenographist's product quote.
+- Provider price is now verified. The production product-price row remains
+  absent pending the owner's decision on a20productcredit($0.40) offer; no
+  latency estimate or paid acceptance result is invented. The API exposes
+  provider cost separately. No paid test was run and no credential provisioned.
+- Hunyuan stays ineligible. Deterministic partition by existing mesh nodes is
+  available locally in the renderer, preserving transforms/materials. Connected
+  topology components could be a later local fallback, but do not provide
+  semantic labels or separate touching/welded parts like an AI segmentation
+  service. No unverified checkpoint/provider is introduced.
 
 ## Rodin
 

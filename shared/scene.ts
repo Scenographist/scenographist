@@ -1,3 +1,5 @@
+import { objectParts as meshPartsOf } from "./part-tree";
+export { objectParts as meshPartsOf } from "./part-tree";
 import { z } from "zod";
 import { dressSettingsSchema } from "./dress";
 import { takesSettingsSchema } from "./takes";
@@ -175,7 +177,7 @@ registerKind("stepped_platform", {
 export const partParamsSchema = z
   .object({
     name: z.string().min(1).max(200),
-    /** Mesh index in the parent's GLB, or an R2 key of a split mesh. */
+    /** Mesh index (legacy), node:N instance reference, or R2 key of a split mesh. */
     meshRef: z.union([z.number().int().nonnegative(), z.string().max(1024)]).nullable(),
     source: z.enum(["manual", "automatic"]),
     confidence: z.number().min(0).max(1).nullable(),
@@ -640,21 +642,6 @@ export function paletteOf(scene: Pick<Scene, "settings">): PartsMaterials | null
   return parsed.success ? parsed.data : null;
 }
 
-/** Mesh-region descendants only; independent authored children are boundaries. */
-export function meshPartsOf<T extends Pick<SceneObject,'id'|'kind'|'parentId'>>(objects: T[], rootId: string): T[] {
-  const byId = new Map(objects.map(o => [o.id, o]));
-  return objects.filter(o => {
-    if (o.kind !== 'part' || o.id === rootId) return false;
-    let parent = byId.get(o.parentId ?? '');
-    const seen = new Set([o.id]);
-    while (parent && !seen.has(parent.id)) {
-      if (parent.id === rootId) return true;
-      if (parent.kind !== 'part') return false;
-      seen.add(parent.id); parent = byId.get(parent.parentId ?? '');
-    }
-    return false;
-  });
-}
 /** A null part assignment inherits through mesh-region parents. An ordinary
  * authored child never inherits merely because it has an organizational parent. */
 export function effectiveMaterialKey(scene: Pick<Scene, 'objects'>, object: SceneObject): string | null {
