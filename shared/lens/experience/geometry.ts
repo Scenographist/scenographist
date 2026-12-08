@@ -78,6 +78,9 @@ export function viewingGeometry(viewer:Vec3,surface:Pick<SceneObject,'position'|
 }
 export function gridOffset(p:Vec2,origin:Vec2,spacing:number) {
   if(!Number.isFinite(spacing)||spacing<=0)throw new Error('Grid spacing must be positive metres');
+  if([p.x,p.z,origin.x,origin.z].some(n=>!Number.isFinite(n)))throw new Error('Grid coordinates must be finite metres');
   const snapped={x:origin.x+Math.round((p.x-origin.x)/spacing)*spacing,z:origin.z+Math.round((p.z-origin.z)/spacing)*spacing};
-  return {snapped,offsetM:distance(p,snapped)};
+  const offsetM=distance(p,snapped);
+  if([snapped.x,snapped.z,offsetM].some(n=>!Number.isFinite(n)))throw new Error('Grid candidate exceeds numeric range');
+  return {snapped,offsetM};
 }

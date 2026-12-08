@@ -12,4 +12,4 @@ for(const sample of [experiential,exhibition]) {
   await mkdir(directory,{recursive:true});
   for(const [name,content] of Object.entries(experienceHandoff(sample.plan,sceneSchema.parse(sample.scene))))await writeFile(path.join(directory,name),content);
 }
-console.log(JSON.stringify({profiles:2,files:14,providerCalls:0,disciplineSchemaChanged:false,complianceCertification:false}));
+console.log(JSON.stringify({profiles:2,files:16,providerCalls:0,disciplineSchemaChanged:false,complianceCertification:false}));

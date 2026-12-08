@@ -44,14 +44,18 @@ export const POINTS: ReadonlyArray<{ k: string; t: string; d: string }> = [
 ];
 
 /**
- * "Made with Scenographist" showcase.
+ * Scene concepts for the hero carousel and the concepts grid.
  *
- * The captions are the design's sample names. The images are held: the design
- * pack's renders have no recorded provenance, so none ship in this public
- * repository. Add an entry's `src` (a file under client/public/landing/) only
- * once marketing confirms the image is real Scenographist output and cleared
- * for use. Until at least one entry has a `src`, the hero image stage and the
- * "Made with Scenographist" grid do not render.
+ * The images are the original illustrations from the approved Landing v3
+ * design, copied byte for byte into client/public/landing/. They are concept
+ * art, not a record of customer projects or of what a given generation run
+ * produced, so captions describe the scene and its discipline rather than
+ * naming a project or claiming it was made with the app. An entry without a
+ * `src` is skipped; with no `src` at all, the stage and grid do not render.
+ *
+ * Held from publication: the design pack's scenographist-features1.webp (a
+ * marketing composite with UI overlays and a third-party generator mark on
+ * its inset render) and scenographist-pricing.webp (unused by Landing v3).
  */
 export interface ShowcaseItem {
   title: string;
@@ -60,13 +64,45 @@ export interface ShowcaseItem {
   src?: string;
 }
 
+export const SHOWCASE_HEADING = "Scene concepts";
+
 export const SHOWCASE: ReadonlyArray<ShowcaseItem> = [
-  { title: "Orbital Opera — main stage", kind: "3D model · Stage", alt: "Futuristic lounge with sculpted red ceiling" },
-  { title: "Derelict freighter — level blockout", kind: "3D model · Game", alt: "Fog-filled sci-fi corridor" },
-  { title: "Arched wedding hall", kind: "CAD · Set design", alt: "White arched event hall" },
-  { title: "Mirror pavilion", kind: "Concept · Architecture", alt: "Mirrored arches over a pool" },
-  { title: "Skyline terrace lounge", kind: "Concept · Interior", alt: "Rooftop terrace at golden hour" },
-  { title: "Palace of the Sun King", kind: "Concept · Film", alt: "Gilded palace hall" },
+  {
+    title: "Sculpted lounge bar",
+    kind: "Scene concept · Stage",
+    alt: "Lounge bar with white sculpted arches, a red ribbon ceiling and a long glass counter above a city at dusk",
+    src: "/landing/scenographist-slider2.webp",
+  },
+  {
+    title: "Freighter corridor",
+    kind: "Scene concept · Game",
+    alt: "Fog-filled industrial corridor with grated floors, pipework and a glowing ring doorway at the far end",
+    src: "/landing/scenographist-features3.webp",
+  },
+  {
+    title: "Arched event hall",
+    kind: "Scene concept · Set design",
+    alt: "White arched hall with tall glass windows, set tables and white flowering trees",
+    src: "/landing/scenographist-slider.webp",
+  },
+  {
+    title: "Mirror pavilion",
+    kind: "Scene concept · Architecture",
+    alt: "Four views of a concrete pavilion with arches and curved roof openings over still water at sunset",
+    src: "/landing/scenographist-features2.webp",
+  },
+  {
+    title: "Terrace lounge",
+    kind: "Scene concept · Interior",
+    alt: "Rooftop terrace with velvet sofas, brass tables and a city skyline at golden hour",
+    src: "/landing/scenographist-slider3.webp",
+  },
+  {
+    title: "Gilded palace hall",
+    kind: "Scene concept · Film",
+    alt: "Palace hall with gilded carved columns, a patterned marble floor and warm ceiling light",
+    src: "/landing/scenographist-slider4.webp",
+  },
 ];
 
 export const DOCS_URL = "https://docs.scenographist.com";

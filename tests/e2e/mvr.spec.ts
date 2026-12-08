@@ -4,8 +4,11 @@ import { unzipSync, strFromU8 } from 'fflate';
 import rigs from '../fixtures/mvr/rigs.json' with { type: 'json' };
 
 test('exports an oriented rig through the real queue/R2 package and the existing lighting lens', async ({ page, context }, info) => {
-  const api=context.request, rig=rigs[0];
+  const api=context.request;
   expect((await api.post('/api/auth/register',{data:{email:`mvr-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  // One legitimate owner; independent scenes exercise both nested fixtures and
+  // a logical position whose fixtures belong to a different parent.
+  for (const rig of [rigs[0], rigs.find(r => r.id === 'architectural')!]) {
   const project=await (await api.post('/api/projects',{data:{title:'MVR regression',category:'stage-design',chatType:'concept'}})).json();
   const scene=await (await api.post(`/api/projects/${project.id}/scenes`,{data:{title:rig.title,bounds:rig.scene.bounds}})).json();
   const objects=rig.scene.objects.map(({provenance,...object})=>object);
@@ -35,9 +38,13 @@ test('exports an oriented rig through the real queue/R2 package and the existing
   expect(directXml).toBe(xml);
   const result=await page.evaluate((xml)=>{
     const doc=new DOMParser().parseFromString(xml,'application/xml');
-    return {errors:doc.querySelectorAll('parsererror').length, fixtures:doc.querySelectorAll('Fixture').length, matrices:Array.from(doc.querySelectorAll('Fixture > Matrix'),m=>m.textContent),groups:doc.querySelectorAll('GroupObject').length};
+    const groups=Array.from(doc.querySelectorAll('GroupObject'));
+    return {errors:doc.querySelectorAll('parsererror').length, fixtures:doc.querySelectorAll('Fixture').length, matrices:Array.from(doc.querySelectorAll('Fixture > Matrix'),m=>m.textContent),groups:groups.length,missingLists:groups.filter(g=>!Array.from(g.children).some(c=>c.tagName==='ChildList')).length,emptyGroups:groups.filter(g=>Array.from(g.children).some(c=>c.tagName==='ChildList'&&c.children.length===0)).map(g=>g.getAttribute('name'))};
   },xml);
-  expect(result.errors).toBe(0);expect(result.fixtures).toBe(3);expect(result.groups).toBe(2);
+  expect(result.errors).toBe(0);expect(result.fixtures).toBe(3);expect(result.groups).toBe(rig.id==='architectural'?3:2);
+  expect(result.missingLists).toBe(0);
+  if(rig.id==='architectural')expect(result.emptyGroups).toEqual(['Logical facade position']);
   expect(result.matrices.some(m=>!m!.startsWith('{1.000000000,0.000000000,0.000000000}{0.000000000,1.000000000,0.000000000}'))).toBe(true);
-  await info.attach('theatre-rig.mvr',{body:await artifact.body(),contentType:'application/octet-stream'});
+  await info.attach(`${rig.id}-rig.mvr`,{body:await artifact.body(),contentType:'application/octet-stream'});
+  }
 });

@@ -124,10 +124,13 @@ python3 scripts/check-experience-geometry.py /tmp/experience-geometry --self-tes
 ```
 
 The evaluator runs the actual existing schedule writer plus the new modules:
-five scenes × eight files = 40 files. Independent CPython JSON/CSV readback checks
+five original scenes × nine files plus one material-hierarchy fixture × eight
+files = 53 files. The added schedule preserves explicit/inherited part material
+keys, optional palette labels, unassigned authored children and visual-only
+provenance using existing scene semantics. Independent CPython JSON/CSV readback checks
 known areas/lengths/ratios, stable object references, visual-only provenance and
-unknown power. Four negative controls must reject wrong area, wrong units,
-invented known power and a missing schedule. A lightweight experience-geometry CI job
+unknown power. Six negative controls reject wrong area, wrong units, invented
+known power, a missing schedule, changed material inheritance and forged provenance. A lightweight experience-geometry CI job
 repeats that readback; Worker/client tests run in their existing jobs. No new
 provider, infrastructure or paid operation is involved.
 

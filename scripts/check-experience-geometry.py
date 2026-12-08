@@ -43,7 +43,7 @@ def verify(root):
         assert layout["units"] == "m" and len(layout["zones"]) == 3
         assert layout["indicativePower"]["knownRatedWatts"] == 0
         assert layout["indicativePower"]["unknownItems"] == 4
-        for filename, count in [("graphics.csv", 1), ("av-equipment.csv", 2), ("installation-components.csv", 4), ("experience-zones.csv", 3), ("visitor-routes.csv", len(lengths))]:
+        for filename, count in [("graphics.csv", 1), ("av-equipment.csv", 2), ("installation-components.csv", 4), ("experience-zones.csv", 3), ("visitor-routes.csv", len(lengths)), ("material-assignments.csv", 4)]:
             with (directory / filename).open(newline="") as stream:
                 rows = list(csv.DictReader(stream, strict=True))
             assert len(rows) == count and all(None not in row for row in rows)
@@ -54,13 +54,36 @@ def verify(root):
             if filename == "installation-components.csv":
                 assert {row["Object ID"] for row in rows} == {"graphic", "screen", "speaker", "stand"}
                 assert next(r for r in rows if r["Object ID"] == "screen")["Provenance"] == "visual only"
+            if filename == "material-assignments.csv":
+                assert {r["Object ID"] for r in rows} == {"graphic", "screen", "speaker", "stand"}
+                assert all((r["Material key"], r["Material name"], r["Assignment"]) == ("plywood", "plywood", "explicit") for r in rows)
         assert "no fire" in (directory / "README.txt").read_text()
-    return {"fixtures": 5, "jsonFiles": 10, "csvFiles": 25, "readmeFiles": 5, "failures": 0}
+    # Separate authored hierarchy oracle, independent of the TypeScript resolver.
+    directory = root / "authored-material-assembly"
+    with (directory / "material-assignments.csv").open(newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        assert reader.fieldnames == ["Equipment ID", "Object ID", "Item", "Equipment kind", "Material key", "Material name", "Assignment", "Provenance"]
+        rows = list(reader)
+    assert len(rows) == 4 and {r["Object ID"] for r in rows} == {"panel", "inherited-panel", "root-inherited", "authored-child"}
+    expected = {
+        "panel": ("panel-finish", 'Panel "A", satin\nowner label', "explicit", "visual only"),
+        "inherited-panel": ("panel-finish", 'Panel "A", satin\nowner label', "inherited", "visual only"),
+        "root-inherited": ("root-wood", "Root plywood", "inherited", "visual only"),
+        "authored-child": ("", "", "unassigned", "exact"),
+    }
+    assert [r["Equipment ID"] for r in rows] == ["item-0", "item-1", "item-2", "item-3"]
+    for row in rows:
+        assert (row["Material key"], row["Material name"], row["Assignment"], row["Provenance"]) == expected[row["Object ID"]]
+    assert rows[3]["Item"] == "Arrival graphic"
+    layout = read_json(directory / "exhibition-layout.json")
+    assert layout["indicativePower"]["knownRatedWatts"] == 0 and layout["indicativePower"]["unknownItems"] == 4
+    assert len(list(root.glob("*/*"))) == 53
+    return {"fixtures": 5, "materialFixtures": 1, "jsonFiles": 11, "csvFiles": 36, "readmeFiles": 6, "files": 53, "failures": 0}
 
 
 def self_test(root):
     # Ensure plausible but wrong geometry, units and invented known power fail.
-    for change in ["area", "units", "power", "missing"]:
+    for change in ["area", "units", "power", "missing", "material-inheritance", "material-provenance"]:
         with tempfile.TemporaryDirectory(prefix="experience-negative-") as temp:
             copy = Path(temp) / "results"
             shutil.copytree(root, copy)
@@ -76,6 +99,14 @@ def self_test(root):
             elif change == "power":
                 target = directory / "graphics.csv"
                 target.write_text(target.read_text().replace('"unknown"', '"manufacturer"'))
+            elif change.startswith("material-"):
+                target = copy / "authored-material-assembly" / "material-assignments.csv"
+                with target.open(newline="") as stream:
+                    reader = csv.DictReader(stream); fields = reader.fieldnames; rows = list(reader)
+                if change == "material-inheritance":rows[1]["Material key"] = "root-wood"
+                else:rows[1]["Provenance"] = "exact"
+                with target.open("w", newline="") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=fields); writer.writeheader(); writer.writerows(rows)
             else:
                 (directory / "graphics.csv").unlink()
             try:
@@ -83,7 +114,7 @@ def self_test(root):
             except (AssertionError, ValueError, FileNotFoundError):
                 continue
             raise AssertionError("Negative control was accepted: " + change)
-    return 4
+    return 6
 
 
 if __name__ == "__main__":

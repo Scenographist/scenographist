@@ -9,6 +9,7 @@ import {
   PLAN_TIERS,
   POINTS,
   SHOWCASE,
+  SHOWCASE_HEADING,
   type PlanTier,
   type ShowcaseItem,
 } from "./landing-content";
@@ -140,7 +141,7 @@ function WorkGrid({ items }: { items: ShowcaseItem[] }) {
   return (
     <section id="work" aria-labelledby="work-h" className="mx-auto flex max-w-[1360px] flex-col gap-7 px-4 py-12 sm:px-10 sm:py-24">
       <h2 id="work-h" className="m-0 text-[clamp(22px,2.4vw,32px)] font-semibold tracking-tight">
-        Made with Scenographist
+        {SHOWCASE_HEADING}
       </h2>
       <div className="grid auto-rows-[minmax(220px,auto)] grid-cols-2 gap-3 min-[861px]:grid-cols-3">
         {items.map((w, i) => (
@@ -153,7 +154,7 @@ function WorkGrid({ items }: { items: ShowcaseItem[] }) {
             <img src={w.src} alt={w.alt} loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
             <figcaption className="absolute inset-x-0 bottom-0 flex items-baseline justify-between gap-2.5 bg-gradient-to-b from-transparent to-background/90 px-3.5 pb-3 pt-7">
               <span className="truncate text-[13px] font-medium">{w.title}</span>
-              <span className="flex-none text-[11px] text-primary">{w.kind.split(" · ")[0]}</span>
+              <span className="flex-none text-[11px] text-primary">{w.kind.split(" · ")[1] ?? w.kind}</span>
             </figcaption>
           </figure>
         ))}
@@ -258,7 +259,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
         <nav aria-label="Primary" className="ml-8 hidden gap-7 text-[12.5px] min-[861px]:flex">
           {showcase.length > 0 && (
             <a href="#work" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
-              Work
+              Concepts
             </a>
           )}
           <a href="#plans" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
@@ -306,7 +307,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
                 href={showcase.length > 0 ? "#work" : "#plans"}
                 className={`rounded border border-white/[.16] px-5 py-[13px] text-foreground hover:border-primary hover:text-primary ${focusRing}`}
               >
-                {showcase.length > 0 ? "See the work" : "See the plans"}
+                {showcase.length > 0 ? "See the concepts" : "See the plans"}
               </a>
             </div>
           </div>
