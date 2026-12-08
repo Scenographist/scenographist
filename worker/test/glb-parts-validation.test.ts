@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import cases from "../../tests/fixtures/parts/cases.json";
+import invalidCases from "../../tests/fixtures/parts/invalid-cases.json";
 import { glbJson, glbParts } from "../../shared/glb-parts";
 import { splitOps } from "../../shared/parts-split";
 import { primitive } from "./scene-fixtures";
@@ -19,6 +20,29 @@ function binary(doc: unknown) {
   bytes.set(data, 20);
   return bytes;
 }
+it.each(invalidCases)("rejects the entire mixed result: $name", ({ document }) => {
+  expect(() => glbParts(glbJson(binary(document)))).toThrow(/finite|TRS/i);
+});
+
+it("retains explicit repeated-name identities after node reordering into a new asset", () => {
+  const document = structuredClone(cases[4].document);
+  const before = glbParts(glbJson(binary(document)));
+  const owner = { ...primitive("box", "owner"), asset: "original.glb", provenance: "visual only" } as SceneObject;
+  const existing = before.map((part, i) => ({
+    ...primitive("part", `kept-${i}`, { parentId: owner.id, name: `Owner label ${i}` }),
+    params: { name: "Panel", sourcePath: part.sourcePath, sourceNodeIndex: part.nodeIndex, meshRef: `node:${part.nodeIndex}`, source: "automatic", hidden: i === 0, confidence: null, materialId: `material-${i}` },
+    provenance: "visual only",
+  })) as SceneObject[];
+  [document.nodes[2], document.nodes[3]] = [document.nodes[3], document.nodes[2]];
+  const after = glbParts(glbJson(binary(document)));
+  const ops = splitOps([owner, ...existing], owner, after, "new.glb", i => `new-${i}`);
+  expect(ops.filter(op => op.type === "add")).toHaveLength(0);
+  const updates = ops.filter(op => op.type === "set params");
+  expect(updates.map(op => "id" in op && op.id)).toEqual(["kept-1", "kept-0"]);
+  for (const [i, op] of updates.entries()) if (op.type === "set params") {
+    expect(op.params).toMatchObject({ materialId: `material-${1 - i}`, hidden: i === 1, meshRef: `node:${i + 2}` });
+  }
+});
 it("keeps repeated mesh instances distinct and preserves identified repeated-name IDs/materials", () => {
   const parts = glbParts(glbJson(binary(cases[0].document)));
   expect(parts.filter((p) => p.name === "Panel")).toHaveLength(2);

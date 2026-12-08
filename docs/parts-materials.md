@@ -62,6 +62,13 @@ A failed replacement-count request displays the server refusal and leaves Apply 
   affine matrices, normalized quaternions and bounded acyclic node traversal.
   Invalid external assets are rejected before job insertion/provider upload.
   These checks use declared POSITION bounds; they do not certify every vertex.
+- Composed transforms and all transformed corners must remain finite. One bad
+  node rejects the entire result rather than silently dropping that mesh. Local
+  matrices must decompose to TRS, matching glTF/Three; world shear from valid
+  nested TRS is preserved. Owned external sources run these geometry checks and
+  require a mesh before any job insertion or provider upload. This does not
+  replace full glTF conformance, skinned/morphed-pose evaluation or live provider
+  quality review.
 - New mesh references use `node:N`, preserving separate instances of the same
   mesh. Numeric mesh indices remain compatible. Mesh-parent hierarchy becomes
   nested part parents; group-only ancestry remains represented by names/notes.
@@ -76,6 +83,17 @@ A failed replacement-count request displays the server refusal and leaves Apply 
   active job and one queue send. Completed/failed rows release the slot. No
   provider work is deleted or silently cancelled by migration.
 - Seven-day-old Tripo source task IDs fall back to the owned-file import path.
+  Eligibility uses a parseable, nonfuture local creation timestamp as well as
+  completion freshness. A delayed observation of completion cannot renew an old
+  task's eligibility. This is a conservative fallback window, not an observed
+  provider expiry: the current local history does not persist Tripo's authoritative
+  `files_expire_at`. Recent valid source tasks retain the no-upload shortcut;
+  old, invalid or future-dated records use the existing owned-file path.
+  The same source query runs again at queue dispatch, including manual retries
+  that carry an earlier task ID. If eligibility no longer holds, only the start
+  input switches to the owned-file import path; cached request history remains
+  unchanged. Missing, oversized or malformed backups fail before a provider
+  upload. This does not add automatic replay after an unknown paid submission.
   Product pricing remains gated; the separately exposed provider quote is not
   authorization to spend. CPU/API fixtures are authored deterministic data,
   not successful paid segmentation evidence.

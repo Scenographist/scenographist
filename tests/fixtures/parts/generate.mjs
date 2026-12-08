@@ -120,11 +120,60 @@ cases.push({
     ],
   },
 });
+cases.push({
+  name: "cancelled large parent offsets and explicit repeated-name identities",
+  document: {
+    ...base,
+    nodes: [
+      { name: "Offset", translation: [1e12, 0, 1e12], children: [1] },
+      { name: "Assembly", translation: [-1e12, 0, -1e12], children: [2, 3] },
+      { name: "Panel", extras: { id: "left" }, mesh: 0, translation: [-1, 1, 0] },
+      { name: "Panel", extras: { id: "right" }, mesh: 1, translation: [1, 2, 0] },
+    ],
+  },
+});
+cases.push({
+  name: "rotated nonuniform affine frame with mirrored child",
+  document: {
+    ...base,
+    nodes: [
+      { name: "Rotated", matrix: [0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1], children: [1, 2] },
+      { name: "Panel", mesh: 0, translation: [-1, 0, 0] },
+      { name: "Brace", mesh: 1, translation: [1, 2, 0], scale: [-1, 1, 1] },
+    ],
+  },
+});
+// Every invalid result also contains a valid mesh: silently dropping only the
+// malformed node would otherwise make a partial segmentation appear successful.
+const mixed = (nodes) => ({ ...base, nodes: [
+  { name: "Root", children: [1, 2] }, { name: "Valid", mesh: 0 }, ...nodes,
+] });
+const invalid = [
+  { name: "overflow-hierarchy", document: mixed([
+    { name: "Overflow group", scale: [1e308, 1e308, 1e308], children: [3] },
+    { name: "Invalid", mesh: 0, scale: [1e308, 1e308, 1e308] },
+  ]) },
+  { name: "overflow-y-only", document: mixed([
+    { name: "Overflow group", scale: [1, 1e308, 1], children: [3] },
+    { name: "Invalid", mesh: 0, scale: [1, 1e308, 1] },
+  ]) },
+  { name: "overflow-corner", document: mixed([
+    { name: "Invalid", mesh: 0, scale: [1.7e308, 1, 1], translation: [1.7e308, 0, 0] },
+  ]) },
+  { name: "local-shear", document: mixed([
+    { name: "Sheared", matrix: [
+      1, 0, 0, 0,
+      0.25, 1, 0, 0,
+      0, 0.1, 1, 0,
+      0, 0, 0, 1,
+    ], mesh: 1 },
+  ]) },
+];
 writeFileSync(
   new URL("./cases.json", import.meta.url),
   JSON.stringify(cases, null, 2) + "\n",
 );
-for (const [i, c] of cases.entries()) {
+function writeGlb(c, file) {
   const json = Buffer.from(JSON.stringify(c.document)),
     padded = Buffer.alloc(Math.ceil(json.length / 4) * 4, 32);
   json.copy(padded);
@@ -139,5 +188,11 @@ for (const [i, c] of cases.entries()) {
   out.writeUInt32LE(binary.length, offset);
   out.writeUInt32LE(0x004e4942, offset + 4);
   binary.copy(out, offset + 8);
-  writeFileSync(new URL(`./case-${i}.glb`, import.meta.url), out);
+  writeFileSync(new URL(file, import.meta.url), out);
+  return out;
 }
+for (const [i, c] of cases.entries()) writeGlb(c, `./case-${i}.glb`);
+for (const c of invalid) c.glbBase64 = writeGlb(c, `./invalid-${c.name}.glb`).toString("base64");
+// Inline exact bytes make these same real BIN-bearing fixtures available in
+// the Workers test runtime, whose virtual filesystem cannot read repo files.
+writeFileSync(new URL("./invalid-cases.json", import.meta.url), JSON.stringify(invalid, null, 2) + "\n");
