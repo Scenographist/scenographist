@@ -2,16 +2,24 @@
 
 ## First task: transport and authorisation per target client
 
-Recorded from knowledge as of this branch, **without network access to the
-clients' documentation**. Every row is marked *to verify* and must be checked
-against the client's current documentation before this server is announced.
+Primary-source recheck on **2026-12-08** replaces the original knowledge-only
+notes. This is a later audit, not evidence that the original pre-merge research
+requirement was completed on time. No receiving application was connected here.
 
-| Client | Transport for a remote server | Protocol revision | Authorisation | Stateless `/api/` route enough? |
-| --- | --- | --- | --- | --- |
-| General MCP client (Claude Code `claude mcp add --transport http … --header "Authorization: Bearer …"`, Claude Desktop / claude.ai remote connectors) | Streamable HTTP, single endpoint, JSON-RPC over POST; server may answer `application/json` instead of an SSE stream | 2025-06-18 (also negotiates 2025-03-26) | Claude Code accepts static headers (bearer works). claude.ai / Desktop remote connectors expect OAuth 2.1 with dynamic client registration; a static token is **not** accepted there | Yes for Claude Code. claude.ai connectors need an OAuth server (out of scope) |
-| Blender (community `blender-mcp` add-on + its MCP server) | The add-on talks to a local socket; the MCP side runs locally over stdio. Reaching a remote server goes through a client that speaks Streamable HTTP (or a stdio-to-HTTP bridge such as `mcp-remote` with `--header`) | Follows the client/bridge | Static header via the bridge | Yes, through a bridge. *To verify* |
-| Unreal Engine 5.8 (experimental MCP support) | Experimental; exposes the editor as an MCP **server** for agents. Consuming a remote server from inside the editor is not documented to us | Unknown | Unknown | Unknown. *To verify*; expect changes |
-| Unity MCP (open beta, May 2026) | Unity's package exposes the editor as an MCP **server**; an agent connects to it. A remote server is reached by the agent, not by Unity | Unknown | Unknown | Same as general client. *To verify* |
+| Target | Documented role / transport | Authorization / protocol evidence | Scenographist consequence |
+| --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | Remote HTTP server entries; explicit `--transport http` | Explicit `--header "Authorization: Bearer …"` example. Page does not pin the client's negotiated protocol revision | Compatible configuration shape for our stateless authenticated JSON POST endpoint; actual CLI-version interoperability still requires a receiving-client test |
+| [Community MCP for Blender](https://github.com/ahujasid/mcp-for-blender) (formerly blender-mcp) | Local MCP server process plus socket-based Blender add-on | Client launches `uvx mcp-for-blender`; this is not documented as a Blender remote-server consumer | An agent may configure both servers; automatic scene transfer requires a separate adapter. No direct add-on compatibility or remote bearer support is inferred |
+| [Unreal MCP, current 5.9 documentation](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-mcp-in-unreal-editor) | Experimental local HTTP **server** embedded in the editor, default loopback port 8000 | Generated agent configs point to the local server. The page does not establish inbound consumption of a remote Scenographist server or its authorization | Configure the agent separately; an Unreal server and our server do not synchronize each other. This current documentation does not retrospectively certify 5.8 |
+| [Unity official MCP guide](https://unity.com/blog/unity-ai-mcp-how-to-get-started) | Editor MCP **server**, agent invokes local relay with `--mcp` | Unity approves the agent's pending connection; guide does not specify a remote-consumer bearer scheme or protocol revision | Keep relay/agent configuration separate from our remote endpoint. Installed Unity, account entitlement and adapter synchronization require their own checks |
+
+The implemented server revisions are `2025-06-18` and `2025-03-26`; these are
+server negotiation results, not claims about every client's runtime. The
+[2025 transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+allows JSON POST responses and a 405 response where no server-initiated GET
+stream is offered. A stateless Hono route under `/api/` serves this profile.
+Latest-protocol/OAuth conformance and native receiving-application integration
+remain explicitly unimplemented/unverified (see the boundary below).
 
 Conclusion used for this implementation:
 
@@ -22,15 +30,15 @@ Conclusion used for this implementation:
   inside `run_worker_first`; no extra Durable Object class or `[[migrations]]`
   tag is needed. `GET /api/mcp` returns 405 (no server-initiated stream).
 - **Authorisation**: a static bearer token (`Authorization: Bearer <token>`),
-  created in the app. Clients that accept custom headers (Claude Code, bridges
-  such as `mcp-remote`, scripted clients inside Blender / Unreal / Unity) work.
+  created in the app. Clients that accept custom headers (Claude Code) can be configured. A separately implemented script or bridge
+  must be verified before claiming it works inside Blender / Unreal / Unity.
   Clients that require OAuth 2.1 (claude.ai remote connectors) do **not** work
   yet; adding an OAuth authorisation server is recorded as follow-up work and
   would add routes (`/.well-known/oauth-protected-resource`, authorise, token)
   that would have to be added to `run_worker_first`.
 - In-tool add-ons that reach this server (the "installed" in "not installed")
-  are not built here. Until they exist, "installed" means "a token exists for
-  that client kind".
+  are not built here. The historical API value `not installed` means there is no live token for
+  that client kind; the UI displays **No token** and never infers installation.
 
 ## Endpoint
 
@@ -110,8 +118,13 @@ A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.
 
 `GET /api/live-links?sceneId=` (session cookie) returns one row per client kind
 (Blender, Unreal Engine, Unity): `not installed` (no live token),
-`waiting` (token never used), `connected` (seen within 5 minutes at the
+`waiting` (no recent scene read), `connected` (seen within 5 minutes at the
 current revision), `out of sync` (behind the revision, or with a conflict).
+These legacy API values remain compatible. UI labels are No token, Waiting for scene
+read, Scene read recently and Needs synchronization. They describe recorded token
+activity, with a fresh read on tab opening and a five-second refresh while the
+tab is mounted; a successful scene read does not prove a receiving application imported
+the scene or that an add-on is installed.
 `pendingOut` = revisions the tool has not read; `pendingIn` = changes the tool
 sent that were refused as conflicts.
 
@@ -134,3 +147,15 @@ clients, with tests for owner isolation/revocation/cost-before-apply/conflicts.
 Native remote connectors needing OAuth discovery remain an engineering follow-up
 plus receiving-client verification; no installed Blender/Unreal/Unity/Claude
 connection is claimed from an HTTP fixture test.
+
+## Browser evidence for activity and synchronization
+
+`tests/e2e/mcp-links.spec.ts` uses a disposable local HTTP client, not a native
+Blender/Unreal/Unity connector. It negotiates the implemented protocol, compares
+scene JSON, applies a free MCP move, observes Studio's open WebSocket update,
+checks the accepted revision/source, undoes through the shared command service
+and observes restoration. It checks token states and screenshots at desktop,
+tablet and phone widths, then revokes the token and requires both a 401 response
+and a refreshed open dialog. The original test reproduced indefinitely stale
+activity from the global infinite query cache; the scoped freshness/polling fix
+passes. This adds no paid calls, receiving-software installation or OAuth claim.

@@ -32,7 +32,7 @@ it("recovers a failed connection read on Retry", async () => {
   await screen.findByRole("alert");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ clients: [] })));
   fireEvent.click(screen.getByText("Retry connections"));
-  await waitFor(() => expect(screen.getAllByText("not installed")).toHaveLength(3));
+  await waitFor(() => expect(screen.getAllByText("No token")).toHaveLength(3));
   expect(screen.queryByRole("alert")).toBeNull();
   for (const b of screen.getAllByRole("button")) expect((b as HTMLButtonElement).disabled).toBe(true);
 });
@@ -47,7 +47,11 @@ it("shows state, pending counts and a conflict row from the live-links route", a
       ],
     }),
   );
-  await waitFor(() => expect(screen.getByText("out of sync")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("Needs synchronization")).toBeTruthy());
+  expect(screen.getByText("Waiting for scene read")).toBeTruthy();
+  expect(screen.getByText("Scene read recently")).toBeTruthy();
+  expect(screen.getByText(/Connection states reflect token activity/)).toBeTruthy();
+  expect(screen.queryByText("connected", { exact: true })).toBeNull();
   expect(screen.getByText("Pull changes (2)")).toBeTruthy();
   expect(screen.getByText("Push changes (1)")).toBeTruthy();
   expect(screen.getByText(/Truss moved on both sides/)).toBeTruthy();
