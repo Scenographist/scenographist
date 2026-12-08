@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useLayoutEffect, useCallback, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
@@ -12,12 +12,10 @@ import {
   Download, 
   Undo2, 
   Redo2,
-  Palette,
   Image,
   FileCode,
   Sparkles,
-  MousePointer2,
-  Move
+  MousePointer2
 } from "lucide-react";
 import {
   Popover,
@@ -52,219 +50,157 @@ const colors = [
   "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"
 ];
 
+// The sketch is an 800 × 600 document. Only its CSS display size changes: device
+// rotation must not reset the bitmap, crop actions or progressively round points.
+const drawingSize = { width: 800, height: 600 };
+
+function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
+  const start = action.points[0];
+  if (!start) return;
+  ctx.strokeStyle = action.color;
+  ctx.lineWidth = action.strokeWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (action.type === "path") {
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    for (const point of action.points) ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+  } else if (action.endPoint) {
+    const end = action.endPoint;
+    if (action.type === "rectangle") {
+      ctx.strokeRect(start.x, start.y, end.x - start.x, end.y - start.y);
+    } else {
+      ctx.beginPath();
+      if (action.type === "line") {
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
+      } else {
+        ctx.arc(start.x, start.y, Math.hypot(end.x - start.x, end.y - start.y), 0, Math.PI * 2);
+      }
+      ctx.stroke();
+    }
+  }
+}
+
 export default function DrawPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [isDrawing, setIsDrawing] = useState(false);
+  const activeStroke = useRef<{ pointerId: number; action: DrawAction } | null>(null);
+  const committedActions = useRef<DrawAction[]>([]);
+  const displaySize = useRef(drawingSize);
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState("#000000");
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [actions, setActions] = useState<DrawAction[]>([]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
-  const [currentPath, setCurrentPath] = useState<Point[]>([]);
-  const [startPoint, setStartPoint] = useState<Point | null>(null);
-  const [canvasSize, setCanvasSize] = useState({ width: 800, height: 600 });
+  const [canvasSize, setCanvasSize] = useState(drawingSize);
   const [isGenerating, setIsGenerating] = useState(false);
   const { toast } = useToast();
 
-  useEffect(() => {
-    const updateCanvasSize = () => {
-      if (containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        setCanvasSize({
-          width: Math.max(rect.width - 32, 400),
-          height: Math.max(rect.height - 32, 300)
-        });
-      }
-    };
-
-    updateCanvasSize();
-    window.addEventListener("resize", updateCanvasSize);
-    return () => window.removeEventListener("resize", updateCanvasSize);
-  }, []);
-
   const redrawCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    actions.forEach((action) => {
-      ctx.strokeStyle = action.color;
-      ctx.lineWidth = action.strokeWidth;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      if (action.type === "path" && action.points.length > 0) {
-        ctx.beginPath();
-        ctx.moveTo(action.points[0].x, action.points[0].y);
-        action.points.forEach((point) => {
-          ctx.lineTo(point.x, point.y);
-        });
-        ctx.stroke();
-      } else if (action.type === "line" && action.points.length > 0 && action.endPoint) {
-        ctx.beginPath();
-        ctx.moveTo(action.points[0].x, action.points[0].y);
-        ctx.lineTo(action.endPoint.x, action.endPoint.y);
-        ctx.stroke();
-      } else if (action.type === "rectangle" && action.points.length > 0 && action.endPoint) {
-        const width = action.endPoint.x - action.points[0].x;
-        const height = action.endPoint.y - action.points[0].y;
-        ctx.strokeRect(action.points[0].x, action.points[0].y, width, height);
-      } else if (action.type === "circle" && action.points.length > 0 && action.endPoint) {
-        const radius = Math.sqrt(
-          Math.pow(action.endPoint.x - action.points[0].x, 2) +
-          Math.pow(action.endPoint.y - action.points[0].y, 2)
-        );
-        ctx.beginPath();
-        ctx.arc(action.points[0].x, action.points[0].y, radius, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    });
-  }, [actions]);
-
-  useEffect(() => {
-    redrawCanvas();
-  }, [redrawCanvas, canvasSize]);
-
-  const getMousePos = (e: React.MouseEvent<HTMLCanvasElement>): Point => {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top
-    };
-  };
-
-  const startDrawing = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (tool === "select") return;
-    
-    const pos = getMousePos(e);
-    setIsDrawing(true);
-    setStartPoint(pos);
-    
-    if (tool === "pen" || tool === "eraser") {
-      setCurrentPath([pos]);
-    }
-  };
-
-  const draw = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || tool === "select") return;
-    
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    for (const action of committedActions.current) paintAction(ctx, action);
+    if (activeStroke.current) paintAction(ctx, activeStroke.current.action);
+  }, []);
 
-    const pos = getMousePos(e);
-
-    if (tool === "pen" || tool === "eraser") {
-      const newPath = [...currentPath, pos];
-      setCurrentPath(newPath);
-
-      ctx.strokeStyle = tool === "eraser" ? "#ffffff" : color;
-      ctx.lineWidth = tool === "eraser" ? strokeWidth * 3 : strokeWidth;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      if (currentPath.length > 0) {
-        ctx.beginPath();
-        ctx.moveTo(currentPath[currentPath.length - 1].x, currentPath[currentPath.length - 1].y);
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-      }
-    } else if (startPoint) {
-      redrawCanvas();
-      
-      ctx.strokeStyle = color;
-      ctx.lineWidth = strokeWidth;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      if (tool === "line") {
-        ctx.beginPath();
-        ctx.moveTo(startPoint.x, startPoint.y);
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-      } else if (tool === "rectangle") {
-        const width = pos.x - startPoint.x;
-        const height = pos.y - startPoint.y;
-        ctx.strokeRect(startPoint.x, startPoint.y, width, height);
-      } else if (tool === "circle") {
-        const radius = Math.sqrt(
-          Math.pow(pos.x - startPoint.x, 2) + Math.pow(pos.y - startPoint.y, 2)
-        );
-        ctx.beginPath();
-        ctx.arc(startPoint.x, startPoint.y, radius, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+  const releaseStroke = useCallback(() => {
+    const stroke = activeStroke.current;
+    // Clear first: releasing capture also dispatches lostpointercapture.
+    activeStroke.current = null;
+    if (stroke && canvasRef.current?.hasPointerCapture(stroke.pointerId)) {
+      canvasRef.current.releasePointerCapture(stroke.pointerId);
     }
+  }, []);
+
+  const cancelDrawing = useCallback((pointerId?: number) => {
+    if (pointerId !== undefined && activeStroke.current?.pointerId !== pointerId) return;
+    releaseStroke();
+    redrawCanvas();
+  }, [releaseStroke, redrawCanvas]);
+
+  useLayoutEffect(() => {
+    committedActions.current = actions;
+    redrawCanvas();
+  }, [actions, redrawCanvas]);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const fit = (width: number, height: number) => {
+      // ResizeObserver reports the content box; reserve the Card's 1px borders.
+      const scale = Math.min(Math.max(1, width - 2) / drawingSize.width,
+        Math.max(1, height - 2) / drawingSize.height, 1);
+      const next = { width: drawingSize.width * scale, height: drawingSize.height * scale };
+      if (next.width === displaySize.current.width && next.height === displaySize.current.height) return;
+      cancelDrawing();
+      displaySize.current = next;
+      setCanvasSize(next);
+    };
+    const style = getComputedStyle(container);
+    fit(container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      container.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom));
+    const observer = new ResizeObserver(([entry]) => fit(entry.contentRect.width, entry.contentRect.height));
+    observer.observe(container);
+    const onBlur = () => cancelDrawing();
+    window.addEventListener("blur", onBlur);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("blur", onBlur);
+      releaseStroke();
+    };
+  }, [cancelDrawing, releaseStroke]);
+
+  const pointerPosition = (e: PointerEvent<HTMLCanvasElement>): Point => {
+    const canvas = e.currentTarget, rect = canvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(canvas.width, (e.clientX - rect.left) * canvas.width / rect.width)),
+      y: Math.max(0, Math.min(canvas.height, (e.clientY - rect.top) * canvas.height / rect.height))
+    };
   };
 
-  const stopDrawing = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) return;
-    
-    const pos = getMousePos(e);
-    let newAction: DrawAction | null = null;
+  const startDrawing = (e: PointerEvent<HTMLCanvasElement>) => {
+    // A palm/second contact or another device cannot take over a live stroke.
+    if (!e.isPrimary || e.button !== 0 || activeStroke.current || tool === "select") return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    const start = pointerPosition(e);
+    activeStroke.current = { pointerId: e.pointerId, action: {
+      type: tool === "pen" || tool === "eraser" ? "path" : tool,
+      points: [start], endPoint: start,
+      color: tool === "eraser" ? "#ffffff" : color,
+      strokeWidth: tool === "eraser" ? strokeWidth * 3 : strokeWidth,
+    } };
+    redrawCanvas();
+  };
 
-    if (tool === "pen" && currentPath.length > 0) {
-      newAction = {
-        type: "path",
-        points: [...currentPath, pos],
-        color,
-        strokeWidth
-      };
-    } else if (tool === "eraser" && currentPath.length > 0) {
-      newAction = {
-        type: "path",
-        points: [...currentPath, pos],
-        color: "#ffffff",
-        strokeWidth: strokeWidth * 3
-      };
-    } else if (startPoint) {
-      if (tool === "line") {
-        newAction = {
-          type: "line",
-          points: [startPoint],
-          endPoint: pos,
-          color,
-          strokeWidth
-        };
-      } else if (tool === "rectangle") {
-        newAction = {
-          type: "rectangle",
-          points: [startPoint],
-          endPoint: pos,
-          color,
-          strokeWidth
-        };
-      } else if (tool === "circle") {
-        newAction = {
-          type: "circle",
-          points: [startPoint],
-          endPoint: pos,
-          color,
-          strokeWidth
-        };
-      }
-    }
+  const updateStroke = (e: PointerEvent<HTMLCanvasElement>) => {
+    const stroke = activeStroke.current;
+    if (!stroke || stroke.pointerId !== e.pointerId) return false;
+    const point = pointerPosition(e);
+    if (stroke.action.type === "path") stroke.action.points.push(point);
+    else stroke.action.endPoint = point;
+    return true;
+  };
 
-    if (newAction) {
-      setActions([...actions, newAction]);
-      setRedoStack([]);
-    }
+  const draw = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (updateStroke(e)) redrawCanvas();
+  };
 
-    setIsDrawing(false);
-    setCurrentPath([]);
-    setStartPoint(null);
+  const stopDrawing = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (!updateStroke(e)) return;
+    const action = activeStroke.current!.action;
+    releaseStroke();
+    setActions(previous => [...previous, action]);
+    setRedoStack([]);
   };
 
   const undo = () => {
+    cancelDrawing();
     if (actions.length === 0) return;
     const lastAction = actions[actions.length - 1];
     setActions(actions.slice(0, -1));
@@ -272,6 +208,7 @@ export default function DrawPage() {
   };
 
   const redo = () => {
+    cancelDrawing();
     if (redoStack.length === 0) return;
     const lastRedo = redoStack[redoStack.length - 1];
     setRedoStack(redoStack.slice(0, -1));
@@ -279,6 +216,7 @@ export default function DrawPage() {
   };
 
   const clearCanvas = () => {
+    cancelDrawing();
     setActions([]);
     setRedoStack([]);
     redrawCanvas();
@@ -362,8 +300,8 @@ export default function DrawPage() {
   ];
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b shrink-0">
+    <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
         <div className="flex items-center gap-2">
           <h1 className="text-lg font-semibold">Drawing Board</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
@@ -397,15 +335,15 @@ export default function DrawPage() {
         </div>
       </div>
 
-      <div className="flex flex-1 overflow-hidden">
-        <div className="w-14 border-r flex flex-col items-center py-3 gap-1 shrink-0">
+      <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
+        <div className="w-14 border-r flex flex-col items-center py-3 gap-1 shrink-0 overflow-y-auto">
           {tools.map((t) => (
             <Tooltip key={t.id}>
               <TooltipTrigger asChild>
                 <Button
                   variant={tool === t.id ? "default" : "ghost"}
                   size="icon"
-                  onClick={() => setTool(t.id)}
+                  onClick={() => { cancelDrawing(); setTool(t.id); }}
                   data-testid={`button-tool-${t.id}`}
                 >
                   <t.icon className="h-4 w-4" />
@@ -557,18 +495,21 @@ export default function DrawPage() {
 
         <div 
           ref={containerRef}
-          className="flex-1 bg-muted/30 p-4 overflow-auto flex items-center justify-center"
+          className="flex-1 min-h-0 min-w-0 bg-muted/30 p-4 overflow-hidden flex items-center justify-center"
         >
-          <Card className="overflow-hidden shadow-lg">
+          <Card className="shrink-0 overflow-hidden shadow-lg">
             <canvas
               ref={canvasRef}
-              width={canvasSize.width}
-              height={canvasSize.height}
-              className="cursor-crosshair bg-white"
-              onMouseDown={startDrawing}
-              onMouseMove={draw}
-              onMouseUp={stopDrawing}
-              onMouseLeave={stopDrawing}
+              width={drawingSize.width}
+              height={drawingSize.height}
+              style={{ width: canvasSize.width, height: canvasSize.height, touchAction: "none" }}
+              className="block cursor-crosshair bg-white"
+              onPointerDown={startDrawing}
+              onPointerMove={draw}
+              onPointerUp={stopDrawing}
+              onPointerCancel={e => cancelDrawing(e.pointerId)}
+              onLostPointerCapture={e => cancelDrawing(e.pointerId)}
+              aria-label="Drawing canvas"
               data-testid="canvas-drawing"
             />
           </Card>
