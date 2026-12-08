@@ -119,6 +119,15 @@ cases passed independently. The composed full-browser result is recorded above.
 The unavailable optional original assets and opt-in hardware observation are
 reported as skips, not successful provider/hardware validation.
 
+The first PR CI browser job (`7a28286`, run `48037875316`) reached its existing
+ten-minute job limit after 38 passing cases and three existing skips, with the
+tablet/phone audits still pending. No assertion had failed. One passing combined
+Draco/Basis lifecycle case consumed 3.4 minutes on that software Chromium runner.
+The overall job budget is now 15 minutes for the expanded suite; all cases,
+assertions, lifecycle cycles and individual test timeouts remain unchanged.
+That cancelled run is not counted as complete CI verification. Final exact-head
+CI evidence is recorded in the PR and issue updates.
+
 ## Design audit and privacy
 
 The actual requested token values are `#07090b`, `#0a0d10`, `#e6e9ec`, `#a4abb3`,

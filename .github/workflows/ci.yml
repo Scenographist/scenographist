@@ -42,7 +42,10 @@ jobs:
       - run: npm run build
   studio-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Decoder lifecycle, LOD and 21-state accessibility coverage share one runner.
+    # Software Chromium measured 3.4 minutes for one passing compressed case.
+    # Keep all per-test timeouts/assertions; allow the complete suite to finish.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
