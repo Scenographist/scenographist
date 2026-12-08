@@ -77,8 +77,9 @@ unsaved live edits as a review snapshot.
 
 The Handoff prototype separates Package, Target, Format and Deliver into four
 steps; production keeps its existing three steps and offers the engine target
-inside Files. Both use the same package/target contract, actual server file plan,
-provenance and supported-format labels. The illustrative curl now follows
+inside Files. Both use the same package/target contract, provenance and supported-format labels.
+Production uses the actual server file plan; the private prototype uses
+explicitly illustrative fixture plans. The illustrative curl now follows
 `POST /api/scenes/{sceneId}/exports` with `{kind, options}`. Unsupported USDZ,
 native DWG/FBX and unavailable connectors are not enabled by the design.
 

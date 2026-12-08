@@ -24,6 +24,7 @@ import sys
 import zipfile
 from io import BytesIO
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 failures: list[str] = []
 
@@ -52,8 +53,8 @@ def z_up(p, scale=1.0):
 
 FOCUS = (1.0, 0.0, 1.0)  # scene metres
 FIXTURES = {
-    "Profile 1": {"offset": 2, "address": 1, "gdtf": "Scenographist@Generic_Profile.gdtf", "mode": "1ch", "aimed": True},
-    "Mover 2": {"offset": 6, "address": 11, "gdtf": "Scenographist@Generic_Moving_Head.gdtf", "mode": "Basic", "aimed": False},
+    "Profile 1": {"offset": 2, "address": 1, "gdtf": "Scenographist@Generic_Profile_26deg.gdtf", "mode": "1ch", "aimed": True},
+    "Mover 2": {"offset": 6, "address": 11, "gdtf": "Scenographist@Generic_Moving_Head_26deg.gdtf", "mode": "Basic", "aimed": False},
 }
 # Name -> (scene centre, size width/height/depth in metres, scene yaw in degrees).
 BOXES = {
@@ -84,6 +85,7 @@ def validate_mvr(path: Path) -> None:
     focus_points = {p.uuid: p for layer in scene.scene.layers for p in layer.child_list.focus_points}
     check(sorted(f.name for f in fixtures) == sorted(FIXTURES), f"MVR fixtures {[f.name for f in fixtures]}")
     archive = zipfile.ZipFile(path)
+    xml = ET.fromstring(archive.read('GeneralSceneDescription.xml'))
     for f in fixtures:
         want = FIXTURES.get(f.name)
         if not want:
@@ -100,16 +102,18 @@ def validate_mvr(path: Path) -> None:
         if f.focus in focus_points:
             fp = focus_points[f.focus].matrix.matrix[3][:3]
             check(close(fp, z_up(FOCUS, 1000), 1), f"MVR {f.name} focus at {fp}")
-        if want["aimed"]:
-            # The GDTF beam leaves along the fixture's local -Z.
+        # Source fixture rotations are explicitly zero, independent of bar yaw.
+        # #62 preserves mounting transforms; focus is a separate Beam Alignment.
+        check(close(u, (1, 0, 0), 1e-8) and close(v, (0, 1, 0), 1e-8) and close(w, (0, 0, 1), 1e-8), f"MVR {f.name} preserves authored mounting rotation")
+        fixture_xml = next(node for node in xml.findall('.//Fixture') if node.get('uuid') == str(f.uuid))
+        alignment = fixture_xml.find('./Alignments/Alignment')
+        check(alignment is not None and alignment.get('geometry') == 'Beam', f"MVR {f.name} has a Beam alignment")
+        if alignment is not None:
+            direction = [float(value) for value in alignment.get('direction').split(',')]
+            beam = [sum(m[j][i] * direction[j] for j in range(3)) for i in range(3)]
             to = [a - b for a, b in zip(z_up(FOCUS, 1000), o)]
             n = math.sqrt(sum(c * c for c in to))
-            beam = [-c for c in w]
-            check(close(beam, [c / n for c in to], 1e-3), f"MVR {f.name} beam points at its focus")
-        else:
-            # A moving head hangs from the bar: local Z straight down to up, X along the bar.
-            check(close(w, (0, 0, 1), 1e-4), f"MVR {f.name} hangs level")
-            check(close(u, (math.cos(BAR_YAW), math.sin(BAR_YAW), 0), 1e-4), f"MVR {f.name} X runs along the bar")
+            check(close(beam, [c / n for c in to], 1e-8), f"MVR {f.name} aligned beam points at its focus")
         addresses = f.addresses.addresses
         check(len(addresses) == 1 and (addresses[0].universe, addresses[0].address) == (1, want["address"]),
               f"MVR {f.name} patched at {[(a.universe, a.address) for a in addresses]}")
