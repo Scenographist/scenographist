@@ -78,6 +78,10 @@ test('Film Shoot keys work while a loaded World is selected beside the Shoot pan
   await blur(page);
   await page.keyboard.press(']');
   await expect(crashed).toHaveCount(0);
+  // An edit would show at once as 'Saving…' and reach the server well within
+  // this settle; neither the camera nor the World may change.
+  await page.waitForTimeout(1_500);
+  await saved();
   expect((await camParams()).focalLength).toBe(35);
 
   // The World is unchanged by the Film keys and Studio is still usable.

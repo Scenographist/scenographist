@@ -315,7 +315,7 @@ benchmarks remain outstanding. No GPU memory value is invented (`null`).
   Generate has no single-key shortcut because it spends credits. The registry
   refuses duplicate keys, so these avoid keys other Studio panels hold while a
   World can be selected: `[` `]` step the Film prime lens, plain L copies a take
-  link and A approves a take in the Takes panel, and `-` `=` explode a part view.
+  link and A approves a take in the Takes panel.
 - Scan: a visible Choose file button, a focus ring on the drop zone, a note that
   adding a splat is local processing with no paid job, and a reason plus next
   step for point clouds (e57, las, laz), meshes (obj, fbx, glb, gltf) and
