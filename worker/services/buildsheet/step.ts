@@ -1,5 +1,5 @@
 /**
- * STEP (ISO 10303-21, AP214 "automotive_design") for template pieces (#33).
+ * STEP (ISO 10303-21, AP214 "automotive_design") for rectangular solids.
  *
  * Template pieces are exact: every primitive is an axis-aligned box whose
  * lengths a person entered. A box is six planar faces, so it can be written as
@@ -11,8 +11,9 @@
  * X = x, Y = z (front to back, away from the viewer) and Z = y (up). That keeps
  * right, back and up where they are; nothing is mirrored.
  *
- * Generated (visual only) geometry never reaches this writer: the route only
- * offers STEP for exact pieces.
+ * Build-sheet routes accept exact template pieces (#33). The separate bounded
+ * custom CAD route (#41) labels its dimensional source unreviewed; exporting a
+ * valid B-rep does not promote a scene object's provenance or certify a design.
  */
 import type { Primitive } from "./templates";
 
@@ -24,6 +25,8 @@ export interface StepInput {
   timestamp: string;
   /** Extra header line: scene, take, unchecked dimensions. */
   description?: string;
+  /** Custom workflows must identify their unreviewed source rather than claim template exactness. */
+  geometryDescription?: string;
 }
 
 /** A STEP real: always with a decimal point, no negative zero, 1e-6 mm. */
@@ -130,7 +133,7 @@ export function stepFile(input: StepInput): string {
   return [
     "ISO-10303-21;",
     "HEADER;",
-    `FILE_DESCRIPTION(('Scenographist build sheet: exact template primitives, millimetres, Z up'${input.description ? `,${stepString(input.description)}` : ""}),'2;1');`,
+    `FILE_DESCRIPTION((${stepString(input.geometryDescription ?? 'Scenographist build sheet: exact template primitives, millimetres, Z up')}${input.description ? `,${stepString(input.description)}` : ""}),'2;1');`,
     `FILE_NAME(${stepString(`${input.name}.step`)},${stepString(input.timestamp)},('Scenographist'),('Scenographist'),'Scenographist build sheet','Scenographist','');`,
     "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
     "ENDSEC;",

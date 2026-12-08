@@ -40,6 +40,22 @@ jobs:
           path: test-results/
           retention-days: 7
 
+  cad-readback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: python -m pip install cadquery-ocp==7.9.3.1.1
+      - run: node --import tsx script/evaluate-cad-parts.ts /tmp/scenographist-cad
+      - run: python scripts/check-cad-step.py /tmp/scenographist-cad
+
   sam3d-cpu:
     runs-on: ubuntu-latest
     steps:

@@ -238,20 +238,19 @@ remains unconfirmed, and actual GPU build/inference is still outstanding.
 
 ## Zoo text-to-CAD
 
-| Field | Value |
-|---|---|
-| Use in product | Buildable parts. Issue #24 |
-| Primary sources | https://zoo.dev/terms-and-conditions, https://zoo.dev/zoo-pricing (**not fetchable**). Zoo OpenAPI spec read verbatim: github.com/KittyCAD/kittycad.ts `spec.json` (main) |
-| Date read | 2026-12-04 |
-| Plan / tier | API pay-as-you-go |
-| Deliver to users, commercial use | **Unanswered at source.** *Search excerpt* (terms): "Subject to Section 7(b), you own and retain all right, title and interest (if any) in the Outputs". §7(b) not read |
-| Store and serve again | Unanswered |
-| Attribution | Unknown |
-| Price | *Search excerpt* (pricing page): API billed by compute time, "$0.0083 per second" (earlier blog: $0.50/minute, failed calls not billed). **No per-request price**, so one part costs whatever its generation seconds cost |
-| API shape (verbatim from spec) | The current spec has **no REST create endpoint** for text-to-CAD; only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, and `POST /user/text-to-cad/{id}` (feedback). Generation goes through WebSocket `GET /ws/ml/copilot` ("Zookeeper"). Send `{type:"user", content:"<prompt>"}` and a `{type:"ping"}` heartbeat about every 5 s. Continue a conversation with `conversation_id` (+ `replay=true`). Spec: "**ONLY KCL IS RETURNED.** ... All outputs are in KCL", to be executed through the Engine API `exec_kcl_project` or `zoo kcl snapshot` to get STEP/GLB/STL. The schema `TextToCadMultiFileIterationBody` (prompt + `source_ranges`) exists but is not wired to any path. **Modify** therefore means a follow-up message in the same copilot conversation. "One part per request" is not guaranteed: the copilot returns a KCL project (possibly multi-file). Export formats: `fbx, glb, gltf, obj, ply, step, stl, rhino` |
-| Re-checked 2026-12-07 | Spec re-read in full from `KittyCAD/kittycad.ts` `spec.json` (main). Still **no REST text-to-CAD create**; text-to-CAD paths are only `GET /user/text-to-cad`, `GET /user/text-to-cad/{id}`, `POST /user/text-to-cad/{id}` (feedback) and the websocket `GET /ws/ml/copilot` (`x-billable: true`). There is a billable REST conversion `POST /file/conversion/{src_format}/{output_format}`; `FileImportFormat` = acis, catia, creo, fbx, gltf, inventor, nx, obj, parasolid, ply, sldprt, step, stl, rhino; `FileExportFormat` = fbx, glb, gltf, obj, ply, step, stl, rhino. `POST /file/execute/{lang}` is tagged hidden and runs go, python or node, not KCL. zoo.dev itself is not reachable from the build environment, so terms and pricing remain unread |
-| Not needed for template pieces | Build-sheet STEP for template pieces (#33) is written in the Worker with no provider: their exact geometry is axis-aligned boxes. Zoo is needed only for pieces with no template |
-| Status | **unconfirmed** (terms not read at source; adapter design must change from the old REST create) |
+Rechecked 2026-12-08 at primary sources. **Disabled**: no owner-approved SaaS
+permission, verified account rate/quote or credentials. No live requests.
+
+| Contract | Verified fact and remaining decision |
+| --- | --- |
+| Terms | [April 15 terms](https://zoo.dev/terms-and-conditions) §3 restricts service use to internal business purposes and limits resale/third-party use. §7(a) assigns input/output ownership subject to §7(b), whose service/improvement/training licence and plan-dependent opt-out require an owner data-policy decision. Output ownership alone does not establish permission to embed the service in this customer-facing product; obtain a suitable order form/confirmation. No terms accepted here. |
+| Pricing | [API pricing](https://zoo.dev/api-pricing) describes usage-based successful billable operations/sessions, with plan-dependent allowances. [Billing list](https://zoo.dev/docs/developer-tools/api/billing) and the current spec mark both copilot and modeling WebSockets billable. The old search excerpt `$0.0083/s` remains unverified; no fixed product quote or paid execution is enabled. |
+| API | [Official OpenAPI](https://raw.githubusercontent.com/KittyCAD/kittycad.ts/main/spec.json) still has no REST text-to-CAD create route. `GET /ws/ml/copilot` returns KCL; heartbeat/reconnect/conversation handling and subsequent engine execution/export are separate operations. REST file conversion does not execute KCL. Current `POST /execution/jobs` is a feature-gated generic argv/runtime/compute job contract, not a text-to-CAD creation endpoint or proof that a KCL runtime is available to this account. |
+| Alternative | [Restricted custom CAD](custom-cad.md) produces bounded parametric rectangular geometry and STEP without a template or provider. It does not implement unrestricted natural-language modeling or certify fabrication readiness. |
+
+Keep Zoo gated until the owner selects the architecture, confirms downstream
+product use and data terms, supplies credentials and establishes a rate plus a
+bounded preflight quote for the complete copilot/engine workflow.
 
 ## Workers AI models
 
