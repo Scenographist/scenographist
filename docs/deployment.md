@@ -37,7 +37,7 @@ npm test
 npm run check
 ```
 
-`npm run dev` builds the client and uses a temporary, local-only Wrangler config. It excludes AI and third-party/service credentials, all remote-binding switches and public routing; a private temporary session secret supports local auth. No root `.dev.vars` is copied. Local D1/R2/DO state persists under `.wrangler/state`; restarting rotates the development session secret and requires signing in again. Populate real provider secrets only in an owner-approved remote environment after readiness gates, not to make the default local loop work. Direct raw Wrangler use can access remote AI, so it is not the default developer command.
+`npm run dev` builds the client and uses a temporary, local-only Wrangler config. It excludes AI and third-party/service credentials, all remote-binding switches and public routing; a private temporary signing key supports local signed grants. No root `.dev.vars` is copied. Local D1/R2/DO state persists under `.wrangler/state`; restarting rotates the development signing key; database-backed login sessions retain their stored expiry. Populate real provider secrets only in an owner-approved remote environment after readiness gates, not to make the default local loop work. Direct raw Wrangler use can access remote AI, so it is not the default developer command.
 
 Secrets files are ignored by Git; `.dev.vars.example` contains no usable value. Do not prefix a secret with `VITE_`, which exposes it to the browser build. Local checks do not prove remote account/resource state. The CI smoke initializes disposable local D1, exports/restores a witness row and boots the compiled Worker against the restored database, with no AI binding.
 
