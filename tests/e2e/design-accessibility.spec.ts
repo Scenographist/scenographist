@@ -210,9 +210,11 @@ for (const viewport of [
       .getByRole("note", { name: "Nothing dressed yet" })
       .boundingBox();
     const scenery = await page.getByLabel("Scene viewport").boundingBox();
-    expect(budget && note && scenery).toBeTruthy();
+    const rail = await page.getByTestId("command-rail").boundingBox();
+    expect(budget && note && scenery && rail).toBeTruthy();
     expect(note!.y).toBeGreaterThanOrEqual(budget!.y + budget!.height);
     expect(note!.y + note!.height).toBeLessThanOrEqual(scenery!.y);
+    expect(note!.y + note!.height).toBeLessThanOrEqual(rail!.y);
     await audit(page, `viewport-${viewport.width}`);
     await page.getByRole("button", { name: "Materials", exact: true }).click();
     const palette = page.getByRole("region", { name: "Material palette" });

@@ -151,12 +151,17 @@ export function DressEmptyNote({
     <div
       role="note"
       aria-label="Nothing dressed yet"
-      className="flex flex-wrap items-center gap-3 border-b px-3 py-2 text-xs font-mono"
+      className="flex flex-wrap items-center gap-3 border-b px-3 py-1.5 text-xs font-mono"
     >
-      <span>
+      {/* Narrow screens leave little height above the command rail, so the
+          note keeps to one row there: a short count and short labels. */}
+      <span className="md:hidden">
+        0 of {all.length} dressed
+      </span>
+      <span className="hidden md:inline">
         Nothing dressed yet · 0 of {all.length}
       </span>
-      <span className="text-muted-foreground">
+      <span className="hidden md:inline text-muted-foreground">
         Select a grey object to generate it, or dress them all at once.
       </span>
       <span className="ml-auto flex gap-2">
@@ -165,7 +170,7 @@ export function DressEmptyNote({
         </Button>
         {first && (
           <Button size="sm" variant="ghost" onClick={() => onSelect(first.id)}>
-            Select {first.name}
+            Select{" "}<span className="hidden md:inline">{first.name}</span>
           </Button>
         )}
       </span>
