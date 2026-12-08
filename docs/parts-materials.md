@@ -89,6 +89,11 @@ A failed replacement-count request displays the server refusal and leaves Apply 
   provider expiry: the current local history does not persist Tripo's authoritative
   `files_expire_at`. Recent valid source tasks retain the no-upload shortcut;
   old, invalid or future-dated records use the existing owned-file path.
+  The same source query runs again at queue dispatch, including manual retries
+  that carry an earlier task ID. If eligibility no longer holds, only the start
+  input switches to the owned-file import path; cached request history remains
+  unchanged. Missing, oversized or malformed backups fail before a provider
+  upload. This does not add automatic replay after an unknown paid submission.
   Product pricing remains gated; the separately exposed provider quote is not
   authorization to spend. CPU/API fixtures are authored deterministic data,
   not successful paid segmentation evidence.

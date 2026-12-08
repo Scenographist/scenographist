@@ -23,7 +23,7 @@ import { findAdapter } from "../services/adapters";
 import { CREDIT, priceTable } from "../services/pricing";
 import { toJob, type JobRow } from "../db/rows";
 import type { GenerationRequest, SegmentationMessage } from "../queue";
-import { SEGMENTATION_PROVIDER_QUOTE } from "../services/tripo";
+import { recentTripoSource, SEGMENTATION_PROVIDER_QUOTE } from "../services/tripo";
 import { MAX_MODEL_BYTES } from "../queue";
 
 export const SEGMENTATION_KIND = "segmentation";
@@ -76,22 +76,6 @@ async function segmentationRows(
     .bind(userId, sceneId, objectId, SEGMENTATION_KIND)
     .all<JobRow>();
   return results;
-}
-
-/** A conservatively recent Tripo source: local completion cannot renew retention. */
-async function tripoSource(env: Env, userId: string, assetKey: string) {
-  const row = await env.DB.prepare(
-    `SELECT provider_job_id FROM generation_jobs
-     WHERE user_id = ? AND provider = 'tripo' AND kind = 'object'
-       AND status = 'succeeded' AND r2_key = ?
-       AND julianday(created_at) > julianday('now', '-7 days')
-       AND julianday(created_at) <= julianday('now')
-       AND julianday(COALESCE(finished_at, created_at)) > julianday('now', '-7 days')
-     ORDER BY created_at DESC LIMIT 1`,
-  )
-    .bind(userId, assetKey)
-    .first<{ provider_job_id: string | null }>();
-  return row?.provider_job_id ?? null;
 }
 
 export function createPartRoutes() {
@@ -161,7 +145,7 @@ export function createPartRoutes() {
           { job: toJob(running), notice: SPLIT_NOTICE, existing: true },
           200,
         );
-      const sourceTaskId = await tripoSource(c.env, userId, object.asset);
+      const sourceTaskId = await recentTripoSource(c.env.DB, userId, object.asset);
       if (!sourceTaskId) {
         const head = await c.env.BUCKET.get(object.asset);
         if (!head)

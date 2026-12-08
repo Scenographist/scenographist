@@ -94,6 +94,8 @@ Primary sources read 2026-12-08 (no longer inaccessible):
   conservatively requires parseable, nonfuture creation within seven days plus
   completion freshness. A recent local finish cannot extend an old task's
   eligibility. Other source tasks are reimported from owned R2 bytes.
+  Eligibility is rechecked at dispatch/manual retry, not only at initial enqueue;
+  the owned backup must pass size and geometry validation before upload.
   Upload→import remains supported; the newer direct-file-token
   path is optional, not a reason to duplicate the existing adapter.
 - [Global API pricing](https://developers.tripo3d.ai/en/pricing) lists basic

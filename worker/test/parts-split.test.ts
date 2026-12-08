@@ -456,6 +456,16 @@ it("fails before provider dispatch when an aged task has no owned backup", async
   expect(tripo).toHaveLength(0);
   expect(await getScene(user, scene.id)).toEqual(before);
 });
+it.each(invalidCases)("refuses invalid queued backup before upload: $name", async ({ glbBase64 }) => {
+  const job = await queuedRecentTripoSource();
+  const before = await getScene(user, scene.id);
+  await ageSource();
+  await env.BUCKET.put(ASSET(), Uint8Array.from(atob(glbBase64), c => c.charCodeAt(0)));
+  await run(sent[0]);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(tripo).toHaveLength(0);
+  expect(await getScene(user, scene.id)).toEqual(before);
+});
 
 it("records settled provider credits separately from the product quote",async()=>{
   configure();const {job}=await(await split()).json() as {job:{id:string}};await run(sent[0]);await poll(job.id);await poll(job.id);

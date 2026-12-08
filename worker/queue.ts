@@ -7,7 +7,7 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
-import { glbJson } from "../shared/glb-parts";
+import { glbJson, glbParts } from "../shared/glb-parts";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
@@ -15,6 +15,7 @@ import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
+import { recentTripoSource } from "./services/tripo";
 
 interface Base {
   jobId: string;
@@ -178,7 +179,11 @@ async function modelFile(env: Env, userId: string, key: string) {
   if (object.size > MAX_MODEL_BYTES) throw new ApiError(400, "Models larger than 50 MB cannot be split");
   const name = key.split("/").pop() || "model.glb";
   const bytes = await object.arrayBuffer();
-  glbJson(new Uint8Array(bytes)); // Refuse malformed/external-resource GLBs before paid upload.
+  try {
+    if (!glbParts(glbJson(new Uint8Array(bytes))).length) throw new Error("No mesh geometry");
+  } catch {
+    throw new ApiError(400, "Model must be a valid self-contained GLB before splitting");
+  }
   return {
     blob: new Blob([bytes], { type: object.httpMetadata?.contentType ?? "model/gltf-binary" }),
     name,
@@ -247,7 +252,17 @@ export async function startJob(
     input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, { imageKey, uploadPrefix });
   } else if ("referenceKey" in job && job.referenceKey)
     input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
-  if ("modelKey" in job && job.modelKey) input.file = await modelFile(env, job.userId, job.modelKey);
+  if (job.kind === "segmentation" && provider === "tripo" && job.request.sourceTaskId) {
+    const source = await recentTripoSource(env.DB, job.userId, job.request.assetKey);
+    if (source !== job.request.sourceTaskId) {
+      // Queue delay and manual retry can outlive task retention. Reuse owned
+      // bytes through the existing import path; keep cached request history intact.
+      input.request = { ...job.request, sourceTaskId: null };
+      input.file = await modelFile(env, job.userId, job.request.assetKey);
+    }
+  }
+  if (!input.file && "modelKey" in job && job.modelKey)
+    input.file = await modelFile(env, job.userId, job.modelKey);
   if (adapter.hostAccess) {
     // Persist a watchdog before claiming the row. A process interrupted after
     // /run may have no provider task id; never auto-submit a replacement.
