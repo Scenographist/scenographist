@@ -1,4 +1,4 @@
-"""Offline-model RunPod handler, contract 1. No keys/URLs are logged.
+"""Offline-model RunPod handler, contract 2. No keys/URLs are logged.
 
 SAM 3 runs in a separate Python environment/process because its timm/ftfy/
 Torch requirements conflict with the pinned SAM 3D environment. See SOURCES.md.
@@ -24,7 +24,7 @@ import requests
 from PIL import Image, ImageOps
 from pose import GLB_AXES, contract_object, finite, matrix_quat, quat_matrix, upstream_mesh_pose
 
-CONTRACT = 1
+CONTRACT = 2
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_FILE_BYTES = 100 * 1024 * 1024

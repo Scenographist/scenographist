@@ -1,5 +1,5 @@
 /**
- * #31 fixture: what gpu/sam3d returns for a two-object photo (contract 1).
+ * #31 fixture: what gpu/sam3d returns for a two-object photo (contract 2).
  * Poses are in camera space (x right, y down, z forward), estimated units.
  * Synthetic contract fixture, not a recorded GPU reconstruction. GLB local
  * axes are Y-up; the upright camera-space rotation is a half-turn about X.
@@ -8,7 +8,7 @@
  * - "table-1": turned 90° about the camera's y axis, 3 m away.
  */
 export const hostFixture = {
-  version: 1,
+  version: 2,
   frame: "opencv",
   objects: [
     {

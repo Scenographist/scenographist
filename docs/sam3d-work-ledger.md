@@ -23,6 +23,8 @@ path while adding the host submission guard. It targets main.
 
 - Separate segmentation process/environment; source/checkpoint/container pins;
   CPU hash lock; actual-install lock recording/verification; read-only models.
+- Explicit host contract v2 for the corrected protocol; stored layout schema
+  and D1 tables remain compatible.
 - Scale/rotation/GLB-local/PLY frame conversion; malformed file/mask/image
   handling; deadlines; request timeouts; sanitized failures.
 - Active-job grants, streamed headers/SHA-256, atomic no-overwrite writes,

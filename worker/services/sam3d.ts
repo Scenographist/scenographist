@@ -18,7 +18,7 @@ import type { ProviderAdapter } from "./adapters";
 import { ApiError } from "../lib/errors";
 
 /** Contract version the handler in gpu/sam3d returns. */
-export const HOST_CONTRACT = 1;
+export const HOST_CONTRACT = 2;
 /** Most objects one image may produce; the host is asked for no more. */
 export const MAX_LAYOUT_OBJECTS = 12;
 

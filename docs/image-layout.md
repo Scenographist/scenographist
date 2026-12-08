@@ -35,7 +35,7 @@
 - The RunPod key is sent only as a header, never in the job input.
 
 ### Result
-The host returns contract 1: per object `{id, label, confidence, glb, ply?, rotation_wxyz, translation, extent}`, in camera space (OpenCV: y down, z forward). `hostToLayout` then:
+The host returns contract 2: per object `{id, label, confidence, glb, ply?, rotation_wxyz, translation, extent}`, in camera space (OpenCV: y down, z forward). `hostToLayout` then:
 1. turns camera space into scene space (a half turn about x);
 2. rests the lowest object on the floor and centres the footprint;
 3. converts rotation to the viewport's ZYX Euler degrees;

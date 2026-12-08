@@ -20,7 +20,7 @@ CUBE = np.array([[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-
 GLB = trimesh.creation.box().export(file_type="glb")
 PLY = b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n"
 INPUT = {
-    "contract": 1,
+    "contract": 2,
     "image_url": "https://w/api/host-files/a.b",
     "upload_url": "https://w/api/host-files/c.d",
     "upload_expires_at": "2099-01-01T00:00:00Z",
@@ -98,7 +98,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_contract_expiry_origin_seed_and_format_validation(self):
         for change in [
-            {"contract": 2},
+            {"contract": 3},
             {"max_objects": 99},
             {"max_objects": True},
             {"seed": -1},

@@ -261,7 +261,7 @@ describe("host poses to layout", () => {
 
   it("rejects output outside the contract", () => {
     expect(
-      hostOutputSchema.safeParse({ ...hostFixture, version: 2 }).success,
+      hostOutputSchema.safeParse({ ...hostFixture, version: 1 }).success,
     ).toBe(false);
     expect(
       hostOutputSchema.safeParse({
@@ -404,7 +404,7 @@ describe("image to layout on SAM 3D", () => {
     };
     expect(runCall.path).toBe("/run");
     expect(runCall.auth).toBe("Bearer rp-key");
-    expect(runCall.body.input).toMatchObject({ contract: 1, max_objects: 12 });
+    expect(runCall.body.input).toMatchObject({ contract: 2, max_objects: 12 });
     expect(JSON.stringify(runCall.body)).not.toContain("rp-key");
     // The host reads the image and uploads its meshes through the signed URLs.
     expect(

@@ -110,6 +110,12 @@ least 32 GiB VRAM; validate the actual peak before accepting a GPU SKU.
 Startup/model-loading time is billable according to the selected host policy;
 idle/storage/volume charges must be reviewed separately. No rates are assumed.
 
+The host contract is version **2**: correct GLB-local poses, checksummed uploads
+and active-job grants. Upgrade the Worker and GPU image together; old hosts
+fail explicitly rather than silently using the wrong pose convention. Existing
+stored layout JSON remains compatible. Prior ephemeral file grants are revoked
+by the tightened scope; any owner-approved retry must obtain fresh URLs.
+
 The adapter uses `POST /run`, `GET /status/:id`, `POST /cancel/:id`. Each call
 has a 20-second request timeout. Requests carry execution timeout 20 minutes
 and total TTL 30 minutes (queue + execution), inside the existing poll budget
