@@ -7,10 +7,39 @@
  */
 import { env } from "cloudflare:test";
 import app from "../index";
+import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
+import { flushTelemetry } from "../middleware/telemetry";
+
+/**
+ * admin_audit is append-only in every environment: migration 0013 installs
+ * triggers that abort UPDATE and DELETE. A test reset is the one legitimate
+ * reason to empty it, so the reset drops the delete trigger, clears the table
+ * and reinstalls the trigger from the migration's own SQL (read from the
+ * TEST_MIGRATIONS binding, so the definition is never copied here). Tests
+ * therefore always run with the same triggers production has.
+ */
+async function resetAdminAudit(): Promise<void> {
+  const trigger = (env.TEST_MIGRATIONS ?? [])
+    .flatMap((migration) => migration.queries)
+    .find((query) => /CREATE TRIGGER admin_audit_no_delete\b/.test(query));
+  if (!trigger) throw new Error("admin_audit_no_delete trigger not found in migrations");
+  await env.DB.batch([
+    env.DB.prepare("DROP TRIGGER IF EXISTS admin_audit_no_delete"),
+    env.DB.prepare("DELETE FROM admin_audit"),
+    env.DB.prepare(trigger),
+  ]);
+}
 
 /** Clear all data between tests. Order respects foreign keys. */
 export async function resetDatabase(): Promise<void> {
+  // Telemetry writes run after their response; let them land before clearing.
+  await flushTelemetry();
+  await resetAdminAudit();
   const tables = [
+    "request_rollups",
+    "request_errors",
+    "auth_events",
+    "admin_grants",
     "review_decisions",
     "review_comments",
     "review_viewpoints",
@@ -61,7 +90,10 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   if (!headers.has("cf-connecting-ip")) {
     headers.set("cf-connecting-ip", `203.0.113.${Math.floor(Math.random() * 254) + 1}-${crypto.randomUUID()}`);
   }
-  return app.fetch(new Request(`https://example.com${path}`, { ...init, headers }), env);
+  const res = await app.fetch(new Request(`${TEST_ORIGIN}${path}`, { ...init, headers }), env);
+  // Deterministic for tests that read the rollups; production never waits.
+  await flushTelemetry();
+  return res;
 }
 
 /** Issue a request carrying a user's session cookie. */
@@ -86,11 +118,17 @@ export async function requestWithBearer(
   return request(path, { ...init, headers });
 }
 
-/** JSON body helper for POST/PATCH/PUT. */
+/** The origin `request()` sends every request to. */
+export const TEST_ORIGIN = "https://example.com";
+
+/**
+ * JSON body helper for POST/PATCH/PUT. It sends the same-origin `Origin`
+ * header a browser would, which the admin CSRF guard requires.
+ */
 export function json(method: string, body: unknown): RequestInit {
   return {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN },
     body: JSON.stringify(body),
   };
 }
@@ -120,4 +158,37 @@ export async function setTier(
   await env.DB.prepare("UPDATE users SET subscription_tier = ? WHERE id = ?")
     .bind(tier, userId)
     .run();
+}
+
+/**
+ * Link a Google identity to a user and open a Google-authenticated session
+ * for them without calling Google: the session row is inserted directly, as
+ * the callback would after a successful exchange. Returns the same user with
+ * the new session's cookie; the user's other sessions are untouched.
+ */
+export async function googleSessionFor(user: TestUser, googleSub: string): Promise<TestUser> {
+  await env.DB.prepare("UPDATE users SET google_id = ? WHERE id = ?").bind(googleSub, user.id).run();
+  const token = generateToken();
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, expires_at, auth_method, auth_subject) VALUES (?, ?, ?, 'google', ?)",
+  )
+    .bind(await hashToken(token), user.id, Math.floor(Date.now() / 1000) + 3600, googleSub)
+    .run();
+  return { ...user, cookie: `${SESSION_COOKIE}=${token}` };
+}
+
+/**
+ * Make a user a super admin, standing in for the bootstrap: links the Google
+ * identity, inserts an active grant bound to it and returns a
+ * Google-authenticated session. No audit row is written.
+ */
+export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise<TestUser> {
+  const session = await googleSessionFor(user, googleSub);
+  await env.DB.prepare(
+    `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+     VALUES (?, ?, ?, NULL, ?, 'test fixture')`,
+  )
+    .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
+    .run();
+  return session;
 }
