@@ -29,7 +29,7 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
   const decision = scene.latestReview && scene.latestReview !== "none" ? scene.latestReview : null;
   return (
     <Link href={`/studio/${scene.id}`}>
-      <article className="border rounded-md p-4 space-y-3 hover:border-primary transition-colors cursor-pointer" data-testid={`scene-card-${scene.id}`}>
+      <article className="border rounded-md p-4 space-y-3 hover:bg-accent transition-colors cursor-pointer" data-testid={`scene-card-${scene.id}`}>
         <div className="flex items-start justify-between gap-2">
           <h2 className="font-serif text-lg leading-tight">{scene.title}</h2>
           {decision && (

@@ -87,7 +87,7 @@ The completed private Prompt 18 audit preserves older artboards. Current client 
 
 - **Workflow status labels** use `StatusLabel`: neutral for approval, success and
   available formats; neutral emphasis for work in progress; amber for attention;
-  destructive for failures. Queue, Dashboard, Takes and Export share this
+  destructive for failures. Queue, Dashboard, Takes, Export and Live link share this
   typography, spacing and radius. State text remains explicit. They do not reuse
   the mint scene-object final dot or infer permissions from a colour.
 - The Dashboard current-stage marker uses the shared primary token. Mint remains
@@ -174,3 +174,6 @@ Apps' featured integration uses content height on phones/tablets so its truthful
 unavailable action stays inside the card. Category and generation-mode controls
 expose their pressed selection; legacy parameter pills use the shared 4 px
 radius. Select errors use the same destructive boundary as Input/Textarea.
+
+Dashboard card hover stays neutral; a recent Live link read is a neutral workflow
+label, preserving its existing refresh/revocation behavior and API values.

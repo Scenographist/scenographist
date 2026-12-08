@@ -41,7 +41,7 @@ export default function AppsPage() {
         </div>
 
         {/* Featured Hero */}
-        <div className="relative overflow-hidden rounded-md bg-card border lg:aspect-[21/9] flex items-center p-4 md:p-12 group hover:border-primary/20 transition-colors" data-testid="featured-integration">
+        <div className="relative overflow-hidden rounded-md bg-card border lg:aspect-[21/9] flex items-center p-4 md:p-12 group transition-colors" data-testid="featured-integration">
           <div className="relative z-10 max-w-md space-y-4">
             <div className="w-12 h-12 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-xl shadow-lg">
               Ps

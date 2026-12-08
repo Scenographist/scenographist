@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { StatusLabel } from "@/components/ui/status-label";
 
 export type LinkState = "not installed" | "waiting" | "connected" | "out of sync";
 export interface LiveLinkClient {
@@ -22,12 +23,12 @@ const STATE_LABELS: Record<LinkState, string> = {
   connected: "Scene read recently",
   "out of sync": "Needs synchronization",
 };
-const DOT: Record<LinkState, string> = {
-  "not installed": "bg-gray-500",
-  waiting: "bg-amber-400",
-  connected: "bg-primary",
-  "out of sync": "bg-red-400",
-};
+const STATE_INTENT = {
+  "not installed": "neutral",
+  waiting: "working",
+  connected: "neutral",
+  "out of sync": "warning",
+} as const;
 export const NOT_INSTALLED: LiveLinkClient[] = (["blender", "unreal", "unity"] as const).map((kind) => ({
   kind,
   state: "not installed",
@@ -68,12 +69,8 @@ export function LiveLinkTab({ sceneId }: { sceneId?: string } = {}) {
       {clients.map((c) => (
         <div key={c.kind} className="rounded-md border p-3 space-y-2" data-testid={`live-link-${c.kind}`}>
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              aria-hidden
-              className={`inline-block h-1.5 w-1.5 rounded-full ${DOT[c.state]}`}
-            />
             <span className="font-medium">{LABELS[c.kind]}</span>
-            <span className="text-xs text-muted-foreground font-mono">{STATE_LABELS[c.state]}</span>
+            <StatusLabel intent={STATE_INTENT[c.state]}>{STATE_LABELS[c.state]}</StatusLabel>
             <span className="ml-auto text-xs text-muted-foreground truncate">
               {c.sceneTitle ?? "No linked scene"}
             </span>

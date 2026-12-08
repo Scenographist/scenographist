@@ -97,6 +97,11 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
         await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
       } else {
         await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
+        if (route === '/dashboard') {
+          const card = page.getByTestId(`scene-card-${scene.id}`);
+          await card.hover();
+          await expect(card).toHaveCSS('border-top-color', 'rgb(27, 29, 31)');
+        }
         if (route === '/apps') {
           const action = page.getByRole('button', { name: 'Integration unavailable', exact: true });
           await expect(action).toBeDisabled();
