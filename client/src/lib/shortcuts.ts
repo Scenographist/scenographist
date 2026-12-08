@@ -5,6 +5,8 @@ export interface Shortcut {
   key: string;
   run: () => void;
   enabled?: () => boolean;
+  /** Screen heading in the ? overlay; derived from the id prefix when omitted. */
+  group?: string;
 }
 const registry = new Map<string, Shortcut>();
 const listeners = new Set<() => void>();
@@ -40,7 +42,7 @@ export function useShortcuts() {
 export function useShortcut(command: Shortcut) {
   useEffect(
     () => registerShortcut(command),
-    [command.id, command.key, command.label, command.run, command.enabled],
+    [command.id, command.key, command.label, command.run, command.enabled, command.group],
   );
 }
 export function handleShortcut(e: KeyboardEvent) {
@@ -71,4 +73,45 @@ export function handleShortcut(e: KeyboardEvent) {
 /** How a key is shown in the palette, the overlay and the gallery. */
 export function formatKey(key: string) {
   return key ? key.replace("mod", "⌘ / Ctrl") : "";
+}
+
+/** Screen names for id prefixes, in the order the ? overlay lists them. */
+const GROUPS: [prefix: string, name: string][] = [
+  ["sidebar", "Shell"],
+  ["studio", "Studio"],
+  ["breakdown", "New scene"],
+  ["blockout", "Blockout"],
+  ["dress", "Dress"],
+  ["takes", "Takes"],
+  ["command", "Command rail"],
+  ["review", "Review"],
+  ["gallery", "Gallery"],
+];
+
+/** The overlay heading a shortcut belongs to. */
+export function shortcutGroup(command: Pick<Shortcut, "id" | "group">) {
+  if (command.group?.trim()) return command.group.trim();
+  const prefix = command.id.split(/[-.:]/)[0].toLowerCase();
+  const known = GROUPS.find(([p]) => p === prefix);
+  return known ? known[1] : prefix ? prefix[0].toUpperCase() + prefix.slice(1) : "Other";
+}
+
+/**
+ * Keyed shortcuts grouped by screen for the ? overlay. Palette-only commands
+ * (empty key) are left out: they have no key to learn.
+ */
+export function groupShortcuts(commands: readonly Shortcut[]) {
+  const groups = new Map<string, Shortcut[]>();
+  for (const c of commands) {
+    if (!c.key) continue;
+    const name = shortcutGroup(c);
+    groups.set(name, [...(groups.get(name) ?? []), c]);
+  }
+  const rank = (name: string) => {
+    const i = GROUPS.findIndex(([, n]) => n === name);
+    return i < 0 ? GROUPS.length : i;
+  };
+  return Array.from(groups, ([name, items]) => ({ name, items })).sort(
+    (a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name),
+  );
 }

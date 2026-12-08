@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { useShortcuts, handleShortcut, formatKey } from "@/lib/shortcuts";
+import { useShortcuts, handleShortcut, formatKey, groupShortcuts } from "@/lib/shortcuts";
 import {
   CommandDialog,
   CommandInput,
@@ -7,9 +7,17 @@ import {
   CommandItem,
   CommandShortcut,
   CommandEmpty,
+  CommandGroup,
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { Command as CommandIcon } from "lucide-react";
+
+/** Keys the shell itself owns; listed first in the ? overlay and inert there. */
+export const GLOBAL_SHORTCUTS = [
+  { label: "Command palette", key: "⌘K" },
+  { label: "This list", key: "?" },
+  { label: "Close · cancel", key: "esc" },
+] as const;
 export function CommandPalette() {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
@@ -52,27 +60,59 @@ export function CommandPalette() {
           setHelp(false);
         }}
       >
+        {help && (
+          <div className="flex items-baseline justify-between gap-3 border-b px-3 py-2 pr-10">
+            <p className="font-serif text-lg leading-tight" data-testid="shortcuts-heading">Shortcuts · all screens</p>
+            <p className="shrink-0 font-mono text-[11px] text-muted-foreground">
+              Close <kbd className="rounded-sm border px-1">esc</kbd>
+            </p>
+          </div>
+        )}
         <CommandInput
           placeholder={help ? "Keyboard shortcuts" : "Find a command"}
         />
         <CommandList>
-          <CommandEmpty>No commands</CommandEmpty>
-          {commands.map((command) => (
-            <CommandItem
-              key={command.id}
-              disabled={command.enabled?.() === false}
-              onSelect={() => {
-                command.run();
-                setOpen(false);
-                setHelp(false);
-              }}
-            >
-              {command.label}
-              <CommandShortcut>
-                {formatKey(command.key)}
-              </CommandShortcut>
-            </CommandItem>
-          ))}
+          <CommandEmpty>{help ? "No shortcut matches." : "No commands"}</CommandEmpty>
+          {help ? (
+            <>
+              <CommandGroup heading="Global">
+                {GLOBAL_SHORTCUTS.map((g) => (
+                  <CommandItem key={g.label} value={`global ${g.label} ${g.key}`} onSelect={() => {}}>
+                    {g.label}
+                    <CommandShortcut>{g.key}</CommandShortcut>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              {groupShortcuts(commands).map((group) => (
+                <CommandGroup key={group.name} heading={group.name}>
+                  {group.items.map((command) => (
+                    // The overlay is a reference list: selecting a row runs nothing.
+                    <CommandItem key={command.id} value={`${group.name} ${command.label} ${command.key}`} onSelect={() => {}}>
+                      {command.label}
+                      <CommandShortcut>{formatKey(command.key)}</CommandShortcut>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              ))}
+            </>
+          ) : (
+            commands.map((command) => (
+              <CommandItem
+                key={command.id}
+                disabled={command.enabled?.() === false}
+                onSelect={() => {
+                  command.run();
+                  setOpen(false);
+                  setHelp(false);
+                }}
+              >
+                {command.label}
+                <CommandShortcut>
+                  {formatKey(command.key)}
+                </CommandShortcut>
+              </CommandItem>
+            ))
+          )}
         </CommandList>
       </CommandDialog>
     </>
