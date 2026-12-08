@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import cases from '../../evals/breakdown/cases.json';
 import { createApp } from '../index';
 import { decodeBreakdownResponse } from '../services/breakdown';
@@ -86,7 +86,41 @@ it('marks invented source attribution assumed and never accepts model positions'
   const raw = modelBreakdownSchema.parse(cases[0].response);
   const rows = normalizeBreakdownRows([{...raw.rows[0], sourcePhrase:'hallucinated quotation'}], cases[0].brief);
   expect(rows[0]).toMatchObject({ source: null, sourcePhrase: null, assumed: true });
+  expect(normalizeBreakdownRows([{...raw.rows[0], sourcePhrase:'   '}], 'A   spaced brief')[0]).toMatchObject({ source: null, sourcePhrase: null, assumed: true });
   expect(() => decodeBreakdownResponse('{bad')).toThrow('malformed JSON');
   expect(() => decodeBreakdownResponse(' '.repeat(1_000_001))).toThrow('oversized');
   expect(decodeBreakdownResponse(JSON.stringify(raw))).toEqual(raw);
+});
+
+
+it("rejects an overlapping draft patch instead of overwriting a newer header", async () => {
+  const response = await run(cases[0].response);
+  const current = await response.json() as Breakdown;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const reached = vi.fn();
+  const database = new Proxy(env.DB, {
+    get(target, name) {
+      if (name === "prepare") return (sql: string) => {
+        const statement = target.prepare(sql);
+        if (!sql.startsWith("UPDATE breakdowns SET rows=")) return statement;
+        return { bind: (...values: unknown[]) => {
+          const bound = statement.bind(...values);
+          return { run: async () => { reached(); await gate; return bound.run(); } };
+        } };
+      };
+      const value = Reflect.get(target, name);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const request = (body: unknown) => new Request(`https://example.com/api/breakdowns/${current.id}`, { ...json("PATCH", body), headers: { "Content-Type": "application/json", Cookie: user.cookie } });
+  const pending = createApp().fetch(request({ rows: current.rows.map(({ source, assumed, ...row }) => ({ ...row, material: "stale material" })) }), { ...env, DB: database });
+  await vi.waitFor(() => expect(reached).toHaveBeenCalledOnce());
+  const edited = await requestAs(user, `/api/breakdowns/${current.id}`, json("PATCH", { header: { ...current.header, mood: "newer header" } }));
+  expect(edited.status).toBe(200);
+  release();
+  expect((await pending).status).toBe(409);
+  const read = await (await requestAs(user, `/api/breakdowns/${current.id}`)).json() as Breakdown;
+  expect(read.header.mood).toBe("newer header");
+  expect(read.rows[0].material).toBe(current.rows[0].material);
 });

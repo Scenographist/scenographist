@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type MutableRefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -79,10 +80,12 @@ export function openNewScene(input: NewSceneInput = {}) {
   );
 }
 export function NewSceneSheet({ children }: { children?: ReactNode }) {
-  const [input, setInput] = useState<NewSceneInput | null>(null);
+  const sequence = useRef(0);
+  const beforeClose = useRef<(() => Promise<boolean>) | null>(null);
+  const [input, setInput] = useState<{ value: NewSceneInput; id: number } | null>(null);
   useEffect(() => {
     const open = (e: Event) =>
-      setInput((e as CustomEvent<NewSceneInput>).detail);
+      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current });
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
   }, []);
@@ -90,7 +93,12 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     <Sheet
       open={input !== null}
       onOpenChange={(open) => {
-        if (!open) setInput(null);
+        if (!open) {
+          const closingId = input?.id;
+          void (beforeClose.current?.() ?? Promise.resolve(true)).then(saved => {
+            if (saved) setInput(current => current?.id === closingId ? null : current);
+          });
+        }
       }}
     >
       <SheetContent className="w-full sm:max-w-5xl overflow-y-auto">
@@ -103,7 +111,10 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
         </SheetHeader>
         {input &&
           (children ?? (
-            <BreakdownFlow initial={input} onClose={() => setInput(null)} />
+            <BreakdownFlow key={input.id} initial={input.value}
+              beforeClose={beforeClose}
+              isCurrent={() => sequence.current === input.id}
+              onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
       </SheetContent>
     </Sheet>
@@ -112,10 +123,19 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
 function BreakdownFlow({
   initial,
   onClose,
+  isCurrent,
+  beforeClose,
 }: {
   initial: NewSceneInput;
   onClose: () => void;
+  isCurrent: () => boolean;
+  beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
 }) {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const units = useDisplayUnits();
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
@@ -140,12 +160,16 @@ function BreakdownFlow({
     [saving, setSaving] = useState(false),
     [error, setError] = useState(""),
     [hover, setHover] = useState<number | null>(null),
-    [uploading, setUploading] = useState(false);
+    [uploading, setUploading] = useState(false),
+    [closeRefused, setCloseRefused] = useState(false);
   const latest = useRef(breakdown);
   latest.current = breakdown;
-  const { data: price } = useQuery<BreakdownPrice>({
+  const priceQuery = useQuery<BreakdownPrice>({
     queryKey: [`/api/breakdowns/price?references=${references.length}`],
+    staleTime: 0,
   });
+  const price = priceQuery.data;
+  const priceReady = !!price && !priceQuery.isError && !priceQuery.isFetching;
   const dirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null),
     started = useRef(false);
@@ -175,7 +199,7 @@ function BreakdownFlow({
         return true;
       } catch (e) {
         dirty.current = true;
-        setError(e instanceof Error ? e.message : "Could not save edits");
+        setError(e instanceof Error ? errorText(e.message) : "Could not save edits");
         return false;
       } finally {
         setSaving(false);
@@ -185,6 +209,15 @@ function BreakdownFlow({
     savingPromise.current = task;
     return task;
   }, []);
+  useEffect(() => {
+    const close = async () => {
+      const saved = await saveNow();
+      setCloseRefused(!saved);
+      return saved;
+    };
+    beforeClose.current = close;
+    return () => { if (beforeClose.current === close) beforeClose.current = null; };
+  }, [beforeClose, saveNow]);
   const debounceSave = useDebouncedCallback(
     useCallback(() => {
       void saveNow();
@@ -198,6 +231,10 @@ function BreakdownFlow({
     debounceSave();
   }
   const start = useCallback(async () => {
+    if (!priceReady) {
+      setError("Breakdown price unavailable. Retry the price before starting.");
+      return;
+    }
     if (!projectId) {
       setError("Choose a project for the scene");
       return;
@@ -215,23 +252,25 @@ function BreakdownFlow({
       });
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
-      sessionStorage.setItem(`breakdown-draft:${projectId}`, b.id);
+      if (isCurrent()) sessionStorage.setItem(`breakdown-draft:${projectId}`, b.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
       setError(errorText(message));
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
-      if (failedId)
+      if (failedId && isCurrent()) {
+        sessionStorage.setItem(`breakdown-draft:${projectId}`, failedId);
         await apiRequest("GET", `/api/breakdowns/${failedId}`)
           .then((r) => r.json())
           .then((b: Breakdown) => setBreakdown(b))
           .catch(() => undefined);
+      }
     } finally {
       setBusy(false);
     }
-  }, [projectId, brief, discipline, references, fixed, dimensions]);
+  }, [projectId, brief, discipline, references, fixed, dimensions, priceReady, isCurrent]);
   const retry = useCallback(async () => {
-    if (!latest.current) return;
+    if (!latest.current || !priceReady) return;
     setBusy(true);
     setError("");
     try {
@@ -247,13 +286,13 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [priceReady]);
   useEffect(() => {
-    if (initial.startBreakdown && !started.current) {
+    if (initial.startBreakdown && priceReady && !started.current) {
       started.current = true;
       void start();
     }
-  }, [initial.startBreakdown, start]);
+  }, [initial.startBreakdown, start, priceReady]);
   useEffect(() => {
     if (initial.startBreakdown || !projectId) return;
     const id = sessionStorage.getItem(storageKey);
@@ -298,6 +337,7 @@ function BreakdownFlow({
         {},
       );
       const scene = (await res.json()) as Scene;
+      if (!mounted.current || !isCurrent()) return;
       sessionStorage.removeItem(storageKey);
       navigate(`/studio/${scene.id}`);
       onClose();
@@ -306,7 +346,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [busy, saveNow, storageKey, navigate, onClose]);
+  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent]);
   useShortcut({
     id: "breakdown-confirm",
     label: "Draft blockout",
@@ -331,6 +371,7 @@ function BreakdownFlow({
         },
       );
       const scene = (await res.json()) as Scene;
+      if (!mounted.current || !isCurrent()) return;
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
@@ -403,12 +444,19 @@ function BreakdownFlow({
           </span>
         ))}
       </nav>
+      {priceQuery.isError && step !== 2 && (
+        <div role="alert" className="border border-destructive p-3">
+          Breakdown price unavailable. Retry before starting a model call.
+          <Button variant="outline" disabled={priceQuery.isFetching} onClick={() => void priceQuery.refetch()}>Retry price</Button>
+        </div>
+      )}
       {error && (
         <div
           role="alert"
           className="border border-destructive p-3 whitespace-pre-wrap break-words"
         >
           {error}
+          {closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}
         </div>
       )}
       {step === 0 && (
@@ -512,7 +560,7 @@ function BreakdownFlow({
             <summary>Advanced · whole-scene parameters</summary>
             <WholeSceneParameters value={parameters} />
           </details>
-          {price ? (
+          {price && !priceQuery.isError ? (
             <div data-testid="breakdown-price">
               <CostLine state="known" amount={price.credits} unit={price.unit} />
               <p className="text-xs text-muted-foreground">
@@ -526,10 +574,10 @@ function BreakdownFlow({
               )}
             </div>
           ) : (
-            <CostLine state="estimating" />
+            <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            disabled={busy || uploading || !brief.trim()}
+            disabled={busy || uploading || !brief.trim() || !priceReady}
             onClick={() => void start()}
           >
             Start breakdown
@@ -754,12 +802,12 @@ function BreakdownFlow({
                 Nothing was added to a scene. A model or validation failure can be
                 retried as is; a brief that is too short needs editing first.
               </p>
-              <div className="flex gap-3">
+              <div className="flex flex-col sm:flex-row gap-3">
                 <Button variant="outline" onClick={() => setStep(0)}>
                   Edit brief and retry
                 </Button>
                 {breakdown?.status === "failed" && (
-                  <Button disabled={busy} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                  <Button disabled={busy || !priceReady} onClick={() => void retry()} data-testid="button-retry-breakdown">
                     Retry this brief
                     {price ? ` · ${price.credits} ${price.unit}` : ""}
                   </Button>
@@ -785,7 +833,7 @@ function BreakdownFlow({
           {/* Confirm makes no model call: boxes are validated and saved. */}
           <CostLine state="known" amount={0} unit={price?.unit ?? "credits"} />
           <p>Time estimate · under a minute · validation and save only, no model call</p>
-          <div className="flex gap-3">
+          <div className="flex flex-col sm:flex-row gap-3">
             <Button variant="outline" onClick={() => setStep(1)}>
               Back to breakdown
             </Button>
@@ -796,7 +844,7 @@ function BreakdownFlow({
           </div>
         </>
       )}
-      <footer className="border-t pt-4 flex justify-between items-center">
+      <footer className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
           No model call for an empty scene
         </span>
