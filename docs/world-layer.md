@@ -222,6 +222,10 @@ Reproduced regressions and fixes:
   native ImageBitmaps. The shared owned-texture disposer closes them once.
 - PLY header checks incorrectly accepted Gaussian fields from another element.
   Only vertex fields count, and `end_header` must be a complete header line.
+  A follow-up preserves renderer-supported trailing whitespace on element
+  declarations and rejects duplicate vertex declarations even if the first
+  declares zero points. Chromium also loads a header-only whitespace variant
+  of the CC0 PLY; its binary point payload remains unchanged.
   This remains a bounded container/header check, not complete point validation.
 - A cached estimate survived a failed refresh and still enabled Generate.
   Generate and Retry now require a successful completed estimate refresh, with

@@ -22,14 +22,15 @@ export function plyPointCount(head: Uint8Array): number | null {
   if (!end) return null;
   const header = text.slice(0, end.index);
   if (!/^format (ascii|binary_little_endian|binary_big_endian) 1\.0\r?$/m.test(header)) return null;
-  let count = 0, vertex = false;
+  let count = 0, vertex = false, seenVertex = false;
   const fields = new Set<string>();
   for (const line of header.split(/\r?\n/)) {
-    const element = /^element (\w+) (\d+)$/.exec(line);
+    const element = /^element (\w+) (\d+)\s*$/.exec(line);
     if (element) {
       vertex = element[1] === "vertex";
       if (vertex) {
-        if (count) return null; // Ambiguous duplicate vertex element.
+        if (seenVertex) return null; // Ambiguous even when the first count is zero.
+        seenVertex = true;
         count = Number(element[2]);
       }
       continue;

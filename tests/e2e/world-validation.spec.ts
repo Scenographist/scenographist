@@ -85,10 +85,16 @@ test('loads all five real splat formats through authenticated local R2 and Studi
   await fixtureOwner(context,'world');
   // One owner, independent projects/scenes. Avoid exhausting the production
   // registration rate limit when this runs after the full browser suite.
-  for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(fixture.file,async()=>{
+  for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ply',points:10,whitespace:true},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(`${fixture.file}${'whitespace' in fixture ? ' with trailing header spaces' : ''}`,async()=>{
   const project=await(await context.request.post('/api/projects',{data:{title:fixture.file,category:'stage-design',chatType:'concept'}})).json();
   const scene=await(await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:fixture.file}})).json();
-  const bytes=await readFile(`tests/fixtures/world/${fixture.file}`), started=performance.now();
+  const original=await readFile(`tests/fixtures/world/${fixture.file}`), started=performance.now();
+  let bytes=original;
+  if ('whitespace' in fixture) {
+    const line=Buffer.from('element vertex 10\n'), offset=original.indexOf(line);
+    expect(offset).toBeGreaterThan(0);
+    bytes=Buffer.concat([original.subarray(0,offset),Buffer.from('element vertex 10  \n'),original.subarray(offset+line.length)]);
+  }
   const uploaded=await context.request.put(`/api/worlds/scans/upload?filename=${fixture.file}`,{data:bytes,headers:{'Content-Type':'application/octet-stream','Content-Length':String(bytes.length)}});
   expect(uploaded.status()).toBe(201);const {key}=await uploaded.json();
   const registered=await context.request.post(`/api/scenes/${scene.id}/worlds/scans`,{data:{key,pointCount:1,name:fixture.file}});
@@ -99,7 +105,7 @@ test('loads all five real splat formats through authenticated local R2 and Studi
   await expect(page.getByLabel('Viewport legend')).toContainText(`${fixture.points.toLocaleString('en-US')} splats loaded`,{timeout:30000});
   await expect(page.getByLabel('Scene viewport').getByText(/fps/).last()).toContainText('tris');
   await page.getByLabel('Scene viewport').locator('canvas').hover();await page.mouse.wheel(0,-650);
-  await info.attach('world-format-result',{body:JSON.stringify({file:fixture.file,points:fixture.points,bytes:bytes.length,uploadAndRenderMs:performance.now()-started,stats:await page.getByLabel('Scene viewport').getByText(/fps/).last().textContent(),renderer:'Chromium desktop; not a physical phone benchmark'}),contentType:'application/json'});
+  await info.attach('world-format-result',{body:JSON.stringify({file:fixture.file,variant:'whitespace' in fixture?'trailing-header-spaces':'original-fixture',points:fixture.points,bytes:bytes.length,uploadAndRenderMs:performance.now()-started,stats:await page.getByLabel('Scene viewport').getByText(/fps/).last().textContent(),renderer:'Chromium desktop; not a physical phone benchmark'}),contentType:'application/json'});
   await info.attach('world-format',{body:await page.screenshot(),contentType:'image/png'});
   expect(errors).toEqual([]);
   });
