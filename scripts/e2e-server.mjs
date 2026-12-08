@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -31,8 +31,17 @@ const migrate = spawn(process.execPath, [wrangler, 'd1', 'migrations', 'apply', 
 const migrationCode = await new Promise((resolve) => migrate.once('exit', resolve));
 if (migrationCode !== 0) { await rm(temporary, { recursive: true, force: true }); process.exit(1); }
 const server = spawn(process.execPath, [wrangler, 'dev', '--local', '--config', configPath, '--persist-to', statePath, '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0'], { cwd: root, env: environment, stdio: 'inherit' });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));
-const code = await new Promise((resolve) => server.once('exit', resolve));
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping = true; server.kill(signal); });
+const { code, signal } = await new Promise((resolve) => server.once('exit', (code, signal) => resolve({ code, signal })));
+if (!stopping) {
+  const diagnostics = join(root, 'test-results', 'worker-logs');
+  await mkdir(diagnostics, { recursive: true });
+  // Keep logs, never the disposable database/assets or inherited environment.
+  await cp(join(temporary, 'logs'), diagnostics, { recursive: true }).catch(() => undefined);
+  await writeFile(join(diagnostics, 'exit.json'), JSON.stringify({ code, signal, port }));
+  console.error(`Local Worker exited unexpectedly (${code ?? signal}); diagnostics: ${diagnostics}`);
+}
 await rm(temporary, { recursive: true, force: true });
 await rm(runtimePath, { force: true });
-process.exit(code ?? 0);
+process.exit(stopping ? (code ?? 0) : (code || 1));

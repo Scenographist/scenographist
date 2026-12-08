@@ -104,6 +104,12 @@ export default function ReviewPage({ token }: { token: string }) {
     };
   }, [call]);
 
+  const refuse = useCallback((failure: Failure) => {
+    setData(null);
+    setFailure(failure);
+    sessionStorage.removeItem(grantKey(token));
+  }, [token]);
+
   if (failure?.passwordRequired)
     return (
       <PasswordGate
@@ -137,7 +143,7 @@ export default function ReviewPage({ token }: { token: string }) {
         <p className="animate-pulse text-muted-foreground">Opening the take…</p>
       </Centered>
     );
-  return <ReviewView token={token} grant={grant} data={data} call={call} />;
+  return <ReviewView token={token} grant={grant} data={data} call={call} onRefused={refuse} />;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -183,11 +189,13 @@ function ReviewView({
   grant,
   data,
   call,
+  onRefused,
 }: {
   token: string;
   grant: string;
   data: ReviewData;
   call: (path: string, init?: RequestInit) => Promise<any>;
+  onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
   const canComment = data.link.access === "comment";
@@ -249,7 +257,9 @@ function ReviewView({
         else if (event.type === "decision") setDecisions((d) => [event.decision, ...d]);
       };
       ws.onclose = (e) => {
-        if (!closed && e.code !== 4403) timer = setTimeout(connect, 2000);
+        if (closed) return;
+        if (e.code === 4403) onRefused({ status: 410, message: "This review link has been revoked" });
+        else timer = setTimeout(connect, 2000);
       };
     };
     connect();
@@ -258,7 +268,7 @@ function ReviewView({
       clearTimeout(timer);
       socket.current?.close();
     };
-  }, [token, grant]);
+  }, [token, grant, onRefused]);
 
   const onCamera = useCallback((camera: CameraPose) => {
     if (socket.current?.readyState === WebSocket.OPEN)

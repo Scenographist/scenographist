@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ReviewPage from "@/pages/review";
 import type { Scene } from "@shared/scene";
@@ -37,10 +37,12 @@ const respond = (status: number, body: unknown) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
 class FakeSocket {
+  static instances: FakeSocket[] = [];
+  constructor() { FakeSocket.instances.push(this); }
   static OPEN = 1;
   readyState = 0;
   onmessage?: (e: unknown) => void;
-  onclose?: (e: unknown) => void;
+  onclose?: (e: { code: number }) => void;
   send() {}
   close() {}
 }
@@ -52,6 +54,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  FakeSocket.instances = [];
 });
 
 it("shows a refusal and no scene for a revoked link", async () => {
@@ -174,4 +177,15 @@ it("shows a failed phone decision outside the closed comments drawer", async () 
   expect(alert.getAttribute("role")).toBe("alert");
   expect(alert.closest("header")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+
+it("removes the open review content when the owner revokes its socket", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "view", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Main stage" });
+  act(() => FakeSocket.instances[0].onclose?.({ code: 4403 }));
+  expect((await screen.findByRole("alert")).textContent).toContain("revoked");
+  expect(screen.queryByRole("heading", { name: "Main stage" })).toBeNull();
+  expect(screen.queryByLabelText("Scene viewport")).toBeNull();
 });

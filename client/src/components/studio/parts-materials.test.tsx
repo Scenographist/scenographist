@@ -143,3 +143,13 @@ it("does not reopen a cancelled count dialog or overwrite a changed replacement"
   resolve(new Response(JSON.stringify({ changed: 2 })));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+
+it("highlights parts for keyboard focus as well as pointer hover", () => {
+  const onHover = vi.fn();
+  render(<PartList scene={scene} object={scene.objects[0]} selected={[]} onSelect={vi.fn()} onHover={onHover} onEdit={vi.fn()} disabled={false} />);
+  const select = screen.getByRole("button", { name: "Top" });
+  fireEvent.focus(select);
+  expect(onHover).toHaveBeenLastCalledWith("top");
+  fireEvent.blur(select, { relatedTarget: null });
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
