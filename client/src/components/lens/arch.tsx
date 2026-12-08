@@ -226,7 +226,8 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
             role={cut.length === 2 ? "slider" : undefined}
             tabIndex={cut.length === 2 ? 0 : undefined}
             aria-label={cut.length === 2 ? `Section end ${i ? "A'" : "A"}` : undefined}
-            aria-valuetext={`${formatLength(p.x, u)}, ${formatLength(p.z, u)}`}
+            aria-valuenow={cut.length === 2 ? Math.round(p.x * 100) / 100 : undefined}
+            aria-valuetext={cut.length === 2 ? `x ${formatLength(p.x, u)}, z ${formatLength(p.z, u)}` : undefined}
             className="outline-none [&:focus>circle]:stroke-white"
             onKeyDown={cut.length === 2 ? (e) => nudge(i as 0 | 1, e) : undefined}
           >

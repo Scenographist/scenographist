@@ -50,6 +50,13 @@ export function handleShortcut(e: KeyboardEvent) {
   const typing = target?.closest?.(
     "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=combobox]",
   );
+  // Arrow keys belong to a focused widget that moves with them (a slider,
+  // radio group, tab list, listbox, menu, grid or a sortable drag handle).
+  const arrowWidget =
+    e.key.startsWith("Arrow") &&
+    target?.closest?.(
+      "[role=slider],[role=radio],[role=radiogroup],[role=tab],[role=tablist],[role=option],[role=listbox],[role=menuitem],[role=menu],[role=gridcell],[role=grid],[role=treeitem],[role=spinbutton],[aria-roledescription=sortable]",
+    );
   const key = [
     ...(e.metaKey || e.ctrlKey ? ["mod"] : []),
     ...(e.shiftKey ? ["shift"] : []),
@@ -60,6 +67,7 @@ export function handleShortcut(e: KeyboardEvent) {
       !!c.key &&
       c.key === key &&
       (!typing || key.startsWith("mod+")) &&
+      !arrowWidget &&
       c.enabled?.() !== false,
   );
   if (match) {

@@ -107,6 +107,16 @@ it("film: [ and ] step prime lenses, A cycles aspect and arrows change camera, b
   fireEvent.keyDown(field, { key: "a" });
   field.remove();
   expect(m.edits).toHaveLength(edits);
+  // Arrow keys on a focused slider or a shot's drag handle stay with that widget.
+  const slider = document.body.appendChild(document.createElement("div"));
+  slider.setAttribute("role", "slider");
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  slider.remove();
+  const handle = document.body.appendChild(document.createElement("button"));
+  handle.setAttribute("aria-roledescription", "sortable");
+  fireEvent.keyDown(handle, { key: "ArrowLeft" });
+  handle.remove();
+  expect(m.selections).toEqual(["b", "b"]);
 });
 
 it("film: the Shoot keys appear in the shortcut list while the panel is open", () => {

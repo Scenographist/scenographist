@@ -70,7 +70,10 @@ it("architecture: the section ends are focusable and arrow keys nudge the cut", 
   expect(screen.getByText(/Section A–A' · 4\.0 m/)).toBeTruthy();
   const end = screen.getByRole("slider", { name: "Section end A'" });
   expect(end.getAttribute("tabindex")).toBe("0");
+  expect(end.getAttribute("aria-valuenow")).toBe("2");
+  expect(end.getAttribute("aria-valuetext")).toBe("x 2.0 m, z 0.0 m");
   fireEvent.keyDown(end, { key: "ArrowRight" });
+  expect(end.getAttribute("aria-valuenow")).toBe("2.1");
   expect(screen.getByText(/Section A–A' · 4\.1 m/)).toBeTruthy();
   fireEvent.keyDown(end, { key: "ArrowRight", shiftKey: true });
   expect(screen.getByText(/Section A–A' · 4\.6 m/)).toBeTruthy();
