@@ -1,3 +1,4 @@
+import {partVisible} from '../../part-tree';
 import {effectiveMaterialKey, materialName, type Scene} from '../../scene';
 import {containsPoint, objectFootprint, polygonsIntersect, polygonArea, routeClearance, routeDistance} from './geometry';
 import {validateExperiencePlan} from './schema';
@@ -8,7 +9,7 @@ export const MAX_EXPERIENCE_WORK=2_000_000;
 export function analyzeExperience(raw:unknown,scene:ExperienceScene) {
   checkAnalysisScene(scene);
   const plan=validateExperiencePlan(raw,scene),objects=new Map(scene.objects.map(o=>[o.id,o]));
-  const obstacles=scene.objects.filter(o=>o.visible&&!['world','lights','cameras','people'].includes(o.group)&&o.kind!=='volume'&&o.kind!=='opening');
+  const obstacles=scene.objects.filter(o=>partVisible(scene.objects,o,objects)&&!['world','lights','cameras','people'].includes(o.group)&&o.kind!=='volume'&&o.kind!=='opening');
   const footprints=obstacles.map(objectFootprint);
   const work=plan.routes.reduce((n,r)=>n+(r.points.length-1)*obstacles.length*16,0)+obstacles.length*(obstacles.length-1)*8+plan.zones.reduce((n,z,i)=>n+plan.zones.slice(i+1).reduce((m,b)=>m+z.outline.length*b.outline.length,0),0);
   if(work>MAX_EXPERIENCE_WORK)throw new Error('Analysis complexity exceeds the bounded plan budget; reduce routes, zones or obstacles');

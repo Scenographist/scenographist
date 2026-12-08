@@ -18,7 +18,12 @@ export function objectParts<T extends PartNode>(objects: T[], objectId: string) 
     (o) => o.kind === "part" && partOwner(objects, o)?.id === objectId,
   );
 }
-export function partVisible(objects: SceneObject[], part: SceneObject) {
+/** The optional index must describe the same scene as objects. */
+export function partVisible(
+  objects: SceneObject[],
+  part: SceneObject,
+  index?: ReadonlyMap<string, SceneObject>,
+) {
   const seen = new Set<string>();
   let node: SceneObject | undefined = part;
   while (node && !seen.has(node.id)) {
@@ -26,7 +31,9 @@ export function partVisible(objects: SceneObject[], part: SceneObject) {
       return false;
     if (node.kind !== "part") return true;
     seen.add(node.id);
-    node = objects.find((o) => o.id === node!.parentId);
+    node = index
+      ? index.get(node.parentId ?? "")
+      : objects.find((o) => o.id === node!.parentId);
   }
   return false;
 }
