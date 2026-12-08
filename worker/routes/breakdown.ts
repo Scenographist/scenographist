@@ -25,6 +25,7 @@ import {
   type BreakdownModel,
 } from "../services/breakdown";
 import { rateLimit } from "../middleware/rateLimit";
+import { validateBreakdownReferences } from "../services/breakdown-references";
 async function ownedRecord(db: D1Database, id: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM breakdowns WHERE id=? AND user_id=?")
@@ -63,16 +64,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       ),
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
-    for (const key of input.referenceKeys) {
-      if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
-        throw new ApiError(400, "Reference image must belong to you");
-      const asset = await c.env.BUCKET.head(key);
-      if (!asset || !asset.httpMetadata?.contentType?.startsWith("image/"))
-        throw new ApiError(
-          400,
-          "Reference key must identify an uploaded image",
-        );
-    }
+    await validateBreakdownReferences(c.env, userId, input.referenceKeys);
     const id = `breakdown-${crypto.randomUUID()}`,
       time = new Date().toISOString();
     await c.env.DB.prepare(

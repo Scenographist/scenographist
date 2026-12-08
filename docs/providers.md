@@ -209,12 +209,13 @@ remains unconfirmed, and actual GPU build/inference is still outstanding.
 
 | Field | Value |
 |---|---|
-| Use in product | Reads up to six reference images with the brief breakdown. Issue #6. Register id `workersai-vision` |
-| Primary sources | Cloudflare docs source on GitHub, `src/content/workers-ai-models/mistral-small-3.1-24b-instruct.json` (read verbatim): messages with `image_url` data URIs, `guided_json`, 128,000-token context, "$0.351 per M input tokens / $0.555 per M output tokens". The model card at huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503 and the Cloudflare model page **could not be fetched** (DNS blocked in session) |
-| Date read | 2026-12-07 |
-| Licence | **Not read at source.** The model JSON names no terms link. Mistral's model card is reported to be Apache 2.0, but that was not read here |
-| Price | One breakdown with images is priced at 2 credits ($0.04) in `pricing.ts`; actual cost is well under that at the rates above |
-| Status | **unconfirmed**. The vision path stays off (`assertProvider`), and reference images are stored only, until the licence is read at source or the owner confirms the row. Llama 3.2 Vision and Llama 4 Scout were not chosen: their licences withhold multimodal rights from EU-domiciled licensees |
+| Use in product | Up to six owned PNG/JPEG/WebP references with the brief; 5 MiB each / 15 MiB total. Register id `workersai-vision` |
+| Primary sources | [Official model card](https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503), [Mistral release](https://mistral.ai/news/mistral-small-3-1/), [Apache2.0](https://www.apache.org/licenses/LICENSE-2.0), [Cloudflare model page](https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/), [official request schema](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/workers-ai-models/mistral-small-3.1-24b-instruct.json), [Workers AI service terms](https://www.cloudflare.com/service-specific-terms-developer-platform/). Read on2026-12-08 |
+| Licence / commercial use | Model card and Mistral release identify Apache2.0; the model card explicitly permits commercial use. Retain required licence/notices when redistributing model code/weights; no trademark grant or warranty. No gated terms accepted here |
+| Service / output | Cloudflare treats inputs/outputs as Customer Content and retains customer rights; model terms, input rights, end-user support and third-party Gateway terms still apply. Reading terms is not an account permission or live-provider check |
+| Request | Existing `@cf/mistralai/mistral-small-3.1-24b-instruct`, `guided_json`, messages containing inline image data URIs; remote image URLs not accepted. 128,000-token documented context |
+| Price | Published rates $0.351/M input tokens and $0.555/M output tokens. Existing product quote stays2credits ($0.04); actual billed usage has not been measured and is not guaranteed below the quote |
+| Status | Register remains **unconfirmed**; licence verified at source, but no account permission, live vision execution or provider performance claimed. Reference images remain stored-only until the existing gate is cleared. See `docs/breakdown-evaluation.md` for exact remaining preview checks |
 
 ## Spark
 

@@ -4,6 +4,7 @@
   "exclude": ["node_modules", "dist"],
   "compilerOptions": {
     "incremental": false,
+    "resolveJsonModule": true,
     "target": "es2022"
   }
 }

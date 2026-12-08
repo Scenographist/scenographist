@@ -46,11 +46,11 @@ export const providers = {
     shipped: true,
   },
   // Mistral Small 3.1 on Workers AI reads reference images for the breakdown
-  // (#6). Its licence page could not be read at source, so it stays off until
-  // this row is confirmed; references are stored only until then.
+  // (#6). Apache2.0 is verified at primary sources (2026-12-08), but account
+  // permission/live deployment remains unconfirmed; references stay stored-only.
   "workersai-vision": {
     termsStatus: "unconfirmed",
-    checkedOn: "2026-12-07",
+    checkedOn: "2026-12-08",
     doc: "Workers AI vision model (Mistral Small 3.1)",
   },
   // SAM 3D Objects (#31) on our own GPU worker, for image to layout. The model
