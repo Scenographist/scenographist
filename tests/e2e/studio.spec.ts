@@ -33,7 +33,7 @@ async function studio(page: Page, scene: Scene) {
   await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
 }
 async function numeric(page: Page, field: string, value: string) {
-  const input = page.getByRole('spinbutton', { name: field, exact: true });
+  const input = page.getByLabel(field, { exact: true });
   await input.fill(value);
   await input.press('Tab');
   await expect(page.getByText('Saving…', { exact: true })).toHaveCount(0);
@@ -60,19 +60,19 @@ test('edits, rejects invalid geometry, synchronises, reopens and exports a scene
   await peer.getByRole('button', { name: 'Grandchild', exact: true }).click();
   await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
   await numeric(page, 'position x', '5');
-  await expect(peer.getByRole('spinbutton', { name: 'position x', exact: true })).toHaveValue('5');
+  await expect(peer.getByLabel('position x', { exact: true })).toHaveValue('5');
   await numeric(page, 'rotation y', '30');
   await numeric(page, 'size width', '1.5');
   await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await numeric(page, 'position x', '999');
   await page.getByRole('button', { name: 'Console', exact: true }).click();
   await expect(page.getByText(/Object lies outside the footprint/)).toBeVisible();
-  await expect(page.getByRole('spinbutton', { name: 'position x', exact: true })).toHaveValue('5');
+  await expect(page.getByLabel('position x', { exact: true })).toHaveValue('5');
   await page.getByLabel('Parent', { exact: true }).selectOption('Root');
   await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects.find((o) => o.id === 'Grandchild')?.parentId).toBe('Root');
   await page.reload();
   await page.getByRole('button', { name: 'Grandchild', exact: true }).click();
-  await expect(page.getByRole('spinbutton', { name: 'position x', exact: true })).toHaveValue('5');
+  await expect(page.getByLabel('position x', { exact: true })).toHaveValue('5');
   await expect(page.getByRole('spinbutton', { name: 'rotation y', exact: true })).toHaveValue('30');
   // Interrupt the browser's live connection, edit from another connection,
   // then let the hook reconnect and recover the missing revision.
@@ -205,7 +205,7 @@ test('loads and edits the original Meshy API-output GLB without an extra decoder
   await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
   await expect(page.getByLabel('Scene viewport').getByText(/1,231,\d+ tris/)).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Meshy original', exact: true }).click();
-  await expect(page.getByRole('spinbutton', { name: 'position x', exact: true })).toHaveValue('2');
+  await expect(page.getByLabel('position x', { exact: true })).toHaveValue('2');
   await page.getByLabel('Scene viewport').locator('canvas').hover();
   await page.mouse.wheel(0, -1000);
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));

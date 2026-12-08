@@ -100,7 +100,7 @@ export function camerasUsda(scene: Scene) {
     prims: [{ type: "Xform", name: "Cameras", children: uniqueNames(cameras.map(cameraPrim)) }],
   });
 }
-function uniqueNames(prims: UsdPrim[]) {
+export function uniqueNames(prims: UsdPrim[]) {
   const seen = new Map<string, number>();
   return prims.map((p) => {
     const n = seen.get(p.name) ?? 0;

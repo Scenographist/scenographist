@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { formatArea as formatAreaIn, formatLengthIn, type DisplayUnits } from "@shared/units";
+import { formatVolume as formatVolumeIn, formatWorkshopLength, millimetres } from '@shared/units';
 export type { DisplayUnits };
 
 /**
@@ -37,8 +38,10 @@ export function formatLength(value: number, units: DisplayUnits = current, digit
 export function formatArea(value: number, units: DisplayUnits = current) {
   return formatAreaIn(value, units);
 }
+export function formatVolume(value: number, units: DisplayUnits = current) { return formatVolumeIn(value, units); }
+export function formatWorkshop(value: number, units: DisplayUnits = current) { return formatWorkshopLength(value, units); }
 /** Workshop lengths: stored in metres, shown in whole millimetres (0.1 mm when fractional). */
 export function formatMillimetres(metres: number) {
-  const mm = Math.round(metres * 10000) / 10;
+  const mm = millimetres(metres);
   return `${Number.isInteger(mm) ? mm.toFixed(0) : mm.toFixed(1)} mm`;
 }

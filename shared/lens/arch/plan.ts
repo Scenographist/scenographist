@@ -1,3 +1,4 @@
+import { formatLengthIn, type DisplayUnits } from "../../units";
 // Plan, area table, section and clearances for the architecture and
 // interiors lens (#18). Pure; handoff-packages (#20) calls the same code.
 import type { SceneObject } from "../../scene";
@@ -262,7 +263,7 @@ export interface Route {
  */
 export function clearances(
   objects: SceneObject[],
-  rules: { minRouteWidth: number; clearances: Record<string, number> },
+  rules: { minRouteWidth: number; clearances: Record<string, number>; units?: DisplayUnits },
   maxWidth = 5,
 ) {
   const conflicts: ClearanceConflict[] = [];
@@ -321,7 +322,7 @@ export function clearances(
           measured: narrowest.width,
           minimum: rules.minRouteWidth,
           at: narrowest.at,
-          message: `route narrows to ${narrowest.width.toFixed(2)} m, minimum ${rules.minRouteWidth.toFixed(2)} m`,
+          message: `route narrows to ${formatLengthIn(narrowest.width, rules.units, 2)}, minimum ${formatLengthIn(rules.minRouteWidth, rules.units, 2)}`,
         });
     }
   return { conflicts, routes, zones };

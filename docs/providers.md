@@ -36,19 +36,19 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 
 ## Meshy
 
-| Field | Value |
-|---|---|
-| Use in product | Object meshes for both "3D" and "CAD" modes (text-to-3D); image-to-3D. Shipped today. Issue #9 |
-| Primary sources | https://www.meshy.ai/terms-of-use, https://docs.meshy.ai/api/pricing, https://docs.meshy.ai/api/image-to-3d, https://www.meshy.ai/enterprise, https://meshy.ai/pricing. **None could be fetched** (DNS blocked in session); search excerpts only |
-| Date read | 2026-12-04 (search index only) |
-| Plan / tier | API (search excerpt: API requires Pro or higher; "Pro at $20/mo gets you 1,000 credits ... API access, private asset ownership") |
-| Deliver to users, commercial use | **Unanswered.** Search excerpts say paid plans own output (*search excerpt*, enterprise page: "on every paid plan the models you generate are yours to distribute, ship and sell, including commercially"). The reported restriction on reselling through your own service was not read at source. ToS §2.6 "Use Restrictions" reportedly bars reselling or redistributing "the Service or access to the Service" (*search excerpt*). The enterprise page lists "White-label use in your own product, billed to you" as an Enterprise offering (*search excerpt*). That suggests white-label or API resale may need an Enterprise agreement. Not verified |
-| Store in R2 and serve again | **Unanswered.** A secondary source says non-Enterprise API output is deleted by Meshy after 3 days. That is a reason to copy it to R2, but the ToS clause on copying and re-serving was not read |
-| Text-to-3D vs image-to-3D | Same terms reportedly apply. Not separately confirmed |
-| Free-plan output | CC BY 4.0 with attribution (*search excerpt*, help centre). Not relevant if we stay on a paid API plan |
-| Attribution | None on paid plans per search excerpts. Not verified |
-| Price | Text-to-3D **preview: 20 credits** (meshy-7.1 / meshy-6), 5 credits (meshy-6-lite, meshy-t2, t2.5). **Refine (texture): 10 credits** at 2K/4K, 15 at 8K. Image-to-3D: same as preview. Source: *search excerpt* of docs.meshy.ai/api/pricing. **USD per API credit: not found** ($20 / 1,000 Pro credits is about $0.02/credit, but that is the web-app plan, not a stated API rate). Changelog: meshy-7 retires as `ai_model` on 2026-12-31 |
-| Status | **unconfirmed**. Resale, white-label and re-serving clauses not read at source. Shipped already, so this needs the ToS read directly, or a written answer from Meshy (Enterprise / licensing), as a priority |
+Primary sources read 2026-12-08 (no longer inaccessible):
+[terms, updated December 4](https://www.meshy.ai/terms-of-use),
+[enterprise](https://www.meshy.ai/enterprise),
+[API pricing](https://docs.meshy.ai/en/api/pricing).
+
+| Field | Verified fact / remaining decision |
+| --- | --- |
+| Scope | Meshy object generation, including the legacy modes labelled 3D and CAD; output remains visual only, not parametric CAD |
+| Output | Terms §4 paid customers own output where law permits; free output is CC BY 4.0. §2.4 requires evaluation and preservation of AI identifiers. Ownership does not itself establish permission to resell the service |
+| Storage | §2.5 deletes non-Enterprise API outputs after three days; back up legitimate output promptly. Enterprise retention follows its agreement/configuration |
+| Customer-facing product | §2.6(v) prohibits “resell or redistribute the Service or access to the Service”. Enterprise advertises white-label generation inside a product. Scenographist's applicable agreement/permission remains unconfirmed; do not infer it from asset ownership |
+| Price | Pro+ API access; model/texture configuration determines provider credits. Meshy-7.5/7.1/6 mesh-only20, 2K/4K30, 8K35 credits; these are provider units, not a verified per-product dollar margin. Meshy-7 generation retires2026-12-31 |
+| Status | Unconfirmed pending owner agreement/entitlement for this product. Existing shipped-provider exception is unchanged; this audit grants no new permission and made no paid calls |
 
 ## Tripo
 

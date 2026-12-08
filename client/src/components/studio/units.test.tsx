@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { LengthInput } from '@/components/ui/length-input';
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
@@ -37,4 +38,29 @@ it("re-renders Inspector readouts in feet and inches when the scene switches to 
   act(() => setDisplayUnits("imperial"));
   expect(screen.getAllByText(`3' 3 3/8"`).length).toBeGreaterThan(0);
   expect(screen.queryByText("1.0 m")).toBeNull();
+});
+
+it('never writes back rounded display text through repeated switches, blurs or rerenders', () => {
+  const commit = vi.fn(), value = -Math.PI / 7;
+  const ui = render(<LengthInput aria-label="Signed position" value={value} onCommit={commit} />);
+  for (let i=0;i<40;i++) {
+    act(() => setDisplayUnits(i%2 ? 'metric' : 'imperial'));
+    fireEvent.blur(screen.getByLabelText('Signed position'));
+    ui.rerender(<LengthInput aria-label="Signed position" value={value} onCommit={commit} />);
+  }
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it('validates mixed/fractional input and canonical bounds without treating blank as zero', () => {
+  const commit=vi.fn();
+  render(<LengthInput aria-label="Length" value={1} min={.001} onCommit={commit} />);
+  const input=screen.getByLabelText('Length');
+  for(const value of ['', '1/0 in', '-2 ft']) {
+    fireEvent.change(input,{target:{value}});fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(commit).not.toHaveBeenCalled();
+  }
+  fireEvent.change(input,{target:{value:'1m 3/8 in'}});fireEvent.blur(input);
+  expect(commit).toHaveBeenCalledWith(1+.375*.0254);
+  expect(input.getAttribute('aria-invalid')).toBe('false');
 });

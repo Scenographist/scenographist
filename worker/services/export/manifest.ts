@@ -10,6 +10,7 @@ import "./contributors";
 import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } from "./registry";
 import { builtInWriters, EXPORT_TARGETS, type ExportTarget } from "./targets";
 import { drawnObjects } from "./geometry";
+import { mvrWarnings } from "../../../shared/export/mvr";
 
 export interface PackagePlan {
   kind: PackKind;
@@ -49,6 +50,7 @@ export function planPackage(
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const warnings: string[] = [];
+  if (files.some((f) => f.writer === "stage-mvr")) warnings.push(...mvrWarnings(scene));
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const blockout = blockoutWarning(scene);
   if (blockout) warnings.push(blockout);

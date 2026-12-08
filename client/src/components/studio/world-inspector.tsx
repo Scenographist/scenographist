@@ -19,6 +19,7 @@ import {
   type WorldSource,
 } from "@shared/world";
 import { Button } from "@/components/ui/button";
+import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
@@ -275,20 +276,8 @@ function WorldDisplay({
   const clip = params.clip;
   const num = (label: string, value: number, apply: (v: number) => void, min?: number) => (
     <label className="block text-[11px]" key={label}>
-      {label}
-      <Input
-        key={`${object.id}-${label}-${value}`}
-        aria-label={label}
-        type="number"
-        step="0.1"
-        min={min}
-        defaultValue={value.toFixed(1)}
-        disabled={disabled}
-        onBlur={(e) => {
-          const v = Number(e.target.value);
-          if (Number.isFinite(v) && v !== value && (min === undefined || v >= min)) apply(v);
-        }}
-      />
+      {label.replace(' (m)', '')}
+      <LengthInput aria-label={label.replace(' (m)', '')} value={value} min={min} disabled={disabled} onCommit={apply} />
     </label>
   );
   return (

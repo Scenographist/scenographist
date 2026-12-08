@@ -5,6 +5,7 @@
  * "exact" and whose kind has a template. Generated objects ("visual only") get
  * a blocked state; they are rebuilt as exact geometry, never converted.
  */
+import { displayUnitsFor, type DisplayUnits } from "../../../shared/units";
 import type { Env } from "../../env";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { toScene } from "../../db/rows";
@@ -77,6 +78,7 @@ export interface CheckedDimension extends Dimension {
 
 export interface ReadySheet {
   state: "ready";
+  displayUnits?: DisplayUnits;
   object: ObjectSummary;
   scene: { id: string; title: string; revision: number };
   piece: {
@@ -229,6 +231,7 @@ async function assemble(
     state: "ready",
     object: summary(object),
     scene: { id: scene.id, title: scene.title, revision: scene.revision },
+    displayUnits: displayUnitsFor(scene),
     piece: {
       id: piece.id,
       name: object.name,

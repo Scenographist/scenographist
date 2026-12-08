@@ -3,6 +3,7 @@
  * dimensions on the face of the file, then one row per part in millimetres.
  * The export handler (#20) calls cutListCsv for one file per queue message.
  */
+import { millimetres } from "../../../shared/units";
 import type { TemplatePart } from "./templates";
 
 export const CSV_COLUMNS = [
@@ -28,7 +29,7 @@ const cell = (v: string | number) => {
   const s = String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-export const mm = (m: number) => Math.round(m * 1000 * 10) / 10;
+export const mm = millimetres;
 export const fidelityLabel = (f: "exact" | "visual_only") =>
   f === "exact" ? "exact" : "visual only";
 

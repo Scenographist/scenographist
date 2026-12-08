@@ -9,11 +9,12 @@ import type { Vec2 } from "@shared/lens/geometry";
 import { materialName, type SceneOp } from "@shared/scene";
 import { apiRequest } from "@/lib/queryClient";
 import { useMaterialHistory } from "@/components/studio/material-history";
+import { LengthInput } from "@/components/ui/length-input";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { formatLength } from "@/lib/units";
 import type { PanelProps } from "@/components/studio/mode-panels";
-import { Footprints, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useSun } from "./common";
+import { Footprints, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useSun, selectedStroke } from "./common";
 
 const CORAL = "#f0806a";
 function useArch(scene: PanelProps["scene"], onEdit: PanelProps["onEdit"]) {
@@ -104,18 +105,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
         </Button>
         <label className="text-xs flex items-center gap-1">
           Route ≥
-          <input
-            key={a.minRouteWidth}
-            type="number"
-            aria-label="Minimum route width"
-            step={0.05}
-            min={0.5}
-            className="w-16 border rounded-sm bg-background px-1"
-            defaultValue={a.minRouteWidth}
-            disabled={disabled}
-            onBlur={(e) => Number(e.target.value) > 0 && Number(e.target.value) !== a.minRouteWidth && save({ minRouteWidth: Number(e.target.value) })}
-          />
-          m
+          <LengthInput className="w-32" aria-label="Minimum route width" units={u} value={a.minRouteWidth} min={0.5} disabled={disabled} onCommit={v => save({ minRouteWidth:v })} />
         </label>
       </div>
       <PlanSvg
@@ -135,7 +125,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
         ))}
         <Footprints objects={scene.objects.filter((o) => !walls.some((w) => w.id === o.id) && !openings.some((x) => x.id === o.id) && !rooms.some((r) => r.id === o.id))} selected={selected} onSelect={picking ? undefined : onSelect} highlight={showClear ? conflictIds : undefined} />
         {walls.map((w) => (
-          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke={selected.includes(w.id) ? "#6ee7b7" : "none"} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
+          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke="none" style={selected.includes(w.id) ? selectedStroke : undefined} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
         ))}
         {openings.map((o) => (
           <g key={o.id} data-testid={`opening-${o.type}`}>
@@ -205,7 +195,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
               {areas.rows.map((r) => (
                 <tr
                   key={r.id}
-                  className={selected.includes(r.id) ? "cursor-pointer bg-primary/10" : "cursor-pointer hover:bg-muted/40"}
+                  className={selected.includes(r.id) ? "cursor-pointer bg-primary/10 text-primary" : "cursor-pointer hover:bg-muted/40"}
                   aria-selected={selected.includes(r.id)}
                   onClick={(e) => onSelect(r.id, e.shiftKey)}
                 >
@@ -250,7 +240,7 @@ function SectionView({ section, units }: { section: ReturnType<typeof sectionCut
           </g>
         ))}
         {section.levels.map((l) => (
-          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">+{formatLength(l, units)}</text>
+          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">{l >= 0 ? "+" : ""}{formatLength(l, units)}</text>
         ))}
         {section.ceilings.map((c) => (
           <text key={c.id} x={0.1} y={-c.top + 0.3} fontSize={0.22} fill="currentColor">{c.name}: ceiling {formatLength(c.height, units)}</text>

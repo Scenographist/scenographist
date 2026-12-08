@@ -9,7 +9,7 @@
  */
 import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
-import { usdaStage, camerasUsda, type UsdPrim } from "../../../shared/export/usd";
+import { usdaStage, cameraPrim, uniqueNames, type UsdPrim } from "../../../shared/export/usd";
 import { provenanceMark, type Mark } from "../../../shared/export/drawing";
 import type { FixtureParams } from "../../../shared/lens/stage/schema";
 import { fixtureOnBar } from "../../../shared/lens/stage/sightlines";
@@ -187,4 +187,10 @@ export function writeLightsUsda(scene: Scene): string {
   );
 }
 
-export const writeCamerasUsda = (scene: Scene) => camerasUsda(scene);
+/**
+ * Cameras layer of the previs package. Unlike the Film lens's standalone
+ * cameras file (camerasUsda, /Cameras), the cameras sit under /Scene with the
+ * other layers, so a stage that references the root's default prim keeps them.
+ */
+export const writeCamerasUsda = (scene: Scene) =>
+  stage(scene, `${scene.title} — cameras`, layerMarks.cameras(scene), uniqueNames(cameraObjects(scene).map(cameraPrim)), "Cameras");

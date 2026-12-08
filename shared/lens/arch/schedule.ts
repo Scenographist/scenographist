@@ -64,15 +64,16 @@ export function scheduleCsv(rows: ScheduleRow[], scene?: Pick<Scene,'settings'>)
     const s = v === null ? "" : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
+  const dimension = (v: number) => v !== 0 && Math.abs(v) < 0.001 ? String(v) : v.toFixed(3);
   return [
     ["Item", "Quantity", "Width (m)", "Depth (m)", "Height (m)", "Finish", "Notes", "Provenance", "Finish ID"].join(","),
     ...rows.map((r) =>
       [
         r.item,
         r.quantity,
-        r.width.toFixed(3),
-        r.depth.toFixed(3),
-        r.height.toFixed(3),
+        dimension(r.width),
+        dimension(r.depth),
+        dimension(r.height),
         scene ? materialName(scene,r.finish) : r.finish,
         r.notes,
         r.provenance.every((p) => p === "exact") ? "exact" : "visual only",

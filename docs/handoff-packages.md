@@ -43,7 +43,7 @@ reason. The table is `worker/services/export/targets.ts`.
 | --- | --- | --- | --- | --- |
 | Previs | USD scene (shared writer, #15) | Built in | `previs/scene.usda` (root, sublayers the others), `previs/layout.usda`, `previs/assets.usda` when a generated object exists | each layer states its mark in `customLayerData.scenographistProvenance`; the manifest uses the same mark |
 | Previs | Generated meshes | Built in | `models/{objectId}.glb` (copied from the object's stored GLB) | visual only |
-| Previs | Cameras and lights layers | Built in | `previs/cameras.usda` (`camerasUsda`, #15) when cameras exist; `previs/lights.usda` (fixtures as `SphereLight` + `ShapingAPI`, aimed at focus) when fixtures exist | cameras: every visible object; lights: the fixtures |
+| Previs | Cameras and lights layers | Built in | `previs/cameras.usda` (`writeCamerasUsda`: the #15 camera prims under `/Scene/Cameras`, so a reference to the root's default prim keeps them) when cameras exist; `previs/lights.usda` (fixtures as `SphereLight` + `ShapingAPI`, aimed at focus) when fixtures exist | cameras: every visible object; lights: the fixtures |
 | Previs | Shot list PDF | Built in | `previs/shot-list.pdf` (`shotListPdf`, #15) when shots exist | every visible object |
 | Previs | Camera plan PDF | Built in | `previs/plan.pdf` (`filmPlanPdf`, #15) | every visible object |
 | Previs | World plate (PLY/SPZ) | Built in | `previs/world/{objectId}.{ply,spz}`, copied from the world's stored `splatKey` (#12). No glTF splat file. | visual only |
@@ -110,10 +110,41 @@ lists `glb`, `fbx`, `obj`, `usdz`), and dress stores each as
 or USDZ; the targets are listed only when the file exists. No conversion is
 done in a Worker.
 
+## Independent parser check
+
+CI job `export-parsers` writes one of each format from a fixed sample scene
+(`scripts/export-fixtures.ts`: a deck, a flat yawed 30°, a generated chair,
+a yawed bar with a profile and a moving head, a camera) and opens them with
+third-party parsers rather than our own reader
+(`scripts/validate_exports.py`, versions pinned in
+`scripts/export-validate-requirements.txt`):
+
+| File | Parser | Checked |
+| --- | --- | --- |
+| `rig.mvr` | pymvr, pygdtf | fixtures, positions on the bar in millimetres, orthonormal right-handed matrices, the profile's -Z beam on its focus, the moving head level along the bar, addresses, focus points, each GDTF in the archive and its mode |
+| `scene.dxf` | ezdxf | audit with no errors, six faces per box, `EXACT` and `VISUAL_ONLY` layers, deck corners |
+| `scene.ifc` | ifcopenshell | IFC4, metre unit, spatial structure, world extents of the yawed boxes, fixture centres |
+| previs USD | usd-core | sublayers resolve, centimetres and Y up, nothing outside the default prim `/Scene`, camera lens and gate, lights, layout bounds |
+| `layout.glb` | pygltflib | header and length, buffer views in range, accessor bounds, one node per drawn object |
+
+Expected values are written out by hand in each format's axes, not computed
+with the writers' code. On failure the job uploads the files as the
+`export-fixtures` artifact. To run it locally:
+
+```bash
+npx tsx scripts/export-fixtures.ts export-fixtures
+python -m pip install -r scripts/export-validate-requirements.txt
+python scripts/validate_exports.py export-fixtures
+```
+
+The first run found the previs cameras layer at `/Cameras`, outside the root's
+default prim; it is now under `/Scene/Cameras`. The Film lens's standalone
+cameras download keeps `/Cameras`.
+
 ## Open
 
 - Tripo FBX/USDZ would need a Tripo convert task in the adapter (#9); not requested here.
-- Opening `rig.mvr` in Vectorworks Spotlight or Lightwright, and the USD layers in previs tools, is untested (#15, #16).
+- Opening `rig.mvr` in Vectorworks Spotlight or Lightwright, and the USD layers in previs tools, is untested (#15, #16); the files are checked only by the parsers above.
 - MVR's planned size uses fixed UUIDs; the written file can differ by a few bytes of deflate output.
 - Files are delivered individually under a prefix; there is no archive writer.
 - Live link tab reads `GET /api/live-links` (#21). Push and pull stay disabled until a tool add-on exists.

@@ -44,6 +44,15 @@ function context(world = new THREE.Scene()) {
   };
 }
 
+it("does not load hidden layers, allocate renderer resources or report them as loaded", async () => {
+  const c=context(), hidden={...object('hidden'),visible:false};
+  const dispose=mountWorld(c.root,hidden,c.options);
+  await Promise.resolve();
+  expect(spark.renderers).toHaveLength(0);expect(spark.splats).toHaveLength(0);
+  expect(c.root.children).toHaveLength(0);expect(c.options.note).not.toHaveBeenCalled();
+  dispose();dispose();
+});
+
 it("shares Spark within a viewport, isolates other viewports and frees it after the last layer", async () => {
   const a = context(), a2 = context(a.options.world), b = context();
   const disposeA = mountWorld(a.root, object("a"), a.options);

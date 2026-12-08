@@ -1,7 +1,7 @@
 // MVR with GDTF fixture profiles for the stage lens (#16).
 //
-// Format, checked against the mvrdevelopment spec repository (MVR 1.6,
-// DIN SPEC 15801; GDTF 1.2) on 4 December 2026:
+// MVR 1.6 (DIN SPEC 15801:2023-12), audited against gdtf.eu on
+// 8 December 2026; generic first-party GDTF 1.2 profiles:
 // - .mvr is a ZIP (STORE or DEFLATE only) with GeneralSceneDescription.xml at
 //   the root; referenced .gdtf files sit at the root too, never in folders.
 // - GeneralSceneDescription needs verMajor, verMinor, provider and
@@ -15,29 +15,28 @@
 // - .gdtf is a ZIP with description.xml at its root; FixtureType needs
 //   AttributeDefinitions, Geometries and DMXModes in the spec's order.
 // The GDTF profiles are generic, written by this module for the four fixture
-// types; no third-party profile is redistributed. Opening the result in
-// Vectorworks Spotlight or Lightwright has not been tested here.
+// types, separated by beam angle; no third-party profile is redistributed.
+// Independent parser tests are not professional application-import evidence.
+// See docs/s08-mvr-validation.md for scope, source conventions and open gates.
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import type { Scene, SceneObject } from "../scene";
-import type { FixtureParams, LightingPositionParams } from "../lens/stage/schema";
-import { absoluteAddress, fixtureOnBar } from "../lens/stage/sightlines";
+import { fixtureParamsSchema, lightingPositionParamsSchema, type FixtureParams, type LightingPositionParams } from "../lens/stage/schema";
+import { absoluteAddress } from "../lens/stage/sightlines";
 import { provenanceMark } from "./drawing";
+import { v5 as uuidV5 } from "uuid";
+import { mvrMatrix, mvrTransform } from "./mvr-transform";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const n = (v: number) => (Math.round(v * 1000) / 1000).toFixed(3);
 /** Scene metres, Y up → MVR millimetres, Z up. */
 const mvrPoint = (p: { x: number; y: number; z: number }) => [p.x * 1000, -p.z * 1000, p.y * 1000];
 type V3 = [number, number, number];
-const IDENTITY: [V3, V3, V3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-const f6 = (v: number) => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
-const matrix = (p: { x: number; y: number; z: number }, basis: [V3, V3, V3] = IDENTITY) => {
-  const [x, y, z] = mvrPoint(p);
-  return `${basis.map((a) => `{${a.map(f6).join(",")}}`).join("")}{${n(x)},${n(y)},${n(z)}}`;
-};
 const norm = (v: V3): V3 => {
-  const l = Math.hypot(...v);
-  return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0];
+  const largest = Math.max(...v.map(Math.abs));
+  if (largest <= 1e-9) return [0, 0, 0];
+  const scaled = v.map((component) => component / largest) as V3;
+  const length = Math.hypot(...scaled);
+  return scaled.map((component) => component / length) as V3;
 };
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -58,7 +57,7 @@ export function aimBasis(from: { x: number; y: number; z: number }, to: { x: num
   const w: V3 = [-beam[0], -beam[1], -beam[2]];
   const along = hangBasis(yawDegrees)[0];
   let u = norm([along[0] - dot(along, w) * w[0], along[1] - dot(along, w) * w[1], along[2] - dot(along, w) * w[2]]);
-  if (!Math.hypot(...u)) u = norm(cross([0, 1, 0], w));
+  if (!Math.hypot(...u)) u = norm(cross(Math.abs(w[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0], w));
   return [u, cross(w, u), w];
 }
 /** Pan and tilt (degrees) that point a hanging head at its focus, for the record. */
@@ -70,6 +69,18 @@ export function panTilt(from: { x: number; y: number; z: number }, to: { x: numb
   const local: V3 = [dot(d, u), dot(d, v), dot(d, w)];
   const r = (x: number) => Math.round(x * 10) / 10 + 0;
   return { pan: r((Math.atan2(local[1], local[0]) * 180) / Math.PI), tilt: r((Math.acos(Math.max(-1, Math.min(1, -local[2]))) * 180) / Math.PI) };
+}
+const zero = { x: 0, y: 0, z: 0 };
+const namespace = "93892a24-43ef-50df-8bb8-c74a3272285a";
+const stableId = (key: string) => uuidV5(key, namespace).toUpperCase();
+/** Beam alignment in the fixture's own MVR frame. Reuses #55's focus
+ * basis while retaining the full source mounting transform in Matrix. */
+export function beamAlignment(f: SceneObject, bar?: SceneObject) {
+  const p = f.params as FixtureParams;
+  const aim = aimBasis(f.position, p.focus, bar?.rotation.y ?? f.rotation.y);
+  const mount = mvrTransform(f).slice(0, 3) as V3[];
+  const beam = aim[2].map((v) => -v) as V3;
+  return { direction: mount.map((axis) => dot(axis, beam)), up: mount.map((axis) => dot(axis, aim[1])) };
 }
 /** sRGB hex → CIE 1931 xyY with Y in 0–100, the MVR colour form "x,y,Y". */
 export function hexToCie(hex: string) {
@@ -87,12 +98,13 @@ const typeInfo: Record<FixtureParams["type"], { name: string; beamType: string; 
   wash: { name: "Generic Wash", beamType: "Wash", moving: false },
   "moving head": { name: "Generic Moving Head", beamType: "Spot", moving: true },
 };
-export const gdtfFileName = (type: FixtureParams["type"]) =>
-  `Scenographist@${typeInfo[type].name.replace(/ /g, "_")}.gdtf`;
+export const gdtfFileName = (type: FixtureParams["type"], beamAngle?: number) =>
+  `Scenographist@${typeInfo[type].name.replace(/ /g, "_")}${beamAngle === undefined ? "" : `_${beamAngle}deg`}.gdtf`;
 function channel(attribute: string, offset: number, geometry: string) {
+  const range = attribute === "Pan" ? [-270, 270] : attribute === "Tilt" ? [-135, 135] : [0, 100];
   return `        <DMXChannel DMXBreak="1" Offset="${offset}" Highlight="None" Geometry="${geometry}" InitialFunction="${geometry}_${attribute}.${attribute}.${attribute}">
           <LogicalChannel Attribute="${attribute}" Snap="No" Master="None" MibFade="0" DMXChangeTimeLimit="0">
-            <ChannelFunction Name="${attribute}" Attribute="${attribute}" OriginalAttribute="" DMXFrom="0/1" Default="0/1" PhysicalFrom="0" PhysicalTo="1" RealFade="0" RealAcceleration="0"/>
+            <ChannelFunction Name="${attribute}" Attribute="${attribute}" OriginalAttribute="" DMXFrom="0/1" Default="0/1" PhysicalFrom="${range[0]}" PhysicalTo="${range[1]}" RealFade="0" RealAcceleration="0"/>
           </LogicalChannel>
         </DMXChannel>`;
 }
@@ -110,7 +122,7 @@ export function gdtfDescription(type: FixtureParams["type"], modes: string[], be
     ? `<FeatureGroup Name="Dimmer" Pretty="Dimmer"><Feature Name="Dimmer"/></FeatureGroup><FeatureGroup Name="Position" Pretty="Position"><Feature Name="PanTilt"/></FeatureGroup>`
     : `<FeatureGroup Name="Dimmer" Pretty="Dimmer"><Feature Name="Dimmer"/></FeatureGroup>`;
   const attributes = [
-    `<Attribute Name="Dimmer" Pretty="Dim" Feature="Dimmer.Dimmer" PhysicalUnit="LuminousIntensity"/>`,
+    `<Attribute Name="Dimmer" Pretty="Dim" Feature="Dimmer.Dimmer" PhysicalUnit="None"/>`,
     ...(info.moving
       ? [
           `<Attribute Name="Pan" Pretty="P" Feature="Position.PanTilt" PhysicalUnit="Angle"/>`,
@@ -152,79 +164,135 @@ export function gdtfFile(type: FixtureParams["type"], modes: string[], beamAngle
 export interface MvrOptions {
   uuid?: () => string;
 }
-export function generalSceneDescription(scene: Scene, uuid: () => string) {
-  const fixtures = scene.objects.filter((o) => o.kind === "fixture");
-  const bars = new Map(scene.objects.filter((o) => o.kind === "lighting_position").map((o) => [o.id, o]));
-  const positionIds = new Map(Array.from(bars.keys()).map((id) => [id, uuid()]));
-  const mark = provenanceMark(scene.objects.filter((o) => o.visible));
-  const positions = Array.from(bars.values())
-    .map((b) => `      <Position name="${esc((b.params as LightingPositionParams).label)}" uuid="${positionIds.get(b.id)}"/>`)
-    .join("\n");
-  const fixtureXml = (f: SceneObject) => {
-    const p = f.params as FixtureParams;
-    const bar = p.positionId ? bars.get(p.positionId) : undefined;
-    const at = bar ? fixtureOnBar(bar, p.offset) : f.position;
-    const yaw = bar ? bar.rotation.y : f.rotation.y;
-    // A conventional unit is focused by turning its body, so its matrix aims
-    // it; a moving head hangs straight and reaches its focus by pan and tilt.
-    const moving = typeInfo[p.type].moving;
-    const basis = moving ? hangBasis(yaw) : aimBasis(at, p.focus, yaw);
-    const aim = moving ? panTilt(at, p.focus, yaw) : null;
-    const focus = uuid();
-    return {
-      focus: `        <FocusPoint name="${esc(f.name)} focus" uuid="${focus}"><Matrix>${matrix(p.focus)}</Matrix></FocusPoint>`,
-      fixture: `        <Fixture name="${esc(f.name)}" uuid="${uuid()}">
-          <Matrix>${matrix(at, basis)}</Matrix>
-          <GDTFSpec>${gdtfFileName(p.type)}</GDTFSpec>
-          <GDTFMode>${esc(p.mode)}</GDTFMode>
-          <Focus>${focus}</Focus>${bar ? `\n          <Position>${positionIds.get(bar.id)}</Position>` : ""}
-          <Function>${esc(p.purpose)}</Function>
-          <FixtureID>${p.channel}</FixtureID>
-          <FixtureIDNumeric>${p.channel}</FixtureIDNumeric>
-          <UnitNumber>0</UnitNumber>
-          <Addresses>
-            <Address break="0">${absoluteAddress(p)}</Address>
-          </Addresses>
-          <Color>${hexToCie(p.colour)}</Color>
-          <CustomId>0</CustomId>${aim ? `
-          <UserData><Data provider="Scenographist" ver="1.0"><Aim pan="${aim.pan}" tilt="${aim.tilt}"/></Data></UserData>` : ""}
-        </Fixture>`,
-    };
+export class MvrValidationError extends Error {}
+
+/** Fail before producing an ambiguous patch or malformed XML archive. */
+export function inspectRig(scene: Scene) {
+  const objects = new Map<string, SceneObject>();
+  const xmlText = (value: string) => {
+    for (const char of Array.from(value)) {
+      const c = char.codePointAt(0)!;
+      if (!(c === 9 || c === 10 || c === 13 || (c >= 32 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0x10FFFF))) throw new MvrValidationError("MVR text contains invalid XML characters");
+    }
   };
-  const parts = fixtures.map(fixtureXml);
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<GeneralSceneDescription verMajor="1" verMinor="6" provider="Scenographist" providerVersion="1.0">
-  <UserData>
-    <Data provider="Scenographist" ver="1.0"><Scene id="${esc(scene.id)}" provenance="${mark}"/></Data>
-  </UserData>
-  <Scene>
-    <AUXData>
-${positions}
-    </AUXData>
-    <Layers>
-      <Layer name="${esc(scene.title)} rig" uuid="${uuid()}">
-        <ChildList>
-${parts.map((p) => p.focus).join("\n")}
-${parts.map((p) => p.fixture).join("\n")}
-        </ChildList>
-      </Layer>
-    </Layers>
-  </Scene>
-</GeneralSceneDescription>
-`;
+  xmlText(scene.title); xmlText(scene.id);
+  for (const object of scene.objects) {
+    if (objects.has(object.id)) throw new MvrValidationError(`MVR duplicate object id: ${object.id}`);
+    objects.set(object.id, object);
+  }
+  const fixtures = scene.objects.filter((o) => o.kind === "fixture" && o.visible);
+  const needed = new Set<string>(), parents = new Map<string, string | null>();
+  const channels = new Set<number>(), addresses = new Set<number>();
+  function include(id: string, visiting = new Set<string>()) {
+    if (visiting.has(id)) throw new MvrValidationError(`MVR hierarchy cycle: ${id}`);
+    if (needed.has(id)) return;
+    const object = objects.get(id);
+    if (!object) throw new MvrValidationError(`MVR missing parent: ${id}`);
+    xmlText(object.name); xmlText(object.id); xmlText(object.kind); xmlText(object.provenance);
+    if (object.kind === "lighting_position") {
+      const parsed = lightingPositionParamsSchema.safeParse(object.params);
+      if (!parsed.success) throw new MvrValidationError(`MVR invalid lighting position: ${id}`);
+      xmlText(parsed.data.label);
+    }
+    if (![...Object.values(object.position).map((v) => v * 1000), ...Object.values(object.rotation).map((v) => v * Math.PI / 180)].every(Number.isFinite)) throw new MvrValidationError(`MVR non-finite transform: ${id}`);
+    const parent = object.parentId;
+    visiting.add(id);
+    if (parent) include(parent, visiting);
+    visiting.delete(id);
+    parents.set(id, parent); needed.add(id);
+  }
+  for (const f of fixtures) {
+    const parsed = fixtureParamsSchema.safeParse(f.params);
+    if (!parsed.success) throw new MvrValidationError(`MVR invalid fixture definition: ${f.id}`);
+    const p = parsed.data;
+    xmlText(p.mode); xmlText(p.purpose);
+    include(f.id);
+    if (!(["x", "y", "z"] as const).every((axis) => Number.isFinite((p.focus[axis] - f.position[axis]) * 1000))) throw new MvrValidationError(`MVR non-finite focus: ${f.id}`);
+    if (p.positionId) {
+      const bar = objects.get(p.positionId);
+      if (!bar || bar.kind !== "lighting_position" || !lightingPositionParamsSchema.safeParse(bar.params).success) throw new MvrValidationError(`MVR invalid lighting position: ${f.id}`);
+      xmlText((bar.params as LightingPositionParams).label);
+      include(bar.id);
+    }
+    if (channels.has(p.channel)) throw new MvrValidationError(`MVR duplicate fixture channel: ${p.channel}`);
+    channels.add(p.channel);
+    const count = modeChannels(p.type).length;
+    if (p.address + count - 1 > 512) throw new MvrValidationError(`MVR fixture crosses a DMX universe: ${f.id}`);
+    for (let i = 0; i < count; i++) {
+      const address = absoluteAddress(p) + i;
+      if (addresses.has(address)) throw new MvrValidationError(`MVR overlapping DMX patch: ${f.id}`);
+      addresses.add(address);
+    }
+  }
+  // Finite world positions may still overflow when separated and rotated into
+  // a parent's frame, then converted to millimetres. Reject that local result.
+  for (const key of Array.from(needed)) {
+    const parent = parents.get(key);
+    if (!mvrTransform(objects.get(key)!, parent ? objects.get(parent) : undefined).flat().every(Number.isFinite))
+      throw new MvrValidationError(`MVR non-finite local transform: ${key}`);
+  }
+  return { objects, fixtures, needed, parents };
 }
-/** The rig as an MVR archive with one generic GDTF profile per fixture type used. */
-export function rigMvr(scene: Scene, options: MvrOptions = {}) {
-  const uuid = options.uuid ?? (() => crypto.randomUUID().toUpperCase());
-  const fixtures = scene.objects.filter((o) => o.kind === "fixture").map((o) => o.params as FixtureParams);
-  const files: Record<string, Uint8Array> = {
-    "GeneralSceneDescription.xml": strToU8(generalSceneDescription(scene, uuid)),
+export function mvrWarnings(scene: Scene) {
+  const fixtures = scene.objects.filter((o) => o.kind === "fixture" && o.visible);
+  if (!fixtures.length) return [];
+  return [
+    "MVR uses generic visual-only GDTF bodies and synthetic dimmer/pan/tilt modes, not manufacturer-verified profiles or hardware patch definitions.",
+    "MVR preserves mounting rotation and a separate focus target; importer focus/fixture replacement behaviour needs application verification.",
+    "MVR rig export omits scenery, truss geometry, photometric calibration, cues, protocols and rigging certification. Source provenance in UserData may be discarded by other applications.",
+    ...(scene.objects.some((o) => o.kind === "fixture" && !o.visible) ? ["Hidden fixtures are omitted from the MVR rig."] : []),
+  ];
+}
+export function generalSceneDescription(scene: Scene, uuid?: () => string) {
+  const { objects, fixtures, needed, parents } = inspectRig(scene);
+  const id = (key: string) => uuid ? assigned.get(key) ?? (assigned.set(key, uuid()), assigned.get(key)!) : stableId(`${scene.id}/${key}`);
+  const assigned = new Map<string, string>();
+  const bars = Array.from(needed).map((k) => objects.get(k)!).filter((o) => o.kind === "lighting_position");
+  const positions = bars.map((b) => `<Position name="${esc((b.params as LightingPositionParams).label)}" uuid="${id(`position/${b.id}`)}"/>`).join("\n");
+  const focus = fixtures.map((f) => `<FocusPoint name="${esc(f.name)} focus" uuid="${id(`focus/${f.id}`)}"><Matrix>${mvrMatrix({ position: (f.params as FixtureParams).focus, rotation: zero })}</Matrix><Geometries/></FocusPoint>`).join("\n");
+  const exported = new Set(fixtures.map((f) => f.id));
+  const render = (o: SceneObject): string => {
+    const parent = parents.get(o.id);
+    const children = Array.from(needed).map((key) => objects.get(key)!).filter((child) => parents.get(child.id) === o.id).map(render).join("\n");
+    const transform = `<Matrix>${mvrMatrix(o, parent ? objects.get(parent) : undefined)}</Matrix>`;
+    const childList = children ? `<ChildList>${children}</ChildList>` : "";
+    if (!exported.has(o.id)) return `<GroupObject name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">${transform}${childList}</GroupObject>`;
+    const p = o.params as FixtureParams;
+    const alignment = beamAlignment(o, p.positionId ? objects.get(p.positionId) : undefined);
+    return `<Fixture name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">
+      ${transform}<GDTFSpec>${gdtfFileName(p.type, p.beamAngle)}</GDTFSpec><GDTFMode>${esc(p.mode)}</GDTFMode>
+      <Focus>${id(`focus/${o.id}`)}</Focus>${p.positionId ? `<Position>${id(`position/${p.positionId}`)}</Position>` : ""}
+      <Function>${esc(p.purpose)}</Function><FixtureID>${p.channel}</FixtureID><FixtureIDNumeric>${p.channel}</FixtureIDNumeric><UnitNumber>${p.channel}</UnitNumber>
+      <Addresses><Address break="0">${absoluteAddress(p)}</Address></Addresses><Alignments><Alignment geometry="Beam" direction="${alignment.direction.join(",")}" up="${alignment.up.join(",")}"/></Alignments><Color>${hexToCie(p.colour)}</Color><CustomId>0</CustomId>${childList}
+    </Fixture>`;
   };
-  for (const type of Array.from(new Set(fixtures.map((f) => f.type)))) {
-    const ofType = fixtures.filter((f) => f.type === type);
-    const modes = Array.from(new Set(ofType.map((f) => f.mode)));
-    const beam = ofType[0].beamAngle;
-    files[gdtfFileName(type)] = gdtfFile(type, modes, beam, uuid());
+  const roots = Array.from(needed).map((key) => objects.get(key)!).filter((o) => !parents.get(o.id));
+  const mark = provenanceMark(Array.from(needed).map((key) => objects.get(key)!));
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<GeneralSceneDescription verMajor="1" verMinor="6" provider="Scenographist" providerVersion="1.1">
+  <UserData><Data provider="Scenographist" ver="1.1"><Scene id="${esc(scene.id)}" provenance="visual only" sourceProvenance="${mark}"/>
+    ${Array.from(needed).map((key) => { const o = objects.get(key)!; return `<SourceObject uuid="${id(`object/${key}`)}" id="${esc(key)}" kind="${esc(o.kind)}" provenance="${esc(o.provenance)}"/>`; }).join("\n")}
+    ${fixtures.filter((f) => typeInfo[(f.params as FixtureParams).type].moving).map((f) => {
+      const p = f.params as FixtureParams, bar = p.positionId ? objects.get(p.positionId) : undefined;
+      const aim = panTilt(f.position, p.focus, bar?.rotation.y ?? f.rotation.y);
+      return `<Aim object="${id(`object/${f.id}`)}" pan="${aim.pan}" tilt="${aim.tilt}" reference="yaw-only, informational, not DMX"/>`;
+    }).join("\n")}
+    ${mvrWarnings(scene).map((warning) => `<Warning>${esc(warning)}</Warning>`).join("\n")}
+  </Data></UserData>
+  <Scene><AUXData>${positions}</AUXData><Layers><Layer name="${esc(scene.title)} rig" uuid="${id("layer")}"><ChildList>${focus}\n${roots.map(render).join("\n")}</ChildList></Layer></Layers></Scene>
+</GeneralSceneDescription>\n`;
+}
+/** Generic profiles are separated by type AND beam angle; one fixture must not
+ * silently change another's optical description. Fixture transforms/UUIDs are
+ * source identities; GDTF identities describe the generated profile content. */
+export function rigMvr(scene: Scene, options: MvrOptions = {}) {
+  const { fixtures } = inspectRig(scene);
+  const files: Record<string, Uint8Array> = { "GeneralSceneDescription.xml": strToU8(generalSceneDescription(scene, options.uuid)) };
+  for (const f of fixtures) {
+    const p = f.params as FixtureParams, name = gdtfFileName(p.type, p.beamAngle);
+    if (files[name]) continue;
+    const modes = Array.from(new Set(fixtures.filter((o) => gdtfFileName((o.params as FixtureParams).type, (o.params as FixtureParams).beamAngle) === name).map((o) => (o.params as FixtureParams).mode))).sort();
+    files[name] = gdtfFile(p.type, modes, p.beamAngle, stableId(`${name}/${JSON.stringify(modes)}`));
   }
   return zipSync(files, { level: 6 });
 }
@@ -244,6 +312,7 @@ export function readMvr(data: Uint8Array) {
     gdtf: /<GDTFSpec>([^<]+)</.exec(m[0])?.[1] ?? "",
     mode: /<GDTFMode>([^<]+)</.exec(m[0])?.[1] ?? "",
     matrix: parseMatrix(/<Matrix>([^<]+)</.exec(m[0])?.[1] ?? ""),
+    alignment: /<Alignment[^>]+direction="([^"]+)"/.exec(m[0])?.[1].split(",").map(Number) ?? null,
   }));
   return { xml, fixtures, files: Object.keys(files) };
 }

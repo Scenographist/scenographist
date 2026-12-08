@@ -443,11 +443,11 @@ export function CameraInspector({ object, onEdit, disabled }: InspectorSectionPr
       <div className="grid grid-cols-2 gap-2">
         <NumberField label="Focal length (mm)" value={p.focalLength} step={1} min={1} disabled={disabled} onCommit={(v) => set({ focalLength: v })} />
         <NumberField label="Aperture (f/)" value={p.aperture} step={0.1} min={0.7} disabled={disabled} onCommit={(v) => set({ aperture: v })} />
-        <NumberField label="Height (m)" value={object.position.y} step={0.05} disabled={disabled} onCommit={(v) => onEdit([{ type: "move", id: object.id, position: { ...object.position, y: v } }])} />
+        <NumberField quantity="length" label="Height (m)" value={object.position.y} step={0.05} disabled={disabled} onCommit={(v) => onEdit([{ type: "move", id: object.id, position: { ...object.position, y: v } }])} />
         <NumberField label="Pan (°)" value={object.rotation.y} step={1} disabled={disabled} onCommit={(v) => onEdit([{ type: "rotate", id: object.id, rotation: { ...object.rotation, y: v } }])} />
         <NumberField label="Tilt (°)" value={object.rotation.x} step={1} min={-90} max={90} disabled={disabled} onCommit={(v) => onEdit([{ type: "rotate", id: object.id, rotation: { ...object.rotation, x: v } }])} />
         <NumberField label="Roll (°)" value={object.rotation.z} step={1} disabled={disabled} onCommit={(v) => onEdit([{ type: "rotate", id: object.id, rotation: { ...object.rotation, z: v } }])} />
-        <NumberField label="Focus (m)" value={p.focusDistance} step={0.1} min={0.1} disabled={disabled} onCommit={(v) => set({ focusDistance: v })} />
+        <NumberField quantity="length" label="Focus (m)" value={p.focusDistance} step={0.1} min={0.1} disabled={disabled} onCommit={(v) => set({ focusDistance: v })} />
         <label className="block text-xs">
           Aspect
           <select aria-label="Aspect ratio" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={p.aspect} disabled={disabled} onChange={(e) => set({ aspect: e.target.value as CameraParams["aspect"] })}>
