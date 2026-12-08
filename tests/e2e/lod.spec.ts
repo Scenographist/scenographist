@@ -385,6 +385,16 @@ test("measures instances, deterministically optimizes and verifies actual LODs, 
     .poll(() => page.evaluate(() => (window as any).lodProbe.workers))
     .toBe(0);
   expect(errors).toEqual([]);
+  console.info(
+    "LOD measured evidence",
+    JSON.stringify({
+      renderer: await rendererInfo(page),
+      sourceTriangles: fixture.triangles,
+      lodHashes: first.files.map(hash),
+      bufferBaseline: baseline,
+      report: reports[0],
+    }),
+  );
   await info.attach("lod-measurements", {
     body: JSON.stringify(
       {

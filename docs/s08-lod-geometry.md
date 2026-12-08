@@ -39,3 +39,18 @@ Unit regressions cover deterministic real Meshopt WASM, attribute tuples, materi
 Final measured evidence and CI are recorded in the PR and roadmap issue after execution.
 
 Primary references: [Meshoptimizer 1.1 JS API](https://github.com/zeux/meshoptimizer/blob/v1.1/js/README.md), [Three.js SimplifyModifier](https://threejs.org/docs/pages/SimplifyModifier.html), [Three.js GLTFExporter](https://threejs.org/docs/pages/GLTFExporter.html).
+
+## Recorded local fixture measurements
+
+The 32-passed/two-optional-skipped Chromium run on Apple M3 Pro, ANGLE Metal/WebGL 2.0, measured the following (two complete generations with identical output hashes). Counts and bytes are deterministic for this fixture/library; timing varies by device and run.
+
+| Level | Triangles | Target | Attribute vertices | File bytes | Geometry typed-array bytes | Approximate error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source | 3,840 | — | 4,488 | 25,632 | 24,096 | — |
+| LOD 1 | 2,688 | 1,920 | 1,792 | 27,136 | 22,784 | 0.963% |
+| LOD 2 | 2,688 | 960 | 1,792 | 27,136 | 22,784 | 0.963% |
+| LOD 3 | 2,688 | 480 | 1,792 | 27,136 | 22,784 | 0.963% |
+
+Source fetch was 18–19 ms; source decode 0–1 ms; LOD 1 simplification/worker completion 8–15 ms, subsequent levels 1 ms, and verification 0–1 ms. These are observed wall-clock values at millisecond display precision, not performance guarantees or peak memory measurements. Error/border constraints deliberately prevented lower targets; exported files grew despite reduced topology. All three levels were identical in this constrained example.
+
+Local source SHA-256: `0a92228d0b66d7ed6ac0b79c29c41cf44bea7790dc98a664312ff6b7d93e5f11`; output SHA-256 for each level: `c3ed039ccbfb98de7d206ecdfafda121ed584e80e279c8badd1484499377cdcb`. The browser test emits measured evidence into the test log and attaches the complete report. It verifies repeatability within the executing environment rather than assuming bit-identical floating-point calculations across all engines and CPUs.
