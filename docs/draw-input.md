@@ -23,7 +23,8 @@ Read-only authored user/project responses supply the shell; any API write fails
 the fixture. Generate Vector is enabled using the completed stroke but never
 submitted. Screenshots and traces are off.
 
-The final fixture explicitly emulates a phone with touch and 2× device scale.
+The final fixture uses the supported full Chromium new-headless channel and
+explicitly emulates a phone with touch and 2× device scale.
 It verifies actual CSS viewport widths, excluding a scaled desktop false pass.
 Stroke samples arrive on rendered frames; controls use standard Playwright
 native touch taps. Stroke injection uses the same default primary contact as
@@ -44,7 +45,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 | Additional contacts | A second touch and release cannot draw a palm path, finish the primary stroke or add another undo action |
 | Independent driver | A captured stroke on a plain canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
 
-The current mobile fixture passes **16 local cases (25.4 s)** in bundled Chrome
+The current mobile fixture passes **16 local cases (29.4 s)** in bundled Chrome
 159.0.8154.6 under Node 22.23.4. The unchanged application code passes all
 **434 client tests**. Four TypeScript targets, production build, four privacy
 checks and three security smoke tests passed during implementation; exact final
@@ -61,11 +62,14 @@ but desktop-touch emulation exposed different Linux activation behavior:
 | `c4fcce0` | 57 passed / five new failures / three skips, 9.2 min | Touch Undo did not activate in some flows |
 | `26af0fa` | 57 passed / five new failures / three skips, 8.9 min | Trusted down/up reached Undo; no click emitted. Removing redundant pointer-down default cancellation did not establish a fix for this fixture issue |
 | `9ebacdc` | 49 passed / thirteen new failures / three skips, 13.5 min | The experimental CDP tap gesture did not reliably emit clicks and was removed |
+| `f8111a6` | 57 passed / six new failures / three skips, 11.7 min | A plain captured canvas and plain button reproduced missing click delivery without Draw or React |
 
 None of those runs is green. All 47 existing executed browser cases and eight
 other checks passed in each run, including 825 Worker / 434 client tests. The
-final driver uses explicit mobile emulation, standard native taps and an
-independent activation control, retaining all original touch/history checks.
+final driver uses full Chromium (`channel: "chromium"`), explicit mobile
+emulation, standard native taps and an independent activation control, retaining
+all original touch/history checks. The minimal headless-shell failure is not
+reported as an application-history defect or a successful acceptance check.
 No particular physical-device cause is inferred from these emulation results.
 
 Rotation compares native geometry/style equality and independent ink bounds
@@ -81,6 +85,7 @@ Reproduce with locked dependencies and Node 22:
 
 ```sh
 npm ci
+npx playwright install chromium
 npm run check
 npm run test:client
 npm run test:e2e -- tests/e2e/draw-pointers.spec.ts
@@ -94,4 +99,5 @@ are emulated Chromium checks, not physical-device, Safari, palm classification
 or field-performance acceptance; #147/#157 retain that scope.
 
 Primary contracts: [W3C Pointer Events](https://www.w3.org/TR/pointerevents3/)
-and [CDP Input](https://chromedevtools.github.io/devtools-protocol/tot/Input/).
+[CDP Input](https://chromedevtools.github.io/devtools-protocol/tot/Input/) and
+[Playwright browser/runtime distinctions](https://playwright.dev/docs/browsers#chromium-new-headless-mode).

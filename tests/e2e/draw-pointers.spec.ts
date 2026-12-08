@@ -1,6 +1,11 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
-test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 2, screenshot: "off", trace: "off" });
+// Full Chromium new-headless input path, not the separate minimal headless shell.
+test.use({ channel: "chromium", isMobile: true, hasTouch: true, deviceScaleFactor: 2, screenshot: "off", trace: "off" });
+test.beforeAll(async ({ browser }) => {
+  console.log("Draw input runtime", { channel: "chromium", version: browser.version() });
+});
+
 test.afterEach(async ({ page }, info) => {
   if (info.status !== info.expectedStatus && !page.isClosed()) {
     // Only authored control IDs and native event scalars: no DOM, URLs or images.
