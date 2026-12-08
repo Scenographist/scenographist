@@ -270,8 +270,6 @@ export function Inspector({
   );
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
 /** Status and provenance counts for a set of objects. */
 function counts(objects: SceneObject[]) {
   return {
@@ -381,7 +379,6 @@ export function SelectionInspector({
   useDisplayUnits();
   const box = combinedBox(objects);
   const structureLocked = blockoutSettings(scene).structureLocked;
-  const free = objects.filter((o) => !o.locked);
   return (
     <aside className="p-4 space-y-3 overflow-auto h-full font-mono text-xs" aria-label="Selection">
       <h3 className="uppercase tracking-wider">Selection · {objects.length} objects</h3>
@@ -405,11 +402,12 @@ export function SelectionInspector({
           aria-label="Set status for all"
           className="w-full border bg-background p-2"
           value=""
-          disabled={disabled || !free.length}
+          disabled={disabled}
           onChange={(e) => {
+            // Locks refuse moves, resizes and removals; status edits stay allowed.
             const status = e.target.value as SceneObject["status"];
             if (status)
-              onEdit(free.map((o) => ({ type: "set status", id: o.id, status })));
+              onEdit(objects.map((o) => ({ type: "set status", id: o.id, status })));
           }}
         >
           <option value="">Choose…</option>
@@ -418,11 +416,6 @@ export function SelectionInspector({
           <option value="final">final</option>
         </select>
       </label>
-      {free.length < objects.length && (
-        <p className="text-muted-foreground">
-          {plural(objects.length - free.length, "locked object")} left unchanged.
-        </p>
-      )}
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"

@@ -539,7 +539,8 @@ export default function Studio() {
           onDismiss={query.dismissRefused}
         />
       )}
-      {mode === "Dress" && !isolated && (
+      {/* The rollback alert takes the top of the viewport while it shows. */}
+      {mode === "Dress" && !isolated && !query.refused && (
         <DressEmptyNote
           scene={scene}
           onDressAll={() => setDressAll(true)}

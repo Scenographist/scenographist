@@ -316,6 +316,18 @@ export function DressControls({
   // Candidates are newest first; a failed newest job is the object's state.
   const failed = jobs[0]?.status === "failed" ? jobs[0] : undefined;
   const promptField = useRef<HTMLTextAreaElement>(null);
+  // Retry and Regenerate repeat a stored request and spend at its quality's
+  // price, so each shows that price first and stays disabled without one.
+  const quoteFor = (job: GenerationJob) =>
+    priced.data?.objects.find((o) => o.quality === (job.quality ?? "draft"));
+  const priceLabel = (verb: string, job: GenerationJob) => {
+    const quote = quoteFor(job);
+    return quote
+      ? `${verb} · ${quote.credits} ${priced.data!.unit}`
+      : priced.error
+        ? `${verb} · price unavailable`
+        : `${verb} · pricing…`;
+  };
   return (
     <fieldset className="space-y-3 border-t pt-4" aria-label="Generate">
       <legend className="text-xs font-mono flex items-center gap-2">
@@ -332,7 +344,7 @@ export function DressControls({
             <Button
               size="sm"
               variant="outline"
-              disabled={action.isPending || !!failed.supersededBy}
+              disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed)}
               onClick={() =>
                 action.mutate(
                   { path: `/api/jobs/${failed.id}/retry` },
@@ -340,7 +352,7 @@ export function DressControls({
                 )
               }
             >
-              {action.isPending ? "Retrying…" : "Retry"}
+              {action.isPending ? "Retrying…" : priceLabel("Retry", failed)}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => promptField.current?.focus()}>
               Edit prompt
@@ -489,34 +501,27 @@ export function DressControls({
                     {job.error}
                   </p>
                   <button
-                    className="underline"
+                    className="underline disabled:no-underline disabled:opacity-60"
+                    disabled={action.isPending || !quoteFor(job)}
                     onClick={() => action.mutate({ path: `/api/jobs/${job.id}/retry` })}
                   >
-                    Retry
+                    {priceLabel("Retry", job)}
                   </button>
                 </>
               )}
             </figure>
           ))}
         </div>
-        {jobs.length > 0 && jobs.length < 4 && (() => {
-          // Regenerate repeats the newest request; it spends at that quality's price.
-          const quote = priced.data?.objects.find((o) => o.quality === (jobs[0].quality ?? "draft"));
-          return (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={action.isPending || !quote}
-              onClick={() => action.mutate({ path: `/api/jobs/${jobs[0].id}/regenerate` })}
-            >
-              {quote
-                ? `Regenerate · ${quote.credits} ${priced.data!.unit}`
-                : priced.error
-                  ? "Regenerate · price unavailable"
-                  : "Regenerate · pricing…"}
-            </Button>
-          );
-        })()}
+        {jobs.length > 0 && jobs.length < 4 && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={action.isPending || !quoteFor(jobs[0])}
+            onClick={() => action.mutate({ path: `/api/jobs/${jobs[0].id}/regenerate` })}
+          >
+            {priceLabel("Regenerate", jobs[0])}
+          </Button>
+        )}
         {compare.length === 2 && (
           <div className="grid grid-cols-2 gap-1" aria-label="Compare candidates">
             {compare.map((id) => {

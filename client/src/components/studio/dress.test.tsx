@@ -181,7 +181,7 @@ it("shows a failed generation above the prompt with Retry and Edit prompt", asyn
   expect(alert.textContent).toContain("The grey primitive is unchanged and still exact.");
   fireEvent.click(within(alert).getByRole("button", { name: "Edit prompt" }));
   expect(document.activeElement).toBe(screen.getByLabelText("Object prompt"));
-  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  fireEvent.click(await within(alert).findByRole("button", { name: "Retry · 5 credits" }));
   expect(await within(alert).findByRole("button", { name: "Retrying…" })).toHaveProperty("disabled", true);
   expect(calls.some((c) => c.method === "POST" && c.url === "/api/jobs/f1/retry")).toBe(true);
   release();
@@ -198,6 +198,24 @@ it("shows no failure notice when the newest candidate succeeded", async () => {
   wrap(<DressControls scene={scene} object={scene.objects[0]} />);
   await screen.findByText("Choose");
   expect(screen.queryByText("Generation failed")).toBeNull();
+});
+
+it("keeps Retry of a failed generation disabled with 'price unavailable' without a quote", async () => {
+  const calls = serve((url) =>
+    url.endsWith("/candidates")
+      ? Response.json([job("f1", "Bar counter", { status: "failed", error: "Provider timed out" })])
+      : url.endsWith("/estimate")
+        ? new Response(JSON.stringify({ error: "No verified quote" }), { status: 503 })
+        : undefined,
+  );
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  const alert = await screen.findByRole("alert");
+  const retry = (await within(alert).findByRole("button", { name: "Retry · price unavailable" })) as HTMLButtonElement;
+  expect(retry.disabled).toBe(true);
+  const tile = within(screen.getByRole("region", { name: "Candidates" })).getByRole("button", { name: "Retry · price unavailable" }) as HTMLButtonElement;
+  expect(tile.disabled).toBe(true);
+  fireEvent.click(retry);
+  expect(calls.some((c) => c.url.endsWith("/retry"))).toBe(false);
 });
 
 it("prices Regenerate before it can run and disables it with 'price unavailable'", async () => {

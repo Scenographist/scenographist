@@ -155,7 +155,7 @@ it("gives Dress mode guidance with the scene style when nothing is selected", ()
   expect(screen.getByText(/plus the scene style, art deco/)).toBeTruthy();
 });
 
-it("edits a multiple selection as one batch and narrows it to one object", () => {
+it("edits a multiple selection, locked objects included, as one batch and narrows it to one object", () => {
   const onEdit = vi.fn(), onSelect = vi.fn();
   const selection = [dressScene.objects[0], dressScene.objects[1], { ...dressScene.objects[2], locked: true }];
   render(<QueryClientProvider client={new QueryClient()}>
@@ -168,8 +168,9 @@ it("edits a multiple selection as one batch and narrows it to one object", () =>
   expect(onEdit.mock.calls[0][0]).toEqual([
     { type: "set status", id: "bar", status: "final" },
     { type: "set status", id: "table", status: "final" },
+    // Locks refuse moves and removals, not status edits.
+    { type: "set status", id: selection[2].id, status: "final" },
   ]);
-  expect(screen.getByText("1 locked object left unchanged.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Hide all" }));
   expect(onEdit.mock.calls[1][0]).toHaveLength(3);
   fireEvent.click(screen.getByRole("button", { name: "Lock all" }));
