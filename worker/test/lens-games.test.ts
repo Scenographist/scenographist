@@ -122,6 +122,7 @@ describe("lens-games setting", () => {
     expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, jumpDistance: -1 } }], scene.revision + 2)).status).toBe(400);
     expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, extra: 1 } }], scene.revision + 2)).status).toBe(400);
     expect((await ops(user, scene, [{ type: "set scene setting", key: "lens-games", value: { ...value, lods: { crate: ["users/someone/x.glb"] } } }], scene.revision + 2)).status).toBe(400);
+    expect((await ops(user, scene, [{type:"set scene setting",key:"lens-games",value:{...value,lodSources:{crate:"users/someone/source.glb"}}}],scene.revision+2)).status).toBe(400);
   });
   it("another user's request for the scene returns 404", async () => {
     const { scene } = await sceneFor("games2@example.test", "game");
@@ -146,7 +147,7 @@ describe("line of sight from two plan points", () => {
 
 describe("per-object budget", () => {
   const gen = (id: string) => obj(id, { asset: `users/u/models/${id}.glb`, provenance: "visual only" });
-  it("uses dress's stored count before the browser's, and lists over-budget objects first", () => {
+  it("uses fresh source measurements before older stored counts", () => {
     const jobs = [
       { objectId: "a", status: "succeeded", superseded: true, triangleCount: 999, createdAt: "2026-12-04T10:00:00Z" },
       { objectId: "a", status: "succeeded", superseded: false, triangleCount: 120_000, createdAt: "2026-12-04T11:00:00Z" },
@@ -154,9 +155,9 @@ describe("per-object budget", () => {
     ];
     const stored = jobTriangleCounts(jobs);
     expect(Object.fromEntries(stored)).toEqual({ a: 120_000 });
-    const rows = objectBudgets([gen("b"), gen("a"), gen("c"), obj("box")], 300_000, stored, new Map([["a", 5], ["b", 40_000]]));
+    const rows = objectBudgets([gen("b"), gen("a"), gen("c"), obj("box")], 300_000, stored, new Map([["a", 150_000], ["b", 40_000]]));
     expect(rows.map((r) => [r.objectId, r.triangles, r.source, r.over])).toEqual([
-      ["a", 120_000, "job", true],
+      ["a", 150_000, "browser", true],
       ["b", 40_000, "browser", false],
       ["c", null, null, false],
     ]);

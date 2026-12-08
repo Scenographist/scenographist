@@ -116,15 +116,24 @@ async function status(id: string, as = user) {
 }
 
 describe("export plan", () => {
+  it('refuses dimensions below the IFC resolution before queuing, without changing the scene',async()=>{
+    const added=await requestAs(user,`/api/scenes/${scene.id}/ops`,json('POST',{baseRevision:scene.revision,ops:[{type:'add',object:object('tiny',8,{size:{width:1e-9,depth:1,height:1}})}]}));
+    expect(added.status).toBe(200);const before=await current();
+    for(const path of ['exports/plan','exports']) {
+      const response=await requestAs(user,`/api/scenes/${scene.id}/${path}`,json('POST',{kind:'bim'}));
+      expect(response.status).toBe(400);expect(await response.text()).toContain('one micrometre');
+    }
+    expect(sent).toHaveLength(0);expect(await current()).toEqual(before);
+  });
   it("returns the file tree with fidelity per file and writes nothing", async () => {
     const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim" }));
     expect(res.status).toBe(200);
     const plan = (await res.json()) as { files: { path: string; fidelity: string; estimatedBytes: number }[]; warnings: string[]; targets: { status: string }[] };
-    expect(plan.files.map((f) => f.path)).toEqual(["bim/scene.dxf", "bim/scene.ifc", "bim/schedule.csv"]);
+    expect(plan.files.map((f) => f.path)).toEqual(["bim/scene.dxf", "bim/scene.ifc", "bim/schedule-map.json", "bim/schedule.csv"]);
     // A generated object is drawn in every BIM file, so none is exact.
     expect(plan.files.every((f) => f.fidelity === "visual_only")).toBe(true);
     expect(plan.files.every((f) => f.estimatedBytes > 0)).toBe(true);
-    expect(plan.warnings).toContain("1 object is still blockout and will export as grey boxes");
+    expect(plan.warnings).toContain("1 object is still blockout; IFC uses supported authored parametric bodies or labelled bounding-box proxies.");
     expect(sent).toHaveLength(0);
     const { results } = await env.DB.prepare("SELECT id FROM export_packages").all();
     expect(results).toHaveLength(0);
@@ -349,7 +358,7 @@ describe("lens writers and stored variants in packages", () => {
       settings: {
         ...scene.settings,
         "lens-film": { shots: [{ id: "s1", number: 1, cameraId: "cam", size: "WS", lens: 50, cameraHeight: 1.6, movement: "static", notes: "", thumbnail: null, dolly: null }] },
-        "lens-games": { capsuleHeight: 1.8, capsuleRadius: 0.35, stepHeight: 0.45, jumpHeight: 1.2, jumpDistance: 3.5, minDoorWidth: 1, minDoorHeight: 2.1, eyeHeight: 1.65, runSpeed: 6, slopeLimit: 45, target: "PC", kitGrid: 4, kitSnap: false, lods: { chair: [`${prefix}/models/job-1-lod1.glb`] } },
+        "lens-games": { capsuleHeight: 1.8, capsuleRadius: 0.35, stepHeight: 0.45, jumpHeight: 1.2, jumpDistance: 3.5, minDoorWidth: 1, minDoorHeight: 2.1, eyeHeight: 1.65, runSpeed: 6, slopeLimit: 45, target: "PC", kitGrid: 4, kitSnap: false, lodSources: {chair: `${prefix}/models/job-1.glb`}, lods: { chair: [`${prefix}/models/job-1-lod1.glb`] } },
       },
       objects: [
         ...scene.objects,
@@ -424,6 +433,20 @@ describe("lens writers and stored variants in packages", () => {
     const plan = await planned("bim");
     expect(plan.files.find((f) => f.path === "models/chair.usdz")).toMatchObject({ fidelity: "visual_only", estimatedBytes: 20 });
     expect(plan.warnings.some((w) => w.includes("no generated mesh is written"))).toBe(false);
+  });
+
+  it.each(['unbound','changed'])('engine: omits %s LODs from files and manifest with a visible warning',async(reason)=>{
+    const settings=structuredClone(rich.settings['lens-games']) as {lodSources:Record<string,string>};
+    if(reason==='unbound')delete settings.lodSources.chair;
+    else settings.lodSources.chair=`users/${user.id}/models/previous.glb`;
+    const changed={...rich,settings:{...rich.settings,'lens-games':settings}};
+    const context={...ctx,scene:changed};
+    const plan=planPackage(changed,'engine',await loadExtras(context,'engine'));
+    expect(plan.files.some(f=>f.writer==='engine-lods')).toBe(false);
+    expect(plan.warnings.join(' ')).toContain('source model is unverified or has changed');
+    const writer=contributor('engine-manifest')!;
+    const manifest=JSON.parse(await writer.write('engine/manifest.json',changed,{},context) as string);
+    expect(manifest.objects.find((o:{id:string})=>o.id==='chair').lods).toEqual([]);
   });
 
   it("never copies another user's stored keys", async () => {

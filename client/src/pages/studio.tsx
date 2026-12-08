@@ -360,7 +360,7 @@ export default function Studio() {
     measured: { triangleCount: number; bbox: { width: number; depth: number; height: number } },
   ) => {
     const job = objectJobs.find((j) => j.assetKey === asset);
-    if (!job || job.triangleCount !== null || measuredJobs.current.has(job.id)) return;
+    if (!job || job.triangleCount === measured.triangleCount || measuredJobs.current.has(job.id) || measured.triangleCount < 1 || measured.triangleCount > 100_000_000) return;
     measuredJobs.current.add(job.id);
     void apiRequest("POST", `/api/jobs/${job.id}/measure`, measured)
       .then(() => sceneJobs.refetch())

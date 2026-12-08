@@ -14,6 +14,17 @@ const glb = () => {
   return new Response(data);
 };
 
+it('releases cloned instance streams without disposing cached geometry or materials',()=>{
+  const original=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),3);
+  const mounted=original.clone();mounted.userData.cachedAsset=true;
+  const instance=vi.spyOn(mounted,'dispose'), geometry=vi.spyOn(original.geometry,'dispose'), material=vi.spyOn(original.material as THREE.Material,'dispose');
+  const root=new THREE.Group();root.add(mounted);
+  disposeObject([root,root],true);
+  expect(instance).toHaveBeenCalledTimes(1);expect(geometry).not.toHaveBeenCalled();expect(material).not.toHaveBeenCalled();
+  expect(mounted.instanceMatrix.array).not.toBe(original.instanceMatrix.array);
+  original.dispose();original.geometry.dispose();(original.material as THREE.Material).dispose();
+});
+
 it("shares one fetch and parse across consumers and disposes owned GPU resources once", async () => {
   const geometry = new THREE.BoxGeometry(), texture = new THREE.Texture();
   const material = new THREE.MeshStandardMaterial({ map: texture });

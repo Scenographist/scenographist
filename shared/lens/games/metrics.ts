@@ -227,8 +227,7 @@ export interface ObjectBudgetRow {
 /**
  * Per-object triangle budget for objects with an asset. Each object's share
  * is the platform's triangle budget split evenly across them (a working
- * default). The count dress stored on the job wins over the browser's
- * measurement, so the figure matches the queue and the Dress panel.
+ * default). A fresh source-file measurement wins over an older stored count.
  * Over-budget rows come first, then the largest.
  */
 export function objectBudgets(
@@ -243,12 +242,12 @@ export function objectBudgets(
     .map((o) => {
       const job = jobTriangles.get(o.id);
       const seen = measured.get(o.id);
-      const triangles = job ?? (seen && seen > 0 ? seen : null);
+      const triangles = seen ?? job ?? null;
       return {
         objectId: o.id,
         name: o.name,
         triangles,
-        source: job !== undefined ? ("job" as const) : triangles !== null ? ("browser" as const) : null,
+        source: seen !== undefined ? ("browser" as const) : job !== undefined ? ("job" as const) : null,
         share,
         over: triangles !== null && triangles > share,
         provenance: o.provenance,

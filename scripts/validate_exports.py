@@ -22,6 +22,7 @@ import json
 import math
 import sys
 import zipfile
+from verify_ifc_geometry import verify as verify_ifc_geometry
 from io import BytesIO
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -239,6 +240,7 @@ def main() -> int:
         ("MVR", lambda: validate_mvr(out / "rig.mvr")),
         ("DXF", lambda: validate_dxf(out / "scene.dxf")),
         ("IFC", lambda: validate_ifc(out / "scene.ifc")),
+        ("IFC parametric geometry", lambda: verify_ifc_geometry(out / "ifc-parametric")),
         ("USD", lambda: validate_usd(out / "usd", expected["usdLayers"])),
         ("GLB", lambda: validate_glb(out / "layout.glb", expected)),
     ):
