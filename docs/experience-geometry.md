@@ -127,7 +127,7 @@ The evaluator runs the actual existing schedule writer plus the new modules:
 five scenes × eight files = 40 files. Independent CPython JSON/CSV readback checks
 known areas/lengths/ratios, stable object references, visual-only provenance and
 unknown power. Four negative controls must reject wrong area, wrong units,
-invented known power and a missing schedule. The existing export-parsers CI job
+invented known power and a missing schedule. A lightweight experience-geometry CI job
 repeats that readback; Worker/client tests run in their existing jobs. No new
 provider, infrastructure or paid operation is involved.
 
