@@ -360,7 +360,7 @@ it("moves a focus ring with the arrow keys, collapses and expands scenes, and op
   expect(scene.getAttribute("aria-expanded")).toBe("true");
   press("ArrowDown");
   expect(document.activeElement).toBe(scene);
-  expect(scene.getAttribute("aria-selected")).toBe("true");
+  expect(scene.getAttribute("aria-current")).toBe("true");
   press("ArrowLeft");
   expect(scene.getAttribute("aria-expanded")).toBe("false");
   press("ArrowRight");
@@ -368,7 +368,7 @@ it("moves a focus ring with the arrow keys, collapses and expands scenes, and op
   press("ArrowDown");
   press("ArrowDown");
   const row = screen.getByText("run-0000").closest("tr")!;
-  expect(row.getAttribute("aria-selected")).toBe("true");
+  expect(row.getAttribute("aria-current")).toBe("true");
   expect(document.activeElement).toBe(row);
   fireEvent.keyDown(row, { key: "Enter" });
   expect(within(await screen.findByRole("dialog")).getByText(/Job run-0000/)).toBeTruthy();
@@ -394,4 +394,36 @@ it("marks settled billing unavailable and labels credits as estimates", async ()
   expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toContain("Credits est.");
   expect(screen.getByTestId("provider-gates").textContent).toMatch(/Provider gates · unavailable/);
   expect(screen.getByTestId("scene-summary").textContent).toMatch(/credits est\./);
+});
+
+it("with a provider filter, retry all sends only the shown jobs, not every failed job in their scenes", async () => {
+  serve({
+    "/api/jobs/tree?provider=meshy": tree([group("s1", "Lobby", [job({ id: "fail-0001", status: "failed", retryCost: 2 })])]),
+    "/api/jobs/tree": tree([
+      group("s1", "Lobby", [job({ id: "fail-0001", status: "failed", retryCost: 2 }), job({ id: "fail-0009", provider: "tripo", status: "failed", retryCost: 7 })]),
+    ]),
+    "/api/jobs/fail-0001/retry": { id: "n1" },
+  });
+  withClient(<RenderQueue />);
+  await screen.findByRole("button", { name: /Retry all eligible · 2/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Filter by provider" }), { target: { value: "meshy" } });
+  await screen.findByRole("button", { name: /Retry all eligible · 1/ });
+  press("R", { shiftKey: true });
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("Estimate · 2 credits")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual(["/api/jobs/fail-0001/retry"]));
+});
+
+it("leaves Enter to the Retry button inside a row instead of opening the job", async () => {
+  serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "fail-0001", status: "failed" })])]) });
+  withClient(<RenderQueue />);
+  const row = (await screen.findByText("fail-000")).closest("tr")!;
+  press("ArrowDown");
+  press("ArrowDown");
+  expect(document.activeElement).toBe(row);
+  const retry = within(row).getByRole("button", { name: "Retry" });
+  retry.focus();
+  expect(fireEvent.keyDown(retry, { key: "Enter" })).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

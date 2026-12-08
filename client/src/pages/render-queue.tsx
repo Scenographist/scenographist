@@ -62,10 +62,10 @@ const sumCosts = (jobs: JobChild[]) =>
 type RetryFailedBody = { retried: string[]; skipped?: { id: string; reason: string }[] };
 type Tab = "request" | "logs" | "outputs";
 const selectedRow = "bg-primary/10 outline outline-1 outline-primary";
-/** Roving focus: the selected row is the one tab stop among queue rows. */
+/** Roving focus: the selected row is the one tab stop among queue rows. aria-current, not aria-selected, which buttons do not support. */
 const rowProps = (key: string, selected: string | null) => ({
   "data-queue-item": key,
-  "aria-selected": selected === key,
+  "aria-current": selected === key ? ("true" as const) : undefined,
   tabIndex: selected === key ? 0 : -1,
 });
 
@@ -434,30 +434,45 @@ export default function RenderQueue() {
       }),
     [client],
   );
+  // The scene route retries every failed job in the scene, including jobs a
+  // provider or kind filter hides; then retry exactly the jobs shown, so the
+  // confirmed estimate covers everything that is sent.
+  const partial = !!(filters.provider || filters.kind);
   const retryScenes = useCallback(
     (groups: JobSceneGroup[], title: string) => {
+      const jobs = groups.flatMap((g) => g.jobs.filter(retryable));
       setConfirm({
         title,
-        cost: sumCosts(groups.flatMap((g) => g.jobs.filter(retryable))),
+        cost: sumCosts(jobs),
         run: async () => {
-          const bodies: RetryFailedBody[] = [];
+          let retried = 0;
+          const skipped: string[] = [];
           try {
-            for (const g of groups) {
-              const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`);
-              bodies.push((await res.json()) as RetryFailedBody);
+            if (partial) {
+              for (const j of jobs) {
+                try {
+                  await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
+                  retried++;
+                } catch (e) {
+                  skipped.push(e instanceof Error ? e.message : String(e));
+                }
+              }
+            } else {
+              for (const g of groups) {
+                const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`);
+                const body = (await res.json()) as RetryFailedBody;
+                retried += body.retried.length;
+                skipped.push(...(body.skipped ?? []).map((s) => s.reason));
+              }
             }
           } finally {
             await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
           }
-          const skipped = bodies.flatMap((b) => b.skipped ?? []);
-          if (skipped.length)
-            throw new Error(
-              `Retried ${bodies.reduce((n, b) => n + b.retried.length, 0)}; skipped ${skipped.length}: ${skipped.map((s) => s.reason).join("; ")}`,
-            );
+          if (skipped.length) throw new Error(`Retried ${retried}; skipped ${skipped.length}: ${skipped.join("; ")}`);
         },
       });
     },
-    [client],
+    [client, partial],
   );
   const retryScene = useCallback(
     (g: JobSceneGroup) => {
@@ -505,12 +520,13 @@ export default function RenderQueue() {
     focusItem(key);
   }, []);
   const free = useCallback(() => !latest.current.confirm, []);
-  // Arrow keys and Enter belong to the queue only while focus is on the page or a row.
+  // Arrow keys and Enter belong to the queue only while focus is on the page or
+  // on a row itself, never on a control inside a row (Retry, the scene link).
   const onRows = useCallback(() => {
     const s = latest.current;
     if (s.confirm || s.open) return false;
     const active = document.activeElement;
-    return !active || active === document.body || !!active.closest("[data-queue-item]");
+    return !active || active === document.body || active.hasAttribute("data-queue-item");
   }, []);
   const toggleView = useCallback(() => {
     setSelected(null);

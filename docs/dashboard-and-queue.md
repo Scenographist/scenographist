@@ -75,7 +75,10 @@ Endpoints:
   return them.
 - Retry, "Retry all failed" and the toolbar "Retry all eligible · n" ask for
   confirmation with the cost line first. Only failed, non-superseded jobs are
-  eligible, matching the API.
+  eligible, matching the API. While a provider or kind filter is set, the
+  group retries post each shown job to `POST /api/jobs/:id/retry` instead of
+  the scene's retry-failed route, which would also retry the hidden jobs the
+  estimate does not cover.
 - Keys while `/queue` is mounted (registered in `client/src/lib/shortcuts.ts`,
   ignored while typing): T tree/flat, X clear filters, R retry the open or
   selected job (or reload after a load error), Shift+R retry all eligible,
