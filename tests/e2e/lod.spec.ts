@@ -83,6 +83,7 @@ test("measures instances, deterministically optimizes and verifies actual LODs, 
   context,
 }, info) => {
   test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1920, height: 1200 });
   await fixtureOwner(context, "workspace-ui");
   const api = context.request;
   const project = await (
@@ -126,7 +127,7 @@ test("measures instances, deterministically optimizes and verifies actual LODs, 
     role: "prop",
     params: {},
     parentId: null,
-    position: { x: 0, y: 4, z: 0 },
+    position: { x: -3.25, y: 4, z: 0 },
     rotation: { x: 15, y: 25, z: -10 },
     size: { width: 6, depth: 3, height: 4 },
     status: "draft",
@@ -186,6 +187,11 @@ test("measures instances, deterministically optimizes and verifies actual LODs, 
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole("button", { name: "Blockout 1", exact: true }).click();
   await page.getByLabel("Instanced rig", { exact: true }).click();
+  const collapse = page.getByRole("button", {
+    name: "Collapse dock",
+    exact: true,
+  });
+  if (await collapse.count()) await collapse.click();
   const budgets = page.getByTestId("object-budgets");
   await expect(budgets).toContainText(
     `${fixture.triangles.toLocaleString()} /`,
@@ -261,6 +267,21 @@ test("measures instances, deterministically optimizes and verifies actual LODs, 
   const slider = page.getByLabel("LOD level");
   const buffers = () =>
     page.evaluate(() => (window as any).lodProbe.buffers as number);
+  const renderTriangles = async () =>
+    Number(
+      (
+        (await page
+          .getByLabel("Scene viewport")
+          .last()
+          .getByText(/fps/)
+          .first()
+          .textContent()) ?? ""
+      )
+        .match(/([\d,]+) tris/)?.[1]
+        .replaceAll(",", "") ?? 0,
+    );
+  await expect.poll(renderTriangles).toBeGreaterThan(fixture.triangles);
+  const renderedSource = await renderTriangles();
   const baseline = await buffers();
   expect(baseline).toBeGreaterThan(0);
   for (const level of [1, 2, 3, 1, 0]) {
@@ -271,8 +292,10 @@ test("measures instances, deterministically optimizes and verifies actual LODs, 
       await expect(page.getByTestId("lod-count")).toContainText(
         "triangles · target",
       );
-    if (level) await expect.poll(buffers).toBeGreaterThan(baseline);
-    else await expect.poll(buffers).toBe(baseline);
+    if (level) {
+      await expect.poll(buffers).toBeGreaterThan(baseline);
+      await expect.poll(renderTriangles).toBeGreaterThan(renderedSource);
+    } else await expect.poll(buffers).toBe(baseline);
     if (level === 3)
       await info.attach("lod-render", {
         body: await page.screenshot(),
