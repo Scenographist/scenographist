@@ -1,0 +1,5 @@
+# Smaller installation for deterministic tests (no RunPod SDK or GPU stack).
+requests==2.32.5
+pillow==11.3.0
+numpy==1.26.4
+trimesh==4.9.0

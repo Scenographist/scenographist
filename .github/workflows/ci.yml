@@ -39,3 +39,22 @@ jobs:
           name: studio-e2e-results
           path: test-results/
           retention-days: 7
+
+  sam3d-cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --require-hashes -r gpu/sam3d/requirements-cpu.lock
+      - run: python -m unittest discover -s gpu/sam3d -v
+      - run: bash -n gpu/sam3d/install-stacks.sh
+
+  sam3d-container-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Static BuildKit validation only: no dependency compilation or checkpoints.
+      - run: docker buildx build --check --platform linux/amd64 gpu/sam3d
