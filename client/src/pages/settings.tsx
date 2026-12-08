@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import {
   User,
@@ -46,6 +47,19 @@ import {
 } from "@/components/ui/select";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { formatStripeUnitAmount } from "@/lib/stripe-amount";
+import {
+  currentTier,
+  planAction,
+  planActionMessage,
+  priceForTier,
+  runPlanAction,
+  type BillingUser,
+  type PlanAction,
+  type PlanTier,
+  type StripeProduct,
+} from "@/lib/plan-checkout";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
 type SettingsTab = "account" | "appearance" | "behavior" | "data";
@@ -71,11 +85,10 @@ const languages = [
   { code: "ar", name: "Arabic", native: "العربية" },
 ];
 
-const plans = [
+const plans: Array<{ id: PlanTier; name: string; description: string; icon: typeof Sparkles; features: string[]; popular?: boolean }> = [
   {
     id: "concept",
     name: "Concept",
-    price: "Free",
     description: "For exploring and experimenting",
     icon: Sparkles,
     features: [
@@ -88,7 +101,6 @@ const plans = [
   {
     id: "studio",
     name: "Studio",
-    price: "$29/mo",
     description: "For professional designers",
     icon: Box,
     features: [
@@ -103,7 +115,6 @@ const plans = [
   {
     id: "production",
     name: "Production",
-    price: "$99/mo",
     description: "For teams and studios",
     icon: Users,
     features: [
@@ -131,7 +142,20 @@ export default function SettingsPage() {
   const [allowChatSharing, setAllowChatSharing] = useState(true);
   const [interfaceDensity, setInterfaceDensity] = useState<"compact" | "default" | "comfortable">("default");
   const [selectedLanguage, setSelectedLanguage] = useState("en");
-  const [currentPlan, setCurrentPlan] = useState("concept");
+  const { user } = useAuth();
+  const billingUser = (user ?? null) as BillingUser | null;
+  const currentPlan = currentTier(billingUser);
+  const products = useQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], retry: false });
+  const stripeProducts = products.data?.data ?? [];
+  const planMutation = useMutation({
+    mutationFn: (action: PlanAction) => runPlanAction(action),
+    onError: () =>
+      toast({
+        title: "Stripe could not be opened",
+        description: "Nothing was charged. Try again in a moment.",
+        variant: "destructive",
+      }),
+  });
 
   useEffect(() => {
     const storedLanguage = localStorage.getItem("language");
@@ -172,32 +196,36 @@ export default function SettingsPage() {
     });
   };
 
-  const handleUpgradePlan = (planId: string) => {
-    if (planId === currentPlan) return;
-    
-    const plan = plans.find(p => p.id === planId);
-    
-    if (planId === "concept") {
-      setCurrentPlan(planId);
-      toast({
-        title: "Plan Changed",
-        description: "You've switched to the Concept (Free) plan.",
-      });
+  /** The price line for a plan: Stripe's monthly price, or "Free" for Concept without one. */
+  const planPrice = (planId: PlanTier) => {
+    const price = priceForTier(stripeProducts, planId);
+    if (planId === "concept" && (!price || price.unit_amount === 0)) return "Free";
+    if (products.isLoading) return "Loading price";
+    return price ? `${formatStripeUnitAmount(price.unit_amount, price.currency)}/mo` : "Price unavailable";
+  };
+  const planButton = (planId: PlanTier, action: PlanAction) => {
+    switch (action.kind) {
+      case "current":
+        return "Current Plan";
+      case "portal":
+        return planId === "concept" ? "Downgrade in billing" : "Change in billing";
+      case "checkout":
+        return "Upgrade";
+      case "pending":
+        return "Confirming payment…";
+      default:
+        return products.isLoading ? "Loading…" : "Unavailable";
+    }
+  };
+  const handleUpgradePlan = (planId: PlanTier) => {
+    const plan = plans.find((p) => p.id === planId)!;
+    const action = planAction(billingUser, planId, stripeProducts);
+    const message = planActionMessage(action, plan.name);
+    if (message) {
+      toast({ title: `${plan.name} plan`, description: message });
       return;
     }
-    
-    toast({
-      title: "Redirecting to Payment",
-      description: `You'll be redirected to complete your ${plan?.name} subscription...`,
-    });
-    
-    setTimeout(() => {
-      setCurrentPlan(planId);
-      toast({
-        title: "Plan Upgraded",
-        description: `You're now on the ${plan?.name} plan. (Demo - Stripe integration pending)`,
-      });
-    }, 1500);
+    planMutation.mutate(action);
   };
 
   const renderTabContent = () => {
@@ -233,6 +261,8 @@ export default function SettingsPage() {
                 {plans.map((plan) => {
                   const Icon = plan.icon;
                   const isCurrentPlan = plan.id === currentPlan;
+                  const action = planAction(billingUser, plan.id, stripeProducts);
+                  const label = planButton(plan.id, action);
                   return (
                     <div
                       key={plan.id}
@@ -261,16 +291,24 @@ export default function SettingsPage() {
                               )}
                             </div>
                             <p className="text-sm text-muted-foreground">{plan.description}</p>
-                            <p className="text-lg font-bold mt-1">{plan.price}</p>
+                            <p className="text-lg font-bold mt-1" data-testid={`text-plan-price-${plan.id}`}>{planPrice(plan.id)}</p>
                           </div>
                         </div>
                         <Button
                           variant={isCurrentPlan ? "outline" : "default"}
-                          disabled={isCurrentPlan}
+                          disabled={
+                            isCurrentPlan ||
+                            // Stay disabled once Stripe is opening, so a second click cannot start another session.
+                            planMutation.isPending ||
+                            planMutation.isSuccess ||
+                            action.kind === "unavailable" ||
+                            action.kind === "pending"
+                          }
                           onClick={() => handleUpgradePlan(plan.id)}
+                          aria-label={`${label} – ${plan.name} plan`}
                           data-testid={`button-plan-${plan.id}`}
                         >
-                          {isCurrentPlan ? "Current Plan" : "Upgrade"}
+                          {label}
                         </Button>
                       </div>
                       <div className="mt-4 grid sm:grid-cols-2 gap-2">
@@ -285,6 +323,11 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
+              {products.isError && (
+                <p className="text-sm text-muted-foreground" role="status">
+                  Prices could not be loaded from Stripe.
+                </p>
+              )}
             </div>
             
             <Separator />
@@ -294,10 +337,19 @@ export default function SettingsPage() {
                 <CreditCard className="h-5 w-5 text-muted-foreground" />
                 <div>
                   <span className="font-medium">Billing & Payment</span>
-                  <p className="text-sm text-muted-foreground">Manage payment methods and invoices</p>
+                  <p className="text-sm text-muted-foreground">
+                    {billingUser?.stripeCustomerId
+                      ? "Manage payment methods and invoices"
+                      : "Available after your first subscription"}
+                  </p>
                 </div>
               </div>
-              <Button variant="outline" data-testid="button-manage-billing">
+              <Button
+                variant="outline"
+                disabled={!billingUser?.stripeCustomerId || planMutation.isPending || planMutation.isSuccess}
+                onClick={() => planMutation.mutate({ kind: "portal" })}
+                data-testid="button-manage-billing"
+              >
                 Manage
               </Button>
             </div>

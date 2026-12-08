@@ -102,6 +102,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction, type StripeProduct } from "@/lib/plan-checkout";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -280,24 +282,18 @@ export default function ProjectDetail() {
     },
   });
 
-  const { data: stripeProducts } = useQuery<{ data: Array<{ id: string; name: string; prices: Array<{ id: string; unit_amount: number; currency: string; recurring: any }> }> }>({
+  const { user: billingUser } = useAuth();
+  const { data: stripeProducts } = useQuery<{ data: StripeProduct[] }>({
     queryKey: ["/api/stripe/products"],
   });
 
+  // Checkout for a free user, the billing portal for a paid subscriber.
   const checkoutMutation = useMutation({
-    mutationFn: async (priceId: string) => {
-      const response = await apiRequest("POST", "/api/stripe/checkout", { priceId });
-      return response.json();
-    },
-    onSuccess: (data: { url: string }) => {
-      if (data.url) {
-        window.location.href = data.url;
-      }
-    },
+    mutationFn: (action: PlanAction) => runPlanAction(action),
     onError: () => {
       toast({
-        title: "Error",
-        description: "Failed to start checkout. Please try again.",
+        title: "Stripe could not be opened",
+        description: "Nothing was charged. Please try again.",
         variant: "destructive",
       });
     },
@@ -1382,16 +1378,20 @@ export default function ProjectDetail() {
                               data-testid="button-upgrade"
                               disabled={checkoutMutation.isPending}
                               onClick={() => {
-                                const productionProduct = stripeProducts?.data?.find(p => p.name?.toLowerCase().includes('production'));
-                                const priceId = productionProduct?.prices?.[0]?.id || stripeProducts?.data?.[0]?.prices?.[0]?.id;
-                                if (priceId) {
-                                  checkoutMutation.mutate(priceId);
-                                } else {
+                                const action = planAction(
+                                  (billingUser ?? null) as BillingUser | null,
+                                  "production",
+                                  stripeProducts?.data ?? [],
+                                );
+                                const message = planActionMessage(action, "Production");
+                                if (message) {
                                   toast({
-                                    title: "No subscription plans available",
-                                    description: "Please configure subscription products in Stripe.",
-                                    variant: "destructive",
+                                    title: "Production plan",
+                                    description: message,
+                                    variant: action.kind === "unavailable" ? "destructive" : "default",
                                   });
+                                } else {
+                                  checkoutMutation.mutate(action);
                                 }
                               }}
                             >

@@ -65,6 +65,7 @@ export function toSessionUser(row: UserRow): SessionUser {
     profileImageUrl: row.profile_image_url,
     subscriptionTier: (row.subscription_tier as SessionUser["subscriptionTier"]) ?? "concept",
     stripeCustomerId: row.stripe_customer_id,
+    subscriptionStatus: row.subscription_status ?? null,
   };
 }
 

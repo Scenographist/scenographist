@@ -15,22 +15,7 @@ import {
   type ShowcaseItem,
 } from "./landing-content";
 
-/** One product from GET /api/stripe/products. */
-interface StripeProduct {
-  id: string;
-  name: string;
-  description: string | null;
-  active: boolean;
-  metadata: Record<string, string>;
-  prices: Array<{
-    id: string;
-    unit_amount: number | null;
-    currency: string;
-    recurring: { interval?: string; interval_count?: number; usage_type?: 'licensed' | 'metered' } | null;
-    active: boolean;
-    lookup_key: string | null;
-  }>;
-}
+import { priceForTier, productForTier, type StripeProduct } from "@/lib/plan-checkout";
 
 export interface PlanCard {
   tier: PlanTier;
@@ -43,20 +28,14 @@ export interface PlanCard {
 
 /**
  * Map Stripe products to the three plan cards by `metadata.tier`. A tier with
- * no active product, or no active monthly price, gets `price: null` so the
+ * no active product, or no sellable monthly price (see priceForTier), gets `price: null` so the
  * card reads "Price unavailable" rather than showing a made-up figure.
  */
 export function plansFromProducts(products: StripeProduct[]): PlanCard[] {
   return PLAN_TIERS.map(({ tier, name, highlighted }) => {
-    const product = products.find((p) => p.active && p.metadata?.tier === tier);
-    const monthly = product?.prices.find(
-      (p) =>
-        p.active &&
-        typeof p.unit_amount === "number" &&
-        p.recurring?.interval === "month" &&
-        (p.recurring.usage_type === undefined || p.recurring.usage_type === 'licensed') &&
-        (p.recurring.interval_count ?? 1) === 1,
-    );
+    const product = productForTier(products, tier);
+    // Only a price checkout can sell: flat monthly, with the tier as lookup key.
+    const monthly = priceForTier(products, tier);
     const price = monthly ? formatStripeUnitAmount(monthly.unit_amount, monthly.currency) : null;
     return { tier, name, highlighted, price, description: product?.description ?? null };
   });

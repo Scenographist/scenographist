@@ -81,6 +81,9 @@ billing.get("/api/stripe/products", async (c) => {
 
 const checkoutSchema = z.object({ priceId: z.string().min(1).max(200) }).strict();
 
+/** Stripe statuses in which a subscription still exists and can bill. */
+const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
+
 /**
  * Start a checkout session for the signed-in user.
  *
@@ -91,6 +94,11 @@ billing.post("/api/stripe/checkout", async (c) => {
   const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
   const user = c.get("user");
   const body = await parseBody(await c.req.json().catch(() => null), checkoutSchema);
+  // A second Checkout would start a second subscription and bill twice. Plan
+  // changes, payment problems and cancellation go through the billing portal.
+  if (user.subscriptionStatus && LIVE_SUBSCRIPTION_STATUSES.has(user.subscriptionStatus)) {
+    throw new ApiError(409, "You already have a subscription. Change or cancel it in billing.");
+  }
 
   const origin = new URL(c.req.url).origin;
   const session = await createCheckoutSession(secret, {
