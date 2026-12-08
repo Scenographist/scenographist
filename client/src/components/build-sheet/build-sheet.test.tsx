@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { BuildSheet, type Sheet } from "./BuildSheet";
@@ -89,4 +89,26 @@ it("offers selectable source when clipboard access fails", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Clipboard unavailable");
   expect(screen.getByTestId("build-sheet-source").tabIndex).toBe(0);
   expect(screen.queryByText("Copied")).toBeNull();
+});
+
+
+it("keeps a delayed dimension check attached to its original object", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finish = resolve; });
+  const other = { ...ready, object: { ...ready.object, id: "q" }, piece: { ...ready.piece, name: "Other platform" } };
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return pending;
+    return Promise.resolve(Response.json(url.includes("/objects/q/") ? other : ready));
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => (await fetch(queryKey.join("/"))).json() } } });
+  const view = (objectId: string) => <QueryClientProvider client={client}><BuildSheet sceneId="s" objectId={objectId} /></QueryClientProvider>;
+  const { rerender } = render(view("p"));
+  await screen.findByTestId("build-sheet");
+  fireEvent.click(screen.getByLabelText("Overall width checked"));
+  rerender(view("q"));
+  await screen.findByText("Build sheet · Other platform");
+  await act(async () => { finish(Response.json({ ...ready, uncheckedCount: 0 })); await pending; });
+  await waitFor(() => expect(client.getQueryData(["/api/scenes", "s", "objects", "p", "build-sheet"])).toMatchObject({ uncheckedCount: 0 }));
+  expect(screen.getByText("Build sheet · Other platform")).toBeTruthy();
+  expect(client.getQueryData(["/api/scenes", "s", "objects", "q", "build-sheet"])).toMatchObject({ object: { id: "q" }, uncheckedCount: 1 });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
@@ -88,8 +88,24 @@ export function ShareSheet({
   const [state, setState] = useState<"idle" | "working" | "failed">("idle");
   const [error, setError] = useState("");
 
+  // Requests may finish after closing the sheet or choosing another scene.
+  // Keep committed server changes, but never expose their token in a new scope.
+  const scope = useRef(0);
+  const pending = useRef(false);
+  useLayoutEffect(() => {
+    pending.current = false;
+    setCreated(null);
+    setCopied(false);
+    setPassword("");
+    setState("idle");
+    setError("");
+    return () => { scope.current += 1; };
+  }, [open, target]);
+
   async function create() {
-    if (!target) return;
+    if (!target || pending.current) return;
+    pending.current = true;
+    const requestScope = scope.current;
     setState("working");
     setError("");
     try {
@@ -100,28 +116,44 @@ export function ShareSheet({
         ...(password ? { password } : {}),
       });
       const body = (await res.json()) as { path: string };
+      void client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
+      if (scope.current !== requestScope) return;
       const url = `${location.origin}${body.path}`;
       setCreated(url);
       setPassword("");
       setCopied(false);
-      if (navigator.clipboard) await navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => undefined);
-      setState("idle");
-      await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
+      if (navigator.clipboard) await navigator.clipboard.writeText(url).then(() => {
+        if (scope.current === requestScope) setCopied(true);
+      }).catch(() => undefined);
     } catch (e) {
+      if (scope.current !== requestScope) return;
       setState("failed");
       setError(e instanceof Error ? e.message : "Could not create the link");
+    } finally {
+      if (scope.current === requestScope) {
+        pending.current = false;
+        setState((state) => state === "working" ? "idle" : state);
+      }
     }
   }
   async function revoke(id: string) {
+    if (pending.current) return;
+    pending.current = true;
+    const requestScope = scope.current;
     setState("working");
     setError("");
     try {
       await apiRequest("DELETE", `/api/review-links/${id}`);
       await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
-      setState("idle");
     } catch (e) {
+      if (scope.current !== requestScope) return;
       setState("failed");
       setError(e instanceof Error ? e.message : "Could not revoke link");
+    } finally {
+      if (scope.current === requestScope) {
+        pending.current = false;
+        setState((state) => state === "working" ? "idle" : state);
+      }
     }
   }
 
@@ -160,7 +192,7 @@ export function ShareSheet({
           {target && (
             <div className="space-y-1">
               <Label htmlFor="share-take">Take</Label>
-              <Select value={pickedTake} onValueChange={setTakeId}>
+              <Select value={pickedTake} onValueChange={setTakeId} disabled={state === "working"}>
                 <SelectTrigger id="share-take" data-testid="share-take">
                   <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Latest take"} />
                 </SelectTrigger>
@@ -181,7 +213,7 @@ export function ShareSheet({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="share-access">Access</Label>
-              <Select value={access} onValueChange={(v) => setAccess(v as "view" | "comment")}>
+              <Select value={access} onValueChange={(v) => setAccess(v as "view" | "comment")} disabled={state === "working"}>
                 <SelectTrigger id="share-access" data-testid="share-access">
                   <SelectValue />
                 </SelectTrigger>
@@ -193,7 +225,7 @@ export function ShareSheet({
             </div>
             <div className="space-y-1">
               <Label htmlFor="share-expiry">Expires</Label>
-              <Select value={expiry} onValueChange={(v) => setExpiry(v as keyof typeof EXPIRY)}>
+              <Select value={expiry} onValueChange={(v) => setExpiry(v as keyof typeof EXPIRY)} disabled={state === "working"}>
                 <SelectTrigger id="share-expiry" data-testid="share-expiry">
                   <SelectValue />
                 </SelectTrigger>
@@ -211,6 +243,7 @@ export function ShareSheet({
             <Input
               id="share-password"
               type="password"
+              disabled={state === "working"}
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -236,8 +269,11 @@ export function ShareSheet({
               <div className="flex gap-2">
                 <Input aria-label="Created review link" readOnly value={created} data-testid="share-url" />
                 <Button variant="outline" onClick={() => {
+                  const requestScope = scope.current;
                   setCopied(false);
-                  if (navigator.clipboard) void navigator.clipboard.writeText(created).then(() => setCopied(true)).catch(() => undefined);
+                  if (navigator.clipboard) void navigator.clipboard.writeText(created).then(() => {
+                    if (scope.current === requestScope) setCopied(true);
+                  }).catch(() => undefined);
                 }}>
                   Copy
                 </Button>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
@@ -67,4 +67,78 @@ it("builds a curl command for the same create request", () => {
   const curl = curlFor("https://app.test", "scene-1", { kind: "engine", options: { target: "ue5" } });
   expect(curl).toContain("POST 'https://app.test/api/scenes/scene-1/exports'");
   expect(curl).toContain(`-d '{"kind":"engine","options":{"target":"ue5"}}'`);
+});
+
+
+it("starts a new handoff when the scene changes during package creation", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finish = resolve; });
+  const fetcher = vi.fn((url: string) => {
+    if (url.endsWith("/exports/plan")) return Promise.resolve(Response.json({ files: [{ path: "stage/scene.glb", fidelity: "exact", estimatedBytes: 1 }], targets: [], warnings: [], totalBytes: 1 }));
+    if (url.endsWith("/exports")) return pending;
+    return Promise.resolve(Response.json({ status: "succeeded", files: [] }));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  const view = (id: string) => <QueryClientProvider client={client}><ExportDialog scene={{ ...scene, id }} open onOpenChange={() => {}} /></QueryClientProvider>;
+  const { rerender } = render(view("scene-1"));
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  rerender(view("scene-2"));
+  await act(async () => { finish(Response.json({ id: "old-package" })); await pending; });
+  await waitFor(() => expect(screen.queryByTestId("export-status")).toBeNull());
+  expect(screen.getByTestId("pack-stage")).toBeTruthy();
+  expect(fetcher.mock.calls.some(([url]) => url.includes("/api/exports/old-package"))).toBe(false);
+});
+
+
+const stagePlan = { files: [{ path: "stage/scene.dxf", fidelity: "exact", estimatedBytes: 1 }], targets: [], warnings: [], totalBytes: 1 };
+
+it("keeps a selectable curl command when clipboard permission is denied", async () => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => { throw new Error("Denied"); }) } });
+  setup(() => Response.json(stagePlan));
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByText("Copy as curl"));
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Clipboard unavailable");
+  expect(screen.getByLabelText("Export curl command")).toHaveProperty("value", expect.stringContaining("/api/scenes/scene-1/exports"));
+  expect(screen.queryByText("Copied", { exact: true })).toBeNull();
+});
+
+it("recovers a failed progress read without creating another package", async () => {
+  let reads = 0;
+  let creates = 0;
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) { creates++; return Response.json({ id: "package-1" }); }
+    if (reads++ === 0) return Response.json({ error: "Interrupted" }, { status: 503 });
+    return Response.json({ id: "package-1", status: "succeeded", files: [], error: null });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry progress" }));
+  await waitFor(() => expect(screen.getByTestId("export-status").textContent).toContain("succeeded"));
+  expect(creates).toBe(1);
+});
+
+it("retries a failed export with the chosen package and options", async () => {
+  const bodies: unknown[] = [];
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) {
+      bodies.push(JSON.parse(init!.body as string));
+      return Response.json({ id: `package-${bodies.length}` });
+    }
+    return Response.json({ status: url.endsWith("package-1") ? "failed" : "succeeded", error: url.endsWith("package-1") ? "Writer interrupted" : null, files: [] });
+  });
+  fireEvent.click(screen.getByTestId("pack-engine"));
+  fireEvent.change(screen.getByLabelText("Engine", { exact: true }), { target: { value: "ue5" } });
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry export" }));
+  await waitFor(() => expect(screen.getByTestId("export-status").textContent).toContain("succeeded"));
+  expect(bodies).toEqual([{ kind: "engine", options: { target: "ue5" } }, { kind: "engine", options: { target: "ue5" } }]);
 });

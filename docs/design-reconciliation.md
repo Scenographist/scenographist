@@ -29,7 +29,7 @@ performance. Prompt 18 must follow all required prompts 1–17.
 | --- | --- |
 | Parts/materials | Isolate, hover, explode, per-part materials/hide/delete, shared palette replacement and lock. Automatic Tripo segmentation stays price-gated. Unavailable part regeneration remains disabled with its reason. Confidence is only displayed when supplied; no invented confidence. Generated parts remain visual only. |
 | Review | Links pin a saved take with view/comment access, expiration and optional password. Anonymous review omits the editor shell; mobile comments use a bottom sheet. Object-local pins, decisions and reviewer permissions use existing server routes. AR is offered only when a real USDZ exists. |
-| Handoff | Packages show the actual planned file tree, sizes, provenance and format statuses. Existing unsupported formats/add-ons remain explicitly unavailable. Live link reports real connector state; no simulated connection is represented as installed. |
+| Handoff | Packages show the actual planned file tree, sizes, provenance and format statuses. Existing unsupported formats/add-ons remain explicitly unavailable. Live link reports actual token activity: No token, Waiting for scene read, Scene read recently or Needs synchronization. Native receiving-app adapters remain unavailable; a token read does not prove installation or application import. |
 | Build sheet | Exact template geometry supports dimension checks, orthographic/isometric/exploded views, cut list, PDF/CSV and available STEP. Generated meshes are blocked with a rebuild form. Custom non-template CAD remains tracked in #41. Human dimension checks do not certify structural or fabrication safety. |
 
 ## Independently verified usability fixes
@@ -42,7 +42,7 @@ performance. Prompt 18 must follow all required prompts 1–17.
 - Failed reviewer replies preserve their draft and disable duplicate pending writes; phone errors remain in the header outside the comments drawer.
 - Build-sheet dimension refusals remain unchecked and show the server reason.
   Clipboard denial leaves keyboard-focusable, selectable parametric source.
-- Live link distinguishes checking, unavailable/Retry and confirmed not-installed states; a failed request does not assert a tool is absent.
+- Live link distinguishes checking, unavailable/Retry and token activity; a failed request does not assert a tool is absent, and recent reads do not claim a native connector is installed.
 - A delayed reconnect snapshot cannot overwrite a newer WebSocket revision.
   The regression reproduces the exact CI response-order race.
 
@@ -118,11 +118,49 @@ fonts/tokens/gallery, keyboard and failure recovery, responsive brief tables,
 actual editable part geometry, catalogue/material consistency, measurement
 boundaries and selection tokens. The complete local current-main Chromium run
 passed30tests with2optional original-provider tests skipped; CI independently
-passed the same30cases and all7jobs on #74. The two skipped tests do not establish
-original provider-export provenance and remain outside design completion.
+passed the same30cases and all7jobs on #74. Those optional skips establish no
+asset evidence by themselves. Separate opt-in runs verified an unchanged original
+GLB linked by Meshy’s official documentation and the supplied lizard ZIP member.
+The lizard’s original provider-export provenance remains unverified (#5); this
+is separate from the established provenance of the official Meshy sample.
 
 The owner explicitly requested private designs. Accordingly, public records
 contain this verification summary and implementation contracts, with no private
 URLs, screenshots or source exports. This replaces public artboard attachment
 where the original issue requested it. No provider execution, external
 application import or safety certification is inferred from a design prototype.
+
+
+## Follow-up request-boundary validation (2026-12-08)
+
+A renewed comparison with the existing private Parts, Review, Handoff and Build
+Sheet exports did not require new artboards or changes to the approved identity.
+Three delayed-response regressions were reproduced before fixing them: a review
+link from scene A appeared/copied in scene B, a pending export from A appeared
+under B, and an object A dimension check overwrote object B’s cached build sheet.
+
+Share responses now stay within the open sheet and selected scene; closing or
+switching clears the one-time URL and password. A committed old request still
+invalidates its original scene’s link list, without exposing its token in a new
+context. Export sessions reset on scene changes and close/reopen; build-sheet
+mutations retain their original object/cache key. These UI boundaries do not
+cancel or roll back server operations that have already committed.
+
+Handoff keeps package choices through failure, offers Retry progress for failed
+reads and Retry export for a terminally failed package, and shows retry failures.
+Retry progress only reads the existing package. Retry export starts a new free
+export using the same package/options; it calls no generation provider. Clipboard
+denial leaves a keyboard-selectable curl command and never claims it was copied.
+The existing three-step package workflow and server contracts are preserved.
+
+
+Follow-up local validation: all 146 client tests and all three TypeScript targets
+pass. The three request-identity regressions failed before the fix (3 failed,
+10 passed), then all 17 targeted cases passed, including close/reopen, clipboard,
+progress-read and terminal-package retry behavior. The two real local D1/R2
+Chromium reconciliation cases passed in 19.6 s; separate actual segmented-part and
+MCP browser cases also passed. The browser test injects a 503 progress response and
+clipboard refusal, then retrieves the actual completed local export; it does not
+claim a real provider outage or generated output. Captures cover desktop parts
+and build sheet, tablet handoff recovery and phone review. Initial expanded runs
+failed on ambiguous alert selectors, corrected to identify the intended error.

@@ -35,6 +35,31 @@ test('materials, build sheets, export and anonymous review recover and remain us
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
+  await page.getByTestId('pack-stage').click();
+  await expect(page.getByTestId('export-file-tree')).toBeVisible();
+  // Simulate a browser permission denial; the command remains selectable.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async () => { throw new Error('Permission denied fixture'); } },
+  }));
+  await page.getByText('Copy as curl', { exact: true }).click();
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Clipboard unavailable' })).toBeVisible();
+  await expect(page.getByLabel('Export curl command')).toHaveValue(new RegExp(`/api/scenes/${scene.id}/exports`));
+  let resumeProgress = false;
+  await page.route('**/api/exports/*', async (route) => {
+    if (!resumeProgress) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Interrupted progress fixture' }) });
+    } else await route.continue();
+  });
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not read export progress' })).toBeVisible();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await testInfo.attach('handoff-tablet-progress-retry', { body: await page.screenshot(), contentType: 'image/png' });
+  resumeProgress = true;
+  await page.getByRole('button', { name: 'Retry progress', exact: true }).click();
+  await expect(page.getByTestId('export-status')).toContainText('succeeded');
+  await expect(page.getByTestId('export-status').getByRole('link').first()).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.keyboard.press('Escape');
   // A review link pins a saved take, not unsaved editor changes.
   expect((await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Platform review' } })).status()).toBe(201);
@@ -44,6 +69,10 @@ test('materials, build sheets, export and anonymous review recover and remain us
   const link = page.getByLabel('Created review link');
   await expect(link).toHaveValue(/\/review\//);
   const url = await link.inputValue();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByLabel('Created review link')).toHaveCount(0);
+  await expect(page.getByTestId('share-link-row')).toHaveCount(1);
   const reviewerContext = await page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
   const reviewer = await reviewerContext.newPage();
   const snapshot = await (await reviewerContext.request.get(url.replace('/review/', '/api/review/'))).json();

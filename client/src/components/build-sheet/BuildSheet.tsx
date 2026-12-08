@@ -75,7 +75,12 @@ export interface BuildSheetProps {
 
 const provenance = (f: "exact" | "visual_only") => (f === "exact" ? "exact" : "visual only");
 
-export function BuildSheet({ sceneId, objectId, onSceneChanged }: BuildSheetProps) {
+export function BuildSheet(props: BuildSheetProps) {
+  // A mutation's callbacks must keep the object and cache key it started with.
+  return <BuildSheetSession key={JSON.stringify([props.sceneId, props.objectId])} {...props} />;
+}
+
+function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProps) {
   useDisplayUnits();
   const client = useQueryClient();
   const key = ["/api/scenes", sceneId, "objects", objectId, "build-sheet"];
@@ -92,6 +97,7 @@ export function BuildSheet({ sceneId, objectId, onSceneChanged }: BuildSheetProp
     return (
       <p className="p-4 text-sm text-destructive" role="alert">
         Could not load the build sheet: {query.error instanceof Error ? query.error.message : "unknown error"}
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry build sheet</Button>
       </p>
     );
   const sheet = query.data;
