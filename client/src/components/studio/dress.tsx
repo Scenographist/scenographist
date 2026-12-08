@@ -2,7 +2,7 @@
  * Dress mode (#9): per-object generation with prices shown before any run,
  * a candidates strip, a fit row, the Dress all sheet and the budget bar.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as THREE from "three";
 import {
@@ -75,6 +75,29 @@ export function activeJob(objectId: string, jobs: GenerationJob[]) {
   return jobs.find(
     (j) => j.objectId === objectId && (j.status === "queued" || j.status === "running"),
   );
+}
+
+/** The newest object generation for an object that has not been replaced by a retry. */
+export function latestJob(objectId: string, jobs: GenerationJob[]) {
+  // The scene jobs route lists newest first.
+  return jobs.find((j) => j.objectId === objectId && j.kind === "object" && !j.supersededBy);
+}
+
+export type DressState =
+  | { kind: "generating"; progress: number }
+  | { kind: "failed"; error: string | null; jobId: string }
+  | { kind: "candidates" }
+  | { kind: SceneObject["status"] };
+
+/** An object's Dress state for the outliner, from real job data only. */
+export function objectDressState(object: SceneObject, jobs: GenerationJob[]): DressState {
+  const active = activeJob(object.id, jobs);
+  if (active) return { kind: "generating", progress: active.progress };
+  const latest = latestJob(object.id, jobs);
+  if (latest?.status === "failed") return { kind: "failed", error: latest.error, jobId: latest.id };
+  if (latest?.status === "succeeded" && latest.assetKey && latest.assetKey !== object.asset)
+    return { kind: "candidates" };
+  return { kind: object.status };
 }
 
 /** "Dress this blockout": count plus estimated credits and minutes at Draft. */
@@ -290,14 +313,45 @@ export function DressControls({
   };
   const jobs = candidates.data ?? [];
   const fit = measured ? fitRatio(measured, object.size) : null;
+  // Candidates are newest first; a failed newest job is the object's state.
+  const failed = jobs[0]?.status === "failed" ? jobs[0] : undefined;
+  const promptField = useRef<HTMLTextAreaElement>(null);
   return (
     <fieldset className="space-y-3 border-t pt-4" aria-label="Generate">
       <legend className="text-xs font-mono flex items-center gap-2">
         Generate <ProvenanceTag value={object.provenance} />
       </legend>
+      {failed && (
+        <div role="alert" className="space-y-1 border border-destructive/60 p-2 text-xs font-mono rounded-[4px]">
+          <p className="text-destructive">Generation failed</p>
+          <p className="whitespace-pre-wrap break-words">{failed.error ?? "No reason was returned."}</p>
+          <p className="text-muted-foreground">
+            The grey primitive is unchanged and still exact. No model was placed.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={action.isPending || !!failed.supersededBy}
+              onClick={() =>
+                action.mutate(
+                  { path: `/api/jobs/${failed.id}/retry` },
+                  { onError: (e) => setError(e.message), onSuccess: () => setError("") },
+                )
+              }
+            >
+              {action.isPending ? "Retrying…" : "Retry"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => promptField.current?.focus()}>
+              Edit prompt
+            </Button>
+          </div>
+        </div>
+      )}
       <label className="block text-xs">
         Prompt
         <Textarea
+          ref={promptField}
           value={prompt ?? defaultPrompt}
           onChange={(e) => setPrompt(e.target.value)}
           aria-label="Object prompt"
@@ -445,16 +499,24 @@ export function DressControls({
             </figure>
           ))}
         </div>
-        {jobs.length > 0 && jobs.length < 4 && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={action.isPending}
-            onClick={() => action.mutate({ path: `/api/jobs/${jobs[0].id}/regenerate` })}
-          >
-            Regenerate
-          </Button>
-        )}
+        {jobs.length > 0 && jobs.length < 4 && (() => {
+          // Regenerate repeats the newest request; it spends at that quality's price.
+          const quote = priced.data?.objects.find((o) => o.quality === (jobs[0].quality ?? "draft"));
+          return (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={action.isPending || !quote}
+              onClick={() => action.mutate({ path: `/api/jobs/${jobs[0].id}/regenerate` })}
+            >
+              {quote
+                ? `Regenerate · ${quote.credits} ${priced.data!.unit}`
+                : priced.error
+                  ? "Regenerate · price unavailable"
+                  : "Regenerate · pricing…"}
+            </Button>
+          );
+        })()}
         {compare.length === 2 && (
           <div className="grid grid-cols-2 gap-1" aria-label="Compare candidates">
             {compare.map((id) => {
@@ -506,10 +568,14 @@ export function DressAllSheet({
   const options = useDressOptions();
   const jobs = useSceneJobs(scene.id);
   const action = useJobAction(scene.id);
-  const credits = useMemo(
-    () => new Map(estimate.data?.objects.map((o) => [o.objectId, o.credits])),
+  const priced = useMemo(
+    () => new Map(estimate.data?.objects.map((o) => [o.objectId, o])),
     [estimate.data],
   );
+  // A failed estimate, or one without a row for a checked object, is not a price.
+  const missing = !!estimate.data && checked.some((o) => !priced.has(o.id));
+  const unavailable = !!estimate.error || missing;
+  const total = !unavailable && estimate.data ? estimate.data : null;
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -529,6 +595,7 @@ export function DressAllSheet({
                 <th>Object · prompt</th>
                 <th>Quality</th>
                 <th>Provider</th>
+                <th className="text-right">Minutes</th>
                 <th className="text-right">Credits</th>
               </tr>
             </thead>
@@ -576,7 +643,24 @@ export function DressAllSheet({
                         ))}
                       </select>
                     </td>
-                    <td className="text-right">{r.checked ? (credits.get(o.id) ?? "…") : "—"}</td>
+                    <td className="text-right">
+                      {!r.checked
+                        ? "—"
+                        : priced.get(o.id)
+                          ? `~${priced.get(o.id)!.minutes}`
+                          : unavailable
+                            ? "unavailable"
+                            : "…"}
+                    </td>
+                    <td className="text-right">
+                      {!r.checked
+                        ? "—"
+                        : priced.get(o.id)
+                          ? priced.get(o.id)!.credits
+                          : unavailable
+                            ? "Price unavailable"
+                            : "…"}
+                    </td>
                   </tr>
                 );
               })}
@@ -588,6 +672,7 @@ export function DressAllSheet({
                     <td>{object?.name ?? job.objectId}</td>
                     <td className="capitalize">{job.quality}</td>
                     <td>{job.provider}</td>
+                    <td />
                     <td className="text-right">
                       {job.status === "failed" ? (
                         <span>
@@ -622,12 +707,27 @@ export function DressAllSheet({
                 <td colSpan={4} className="py-2">
                   Total for {checked.length} {checked.length === 1 ? "object" : "objects"}
                 </td>
+                <td className="text-right py-2" aria-label="Total minutes">
+                  {total ? `~${total.totalMinutes} min` : unavailable ? "unavailable" : "—"}
+                </td>
                 <td className="text-right py-2" role="status">
-                  {estimate.data ? `${estimate.data.totalCredits} ${estimate.data.unit}` : "—"}
+                  {total
+                    ? `${total.totalCredits} ${total.unit}`
+                    : unavailable
+                      ? "Price unavailable"
+                      : "—"}
                 </td>
               </tr>
             </tfoot>
           </table>
+        )}
+        {unavailable && checked.length > 0 && (
+          <p role="status" className="text-xs text-muted-foreground mt-2">
+            Price unavailable ·{" "}
+            {estimate.error
+              ? "the estimate could not be loaded, so nothing can start."
+              : "no verified price for every checked object, so nothing can start."}
+          </p>
         )}
         {error && (
           <p role="alert" className="text-xs text-destructive mt-2">
@@ -636,7 +736,7 @@ export function DressAllSheet({
         )}
         <Button
           className="mt-4"
-          disabled={!checked.length || !estimate.data || action.isPending}
+          disabled={!checked.length || !total || action.isPending}
           onClick={() =>
             action.mutate(
               { path: `/api/scenes/${scene.id}/dress-all`, body: { objects: request } },
@@ -650,7 +750,11 @@ export function DressAllSheet({
             )
           }
         >
-          Start · {estimate.data?.totalCredits ?? "…"} {estimate.data?.unit ?? "credits"}
+          {total
+            ? `Start · ${total.totalCredits} ${total.unit}`
+            : unavailable
+              ? "Start · price unavailable"
+              : "Start · …"}
         </Button>
       </SheetContent>
     </Sheet>

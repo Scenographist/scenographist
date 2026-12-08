@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
+import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
@@ -9,18 +9,32 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/ui/button";
+import { StatusDot } from "@/components/ui/status-dot";
 import type { ReactNode } from "react";
-import { inspectorSection } from "./mode-panels";
+import { inspectorSection, type StudioMode } from "./mode-panels";
+import { dressSettings } from "@shared/dress";
 export function Inspector({
   scene,
   object,
+  selection,
+  mode,
   onEdit,
+  onSelect,
+  onIsolate,
   disabled,
   generate,
 }: {
   scene: Scene;
   object?: SceneObject;
+  /** Every selected object; more than one shows the multi-selection view. */
+  selection?: SceneObject[];
+  mode?: StudioMode;
   onEdit: (ops: SceneOp[]) => void;
+  /** Replace the selection, e.g. narrow it to one object or clear it. */
+  onSelect?: (ids: string[]) => void;
+  /** Open the part view of one object (#23); keyboard route to isolation. */
+  onIsolate?: (id: string) => void;
   disabled: boolean;
   /** Mode-specific section, e.g. Dress mode's Generate controls (#9). */
   generate?: ReactNode;
@@ -31,11 +45,31 @@ export function Inspector({
     enabled: !!object,
     staleTime: 0,
   });
-  if (!object)
+  if (selection && selection.length > 1)
     return (
-      <aside className="p-4 text-xs text-muted-foreground">
-        Select an object to inspect its transform and history.
+      <SelectionInspector
+        scene={scene}
+        objects={selection}
+        onEdit={onEdit}
+        onSelect={onSelect}
+        disabled={disabled}
+      />
+    );
+  if (!object)
+    return mode === "Dress" ? (
+      <aside className="p-4 space-y-2 text-xs font-mono" aria-label="Inspector">
+        <h3 className="uppercase tracking-wider">Dress</h3>
+        <p>Click a grey object to dress it.</p>
+        <p className="text-muted-foreground">
+          Its prompt starts from its Blockout role
+          {dressSettings(scene).style
+            ? ` plus the scene style, ${dressSettings(scene).style}`
+            : " plus the scene style (none set yet)"}
+          . The result keeps the primitive's position and box.
+        </p>
       </aside>
+    ) : (
+      <SceneSummary scene={scene} />
     );
   if (object.kind === "part")
     return (
@@ -80,6 +114,11 @@ export function Inspector({
         <span className="text-xs uppercase tracking-wider">Inspector</span>
         <ProvenanceTag value={object.provenance} />
       </div>
+      {onIsolate && (
+        <Button size="sm" variant="outline" onClick={() => onIsolate(object.id)}>
+          Isolate parts <kbd className="ml-2 text-[10px]">⏎</kbd>
+        </Button>
+      )}
       {field("Name", object.name, (name) => ({
         type: "rename",
         id: object.id,
@@ -227,6 +266,202 @@ export function Inspector({
             ))}
         </ol>
       </section>
+    </aside>
+  );
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Status and provenance counts for a set of objects. */
+function counts(objects: SceneObject[]) {
+  return {
+    blockout: objects.filter((o) => o.status === "blockout").length,
+    draft: objects.filter((o) => o.status === "draft").length,
+    final: objects.filter((o) => o.status === "final").length,
+    exact: objects.filter((o) => o.provenance === "exact").length,
+    visual: objects.filter((o) => o.provenance === "visual only").length,
+  };
+}
+
+function StatusCounts({ objects }: { objects: SceneObject[] }) {
+  const c = counts(objects);
+  return (
+    <>
+      <p className="flex flex-wrap items-center gap-3" aria-label="Status counts">
+        {(["blockout", "draft", "final"] as const).map((status) => (
+          <span key={status} className="inline-flex items-center gap-1">
+            <StatusDot status={status} /> {c[status]} {status}
+          </span>
+        ))}
+      </p>
+      <p className="flex flex-wrap items-center gap-2" aria-label="Provenance counts">
+        {c.exact} <ProvenanceTag value="exact" /> · {c.visual}{" "}
+        <ProvenanceTag value="visual only" />
+      </p>
+    </>
+  );
+}
+
+/** Nothing selected: what the scene is, and its history newest first. */
+export function SceneSummary({ scene }: { scene: Scene }) {
+  useDisplayUnits();
+  const history = useQuery<SceneLog[]>({
+    queryKey: [`/api/scenes/${scene.id}/ops?since=0`],
+    staleTime: 0,
+  });
+  const name = (id: string) => scene.objects.find((o) => o.id === id)?.name;
+  return (
+    <aside className="p-4 space-y-3 overflow-auto h-full font-mono text-xs" aria-label="Scene summary">
+      <span className="uppercase tracking-wider">Scene</span>
+      <h3 className="font-serif text-xl">{scene.title}</h3>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt className="text-muted-foreground">Discipline</dt>
+        <dd>{scene.discipline}</dd>
+        <dt className="text-muted-foreground">Bounds</dt>
+        <dd>
+          {formatLength(scene.bounds.width)} × {formatLength(scene.bounds.depth)} ×{" "}
+          {formatLength(scene.bounds.height)}
+        </dd>
+        <dt className="text-muted-foreground">Frame</dt>
+        <dd>Right handed, Y up · origin at footprint centre, floor</dd>
+        <dt className="text-muted-foreground">Objects</dt>
+        <dd>{scene.objects.length}</dd>
+      </dl>
+      <StatusCounts objects={scene.objects} />
+      <p className="text-muted-foreground">Select an object to inspect its transform and history.</p>
+      <section className="border-t pt-3" aria-label="Scene history">
+        <h3 className="mb-2">Scene history</h3>
+        {history.isLoading && <p role="status">Loading history…</p>}
+        {history.error && <p role="alert">History unavailable · {history.error.message}</p>}
+        {history.data?.length === 0 && (
+          <p className="text-muted-foreground">No accepted operations yet.</p>
+        )}
+        <ol className="space-y-2">
+          {history.data
+            ?.slice()
+            .reverse()
+            .slice(0, 50)
+            .map((entry) => (
+              <li key={entry.revision}>
+                <time className="text-muted-foreground">
+                  {new Date(entry.time).toLocaleTimeString()}
+                </time>{" "}
+                · r{entry.revision} · {entry.source}
+                <p>
+                  {entry.ops
+                    .map((op) => {
+                      const target = op.type === "add" ? op.object.name : "id" in op ? name(op.id) : undefined;
+                      return target ? `${op.type} ${target}` : op.type;
+                    })
+                    .join(", ")}
+                </p>
+              </li>
+            ))}
+        </ol>
+      </section>
+    </aside>
+  );
+}
+
+/** More than one object selected: combined bounds and batch edits. */
+export function SelectionInspector({
+  scene,
+  objects,
+  onEdit,
+  onSelect,
+  disabled,
+}: {
+  scene: Scene;
+  objects: SceneObject[];
+  onEdit: (ops: SceneOp[]) => void;
+  onSelect?: (ids: string[]) => void;
+  disabled: boolean;
+}) {
+  useDisplayUnits();
+  const box = combinedBox(objects);
+  const structureLocked = blockoutSettings(scene).structureLocked;
+  const free = objects.filter((o) => !o.locked);
+  return (
+    <aside className="p-4 space-y-3 overflow-auto h-full font-mono text-xs" aria-label="Selection">
+      <h3 className="uppercase tracking-wider">Selection · {objects.length} objects</h3>
+      {box && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <dt className="text-muted-foreground">Bounds</dt>
+          <dd>
+            W {formatLength(box.max.x - box.min.x)} · D {formatLength(box.max.z - box.min.z)} · H{" "}
+            {formatLength(box.max.y - box.min.y)}
+          </dd>
+          <dt className="text-muted-foreground">Centre</dt>
+          <dd>
+            {formatLength((box.max.x + box.min.x) / 2)}, {formatLength((box.max.z + box.min.z) / 2)}
+          </dd>
+        </dl>
+      )}
+      <StatusCounts objects={objects} />
+      <label className="block">
+        Set status for all
+        <select
+          aria-label="Set status for all"
+          className="w-full border bg-background p-2"
+          value=""
+          disabled={disabled || !free.length}
+          onChange={(e) => {
+            const status = e.target.value as SceneObject["status"];
+            if (status)
+              onEdit(free.map((o) => ({ type: "set status", id: o.id, status })));
+          }}
+        >
+          <option value="">Choose…</option>
+          <option value="blockout">blockout</option>
+          <option value="draft">draft</option>
+          <option value="final">final</option>
+        </select>
+      </label>
+      {free.length < objects.length && (
+        <p className="text-muted-foreground">
+          {plural(objects.length - free.length, "locked object")} left unchanged.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => onEdit(objects.map((o) => ({ type: "set visible", id: o.id, visible: false })))}
+        >
+          Hide all
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => onEdit(objects.map((o) => ({ type: "set locked", id: o.id, locked: true })))}
+        >
+          Lock all
+        </Button>
+        {onSelect && (
+          <Button size="sm" variant="ghost" onClick={() => onSelect([])}>
+            Clear selection
+          </Button>
+        )}
+      </div>
+      {structureLocked && (
+        <p className="text-muted-foreground">Structure locked: position and size stay fixed.</p>
+      )}
+      <ul className="space-y-1 border-t pt-2" aria-label="Selected objects">
+        {objects.map((o) => (
+          <li key={o.id} className="flex items-center gap-2">
+            <StatusDot status={o.status} />
+            <span className="flex-1 truncate">{o.name}</span>
+            <ProvenanceTag value={o.provenance} />
+            {onSelect && (
+              <button className="underline" aria-label={`Edit ${o.name}`} onClick={() => onSelect([o.id])}>
+                Edit
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
     </aside>
   );
 }

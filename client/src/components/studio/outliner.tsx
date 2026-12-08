@@ -1,7 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { Scene, SceneOp } from "@shared/scene";
+import type { Scene, SceneObject, SceneOp } from "@shared/scene";
+import type { GenerationJob } from "@shared/dress";
+import { objectDressState, type DressState } from "./dress";
+import type { StudioMode } from "./mode-panels";
 import { PartList, partParams } from "./part-view";
 import { SplitParts } from "./split-parts";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
@@ -17,7 +20,17 @@ export function Outliner({
   onHover,
   header,
   onAddWorld,
+  mode,
+  jobs,
+  onOpenMaterials,
+  onDressMode,
 }: {
+  /** Dress mode shows each object's generation state from these jobs. */
+  mode?: StudioMode;
+  jobs?: GenerationJob[];
+  /** Part view recovery actions after a failed or blocked split. */
+  onOpenMaterials?: () => void;
+  onDressMode?: () => void;
   /** Add one empty World through the workspace edit path. */
   onAddWorld?: () => void;
   header?: ReactNode;
@@ -34,6 +47,25 @@ export function Outliner({
   onHover?: (id: string | null) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [filter, setFilter] = useState("");
+  const dressing = mode === "Dress";
+  const needle = filter.trim().toLowerCase();
+  // A match keeps its ancestors so it stays reachable in the tree.
+  const shown = useMemo(() => {
+    if (!needle) return null;
+    const byId = new Map(scene.objects.map((o) => [o.id, o]));
+    const ids = new Set<string>();
+    for (const o of scene.objects) {
+      const label = o.kind === "part" ? partParams(o).name : o.name;
+      if (!label.toLowerCase().includes(needle)) continue;
+      let current: SceneObject | undefined = o;
+      while (current && !ids.has(current.id)) {
+        ids.add(current.id);
+        current = current.parentId ? byId.get(current.parentId) : undefined;
+      }
+    }
+    return ids;
+  }, [needle, scene.objects]);
   const isolatedObject = isolated
     ? scene.objects.find((o) => o.id === isolated)
     : undefined;
@@ -51,7 +83,13 @@ export function Outliner({
           onExit={onIsolate ? () => onIsolate(null) : undefined}
           disabled={disabled}
         />
-        <SplitParts sceneId={scene.id} object={isolatedObject} disabled={disabled} />
+        <SplitParts
+          sceneId={scene.id}
+          object={isolatedObject}
+          disabled={disabled}
+          onOpenMaterials={onOpenMaterials}
+          onDressMode={onDressMode}
+        />
       </nav>
     );
   return (
@@ -60,8 +98,23 @@ export function Outliner({
       className="p-3 overflow-auto h-full font-mono text-xs"
     >
       {header}
+      <input
+        type="search"
+        aria-label="Filter objects"
+        placeholder="Filter objects"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        className="mb-3 w-full rounded-[3px] border bg-background px-2 py-1"
+      />
+      {shown && shown.size === 0 && (
+        <p role="status" className="mb-3 text-muted-foreground">
+          No objects match “{filter.trim()}”.
+        </p>
+      )}
       {(["set", "props", "people", "lights", "cameras", "world"] as const).map((group) => {
-        const objects = scene.objects.filter((o) => o.group === group);
+        const all = scene.objects.filter((o) => o.group === group);
+        const objects = shown ? all.filter((o) => shown.has(o.id)) : all;
+        if (shown && !objects.length) return null;
         const ids = new Set(objects.map((o) => o.id));
         const children = new Map<string | null, typeof objects>();
         for (const object of objects) {
@@ -73,7 +126,16 @@ export function Outliner({
         const rows = (parent: string | null, depth: number): ReactNode =>
           children.get(parent)?.map((o) => {
             const hasChildren = children.has(o.id);
-            const expanded = !collapsed.has(o.id);
+            const expanded = !!shown || !collapsed.has(o.id);
+            const state: DressState | null = dressing ? objectDressState(o, jobs ?? []) : null;
+            const stateLabel =
+              state?.kind === "generating"
+                ? `generating ${state.progress}%`
+                : state?.kind === "failed"
+                  ? "failed"
+                  : state?.kind === "candidates"
+                    ? "candidates ready"
+                    : null;
             return (
               <div key={o.id} role="treeitem" aria-level={depth + 1}
                 aria-selected={selected.includes(o.id)}
@@ -93,16 +155,31 @@ export function Outliner({
                     </button>
                   ) : <span className="w-3 shrink-0" />}
                   <button
-                    aria-label={o.name}
+                    aria-label={stateLabel ? `${o.name} · ${stateLabel}` : o.name}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
                     onDoubleClick={() => o.kind !== "part" && onIsolate?.(o.id)}
                   >
-                    <StatusDot status={o.status} />
+                    <StatusDot
+                      status={
+                        state?.kind === "generating" || state?.kind === "failed"
+                          ? state.kind
+                          : o.status
+                      }
+                    />
                     <span className="truncate">
                       {o.kind === "part" ? partParams(o).name : o.name}
                     </span>
-                    {o.kind === "world" && <ProvenanceTag value={o.provenance} />}
+                    {stateLabel && (
+                      <span
+                        className={`shrink-0 text-[10px] ${state?.kind === "failed" ? "text-destructive" : "text-primary"}`}
+                      >
+                        {state?.kind === "generating" ? `${state.progress}%` : stateLabel}
+                      </span>
+                    )}
+                    {(dressing || o.kind === "world" || o.provenance === "visual only") && (
+                      <ProvenanceTag value={o.provenance} />
+                    )}
                   </button>
                   <button className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring" aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`} disabled={disabled}
                     onClick={() => onEdit([{ type: "set visible", id: o.id, visible: !o.visible }])}>
@@ -119,7 +196,9 @@ export function Outliner({
           });
         return (
           <section key={group} className="mb-5">
-            <h3 className="uppercase tracking-wider text-muted-foreground mb-2">{group}</h3>
+            <h3 className="uppercase tracking-wider text-muted-foreground mb-2">
+              {group} <span aria-label={`${objects.length} objects`}>{objects.length}</span>
+            </h3>
             <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>
             {!objects.length && <span className="text-muted-foreground">No objects</span>}
             {group === "world" && onAddWorld && (
@@ -131,6 +210,14 @@ export function Outliner({
           </section>
         );
       })}
+      {dressing && (
+        <ul aria-label="Dress legend" className="mt-2 space-y-1 border-t pt-2 text-[10px] text-muted-foreground">
+          <li><StatusDot status="blockout" /> grey · not dressed</li>
+          <li><StatusDot status="draft" /> draft · <StatusDot status="final" /> final</li>
+          <li><StatusDot status="generating" /> generating · <span className="text-primary">candidates ready</span></li>
+          <li><StatusDot status="failed" /> failed · grey primitive unchanged</li>
+        </ul>
+      )}
     </nav>
   );
 }

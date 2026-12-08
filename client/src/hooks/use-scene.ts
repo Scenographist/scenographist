@@ -20,6 +20,24 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
 }
 const readSnapshot = getQueryFn({ on401: "throw" });
 
+export interface RefusedEdit {
+  ops: SceneOp[];
+  /** The server's reason, without the status prefix. */
+  message: string;
+  time: string;
+}
+/** apiRequest errors read "422: {json}"; keep the server's own sentence. */
+export function serverReason(message: string): string {
+  const body = message.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown };
+    if (typeof parsed.error === "string" && parsed.error) return parsed.error;
+  } catch {
+    /* plain text */
+  }
+  return body || message;
+}
+
 export function useScene(id: string | undefined) {
   const client = useQueryClient(),
     key = ["/api/scenes", id];
@@ -42,10 +60,17 @@ export function useScene(id: string | undefined) {
     [entries, setEntries] = useState<
       { time: string; message: string; failed: boolean }[]
     >([]);
+  // The last edit the server refused, shown over the viewport until the next
+  // accepted edit, a scene switch or Dismiss.
+  const [refused, setRefused] = useState<RefusedEdit | null>(null);
   const editing = useRef(new Set<string>());
   const activeId = useRef(id);
   activeId.current = id;
-  useEffect(() => setEntries([]), [id]);
+  useEffect(() => {
+    setEntries([]);
+    setRefused(null);
+  }, [id]);
+  const dismissRefused = useCallback(() => setRefused(null), []);
   const report = useCallback(
     (message: string, failed = false) => {
       if (activeId.current !== id) return;
@@ -131,9 +156,13 @@ export function useScene(id: string | undefined) {
         });
         client.setQueryData(key, await res.json());
         report(ops.map((op) => op.type).join(", "));
+        if (activeId.current === id) setRefused(null);
       } catch (error) {
         client.setQueryData(key, previous);
-        report(error instanceof Error ? error.message : "Edit refused", true);
+        const message = error instanceof Error ? error.message : "Edit refused";
+        report(message, true);
+        if (activeId.current === id)
+          setRefused({ ops, message: serverReason(message), time: new Date().toISOString() });
         await client.invalidateQueries({ queryKey: key });
       } finally {
         editing.current.delete(id);
@@ -147,5 +176,13 @@ export function useScene(id: string | undefined) {
     },
     [id, client, report],
   );
-  return { ...query, edit, pending: !!id && pendingIds.has(id), entries, connection };
+  return {
+    ...query,
+    edit,
+    pending: !!id && pendingIds.has(id),
+    entries,
+    connection,
+    refused,
+    dismissRefused,
+  };
 }

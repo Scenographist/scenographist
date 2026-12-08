@@ -57,6 +57,13 @@ import {
   useSceneJobs,
 } from "@/components/studio/dress";
 import { apiRequest } from "@/lib/queryClient";
+import {
+  DressEmptyNote,
+  RefusedEditBanner,
+  SceneLoadFailed,
+} from "@/components/studio/studio-states";
+import { rejectedPrimitive } from "@/components/studio/blockout";
+import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -239,6 +246,16 @@ export default function Studio() {
     ];
     return () => unregister.forEach((fn) => fn());
   }, [scene?.projectId, projectId]);
+  useStudioShortcuts({
+    scene,
+    selected,
+    isolated,
+    mode,
+    setSelected,
+    setIsolated,
+    setExplode,
+    openDressAll: () => setDressAll(true),
+  });
   const header = (
     <header className="flex flex-wrap items-center justify-between border-b p-3 gap-3">
       <div>
@@ -344,13 +361,31 @@ export default function Studio() {
     );
   if (query.error || !scene)
     return (
-      <div className="p-8 space-y-4" role="alert">
-        <p>{query.error?.message ?? "Scene not found"}</p>
-        <Button onClick={() => void query.refetch()}>Retry</Button>
-        <Link href="/studio">All scenes</Link>
-      </div>
+      <SceneLoadFailed
+        error={query.error}
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
+        onNewScene={() => openNewScene({ projectId })}
+      />
     );
   const panels = modePanels(mode, scene.discipline);
+  // A refused draw is shown as "Not added" inside the Blockout workspace.
+  const drawRefused =
+    mode === "Blockout" && !isolated && !!rejectedPrimitive(query.refused);
+  const openConsole = () => {
+    setDock("Console");
+    setDockOpen(true);
+  };
+  const toDressMode = () => {
+    if (isolated) setSelected([isolated]);
+    setIsolated(null);
+    setMode("Dress");
+  };
+  const openMaterials = () => {
+    setDock("Materials");
+    setDockOpen(true);
+  };
+  const selection = scene.objects.filter((o) => selected.includes(o.id));
   const edit = (ops: SceneOp[]) => void query.edit(ops);
   const objectJobs = sceneJobs.data?.jobs ?? [];
   // Record a loaded model's triangles and box once per job (#9).
@@ -367,6 +402,8 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  const canIsolate =
+    !isolated && !!selectedObject && selectedObject.kind !== "part" && selected.length === 1;
   const addWorld = () => {
     const worldId = `world-${crypto.randomUUID()}`;
     edit([{ type: "add", object: newWorldObject(worldId, scene.bounds) }]);
@@ -463,6 +500,9 @@ export default function Studio() {
           onDress={() => setMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
           extras={ghosts}
+          refused={query.refused}
+          onDismissRefused={query.dismissRefused}
+          onNewScene={() => openNewScene({ projectId: scene.projectId })}
         />
         </div>
       ) : (
@@ -491,6 +531,21 @@ export default function Studio() {
         onGhosts={(g) => setGhosts(() => g)}
         onApplied={onApplied}
       />
+      {query.refused && !drawRefused && (
+        <RefusedEditBanner
+          scene={scene}
+          refused={query.refused}
+          onConsole={openConsole}
+          onDismiss={query.dismissRefused}
+        />
+      )}
+      {mode === "Dress" && !isolated && (
+        <DressEmptyNote
+          scene={scene}
+          onDressAll={() => setDressAll(true)}
+          onSelect={(objectId) => setSelected([objectId])}
+        />
+      )}
       {scene.objects.length === 0 && mode !== "Blockout" && (
         <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
           Empty scene · switch to Blockout (1) to draw primitives, or use + New
@@ -598,12 +653,20 @@ export default function Studio() {
                   onIsolate={setIsolated}
                   hovered={hovered}
                   onHover={setHovered}
+                  mode={mode}
+                  jobs={objectJobs}
+                  onOpenMaterials={openMaterials}
+                  onDressMode={toDressMode}
                 />
               ) : mobilePanel === "Inspector" ? (
                 <Inspector
                   scene={scene}
                   generate={generate}
-                  object={scene.objects.find((o) => o.id === selected[0])}
+                  object={selectedObject}
+                  selection={selection}
+                  mode={mode}
+                  onSelect={setSelected}
+                  onIsolate={canIsolate ? setIsolated : undefined}
                   onEdit={(ops) => void query.edit(ops)}
                   disabled={query.pending}
                 />
@@ -630,6 +693,10 @@ export default function Studio() {
                 onIsolate={setIsolated}
                 hovered={hovered}
                 onHover={setHovered}
+                mode={mode}
+                jobs={objectJobs}
+                onOpenMaterials={openMaterials}
+                onDressMode={toDressMode}
               />
             </ResizablePanel>
             <ResizableHandle withHandle aria-label="Resize outliner and viewport" />
@@ -644,7 +711,11 @@ export default function Studio() {
               <Inspector
                 scene={scene}
                 generate={generate}
-                object={scene.objects.find((o) => o.id === selected[0])}
+                object={selectedObject}
+                selection={selection}
+                mode={mode}
+                onSelect={setSelected}
+                onIsolate={canIsolate ? setIsolated : undefined}
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}
               />
@@ -693,6 +764,7 @@ export default function Studio() {
                 onEdit={(ops) => void query.edit(ops)}
                 onSelect={setSelected}
                 disabled={query.pending}
+                onDressMode={toDressMode}
               />
             ) : dock === "Outputs" ? (
               jobs.error ? (

@@ -14,6 +14,7 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/hooks/use-scene";
 import { Button } from "@/components/ui/button";
 import { useMaterialHistory } from "./material-history";
 import { Switch } from "@/components/ui/switch";
@@ -31,12 +32,15 @@ export function MaterialPalette({
   onEdit,
   onSelect,
   disabled,
+  onDressMode,
 }: {
   scene: Scene;
   onEdit: (ops: SceneOp[]) => void;
   /** Select every surface (object or part id) that uses a material. */
   onSelect: (ids: string[]) => void;
   disabled: boolean;
+  /** An all-grey scene has no materials yet; this goes to Dress mode. */
+  onDressMode?: () => void;
 }) {
   const client = useQueryClient();
   const palette = paletteOf(scene);
@@ -45,9 +49,12 @@ export function MaterialPalette({
   const [replacing, setReplacing] = useState<{ from: string; to: string; count: number | null; sceneId:string; revision:number; affected:Array<{id:string;name:string;inherited?:boolean}> } | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  // A failed apply is shown inside the Replace dialog, not at the bottom.
+  const [applyError, setApplyError] = useState("");
+  const [applying, setApplying] = useState(false);
   const counting = useRef(0), activeWork = useRef(0), sceneIdentity = useRef(scene.id);
   sceneIdentity.current = scene.id;
-  useEffect(() => { counting.current++; activeWork.current++; setReplacing(null); setError(''); setWorking(false); }, [scene.id]);
+  useEffect(() => { counting.current++; activeWork.current++; setReplacing(null); setError(''); setWorking(false); setApplyError(''); setApplying(false); }, [scene.id]);
   const refresh = () => client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
   const run = async (fn: () => Promise<unknown>) => {
     const ticket=++activeWork.current, owner=scene.id;
@@ -72,6 +79,22 @@ export function MaterialPalette({
       if(counting.current===request && sceneIdentity.current===scene.id) setReplacing(current=>current?.from===from?{...current,count:changed,revision,affected}:current);
     }).catch((e:unknown)=>{if(counting.current===request && sceneIdentity.current===scene.id)setError(e instanceof Error?e.message:'Could not preview surfaces');});
   };
+  if (!palette && usage.size === 0)
+    return (
+      <section aria-label="Material palette" className="p-3 text-xs font-mono space-y-2">
+        <h3 className="uppercase tracking-wider">Materials</h3>
+        <p>No materials yet</p>
+        <p className="text-muted-foreground">
+          Blockout primitives are grey. Materials appear here once objects are
+          dressed, and a palette can then keep them consistent.
+        </p>
+        {onDressMode && (
+          <Button size="sm" onClick={onDressMode}>
+            Go to Dress mode
+          </Button>
+        )}
+      </section>
+    );
   if (!palette)
     return (
       <section aria-label="Material palette" className="p-3 text-xs font-mono space-y-2">
@@ -89,6 +112,8 @@ export function MaterialPalette({
         {error && <p role="alert">{error}</p>}
       </section>
     );
+  const materialName = (id: string) =>
+    id ? (palette.materials.find((m) => m.id === id)?.name ?? id) : "no material";
   const setPalette = (next: typeof palette) =>
     onEdit([{ type: "set scene setting", key: PARTS_MATERIALS_KEY, value: next }]);
   return (
@@ -165,7 +190,8 @@ export function MaterialPalette({
               aria-label="Replacement material"
               className="w-full border bg-background p-1"
               value={replacing.to}
-              onChange={(e) => preview(replacing.from, e.target.value)}
+              disabled={applying}
+              onChange={(e) => { setApplyError(""); preview(replacing.from, e.target.value); }}
             >
               <option value="">No material</option>
               {palette.materials.filter((x) => x.id !== replacing.from).map((x) => (
@@ -179,26 +205,46 @@ export function MaterialPalette({
           <ul aria-label="Affected material surfaces" className="max-h-40 overflow-auto">
             {replacing.affected.map(surface => <li key={surface.id}>{surface.name} · {surface.id}{surface.inherited ? ' · inherits assignment' : ''}</li>)}
           </ul>
-          {(replacing.sceneId !== scene.id || replacing.revision !== scene.revision) && <p role="alert">Scene changed. Cancel and refresh the replacement preview.</p>}
+          {(replacing.sceneId !== scene.id || replacing.revision !== scene.revision) && !applying && <p role="alert">Scene changed. Cancel and refresh the replacement preview.</p>}
+          {applying && (
+            <p role="status">
+              Replacing {materialName(replacing.from)} → {materialName(replacing.to)} on {replacing.count ?? 0} surface{replacing.count === 1 ? "" : "s"}…
+            </p>
+          )}
+          {applyError && !applying && (
+            <div role="alert" className="space-y-1 border border-destructive/60 p-2 rounded-[4px]">
+              <p className="text-destructive">Replace failed · nothing changed</p>
+              <p>{applyError}</p>
+            </div>
+          )}
           <div className="flex gap-2">
             <Button
               size="sm"
               disabled={disabled || working || !replacing.count || (replacing.sceneId !== scene.id || replacing.revision !== scene.revision)}
-              onClick={() =>
-                run(async () => {
-                  const response = await apiRequest("POST", `/api/scenes/${scene.id}/materials/replace`, {
-                    baseRevision: replacing.revision, from: replacing.from, to: replacing.to || null,
-                  });
-                  const result = await response.json();
-                  history.record(scene, result.scene, 'material replacement');
-                  counting.current++;
-                  setReplacing(null);
-                })
-              }
+              onClick={() => {
+                const request = { from: replacing.from, to: replacing.to, revision: replacing.revision };
+                setApplyError("");
+                setApplying(true);
+                void run(async () => {
+                  try {
+                    const response = await apiRequest("POST", `/api/scenes/${scene.id}/materials/replace`, {
+                      baseRevision: request.revision, from: request.from, to: request.to || null,
+                    });
+                    const result = await response.json();
+                    history.record(scene, result.scene, 'material replacement');
+                    counting.current++;
+                    setReplacing(null);
+                  } catch (e) {
+                    setApplyError(serverReason(e instanceof Error ? e.message : "Refused"));
+                  } finally {
+                    setApplying(false);
+                  }
+                });
+              }}
             >
-              Replace {replacing.count ?? ""}
+              {applyError ? "Retry" : `Replace ${replacing.count ?? ""}`}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => { counting.current++; setReplacing(null); setError(""); }}>Cancel</Button>
+            <Button size="sm" variant="outline" disabled={applying} onClick={() => { counting.current++; setReplacing(null); setError(""); setApplyError(""); }}>Cancel</Button>
           </div>
         </div>
       )}

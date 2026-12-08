@@ -55,3 +55,146 @@ it("reparents through the shared operation and excludes descendants", () => {
   expect((screen.getByLabelText("Parent") as HTMLSelectElement).disabled).toBe(true);
   client.clear();
 });
+
+const dressScene: Scene = {
+  ...scene,
+  settings: { dress: { triangleTarget: 500000, style: "art deco" } },
+  objects: [
+    { ...object("bar", null), name: "Bar counter" },
+    { ...object("table", null), name: "Table" },
+    { ...object("stool", null), name: "Stool", status: "draft", provenance: "visual only", asset: "users/u/a.glb" },
+    { ...object("lamp", "table"), name: "Lamp" },
+  ],
+};
+const job = (id: string, objectId: string, extra: Record<string, unknown>) => ({
+  id, kind: "object", objectId, status: "succeeded", progress: 100, supersededBy: null,
+  assetKey: null, error: null, ...extra,
+}) as never;
+
+it("filters outliner rows by name, keeps ancestors, counts groups and tags provenance", () => {
+  render(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} />);
+  expect(screen.getByLabelText("4 objects")).toBeTruthy();
+  // Dressed rows are tagged visual only outside Dress mode; grey rows are not.
+  expect(screen.getAllByText("visual only")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Filter objects"), { target: { value: "lam" } });
+  expect(screen.getByRole("button", { name: "Lamp" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Table" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stool" })).toBeNull();
+  expect(screen.getByLabelText("2 objects")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Filter objects"), { target: { value: "zzz" } });
+  expect(screen.getByRole("status").textContent).toContain("No objects match “zzz”");
+});
+
+it("shows Dress generation states in the outliner with a legend only in Dress mode", () => {
+  const jobs = [
+    job("j1", "bar", { status: "running", progress: 40 }),
+    job("j2", "table", { status: "failed", error: "Provider timed out" }),
+    job("j3", "lamp", { assetKey: "users/u/lamp.glb" }),
+  ];
+  const { rerender } = render(
+    <Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Dress" jobs={jobs} />,
+  );
+  expect(screen.getByRole("button", { name: "Bar counter · generating 40%" }).textContent).toContain("40%");
+  expect(screen.getByRole("button", { name: "Table · failed" }).querySelector('[aria-label="failed"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Lamp · candidates ready" })).toBeTruthy();
+  expect(within(screen.getByRole("button", { name: "Stool" })).getByText("visual only")).toBeTruthy();
+  expect(within(screen.getByRole("button", { name: "Table · failed" })).getByText("exact")).toBeTruthy();
+  expect(screen.getByRole("list", { name: "Dress legend" })).toBeTruthy();
+  rerender(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Blockout" jobs={jobs} />);
+  expect(screen.queryByRole("list", { name: "Dress legend" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Table" })).toBeTruthy();
+});
+
+it("summarises the scene with history newest first when nothing is selected", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["/api/scenes/scene/ops?since=0"], [
+    { revision: 1, ops: [{ type: "rename", id: "bar", name: "Bar counter" }], source: "http", time: "2026-01-01T10:00:00Z", userId: "u", provenance: {} },
+    { revision: 2, ops: [{ type: "set status", id: "stool", status: "draft" }], source: "rail", time: "2026-01-01T10:05:00Z", userId: "u", provenance: {} },
+  ]);
+  render(<QueryClientProvider client={client}>
+    <Inspector scene={dressScene} onEdit={vi.fn()} disabled={false} />
+  </QueryClientProvider>);
+  const summary = screen.getByRole("complementary", { name: "Scene summary" });
+  expect(summary.textContent).toContain("Hierarchy");
+  expect(summary.textContent).toContain("stage");
+  expect(summary.textContent).toContain("24.0 m × 18.0 m × 12.0 m");
+  expect(screen.getByLabelText("Status counts").textContent).toMatch(/3 blockout.*1 draft.*0 final/);
+  expect(screen.getByLabelText("Provenance counts").textContent).toMatch(/3.*exact.*1.*visual only/);
+  const items = within(screen.getByRole("region", { name: "Scene history" })).getAllByRole("listitem");
+  expect(items[0].textContent).toContain("set status Stool");
+  expect(items[1].textContent).toContain("rename Bar counter");
+  client.clear();
+});
+
+it("shows the scene history empty and failed states", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("Log unavailable", { status: 503 })));
+  render(<QueryClientProvider client={client}>
+    <Inspector scene={dressScene} onEdit={vi.fn()} disabled={false} />
+  </QueryClientProvider>);
+  expect(screen.getByText("Loading history…")).toBeTruthy();
+  expect((await screen.findByRole("alert")).textContent).toContain("History unavailable");
+  cleanup();
+  client.setQueryData(["/api/scenes/scene/ops?since=0"], []);
+  render(<QueryClientProvider client={client}>
+    <Inspector scene={dressScene} onEdit={vi.fn()} disabled={false} />
+  </QueryClientProvider>);
+  expect(screen.getByText("No accepted operations yet.")).toBeTruthy();
+  vi.unstubAllGlobals();
+  client.clear();
+});
+
+it("gives Dress mode guidance with the scene style when nothing is selected", () => {
+  render(<QueryClientProvider client={new QueryClient()}>
+    <Inspector scene={dressScene} mode="Dress" onEdit={vi.fn()} disabled={false} />
+  </QueryClientProvider>);
+  expect(screen.getByText("Click a grey object to dress it.")).toBeTruthy();
+  expect(screen.getByText(/plus the scene style, art deco/)).toBeTruthy();
+});
+
+it("edits a multiple selection as one batch and narrows it to one object", () => {
+  const onEdit = vi.fn(), onSelect = vi.fn();
+  const selection = [dressScene.objects[0], dressScene.objects[1], { ...dressScene.objects[2], locked: true }];
+  render(<QueryClientProvider client={new QueryClient()}>
+    <Inspector scene={dressScene} object={selection[0]} selection={selection} onEdit={onEdit} onSelect={onSelect} disabled={false} />
+  </QueryClientProvider>);
+  expect(screen.getByText("Selection · 3 objects")).toBeTruthy();
+  expect(screen.getByText(/W 1\.0 m · D 1\.0 m · H 2\.0 m/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Set status for all"), { target: { value: "final" } });
+  expect(onEdit).toHaveBeenCalledTimes(1);
+  expect(onEdit.mock.calls[0][0]).toEqual([
+    { type: "set status", id: "bar", status: "final" },
+    { type: "set status", id: "table", status: "final" },
+  ]);
+  expect(screen.getByText("1 locked object left unchanged.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Hide all" }));
+  expect(onEdit.mock.calls[1][0]).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Lock all" }));
+  expect(onEdit.mock.calls[2][0][0]).toEqual({ type: "set locked", id: "bar", locked: true });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Table" }));
+  expect(onSelect).toHaveBeenCalledWith(["table"]);
+  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+  expect(onSelect).toHaveBeenLastCalledWith([]);
+});
+
+it("disables multiple-selection edits while an edit is pending", () => {
+  const selection = dressScene.objects.slice(0, 2);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <Inspector scene={dressScene} object={selection[0]} selection={selection} onEdit={vi.fn()} onSelect={vi.fn()} disabled />
+  </QueryClientProvider>);
+  expect((screen.getByLabelText("Set status for all") as HTMLSelectElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Hide all" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Lock all" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("offers a keyboard route into the part view for one selected object", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["/api/scenes/scene/ops?since=0&objectId=bar"], []);
+  const onIsolate = vi.fn();
+  render(<QueryClientProvider client={client}>
+    <Inspector scene={dressScene} object={dressScene.objects[0]} onEdit={vi.fn()} onIsolate={onIsolate} disabled={false} />
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /Isolate parts/ }));
+  expect(onIsolate).toHaveBeenCalledWith("bar");
+  client.clear();
+});
