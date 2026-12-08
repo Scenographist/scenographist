@@ -19,6 +19,7 @@ import { FixtureSymbol } from "@/components/ui/fixture-symbol";
 import { SeatLegend } from "@/components/ui/seat-legend";
 import { BudgetBar } from "@/components/ui/budget-bar";
 import { PackageFileRow, PackageBadge, PACKAGE_BADGES } from "@/components/ui/package-file-row";
+import { ToastProvider, ToastViewport } from "@/components/ui/toast";
 import { JobStatusChip, StatusToast, TOAST_OFFSET, STATUS_BAR_HEIGHT } from "@/components/ui/job-status";
 import { formatLength } from "@/lib/units";
 import Gallery, { GALLERY_STATES, SHEET_ROWS } from "@/pages/gallery";
@@ -353,6 +354,33 @@ describe("component sheet states", () => {
     expect(screen.getByRole("button", { name: /Wall/ }).getAttribute("aria-pressed")).toBe("true");
     expect((screen.getByRole("button", { name: /Stair/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("alert").textContent).toBe("Draw rejected");
+    cleanup();
+    render(<ToolButton label="Wall" shortcut="mod+shift+w" />);
+    expect(screen.getByRole("button", { name: /Wall/ }).getAttribute("aria-keyshortcuts")).toBe("Control+Shift+W");
+  });
+
+  it("draws blockout as a hollow ring and final with a glow", () => {
+    render(<><StatusDot status="blockout" /><StatusDot status="final" /></>);
+    expect(screen.getByLabelText("blockout").className).toContain("bg-transparent");
+    expect(screen.getByLabelText("blockout").className).toContain("border-status-blockout");
+    expect(screen.getByLabelText("final").className).toContain("shadow-");
+  });
+
+  it("outlines ahead stages and dims a disabled stage bar", () => {
+    const { container } = render(<StageBar stage="dressed" state="disabled" />);
+    const segments = Array.from(container.querySelectorAll("li > span:first-child"));
+    const current = segments.findIndex((el) => el.getAttribute("data-current") === "true");
+    expect(current).toBeGreaterThan(0);
+    expect(segments[current - 1].className).toContain("bg-muted-foreground/50");
+    for (const ahead of segments.slice(current + 1)) expect(ahead.className).toContain("bg-transparent");
+    expect((container.firstChild as HTMLElement).className).toContain("opacity-50");
+  });
+
+  it("keeps the shared toast viewport 18 px above the 25 px status bar", () => {
+    const { container } = render(<ToastProvider><ToastViewport /></ToastProvider>);
+    const viewport = container.ownerDocument.querySelector("ol") as HTMLElement;
+    expect(viewport.className).toContain(`sm:bottom-[${STATUS_BAR_HEIGHT}px]`);
+    expect(viewport.className).toContain(`sm:pb-[${TOAST_OFFSET - STATUS_BAR_HEIGHT}px]`);
   });
 
   it("renders dimension labels in metres with snap, editing, locked, error and unavailable", () => {
@@ -413,7 +441,8 @@ describe("component sheet states", () => {
     expect(screen.getByText("Restore off · already current")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("Restoring…");
     expect(screen.getByRole("alert").textContent).toBe("Approve failed · retry");
-    expect(screen.getByText("One take · save one with ⌘S")).toBeTruthy();
+    // The empty take names the key takes-panel.tsx actually registers (takes-save, shift+t).
+    expect(screen.getByText("One take · save one with ⇧T")).toBeTruthy();
   });
 
   it("labels free and unpriced command-rail operations and blocks the unpriced one", () => {
@@ -429,6 +458,21 @@ describe("component sheet states", () => {
     expect((screen.getByRole("button", { name: /Regenerate lectern/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("button", { name: /Ring truss lower/ }).className).toContain("border-dashed");
     expect(screen.getByText("Reading command…")).toBeTruthy();
+  });
+
+  it("enables a paid operation only with a verified price preflight", () => {
+    render(
+      <>
+        <OperationRow summary="Regenerate truss" cost="paid" price="30 credits" />
+        <OperationRow summary="Regenerate deck" cost="paid" />
+        <OperationRow summary="Regenerate rail" cost="paid" price="  " />
+      </>,
+    );
+    expect(screen.getByText("paid · estimate 30 credits")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Regenerate truss/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /Regenerate deck/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Regenerate rail/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText("paid · price unavailable")).toHaveLength(2);
   });
 
   it("names comment pin states", () => {
@@ -500,7 +544,7 @@ describe("component sheet states", () => {
     );
     for (const b of ["Add-on", "Soon", "Desktop only"]) expect(screen.getByText(b)).toBeTruthy();
     expect(screen.getByText("4.0 KB")).toBeTruthy();
-    const missing = screen.getByText("model.usdz").closest('[role="row"]') as HTMLElement;
+    const missing = screen.getByText("model.usdz").closest("[data-state]") as HTMLElement;
     expect(within(missing).getByText("unavailable")).toBeTruthy();
     expect(missing.getAttribute("data-state")).toBe("unavailable");
     expect(screen.getByRole("alert").textContent).toBe("model.ifc failed to write");

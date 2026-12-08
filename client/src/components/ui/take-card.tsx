@@ -52,5 +52,5 @@ export function TakeCard({
 }
 
 export function TakeEmpty() {
-  return <p className="font-mono text-xs text-muted-foreground">One take · save one with ⌘S</p>;
+  return <p className="font-mono text-xs text-muted-foreground">One take · save one with ⇧T</p>;
 }

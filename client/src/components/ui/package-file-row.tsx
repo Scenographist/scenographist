@@ -41,7 +41,6 @@ export function PackageFileRow({
   const size = bytes !== undefined && Number.isFinite(bytes) && bytes >= 0 ? formatSize(bytes) : "—";
   return (
     <div
-      role="row"
       data-state={error ? "error" : selected ? "selected" : badge ? "default" : "unavailable"}
       className={cn(
         "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-center gap-2 rounded-sm px-2 py-1 font-mono text-xs hover:bg-accent",
@@ -49,11 +48,11 @@ export function PackageFileRow({
         error && "text-destructive",
       )}
     >
-      <span role="cell" className="truncate">{name}</span>
-      <span role="cell" className="text-muted-foreground">{format}</span>
-      <span role="cell">{badge ? <PackageBadge value={badge} /> : <span className="text-muted-foreground">unavailable</span>}</span>
-      <span role="cell" className="text-muted-foreground">{size}</span>
-      <span role="cell"><ProvenanceTag value={provenance} variant="sheet" /></span>
+      <span className="truncate">{name}</span>
+      <span className="text-muted-foreground">{format}</span>
+      <span>{badge ? <PackageBadge value={badge} /> : <span className="text-muted-foreground">unavailable</span>}</span>
+      <span className="text-muted-foreground">{size}</span>
+      <span><ProvenanceTag value={provenance} variant="sheet" /></span>
       {error && <span role="alert" className="col-span-full text-[11px]">{error}</span>}
     </div>
   );

@@ -1,6 +1,14 @@
 import { cn } from "@/lib/utils";
 import { formatKey } from "@/lib/shortcuts";
 
+/** The registry's key string ("mod+shift+w") in aria-keyshortcuts form ("Control+Shift+W"). */
+function ariaKeys(key: string) {
+  return key
+    .split("+")
+    .map((part) => (part === "mod" ? "Control" : part.length === 1 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+    .join("+");
+}
+
 /**
  * A tool-strip button: key cap plus label. The shortcut itself is registered
  * by the screen through useShortcut; this only shows it. `error` explains a
@@ -26,7 +34,7 @@ export function ToolButton({
       <button
         type="button"
         aria-pressed={!!selected}
-        aria-keyshortcuts={shortcut.toUpperCase()}
+        aria-keyshortcuts={ariaKeys(shortcut)}
         aria-invalid={error ? true : undefined}
         disabled={disabled}
         onClick={onClick}
