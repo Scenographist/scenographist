@@ -54,12 +54,17 @@ export const reviewLinkAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (state === "revoked") throw new ApiError(410, "This review link has been revoked", { state });
   if (state === "expired") throw new ApiError(410, "This review link has expired", { state });
   const isUnlock = segments[4] === "unlock" && segments.length === 5 && c.req.method === "POST";
+  let validUntil = link.expires_at ? Date.parse(link.expires_at) : null;
   if (link.password_hash && !isUnlock) {
     const grant = c.req.header("X-Review-Grant") ?? c.req.query("grant");
     if (!(await verifyGrant(c.env.SESSION_SECRET, link.id, grant)))
       throw new ApiError(401, "This review link needs a password", { passwordRequired: true });
+    // verifyGrant checked the link, integer deadline and HMAC before this read.
+    const grantDeadline = Number(grant!.split(".")[1]) * 1000;
+    validUntil = validUntil === null ? grantDeadline : Math.min(validUntil, grantDeadline);
   }
   c.set("review", {
+    validUntil,
     linkId: link.id,
     ownerId: link.user_id,
     sceneId: link.scene_id,

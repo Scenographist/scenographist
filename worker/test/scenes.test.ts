@@ -287,17 +287,11 @@ it("broadcasts to two hibernating connections and ignores reviewer writes", asyn
   });
   const b = res2.webSocket!;
   b.accept();
-  const readOnly = await sceneRequest(
-    env,
-    user.id,
-    scene.id,
-    "/live",
-    "GET",
-    undefined,
-    "drawn",
-    "review",
-    "reviewer",
-  );
+  const linkResponse = await requestAs(user, `/api/scenes/${scene.id}/review-links`, json("POST", { access: "view" }));
+  expect(linkResponse.status).toBe(201);
+  const { token } = await linkResponse.json() as { token: string };
+  const readOnly = await request(`/api/review/${token}/live`, { headers: { Upgrade: "websocket" } });
+  expect(readOnly.status).toBe(101);
   const reviewer = readOnly.webSocket!;
   reviewer.accept();
   reviewer.send(

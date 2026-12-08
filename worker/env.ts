@@ -86,6 +86,8 @@ export interface Variables {
 
 /** A reviewer reached through a review link; never a signed-in user. */
 export interface ReviewContext {
+  /** Authenticated HTTP lease; null means an unprotected link with no expiry. */
+  validUntil?: number | null;
   linkId: string;
   ownerId: string;
   sceneId: string;

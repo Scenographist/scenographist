@@ -72,6 +72,23 @@ npm run smoke:deployment -- https://OWNER_APPROVED_PRODUCTION_ORIGIN production
 
 Use `--secrets-file` only for an explicitly reviewed secret change/initial Worker. A read-scoped token passing preflight does not prove deployment write permission. CI does not contain such a token or a deploy trigger. GET-only smoke checks health's environment, anonymous API denial and the SPA; it does **not** register users, write data, call models, submit provider tasks or establish complete binding/provider functionality. Owner-approved authenticated preview acceptance is separate. Review error rates, queue state and resource telemetry before ending the change window.
 
+## Reviewer connections during rollout
+
+SceneGraph stores each review connection's authenticated link/grant deadline in
+its hibernation attachment and schedules the earliest expiry with its existing
+Durable Object alarm API. Owner connections do not acquire reviewer leases. No
+D1 migration or new binding is needed. After deploying the lease correction,
+legacy reviewer attachments without this metadata are closed and must reopen the
+link through HTTP authentication. Current unprotected links with no expiry remain
+unlimited; expired password grants can be unlocked again after reopening.
+
+Verify automatic idle expiry, revocation and removal of the open viewport on the
+authorized preview, including after hibernation. Scene deletion and the last
+reviewer leaving clear the deadline. Rolling back to code before this correction
+restores the expired-socket gap; account for that access-control behavior when
+choosing a rollback or forward fix. Local/runtime tests do not perform a remote
+rollout or establish account readiness.
+
 ## Database initialization and migration history
 
 Local migrations use `--local`; every remote command must name the binding/config/environment/account. Compare the reviewed migration digest and full filenames with the target's actual `d1_migrations` history. Two historical files have numeric prefix `0004`; fresh local application includes both, but renaming either could replay already-applied SQL. The preflight reports that collision as a warning and preserves both filenames. Never mark unknown remote history applied or renumber it without reconciliation.

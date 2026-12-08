@@ -83,10 +83,14 @@ export function ShareSheet({
   const [access, setAccess] = useState<"view" | "comment">("comment");
   const [expiry, setExpiry] = useState<keyof typeof EXPIRY>("7d");
   const [password, setPassword] = useState("");
-  const [copied, setCopied] = useState(false);
+  // null: not tried yet; "copied" after writeText resolves; "denied" when the
+  // browser refused or has no clipboard API.
+  const [clip, setClip] = useState<null | "copied" | "denied">(null);
+  const copied = clip === "copied";
   const [created, setCreated] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "working" | "failed">("idle");
   const [error, setError] = useState("");
+  const [createFailed, setCreateFailed] = useState(false);
 
   // Requests may finish after closing the sheet or choosing another scene.
   // Keep committed server changes, but never expose their token in a new scope.
@@ -95,10 +99,11 @@ export function ShareSheet({
   useLayoutEffect(() => {
     pending.current = false;
     setCreated(null);
-    setCopied(false);
+    setClip(null);
     setPassword("");
     setState("idle");
     setError("");
+    setCreateFailed(false);
     return () => { scope.current += 1; };
   }, [open, target]);
 
@@ -108,6 +113,7 @@ export function ShareSheet({
     const requestScope = scope.current;
     setState("working");
     setError("");
+    setCreateFailed(false);
     try {
       const res = await apiRequest("POST", `/api/scenes/${target}/review-links`, {
         access,
@@ -121,13 +127,11 @@ export function ShareSheet({
       const url = `${location.origin}${body.path}`;
       setCreated(url);
       setPassword("");
-      setCopied(false);
-      if (navigator.clipboard) await navigator.clipboard.writeText(url).then(() => {
-        if (scope.current === requestScope) setCopied(true);
-      }).catch(() => undefined);
+      await copy(url, requestScope);
     } catch (e) {
       if (scope.current !== requestScope) return;
       setState("failed");
+      setCreateFailed(true);
       setError(e instanceof Error ? e.message : "Could not create the link");
     } finally {
       if (scope.current === requestScope) {
@@ -136,12 +140,26 @@ export function ShareSheet({
       }
     }
   }
+  async function copy(url: string, requestScope = scope.current) {
+    setClip(null);
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (scope.current === requestScope) setClip(ok ? "copied" : "denied");
+  }
   async function revoke(id: string) {
     if (pending.current) return;
     pending.current = true;
     const requestScope = scope.current;
     setState("working");
     setError("");
+    setCreateFailed(false);
     try {
       await apiRequest("DELETE", `/api/review-links/${id}`);
       await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
@@ -256,7 +274,7 @@ export function ShareSheet({
             onClick={create}
             data-testid="share-create"
           >
-            {state === "working" ? "Creating…" : "Create link"}
+            {state === "working" ? "Creating link…" : createFailed ? "Retry" : "Create link"}
           </Button>
           {state === "failed" && (
             <p role="alert" className="text-sm text-destructive">
@@ -267,17 +285,23 @@ export function ShareSheet({
             <div className="space-y-1 rounded border p-2">
               <p className="text-xs text-muted-foreground">{copied ? "Copied. This is the only time the link is shown." : "Link created. Copy or select it before closing this sheet."}</p>
               <div className="flex gap-2">
-                <Input aria-label="Created review link" readOnly value={created} data-testid="share-url" />
-                <Button variant="outline" onClick={() => {
-                  const requestScope = scope.current;
-                  setCopied(false);
-                  if (navigator.clipboard) void navigator.clipboard.writeText(created).then(() => {
-                    if (scope.current === requestScope) setCopied(true);
-                  }).catch(() => undefined);
-                }}>
+                <Input
+                  aria-label="Created review link"
+                  readOnly
+                  value={created}
+                  data-testid="share-url"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.currentTarget.select()}
+                />
+                <Button variant="outline" onClick={() => void copy(created)}>
                   Copy
                 </Button>
               </div>
+              {clip === "denied" && (
+                <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                  The browser blocked clipboard access. Click the link to select it, then copy it with ⌘C or Ctrl+C.
+                </p>
+              )}
             </div>
           )}
         </div>

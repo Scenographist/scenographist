@@ -1,0 +1,39 @@
+# Takes and command rail
+
+Design reconciliation notes for Takes and the command rail. The wider record is `docs/design-reconciliation.md`.
+
+## State of the design (2026-12-08)
+
+Takes now show which action is running on which take, disable every row action
+until it settles, and on failure name the action, the take and the server's
+reason with Retry and Dismiss. Rename stays open with the typed name until the
+server accepts it; an empty name is refused before any request. Copy link
+reports success only after the clipboard write resolves and otherwise leaves a
+selectable link. Tree rows are keyboard-focusable (↑ ↓ move the focused take),
+the first take of a branch names its parent, and Restore on the current take and
+Approve on the approved take are off with visible reasons. The contact sheet
+shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
+selected that explains why it is off; Compare has compact A/B pickers, a
+difference count, an overlay colour legend and Home/End on the wipe.
+
+The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a
+picker, then cancels planning (a late response is ignored), then clears the card.
+A failed propose keeps the text and the previous card (labelled as kept) and
+offers Retry with the same body; Apply always sends the instruction that produced
+the card. The card counts the selection, labels free local edits against
+credit-priced regeneration and explains the dashed ghosts. A rail console row
+opens the take it saved, and its undo says it reverts only that command.
+
+Deliberate differences from the prototype, kept because of existing bindings:
+
+- Restore take stays palette-only: the prototype's ⇧R is Blockout's ramp tool.
+  W (wipe), C (contact sheet), V (viewport), D (compare) and N (rename) are Studio
+  or rail keys, so Takes uses B (branch), A (approve), L (copy link), F2 (rename)
+  and ↑ ↓, registered only while the panel shows the tree. Save take keeps ⇧T.
+- ⌘/Ctrl+Enter to apply is handled inside the rail, because the New scene sheet
+  registers it globally; the palette lists "Command rail: apply selected".
+- "Undo last command only" is palette-only; ⌘Z is left for the editor's undo.
+- Restore makes the saved snapshot the working scene and marks it Current; only
+  Branch saves a new take. The panel says so rather than repeating the
+  prototype's "restore creates a new take".
+- Compare counts differences between the two snapshots, not operations.

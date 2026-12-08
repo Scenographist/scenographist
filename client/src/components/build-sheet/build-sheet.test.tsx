@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
-import { BuildSheet, type Sheet } from "./BuildSheet";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { BuildSheet, type ReadySheet, type Sheet } from "./BuildSheet";
 import { formatMillimetres } from "@/lib/units";
+import { handleShortcut, registerShortcut } from "@/lib/shortcuts";
+import { lengthInput } from "@shared/units";
 
 afterEach(() => {
   cleanup();
@@ -52,7 +54,7 @@ it("shows the sheet with title block, unchecked marks and a working Copy", async
   await screen.findByTestId("build-sheet");
   expect(screen.getByLabelText("Title block").textContent).toContain("1:20");
   expect(screen.getByText("unchecked *")).toBeTruthy();
-  expect(screen.getByText("Solid (STEP)").getAttribute("href")).toMatch(/\.step$/);
+  expect(screen.getByRole("button", { name: "Solid (STEP)" })).toHaveProperty("disabled", false);
   fireEvent.click(screen.getByText("Copy"));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(ready.state === "ready" ? ready.piece.sourceText : ""));
 });
@@ -111,4 +113,155 @@ it("keeps a delayed dimension check attached to its original object", async () =
   await waitFor(() => expect(client.getQueryData(["/api/scenes", "s", "objects", "p", "build-sheet"])).toMatchObject({ uncheckedCount: 0 }));
   expect(screen.getByText("Build sheet · Other platform")).toBeTruthy();
   expect(client.getQueryData(["/api/scenes", "s", "objects", "q", "build-sheet"])).toMatchObject({ object: { id: "q" }, uncheckedCount: 1 });
+});
+
+function withShortcuts() {
+  window.addEventListener("keydown", handleShortcut);
+  return () => window.removeEventListener("keydown", handleShortcut);
+}
+
+it("shows the certification limits next to the title block and dimension checks", async () => {
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  // The note sits in the title block's frame, just below its definition list.
+  expect(screen.getByLabelText("Title block").parentElement?.textContent).toContain("Not structurally certified · not fabrication-approved");
+  expect(screen.getByText(/A check records that a person measured the value/)).toBeTruthy();
+});
+
+it("explains the empty sheet and switches pieces from the in-sheet picker", async () => {
+  const onSelectPiece = vi.fn();
+  const pieces = [ready.object, { ...ready.object, id: "g", name: "Generated arch", provenance: "visual only" as const }];
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <BuildSheet sceneId="s" objectId={null} pieces={pieces} onSelectPiece={onSelectPiece} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("No piece selected")).toBeTruthy();
+  expect(screen.getByText(/Build sheets exist only for exact or parametric pieces/)).toBeTruthy();
+  const picker = screen.getByLabelText("Piece") as HTMLSelectElement;
+  expect(Array.from(picker.options).map((o) => o.textContent)).toEqual([
+    "Choose a piece",
+    "Stepped platform A · exact",
+    "Generated arch · visual only",
+  ]);
+  const off = withShortcuts();
+  try {
+    fireEvent.keyDown(document.body, { key: "p" });
+    expect(document.activeElement).toBe(picker);
+  } finally { off(); }
+  fireEvent.change(picker, { target: { value: "g" } });
+  expect(onSelectPiece).toHaveBeenCalledWith("g");
+});
+
+it("labels the row being saved, then offers Retry on the failed row with the same request", async () => {
+  let fail!: (response: Response) => void;
+  const bodies: Array<{ url: string; body: string }> = [];
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    bodies.push({ url, body: String(init?.body) });
+    return bodies.length === 1
+      ? new Promise<Response>((resolve) => { fail = resolve; })
+      : Promise.resolve(Response.json({ ...ready, uncheckedCount: 0, dimensions: [{ ...(ready as ReadySheet).dimensions[0], checked: true, checkedAt: "2026-12-08T00:00:00Z" }] }));
+  }));
+  fireEvent.click(screen.getByLabelText("Overall width checked"));
+  expect((await screen.findByRole("status")).textContent).toBe("saving…");
+  await act(async () => { fail(Response.json({ error: "Revision changed" }, { status: 409 })); });
+  expect(await screen.findByText("save failed · still unchecked")).toBeTruthy();
+  expect(screen.getByText("unchecked *")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry Overall width check" }));
+  await waitFor(() => expect(screen.queryByText("save failed · still unchecked")).toBeNull());
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+  expect(bodies[0].url).toContain("/objects/p/build-sheet/dimensions/overall_width");
+  await waitFor(() => expect(screen.getByText(/checked 2026-12-08/)).toBeTruthy());
+});
+
+it("cancels the rebuild form back to the Rebuild button and derives riser and tread from steps", async () => {
+  mount({ state: "blocked", reason: "generated, visual only", object: { ...ready.object, provenance: "visual only" } });
+  await screen.findByTestId("build-sheet-blocked");
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild as exact geometry" }));
+  expect(screen.getByLabelText("Number of steps")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Derive riser and tread from steps" }));
+  expect(screen.getByLabelText("Riser height (m)")).toHaveProperty("value", lengthInput(1 / 3, "metric"));
+  expect(screen.getByLabelText("Tread depth (m)")).toHaveProperty("value", lengthInput(1, "metric"));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByLabelText("Number of steps")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rebuild as exact geometry" })));
+});
+
+it("keeps the form values and shows the server reason when a rebuild is refused", async () => {
+  mount({ state: "blocked", reason: "generated, visual only", object: { ...ready.object, provenance: "visual only" } });
+  await screen.findByTestId("build-sheet-blocked");
+  fireEvent.click(screen.getByText("Rebuild as exact geometry"));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Invalid parameters", details: [{ message: "riser too tall" }] }, { status: 400 })));
+  fireEvent.change(screen.getByLabelText("Number of steps"), { target: { value: "5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Replace with exact stepped platform" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Invalid parameters: riser too tall");
+  expect(screen.getByLabelText("Number of steps")).toHaveProperty("value", "5");
+});
+
+it("shows a per-format exporting state, then Export failed with Retry that keeps the sheet", async () => {
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  const createObjectURL = vi.fn(() => "blob:sheet");
+  const saved = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  onTestFinished(() => { Object.assign(URL, { createObjectURL: saved.create, revokeObjectURL: saved.revoke }); click.mockRestore(); });
+  let respond!: (response: Response) => void;
+  const fetcher = vi.fn((url: string) => {
+    void url;
+    return new Promise<Response>((resolve) => { respond = resolve; });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  fireEvent.click(screen.getByRole("button", { name: "Solid (STEP)" }));
+  const busy = screen.getByRole("button", { name: "Exporting Solid (STEP)…" });
+  expect(busy).toHaveProperty("disabled", true);
+  expect(screen.getByRole("status").textContent).toBe("Exporting Solid (STEP)…");
+  expect(fetcher.mock.calls[0][0]).toMatch(/\/objects\/p\/build-sheet\.step$/);
+  await act(async () => { respond(Response.json({ error: "STEP writer unavailable" }, { status: 503 })); });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Export failed: Solid (STEP). STEP writer unavailable");
+  expect(screen.getByTestId("build-sheet")).toBeTruthy();
+  expect(createObjectURL).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry Solid (STEP)" }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await act(async () => { respond(new Response("ISO-10303-21;", { headers: { "Content-Disposition": 'attachment; filename="platform.step"' } })); });
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Solid (STEP)" })).toHaveProperty("disabled", false);
+});
+
+it("copies the parametric source with Y but not while typing", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.assign(navigator, { clipboard: { writeText } });
+  mount(ready);
+  await screen.findByTestId("build-sheet");
+  const off = withShortcuts();
+  const input = document.createElement("input");
+  document.body.appendChild(input);
+  try {
+    fireEvent.keyDown(input, { key: "y" });
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "y" });
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+  } finally { off(); input.remove(); }
+});
+
+it("opens a blocked sheet and a failed export over Blockout, whose Shift+R ramp key stays registered", async () => {
+  // Studio opens the sheet in Blockout mode; the registry throws on a second command for one key.
+  const off = registerShortcut({ id: "blockout-tool-ramp", label: "Ramp", key: "shift+r", run: () => {} });
+  try {
+    mount({ state: "blocked", reason: "generated, visual only", object: { ...ready.object, provenance: "visual only" } });
+    await screen.findByTestId("build-sheet-blocked");
+    cleanup();
+    mount(ready);
+    await screen.findByTestId("build-sheet");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "PDF writer unavailable" }, { status: 503 })));
+    fireEvent.click(screen.getByRole("button", { name: "Drawing (PDF)" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Export failed: Drawing (PDF)");
+  } finally { off(); }
 });

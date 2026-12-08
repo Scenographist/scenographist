@@ -36,7 +36,10 @@ export function takeLink(sceneId: string, takeId: string) {
   return `${location.origin}/studio/${sceneId}?take=${encodeURIComponent(takeId)}`;
 }
 
-/** Depth-first order with a branch column: the first child continues the line. */
+/**
+ * Depth-first order with a branch column: the first child continues the line.
+ * A later child starts a branch and names the take it branches from.
+ */
 export function takeTree(takes: Take[]) {
   const children = new Map<string | null, Take[]>();
   for (const t of takes) {
@@ -44,10 +47,12 @@ export function takeTree(takes: Take[]) {
     list.push(t);
     children.set(t.parentTakeId, list);
   }
-  const out: { take: Take; column: number }[] = [];
+  const byId = new Map(takes.map((t) => [t.id, t]));
+  const out: { take: Take; column: number; branchFrom?: Take }[] = [];
   const walk = (parent: string | null, column: number) => {
     (children.get(parent) ?? []).forEach((take, i) => {
-      out.push({ take, column: column + (i > 0 ? 1 : 0) });
+      const from = i > 0 && parent ? byId.get(parent) : undefined;
+      out.push({ take, column: column + (i > 0 ? 1 : 0), ...(from ? { branchFrom: from } : {}) });
       walk(take.id, column + (i > 0 ? 1 : 0));
     });
   };
@@ -111,6 +116,7 @@ function Tile({ take, selected, onToggle }: { take: Take; selected?: boolean; on
       type="button"
       onClick={onToggle}
       aria-pressed={selected}
+      aria-label={`Take ${take.number} · ${take.name}${take.current ? ", current" : ""}${take.approved ? ", approved" : ""}`}
       className={`border text-left text-[11px] font-mono ${selected ? "border-primary ring-1 ring-primary" : ""}`}
     >
       {take.thumbnailUrl ? (
@@ -126,22 +132,29 @@ function Tile({ take, selected, onToggle }: { take: Take; selected?: boolean; on
           Rendering…
         </div>
       )}
-      <span className="block p-1">
-        Take {take.number} · {take.name}
+      <span className="flex flex-wrap items-center gap-1 p-1">
+        <span>
+          Take {take.number} · {take.name}
+        </span>
+        {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
+        {take.approved && <StatusLabel>Approved</StatusLabel>}
       </span>
     </button>
   );
 }
 
+/** Overlay tint per kind of difference; the legend uses the same values. */
+export const differenceColours: Record<TakeDifference["kind"], number> = {
+  moved: 0xe9c97c,
+  resized: 0x7cc4e9,
+  swapped: 0xc97ce9,
+  added: 0x88e9bd,
+  removed: 0xe97c7c,
+};
+const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
+
 /** Tint the objects that differ between the two takes. */
 function tintExtras(diff: TakeDifference[]): ViewportExtras {
-  const colours: Record<TakeDifference["kind"], number> = {
-    moved: 0xe9c97c,
-    resized: 0x7cc4e9,
-    swapped: 0xc97ce9,
-    added: 0x88e9bd,
-    removed: 0xe97c7c,
-  };
   return ({ roots }) => {
     for (const d of diff) {
       const root = roots.get(d.objectId);
@@ -151,7 +164,7 @@ function tintExtras(diff: TakeDifference[]): ViewportExtras {
         const material = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
         if (material?.emissive) {
           mesh.material = material.clone();
-          (mesh.material as THREE.MeshStandardMaterial).emissive.setHex(colours[d.kind]);
+          (mesh.material as THREE.MeshStandardMaterial).emissive.setHex(differenceColours[d.kind]);
           (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.6;
         }
       });
@@ -167,7 +180,53 @@ function differenceValue(d: TakeDifference) {
   return "";
 }
 
-export function Compare({ a, b, scene }: { a: Take; b: Take; scene: Scene }) {
+/** A compact take picker for one side of Compare; the other side's take is disabled. */
+function SidePicker({
+  side,
+  value,
+  other,
+  takes,
+  onChange,
+}: {
+  side: "A" | "B";
+  value: string;
+  other: string;
+  takes: Take[];
+  onChange: (id: string) => void;
+}) {
+  return (
+    <label className="inline-flex items-center gap-1">
+      <span className="text-muted-foreground">{side}</span>
+      <select
+        aria-label={`Take ${side}`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-7 rounded-sm border bg-background px-1 font-mono text-xs"
+      >
+        {takes.map((t) => (
+          <option key={t.id} value={t.id} disabled={t.id === other}>
+            Take {t.number} · {t.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function Compare({
+  a,
+  b,
+  scene,
+  takes,
+  onPair,
+}: {
+  a: Take;
+  b: Take;
+  scene: Scene;
+  /** With takes and onPair, Compare shows A and B pickers to change the pair in place. */
+  takes?: Take[];
+  onPair?: (a: string, b: string) => void;
+}) {
   const [mode, setMode] = useState<"wipe" | "overlay">("wipe"),
     [split, setSplit] = useState(50);
   const left = useTake(a.id),
@@ -178,14 +237,30 @@ export function Compare({ a, b, scene }: { a: Take; b: Take; scene: Scene }) {
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
   const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
-  if (!left.data?.snapshot || !right.data?.snapshot) return <p role="status">Loading takes…</p>;
+  const pickers =
+    takes && onPair ? (
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <SidePicker side="A" value={a.id} other={b.id} takes={takes} onChange={(id) => onPair(id, b.id)} />
+        <span aria-hidden>→</span>
+        <SidePicker side="B" value={b.id} other={a.id} takes={takes} onChange={(id) => onPair(a.id, id)} />
+      </div>
+    ) : null;
+  if (!left.data?.snapshot || !right.data?.snapshot)
+    return (
+      <section aria-label="Compare takes" className="space-y-2">
+        {pickers}
+        <p role="status">Loading takes…</p>
+      </section>
+    );
   const drag = (e: React.PointerEvent) => {
     const rect = box.current!.getBoundingClientRect();
     setSplit(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)));
   };
+  const differences = diff.data?.differences;
   return (
     <section aria-label="Compare takes" className="space-y-2">
-      <div className="flex gap-1 text-xs">
+      {pickers}
+      <div className="flex flex-wrap items-center gap-1 text-xs">
         <span className="mr-2">
           Take {a.number} ↔ Take {b.number}
         </span>
@@ -218,6 +293,8 @@ export function Compare({ a, b, scene }: { a: Take; b: Take; scene: Scene }) {
               onKeyDown={(e) => {
                 if (e.key === "ArrowLeft") setSplit((v) => Math.max(0, v - 5));
                 if (e.key === "ArrowRight") setSplit((v) => Math.min(100, v + 5));
+                if (e.key === "Home") setSplit(0);
+                if (e.key === "End") setSplit(100);
               }}
             />
           </>
@@ -225,14 +302,35 @@ export function Compare({ a, b, scene }: { a: Take; b: Take; scene: Scene }) {
           <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} extras={extras} />
         )}
       </div>
+      {mode === "overlay" && (
+        <ul aria-label="Overlay colours" className="flex flex-wrap gap-3 text-[11px]">
+          {(Object.keys(differenceColours) as TakeDifference["kind"][]).map((kind) => (
+            <li key={kind} className="inline-flex items-center gap-1">
+              <span
+                aria-hidden
+                data-kind={kind}
+                className="inline-block h-2.5 w-2.5 rounded-sm"
+                style={{ background: hex(differenceColours[kind]) }}
+              />
+              {kind}
+            </li>
+          ))}
+        </ul>
+      )}
+      {differences && (
+        <p className="text-xs text-muted-foreground">
+          {differences.length} {differences.length === 1 ? "difference" : "differences"} from Take {a.number} to Take{" "}
+          {b.number}
+        </p>
+      )}
       <table className="w-full text-xs font-mono" aria-label="Differences">
         <tbody>
-          {diff.data?.differences.length === 0 && (
+          {differences?.length === 0 && (
             <tr>
               <td className="text-muted-foreground">No differences.</td>
             </tr>
           )}
-          {diff.data?.differences.map((d, i) => (
+          {differences?.map((d, i) => (
             <tr key={i} className="border-t">
               <td className="py-1 pr-2 capitalize">{d.kind}</td>
               <td className="pr-2">{d.name}</td>
@@ -246,6 +344,42 @@ export function Compare({ a, b, scene }: { a: Take; b: Take; scene: Scene }) {
       </table>
     </section>
   );
+}
+
+type ActionKind = "save" | "restore" | "branch" | "approve" | "rename";
+interface TakeRequest {
+  kind: ActionKind;
+  method: string;
+  path: string;
+  body?: unknown;
+  /** The take the action is on; none for Save. */
+  take: Pick<Take, "id" | "number"> | null;
+}
+const pendingVerb: Record<ActionKind, string> = {
+  save: "Saving a take",
+  restore: "Restoring",
+  branch: "Branching from",
+  approve: "Approving",
+  rename: "Renaming",
+};
+const noun: Record<ActionKind, string> = {
+  save: "Save",
+  restore: "Restore",
+  branch: "Branch",
+  approve: "Approve",
+  rename: "Rename",
+};
+
+/** "422: {"error":"…"}" from apiRequest → the server's reason. */
+export function serverReason(e: Error) {
+  const text = e.message.replace(/^\d{3}:\s*/, "");
+  try {
+    const body = JSON.parse(text) as { error?: unknown };
+    if (typeof body.error === "string" && body.error) return body.error;
+  } catch {
+    // Not JSON: keep the plain text.
+  }
+  return text || "request failed";
 }
 
 export function TakesPanel({
@@ -265,12 +399,16 @@ export function TakesPanel({
   const [view, setView] = useState<"tree" | "sheet">("tree"),
     [focus, setFocus] = useState<string | null>(initialTakeId ?? null),
     [picked, setPicked] = useState<string[]>([]),
+    [comparing, setComparing] = useState<[string, string] | null>(null),
     [renaming, setRenaming] = useState<string | null>(null),
-    [error, setError] = useState(""),
+    [renameValue, setRenameValue] = useState(""),
+    [renameError, setRenameError] = useState(""),
+    [failure, setFailure] = useState<{ request: TakeRequest; reason: string } | null>(null),
+    [link, setLink] = useState<{ take: Take; url: string; copied: boolean } | null>(null),
     [rendering, setRendering] = useState<string | null>(null);
   useEffect(() => {
-    if (initialTakeId) setFocus(initialTakeId);
-  }, [initialTakeId]);
+    if (open && initialTakeId) setFocus(initialTakeId);
+  }, [initialTakeId, open]);
   const refresh = () =>
     client.invalidateQueries({
       predicate: (q) =>
@@ -278,39 +416,124 @@ export function TakesPanel({
         (q.queryKey[0] === key[0] || q.queryKey[0] === `/api/scenes/${scene.id}`),
     });
   const action = useMutation({
-    mutationFn: async ({ method, path, body }: { method: string; path: string; body?: unknown }) =>
-      (await apiRequest(method, path, body ?? {})).json(),
-    onSuccess: () => {
-      setError("");
+    mutationFn: async ({ method, path, body }: TakeRequest) => (await apiRequest(method, path, body ?? {})).json(),
+    onSuccess: (_data, request) => {
+      setFailure(null);
+      if (request.kind === "rename") {
+        setRenaming(null);
+        setRenameError("");
+      }
       void refresh();
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error, request) => {
+      const reason = serverReason(e);
+      if (request.kind === "rename")
+        setRenameError(`Rename failed: ${reason}. Your typed name is kept; Save to retry or Cancel.`);
+      else setFailure({ request, reason });
+      // A branch can fail after its restore landed: reload so the markers shown are the server's.
+      void refresh();
+    },
   });
+  const pending = action.isPending;
   const takes = list.data?.takes ?? [];
+  const tree = takeTree(takes);
   const focused = takes.find((t) => t.id === focus) ?? takes.find((t) => t.current);
-  const run = (path: string, body?: unknown, method = "POST") => action.mutate({ method, path, body });
-  // Palette entries for the panel's actions, on the focused take.
+  const send = (request: TakeRequest) => {
+    if (action.isPending) return;
+    setFailure(null);
+    action.mutate(request);
+  };
+  const save = () => send({ kind: "save", method: "POST", path: `/api/scenes/${scene.id}/takes`, take: null });
+  const takeAction = (kind: "restore" | "branch" | "approve", take: Take) =>
+    send({ kind, method: "POST", path: `/api/takes/${take.id}/${kind}`, take });
+  const startRename = (take: Take) => {
+    setRenaming(take.id);
+    setRenameValue(take.name);
+    setRenameError("");
+  };
+  const saveRename = (take: Take) => {
+    const name = renameValue.trim();
+    if (!name) return setRenameError("A take needs a name.");
+    send({ kind: "rename", method: "PATCH", path: `/api/takes/${take.id}`, body: { name }, take });
+  };
+  const copyLink = async (take: Take) => {
+    const url = takeLink(scene.id, take.id);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("No clipboard");
+      await navigator.clipboard.writeText(url);
+      setLink({ take, url, copied: true });
+    } catch {
+      setLink({ take, url, copied: false });
+    }
+  };
+  const why = (kind: "restore" | "approve", take: Take) =>
+    kind === "restore" ? (take.current ? "Already the current take" : "") : take.approved ? "Already approved" : "";
+  const moveFocus = (step: number) => {
+    if (!tree.length) return;
+    const at = tree.findIndex((r) => r.take.id === focused?.id);
+    const next = tree[Math.max(0, Math.min(tree.length - 1, (at < 0 ? 0 : at) + step))].take;
+    setFocus(next.id);
+    document.querySelector<HTMLElement>(`[data-take-row="${next.id}"]`)?.focus();
+  };
+  // Palette entries and keys for the panel's actions, on the focused take.
+  // Keys are registered only while the panel is open, and the focused-take
+  // actions only in the tree, where the focused take and its rename field are
+  // shown. ⇧R (restore in the design) is Blockout's ramp tool, so restore stays
+  // palette-only.
   useEffect(() => {
     if (!open || !focused) return;
+    const idle = () => !pending;
     const off = [
-      registerShortcut({ id: "takes-save", label: "Takes: save a take", key: "shift+t", run: () => run(`/api/scenes/${scene.id}/takes`) }),
-      registerShortcut({ id: "takes-restore", label: `Takes: restore Take ${focused.number}`, key: "", run: () => run(`/api/takes/${focused.id}/restore`) }),
-      registerShortcut({ id: "takes-branch", label: `Takes: branch from Take ${focused.number}`, key: "", run: () => run(`/api/takes/${focused.id}/branch`) }),
-      registerShortcut({ id: "takes-approve", label: `Takes: approve Take ${focused.number}`, key: "", run: () => run(`/api/takes/${focused.id}/approve`) }),
-      registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "", run: () => setRenaming(focused.id) }),
-      registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "", run: () => void navigator.clipboard?.writeText(takeLink(scene.id, focused.id)) }),
+      registerShortcut({ id: "takes-save", label: "Takes: save a take", key: "shift+t", run: save, enabled: idle }),
     ];
+    if (view === "tree")
+      off.push(
+        registerShortcut({
+          id: "takes-restore",
+          label: `Takes: restore Take ${focused.number}`,
+          key: "",
+          run: () => takeAction("restore", focused),
+          enabled: () => idle() && !why("restore", focused),
+        }),
+        registerShortcut({ id: "takes-branch", label: `Takes: branch from Take ${focused.number}`, key: "b", run: () => takeAction("branch", focused), enabled: idle }),
+        registerShortcut({
+          id: "takes-approve",
+          label: `Takes: approve Take ${focused.number}`,
+          key: "a",
+          run: () => takeAction("approve", focused),
+          enabled: () => idle() && !why("approve", focused),
+        }),
+        registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
+        registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
+        registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
+        registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
+      );
     return () => off.forEach((fn) => fn());
-  }, [open, focused?.id, focused?.number, scene.id]);
+  }, [open, focused?.id, focused?.number, focused?.current, focused?.approved, scene.id, pending, view, tree.length]);
   const missing = takes.find((t) => !t.thumbnailKey && t.id !== rendering);
   useEffect(() => {
     if (open && !rendering && missing) setRendering(missing.id);
   }, [open, rendering, missing?.id]);
   const renderingTake = takes.find((t) => t.id === rendering);
-  const pair = picked.length === 2 ? picked.map((id) => takes.find((t) => t.id === id)!) : null;
+  const byId = (id: string) => takes.find((t) => t.id === id);
+  const pair = comparing && byId(comparing[0]) && byId(comparing[1]) ? [byId(comparing[0])!, byId(comparing[1])!] : null;
+  const compareWhy =
+    picked.length === 2
+      ? ""
+      : takes.length === 1
+        ? "Compare needs two takes; this scene has one."
+        : `Select exactly two takes to compare (${picked.length} selected).`;
+  const pendingRequest = pending ? action.variables : undefined;
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[720px] sm:max-w-[720px] overflow-auto font-mono">
+      <SheetContent
+        side="right"
+        className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
+        // Escape in the rename field cancels the rename; it must not also close the panel.
+        onEscapeKeyDown={(e) => {
+          if ((e.target as Partial<HTMLElement> | null)?.closest?.("[data-rename-field]")) e.preventDefault();
+        }}
+      >
         <SheetHeader>
           <SheetTitle>Takes</SheetTitle>
         </SheetHeader>
@@ -325,23 +548,59 @@ export function TakesPanel({
             }}
           />
         )}
-        <div className="flex gap-1 my-3">
+        <div className="flex flex-wrap gap-1 my-3">
           <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} onClick={() => setView("tree")}>
             Tree
           </Button>
           <Button size="sm" variant={view === "sheet" ? "secondary" : "ghost"} onClick={() => setView("sheet")}>
             Contact sheet
           </Button>
-          <Button size="sm" className="ml-auto" disabled={action.isPending} onClick={() => run(`/api/scenes/${scene.id}/takes`)}>
+          <Button size="sm" className="ml-auto" disabled={pending} onClick={save}>
             Save take <kbd className="ml-2">⇧T</kbd>
           </Button>
         </div>
-        {error && (
-          <p role="alert" className="text-xs text-destructive mb-2">
-            {error}
+        {failure && (
+          <div role="alert" className="text-xs text-destructive mb-2 border border-destructive/40 p-2 space-y-1">
+            <p>
+              {noun[failure.request.kind]} failed
+              {failure.request.take ? ` for Take ${failure.request.take.number}` : ""}: {failure.reason}.
+              {failure.request.kind === "branch"
+                ? " The list has been reloaded from the server."
+                : " Names, markers and your selection are unchanged."}
+            </p>
+            <div className="flex gap-1">
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => send(failure.request)}>
+                Retry
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setFailure(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+        {pendingRequest && (
+          <p role="status" className="text-xs">
+            {pendingVerb[pendingRequest.kind]}
+            {pendingRequest.take ? ` Take ${pendingRequest.take.number}` : ""}…
           </p>
         )}
-        {action.isPending && <p role="status" className="text-xs">Working…</p>}
+        {link &&
+          (link.copied ? (
+            <p role="status" className="text-xs text-muted-foreground mb-2">
+              Link to Take {link.take.number} copied.
+            </p>
+          ) : (
+            <div className="text-xs mb-2 space-y-1">
+              <p role="alert">Clipboard denied. Select the link and copy it yourself:</p>
+              <Input
+                readOnly
+                aria-label={`Link to Take ${link.take.number}`}
+                value={link.url}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-7 text-xs"
+              />
+            </div>
+          ))}
         {list.isLoading ? (
           <p role="status">Loading takes…</p>
         ) : list.error ? (
@@ -353,70 +612,130 @@ export function TakesPanel({
                 <p>This scene has one take.</p>
                 <p className="text-muted-foreground">
                   Save a take before trying an option; restore or branch from any take later. Assets are stored
-                  once, so a take costs almost nothing.
+                  once, so a take costs almost nothing. Compare needs two takes.
                 </p>
               </div>
             )}
+            <p className="text-[11px] text-muted-foreground mb-2">
+              Restore puts a saved snapshot back as the working scene and marks it Current; Branch does the same and
+              saves a new take from it. No take is deleted. This is not a general editor undo. ↑ ↓ move between takes.
+            </p>
             <ol className="space-y-2" aria-label="Take tree">
-              {takeTree(takes).map(({ take, column }) => (
-                <li
-                  key={take.id}
-                  style={{ marginLeft: column * 24 }}
-                  className={`border p-2 flex gap-3 ${focused?.id === take.id ? "border-primary" : ""}`}
-                  onClick={() => setFocus(take.id)}
-                >
-                  {take.thumbnailUrl ? (
-                    <img alt="" src={take.thumbnailUrl} className="w-24 aspect-[8/5] object-cover" />
-                  ) : (
-                    <div className="w-24 aspect-[8/5] bg-muted" />
-                  )}
-                  <div className="flex-1 min-w-0 text-xs space-y-1">
-                    <div className="flex items-center gap-2">
-                      {renaming === take.id ? (
-                        <Input
-                          autoFocus
-                          aria-label="Take name"
-                          defaultValue={take.name}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              run(`/api/takes/${take.id}`, { name: e.currentTarget.value }, "PATCH");
-                              setRenaming(null);
-                            }
-                            if (e.key === "Escape") setRenaming(null);
-                          }}
-                        />
-                      ) : (
-                        <strong>
-                          Take {take.number} · {take.name}
-                        </strong>
+              {tree.map(({ take, column, branchFrom }) => {
+                const restoreWhy = why("restore", take),
+                  approveWhy = why("approve", take);
+                return (
+                  <li
+                    key={take.id}
+                    style={{ marginLeft: column * 24 }}
+                    className={`border p-2 flex gap-3 ${focused?.id === take.id ? "border-primary" : ""}`}
+                    onClick={() => setFocus(take.id)}
+                  >
+                    {take.thumbnailUrl ? (
+                      <img alt="" src={take.thumbnailUrl} className="w-24 aspect-[8/5] object-cover" />
+                    ) : (
+                      <div className="w-24 aspect-[8/5] bg-muted" />
+                    )}
+                    <div className="flex-1 min-w-0 text-xs space-y-1">
+                      {branchFrom && (
+                        <p className="text-muted-foreground">↳ branch from Take {branchFrom.number}</p>
                       )}
-                      {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
-                      {take.approved && <StatusLabel>Approved</StatusLabel>}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {renaming === take.id ? (
+                          <span className="flex flex-wrap items-center gap-1">
+                            <Input
+                              autoFocus
+                              data-rename-field
+                              aria-label="Take name"
+                              value={renameValue}
+                              aria-invalid={!!renameError}
+                              aria-describedby={renameError ? `rename-error-${take.id}` : undefined}
+                              onChange={(e) => {
+                                setRenameValue(e.target.value);
+                                setRenameError("");
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  saveRename(take);
+                                }
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setRenaming(null);
+                                }
+                              }}
+                              className="h-7 w-48 text-xs"
+                            />
+                            <Button size="sm" variant="outline" disabled={pending} onClick={() => saveRename(take)}>
+                              Save
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setRenaming(null)}>
+                              Cancel
+                            </Button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-take-row={take.id}
+                            aria-current={focused?.id === take.id ? "true" : undefined}
+                            onClick={() => setFocus(take.id)}
+                            className="font-bold text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
+                          >
+                            Take {take.number} · {take.name}
+                          </button>
+                        )}
+                        {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
+                        {take.approved && <StatusLabel>Approved</StatusLabel>}
+                      </div>
+                      {renaming === take.id && renameError && (
+                        <p id={`rename-error-${take.id}`} role="alert" className="text-destructive">
+                          {renameError}
+                        </p>
+                      )}
+                      <p className="text-muted-foreground">
+                        {take.author} · {new Date(take.createdAt).toLocaleString()}
+                      </p>
+                      <p>{take.summary}</p>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending || !!restoreWhy}
+                          aria-describedby={restoreWhy ? `restore-why-${take.id}` : undefined}
+                          onClick={() => takeAction("restore", take)}
+                        >
+                          Restore
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={pending} onClick={() => takeAction("branch", take)}>
+                          Branch from here <kbd className="ml-1 text-muted-foreground">B</kbd>
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={pending} onClick={() => startRename(take)}>
+                          Rename <kbd className="ml-1 text-muted-foreground">F2</kbd>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending || !!approveWhy}
+                          aria-describedby={approveWhy ? `approve-why-${take.id}` : undefined}
+                          onClick={() => takeAction("approve", take)}
+                        >
+                          Approve <kbd className="ml-1 text-muted-foreground">A</kbd>
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => void copyLink(take)}>
+                          Copy link <kbd className="ml-1 text-muted-foreground">L</kbd>
+                        </Button>
+                      </div>
+                      {(restoreWhy || approveWhy) && (
+                        <p className="text-muted-foreground">
+                          {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}
+                          {approveWhy && <span id={`approve-why-${take.id}`}>Approve is off · {approveWhy}.</span>}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-muted-foreground">
-                      {take.author} · {new Date(take.createdAt).toLocaleString()}
-                    </p>
-                    <p>{take.summary}</p>
-                    <div className="flex flex-wrap gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => run(`/api/takes/${take.id}/restore`)}>
-                        Restore
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => run(`/api/takes/${take.id}/branch`)}>
-                        Branch from here
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setRenaming(take.id)}>
-                        Rename
-                      </Button>
-                      <Button size="sm" variant="ghost" disabled={take.approved} onClick={() => run(`/api/takes/${take.id}/approve`)}>
-                        Approve
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard?.writeText(takeLink(scene.id, take.id))}>
-                        Copy link
-                      </Button>
-                    </div>
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ol>
           </>
         ) : (
@@ -424,21 +743,58 @@ export function TakesPanel({
             <p className="text-xs text-muted-foreground">
               Every tile is rendered from the same camera at {THUMB.width} × {THUMB.height}. Select two to compare.
             </p>
-            <div className="grid grid-cols-3 gap-2" aria-label="Contact sheet">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" aria-label="Contact sheet">
               {takes.map((take) => (
                 <Tile
                   key={take.id}
                   take={take}
                   selected={picked.includes(take.id)}
                   onToggle={() =>
-                    setPicked((ids) =>
-                      ids.includes(take.id) ? ids.filter((x) => x !== take.id) : [...ids, take.id].slice(-2),
-                    )
+                    setPicked((ids) => (ids.includes(take.id) ? ids.filter((x) => x !== take.id) : [...ids, take.id]))
                   }
                 />
               ))}
             </div>
-            {pair && <Compare a={pair[0]} b={pair[1]} scene={scene} />}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{picked.length} selected</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!picked.length}
+                onClick={() => {
+                  setPicked([]);
+                  setComparing(null);
+                }}
+              >
+                Clear
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!!compareWhy}
+                aria-describedby={compareWhy ? "compare-why" : undefined}
+                onClick={() => setComparing([picked[0], picked[1]])}
+              >
+                Compare selected
+              </Button>
+              {compareWhy && (
+                <span id="compare-why" className="text-muted-foreground">
+                  {compareWhy}
+                </span>
+              )}
+            </div>
+            {pair && (
+              <Compare
+                a={pair[0]}
+                b={pair[1]}
+                scene={scene}
+                takes={takes}
+                onPair={(a, b) => {
+                  setComparing([a, b]);
+                  setPicked([a, b]);
+                }}
+              />
+            )}
           </div>
         )}
       </SheetContent>

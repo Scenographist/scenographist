@@ -56,3 +56,16 @@ it("shows state, pending counts and a conflict row from the live-links route", a
   expect(screen.getByText("Push changes (1)")).toBeTruthy();
   expect(screen.getByText(/Truss moved on both sides/)).toBeTruthy();
 });
+
+it("reports that connections are being checked while the first read is pending", () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <LiveLinkTab sceneId="scene-1" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Checking connections…");
+  expect(screen.queryByText("No token")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

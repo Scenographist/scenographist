@@ -728,6 +728,7 @@ review.get("/api/review/:token/live", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.json({ error: "Origin not allowed" }, 403);
   const { ctx } = await loadLink(c);
+  if (ctx.validUntil === undefined) throw new ApiError(401, "Review link authentication required");
   const response = await sceneStub(c.env, ctx.sceneId).fetch(
     new Request("https://scene/live", {
       headers: {
@@ -736,6 +737,7 @@ review.get("/api/review/:token/live", async (c) => {
         "X-User-Id": ctx.ownerId,
         "X-Scene-Role": "reviewer",
         "X-Review-Link": ctx.linkId,
+        "X-Review-Expires-At": ctx.validUntil === null ? "" : String(ctx.validUntil),
         "X-Reviewer-Name": (c.req.query("name") ?? "").slice(0, 80),
       },
     }),

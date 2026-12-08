@@ -90,7 +90,8 @@ export default function Studio() {
     [explode, setExplode] = useState(0),
     [shareOpen, setShareOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
-    [buildSheetFor, setBuildSheetFor] = useState<string | null>(null),
+    // null: closed; objectId null: open on the "No piece selected" state.
+    [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
   const openShare = useCallback(() => setShareOpen(true), []);
@@ -105,7 +106,8 @@ export default function Studio() {
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   // A copied take link opens the scene with that take selected (#10).
   const linkedTake = new URLSearchParams(useSearch()).get("take");
-  const [takesOpen, setTakesOpen] = useState(!!linkedTake);
+  const [takesOpen, setTakesOpen] = useState(!!linkedTake),
+    [railTake, setRailTake] = useState<string | null>(null);
   const { setHeaderActions } = useAppContext();
   useEffect(() => {
     if (!id) return;
@@ -131,7 +133,20 @@ export default function Studio() {
   const rail = useRef<CommandRailHandle>(null),
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
     [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
-    [undone, setUndone] = useState<Set<string>>(new Set());
+    [undone, setUndone] = useState<Set<string>>(new Set()),
+    undoRail = useRef<(commandId: string) => void>(() => {});
+  // Targeted undo of the last rail command, from the palette (palette-only:
+  // ⌘Z is left free for the editor's own undo).
+  const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
+  useEffect(() => {
+    if (!lastRail) return;
+    return registerShortcut({
+      id: "command-rail-undo",
+      label: "Command rail: undo last command only",
+      key: "",
+      run: () => undoRail.current(lastRail),
+    });
+  }, [lastRail]);
   useEffect(() => {
     setRailRows([]);
     setGhosts(undefined);
@@ -409,6 +424,9 @@ export default function Studio() {
     edit([{ type: "add", object: newWorldObject(worldId, scene.bounds) }]);
     setSelected([worldId]);
   };
+  // Build sheets are per piece; parts belong to their parent's sheet.
+  const buildSheetPieces = scene.objects.filter((o) => o.kind !== "part");
+  const buildSheetCandidate = selected.length === 1 && selectedObject && selectedObject.kind !== "part" ? selectedObject.id : null;
   const dressProgress = mode === "Dress" ? progress : undefined;
   const extras: ViewportExtras | undefined =
     dressProgress && ghosts
@@ -437,6 +455,7 @@ export default function Studio() {
           { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
         ]),
       );
+  undoRail.current = undo;
   const onApplied = (applied: Applied) =>
     setRailRows((rows) => [
       ...rows.slice(-49),
@@ -445,7 +464,20 @@ export default function Studio() {
         message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
         failed: false,
         commandId: applied.command.id,
-        action: { label: "undo", run: () => undo(applied.command.id) },
+        action: {
+          label: "undo",
+          run: () => undo(applied.command.id),
+          note: "reverts only this command's operations",
+        },
+        more: [
+          {
+            label: `open ${applied.takeName}`,
+            run: () => {
+              setRailTake(applied.takeId);
+              setTakesOpen(true);
+            },
+          },
+        ],
       },
     ]);
   const consoleRows = [
@@ -482,8 +514,12 @@ export default function Studio() {
       <TakesPanel
         scene={scene}
         open={takesOpen}
-        onOpenChange={setTakesOpen}
-        initialTakeId={linkedTake}
+        onOpenChange={(next) => {
+          setTakesOpen(next);
+          // The take a rail row opened is focused once; a later open starts as usual.
+          if (!next) setRailTake(null);
+        }}
+        initialTakeId={railTake ?? linkedTake}
       />
       {mode === "Blockout" && !isolated ? (
         // Bottom padding keeps the footer (Dress this blockout, cost line)
@@ -571,12 +607,9 @@ export default function Studio() {
           </Button>
         </div>
       )}
-      {selected.length === 1 &&
-        scene.objects.find((o) => o.id === selected[0])?.kind !== "part" && (
-          <Button size="sm" variant="outline" onClick={() => setBuildSheetFor(selected[0])}>
-            Build sheet
-          </Button>
-        )}
+      <Button size="sm" variant="outline" onClick={() => setBuildSheetFor({ objectId: buildSheetCandidate })}>
+        Build sheet
+      </Button>
       {panels.length
         ? panels.map((p) => (
             <p.component
@@ -809,7 +842,9 @@ export default function Studio() {
           {buildSheetFor && (
             <BuildSheet
               sceneId={scene.id}
-              objectId={buildSheetFor}
+              objectId={buildSheetFor.objectId}
+              pieces={buildSheetPieces}
+              onSelectPiece={(objectId) => setBuildSheetFor({ objectId })}
               onSceneChanged={() =>
                 void client.invalidateQueries({
                   queryKey: ["/api/scenes", scene.id],

@@ -1,6 +1,6 @@
 // #13: scenes moving through five stages. The brief box opens the New scene
 // flow (#6) at its Breakdown step; this page creates no scene itself.
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Paperclip, X } from "lucide-react";
@@ -11,6 +11,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { SceneCard } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { useToast } from "@/hooks/use-toast";
+import { useShortcut } from "@/lib/shortcuts";
 import { apiRequest } from "@/lib/queryClient";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
@@ -37,8 +38,18 @@ const categoryFor: Record<Discipline, string> = {
   interior: "interior-design",
 };
 const MAX_REFERENCES = 6;
+/** One line per stage for the first-run list, in sceneStages order. */
+const stageDescriptions: Record<SceneStage, string> = {
+  brief: "Describe the scene; it is broken down into elements you can edit.",
+  blockout: "Grey, dimension-true boxes to agree scale and layout.",
+  dressed: "Generated or catalogue looks on each object; geometry stays tagged.",
+  lit: "Lights, cameras or sightlines for the discipline.",
+  handed_off: "Files written for the next tool your department opens.",
+};
+/** Letter shortcuts stay off while a dialog or sheet is open over the page. */
+const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
-function BriefBox({ projects }: { projects: Project[] }) {
+function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefObject<HTMLTextAreaElement> }) {
   const { toast } = useToast();
   const [brief, setBrief] = useState(""),
     [discipline, setDiscipline] = useState<Discipline>("stage"),
@@ -70,7 +81,9 @@ function BriefBox({ projects }: { projects: Project[] }) {
       setUploading(false);
     }
   }
+  const canStart = !!brief.trim() && !starting && !uploading;
   async function start() {
+    if (!canStart) return;
     setStarting(true);
     try {
       // A scene needs a project. With none, create one to hold it; the scene
@@ -91,14 +104,41 @@ function BriefBox({ projects }: { projects: Project[] }) {
       setStarting(false);
     }
   }
+  const startRef = useRef(start);
+  startRef.current = start;
+  const canStartRef = useRef(canStart);
+  canStartRef.current = canStart;
+  // ⌘↵ is handled in the brief field: the New scene sheet owns the
+  // registry's mod+enter while it is open, and a key can be registered once.
+  useShortcut({
+    id: "dashboard-start-breakdown",
+    label: "Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
+    key: "",
+    run: useCallback(() => void startRef.current(), []),
+    enabled: useCallback(() => canStartRef.current, []),
+  });
   return (
     <section className="border rounded-md p-4 space-y-3" aria-label="Brief">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-xs uppercase tracking-wider text-muted-foreground">New scene from a brief</h2>
+        <span className="text-xs font-mono text-muted-foreground" data-testid="brief-keys">
+          <kbd>N</kbd> to focus · <kbd>⌘⏎</kbd> to start
+        </span>
+      </div>
       <Textarea
+        ref={briefRef}
         value={brief}
         onChange={(e) => setBrief(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void start();
+          }
+        }}
         placeholder="Paste a design brief or a script page"
         className="min-h-24"
         aria-label="Brief"
+        aria-keyshortcuts="Control+Enter Meta+Enter"
         data-testid="input-brief"
       />
       <div className="flex flex-wrap gap-2">
@@ -139,8 +179,8 @@ function BriefBox({ projects }: { projects: Project[] }) {
         </Button>
         <div className="ml-auto flex items-center gap-3">
           <BriefPrice references={references.length} />
-          <Button disabled={!brief.trim() || starting || uploading} onClick={() => void start()} data-testid="button-start-breakdown">
-            Start breakdown
+          <Button disabled={!canStart} onClick={() => void start()} data-testid="button-start-breakdown">
+            Start breakdown <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
           </Button>
         </div>
       </div>
@@ -237,18 +277,61 @@ export default function Dashboard() {
       (format === "all" || s.handoffFormats.includes(format)),
   );
   const firstRun = scenes.isSuccess && scenes.data.length === 0;
+  const filtersOn = discipline !== "all" || stage !== "all" || format !== "all";
+  const clearFilters = useCallback(() => {
+    setDiscipline("all");
+    setStage("all");
+    setFormat("all");
+  }, []);
+  const briefRef = useRef<HTMLTextAreaElement>(null);
+  const filtersOnRef = useRef(filtersOn);
+  filtersOnRef.current = filtersOn;
+  const failedRef = useRef(!!scenes.error);
+  failedRef.current = !!scenes.error;
+  const refetchScenes = scenes.refetch;
+  useShortcut({
+    id: "dashboard-focus-brief",
+    label: "Dashboard: write a brief",
+    key: "n",
+    run: useCallback(() => briefRef.current?.focus(), []),
+    enabled: noDialogOpen,
+  });
+  useShortcut({
+    id: "dashboard-clear-filters",
+    label: "Dashboard: clear filters",
+    key: "x",
+    run: clearFilters,
+    enabled: useCallback(() => filtersOnRef.current && noDialogOpen(), []),
+  });
+  useShortcut({
+    id: "dashboard-retry-scenes",
+    label: "Dashboard: retry loading scenes",
+    key: "r",
+    run: useCallback(() => void refetchScenes(), [refetchScenes]),
+    enabled: useCallback(() => failedRef.current && noDialogOpen(), []),
+  });
   return (
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
         <header>
           <h1 className="font-serif text-3xl">Scenes</h1>
         </header>
-        <BriefBox projects={projects.data ?? []} />
+        <BriefBox projects={projects.data ?? []} briefRef={briefRef} />
         {firstRun ? (
-          <section className="border rounded-md p-10 text-center space-y-4" data-testid="first-run">
-            <p className="text-muted-foreground max-w-xl mx-auto">
-              Every scene moves through five stages: a brief, a grey blockout at true scale, dressed with generated objects, lit, and handed off as files your department opens.
-            </p>
+          <section className="border rounded-md p-6 md:p-10 space-y-4" data-testid="first-run" aria-labelledby="first-run-title">
+            <h2 id="first-run-title" className="font-serif text-xl">Every scene moves through five stages</h2>
+            <ol className="space-y-2" aria-label="Scene stages">
+              {sceneStages.map((s, i) => (
+                <li key={s} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 text-sm">
+                  <span className="font-mono text-muted-foreground">{i + 1}</span>
+                  <span>
+                    <span className="font-mono">{stageLabels[s]}</span>
+                    <span className="block text-muted-foreground break-words">{stageDescriptions[s]}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="text-sm text-muted-foreground">No scenes yet. Write a brief above to start the first one.</p>
             <Button onClick={() => openNewScene({ projectId: projects.data?.[0]?.id })}>New scene</Button>
           </section>
         ) : (
@@ -267,6 +350,16 @@ export default function Dashboard() {
                 <option value="all">{formats.length ? "All handoff formats" : "Handoff formats · none written yet"}</option>
                 {formats.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
+              {scenes.data && (
+                <span className="ml-auto text-xs font-mono text-muted-foreground" data-testid="scene-count" aria-live="polite">
+                  {visible.length} of {scenes.data.length} {scenes.data.length === 1 ? "scene" : "scenes"}
+                </span>
+              )}
+              {filtersOn && (
+                <Button variant="outline" size="sm" onClick={clearFilters} aria-keyshortcuts="X">
+                  Clear <kbd aria-hidden className="ml-2 text-xs">X</kbd>
+                </Button>
+              )}
             </div>
             {scenes.isLoading ? (
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading scenes">
@@ -275,14 +368,19 @@ export default function Dashboard() {
             ) : scenes.error ? (
               <div role="alert" className="border rounded-md p-6 space-y-3">
                 <p>Scenes could not be loaded: {scenes.error.message}</p>
-                <Button variant="outline" onClick={() => void scenes.refetch()}>Retry</Button>
+                <Button variant="outline" onClick={() => void scenes.refetch()} aria-keyshortcuts="R">
+                  Retry <kbd aria-hidden className="ml-2 text-xs">R</kbd>
+                </Button>
               </div>
             ) : visible.length ? (
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {visible.map((s) => <SceneCard key={s.id} scene={s} />)}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">No scenes match these filters.</p>
+              <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-2">
+                No scenes match these filters.
+                <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
+              </p>
             )}
             <UsagePanel data={usage.data} error={usage.error} />
           </>
