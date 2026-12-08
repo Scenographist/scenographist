@@ -87,10 +87,12 @@ checks under "Verify" below pass for an ordinary account.
    leaving it in shell history:
 
    ```sh
-   read -rs ADDRESS && printf '%s' "$ADDRESS" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | sha256sum | cut -d' ' -f1; unset ADDRESS
+   read -rs ADDRESS && ADDRESS="$ADDRESS" node -e 'const c=require("node:crypto");process.stdout.write(c.createHash("sha256").update(process.env.ADDRESS.trim().toLowerCase()).digest("hex")+"\n")'; unset ADDRESS
    ```
 
-   (On macOS use `shasum -a 256` in place of `sha256sum`.)
+   This applies the same normalisation as the Worker (`trim()` then
+   `toLowerCase()`), so the hash matches for any address, including non-ASCII
+   ones. A `tr`-based pipeline can differ from it for non-ASCII characters.
 
 2. Store the 64-character result as a secret, never as a `[vars]` entry (the
    deployment preflight rejects it there):
