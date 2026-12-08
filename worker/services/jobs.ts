@@ -34,45 +34,70 @@ const quality = (request: GenerationRequest): Quality | null =>
 export function quoteJob(env: Env, request: GenerationRequest) {
   const kind = request.kind ?? "prompt",
     provider = request.provider ?? "meshy";
-  if (!isProviderId(provider)) throw new ApiError(400, `Unknown provider ${provider}`);
+  if (!isProviderId(provider))
+    throw new ApiError(400, `Unknown provider ${provider}`);
   assertProvider(provider);
   requireAdapter(env, kind, provider);
   const q = quality(request);
-  return { kind, provider, cost: q ? priceFor(kind, provider, q).credits : null };
+  return {
+    kind,
+    provider,
+    cost: q ? priceFor(kind, provider, q).credits : null,
+  };
 }
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
   const jobId = id("job"),
     time = now();
-  await env.DB.prepare(
-    `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
-       provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      jobId,
-      input.userId,
-      input.projectId ?? null,
-      kind,
-      input.mode ?? null,
-      input.prompt ?? input.request.prompt,
-      input.request.prompt,
-      provider,
-      input.sceneId ?? null,
-      input.objectId ?? null,
-      quality(input.request),
-      cost,
-      input.candidateIndex ?? null,
-      input.batchId ?? null,
-      JSON.stringify(input.request),
-      time,
-      time,
-    )
-    .run();
+  const dedupeKey =
+    kind === "segmentation" && input.sceneId && input.objectId
+      ? JSON.stringify([input.userId, input.sceneId, input.objectId])
+      : null;
   try {
-    await env.GENERATION_QUEUE.send({ ...input.request, jobId } as GenerationMessage);
+    await env.DB.prepare(
+      `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
+       provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
+       request_json, created_at, updated_at, dedupe_key)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        jobId,
+        input.userId,
+        input.projectId ?? null,
+        kind,
+        input.mode ?? null,
+        input.prompt ?? input.request.prompt,
+        input.request.prompt,
+        provider,
+        input.sceneId ?? null,
+        input.objectId ?? null,
+        quality(input.request),
+        cost,
+        input.candidateIndex ?? null,
+        input.batchId ?? null,
+        JSON.stringify(input.request),
+        time,
+        time,
+        dedupeKey,
+      )
+      .run();
+  } catch (error) {
+    if (dedupeKey) {
+      const existing = await env.DB.prepare(
+        "SELECT * FROM generation_jobs WHERE dedupe_key = ? AND kind = 'segmentation' AND status IN ('queued','running') LIMIT 1",
+      )
+        .bind(dedupeKey)
+        .first<JobRow>();
+      if (existing) return toJob(existing);
+    }
+    throw error;
+  }
+  try {
+    await env.GENERATION_QUEUE.send({
+      ...input.request,
+      jobId,
+    } as GenerationMessage);
   } catch (error) {
     console.error(`Queue send failed for ${jobId}:`, error);
     await env.DB.prepare(
@@ -138,7 +163,12 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
 /** Candidates strip size: the latest four results per object. */
 export const MAX_CANDIDATES = 4;
 
-export async function objectJobs(env: Env, userId: string, sceneId: string, objectId: string) {
+export async function objectJobs(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+) {
   const { results } = await env.DB.prepare(
     "SELECT * FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND superseded_by IS NULL ORDER BY created_at DESC, candidate_index DESC",
   )
@@ -161,8 +191,13 @@ export async function regenerateObject(
   const [latest] = await objectJobs(env, userId, sceneId, objectId);
   const row = latest ? await jobRow(env, userId, latest.id) : null;
   if (!row?.request_json)
-    throw new ApiError(409, "Object has no generation to regenerate; dress it first");
-  const request = JSON.parse(row.request_json) as GenerationRequest & { seed?: number };
+    throw new ApiError(
+      409,
+      "Object has no generation to regenerate; dress it first",
+    );
+  const request = JSON.parse(row.request_json) as GenerationRequest & {
+    seed?: number;
+  };
   const next = {
     ...request,
     ...(overrides.quality ? { quality: overrides.quality } : {}),

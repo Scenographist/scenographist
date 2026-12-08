@@ -7,6 +7,7 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
+import { glbJson } from "../shared/glb-parts";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
@@ -176,8 +177,10 @@ async function modelFile(env: Env, userId: string, key: string) {
   if (!object) throw new ApiError(400, "Model file not found");
   if (object.size > MAX_MODEL_BYTES) throw new ApiError(400, "Models larger than 50 MB cannot be split");
   const name = key.split("/").pop() || "model.glb";
+  const bytes = await object.arrayBuffer();
+  glbJson(new Uint8Array(bytes)); // Refuse malformed/external-resource GLBs before paid upload.
   return {
-    blob: new Blob([await object.arrayBuffer()], { type: object.httpMetadata?.contentType ?? "model/gltf-binary" }),
+    blob: new Blob([bytes], { type: object.httpMetadata?.contentType ?? "model/gltf-binary" }),
     name,
   };
 }

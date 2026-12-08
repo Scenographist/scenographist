@@ -80,7 +80,7 @@ beforeEach(async () => {
       if (path === "/v3/tasks/seg-1")
         return Response.json({
           code: 0,
-          data: { task_id: "seg-1", status: segmentStatus, progress: 40, output: { model_url: "https://cdn.test/seg.glb" } },
+          data: { task_id: "seg-1", status: segmentStatus, progress: 40, credits_consumed: 40, cost_amount: "0.40", currency: "USD", output: { model_url: "https://cdn.test/seg.glb" } },
         });
       return Response.json({ code: 1, message: "unknown" }, { status: 404 });
     }
@@ -124,8 +124,8 @@ const row = async (id: string) =>
 describe("GLB part reader", () => {
   it("reads names, mesh indices, parents and transformed bounds from the JSON chunk", () => {
     const parts = glbParts(glbJson(makeGlb([{ name: "Lamp", min: [0, 0, 0], max: [1, 2, 1], t: [10, 0, 0] }], "Desk")));
-    expect(parts).toEqual([{ meshIndex: 0, name: "Lamp", parentName: "Desk", min: [10, 0, 0], max: [11, 2, 1] }]);
-    expect(() => glbJson(new Uint8Array(40))).toThrow(/Not a GLB/);
+    expect(parts).toEqual([{ meshIndex: 0, nodeIndex: 1, name: "Lamp", parentName: "Desk", min: [10, 0, 0], max: [11, 2, 1] }]);
+    expect(() => glbJson(new Uint8Array(40))).toThrow(/not.*GLB/i);
   });
 
   it("places parts inside the object box the way the viewport fits the model", () => {
@@ -205,9 +205,9 @@ describe("split into parts", () => {
     expect(chair.asset).toBe(`users/${user.id}/models/${job.id}.glb`);
     const parts = partsOf(after);
     expect(parts.map((p) => [p.name, (p.params as { meshRef: number }).meshRef, (p.params as { source: string }).source])).toEqual([
-      ["Seat", 0, "automatic"],
-      ["Back", 1, "automatic"],
-      ["Legs", 2, "automatic"],
+      ["Seat", "node:1", "automatic"],
+      ["Back", "node:2", "automatic"],
+      ["Legs", "node:3", "automatic"],
     ]);
     expect(parts.every((p) => (p as SceneObject & { provenance?: string }).provenance === "visual only")).toBe(true);
     expect(parts[0].notes).toBe("In Chair");
@@ -231,7 +231,7 @@ describe("split into parts", () => {
     const parts = partsOf(await getScene(user, scene.id));
     expect(parts).toHaveLength(3);
     const seat = parts.find((p) => p.id === "seat-part")!;
-    expect(seat.params).toEqual({ name: "seat", meshRef: 0, source: "automatic", confidence: null, hidden: true, materialId: "oak" });
+    expect(seat.params).toEqual({ name: "seat", meshRef: "node:1", source: "automatic", confidence: null, hidden: true, materialId: "oak" });
     expect(seat.name).toBe("My seat");
   });
 
@@ -310,4 +310,27 @@ describe("split into parts", () => {
     expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(`users/${user.id}/models/other.glb`);
     expect(partsOf(after)).toHaveLength(0);
   });
+});
+
+it("concurrent split submissions share one job and queue message", async()=>{
+  configure();
+  const responses=await Promise.all(Array.from({length:4},()=>split()));
+  const jobs=await Promise.all(responses.map(async response=>{expect([200,202]).toContain(response.status);return (await response.json() as {job:{id:string}}).job.id;}));
+  expect(new Set(jobs).size).toBe(1);expect(sent).toHaveLength(1);
+});
+
+it("rejects malformed external GLB before inserting or calling a provider",async()=>{
+  configure();await env.BUCKET.put(ASSET(),new TextEncoder().encode("not glb"));
+  expect((await split()).status).toBe(400);expect(sent).toHaveLength(0);expect(tripo).toHaveLength(0);
+});
+it("reimports expired Tripo source tasks from owned R2 instead of using an expired ID",async()=>{
+  configure();await env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,status,prompt,provider,provider_job_id,r2_key,scene_id,object_id,finished_at) VALUES ('expired-src',?,'object','succeeded','chair','tripo','expired-7',?,?,'chair','2000-01-01T00:00:00Z')").bind(user.id,ASSET(),scene.id).run();
+  await split();await run(sent[0]);expect(tripo.map(call=>call.path)).toEqual(["/v3/files","/v3/models/import"]);
+});
+
+it("records settled provider credits separately from the product quote",async()=>{
+  configure();const {job}=await(await split()).json() as {job:{id:string}};await run(sent[0]);await poll(job.id);await poll(job.id);
+  const accounting=await env.BUCKET.get(`users/${user.id}/models/${job.id}.accounting.json`);
+  expect(await accounting!.json()).toMatchObject({providerCredits:40,amount:"0.40",currency:"USD"});
+  expect((await row(job.id))!.cost_credits).toBe(3); // Explicit fixture product quote, not a production price.
 });

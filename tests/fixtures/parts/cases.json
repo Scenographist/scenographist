@@ -1,0 +1,643 @@
+[
+  {
+    "name": "nested repeated nodes and multiple materials",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Assembly",
+          "rotation": [
+            0,
+            0.7071067811865476,
+            0,
+            0.7071067811865476
+          ],
+          "children": [
+            1,
+            2
+          ]
+        },
+        {
+          "name": "Frame",
+          "translation": [
+            0,
+            1,
+            0
+          ],
+          "scale": [
+            2,
+            1,
+            0.5
+          ],
+          "children": [
+            3,
+            4
+          ]
+        },
+        {
+          "name": "Panel",
+          "mesh": 0,
+          "translation": [
+            2,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Panel",
+          "mesh": 0,
+          "translation": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Brace",
+          "mesh": 1,
+          "rotation": [
+            0,
+            0,
+            0.3826834323650898,
+            0.9238795325112867
+          ],
+          "translation": [
+            1,
+            1,
+            0
+          ]
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    }
+  },
+  {
+    "name": "millimetre-authored coordinates normalized by parent",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Assembly",
+          "rotation": [
+            0,
+            0.7071067811865476,
+            0,
+            0.7071067811865476
+          ],
+          "children": [
+            1,
+            2
+          ],
+          "scale": [
+            0.001,
+            0.001,
+            0.001
+          ]
+        },
+        {
+          "name": "Frame",
+          "translation": [
+            0,
+            1000,
+            0
+          ],
+          "scale": [
+            2,
+            1,
+            0.5
+          ],
+          "children": [
+            3,
+            4
+          ]
+        },
+        {
+          "name": "Panel",
+          "mesh": 0,
+          "translation": [
+            2000,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Panel",
+          "mesh": 0,
+          "translation": [
+            -1000,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Brace",
+          "mesh": 1,
+          "rotation": [
+            0,
+            0,
+            0.3826834323650898,
+            0.9238795325112867
+          ],
+          "translation": [
+            1000,
+            1000,
+            0
+          ]
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    }
+  },
+  {
+    "name": "mirrored affine placement",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Mirrored",
+          "matrix": [
+            -1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            3,
+            2,
+            1,
+            1
+          ],
+          "children": [
+            1
+          ]
+        },
+        {
+          "name": "Panel",
+          "mesh": 0
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    }
+  },
+  {
+    "name": "nested mesh ownership",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Root",
+          "children": [
+            1
+          ]
+        },
+        {
+          "name": "Parent part",
+          "mesh": 0,
+          "children": [
+            2
+          ]
+        },
+        {
+          "name": "Child part",
+          "mesh": 1,
+          "translation": [
+            2,
+            1,
+            0
+          ]
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    }
+  }
+]
