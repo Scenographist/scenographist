@@ -66,3 +66,21 @@ recorded CPU fixture, **not a recorded reconstruction from a GPU**. Hardware
 latency, GPU utilization, reconstruction quality, CUDA extension compatibility
 and a complete approved GPU dependency lock remain unverified. Do not mark
 those checks as passing based on mocks, static analysis or installation plans.
+
+
+## Renewed verification
+
+The public checkpoint metadata was re-read without authentication for both exact
+pinned revisions: each still reports a manual gate and a custom licence. No
+checkpoint bytes were requested and no gate was accepted. The two pinned source
+checkouts passed `verify-upstream.py` again. Official processor output is boolean
+`masks` with a singleton channel; preserve image axes and reject non-binary or
+mismatched mask/score arrays rather than coercing them into valid-looking masks.
+
+Pinned micromamba 2.3.2 [CLI flags](https://github.com/mamba-org/mamba/blob/2.3.2/micromamba/src/list.cpp)
+and [list implementation](https://github.com/mamba-org/mamba/blob/2.3.2/libmamba/src/api/list.cpp)
+verify SHA-256/no-pip explicit export and its banner/no-marker behavior. The
+[explicit-file contract](https://mamba.readthedocs.io/en/stable/user_guide/micromamba.html#explicit-spec-files)
+requires @EXPLICIT. The recorder emits that canonical format, and verify mode
+compares/replays conda artifacts as well as pip. These source checks and fake
+installation transcripts are not a completed Linux/CUDA image build.

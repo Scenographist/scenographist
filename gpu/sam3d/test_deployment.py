@@ -58,6 +58,15 @@ class DeploymentTest(unittest.TestCase):
                     "jobs": {"inProgress": 1},
                 }
 
+            def iter_content(self, size):
+                yield json.dumps(self.json()).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
         with patch("requests.get", return_value=Reply()) as get:
             result = host_health("https://api.runpod.ai/v2/example", "test-key")
             self.assertEqual(
