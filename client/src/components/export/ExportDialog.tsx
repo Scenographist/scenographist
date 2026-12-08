@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
 import {
@@ -33,27 +33,25 @@ const STATUS_INTENT = { "Built in": "neutral", "Add-on": "neutral", Soon: "warni
  * inline warnings and every target's badge; step 3 runs the package and lists
  * the files as they are written. No credit cost: exports call no provider.
  */
-export function ExportDialog({
-  scene,
-  open,
-  onOpenChange,
-}: {
+interface ExportDialogProps {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}) {
+}
+
+export function ExportDialog(props: ExportDialogProps) {
+  // Closing or changing scenes starts a new handoff. Old requests may finish on
+  // the server, but their callbacks cannot attach a package to the new dialog.
+  return <ExportSession key={JSON.stringify([props.scene.id, props.open])} {...props} />;
+}
+
+function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [kind, setKind] = useState<PackKind | null>(null);
   const [target, setTarget] = useState<(typeof ENGINES)[number]["value"]>("godot4");
   const [packageId, setPackageId] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!open) {
-      setStep(1);
-      setKind(null);
-      setPackageId(null);
-    }
-  }, [open]);
+  const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
+  const [failedCommand, setFailedCommand] = useState<string | null>(null);
   const body = useMemo(
     () => (kind ? { kind, options: kind === "engine" ? { target } : {} } : null),
     [kind, target],
@@ -74,13 +72,15 @@ export function ExportDialog({
   });
   const status = useQuery<PackageStatus>({
     queryKey: ["/api/exports", packageId],
-    enabled: !!packageId,
+    enabled: open && !!packageId,
     refetchInterval: (q) => {
       const s = q.state.data?.status;
       return s === "succeeded" || s === "failed" ? false : 1500;
     },
   });
   const curl = body ? curlFor(location.origin, scene.id, body) : "";
+  const copied = copiedCommand === curl;
+  const copyError = failedCommand === curl;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -136,6 +136,7 @@ export function ExportDialog({
                     <select
                       className="rounded border bg-background px-2 py-1"
                       value={target}
+                      disabled={create.isPending}
                       onChange={(e) => setTarget(e.target.value as typeof target)}
                     >
                       {ENGINES.map((e) => (
@@ -150,6 +151,7 @@ export function ExportDialog({
                 {plan.isError && (
                   <p className="text-sm text-destructive" role="alert">
                     Could not plan this package: {(plan.error as Error).message}
+                    <Button variant="outline" disabled={plan.isFetching} onClick={() => void plan.refetch()}>Retry planning</Button>
                   </p>
                 )}
                 {plan.data && (
@@ -208,36 +210,38 @@ export function ExportDialog({
                 )}
                 <details className="text-xs">
                   <summary className="cursor-pointer text-muted-foreground">Copy as curl</summary>
-                  <pre className="mt-2 whitespace-pre-wrap rounded bg-muted p-2 font-mono">{curl}</pre>
+                  <textarea aria-label="Export curl command" readOnly value={curl} rows={5} className="mt-2 w-full rounded border bg-muted p-2 font-mono" />
                   <Button
                     size="sm"
                     variant="outline"
                     className="mt-1"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(curl);
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1500);
+                      setCopiedCommand(null);
+                      setFailedCommand(null);
+                      try {
+                        if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+                        await navigator.clipboard.writeText(curl);
+                        setCopiedCommand(curl);
+                      } catch {
+                        setFailedCommand(curl);
+                      }
                     }}
                   >
                     {copied ? "Copied" : "Copy"}
                   </Button>
+                  {copyError && <p role="alert" className="mt-1 text-destructive">Clipboard unavailable. Select and copy the command above.</p>}
                 </details>
                 <div className="flex justify-between">
-                  <Button variant="ghost" onClick={() => setStep(1)}>
+                  <Button variant="ghost" disabled={create.isPending} onClick={() => setStep(1)}>
                     Back
                   </Button>
                   <Button
-                    disabled={!plan.data?.files.length || create.isPending}
+                    disabled={!plan.data?.files.length || plan.isError || create.isPending}
                     onClick={() => create.mutate()}
                   >
                     {create.isPending ? "Starting…" : "Export"}
                   </Button>
                 </div>
-                {create.isError && (
-                  <p className="text-sm text-destructive" role="alert">
-                    {(create.error as Error).message}
-                  </p>
-                )}
               </div>
             )}
 
@@ -245,8 +249,14 @@ export function ExportDialog({
               <div className="space-y-2" data-testid="export-status">
                 <p className="text-sm">
                   Package {packageId}:{" "}
-                  <span className="font-mono">{status.data?.status ?? "queued"}</span>
+                  <span className="font-mono">{status.data?.status ?? (status.isError ? "unavailable" : "loading…")}</span>
                 </p>
+                {status.isError && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Could not read export progress. {status.data ? "Showing the last known result. " : ""}
+                    <Button variant="outline" disabled={status.isFetching} onClick={() => void status.refetch()}>Retry progress</Button>
+                  </p>
+                )}
                 {status.data?.error && (
                   <p className="text-sm text-destructive" role="alert">
                     {status.data.error}
@@ -270,10 +280,18 @@ export function ExportDialog({
                     </li>
                   ))}
                 </ul>
-                <Button variant="ghost" onClick={() => setStep(2)}>
-                  Back
-                </Button>
+                <div className="flex gap-2">
+                  <Button variant="ghost" disabled={create.isPending} onClick={() => setStep(2)}>Back</Button>
+                  {status.data?.status === "failed" && (
+                    <Button disabled={create.isPending} onClick={() => create.mutate()}>
+                      {create.isPending ? "Starting…" : "Retry export"}
+                    </Button>
+                  )}
+                </div>
               </div>
+            )}
+            {create.isError && (
+              <p className="text-sm text-destructive" role="alert">{(create.error as Error).message}</p>
             )}
           </TabsContent>
           <TabsContent value="live">

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
@@ -63,4 +63,51 @@ it("does not claim clipboard success when permission is denied", async () => {
   await screen.findByText("Link created. Copy or select it before closing this sheet.");
   expect(screen.queryByText(/^Copied\./)).toBeNull();
   expect(screen.getByLabelText("Created review link")).toBeTruthy();
+});
+
+
+it("does not expose or copy a late link from the previous scene", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finish = resolve; });
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [] });
+    if (init?.method === "POST") return pending;
+    return respond(200, []);
+  }));
+  const view = (sceneId: string) => <QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId={sceneId} /></QueryClientProvider>;
+  const { rerender } = render(view("s1"));
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByTestId("share-create"));
+  rerender(view("s2"));
+  fireEvent.change(screen.getByLabelText("Password (optional)"), { target: { value: "new-password" } });
+  await act(async () => { finish(new Response(JSON.stringify({ path: "/review/old-scene" }))); await pending; });
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  expect(screen.queryByLabelText("Created review link")).toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Password (optional)")).toHaveProperty("value", "new-password");
+});
+
+
+it("does not let an old request unlock a newer request after closing and reopening", async () => {
+  const finishes: ((response: Response) => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [] });
+    if (init?.method === "POST") return new Promise<Response>((resolve) => { finishes.push(resolve); });
+    return respond(200, []);
+  }));
+  const view = (open: boolean) => <QueryClientProvider client={queryClient}><ShareSheet open={open} onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>;
+  const { rerender } = render(view(true));
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByTestId("share-create"));
+  rerender(view(false)); rerender(view(true));
+  fireEvent.click(screen.getByTestId("share-create"));
+  await waitFor(() => expect(finishes).toHaveLength(2));
+  await act(async () => { finishes[0](new Response(JSON.stringify({ error: "Old failure" }), { status: 503 })); });
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+  expect(screen.queryByText(/Old failure/)).toBeNull();
+  await act(async () => { finishes[1](new Response(JSON.stringify({ error: "Current failure" }), { status: 503 })); });
+  expect((await screen.findByRole("alert")).textContent).toContain("Current failure");
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false);
 });
