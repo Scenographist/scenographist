@@ -256,7 +256,9 @@ export function generalSceneDescription(scene: Scene, uuid?: () => string) {
     const children = Array.from(needed).map((key) => objects.get(key)!).filter((child) => parents.get(child.id) === o.id).map(render).join("\n");
     const transform = `<Matrix>${mvrMatrix(o, parent ? objects.get(parent) : undefined)}</Matrix>`;
     const childList = children ? `<ChildList>${children}</ChildList>` : "";
-    if (!exported.has(o.id)) return `<GroupObject name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">${transform}${childList}</GroupObject>`;
+    // MVR prose permits omission; the published XSD requires ChildList. An
+    // explicit empty list preserves reference-only positions in both contracts.
+    if (!exported.has(o.id)) return `<GroupObject name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">${transform}${childList || '<ChildList/>'}</GroupObject>`;
     const p = o.params as FixtureParams;
     const alignment = beamAlignment(o, p.positionId ? objects.get(p.positionId) : undefined);
     return `<Fixture name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">
