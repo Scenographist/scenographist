@@ -53,7 +53,6 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
   expect(hash(data)).toBe(sample.sha256);
   const asset = await upload(context, data);
-  await assign(context, filled.id, asset);
   const errors: string[] = [], external: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
@@ -77,6 +76,11 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     ImageBitmap.prototype.close = function () { if (bitmaps.delete(this)) probe.images--; return close.call(this); };
   });
   await open(page, filled);
+  // WebGL getParameter may synchronously drain a busy GPU queue. Observe the
+  // actual active renderer before submitting the heavy texture/mesh workload;
+  // keep all decoded-triangle and three reload/disposal assertions below.
+  const renderer = await rendererInfo(page);
+  await assign(context, filled.id, asset);
   // The actual rendered asset has more triangles than the 12-triangle fallback.
   const doc = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
   const triangles = doc.meshes.reduce((n: number, m: any) => n + m.primitives.reduce((n: number, p: any) => n + (p.indices === undefined ? doc.accessors[p.attributes.POSITION].count : doc.accessors[p.indices].count) / 3, 0), 0);
@@ -107,7 +111,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
     timings.push({ stage: `reload ${cycle + 1} rendered`, elapsedMs: performance.now() - started });
   }
-  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer: await rendererInfo(page), timings, errors, external }), contentType: 'application/json' });
+  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer, rendererObservedAt: 'before asset assignment', timings, errors, external }), contentType: 'application/json' });
   expect(errors).toEqual([]); expect(external).toEqual([]);
 });
 

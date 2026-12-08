@@ -106,7 +106,7 @@ export function normalizeBreakdownRows(
       )
     )
       throw new Error(`${row.element} is larger than the fixed dimensions`);
-    const start = row.sourcePhrase ? brief.indexOf(row.sourcePhrase) : -1;
+    const start = row.sourcePhrase?.trim() ? brief.indexOf(row.sourcePhrase) : -1;
     const source =
       start >= 0 ? { start, end: start + row.sourcePhrase!.length } : null;
     return {
