@@ -400,6 +400,90 @@ it("reimports expired Tripo source tasks from owned R2 instead of using an expir
   await split();await run(sent[0]);expect(tripo.map(call=>call.path)).toEqual(["/v3/files","/v3/models/import"]);
 });
 
+it.each([
+  ["old", "2000-01-01T00:00:00Z"],
+  ["invalid", "not-a-date"],
+  ["future", "2100-01-01T00:00:00Z"],
+])("does not extend task-ID eligibility with a recent local completion and %s creation time", async (_label, createdAt) => {
+  configure();
+  await env.DB.prepare(
+    "INSERT INTO generation_jobs (id,user_id,kind,status,prompt,provider,provider_job_id,r2_key,scene_id,object_id,created_at,finished_at) VALUES ('delayed-src',?,'object','succeeded','chair','tripo','old-remote-task',?,?,'chair',?,CURRENT_TIMESTAMP)",
+  ).bind(user.id, ASSET(), scene.id, createdAt).run();
+  expect((await split()).status).toBe(202);
+  await run(sent[0]);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+  expect(tripo.some(call => call.path === "/v3/mesh/segment")).toBe(false);
+});
+
+async function queuedRecentTripoSource() {
+  configure();
+  await env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,status,prompt,provider,provider_job_id,r2_key,scene_id,object_id,finished_at) VALUES ('queued-src',?,'object','succeeded','chair','tripo','recent-remote-task',?,?,'chair',CURRENT_TIMESTAMP)")
+    .bind(user.id, ASSET(), scene.id).run();
+  const res = await split();
+  expect(res.status).toBe(202);
+  expect((sent[0] as Extract<GenerationMessage, { kind: "segmentation" }>).request.sourceTaskId).toBe("recent-remote-task");
+  return (await res.json() as { job: { id: string } }).job;
+}
+async function ageSource() {
+  await env.DB.prepare("UPDATE generation_jobs SET created_at = '2000-01-01T00:00:00Z', finished_at = CURRENT_TIMESTAMP WHERE id = 'queued-src'").run();
+}
+it("rechecks the source task when a queued delivery reaches dispatch", async () => {
+  await queuedRecentTripoSource();
+  await ageSource();
+  await run(sent[0]);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+  expect((sent[0] as Extract<GenerationMessage, { kind: "segmentation" }>).request.sourceTaskId).toBe("recent-remote-task");
+});
+it("loads a retained explicit modelKey once when falling back from an old task", async () => {
+  const job = await queuedRecentTripoSource();
+  await env.DB.prepare("UPDATE generation_jobs SET request_json = json_set(request_json, '$.modelKey', ?) WHERE id = ?").bind(ASSET(), job.id).run();
+  await ageSource();
+  const reads = vi.spyOn(env.BUCKET, "get");
+  await run({ ...sent[0], modelKey: ASSET() } as Extract<GenerationMessage, { kind: "segmentation" }>);
+  expect(reads.mock.calls.filter(args => args[0] === ASSET())).toHaveLength(1);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+});
+it("refuses a queued fallback whose explicit backup differs from its source asset", async () => {
+  const job = await queuedRecentTripoSource();
+  await ageSource();
+  await env.BUCKET.put(`users/${user.id}/models/different.glb`, makeGlb(CHAIR));
+  await run({ ...sent[0], modelKey: `users/${user.id}/models/different.glb` } as Extract<GenerationMessage, { kind: "segmentation" }>);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(tripo).toHaveLength(0);
+});
+it("rechecks cached task IDs when a failed split is manually retried", async () => {
+  const job = await queuedRecentTripoSource();
+  segmentStatus = "failed";
+  await run(sent[0]);
+  await poll(job.id);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  await ageSource();
+  tripo.length = 0;
+  expect((await requestAs(user, `/api/jobs/${job.id}/retry`, { method: "POST" })).status).toBe(202);
+  await run(sent.at(-1)!);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+});
+it("fails before provider dispatch when an aged task has no owned backup", async () => {
+  const job = await queuedRecentTripoSource();
+  const before = await getScene(user, scene.id);
+  await ageSource();
+  await env.BUCKET.delete(ASSET());
+  await run(sent[0]);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(tripo).toHaveLength(0);
+  expect(await getScene(user, scene.id)).toEqual(before);
+});
+it.each(invalidCases)("refuses invalid queued backup before upload: $name", async ({ glbBase64 }) => {
+  const job = await queuedRecentTripoSource();
+  const before = await getScene(user, scene.id);
+  await ageSource();
+  await env.BUCKET.put(ASSET(), Uint8Array.from(atob(glbBase64), c => c.charCodeAt(0)));
+  await run(sent[0]);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(tripo).toHaveLength(0);
+  expect(await getScene(user, scene.id)).toEqual(before);
+});
+
 it("records settled provider credits separately from the product quote",async()=>{
   configure();const {job}=await(await split()).json() as {job:{id:string}};await run(sent[0]);await poll(job.id);await poll(job.id);
   const accounting=await env.BUCKET.get(`users/${user.id}/models/${job.id}.accounting.json`);

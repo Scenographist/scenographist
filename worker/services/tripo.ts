@@ -3,10 +3,25 @@
  * SDK, recorded in docs/providers.md ("Tripo"). Runs only once the register row
  * for tripo is confirmed; see worker/services/providers.ts.
  */
+import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
 
 const TRIPO_API = "https://openapi.tripo3d.ai";
 const MODEL = "v3.1-20260211";
+
+/** Local completion cannot renew the conservative task-ID reuse window. */
+export async function recentTripoSource(db: Env["DB"], userId: string, assetKey: string) {
+  const row = await db.prepare(
+    `SELECT provider_job_id FROM generation_jobs
+     WHERE user_id = ? AND provider = 'tripo' AND kind = 'object'
+       AND status = 'succeeded' AND r2_key = ?
+       AND julianday(created_at) > julianday('now', '-7 days')
+       AND julianday(created_at) <= julianday('now')
+       AND julianday(COALESCE(finished_at, created_at)) > julianday('now', '-7 days')
+     ORDER BY created_at DESC LIMIT 1`,
+  ).bind(userId, assetKey).first<{ provider_job_id: string | null }>();
+  return row?.provider_job_id ?? null;
+}
 
 export interface TripoTask {
   task_id: string;
