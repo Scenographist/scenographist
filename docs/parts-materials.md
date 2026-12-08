@@ -62,6 +62,13 @@ A failed replacement-count request displays the server refusal and leaves Apply 
   affine matrices, normalized quaternions and bounded acyclic node traversal.
   Invalid external assets are rejected before job insertion/provider upload.
   These checks use declared POSITION bounds; they do not certify every vertex.
+- Composed transforms and all transformed corners must remain finite. One bad
+  node rejects the entire result rather than silently dropping that mesh. Local
+  matrices must decompose to TRS, matching glTF/Three; world shear from valid
+  nested TRS is preserved. Owned external sources run these geometry checks and
+  require a mesh before any job insertion or provider upload. This does not
+  replace full glTF conformance, skinned/morphed-pose evaluation or live provider
+  quality review.
 - New mesh references use `node:N`, preserving separate instances of the same
   mesh. Numeric mesh indices remain compatible. Mesh-parent hierarchy becomes
   nested part parents; group-only ancestry remains represented by names/notes.

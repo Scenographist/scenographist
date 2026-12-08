@@ -200,6 +200,26 @@ export function glbParts(json: GltfJson): GlbPart[] {
       )
     )
       throw new Error("GLB matrix is not affine");
+    if (node.matrix) {
+      // glTF local matrices must decompose to TRS. Three's loader decomposes
+      // them, so accepting local shear here would produce different part boxes.
+      // World shear from valid nested rotation/nonuniform scale remains legal.
+      const axes = [0, 4, 8].map(offset => node.matrix!.slice(offset, offset + 3));
+      const lengths = axes.map(axis => Math.hypot(...axis));
+      if (lengths.some(length => !Number.isFinite(length)))
+        throw new Error("GLB matrix has a non-finite scale");
+      for (let a = 0; a < 3; a++) {
+        for (let b = a + 1; b < 3; b++) {
+          if (!lengths[a] || !lengths[b]) continue;
+          const dot = axes[a].reduce(
+            (sum, value, i) => sum + (value / lengths[a]) * (axes[b][i] / lengths[b]),
+            0,
+          );
+          if (Math.abs(dot) > 1e-5)
+            throw new Error("GLB local matrix is not decomposable to TRS");
+        }
+      }
+    }
     if (
       node.rotation &&
       Math.abs(node.rotation.reduce((sum, n) => sum + n * n, 0) - 1) > 0.001
@@ -211,6 +231,8 @@ export function glbParts(json: GltfJson): GlbPart[] {
         ? node.matrix
         : trs(node.translation, node.rotation, node.scale);
     const world = multiply(parent, local);
+    if (world.some(value => !Number.isFinite(value)))
+      throw new Error("GLB hierarchy produces a non-finite transform");
     const name=label(index).toLowerCase(), id=sourceId(node);
     const namedPath=path!==null && name && siblings.get(name)===1 ? `${path}/${encodeURIComponent(name)}` : null;
     const identity=id && declared.get(id)===1 ? `id:${encodeURIComponent(id)}` : namedPath;
@@ -233,26 +255,27 @@ export function glbParts(json: GltfJson): GlbPart[] {
             (corner >> a) & 1 ? accessor.max![a] : accessor.min![a],
           );
           const q = apply(world, p);
+          if (q.some(value => !Number.isFinite(value)))
+            throw new Error("GLB transform produces non-finite bounds");
           for (let a = 0; a < 3; a++) {
             min[a] = Math.min(min[a], q[a]);
             max[a] = Math.max(max[a], q[a]);
           }
         }
       }
-      if (Number.isFinite(min[0]))
-        parts.push({
-          meshIndex: node.mesh,
-          ...(identity && identity.length<=2000 ? {sourcePath:identity} : {}),
-          nodeIndex: index,
-          ...(parentMesh === null ? {} : { parentNodeIndex: parentMesh }),
-          name: (node.name || mesh?.name || `Part ${parts.length + 1}`).slice(
-            0,
-            120,
-          ),
-          parentName,
-          min: min as [number, number, number],
-          max: max as [number, number, number],
-        });
+      parts.push({
+        meshIndex: node.mesh,
+        ...(identity && identity.length<=2000 ? {sourcePath:identity} : {}),
+        nodeIndex: index,
+        ...(parentMesh === null ? {} : { parentNodeIndex: parentMesh }),
+        name: (node.name || mesh?.name || `Part ${parts.length + 1}`).slice(
+          0,
+          120,
+        ),
+        parentName,
+        min: min as [number, number, number],
+        max: max as [number, number, number],
+      });
     }
     for (const child of node.children ?? [])
       visit(
