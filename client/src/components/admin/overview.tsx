@@ -187,16 +187,17 @@ function ApiSection({ data }: { data: ApiData }) {
       <DataTable
         label="Requests by route"
         columns={["Route", "Requests", "5xx errors", "Average"]}
-        empty="No requests in the window."
+        empty={span ? `No requests in the last ${span} min.` : "No requests in the reporting window."}
         rows={routes && routes.map((r) => [safeText(r.route), or(count(r.requests)), or(count(r.errors5xx)), or(ms(r.avgMs) && `${ms(r.avgMs)} ms`)])}
       />
+      {/* recentErrors covers the last 24 h, unlike the 60-minute rollup above. */}
       <h4 className="text-xs text-muted-foreground" id="admin-recent-errors" tabIndex={-1}>
-        Recent API errors
+        Recent API errors, last 24 h
       </h4>
       <DataTable
-        label="Recent API errors"
+        label="Recent API errors, last 24 h"
         columns={["Correlation id", "Route", "Status", "At"]}
-        empty="No API errors in the window."
+        empty="No API errors in the last 24 h."
         rows={
           errors &&
           errors.map((e) => [
@@ -250,13 +251,19 @@ function ProvidersSection({ data }: { data: ProvidersData }) {
       empty="No providers reported."
       rows={
         providers &&
-        providers.map((p) => [
-          safeText(p.id),
-          p.configured === true ? "configured" : p.configured === false ? "not configured" : or(null),
-          safeText(p.reason) || <span className="text-muted-foreground">none</span>,
-          or(count(p.failedLast24h)),
-          or(count(p.succeededLast24h)),
-        ])
+        providers.map((p) => {
+          // An unconfigured provider has no traffic to count; its zeros would read as a healthy idle provider.
+          const notConfigured = p.configured === false;
+          const counted = (value: unknown) =>
+            notConfigured ? <span className="text-muted-foreground">not configured</span> : or(count(value));
+          return [
+            safeText(p.id),
+            p.configured === true ? "configured" : notConfigured ? "not configured" : or(null),
+            safeText(p.reason) || <span className="text-muted-foreground">none</span>,
+            counted(p.failedLast24h),
+            counted(p.succeededLast24h),
+          ];
+        })
       }
     />
   );
@@ -308,10 +315,11 @@ function ExportsSection({ data }: { data: ExportsData }) {
         <Figure label="Queued" value={count(data.queued)} unit="packages" />
         <Figure label="Oldest queued" value={seconds(data.oldestQueuedSeconds)} absent="nothing queued" />
       </Figures>
+      {/* recentFailures covers the last 7 days, unlike the 24 h counts above. */}
       <DataTable
-        label="Recent export failures"
+        label="Recent export failures, last 7 days"
         columns={["Package", "Kind", "At"]}
-        empty="No export failures in the last 24 h."
+        empty="No export failures in the last 7 days."
         rows={failures && failures.map((f) => [safeText(f.packageId), safeText(f.kind), <Timestamp key="at" iso={f.at} />])}
       />
     </>

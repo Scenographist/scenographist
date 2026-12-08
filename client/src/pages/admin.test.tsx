@@ -236,6 +236,49 @@ describe("overview", () => {
     expect(text(await card("providers"))).toContain("sam3dnot configured");
   });
 
+  it("labels each window by what it covers", async () => {
+    serve(() => overview());
+    open("/admin");
+    const api = await card("api");
+    // The rollup figures cover windowMinutes; the recent errors list covers 24 h.
+    expect(text(api)).toContain("Requests1,204 in 60 min");
+    expect(within(api).getByRole("heading", { level: 4 }).textContent).toBe("Recent API errors, last 24 h");
+    expect(within(api).getByRole("table", { name: "Recent API errors, last 24 h" })).toBeTruthy();
+    const exports = await card("exports");
+    expect(text(exports)).toContain("Failed");
+    expect(within(exports).getByRole("table", { name: "Recent export failures, last 7 days" })).toBeTruthy();
+    expect(text(exports)).not.toContain("Recent export failures, last 24 h");
+  });
+
+  it("says when a window has nothing in it, naming the window", async () => {
+    serve(() =>
+      overview({
+        api: ok({ ...sections().api.data, recentErrors: [], byRoute: [] }),
+        exports: ok({ ...sections().exports.data, recentFailures: [] }),
+      }),
+    );
+    open("/admin");
+    expect(text(await card("api"))).toContain("No requests in the last 60 min.");
+    expect(text(await card("api"))).toContain("No API errors in the last 24 h.");
+    expect(text(await card("exports"))).toContain("No export failures in the last 7 days.");
+  });
+
+  it("shows no counts for a provider that is not configured", async () => {
+    serve(() => overview());
+    open("/admin");
+    const table = within(await card("providers")).getByRole("table", { name: "Provider configuration" });
+    const rows = within(table).getAllByRole("row");
+    const configured = rows.find((r) => text(r).startsWith("meshy"))!;
+    expect(text(configured)).toBe("meshyconfigurednone1120");
+    const unconfigured = rows.find((r) => text(r).startsWith("sam3d"))!;
+    const cells = within(unconfigured).getAllByRole("cell").map(text);
+    expect(cells[1]).toBe("not configured");
+    expect(cells[3]).toBe("not configured");
+    expect(cells[4]).toBe("not configured");
+    // No figure at all past the provider id (whose own name carries a digit).
+    expect(cells.slice(1).join(" ")).not.toMatch(/\d/);
+  });
+
   it("never renders an address, even when a field carries one", async () => {
     serve(() => overview());
     open("/admin");
@@ -416,7 +459,7 @@ describe("incident detail", () => {
   it("opens from the recent errors list, moves focus to the detail and back to the link", async () => {
     serveIncidents();
     open("/admin");
-    const errors = within(await card("api")).getByRole("table", { name: "Recent API errors" });
+    const errors = within(await card("api")).getByRole("table", { name: "Recent API errors, last 24 h" });
     expect(within(errors).getAllByRole("columnheader").map(text)).toEqual(["Correlation id", "Route", "Status", "At"]);
     expect(text(within(errors).getAllByRole("row")[1])).toBe("corr-aaa-111POST /api/scenes/:id/jobs5022026-12-08 09:58:00 UTC");
     fireEvent.click(within(errors).getByRole("link", { name: "Incident corr-aaa-111" }));
