@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
+import { AppBreadcrumb, AppClock, WorkspaceStatus } from "@/components/app-chrome";
 import { CommandPalette } from "@/components/command-palette";
 import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { Switch, Route, Redirect, Link } from "wouter";
@@ -136,7 +137,7 @@ function AuthenticatedApp() {
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
           <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <SidebarTrigger
                 data-testid="button-sidebar-toggle"
                 className="md:hidden"
@@ -147,11 +148,12 @@ function AuthenticatedApp() {
                 <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
               </div>
 
+              <AppBreadcrumb />
               {headerActions.title && (
                 <Button
                   variant="outline"
                   size="sm"
-                  className="gap-2 rounded-full h-9 px-4 ml-2"
+                  className="gap-2 rounded-md h-9 px-3 ml-2 max-w-28 sm:max-w-48"
                   onClick={headerActions.onTitleClick}
                   data-testid="button-header-project-title"
                 >
@@ -163,14 +165,15 @@ function AuthenticatedApp() {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              <AppClock />
               <CommandPalette />
               {headerActions.rightElement || (
                 <Link href="/projects/new">
                   <Button
                     variant="outline"
                     size="default"
-                    className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
+                    className="gap-2 rounded-md h-9 w-9 sm:w-auto sm:px-3"
                     data-testid="button-new-scene-header"
                   >
                     <PenLine className="h-4 w-4 shrink-0" />
@@ -186,6 +189,7 @@ function AuthenticatedApp() {
             <Router />
             <NewSceneSheet />
           </main>
+          <WorkspaceStatus />
         </div>
       </div>
     </SidebarProvider>

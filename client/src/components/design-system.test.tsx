@@ -123,3 +123,29 @@ it("shows every gallery row in all five states", () => {
     off();
   }
 });
+
+it("normalizes shortcut key case before checking duplicates", () => {
+  const off = registerShortcut({ id: "normalized-a", label: "A", key: " Shift+G ", run: () => {} });
+  try { expect(() => registerShortcut({ id: "normalized-b", label: "B", key: "shift+g", run: () => {} })).toThrow(/Duplicate shortcut/); }
+  finally { off(); }
+});
+
+it("does not open shortcut help while typing in an editable region", () => {
+  render(<><CommandPalette /><div contentEditable aria-label="Editable notes" /></>);
+  fireEvent.keyDown(screen.getByLabelText("Editable notes"), { key: "?" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps workspace commands behind the palette from firing during composition or while it is open", () => {
+  let invoked = 0;
+  const off = registerShortcut({ id: "modal-guard", label: "Frame selection", key: "g", run: () => invoked++ });
+  try {
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: "g", isComposing: true });
+    expect(invoked).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Open commands" }));
+    expect(screen.getByRole("dialog", { name: "Commands" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "g" });
+    expect(invoked).toBe(0);
+  } finally { off(); }
+});

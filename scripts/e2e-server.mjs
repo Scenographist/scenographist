@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process';
 // A disposable local-only Worker: no AI binding, no secrets file, no production
 // D1/R2 data, no writes to the repository's tracked .wrangler runtime artifacts.
 const root = resolve(import.meta.dirname, '..');
+const port = Number(process.env.SCENOGRAPHIST_E2E_PORT ?? 4180);
+if (!Number.isInteger(port) || port < 1024 || port > 65534) throw new Error('SCENOGRAPHIST_E2E_PORT must be an integer from 1024 to 65534');
 const temporary = await mkdtemp(join(tmpdir(), 'scenographist-e2e-'));
 const configPath = join(temporary, 'wrangler.toml');
 const statePath = join(temporary, 'state');
@@ -22,7 +24,7 @@ const environment = { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false', W
 const migrate = spawn(process.execPath, [wrangler, 'd1', 'migrations', 'apply', 'scenographist', '--local', '--config', configPath, '--persist-to', statePath], { cwd: root, env: environment, stdio: 'inherit' });
 const migrationCode = await new Promise((resolve) => migrate.once('exit', resolve));
 if (migrationCode !== 0) { await rm(temporary, { recursive: true, force: true }); process.exit(1); }
-const server = spawn(process.execPath, [wrangler, 'dev', '--local', '--config', configPath, '--persist-to', statePath, '--ip', '127.0.0.1', '--port', '4180', '--inspector-port', '0'], { cwd: root, env: environment, stdio: 'inherit' });
+const server = spawn(process.execPath, [wrangler, 'dev', '--local', '--config', configPath, '--persist-to', statePath, '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0'], { cwd: root, env: environment, stdio: 'inherit' });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));
 const code = await new Promise((resolve) => server.once('exit', resolve));
 await rm(temporary, { recursive: true, force: true });

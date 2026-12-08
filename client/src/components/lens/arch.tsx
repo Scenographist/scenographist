@@ -203,7 +203,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
               {areas.rows.map((r) => (
                 <tr
                   key={r.id}
-                  className={selected.includes(r.id) ? "cursor-pointer bg-emerald-300/10" : "cursor-pointer hover:bg-muted/40"}
+                  className={selected.includes(r.id) ? "cursor-pointer bg-primary/10" : "cursor-pointer hover:bg-muted/40"}
                   aria-selected={selected.includes(r.id)}
                   onClick={(e) => onSelect(r.id, e.shiftKey)}
                 >

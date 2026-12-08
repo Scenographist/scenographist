@@ -68,7 +68,7 @@ export default function Studio() {
     id = params?.id;
   const query = useScene(id),
     client = useQueryClient();
-  const mobile = useIsMobile(),
+  const mobile = useIsMobile(1024),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<StudioMode>("Blockout"),
@@ -230,7 +230,7 @@ export default function Studio() {
     return () => unregister.forEach((fn) => fn());
   }, [scene?.projectId, projectId]);
   const header = (
-    <header className="flex items-center justify-between border-b p-3 gap-3">
+    <header className="flex flex-wrap items-center justify-between border-b p-3 gap-3">
       <div>
         <h1 className="text-sm font-mono">{scene?.title ?? "Studio"}</h1>
         {scene && (
@@ -637,7 +637,7 @@ export default function Studio() {
         )}
       </div>
       <div className="border-t">
-        <div className="flex items-center gap-1 p-1">
+        <div className="flex items-center gap-1 p-1 overflow-x-auto [&>button]:shrink-0">
           {["Console", "Outputs", "Materials", "Viewpoints", "Scene"].map((name) => (
             <Button
               size="sm"
