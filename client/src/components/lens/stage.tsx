@@ -237,7 +237,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
                 const set = (patchParams: Partial<FixtureParams>) => onEdit([{ type: "set params", id: f.id, params: { ...fp, ...patchParams } }]);
                 const cell = "w-full bg-transparent border-b border-transparent focus:border-border px-0.5";
                 return (
-                  <tr key={r.id} className={selected.includes(r.id) ? "text-emerald-300" : ""} onClick={() => onSelect(r.id, false)}>
+                  <tr key={r.id} className={selected.includes(r.id) ? "text-primary" : ""} onClick={() => onSelect(r.id, false)}>
                     <td>
                       <input key={r.channel} aria-label={`Channel of ${r.fixture}`} className={`${cell} w-10`} defaultValue={r.channel} disabled={disabled}
                         onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v > 0 && v !== fp.channel) set({ channel: v }); }} />

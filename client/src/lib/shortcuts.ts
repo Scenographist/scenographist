@@ -14,13 +14,14 @@ function publish() {
   for (const fn of Array.from(listeners)) fn();
 }
 export function registerShortcut(command: Shortcut) {
+  const key = command.key.trim().toLowerCase();
   // An empty key is a palette-only command.
   if (
     registry.has(command.id) ||
-    (command.key && snapshot.some((c) => c.key === command.key))
+    (key && snapshot.some((c) => c.key === key))
   )
     throw new Error(`Duplicate shortcut: ${command.key}`);
-  registry.set(command.id, command);
+  registry.set(command.id, { ...command, key });
   publish();
   return () => {
     registry.delete(command.id);
@@ -43,10 +44,11 @@ export function useShortcut(command: Shortcut) {
   );
 }
 export function handleShortcut(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
   // A key event can target window or document, which have no closest().
   const target = e.target as Partial<HTMLElement> | null;
   const typing = target?.closest?.(
-    "input,textarea,select,[contenteditable=true],[role=combobox]",
+    "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=combobox]",
   );
   const key = [
     ...(e.metaKey || e.ctrlKey ? ["mod"] : []),

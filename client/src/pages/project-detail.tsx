@@ -805,7 +805,7 @@ export default function ProjectDetail() {
             </DropdownMenu>
             <Button 
               size="sm" 
-              className="gap-2 rounded-full" 
+              className="gap-2 rounded-md"
               data-testid="button-share"
               onClick={() => setShareDialogOpen(true)}
             >
@@ -1184,7 +1184,7 @@ export default function ProjectDetail() {
                       <Button
                         key={mode}
                         variant={generationModes.includes(mode) ? "default" : "outline"}
-                        className="rounded-full gap-1.5"
+                        className="rounded-md gap-1.5"
                         onClick={() => toggleGenerationMode(mode)}
                         data-testid={`button-mode-${mode}`}
                       >
@@ -1201,7 +1201,7 @@ export default function ProjectDetail() {
                         <Badge
                           key={key}
                           variant={project.category === key ? "default" : "outline"}
-                          className="cursor-pointer gap-1.5 rounded-full"
+                          className="cursor-pointer gap-1.5 rounded-md"
                           data-testid={`badge-category-${key}`}
                         >
                           <Icon className="h-3 w-3" />
@@ -1231,7 +1231,7 @@ export default function ProjectDetail() {
                   {pendingAttachments.map((attachment) => (
                     <div 
                       key={attachment.id}
-                      className="flex items-center gap-2 bg-muted rounded-full px-3 py-1.5 text-sm"
+                      className="flex items-center gap-2 bg-muted rounded-md px-3 py-1.5 text-sm"
                       data-testid={`pending-attachment-${attachment.id}`}
                     >
                       {attachment.type === "image" ? (
@@ -1256,13 +1256,13 @@ export default function ProjectDetail() {
                 </div>
               )}
               <div className="flex items-center gap-3">
-                <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background px-4 py-1.5 min-h-[52px]">
+                <div className="relative flex-1 flex items-center gap-2 rounded-md border bg-background px-4 py-1.5 min-h-[52px]">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="shrink-0 rounded-full h-8 w-8 hover:bg-muted"
+                        className="shrink-0 rounded-md h-8 w-8 hover:bg-muted"
                         data-testid="button-attach"
                       >
                         <Paperclip className="h-4 w-5" />
@@ -1331,7 +1331,7 @@ export default function ProjectDetail() {
                         <Button 
                           variant="outline" 
                           size="sm"
-                          className="rounded-full flex items-center justify-center gap-1.5 h-9 px-4 border-muted-foreground/20 hover:bg-muted"
+                          className="rounded-md flex items-center justify-center gap-1.5 h-9 px-4 border-muted-foreground/20 hover:bg-muted"
                           data-testid="button-tier-selector"
                         >
                           <TierIcon className="h-3.5 w-3.5 shrink-0" />
@@ -1410,7 +1410,7 @@ export default function ProjectDetail() {
                       size="icon"
                       disabled={!message.trim() || sendMessageMutation.isPending}
                       onClick={handleSubmit}
-                      className="rounded-full shrink-0 h-8 w-8 bg-muted text-foreground hover:bg-accent border-0"
+                      className="rounded-md shrink-0 h-8 w-8 bg-muted text-foreground hover:bg-accent border-0"
                       data-testid="button-send"
                     >
                       {sendMessageMutation.isPending ? (
@@ -1423,7 +1423,7 @@ export default function ProjectDetail() {
                     <Button
                       size="icon"
                       onClick={toggleRecording}
-                      className={`rounded-full shrink-0 h-8 w-8 ${isRecording ? "bg-destructive hover:bg-destructive/90 text-destructive-foreground" : "bg-muted hover:bg-muted/90 text-muted-foreground"}`}
+                      className={`rounded-md shrink-0 h-8 w-8 ${isRecording ? "bg-destructive hover:bg-destructive/90 text-destructive-foreground" : "bg-muted hover:bg-muted/90 text-muted-foreground"}`}
                       data-testid="button-voice-record"
                     >
                       {isRecording ? (
@@ -1440,7 +1440,7 @@ export default function ProjectDetail() {
                     <Button 
                       variant="outline" 
                       size="icon" 
-                      className="rounded-full shrink-0 h-10 w-10 border-muted-foreground/20 hover:bg-muted"
+                      className="rounded-md shrink-0 h-10 w-10 border-muted-foreground/20 hover:bg-muted"
                       data-testid="button-parameters"
                     >
                       <Settings2 className="h-5 w-5" />
@@ -1865,7 +1865,7 @@ export default function ProjectDetail() {
                   <Button
                     variant="secondary"
                     size="icon"
-                    className="rounded-full bg-background/80 backdrop-blur-sm"
+                    className="rounded-md bg-background/80 backdrop-blur-sm"
                     onClick={() => handleDownload(lightboxItem.url, lightboxItem.name)}
                     data-testid="lightbox-download"
                   >
@@ -1874,7 +1874,7 @@ export default function ProjectDetail() {
                   <Button
                     variant="secondary"
                     size="icon"
-                    className="rounded-full bg-background/80 backdrop-blur-sm"
+                    className="rounded-md bg-background/80 backdrop-blur-sm"
                     onClick={() => setLightboxOpen(false)}
                     data-testid="lightbox-close"
                   >

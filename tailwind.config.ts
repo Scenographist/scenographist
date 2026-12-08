@@ -10,8 +10,8 @@ export default {
         // classes land in range.
         xl: "4px",
         lg: "4px",
-        md: "3px",
-        sm: "2px",
+        md: "4px", // canvas: the Generate button measures 4 px
+        sm: "3px",
       },
       fontSize: {
         // House rule: interface text 11 to 12.5 px in the monospace family.
@@ -84,7 +84,7 @@ export default {
           border: "var(--sidebar-accent-border)"
         },
         status: {
-          blockout: "hsl(220 9% 55%)",
+          blockout: "hsl(210 9% 55%)",
           draft: "hsl(38 92% 55%)",
           final: "hsl(var(--primary))",
           online: "rgb(34 197 94)",
