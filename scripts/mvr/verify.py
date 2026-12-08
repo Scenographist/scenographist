@@ -58,6 +58,10 @@ def verify(path, rig):
     mappings = {n.get('uuid'): n for n in root.findall('./UserData/Data/SourceObject')}
     assert root.find('./UserData/Data/Scene').get('provenance') == 'visual only'
     assert len(root.findall('./UserData/Data/Warning')) >= 3
+    # Use the common prose/XSD representation even for position-reference-only
+    # groups, whose fixtures need not be their scene-graph children.
+    for group in root.findall('.//GroupObject'):
+        assert group.find('ChildList') is not None, 'GroupObject missing explicit ChildList'
     parsed = pymvr.GeneralSceneDescription(str(path))
     definitions = root.findall('./Scene/Layers/Layer') + root.findall('.//GroupObject') + root.findall('.//Fixture') + root.findall('.//FocusPoint') + root.findall('./Scene/AUXData/Position')
     ids = [n.get('uuid') for n in definitions]
@@ -145,6 +149,9 @@ def negative_check(path, rig, kind):
         for matrix in root.findall('.//Matrix'):
             rows = pymvr.Matrix(matrix.text).matrix
             matrix.text = '{1,0,0}{0,1,0}{0,0,1}{%s,%s,%s}' % tuple(rows[3][:3])
+    elif kind == 'missing-group-childlist':
+        group = next(g for g in root.findall('.//GroupObject') if g.find('ChildList') is not None and len(g.find('ChildList')) == 0)
+        group.remove(group.find('ChildList'))
     else:
         matrix = root.find('.//GroupObject/Matrix')
         rows = pymvr.Matrix(matrix.text).matrix
@@ -170,3 +177,6 @@ if __name__ == '__main__':
         for kind in ('orientation-loss', 'metres-as-millimetres'):
             negative_check(args.directory/(rigs[0]['id']+'.mvr'), rigs[0], kind)
             print(json.dumps({'negative_regression': kind, 'detected': True}))
+        rig = next(r for r in rigs if r['id'] == 'architectural')
+        negative_check(args.directory/(rig['id']+'.mvr'), rig, 'missing-group-childlist')
+        print(json.dumps({'negative_regression': 'missing-group-childlist', 'detected': True}))
