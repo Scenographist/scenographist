@@ -1,7 +1,9 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { updateWorldNode } from "../services/adapters";
 import { overrideProvider } from "../services/providers";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { priceFor } from "../services/pricing";
@@ -50,8 +52,10 @@ beforeEach(async () => {
       if (url.endsWith("worlds:generate")) return Response.json({ operation_id: "op-1", done: false });
       return Response.json(operation);
     }
-    if (url.startsWith("https://cdn.test/"))
-      return new Response(new Uint8Array([1, 2, 3, 4, 5, 6]), { headers: { "Content-Length": "6" } });
+    if (url.startsWith("https://cdn.test/")){
+      const bytes=url.endsWith(".spz")?providerSpz():providerGlb();
+      return new Response(bytes,{headers:{"Content-Length":String(bytes.length)}});
+    }
     throw new Error(`Unexpected fetch ${url}`);
   });
 });
@@ -131,6 +135,16 @@ describe("world routes", () => {
 });
 
 describe("generation", () => {
+  it.each([true,false])("keeps a newer world request when an older result succeeds=%s",async(success)=>{
+    configure();
+    const first=await (await create({})).json() as {job:GenerationJob;world:SceneObject};
+    await run(sent[0]);
+    await create({worldId:first.world.id,prompt:"A newer request"});
+    if(!success)operation={operation_id:"op-1",done:true,error:{message:"Old failure"}};
+    await complete(first.job.id);
+    const current=worldOf(await getScene(user,scene.id));
+    expect(current.params).toMatchObject({state:"queued",prompt:"A newer request",error:null,splatKey:null});
+  });
   it("creates one job of kind world, then stores splat, collider and mesh and writes the node", async () => {
     configure();
     const res = await create({});
@@ -159,8 +173,8 @@ describe("generation", () => {
       splatFormat: "spz",
       colliderKey: `${prefix}collider.glb`,
       meshKey: `${prefix}mesh.glb`,
-      pointCount: 500_000,
-      byteSize: 6,
+      pointCount: 1, // Stored bytes win over the provider's advertised 500k tier.
+      byteSize: providerSpz().length,
     });
     expect(node.status).toBe("draft");
     expect(node.provenance).toBe("visual only");
@@ -283,5 +297,127 @@ describe("pure world modules", () => {
     expect(worldLoad(500_000, "phone", "draft").mode).toBe("reduced");
     expect(worldLoad(2_000_000, "phone", "final")).toMatchObject({ mode: "not-loaded", budget: PHONE_POINT_BUDGET });
     expect(worldLoad(PHONE_POINT_BUDGET * 2, "phone", "draft")).toMatchObject({ mode: "reduced", lodScale: 0.5 });
+  });
+});
+
+it("does not submit a queued world after a newer request replaced it",async()=>{
+  configure();const first=await (await create({})).json() as {job:GenerationJob;world:SceneObject};
+  await create({worldId:first.world.id,prompt:"Only submit the current request"});
+  await run(sent[0]);expect(worldApi).toHaveLength(0);
+  expect((await jobRows()).find(row=>row.id===first.job.id)).toMatchObject({status:"failed",error:expect.stringMatching(/superseded/)});
+  expect(worldOf(await getScene(user,scene.id)).params).toMatchObject({state:"queued",error:null,prompt:"Only submit the current request"});
+});
+
+it("applies the current tagged world when concurrent inserts commit in the opposite order", async () => {
+  configure();
+  const old = (await (await create({})).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const current = (await (
+    await create({ worldId: old.world.id, prompt: "Current scene request" })
+  ).json()) as { job: GenerationJob; world: SceneObject };
+  // Model a creation that committed its scene tag first but inserted its D1
+  // row last. Request identity, rather than row insertion order, is decisive.
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET rowid = 1000000 WHERE id = ?",
+  )
+    .bind(old.job.id)
+    .run();
+  await run(sent[1]);
+  await complete(current.job.id);
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "succeeded",
+    error: null,
+    generationTag: current.world.params.generationTag,
+    prompt: "Current scene request",
+  });
+  await run(sent[0]);
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "succeeded",
+    error: null,
+    generationTag: current.world.params.generationTag,
+  });
+});
+it("ignores an earlier creation failure after the scene acquired a newer generation tag", async () => {
+  configure();
+  const old = (await (await create({})).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const current = (await (
+    await create({ worldId: old.world.id, prompt: "Keep the new request" })
+  ).json()) as { job: GenerationJob; world: SceneObject };
+  await updateWorldNode(env, user.id, scene.id, old.world.id, {
+    generationTag: old.world.params.generationTag as string,
+    state: "failed",
+    error: "Earlier creation failed",
+  });
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "queued",
+    error: null,
+    generationTag: current.world.params.generationTag,
+    prompt: "Keep the new request",
+  });
+});
+it("retains the latest-job fallback for historical worlds without generation tags", async () => {
+  configure();
+  const old = (await (await create({})).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const current = (await (await create({ worldId: old.world.id })).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const node = worldOf(await getScene(user, scene.id));
+  await edit(user, scene.id, [
+    {
+      type: "set params",
+      id: node.id,
+      params: { ...node.params, generationTag: null },
+    },
+  ]);
+  for (const job of [old.job, current.job]) {
+    const row = await env.DB.prepare(
+      "SELECT request_json FROM generation_jobs WHERE id = ?",
+    )
+      .bind(job.id)
+      .first<{ request_json: string }>();
+    const stored = JSON.parse(row!.request_json);
+    delete stored.request.generationTag;
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET request_json = ? WHERE id = ?",
+    )
+      .bind(JSON.stringify(stored), job.id)
+      .run();
+  }
+  await updateWorldNode(
+    env,
+    user.id,
+    scene.id,
+    node.id,
+    { state: "failed", error: "Obsolete" },
+    undefined,
+    old.job.id,
+  );
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "queued",
+    error: null,
+    generationTag: null,
+  });
+  await updateWorldNode(
+    env,
+    user.id,
+    scene.id,
+    node.id,
+    { state: "failed", error: "Current" },
+    undefined,
+    current.job.id,
+  );
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "failed",
+    error: "Current",
+    generationTag: null,
   });
 });

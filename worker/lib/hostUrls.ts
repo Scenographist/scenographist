@@ -29,6 +29,7 @@ const fromB64url = (s: string) => {
 };
 
 async function mac(secret: string, payload: string) {
+  if(typeof secret!=="string" || !secret.length)throw new Error("Host signing is not configured");
   const key = await crypto.subtle.importKey(
     "raw",
     enc.encode(PURPOSE + secret),
@@ -52,6 +53,7 @@ export async function verifyHostGrant(
   token: string,
   now = Date.now(),
 ): Promise<HostGrant | null> {
+  if(typeof secret!=="string" || !secret.length)return null;
   if (token.length > 4096) return null;
   const [payload, signature, extra] = token.split(".");
   if (!payload || !signature || extra !== undefined) return null;

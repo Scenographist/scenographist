@@ -13,6 +13,9 @@ import type { Quality } from "../shared/dress";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
+import { quoteJob } from "./services/jobs";
+import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
+import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recentTripoSource } from "./services/tripo";
@@ -226,10 +229,10 @@ export async function startJob(
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string }>();
+    .first<{ status: string; cost_credits: number | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
 
@@ -244,7 +247,16 @@ export async function startJob(
     provider: ProviderId = job.provider ?? "meshy";
   const adapter = findAdapter(kind, provider);
   if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
-  if (adapterProblem(env, adapter)) throw new ApiError(503, `${provider} generation is not configured`);
+  if (adapterProblem(env, adapter))
+    throw new ApiError(503, `${provider} generation is not configured`);
+  // Recheck both owner clearance and recorded pricing at dispatch time.
+  const quote = quoteJob(env, job);
+  if (quote.cost !== row.cost_credits)
+    throw new ApiError(
+      409,
+      "The recorded quote changed; request a new estimate",
+    );
+  await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 
   const input: StartInput = {
@@ -257,40 +269,129 @@ export async function startJob(
     request: "request" in job ? job.request : undefined,
     ...(job.kind === "segmentation" && provider === "tripo" ? await segmentationSourceInput(env, job) : {}),
   };
-  if (adapter.hostAccess) {
-    // A self-hosted worker fetches the image itself through a signed URL and
-    // uploads its files under the job's prefix (#31); no data URI is built.
-    const imageKey = "referenceKey" in job ? job.referenceKey : null;
-    if (!imageKey || !imageKey.startsWith(`users/${job.userId}/`) || imageKey.includes(".."))
-      throw new ApiError(400, "Reference image must belong to the job owner");
-    const uploadPrefix = adapter.prefix?.({ userId: job.userId, jobId: job.jobId });
-    if (!uploadPrefix?.endsWith("/")) throw new ApiError(500, "Host adapter needs a folder prefix");
-    input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, { imageKey, uploadPrefix });
-  } else if ("referenceKey" in job && job.referenceKey)
-    input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
-  if ("modelKey" in job && job.modelKey) input.file = await modelFile(env, job.userId, job.modelKey);
-  if (adapter.hostAccess) {
-    // Persist a watchdog before claiming the row. A process interrupted after
-    // /run may have no provider task id; never auto-submit a replacement.
-    await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.jobId)).fetch("https://do/prepare", {
-      method: "POST", body: JSON.stringify({ jobId: job.jobId, userId: job.userId, kind, provider,
-        sceneId: "sceneId" in job ? job.sceneId : null, objectId: "objectId" in job ? job.objectId : null,
-        taskId: "", stage: "submitting", quality: input.quality }),
+
+  {
+    // Persist a watchdog for every provider, not only the GPU host. A process
+    // interrupted after a paid POST must not auto-submit a replacement.
+    await env.GENERATION_JOB.get(
+      env.GENERATION_JOB.idFromName(job.jobId),
+    ).fetch("https://do/prepare", {
+      method: "POST",
+      body: JSON.stringify({
+        jobId: job.jobId,
+        userId: job.userId,
+        kind,
+        provider,
+        sceneId: "sceneId" in job ? job.sceneId : null,
+        objectId: "objectId" in job ? job.objectId : null,
+        taskId: "",
+        stage: "submitting",
+        quality: input.quality,
+      }),
     });
   }
-  // Atomically claim self-hosted submissions before a potentially paid POST.
-  // Duplicate queue deliveries must never create a second GPU job.
-  if (adapter.hostAccess) {
-    const claimed = await env.DB.prepare("UPDATE generation_jobs SET status = 'running' WHERE id = ? AND user_id = ? AND status = 'queued'")
-      .bind(job.jobId, job.userId).run();
-    if (!claimed.meta.changes) return "skipped";
+  // A single D1 statement arbitrates both duplicate delivery and user capacity.
+  // Separate SELECT/UPDATE operations allow concurrent consumers to overspend.
+  const claimed = await env.DB.prepare(
+    `UPDATE generation_jobs SET status = 'running'
+    WHERE id = ? AND user_id = ? AND status = 'queued'
+    AND (SELECT COUNT(*) FROM generation_jobs WHERE user_id = ? AND status = 'running') < ?`,
+  )
+    .bind(job.jobId, job.userId, job.userId, RUNNING_CAP)
+    .run();
+  if (!claimed.meta.changes) {
+    const current = await env.DB.prepare(
+      "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+    )
+      .bind(job.jobId, job.userId)
+      .first<{ status: string }>();
+    return current?.status === "queued" ? "capped" : "skipped";
   }
+  // Claim before buffering images/models. Duplicate messages must not each
+  // allocate the same potentially 50-MiB model while racing to submit it.
+  try {
+    if (adapter.hostAccess) {
+      // A self-hosted worker fetches the image itself through a signed URL and
+      // uploads its files under the job's prefix (#31); no data URI is built.
+      const imageKey = "referenceKey" in job ? job.referenceKey : null;
+      if (
+        !imageKey ||
+        !imageKey.startsWith(`users/${job.userId}/`) ||
+        imageKey.includes("..")
+      )
+        throw new ApiError(400, "Reference image must belong to the job owner");
+      const uploadPrefix = adapter.prefix?.({
+        userId: job.userId,
+        jobId: job.jobId,
+      });
+      if (!uploadPrefix?.endsWith("/"))
+        throw new ApiError(500, "Host adapter needs a folder prefix");
+      input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, {
+        imageKey,
+        uploadPrefix,
+      });
+    } else if ("referenceKey" in job && job.referenceKey)
+      input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
+    if ("modelKey" in job && job.modelKey)
+      input.file = await modelFile(env, job.userId, job.modelKey);
+    await assertJobSource(env, { ...job, kind });
+  } catch (error) {
+    // Input preparation made no provider call, so retry is safe.
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND user_id = ? AND status = 'running' AND provider_job_id IS NULL",
+    )
+      .bind(job.jobId, job.userId)
+      .run();
+    throw error;
+  }
+  const stillActive = await env.DB.prepare(
+    "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(job.jobId, job.userId)
+    .first<{ status: string }>();
+  if (stillActive?.status !== "running") return "skipped";
   let task: Awaited<ReturnType<typeof adapter.start>>;
   try {
     task = await adapter.start(key, input, adapterConfig(env, adapter));
+    if (
+      !task ||
+      typeof task.taskId !== "string" ||
+      !task.taskId ||
+      task.taskId.length > 500
+    )
+      throw new SubmissionUnknown();
   } catch (error) {
-    if (adapter.hostAccess) await env.DB.prepare("UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND status = 'running' AND provider_job_id IS NULL")
-      .bind(job.jobId).run();
+    // A lost response may follow an accepted paid operation. Retry only an
+    // explicit rejection; generic network/5xx/malformed success is ambiguous.
+    const unknown =
+      error instanceof SubmissionUnknown ||
+      !(error instanceof ApiError) ||
+      (error.status >= 500 &&
+        !(error instanceof SubmissionBusy) &&
+        !adapter.hostAccess) ||
+      (adapter.hostAccess && error instanceof ApiError && error.status === 409);
+    if (unknown) {
+      const failure =
+        error instanceof ApiError && error.status === 409
+          ? error
+          : new SubmissionUnknown();
+      await env.DB.prepare(
+        "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
+      )
+        .bind(
+          failure.message,
+          new Date().toISOString(),
+          new Date().toISOString(),
+          job.jobId,
+        )
+        .run();
+      throw failure;
+    }
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
+    )
+      .bind(job.jobId)
+      .run();
     throw error;
   }
 
@@ -303,13 +404,15 @@ export async function startJob(
 
   if (!started.meta.changes) {
     // Cancel may have arrived while /run was in flight.
-    await adapter.cancel?.(key, task, adapterConfig(env, adapter)).catch(() => undefined);
+    await adapter
+      .cancel?.(key, task, adapterConfig(env, adapter))
+      .catch(() => undefined);
     return "skipped";
   }
 
   // One object per job id, so a duplicate delivery cannot start a second poller.
   const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.jobId));
-  await stub.fetch("https://do/start", {
+  const coordinated = await stub.fetch("https://do/start", {
     method: "POST",
     body: JSON.stringify({
       jobId: job.jobId,
@@ -321,5 +424,8 @@ export async function startJob(
       objectId: "objectId" in job ? job.objectId : null,
     }),
   });
+  if (coordinated.status === 409) return "skipped";
+  if (!coordinated.ok)
+    throw new ApiError(503, "Could not coordinate the submitted job");
   return "started";
 }

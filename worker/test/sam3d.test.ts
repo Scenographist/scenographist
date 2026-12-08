@@ -24,6 +24,7 @@ import {
 import { hostFixture } from "./fixtures/sam3d-host-output";
 import { proposeLayout } from "../services/imageLayout";
 import { priceTable } from "../services/pricing";
+import {adapterProblem} from "../services/adapters";
 import cpuContract from "../../gpu/sam3d/fixtures/cpu-contract.json";
 import type { Scene } from "../../shared/scene";
 
@@ -729,6 +730,8 @@ describe("SAM 3D deployment boundary regressions", () => {
         stage: "submitting",
       }),
     });
+    // Simulate the dispatch claim followed by a process interruption before /run.
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'running' WHERE id = ?").bind(jobId).run();
     await poll(jobId);
     expect(await row(jobId)).toMatchObject({ status: "failed" });
     expect(String((await row(jobId))!.error)).toMatch(/Submission interrupted/);
@@ -827,4 +830,64 @@ it("refuses oversized input before a host submission is queued", async () => {
   expect((await start()).status).toBe(413);
   expect(sent).toHaveLength(0);
   expect(runpod).toHaveLength(0);
+});
+
+// Independent S08 capability/transport matrix; all files and providers are mocked.
+describe("host capability integration matrix",()=>{
+  it("binds GET to the recorded input, not another file owned by the same user",async()=>{
+    const access=await accessForJob(),key=`users/${user.id}/different.png`;
+    await env.BUCKET.put(key,new Uint8Array([1,2,3]));
+    const token=await signHostGrant(env.SESSION_SECRET,{m:"GET",k:key,u:user.id,j:access.jobId,e:Date.now()+60_000});
+    expect((await request(`/api/host-files/${token}`)).status).toBe(403);
+    expect((await request(new URL(access.imageUrl).pathname)).status).toBe(200);
+  });
+  it("rejects malformed lengths, wrong content types and unsafe names",async()=>{
+    const access=await accessForJob();
+    for(const length of ["0x100","1e3","+100","100.0","-1","0"])
+      expect((await upload(access.uploadUrl,"length.glb",testGlb(),{"Content-Length":length})).status).toBe(411);
+    expect((await upload(access.uploadUrl,"wrong.glb",testGlb(),{"Content-Type":"text/html"})).status).toBe(415);
+    for(const name of ["%2e%2e%2fescape.glb","foreign%2fescape.glb","bad%00.glb","a.exe","a.GLB"]){
+      const result=await upload(access.uploadUrl,name);
+      expect([400,404]).toContain(result.status);
+    }
+    expect((await upload(access.uploadUrl,"valid.glb",testGlb(),{"Content-Type":"model/gltf-binary"})).status).toBe(201);
+  });
+  it("rejects expired and cross-user/job grants and wrong methods without a session",async()=>{
+    const access=await accessForJob();
+    for(const grant of [
+      {m:"GET" as const,k:imageKey,u:user.id,j:access.jobId,e:Date.now()-1},
+      {m:"GET" as const,k:imageKey,u:other.id,j:access.jobId,e:Date.now()+60_000},
+      {m:"PUT" as const,p:`users/${user.id}/layouts/another/`,u:user.id,j:access.jobId,e:Date.now()+60_000},
+    ]){
+      const token=await signHostGrant(env.SESSION_SECRET,grant);
+      expect((await request(`/api/host-files/${token}`)).status).toBe(403);
+    }
+    for(const method of ["POST","PATCH","DELETE"])
+      expect((await request(new URL(access.imageUrl).pathname,{method})).status).toBe(404);
+  });
+  it("rejects an interrupted body without retaining an object or preventing a safe retry",async()=>{
+    const access=await accessForJob(),bytes=testGlb();let first=true;
+    const stream=new ReadableStream<Uint8Array>({pull(controller){if(first){first=false;controller.enqueue(bytes.slice(0,-4));}else controller.error(new Error("Disconnected"));}});
+    const path=new URL(`${access.uploadUrl}/interrupt.glb`).pathname;
+    const result=await request(path,{method:"PUT",body:stream,headers:{"Content-Length":String(bytes.length),"X-Content-SHA256":await digest(bytes)}});
+    expect(result.status).toBe(400);
+    expect(await env.BUCKET.head(`users/${user.id}/layouts/${access.jobId}/interrupt.glb`)).toBeNull();
+    expect((await upload(access.uploadUrl,"interrupt.glb",bytes)).status).toBe(201);
+    expect((await upload(access.uploadUrl,"interrupt.glb",bytes)).status).toBe(409);
+  });
+  it("revokes both capabilities when their source scene is deleted",async()=>{
+    const access=await accessForJob();
+    expect((await requestAs(user,`/api/scenes/${scene.id}`,{method:"DELETE"})).status).toBe(204);
+    expect((await request(new URL(access.imageUrl).pathname)).status).toBe(403);
+    expect((await upload(access.uploadUrl,"late.glb")).status).toBe(403);
+  });
+});
+
+it("fails closed when the host signing secret is absent",async()=>{
+  const grant={m:"GET" as const,k:"users/a/input.png",u:"a",j:"j",e:Date.now()+60_000};
+  await expect(signHostGrant("",grant)).rejects.toThrow(/not configured/);
+  expect(await verifyHostGrant("","anything.signature")).toBeNull();
+  configure();const previous=env.SESSION_SECRET;
+  try{env.SESSION_SECRET="";expect(adapterProblem(env,sam3dLayout)).toMatch(/SESSION_SECRET/);}
+  finally{env.SESSION_SECRET=previous;}
 });

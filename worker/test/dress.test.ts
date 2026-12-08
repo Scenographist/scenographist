@@ -10,6 +10,7 @@ import { estimate, priceFor } from "../services/pricing";
 import type { GenerationJob } from "../../shared/dress";
 import { fitRatio } from "../../shared/dress";
 import type { Scene } from "../../shared/scene";
+import { providerGlb } from "./fixtures/provider-assets";
 
 /** A provider stand-in behind the adapter interface; no provider key is set in tests. */
 const fake: ProviderAdapter & { polls: number; fail: boolean } = {
@@ -66,9 +67,7 @@ beforeEach(async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith("https://provider.test/"))
-      return new Response(new Uint8Array([0x67, 0x6c, 0x54, 0x46, 1, 2, 3, 4]), {
-        headers: { "Content-Length": "8" },
-      });
+      {const bytes=providerGlb();return new Response(bytes,{headers:{"Content-Length":String(bytes.length)}});}
     throw new Error(`Unexpected fetch ${url}`);
   });
 });
@@ -320,4 +319,20 @@ describe("pure dress modules", () => {
     expect(fitRatio({ width: 2, depth: 1, height: 1 }, { width: 2, depth: 1, height: 1 }).percent).toBe(100);
     expect(fitRatio({ width: 1, depth: 1, height: 1 }, { width: 2, depth: 1, height: 1 }).percent).toBe(50);
   });
+});
+
+it("requires a fresh quote when the recorded price changes before submission",async()=>{
+  const job=await (await dressOne("deck")).json() as GenerationJob;
+  const price=priceFor("object","tripo","draft"),old=price.credits;
+  restore.push(()=>{price.credits=old;});price.credits=old+1;
+  const submit=vi.spyOn(fake,"start");
+  await run(sent[0]);expect(submit).not.toHaveBeenCalled();
+  expect((await jobRows()).find(row=>row.id===job.id)).toMatchObject({status:"failed",error:expect.stringMatching(/quote.*changed/i)});
+});
+it("does not enter a potentially paid next-stage poll after its quote changes",async()=>{
+  const job=await (await dressOne("deck")).json() as GenerationJob;await run(sent[0]);
+  const price=priceFor("object","tripo","draft"),old=price.credits;
+  restore.push(()=>{price.credits=old;});price.credits=old+1;
+  await complete(job.id);expect(fake.polls).toBe(0);
+  expect((await jobRows()).find(row=>row.id===job.id)).toMatchObject({status:"failed"});
 });

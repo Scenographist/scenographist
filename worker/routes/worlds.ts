@@ -107,17 +107,26 @@ worlds.get("/api/scenes/:id/worlds/estimate", async (c) => {
 
 /** Generate a world: 202 with the job; 503 before any write when not configured. */
 worlds.post("/api/scenes/:id/worlds", async (c) => {
-  const input = await parseBody(await c.req.json().catch(() => null), createSchema);
+  const input = await parseBody(
+    await c.req.json().catch(() => null),
+    createSchema,
+  );
   const userId = c.get("userId");
   await ownedScene(c.env.DB, c.req.param("id"), userId);
-  if (input.source === "text" && !input.prompt) throw badRequest("A text world needs a prompt");
-  if ((input.source === "image" || input.source === "panorama") && !input.referenceKey)
+  if (input.source === "text" && !input.prompt)
+    throw badRequest("A text world needs a prompt");
+  if (
+    (input.source === "image" || input.source === "panorama") &&
+    !input.referenceKey
+  )
     throw badRequest(`A ${input.source} world needs an uploaded image`);
-  if (input.referenceKey && !ownKey(userId, input.referenceKey)) throw badRequest("The image must be one of your uploads");
+  if (input.referenceKey && !ownKey(userId, input.referenceKey))
+    throw badRequest("The image must be one of your uploads");
   // The key first, so a missing key reads "not configured" whatever else is set.
   requireAdapter(c.env, "world", PROVIDER);
   const scene = await readScene(c.env, userId, c.req.param("id"));
-  const name = input.name ?? (input.prompt ? input.prompt.slice(0, 60) : "World");
+  const name =
+    input.name ?? (input.prompt ? input.prompt.slice(0, 60) : "World");
   const textPrompt =
     input.source === "blockout"
       ? layoutPrompt(blockoutLayout(scene), input.prompt ?? null)
@@ -134,12 +143,14 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     request: { source: input.source, textPrompt, name },
   };
   quoteJob(c.env, request as GenerationRequest);
+  const generationTag = crypto.randomUUID();
   const node = await putWorld(c.env, userId, scene, input.worldId, name, {
     source: input.source,
     prompt: input.prompt ?? null,
     quality: input.quality,
     state: "queued",
     error: null,
+    generationTag,
   });
   try {
     const job = await insertJob(c.env, {
@@ -148,13 +159,19 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
       sceneId: scene.id,
       objectId: node.id,
       prompt: input.prompt ?? textPrompt,
-      request: { ...request, objectId: node.id } as GenerationRequest,
+      request: {
+        ...request,
+        objectId: node.id,
+        request: { ...request.request, generationTag },
+      } as GenerationRequest,
     });
     return c.json({ job, world: node }, 202);
   } catch (error) {
     await updateWorldNode(c.env, userId, scene.id, node.id, {
+      generationTag,
       state: "failed",
-      error: error instanceof Error ? error.message : "Could not queue the world",
+      error:
+        error instanceof Error ? error.message : "Could not queue the world",
     }).catch(() => undefined);
     throw error;
   }
@@ -169,31 +186,49 @@ worlds.get("/api/scenes/:id/worlds/:worldId/jobs", async (c) => {
 });
 /** Record an uploaded splat as a Scan world; no provider call. */
 worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
-  const input = await parseBody(await c.req.json().catch(() => null), scanSchema);
+  const input = await parseBody(
+    await c.req.json().catch(() => null),
+    scanSchema,
+  );
   const userId = c.get("userId");
   await ownedScene(c.env.DB, c.req.param("id"), userId);
-  if (!input.key.startsWith(`users/${userId}/worlds/scans/`) || input.key.includes(".."))
+  if (
+    !input.key.startsWith(`users/${userId}/worlds/scans/`) ||
+    input.key.includes("..")
+  )
     throw badRequest("The scan must be one of your uploads");
   const format = input.key.split(".").pop()!.toLowerCase();
-  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(format)) throw badRequest("Not a splat file");
+  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(format))
+    throw badRequest("Not a splat file");
   const head = await c.env.BUCKET.head(input.key);
   if (!head) throw badRequest("Upload not found; upload the file first");
   // Validate stored bytes, never trust a count supplied by the browser.
   const counted = await storedPointCount(c.env, input.key).catch(() => null);
-  if (counted === null || head.size > MAX_SPLAT_BYTES) throw badRequest("Invalid or unsupported splat header. Use Gaussian PLY, SPZ v1–3, SPLAT, KSPLAT v0.1 or SOG v2.");
+  if (counted === null || head.size > MAX_SPLAT_BYTES)
+    throw badRequest(
+      "Invalid or unsupported splat header. Use Gaussian PLY, SPZ v1–3, SPLAT, KSPLAT v0.1 or SOG v2.",
+    );
   const scene = await readScene(c.env, userId, c.req.param("id"));
-  const node = await putWorld(c.env, userId, scene, input.worldId, input.name ?? "Scan", {
-    source: "scan",
-    state: "succeeded",
-    error: null,
-    splatKey: input.key,
-    splatFormat: format,
-    byteSize: head.size,
-    pointCount: counted,
-    flipY: input.flipY ?? true,
-    capturedAt: input.capturedAt ?? null,
-    location: input.location ?? null,
-  });
+  const node = await putWorld(
+    c.env,
+    userId,
+    scene,
+    input.worldId,
+    input.name ?? "Scan",
+    {
+      source: "scan",
+    generationTag: crypto.randomUUID(),
+      state: "succeeded",
+      error: null,
+      splatKey: input.key,
+      splatFormat: format,
+      byteSize: head.size,
+      pointCount: counted,
+      flipY: input.flipY ?? true,
+      capturedAt: input.capturedAt ?? null,
+      location: input.location ?? null,
+    },
+  );
   return c.json(node, 201);
 });
 

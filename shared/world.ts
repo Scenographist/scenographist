@@ -22,11 +22,15 @@ export const worldParamsSchema = z
     state: z.enum(worldStates),
     /** The provider's reason, in plain words, when a run failed. */
     error: z.string().max(500).nullable(),
+    /** Correlates an asynchronous provider run with the current node request. */
+    generationTag: z.string().uuid().nullable().optional(),
     /** Cut-away box in scene metres; null shows the whole world. */
     clip: z
       .object({
         centre: z.object({ x: finite, y: finite, z: finite }).strict(),
-        size: z.object({ width: positive, depth: positive, height: positive }).strict(),
+        size: z
+          .object({ width: positive, depth: positive, height: positive })
+          .strict(),
       })
       .strict()
       .nullable(),

@@ -298,15 +298,17 @@ describe("split into parts", () => {
     expect((await requestAs(other, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" })).status).toBe(404);
   });
 
-  it("skips writing when the object's model changed while the split ran", async () => {
+  it("stops before a paid next stage when the object's model changed while the split ran", async () => {
     configure();
     const { job } = (await (await split()).json()) as { job: { id: string } };
     await run(sent[0]);
+    const submitted=tripo.length;
     await env.BUCKET.put(`users/${user.id}/models/other.glb`, makeGlb(CHAIR));
     await edit(user, scene.id, [{ type: "set asset", id: "chair", asset: `users/${user.id}/models/other.glb` }]);
     await poll(job.id);
     await poll(job.id);
-    expect(await row(job.id)).toMatchObject({ status: "succeeded" });
+    expect(await row(job.id)).toMatchObject({ status: "failed", error: expect.stringMatching(/replaced/) });
+    expect(tripo).toHaveLength(submitted);
     const after = await getScene(user, scene.id);
     expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(`users/${user.id}/models/other.glb`);
     expect(partsOf(after)).toHaveLength(0);
@@ -489,4 +491,14 @@ it("records settled provider credits separately from the product quote",async()=
   const accounting=await env.BUCKET.get(`users/${user.id}/models/${job.id}.accounting.json`);
   expect(await accounting!.json()).toMatchObject({providerCredits:40,amount:"0.40",currency:"USD"});
   expect((await row(job.id))!.cost_credits).toBe(3); // Explicit fixture product quote, not a production price.
+});
+
+it("rejects a replaced model before dispatching segmentation to a provider",async()=>{
+  configure();const {job}=await (await split()).json() as {job:{id:string}};
+  const asset=`users/${user.id}/models/replaced-before-run.glb`;
+  await env.BUCKET.put(asset,makeGlb(CHAIR));
+  await edit(user,scene.id,[{type:"set asset",id:"chair",asset}]);
+  await run(sent[0]);expect(tripo).toHaveLength(0);
+  expect(await row(job.id)).toMatchObject({status:"failed",error:expect.stringMatching(/replaced/)});
+  expect((await getScene(user,scene.id)).objects.find(o=>o.id==="chair")!.asset).toBe(asset);
 });

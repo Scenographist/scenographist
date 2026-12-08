@@ -25,11 +25,35 @@ const TYPES: Record<string, string> = {
 const hostFiles = new Hono<AppEnv>();
 async function active(env: Env, grant: HostGrant) {
   const row = await env.DB.prepare(
-    "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ? AND kind = 'image_layout'",
+    "SELECT status,scene_id,request_json FROM generation_jobs WHERE id = ? AND user_id = ? AND kind = 'image_layout'",
   )
     .bind(grant.j, grant.u)
-    .first<{ status: string }>();
-  return row?.status === "running" || row?.status === "queued";
+    .first<{
+      status: string;
+      scene_id: string | null;
+      request_json: string | null;
+    }>();
+  if (!row || (row.status !== "running" && row.status !== "queued"))
+    return false;
+  try {
+    const request = JSON.parse(row.request_json ?? "null") as {
+      sceneId?: string;
+      referenceKey?: string;
+    } | null;
+    if (
+      request?.sceneId &&
+      (!row.scene_id ||
+        !(await env.DB.prepare(
+          "SELECT id FROM scenes WHERE id = ? AND user_id = ?",
+        )
+          .bind(row.scene_id, grant.u)
+          .first()))
+    )
+      return false;
+    return grant.m !== "GET" || request?.referenceKey === grant.k;
+  } catch {
+    return false;
+  }
 }
 
 hostFiles.get("/api/host-files/:token", async (c) => {
@@ -65,9 +89,11 @@ hostFiles.put("/api/host-files/:token/:name", async (c) => {
   const name = c.req.param("name");
   if (!HOST_FILE_NAME.test(name))
     throw new ApiError(400, "File name must look like name.glb or name.ply");
-  const length = Number(c.req.header("Content-Length"));
+  const declared = c.req.header("Content-Length");
+  const length = Number(declared);
   if (
-    !c.req.header("Content-Length") ||
+    !declared ||
+    !/^\d+$/.test(declared) ||
     !Number.isSafeInteger(length) ||
     length <= 0
   )
@@ -89,6 +115,19 @@ hostFiles.put("/api/host-files/:token/:name", async (c) => {
       409,
     );
   const ext = name.split(".").pop()!;
+  const type = c.req.header("Content-Type")?.split(";")[0].trim().toLowerCase();
+  const allowed =
+    ext === "glb"
+      ? ["application/octet-stream", "model/gltf-binary"]
+      : [
+          "application/octet-stream",
+          "application/ply",
+          "application/x-ply",
+          "model/ply",
+          "text/plain",
+        ];
+  if (type && !allowed.includes(type))
+    throw new ApiError(415, "Unexpected upload content type");
   const body = (await hostAssetBody(c.req.raw.body, ext, length)).pipeThrough(
     new FixedLengthStream(length),
   );

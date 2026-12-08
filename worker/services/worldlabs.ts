@@ -8,6 +8,7 @@
  * that lists the scene's boxes in metres (worker/services/worldLayout.ts).
  */
 import { ApiError } from "../lib/errors";
+import { providerJson, SubmissionUnknown } from "../lib/providerHttp";
 import type { Quality } from "../../shared/dress";
 
 const WORLD_API = "https://api.worldlabs.ai";
@@ -43,21 +44,20 @@ export interface WorldOperation {
   response?: { world_id: string; display_name?: string; assets?: WorldAssets } | null;
 }
 
-async function worldRequest<T>(key: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${WORLD_API}${path}`, {
+async function worldRequest<T>(
+  key: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const payload = await providerJson<T>(`${WORLD_API}${path}`, {
     method: body ? "POST" : "GET",
     headers: { "WLT-Api-Key": key, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const payload = (await response.json().catch(() => null)) as (T & { detail?: unknown }) | null;
-  if (!response.ok || !payload) {
-    console.error(`World API ${path} failed: ${response.status}`);
-    const retryable = response.status === 429 || response.status >= 500;
-    throw new ApiError(
-      retryable ? 503 : 502,
-      retryable ? "World generation is busy. The job will be retried." : "World generation rejected the request.",
-    );
-  }
+  if (!payload)
+    throw body
+      ? new SubmissionUnknown()
+      : new ApiError(502, "World status returned invalid data.");
   return payload;
 }
 

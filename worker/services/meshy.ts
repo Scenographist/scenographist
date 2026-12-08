@@ -8,7 +8,7 @@
  * Generation takes minutes, so nothing here is called on the request path: the
  * queue consumer starts the task and a Durable Object alarm polls it.
  */
-import { ApiError } from "../lib/errors";
+import { providerJson } from "../lib/providerHttp";
 
 const MESHY_API = "https://api.meshy.ai/openapi";
 
@@ -33,7 +33,7 @@ async function meshyRequest<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
-  const response = await fetch(`${MESHY_API}${path}`, {
+  return providerJson<T>(`${MESHY_API}${path}`, {
     method: init.method ?? "GET",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -41,21 +41,6 @@ async function meshyRequest<T>(
     },
     body: init.body ? JSON.stringify(init.body) : undefined,
   });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    console.error(`Meshy ${path} failed: ${response.status} ${detail}`);
-    // 429 and 5xx are worth retrying; a 4xx means the request itself is wrong.
-    const retryable = response.status === 429 || response.status >= 500;
-    throw new ApiError(
-      retryable ? 503 : 502,
-      retryable
-        ? "3D generation is busy. The job will be retried."
-        : "3D generation rejected the request.",
-    );
-  }
-
-  return (await response.json()) as T;
 }
 
 /** Start a text-to-3D task. Returns the provider's task id to poll. */

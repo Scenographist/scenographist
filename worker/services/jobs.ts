@@ -25,6 +25,7 @@ export interface JobInput {
   prompt?: string;
   batchId?: string | null;
   candidateIndex?: number | null;
+  retryOf?: string;
 }
 
 const quality = (request: GenerationRequest): Quality | null =>
@@ -50,6 +51,16 @@ export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
   const jobId = id("job"),
     time = now();
+  // Register durable recovery before INSERT, closing the insert-to-send
+  // interruption window. Only a small identity is stored in the coordinator.
+  const recovery = await env.GENERATION_JOB.get(
+    env.GENERATION_JOB.idFromName(jobId),
+  ).fetch("https://do/enqueue", {
+    method: "POST",
+    body: JSON.stringify({ jobId, userId: input.userId }),
+  });
+  if (!recovery.ok)
+    throw new ApiError(503, "Could not register queued job recovery");
   const dedupeKey =
     kind === "segmentation" && input.sceneId && input.objectId
       ? JSON.stringify([input.userId, input.sceneId, input.objectId])
@@ -58,8 +69,8 @@ export async function insertJob(env: Env, input: JobInput) {
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       request_json, created_at, updated_at, dedupe_key, retry_of)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         jobId,
@@ -80,9 +91,18 @@ export async function insertJob(env: Env, input: JobInput) {
         time,
         time,
         dedupeKey,
+        input.retryOf ?? null,
       )
       .run();
   } catch (error) {
+    if (input.retryOf) {
+      const next = await env.DB.prepare(
+        "SELECT * FROM generation_jobs WHERE retry_of = ? AND user_id = ?",
+      )
+        .bind(input.retryOf, input.userId)
+        .first<JobRow>();
+      if (next) return toJob(next);
+    }
     if (dedupeKey) {
       const existing = await env.DB.prepare(
         "SELECT * FROM generation_jobs WHERE dedupe_key = ? AND kind = 'segmentation' AND status IN ('queued','running') LIMIT 1",
@@ -99,13 +119,9 @@ export async function insertJob(env: Env, input: JobInput) {
       jobId,
     } as GenerationMessage);
   } catch (error) {
-    console.error(`Queue send failed for ${jobId}:`, error);
-    await env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = 'Could not queue the job', updated_at = ? WHERE id = ?",
-    )
-      .bind(now(), jobId)
-      .run();
-    throw new ApiError(503, "Could not queue the job");
+    // The durable alarm owns recovery; callers retain this job identity rather
+    // than creating another job after an ambiguous queue acknowledgement.
+    console.error(`Queue send deferred for ${jobId}`);
   }
   return getJob(env, input.userId, jobId);
 }
@@ -151,6 +167,7 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     prompt: old.prompt,
     batchId: old.batch_id,
     candidateIndex: old.candidate_index,
+    retryOf: old.id,
   });
   await env.DB.prepare(
     "UPDATE generation_jobs SET superseded_by = ?, updated_at = ? WHERE id = ? AND user_id = ?",

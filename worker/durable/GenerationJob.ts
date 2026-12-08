@@ -13,6 +13,12 @@
  * run concurrently.
  */
 import type { Env } from "../env";
+import type { GenerationMessage } from "../queue";
+import { SubmissionUnknown } from "../lib/providerHttp";
+import { assertProvider } from "../services/providers";
+import { priceFor } from "../services/pricing";
+import { copyProviderAsset } from "../lib/providerAsset";
+import { assertJobSource } from "../services/jobSource";
 import {
   adapterConfig,
   adapterProblem,
@@ -31,12 +37,24 @@ export interface JobState extends TaskState {
   objectId: string | null;
   attempts: number;
   progress?: number;
+  pollInFlight?: boolean;
 }
 
 const STATE_KEY = "job";
+const ENQUEUE_KEY = "enqueue";
+interface PendingEnqueue {
+  jobId: string;
+  userId: string;
+  attempts: number;
+  missing: number;
+}
+const ENQUEUE_DELAY = 60_000;
+const MAX_ENQUEUE_ATTEMPTS = 240;
 
 /** Backoff schedule in ms. Generation rarely finishes in under ~20s. */
-const POLL_SCHEDULE = [15_000, 15_000, 20_000, 20_000, 30_000, 30_000, 45_000, 60_000];
+const POLL_SCHEDULE = [
+  15_000, 15_000, 20_000, 20_000, 30_000, 30_000, 45_000, 60_000,
+];
 
 /** Stop polling after 40 attempts (about 36 minutes on this schedule). */
 const MAX_ATTEMPTS = 40;
@@ -60,10 +78,43 @@ export class GenerationJob implements DurableObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === "/enqueue" && request.method === "POST") {
+      const pending = (await request.json()) as Pick<
+        PendingEnqueue,
+        "jobId" | "userId"
+      >;
+      if (!pending.jobId || !pending.userId)
+        return new Response("Invalid identity", { status: 400 });
+      // Only local storage inside the concurrency block. No request body or
+      // credentials are persisted here; the immutable request lives in D1.
+      await this.state.blockConcurrencyWhile(async () => {
+        if (
+          !(await this.state.storage.get(STATE_KEY)) &&
+          !(await this.state.storage.get(ENQUEUE_KEY))
+        ) {
+          await this.state.storage.put(ENQUEUE_KEY, {
+            ...pending,
+            attempts: 0,
+            missing: 0,
+          });
+          await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+        }
+      });
+      return Response.json({ ok: true });
+    }
     if (url.pathname === "/prepare" && request.method === "POST") {
       const job = (await request.json()) as Omit<JobState, "attempts">;
+      const row = await this.env.DB.prepare(
+        "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+      )
+        .bind(job.jobId, job.userId)
+        .first<{ status: string }>();
       await this.state.blockConcurrencyWhile(async () => {
-        if (!await this.state.storage.get(STATE_KEY)) {
+        const current = await this.state.storage.get<JobState>(STATE_KEY);
+        if (
+          row?.status === "queued" &&
+          (!current || current.stage === "submitting")
+        ) {
           await this.state.storage.put(STATE_KEY, { ...job, attempts: 0 });
           await this.state.storage.setAlarm(Date.now() + 5 * 60_000);
         }
@@ -73,10 +124,24 @@ export class GenerationJob implements DurableObject {
 
     if (url.pathname === "/start" && request.method === "POST") {
       const job = (await request.json()) as Omit<JobState, "attempts">;
-      await this.state.storage.put(STATE_KEY, { ...job, attempts: 0 });
-      // First poll shortly after starting; nothing is ever ready immediately.
-      await this.state.storage.setAlarm(Date.now() + POLL_SCHEDULE[0]);
-      return Response.json({ ok: true });
+      const active = async () => {
+        const row = await this.env.DB.prepare(
+          "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+        )
+          .bind(job.jobId, job.userId)
+          .first<{ status: string }>();
+        return row?.status === "running";
+      };
+      if (await active()) {
+        await this.state.storage.put(STATE_KEY, { ...job, attempts: 0 });
+        await this.state.storage.setAlarm(Date.now() + POLL_SCHEDULE[0]);
+        if (await active()) return Response.json({ ok: true });
+      }
+      // Cancel can win after the queue stored the remote id but before /start.
+      await this.stopRemote(job);
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return Response.json({ ok: false }, { status: 409 });
     }
 
     // The row was already marked failed ("Cancelled") by the route.
@@ -84,11 +149,17 @@ export class GenerationJob implements DurableObject {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
-      const adapter = job ? findAdapter(job.kind, job.provider) : undefined;
-      if (job?.taskId && adapter?.cancel && !adapterProblem(this.env, adapter))
-        await adapter
-          .cancel(this.env[adapter.secret] as string, job, adapterConfig(this.env, adapter))
-          .catch((e) => console.error(`Job ${job.jobId} provider cancel failed:`, e));
+      if (job) {
+        if (!job.taskId) {
+          const row = await this.env.DB.prepare(
+            "SELECT provider_job_id FROM generation_jobs WHERE id = ? AND user_id = ?",
+          )
+            .bind(job.jobId, job.userId)
+            .first<{ provider_job_id: string | null }>();
+          job.taskId = row?.provider_job_id ?? "";
+        }
+        await this.stopRemote(job);
+      }
       return Response.json({ ok: true });
     }
 
@@ -102,17 +173,83 @@ export class GenerationJob implements DurableObject {
 
   async alarm(): Promise<void> {
     const job = await this.state.storage.get<JobState>(STATE_KEY);
-    if (!job) return;
+    if (!job) {
+      const pending = await this.state.storage.get<PendingEnqueue>(ENQUEUE_KEY);
+      if (pending) await this.recoverEnqueue(pending);
+      return;
+    }
+
+    const live = await this.env.DB.prepare(
+      "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
+    )
+      .bind(job.jobId, job.userId)
+      .first<{ status: string; cost_credits: number | null }>();
+    if (!live || (live.status !== "queued" && live.status !== "running")) {
+      await this.stopRemote(job);
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return;
+    }
+    try {
+      await assertJobSource(this.env, job);
+    } catch (error) {
+      await this.stopRemote(job);
+      await this.fail(
+        job,
+        error instanceof Error ? error.message : "The source is unavailable",
+      );
+      return;
+    }
 
     if (job.stage === "submitting") {
-      const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.jobId).first<{ status: string }>();
-      if (row && (row.status === "queued" || row.status === "running"))
-        await this.fail(job, "Submission interrupted; inspect the GPU host before retrying");
-      else { await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); }
+      const row = await this.env.DB.prepare(
+        "SELECT status FROM generation_jobs WHERE id = ?",
+      )
+        .bind(job.jobId)
+        .first<{ status: string }>();
+      if (row?.status === "running")
+        await this.fail(
+          job,
+          "Submission interrupted; inspect the provider before retrying",
+        );
+      else
+        await this.recoverEnqueue(
+          (await this.state.storage.get<PendingEnqueue>(ENQUEUE_KEY)) ?? {
+            jobId: job.jobId,
+            userId: job.userId,
+            attempts: 0,
+            missing: 0,
+          },
+        );
+      return;
+    }
+    if (job.pollInFlight) {
+      await this.fail(
+        job,
+        "Processing interrupted; inspect the provider before retrying",
+      );
+      return;
+    }
+    try {
+      assertProvider(job.provider);
+      if (
+        job.quality &&
+        priceFor(job.kind, job.provider, job.quality).credits !==
+          live.cost_credits
+      )
+        throw new Error("Recorded quote changed");
+    } catch {
+      await this.fail(
+        job,
+        "Provider clearance or recorded price is unavailable",
+      );
       return;
     }
     const adapter = findAdapter(job.kind, job.provider);
-    const key = adapter && !adapterProblem(this.env, adapter) ? (this.env[adapter.secret] as string) : undefined;
+    const key =
+      adapter && !adapterProblem(this.env, adapter)
+        ? (this.env[adapter.secret] as string)
+        : undefined;
     if (!adapter || !key) {
       await this.fail(job, "Generation is not configured for this provider");
       return;
@@ -120,8 +257,16 @@ export class GenerationJob implements DurableObject {
 
     let result: PollResult;
     try {
+      // A poll can submit a paid refinement/segmentation stage. A crash after
+      // that POST has an unknown outcome, so persist before entering adapters.
+      await this.state.storage.put(STATE_KEY, { ...job, pollInFlight: true });
+      job.pollInFlight = false;
       result = await adapter.poll(key, job, adapterConfig(this.env, adapter));
     } catch (error) {
+      if (error instanceof SubmissionUnknown) {
+        await this.fail(job, error.message);
+        return;
+      }
       // A transient provider error shouldn't kill the job; re-arm and try again
       // until the attempt budget runs out.
       console.error(`Job ${job.jobId} poll failed:`, error);
@@ -129,18 +274,27 @@ export class GenerationJob implements DurableObject {
       return;
     }
 
-    const active = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.jobId).first<{ status: string }>();
-    if (active && active.status !== "queued" && active.status !== "running") {
+    const active = await this.env.DB.prepare(
+      "SELECT status FROM generation_jobs WHERE id = ?",
+    )
+      .bind(job.jobId)
+      .first<{ status: string }>();
+    if (
+      !active ||
+      (active.status !== "queued" && active.status !== "running")
+    ) {
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return;
     }
     if (result.status === "succeeded") {
       // A cancel that raced this poll: the row is no longer running.
-      const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?")
+      const row = await this.env.DB.prepare(
+        "SELECT status FROM generation_jobs WHERE id = ?",
+      )
         .bind(job.jobId)
         .first<{ status: string }>();
-      if (row && row.status !== "running" && row.status !== "queued") {
+      if (!row || (row.status !== "running" && row.status !== "queued")) {
         await this.state.storage.deleteAll();
         return;
       }
@@ -160,7 +314,10 @@ export class GenerationJob implements DurableObject {
         .bind(job.taskId, new Date().toISOString(), job.jobId)
         .run();
     }
-    const progress = Math.max(0, Math.min(99, Math.round(result.progress ?? 0)));
+    const progress =
+      typeof result.progress === "number" && Number.isFinite(result.progress)
+        ? Math.max(0, Math.min(99, Math.round(result.progress)))
+        : 0;
     if (progress !== job.progress) {
       job.progress = progress;
       await this.env.DB.prepare(
@@ -173,10 +330,101 @@ export class GenerationJob implements DurableObject {
     await this.reschedule(job);
   }
 
+  /** Re-enqueue only work that D1 says has never been submitted. A duplicate
+   * Queue delivery is safe because startJob owns the atomic dispatch claim. */
+  private async recoverEnqueue(pending: PendingEnqueue) {
+    const row = await this.env.DB.prepare(
+      "SELECT status,request_json,kind,provider,scene_id,object_id,quality FROM generation_jobs WHERE id = ? AND user_id = ?",
+    )
+      .bind(pending.jobId, pending.userId)
+      .first<{
+        status: string;
+        request_json: string | null;
+        kind: string;
+        provider: string;
+        scene_id: string | null;
+        object_id: string | null;
+        quality: JobState["quality"];
+      }>();
+    if (!row) {
+      // Registration happens before INSERT. Bound abandoned registrations;
+      // do not mistake the normal insertion window for a deleted job.
+      if (++pending.missing >= 5) {
+        await this.state.storage.deleteAlarm();
+        await this.state.storage.deleteAll();
+        return;
+      }
+      await this.state.storage.put(ENQUEUE_KEY, pending);
+      await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return;
+    }
+    if (row.status !== "queued") {
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return;
+    }
+    const context: JobState = {
+      ...pending,
+      kind: row.kind,
+      provider: row.provider,
+      sceneId: row.scene_id,
+      objectId: row.object_id,
+      quality: row.quality,
+      taskId: "",
+      stage: "submitting",
+    };
+    if (++pending.attempts > MAX_ENQUEUE_ATTEMPTS) {
+      await this.fail(
+        context,
+        "Job could not be dispatched within the recovery budget",
+      );
+      return;
+    }
+    let message: GenerationMessage;
+    try {
+      const input = JSON.parse(
+        row.request_json ?? "null",
+      ) as GenerationMessage | null;
+      if (
+        !input ||
+        input.userId !== pending.userId ||
+        (input.kind ?? "prompt") !== row.kind ||
+        (input.provider ?? "meshy") !== row.provider
+      )
+        throw new Error();
+      message = { ...input, jobId: pending.jobId };
+    } catch {
+      await this.fail(context, "Stored generation request is invalid");
+      return;
+    }
+    await this.state.storage.put(ENQUEUE_KEY, pending);
+    // Arm before sending: interruption or a lost Queue acknowledgement cannot
+    // strand the row. This never makes a provider request itself.
+    await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+    try {
+      await this.env.GENERATION_QUEUE.send(message);
+    } catch {
+      console.error(`Job ${pending.jobId} enqueue recovery deferred`);
+    }
+  }
+
+  private async stopRemote(job: Omit<JobState,"attempts">) {
+    const adapter = findAdapter(job.kind, job.provider);
+    if (job.taskId && adapter?.cancel && !adapterProblem(this.env, adapter))
+      await adapter.cancel(this.env[adapter.secret] as string, job, adapterConfig(this.env, adapter))
+        .catch(() => console.error(`Job ${job.jobId} provider cancellation failed`));
+  }
+
   private async reschedule(job: JobState): Promise<void> {
-    const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.jobId).first<{ status: string }>();
-    if (row && row.status !== "running" && row.status !== "queued") {
-      await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return;
+    const row = await this.env.DB.prepare(
+      "SELECT status FROM generation_jobs WHERE id = ?",
+    )
+      .bind(job.jobId)
+      .first<{ status: string }>();
+    if (!row || (row.status !== "running" && row.status !== "queued")) {
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return;
     }
     const attempts = job.attempts + 1;
 
@@ -191,28 +439,26 @@ export class GenerationJob implements DurableObject {
   }
 
   /** Copy one provider file into R2 so it survives the provider's retention. */
-  private async copy(url: string, key: string, format: string, job: JobState) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Download failed: ${response.status}`);
-    // R2 needs a known length to stream; otherwise buffer the file.
-    const body = response.headers.get("Content-Length")
-      ? response.body
-      : await response.arrayBuffer();
-    const stored = await this.env.BUCKET.put(key, body, {
-      httpMetadata: {
-        contentType: contentTypes[format] ?? "application/octet-stream",
-        cacheControl: "private, max-age=31536000, immutable",
-      },
-      customMetadata: { userId: job.userId, jobId: job.jobId, format },
-    });
-    return stored?.size ?? 0;
+  private async copy(url: string, key: string, format: string, job: JobState, options:{signal?:AbortSignal;maxBytes?:number}={}) {
+    return copyProviderAsset(
+      this.env,
+      url,
+      key,
+      format,
+      { userId: job.userId, jobId: job.jobId, format },
+      contentTypes[format] ?? "application/octet-stream",
+      options,
+    );
   }
 
   private async succeed(job: JobState, result: PollResult): Promise<void> {
     const adapter = findAdapter(job.kind, job.provider)!;
     const prefix =
-      adapter.prefix?.({ userId: job.userId, jobId: job.jobId, objectId: job.objectId }) ??
-      `users/${job.userId}/models/${job.jobId}`;
+      adapter.prefix?.({
+        userId: job.userId,
+        jobId: job.jobId,
+        objectId: job.objectId,
+      }) ?? `users/${job.userId}/models/${job.jobId}`;
     const stored: StoredOutputs = {
       keys: [],
       byRole: {},
@@ -220,19 +466,43 @@ export class GenerationJob implements DurableObject {
       thumbnail: null,
       bytes: {},
     };
+    let settledHere = false;
+    const signal=AbortSignal.timeout(120_000);
+    const remaining=()=>256*1024*1024-Object.values(stored.bytes).reduce((sum,n)=>sum+n,0);
     try {
+      if (!result.outputs?.length || result.outputs.length > 32)
+        throw new Error("Invalid provider output count");
       for (const output of result.outputs ?? []) {
-        const format = output.format.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
+        const format =
+          output.format.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
         const name = output.role ? `${output.role}.${format}` : format;
-        const key = prefix.endsWith("/") ? `${prefix}${name}` : `${prefix}.${name}`;
+        const key = prefix.endsWith("/")
+          ? `${prefix}${name}`
+          : `${prefix}.${name}`;
         if (output.storedKey) {
           // Uploaded by a self-hosted worker through a signed URL (#31): it
           // must sit under this job's own prefix and exist.
-          if (!prefix.endsWith("/") || !output.storedKey.startsWith(prefix) || output.storedKey.includes(".."))
-            throw new Error(`Output ${output.storedKey} is outside the job's folder`);
+          if (
+            !prefix.endsWith("/") ||
+            !output.storedKey.startsWith(prefix) ||
+            output.storedKey.includes("..")
+          )
+            throw new Error(
+              `Output ${output.storedKey} is outside the job's folder`,
+            );
           const head = await this.env.BUCKET.head(output.storedKey);
-          if (!head) throw new Error(`Output ${output.storedKey} was not uploaded`);
+          if (!head)
+            throw new Error(`Output ${output.storedKey} was not uploaded`);
+          if (
+            head.customMetadata?.source !== "host" ||
+            head.customMetadata.userId !== job.userId ||
+            head.customMetadata.jobId !== job.jobId
+          )
+            throw new Error(
+              "Output was not uploaded under this host job grant",
+            );
           if (stored.keys.includes(output.storedKey)) continue;
+          if(head.size>remaining())throw new Error("Provider job output exceeds budget");
           stored.bytes[output.storedKey] = head.size;
           stored.keys.push(output.storedKey);
           if (output.role) stored.byRole[output.role] = output.storedKey;
@@ -240,27 +510,46 @@ export class GenerationJob implements DurableObject {
         }
         if (stored.keys.includes(key)) continue;
         if (output.body !== undefined) {
+          if (
+            typeof output.body !== "string" ||
+            new TextEncoder().encode(output.body).length > Math.min(1024 * 1024,remaining())
+          )
+            throw new Error("Inline provider output exceeds budget");
           const put = await this.env.BUCKET.put(key, output.body, {
-            httpMetadata: { contentType: contentTypes[format] ?? "application/octet-stream" },
+            httpMetadata: {
+              contentType: contentTypes[format] ?? "application/octet-stream",
+            },
             customMetadata: { userId: job.userId, jobId: job.jobId, format },
           });
           stored.bytes[key] = put?.size ?? output.body.length;
-        } else stored.bytes[key] = await this.copy(output.url, key, format, job);
+        } else
+          stored.bytes[key] = await this.copy(output.url, key, format, job,{signal,maxBytes:remaining()});
         stored.keys.push(key);
         stored.byRole[output.role ?? format] = key;
+        if (
+          Object.values(stored.bytes).reduce((sum, n) => sum + n, 0) >
+          256 * 1024 * 1024
+        )
+          throw new Error("Provider job output exceeds budget");
       }
       if (!stored.keys.length) {
         await this.fail(job, "Generation returned no files");
         return;
       }
-      stored.primary = stored.byRole.layout ?? stored.byRole.glb ?? stored.byRole.splat ?? stored.keys[0];
+      stored.primary =
+        stored.byRole.layout ??
+        stored.byRole.glb ??
+        stored.byRole.splat ??
+        stored.keys[0];
       if (result.thumbnailUrl) {
         try {
-          const thumb = prefix.endsWith("/") ? `${prefix}thumbnail.png` : `${prefix}-thumbnail.png`;
-          await this.copy(result.thumbnailUrl, thumb, "png", job);
+          const thumb = prefix.endsWith("/")
+            ? `${prefix}thumbnail.png`
+            : `${prefix}-thumbnail.png`;
+          await this.copy(result.thumbnailUrl, thumb, "png", job,{signal,maxBytes:Math.min(8*1024*1024,remaining())});
           stored.thumbnail = thumb;
         } catch (error) {
-          console.error(`Job ${job.jobId} thumbnail copy failed:`, error);
+          console.error(`Job ${job.jobId} thumbnail copy failed`);
         }
       }
       const time = new Date().toISOString();
@@ -276,56 +565,73 @@ export class GenerationJob implements DurableObject {
           job.jobId,
         )
         .run();
-      if (!settled.meta.changes) { await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
+      if (!settled.meta.changes) {
+        await this.state.storage.deleteAlarm();
+        await this.state.storage.deleteAll();
+        return;
+      }
+      settledHere = true;
       await adapter.finish?.(this.env, job, stored, result);
       await this.state.storage.deleteAll();
       await this.notify(job, "succeeded", 100);
     } catch (error) {
-      console.error(`Job ${job.jobId} store failed:`, error);
-      await this.fail(job, "Could not store the generated files");
+      console.error(`Job ${job.jobId} store failed`);
+      await this.fail(job, "Could not store the generated files", settledHere);
     }
   }
 
-  private async fail(job: JobState, message: string): Promise<void> {
+  private async fail(
+    job: JobState,
+    message: string,
+    settledHere = false,
+  ): Promise<void> {
     const time = new Date().toISOString();
     const failed = await this.env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ?" + (job.provider === "sam3d" ? " AND status IN ('queued','running')" : ""),
+      "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN " +
+        (settledHere
+          ? "('queued','running','succeeded')"
+          : "('queued','running')"),
     )
-      .bind(message, time, time, job.jobId)
+      .bind(message, time, time, job.jobId, job.userId)
       .run();
+    await this.state.storage.deleteAlarm();
     await this.state.storage.deleteAll();
-    if (job.provider === "sam3d" && !failed.meta.changes) return;
+    if (!failed.meta.changes) return;
     await this.notify(job, "failed", job.progress ?? 0, message);
     const adapter = findAdapter(job.kind, job.provider);
-    await adapter?.failed?.(this.env, job, message).catch((e) =>
-      console.error(`Job ${job.jobId} failure hook failed:`, e),
-    );
+    await adapter
+      ?.failed?.(this.env, job, message)
+      .catch((e) => console.error(`Job ${job.jobId} failure hook failed:`, e));
   }
 
   /** Tell open editors of the job's scene; never fails the job. */
-  private async notify(job: JobState, status: string, progress: number, error?: string) {
+  private async notify(
+    job: JobState,
+    status: string,
+    progress: number,
+    error?: string,
+  ) {
     if (!job.sceneId) return;
     try {
-      await this.env.SCENE_GRAPH.get(this.env.SCENE_GRAPH.idFromName(job.sceneId)).fetch(
-        "https://scene/notify",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Scene-Id": job.sceneId,
-            "X-User-Id": job.userId,
-          },
-          body: JSON.stringify({
-            type: "job",
-            jobId: job.jobId,
-            objectId: job.objectId,
-            kind: job.kind,
-            status,
-            progress,
-            ...(error ? { error } : {}),
-          }),
+      await this.env.SCENE_GRAPH.get(
+        this.env.SCENE_GRAPH.idFromName(job.sceneId),
+      ).fetch("https://scene/notify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Scene-Id": job.sceneId,
+          "X-User-Id": job.userId,
         },
-      );
+        body: JSON.stringify({
+          type: "job",
+          jobId: job.jobId,
+          objectId: job.objectId,
+          kind: job.kind,
+          status,
+          progress,
+          ...(error ? { error } : {}),
+        }),
+      });
     } catch (e) {
       console.error(`Job ${job.jobId} scene notify failed:`, e);
     }

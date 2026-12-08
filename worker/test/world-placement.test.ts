@@ -3,6 +3,7 @@
  * from the World API's semantics_metadata, and the world runs route.
  */
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, getScene } from "./scene-fixtures";
@@ -44,7 +45,7 @@ beforeEach(async () => {
   scene = await createScene(user, { title: "Skyline terrace lounge" });
   sent = [];
   semantics = { metric_scale_factor: 1.8, ground_plane_offset: -0.6 };
-  spzBody = await gzip(spzHeader(1_234_567));
+  spzBody = providerSpz(1_234_567);
   vi.spyOn(env.GENERATION_QUEUE, "send").mockImplementation(async (body) => {
     sent.push(body as GenerationMessage);
     return undefined as never;
@@ -68,8 +69,9 @@ beforeEach(async () => {
       });
     if (url === "https://cdn.test/w.spz")
       return new Response(spzBody, { headers: { "Content-Length": String(spzBody.length) } });
-    if (url.startsWith("https://cdn.test/"))
-      return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Length": "3" } });
+    if (url.startsWith("https://cdn.test/")){
+      const bytes=providerGlb();return new Response(bytes,{headers:{"Content-Length":String(bytes.length)}});
+    }
     throw new Error(`Unexpected fetch ${url}`);
   });
   restore.push(overrideProvider("worldlabs", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "World Labs World API" }));

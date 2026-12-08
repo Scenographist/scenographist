@@ -5,6 +5,7 @@
  */
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
+import { providerJson, SubmissionUnknown } from "../lib/providerHttp";
 
 const TRIPO_API = "https://openapi.tripo3d.ai";
 const MODEL = "v3.1-20260211";
@@ -34,24 +35,25 @@ export interface TripoTask {
   output?: { model_url?: string; rendered_image_url?: string };
 }
 
-async function tripoRequest<T>(key: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${TRIPO_API}${path}`, {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const payload = (await response.json().catch(() => null)) as {
-    code?: number;
-    data?: T;
-    message?: string;
-  } | null;
-  if (!response.ok || !payload || payload.code !== 0 || !payload.data) {
-    console.error(`Tripo ${path} failed: ${response.status}`);
-    const retryable = response.status === 429 || response.status >= 500;
-    throw new ApiError(
-      retryable ? 503 : 502,
-      retryable ? "3D generation is busy. The job will be retried." : "3D generation rejected the request.",
-    );
+async function tripoRequest<T>(
+  key: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const payload = await providerJson<{ code?: number; data?: T }>(
+    `${TRIPO_API}${path}`,
+    {
+      method: body ? "POST" : "GET",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    },
+  );
+  if (!payload || payload.code !== 0 || !payload.data) {
+    if (body && payload?.code === 0) throw new SubmissionUnknown();
+    throw new ApiError(422, "3D generation rejected the request.");
   }
   return payload.data;
 }
@@ -89,25 +91,27 @@ export type SegmentGranularity = "simple" | "balanced" | "detailed";
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /** Multipart upload of one model file; returns Tripo's file_token. */
-export async function uploadTripoFile(key: string, file: Blob, name: string): Promise<string> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(400, "Models larger than 50 MB cannot be split");
+export async function uploadTripoFile(
+  key: string,
+  file: Blob,
+  name: string,
+): Promise<string> {
+  if (file.size > MAX_UPLOAD_BYTES)
+    throw new ApiError(400, "Models larger than 50 MB cannot be split");
   const form = new FormData();
   form.append("file", file, name);
-  const response = await fetch(`${TRIPO_API}/v3/files`, {
+  const payload = await providerJson<{
+    code?: number;
+    data?: { file_token?: string };
+  }>(`${TRIPO_API}/v3/files`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}` },
     body: form,
   });
-  const payload = (await response.json().catch(() => null)) as {
-    code?: number;
-    data?: { file_token?: string };
-    message?: string;
-  } | null;
   const token = payload?.data?.file_token;
-  if (!response.ok || payload?.code !== 0 || !token) {
-    console.error(`Tripo /v3/files failed: ${response.status}`);
-    const retryable = response.status === 429 || response.status >= 500;
-    throw new ApiError(retryable ? 503 : 502, retryable ? "3D processing is busy. The job will be retried." : "3D processing rejected the model.");
+  if (payload?.code !== 0 || typeof token !== "string" || !token) {
+    if (payload?.code === 0) throw new SubmissionUnknown();
+    throw new ApiError(422, "3D processing rejected the model.");
   }
   return token;
 }
