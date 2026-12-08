@@ -1,3 +1,4 @@
+import { objectParts } from "./part-tree";
 import { z } from "zod";
 import { dressSettingsSchema } from "./dress";
 import { takesSettingsSchema } from "./takes";
@@ -175,7 +176,7 @@ registerKind("stepped_platform", {
 export const partParamsSchema = z
   .object({
     name: z.string().min(1).max(200),
-    /** Mesh index in the parent's GLB, or an R2 key of a split mesh. */
+    /** Mesh index (legacy), node:N instance reference, or R2 key of a split mesh. */
     meshRef: z.union([z.number().int().nonnegative(), z.string().max(1024)]).nullable(),
     source: z.enum(["manual", "automatic"]),
     confidence: z.number().min(0).max(1).nullable(),
@@ -553,9 +554,8 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
     // mesh references point at the old GLB. Parts stay, with their names and
     // materials, but meshRef is cleared until the object is split again.
     if (op.type === "set asset" && op.asset !== target.asset)
-      for (const part of next.objects)
-        if (part.kind === "part" && part.parentId === target.id)
-          part.params = { ...part.params, meshRef: null };
+      for (const part of objectParts(next.objects, target.id))
+        part.params = { ...part.params, meshRef: null };
     Object.assign(target, { [field]: (op as Record<string, unknown>)[field] });
     checkParams(target);
   }
