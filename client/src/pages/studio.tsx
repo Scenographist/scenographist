@@ -98,7 +98,8 @@ export default function Studio() {
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   // A copied take link opens the scene with that take selected (#10).
   const linkedTake = new URLSearchParams(useSearch()).get("take");
-  const [takesOpen, setTakesOpen] = useState(!!linkedTake);
+  const [takesOpen, setTakesOpen] = useState(!!linkedTake),
+    [railTake, setRailTake] = useState<string | null>(null);
   const { setHeaderActions } = useAppContext();
   useEffect(() => {
     if (!id) return;
@@ -124,7 +125,20 @@ export default function Studio() {
   const rail = useRef<CommandRailHandle>(null),
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
     [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
-    [undone, setUndone] = useState<Set<string>>(new Set());
+    [undone, setUndone] = useState<Set<string>>(new Set()),
+    undoRail = useRef<(commandId: string) => void>(() => {});
+  // Targeted undo of the last rail command, from the palette (palette-only:
+  // ⌘Z is left free for the editor's own undo).
+  const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
+  useEffect(() => {
+    if (!lastRail) return;
+    return registerShortcut({
+      id: "command-rail-undo",
+      label: "Command rail: undo last command only",
+      key: "",
+      run: () => undoRail.current(lastRail),
+    });
+  }, [lastRail]);
   useEffect(() => {
     setRailRows([]);
     setGhosts(undefined);
@@ -400,6 +414,7 @@ export default function Studio() {
           { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
         ]),
       );
+  undoRail.current = undo;
   const onApplied = (applied: Applied) =>
     setRailRows((rows) => [
       ...rows.slice(-49),
@@ -408,7 +423,20 @@ export default function Studio() {
         message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
         failed: false,
         commandId: applied.command.id,
-        action: { label: "undo", run: () => undo(applied.command.id) },
+        action: {
+          label: "undo",
+          run: () => undo(applied.command.id),
+          note: "reverts only this command's operations",
+        },
+        more: [
+          {
+            label: `open ${applied.takeName}`,
+            run: () => {
+              setRailTake(applied.takeId);
+              setTakesOpen(true);
+            },
+          },
+        ],
       },
     ]);
   const consoleRows = [
@@ -446,7 +474,7 @@ export default function Studio() {
         scene={scene}
         open={takesOpen}
         onOpenChange={setTakesOpen}
-        initialTakeId={linkedTake}
+        initialTakeId={railTake ?? linkedTake}
       />
       {mode === "Blockout" && !isolated ? (
         // Bottom padding keeps the footer (Dress this blockout, cost line)

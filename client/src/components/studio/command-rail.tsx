@@ -4,11 +4,11 @@
  * "@" picks a scene object, "/" lists the command palette's actions from the
  * shortcut registry. Checked rows draw a ghost of their change in the viewport.
  */
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as THREE from "three";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { useShortcuts } from "@/lib/shortcuts";
+import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
@@ -40,6 +40,11 @@ export interface Proposal {
   revision: number;
   rows: RailRow[];
   discarded: number;
+}
+/** The request that produced a proposal; Apply sends this instruction, not newer text. */
+interface ProposeBody {
+  instruction: string;
+  mentions: string[];
 }
 export interface Applied {
   command: { id: string };
@@ -114,36 +119,50 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), []);
   const [text, setText] = useState(""),
     [mentions, setMentions] = useState<{ id: string; name: string }[]>([]),
-    [proposal, setProposal] = useState<Proposal | null>(null),
-    [instruction, setInstruction] = useState(""),
+    [proposal, setProposal] = useState<(Proposal & { request: ProposeBody }) | null>(null),
     [checked, setChecked] = useState<Set<number>>(new Set()),
-    [error, setError] = useState<string | null>(null);
+    [error, setError] = useState<string | null>(null),
+    [failed, setFailed] = useState<ProposeBody | null>(null),
+    [active, setActive] = useState(0),
+    [pickerClosed, setPickerClosed] = useState(false);
   const client = useQueryClient();
   const actions = useShortcuts();
+  // Each propose gets a number; a response for an older number (cancelled with
+  // Esc, or overtaken) is ignored.
+  const latest = useRef(0);
 
   const ghosts = (p: Proposal | null, set: Set<number>) =>
     onGhosts(p ? railExtras(scene, p.rows.filter((r) => r.kind === "operation" && set.has(r.index))) : undefined);
   const reset = () => {
+    latest.current++;
     setProposal(null);
     setChecked(new Set());
     setError(null);
+    setFailed(null);
     onGhosts(undefined);
   };
 
   const propose = useMutation({
-    mutationFn: async (body: { instruction: string; mentions: string[] }) =>
+    mutationFn: async ({ body }: { body: ProposeBody; seq: number }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal,
-    onSuccess: (p) => {
-      setProposal(p);
+    onSuccess: (p, { body, seq }) => {
+      if (seq !== latest.current) return;
+      setProposal({ ...p, request: body });
       setError(null);
+      setFailed(null);
       const free = new Set(p.rows.flatMap((r) => (r.kind === "operation" ? [r.index] : [])));
       setChecked(free);
       ghosts(p, free);
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error, { body, seq }) => {
+      if (seq !== latest.current) return;
+      setError(e.message);
+      setFailed(body);
+    },
   });
+  const planning = propose.isPending && propose.variables?.seq === latest.current;
   const apply = useMutation({
-    mutationFn: async (calls: RailCall[]) =>
+    mutationFn: async ({ instruction, calls }: { instruction: string; calls: RailCall[] }) =>
       (await (
         await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, { instruction, calls })
       ).json()) as Applied,
@@ -159,34 +178,89 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     onError: (e: Error) => setError(e.message),
   });
 
+  const send = (body: ProposeBody) => {
+    // One request at a time: a second submit while planning is ignored.
+    if (planning) return;
+    setError(null);
+    propose.mutate({ body, seq: ++latest.current });
+  };
   const run = (extra: string[] = []) => {
     const instructionText = text.trim();
     if (!instructionText) return;
-    setInstruction(instructionText);
-    propose.mutate({
+    send({
       instruction: instructionText,
       mentions: Array.from(new Set([...mentions.filter((m) => instructionText.includes(`@${m.name}`)).map((m) => m.id), ...extra])),
     });
   };
+  const cancel = () => {
+    latest.current++;
+    propose.reset();
+  };
 
   const at = mentionQuery(text);
   const picker =
-    at !== null
+    at !== null && !pickerClosed
       ? scene.objects.filter((o) => o.name.toLowerCase().includes(at.toLowerCase())).slice(0, 8)
       : [];
-  const slash = text.startsWith("/")
-    ? actions.filter((a) => a.label.toLowerCase().includes(text.slice(1).toLowerCase())).slice(0, 8)
-    : [];
+  const slash =
+    text.startsWith("/") && !pickerClosed
+      ? actions.filter((a) => a.label.toLowerCase().includes(text.slice(1).toLowerCase())).slice(0, 8)
+      : [];
+  const options = picker.length ? picker.length : slash.length;
+  const activeIndex = Math.min(active, Math.max(0, options - 1));
+  const pickObject = (o: { id: string; name: string }) => {
+    setText(text.replace(/@([^\s@]*)$/, `@${o.name} `));
+    setMentions((m) => [...m.filter((x) => x.id !== o.id), { id: o.id, name: o.name }]);
+    setActive(0);
+    input.current?.focus();
+  };
+  const runAction = (a: (typeof actions)[number]) => {
+    setText("");
+    setActive(0);
+    a.run();
+  };
   const rows = proposal?.rows ?? [];
   const operations = rows.filter((r): r is Extract<RailRow, { kind: "operation" }> => r.kind === "operation");
   const selected = operations.filter((r) => checked.has(r.index));
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
   const total = selected.reduce((s, r) => s + r.credits, 0);
+  const canApply = !!proposal && !!selected.length && !apply.isPending && !(!!choice && !operations.length);
+  const applySelected = () => {
+    if (!proposal || !canApply) return;
+    apply.mutate({ instruction: proposal.request.instruction, calls: selected.map((r) => r.call) });
+  };
+  const applyRef = useRef(applySelected);
+  applyRef.current = applySelected;
+  // A palette entry while a card is open. ⌘/Ctrl+Enter is taken globally by
+  // the New scene sheet, so the rail handles it on its own keydown (below).
+  useEffect(() => {
+    if (!proposal) return;
+    return registerShortcut({
+      id: "command-rail-apply",
+      label: `Command rail: apply selected (${selected.length})`,
+      key: "",
+      run: () => applyRef.current(),
+      enabled: () => canApply,
+    });
+  }, [!!proposal, selected.length, canApply]);
 
   return (
-    <div className="absolute inset-x-3 bottom-3 z-10 flex flex-col gap-1 font-mono text-xs" data-testid="command-rail">
+    <div
+      className="absolute inset-x-3 bottom-3 z-10 flex flex-col gap-1 font-mono text-xs"
+      data-testid="command-rail"
+      onKeyDown={(e) => {
+        // ⌘/Ctrl+Enter applies the checked rows while a card is open.
+        if (proposal && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          applySelected();
+        }
+      }}
+    >
       {proposal && (
         <section aria-label="Proposed operations" className="border bg-background/95 shadow-sm">
+          {failed && (
+            <p className="px-2 pt-2 text-muted-foreground">Previous proposal · kept for “{proposal.request.instruction}”</p>
+          )}
           <ul className="divide-y">
             {rows.map((row, i) =>
               row.kind === "choice" ? (
@@ -194,7 +268,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
                   <p>“{row.phrase}” matches more than one object. Choose one:</p>
                   <div className="flex gap-2 flex-wrap">
                     {row.candidates.map((c) => (
-                      <Button key={c.id} size="sm" variant="outline" onClick={() => run([c.id])}>
+                      <Button key={c.id} size="sm" variant="outline" disabled={planning} onClick={() => run([c.id])}>
                         {c.name}
                       </Button>
                     ))}
@@ -238,15 +312,22 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
           {proposal.discarded > 0 && (
             <p className="px-2 text-muted-foreground">{proposal.discarded} call(s) did not match a tool and were dropped.</p>
           )}
-          <div className="flex items-center gap-2 p-2 border-t">
+          {operations.length > 0 && (
+            <p className="px-2 pt-2 text-muted-foreground">
+              {selected.length} of {operations.length} selected · free rows are local edits; credits are charged only for
+              regeneration
+            </p>
+          )}
+          {selected.length > 0 && (
+            <p className="px-2 text-muted-foreground" data-testid="ghost-legend">
+              Dashed outlines in the viewport are proposed, not applied.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2 p-2 border-t">
             <CostLine amount={total} unit="credits" state="known" />
-            <Button
-              size="sm"
-              className="ml-auto"
-              disabled={!selected.length || apply.isPending || (!!choice && !operations.length)}
-              onClick={() => apply.mutate(selected.map((r) => r.call))}
-            >
-              Apply selected
+            <Button size="sm" className="ml-auto" disabled={!canApply} onClick={applySelected} aria-keyshortcuts="Control+Enter Meta+Enter">
+              <span>Apply selected</span> · {selected.length}
+              <kbd className="ml-1 opacity-70">⌘⏎</kbd>
             </Button>
             <Button size="sm" variant="ghost" onClick={reset}>
               Discard
@@ -255,38 +336,46 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
         </section>
       )}
       {error && (
-        <p role="alert" className="bg-background/95 border border-destructive p-2 text-destructive">
-          {error}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-2 bg-background/95 border border-destructive p-2 text-destructive">
+          <span className="flex-1">
+            {error}
+            {failed ? ` · your text is kept${proposal ? " and the previous proposal is still above" : ""}.` : ""}
+          </span>
+          {failed && (
+            <Button size="sm" variant="outline" disabled={planning} onClick={() => send(failed)}>
+              Retry
+            </Button>
+          )}
+        </div>
       )}
       {(picker.length > 0 || slash.length > 0) && (
-        <ul role="listbox" aria-label={picker.length ? "Scene objects" : "Actions"} className="border bg-background/95">
-          {picker.map((o) => (
+        <ul
+          role="listbox"
+          id="command-rail-options"
+          aria-label={picker.length ? "Scene objects" : "Actions"}
+          className="border bg-background/95"
+        >
+          {picker.map((o, i) => (
             <li key={o.id}>
               <button
+                id={`command-rail-option-${i}`}
                 role="option"
-                aria-selected={false}
-                className="w-full text-left p-2 hover:bg-muted"
-                onClick={() => {
-                  setText(text.replace(/@([^\s@]*)$/, `@${o.name} `));
-                  setMentions((m) => [...m.filter((x) => x.id !== o.id), { id: o.id, name: o.name }]);
-                  input.current?.focus();
-                }}
+                aria-selected={i === activeIndex}
+                className={`w-full text-left p-2 hover:bg-muted ${i === activeIndex ? "bg-muted" : ""}`}
+                onClick={() => pickObject(o)}
               >
                 {o.name} <span className="text-muted-foreground">{o.kind}</span>
               </button>
             </li>
           ))}
-          {slash.map((a) => (
+          {slash.map((a, i) => (
             <li key={a.id}>
               <button
+                id={`command-rail-option-${i}`}
                 role="option"
-                aria-selected={false}
-                className="w-full text-left p-2 hover:bg-muted flex"
-                onClick={() => {
-                  setText("");
-                  a.run();
-                }}
+                aria-selected={i === activeIndex}
+                className={`w-full text-left p-2 hover:bg-muted flex ${i === activeIndex ? "bg-muted" : ""}`}
+                onClick={() => runAction(a)}
               >
                 {a.label}
                 {a.key && <kbd className="ml-auto text-muted-foreground">{a.key}</kbd>}
@@ -299,25 +388,63 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
         className="flex items-center gap-2 border bg-background/95 px-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!text.startsWith("/")) run();
+          if (text.startsWith("/")) {
+            if (slash[activeIndex]) runAction(slash[activeIndex]);
+          } else run();
         }}
       >
         <span aria-hidden className="text-muted-foreground">›</span>
         <input
           ref={input}
           aria-label="Command"
+          role="combobox"
+          aria-expanded={options > 0}
+          aria-controls={options > 0 ? "command-rail-options" : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={options > 0 ? `command-rail-option-${activeIndex}` : undefined}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setActive(0);
+            setPickerClosed(false);
+          }}
           onKeyDown={(e) => {
+            if (options > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+              e.preventDefault();
+              setActive((activeIndex + (e.key === "ArrowDown" ? 1 : options - 1)) % options);
+              return;
+            }
+            if (picker.length > 0 && (e.key === "Enter" || e.key === "Tab") && !(e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              pickObject(picker[activeIndex]);
+              return;
+            }
             if (e.key === "Escape") {
-              reset();
-              input.current?.blur();
+              // Close an open picker first, then cancel planning, then clear the card.
+              if (options > 0) setPickerClosed(true);
+              else if (planning) cancel();
+              else {
+                reset();
+                input.current?.blur();
+              }
             }
           }}
           placeholder="lower the ring truss by 1.5 m · @ object · / action"
-          className="flex-1 bg-transparent py-2 outline-none"
+          className="flex-1 min-w-0 bg-transparent py-2 outline-none"
         />
-        {propose.isPending && <span role="status">Planning…</span>}
+        {planning && (
+          <span role="status" className="truncate max-w-[50%]">
+            Reading “{propose.variables?.body.instruction}”… · Esc cancels
+          </span>
+        )}
+        {!planning && (
+          <span className="hidden md:inline text-[11px] text-muted-foreground" data-testid="command-rail-hint">
+            @ object · / action · ↑ ↓ choose
+          </span>
+        )}
+        <Button type="submit" size="sm" variant="ghost" disabled={!text.trim() || planning}>
+          Send <kbd className="ml-1 text-muted-foreground">⏎</kbd>
+        </Button>
       </form>
     </div>
   );
