@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
+  act,
   fireEvent,
   render,
   screen,
@@ -206,4 +207,56 @@ it("ignores an old object estimate after selection changes", async () => {
   await waitFor(() =>
     expect(screen.queryByText("Estimate · 99 credits")).toBeNull(),
   );
+});
+
+it("ignores a superseded poll failure after newer progress arrives", async () => {
+  let poll!: () => void;
+  const replies: ((response: Response) => void)[] = [];
+  let initial = true;
+  vi.spyOn(globalThis, "setInterval").mockImplementation((callback: any) => {
+    poll = callback;
+    return 0 as any;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input).endsWith("/estimate")) return Response.json(estimate());
+    if (initial) {
+      initial = false;
+      return Response.json({ jobs: [{ id: "j1", status: "running", progress: 10, error: null }] });
+    }
+    return new Promise<Response>((resolve) => replies.push(resolve));
+  });
+  render(<QueryClientProvider client={new QueryClient()}><SplitParts sceneId="s1" object={object} disabled={false} /></QueryClientProvider>);
+  await screen.findByTestId("split-running");
+  act(() => { poll(); poll(); });
+  expect(replies).toHaveLength(2);
+  await act(async () => replies[1](Response.json({ jobs: [{ id: "j1", status: "running", progress: 80, error: null }] })));
+  expect(screen.getByTestId("split-running").textContent).toContain("80%");
+  await act(async () => replies[0](Response.json({ error: "Old connection failed" }, { status: 503 })));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("clears a recovered polling error without hiding an independent mutation failure", async () => {
+  let poll!: () => void, failed = false;
+  vi.spyOn(globalThis, "setInterval").mockImplementation((callback: any) => {
+    poll = callback;
+    return 0 as any;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "POST") return Response.json({ error: "Cancel was rejected" }, { status: 503 });
+    if (String(input).endsWith("/estimate")) return Response.json(estimate());
+    return failed ? Response.json({ error: "Connection interrupted" }, { status: 503 })
+      : Response.json({ jobs: [{ id: "j1", status: "running", progress: 10, error: null }] });
+  });
+  render(<QueryClientProvider client={new QueryClient()}><SplitParts sceneId="s1" object={object} disabled={false} /></QueryClientProvider>);
+  await screen.findByTestId("split-running");
+  failed = true;
+  await act(async () => poll());
+  expect(screen.getByRole("alert").textContent).toBe("Connection interrupted");
+  failed = false;
+  await act(async () => poll());
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel split" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Cancel was rejected");
+  await act(async () => poll());
+  expect(screen.getByRole("alert").textContent).toBe("Cancel was rejected");
 });

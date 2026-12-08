@@ -100,6 +100,14 @@ Configuration failures expose Retry; failed submissions retain detail and show
 a visible error. Old-object estimate/job responses are ignored after selection
 changes, and duplicate pending UI submissions are guarded.
 
+Progress polling also ignores superseded failures for the same object. A
+successful latest poll clears its connection error; it leaves independent
+start/cancel/retry failures visible. Two recorded-response regressions reproduced
+the stale-error behavior before correction. Chromium now interrupts and recovers
+the recorded progress feed while loading real authored GLB meshes through local
+R2, retaining the real unavailable product-price estimate. This is transport/UI
+validation, not a paid Tripo result or a change to the provider gate.
+
 The Chromium regression uses authored tetrahedra:16 actual mesh triangles,
 versus bounding-box/double-parent rendering. It checks hide/show/reopen and
 visual-only state, with existing material/review workflows retained. The reusable authored corpus covers nested groups/mesh
