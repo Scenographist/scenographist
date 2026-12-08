@@ -6,8 +6,9 @@ import { footprint } from "../lens/geometry";
 import { cameraOptics, frustumCorners } from "../lens/film/optics";
 import { filmSettings, type CameraParams } from "../lens/film/schema";
 import type { FixtureParams, LightingPositionParams } from "../lens/stage/schema";
-import { sectionCut } from "../lens/arch/plan";
-import { drawingPdf, provenanceMark, tablePdf, type Shape } from "./drawing";
+import { dimensionStrings, planOpenings, planRooms, planWalls, sectionCut } from "../lens/arch/plan";
+import { formatArea } from "../units";
+import { drawingPdf, extent, provenanceMark, tablePdf, type Shape } from "./drawing";
 
 const GREY: [number, number, number] = [0.25, 0.25, 0.25];
 const ACCENT: [number, number, number] = [0.1, 0.55, 0.4];
@@ -181,5 +182,83 @@ export function stageSectionPdf(scene: Scene) {
     units: displayUnitsFor(scene),
     shapes: stageSectionShapes(scene),
     mark: provenanceMark(cutObjects),
+  });
+}
+
+// --- Interiors: plan and section at 1:50 (#18) ------------------------------
+
+type Cut = [{ x: number; z: number }, { x: number; z: number }];
+/**
+ * Dimensioned interior plan: walls, openings with door swings, room names
+ * and areas, and one dimension string per wall. With a section cut, the
+ * section A–A' is drawn below the plan at the same scale, with its levels.
+ */
+export function archPlanShapes(scene: Scene, cut?: Cut | null): Shape[] {
+  const units = displayUnitsFor(scene);
+  const walls = planWalls(scene.objects),
+    openings = planOpenings(scene.objects),
+    rooms = planRooms(scene.objects);
+  const special = new Set([...walls, ...openings, ...rooms].map((x) => x.id));
+  const shapes: Shape[] = [];
+  for (const r of rooms)
+    shapes.push(
+      { type: "poly", points: r.outline.map(toPlan), closed: true, colour: [0.6, 0.6, 0.6], width: 0.3, dash: [2, 1] },
+      { type: "text", at: toPlan(r.centre), text: r.name, size: 8 },
+      { type: "text", at: { x: r.centre.x, y: -r.centre.z - 0.35 }, text: formatArea(r.area, units), size: 6 },
+    );
+  shapes.push(...objectShapes(scene.objects.filter((o) => !special.has(o.id))));
+  for (const w of walls) {
+    const o = scene.objects.find((x) => x.id === w.id)!;
+    shapes.push({ type: "poly", points: w.outline.map(toPlan), closed: true, width: 1, fill: [0, 0, 0], dash: o.provenance === "visual only" ? [1.5, 1] : undefined });
+  }
+  for (const o of openings) {
+    shapes.push({ type: "poly", points: o.outline.map(toPlan), closed: true, width: 0.4, colour: GREY });
+    if (o.swing) shapes.push({ type: "poly", points: [o.swing.hinge, ...o.swing.arc, o.swing.hinge].map(toPlan), width: 0.3, dash: [1, 0.6] });
+  }
+  for (const d of dimensionStrings(scene.objects)) {
+    const len = Math.hypot(d.to.x - d.from.x, d.to.z - d.from.z) || 1;
+    const nx = -(d.to.z - d.from.z) / len,
+      nz = (d.to.x - d.from.x) / len,
+      off = d.thickness / 2 + 0.4;
+    const a = toPlan({ x: d.from.x + nx * off, z: d.from.z + nz * off }),
+      b = toPlan({ x: d.to.x + nx * off, z: d.to.z + nz * off });
+    shapes.push(
+      { type: "poly", points: [a, b], width: 0.3, colour: GREY },
+      { type: "text", at: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 0.1 }, text: formatLengthIn(d.length, units), size: 6, colour: GREY },
+    );
+  }
+  if (cut && Math.hypot(cut[1].x - cut[0].x, cut[1].z - cut[0].z) > 1e-6) {
+    shapes.push(
+      { type: "poly", points: cut.map(toPlan), width: 0.6, dash: [4, 1, 1, 1], colour: ACCENT },
+      { type: "text", at: toPlan(cut[0]), text: "A", size: 9, colour: ACCENT },
+      { type: "text", at: toPlan(cut[1]), text: "A'", size: 9, colour: ACCENT },
+    );
+    const section = sectionCut(scene.objects, cut[0], cut[1]);
+    const plan = extent(shapes);
+    const top = Math.max(3, ...section.pieces.map((p) => p.y1), ...section.ceilings.map((c) => c.top));
+    // Below the plan, with a two-metre gap and room for the heading.
+    const at = (s: number, y: number) => ({ x: plan.minX + s, y: plan.minY - 2.5 - top + y });
+    shapes.push(
+      { type: "text", at: at(0, top + 0.8), text: `Section A-A' · ${formatLengthIn(section.length, units)}`, size: 9 },
+      { type: "poly", points: [at(0, 0), at(section.length, 0)], width: 1 },
+    );
+    for (const p of section.pieces)
+      shapes.push({ type: "poly", points: [at(p.s0, p.y0), at(p.s1, p.y0), at(p.s1, p.y1), at(p.s0, p.y1)], closed: true, colour: GREY });
+    for (const l of section.levels)
+      shapes.push({ type: "text", at: at(section.length + 0.3, l), text: `${l >= 0 ? "+" : ""}${formatLengthIn(l, units, 2)}`, size: 6 });
+    for (const c of section.ceilings)
+      shapes.push({ type: "text", at: at(0.1, c.top - 0.3), text: `${c.name}: ceiling ${formatLengthIn(c.height, units, 2)}`, size: 6 });
+  }
+  return shapes;
+}
+export function archPlanPdf(scene: Scene, cut?: Cut | null) {
+  const section = cut ? sectionCut(scene.objects, cut[0], cut[1]) : null;
+  return drawingPdf({
+    title: `${scene.title} — ${section ? "plan and section" : "plan"}`,
+    subtitle: section ? "Dimensioned plan with section A-A' below; geometric drawing from the scene, not a survey" : "Dimensioned plan; geometric drawing from the scene, not a survey",
+    scale: 50,
+    units: displayUnitsFor(scene),
+    shapes: archPlanShapes(scene, cut),
+    mark: provenanceMark(drawn(scene)),
   });
 }

@@ -106,10 +106,15 @@ export interface AreaRow {
   id: string;
   name: string;
   area: number;
+  /** Ceiling height of a volume room (its box height); null for other rooms. */
+  ceiling: number | null;
 }
 /** One row per room with its area in square metres, plus the total. */
 export function areaTable(objects: SceneObject[]) {
-  const rows: AreaRow[] = planRooms(objects).map((r) => ({ id: r.id, name: r.name, area: r.area }));
+  const rows: AreaRow[] = planRooms(objects).map((r) => {
+    const o = objects.find((x) => x.id === r.id)!;
+    return { id: r.id, name: r.name, area: r.area, ceiling: o.kind === "volume" ? o.size.height : null };
+  });
   return { rows, total: rows.reduce((sum, r) => sum + r.area, 0) };
 }
 /** Dimension strings: one per wall along its axis, labelled with its length. */
@@ -121,6 +126,172 @@ export function dimensionStrings(objects: SceneObject[]) {
     length: w.length,
     thickness: w.thickness,
   }));
+}
+
+// --- Rooms from walls ----------------------------------------------------
+
+export interface TracedRoom {
+  /** Interior clear rectangle: centre, size and turn about the vertical (degrees). */
+  centre: Vec2;
+  width: number;
+  depth: number;
+  rotation: number;
+  floor: number;
+  height: number;
+  area: number;
+  wallIds: string[];
+}
+/**
+ * Closed rooms formed by wall centre lines. Wall ends within `tolerance`
+ * metres are joined; each bounded face of the resulting plan graph is a
+ * loop. Rectangular loops become rooms sized to the clear space inside the
+ * walls (half a wall thickness in from each centre line); loops that are not
+ * rectangles, or that already hold a room, are left out and counted.
+ * Walls meeting another wall part-way along (T-junctions) are not split.
+ */
+export function traceRooms(objects: SceneObject[], tolerance = 0.3) {
+  const walls = planWalls(objects);
+  const nodes: Vec2[] = [];
+  const node = (p: Vec2) => {
+    const i = nodes.findIndex((n) => Math.hypot(n.x - p.x, n.z - p.z) <= tolerance);
+    if (i >= 0) return i;
+    return nodes.push({ ...p }) - 1;
+  };
+  const edges = walls
+    .map((w) => ({ wall: w, a: node(w.start), b: node(w.end) }))
+    .filter((e) => e.a !== e.b);
+  // Place each node where the joined walls' centre lines cross (walls often
+  // stop at the other wall's face, not its centre line); else at the mean end.
+  const ends = nodes.map(() => [] as { p: Vec2; w: PlanWall }[]);
+  for (const e of edges) {
+    ends[e.a].push({ p: e.wall.start, w: e.wall });
+    ends[e.b].push({ p: e.wall.end, w: e.wall });
+  }
+  const at = ends.map((list, i) => {
+    if (!list.length) return nodes[i];
+    for (let j = 0; j < list.length; j++)
+      for (let k = j + 1; k < list.length; k++) {
+        const a = list[j].w,
+          b = list[k].w;
+        const d1 = { x: a.end.x - a.start.x, z: a.end.z - a.start.z },
+          d2 = { x: b.end.x - b.start.x, z: b.end.z - b.start.z };
+        const den = d1.x * d2.z - d1.z * d2.x;
+        if (Math.abs(den) < 1e-9 * Math.hypot(d1.x, d1.z) * Math.hypot(d2.x, d2.z)) continue;
+        const t = ((b.start.x - a.start.x) * d2.z - (b.start.z - a.start.z) * d2.x) / den;
+        const p = { x: a.start.x + d1.x * t, z: a.start.z + d1.z * t };
+        if (list.every((e) => Math.hypot(e.p.x - p.x, e.p.z - p.z) <= tolerance * 2)) return p;
+      }
+    return { x: list.reduce((s, e) => s + e.p.x, 0) / list.length, z: list.reduce((s, e) => s + e.p.z, 0) / list.length };
+  });
+  // Planar face walk: leave each directed edge by the sharpest turn.
+  const out = new Map<number, { to: number; edge: number }[]>();
+  edges.forEach((e, k) => {
+    out.set(e.a, [...(out.get(e.a) ?? []), { to: e.b, edge: k }]);
+    out.set(e.b, [...(out.get(e.b) ?? []), { to: e.a, edge: k }]);
+  });
+  const angle = (from: number, to: number) => Math.atan2(at[to].z - at[from].z, at[to].x - at[from].x);
+  const used = new Set<string>();
+  const faces: { nodes: number[]; edges: number[] }[] = [];
+  for (const [start, list] of Array.from(out.entries()))
+    for (const first of list) {
+      if (used.has(`${start}>${first.to}`)) continue;
+      const face = { nodes: [start], edges: [first.edge] };
+      let from = start,
+        cur = first;
+      used.add(`${from}>${cur.to}`);
+      let ok = false;
+      for (let guard = 0; guard < edges.length * 2 + 2; guard++) {
+        const back = angle(cur.to, from);
+        const options = (out.get(cur.to) ?? []).filter((o) => o.edge !== cur.edge);
+        if (!options.length) break;
+        // Smallest clockwise turn from the reverse direction.
+        const next = options
+          .map((o) => {
+            let d = back - angle(cur.to, o.to);
+            while (d <= 0) d += 2 * Math.PI;
+            return { o, d };
+          })
+          .sort((x, y) => x.d - y.d)[0].o;
+        from = cur.to;
+        cur = next;
+        if (from === start && cur.to === first.to && cur.edge === first.edge) {
+          ok = true;
+          break;
+        }
+        if (used.has(`${from}>${cur.to}`)) break;
+        used.add(`${from}>${cur.to}`);
+        face.nodes.push(from);
+        face.edges.push(cur.edge);
+      }
+      if (ok && face.nodes.length >= 3) faces.push(face);
+    }
+  const signed = (ids: number[]) =>
+    ids.reduce((s, id, i) => {
+      const p = at[id],
+        q = at[ids[(i + 1) % ids.length]];
+      return s + (p.x * q.z - q.x * p.z);
+    }, 0) / 2;
+  // Bounded faces wind one way, the outer face the other; keep the bounded ones.
+  const bounded = faces.filter((f) => signed(f.nodes) > 0);
+  const rooms: TracedRoom[] = [];
+  let skipped = 0;
+  const existing = planRooms(objects);
+  for (const f of bounded) {
+    const poly = f.nodes.map((i) => at[i]);
+    const ws = Array.from(new Set(f.edges)).map((k) => edges[k].wall);
+    const rect = poly.length === 4 && poly.every((p, i) => {
+      const a = poly[(i + 3) % 4],
+        b = poly[(i + 1) % 4];
+      const u = { x: a.x - p.x, z: a.z - p.z },
+        v = { x: b.x - p.x, z: b.z - p.z };
+      return Math.abs(u.x * v.x + u.z * v.z) <= 1e-3 * Math.hypot(u.x, u.z) * Math.hypot(v.x, v.z);
+    });
+    if (!rect || existing.some((r) => pointInPolygon(r.centre, poly))) {
+      skipped++;
+      continue;
+    }
+    const [p0, p1, , p3] = poly;
+    const along = Math.hypot(p1.x - p0.x, p1.z - p0.z),
+      across = Math.hypot(p3.x - p0.x, p3.z - p0.z);
+    const t = (a: Vec2, b: Vec2) => {
+      // Thickness of the wall whose centre line runs from a to b.
+      const w = ws.find((x) => {
+        const m = { x: (x.start.x + x.end.x) / 2, z: (x.start.z + x.end.z) / 2 };
+        return Math.abs((b.x - a.x) * (m.z - a.z) - (b.z - a.z) * (m.x - a.x)) / (Math.hypot(b.x - a.x, b.z - a.z) || 1) <= tolerance;
+      });
+      return w?.thickness ?? 0;
+    };
+    const u0 = t(p3, p0) / 2,
+      u1 = along - t(p1, poly[2]) / 2,
+      v0 = t(p0, p1) / 2,
+      v1 = across - t(poly[2], p3) / 2;
+    const width = u1 - u0,
+      depth = v1 - v0;
+    if (width <= 0 || depth <= 0) {
+      skipped++;
+      continue;
+    }
+    const boxes = ws.map((w) => boxOf(objects.find((o) => o.id === w.id)!));
+    const floor = Math.min(...boxes.map((b) => b.min.y)),
+      top = Math.max(...boxes.map((b) => b.max.y));
+    const uh = { x: (p1.x - p0.x) / along, z: (p1.z - p0.z) / along },
+      vh = { x: (p3.x - p0.x) / across, z: (p3.z - p0.z) / across };
+    const centre = {
+      x: p0.x + (uh.x * (u0 + u1)) / 2 + (vh.x * (v0 + v1)) / 2,
+      z: p0.z + (uh.z * (u0 + u1)) / 2 + (vh.z * (v0 + v1)) / 2,
+    };
+    rooms.push({
+      centre,
+      width,
+      depth,
+      rotation: (-Math.atan2(p1.z - p0.z, p1.x - p0.x) * 180) / Math.PI || 0,
+      floor,
+      height: top - floor,
+      area: width * depth,
+      wallIds: ws.map((w) => w.id),
+    });
+  }
+  return { rooms, skipped };
 }
 
 // --- Section cut ---------------------------------------------------------
