@@ -50,6 +50,13 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("matchMedia", () => ({ addEventListener() {}, removeEventListener() {} }));
 });
+// The command palette's list (cmdk) measures itself; jsdom has neither API.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -188,4 +195,146 @@ it("removes the open review content when the owner revokes its socket", async ()
   expect((await screen.findByRole("alert")).textContent).toContain("revoked");
   expect(screen.queryByRole("heading", { name: "Main stage" })).toBeNull();
   expect(screen.queryByLabelText("Scene viewport")).toBeNull();
+});
+
+const link = (access: "view" | "comment") => ({ access, takeName: "Take 4", takeDate: "2026-12-04T10:00:00Z", sceneName: "Main stage" });
+const pin = (id: string, n: number, extra: Record<string, unknown> = {}) => ({
+  id, objectId: "gen", anchor: { x: 0, y: 0, z: 0 }, pinNumber: n, authorName: "Director", body: `Note ${n}`,
+  resolvedAt: null, createdAt: "2026-12-04T10:00:00Z", outOfDate: false, replies: [], ...extra,
+});
+const stops = ["From the house", "Upstage looking out", "Wing left"].map((name, i) => ({
+  id: `vp-${i}`, name, position: { x: 0, y: 1.6, z: 10 }, target: { x: 0, y: 1, z: 0 },
+}));
+function serve(access: "view" | "comment", threads: unknown[], post?: () => Promise<Response>) {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return post ? post() : respond(200, { threads });
+    if (url.endsWith("/comments")) return respond(200, { threads, decisions: [] });
+    return respond(200, { link: link(access), scene, viewpoints: stops, ar: {} });
+  }));
+}
+const phone = () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+};
+
+it("marks the header take as pinned so reviewers know later edits do not appear", async () => {
+  serve("comment", []);
+  render(<ReviewPage token="t" />);
+  const pinned = await screen.findByTitle("Pinned take · later edits don't appear");
+  expect(pinned.textContent).toContain("pinned");
+  expect(pinned.closest("p")!.textContent).toMatch(/^Take 4 · .+ · pinned/);
+});
+
+it("counts open threads, hides resolved ones by default and shows them on request", async () => {
+  serve("comment", [pin("a", 1), pin("b", 2, { outOfDate: true }), pin("c", 3, { resolvedAt: "2026-12-05T10:00:00Z" })]);
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByRole("heading", { name: "Comments · 2 open" })).toBeTruthy();
+  expect(screen.queryByText("Note 3")).toBeNull();
+  expect(document.querySelector('[data-marker="pin-c"]')).toBeNull();
+  expect(document.querySelector('[data-marker="pin-a"]')!.getAttribute("data-tone")).toBe("open");
+  expect(document.querySelector('[data-marker="pin-b"]')!.getAttribute("data-tone")).toBe("out-of-date");
+  fireEvent.click(screen.getByRole("button", { name: "Show resolved" }));
+  expect(screen.getByText("Note 3")).toBeTruthy();
+  expect(document.querySelector('[data-marker="pin-c"]')!.getAttribute("data-tone")).toBe("resolved");
+  fireEvent.click(screen.getByRole("button", { name: "Hide resolved" }));
+  expect(screen.queryByText("Note 3")).toBeNull();
+});
+
+it("says when every thread is resolved instead of showing an empty panel", async () => {
+  serve("comment", [pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z" })]);
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByRole("heading", { name: "Comments · 0 open" })).toBeTruthy();
+  expect(screen.getByText("No open comments. Every thread is resolved.")).toBeTruthy();
+});
+
+it("explains a view-only link instead of silently removing comment and decision controls", async () => {
+  serve("view", [pin("a", 1)]);
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByText("View-only link · comments are off")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Decision" }).textContent).toBe("View-only link · approving and requesting changes are off");
+  expect(screen.getByText("Note 1")).toBeTruthy();
+  for (const name of ["Approve", "Request changes", "Reply", "Resolve"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByLabelText("Reply to comment")).toBeNull();
+});
+
+it("jumps to a stop with its number key, but not while typing, and lists review shortcuts", async () => {
+  serve("comment", []);
+  render(<ReviewPage token="t" />);
+  const third = await screen.findByRole("button", { name: "Wing left" });
+  const name = screen.getByLabelText("Your name");
+  fireEvent.keyDown(name, { key: "3" });
+  expect(third.getAttribute("aria-current")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "3" });
+  await waitFor(() => expect(third.getAttribute("aria-current")).toBe("step"));
+  fireEvent.keyDown(document.body, { key: "ArrowRight" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "From the house" }).getAttribute("aria-current")).toBe("step"));
+  fireEvent.keyDown(document.body, { key: "?" });
+  const list = await screen.findByRole("dialog");
+  expect(list.textContent).toContain("Go to viewpoint: Wing left");
+  expect(list.textContent).toContain("Next viewpoint");
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect((await screen.findByRole("dialog")).textContent).toContain("Previous viewpoint");
+});
+
+it("toggles the phone comments sheet with C", async () => {
+  phone();
+  serve("comment", [pin("a", 1)]);
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-phone");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "c" });
+  const sheet = await screen.findByRole("dialog");
+  expect(sheet.textContent).toContain("Comments · 1 open");
+  expect(sheet.textContent).toContain("Note 1");
+});
+
+it("relabels a failed reply Retry and explains the failure on that thread", async () => {
+  serve("comment", [pin("a", 1), pin("b", 2)], () => respond(503, { error: "Review store unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Designer" } });
+  const [first] = await screen.findAllByLabelText("Reply to comment");
+  fireEvent.change(first, { target: { value: "Lower it" } });
+  fireEvent.click(screen.getAllByRole("button", { name: /^Reply$/ })[0]);
+  const inline = await screen.findByTestId("thread-write-error");
+  expect(inline.textContent).toBe("Reply not saved · Review store unavailable. Your text is kept below.");
+  expect(inline.closest("article")!.textContent).toContain("Note 1");
+  expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+  expect((screen.getAllByLabelText("Reply to comment")[0] as HTMLInputElement).value).toBe("Lower it");
+});
+
+it("offers Open comments to retry beside a failed phone reply and opens the sheet", async () => {
+  phone();
+  serve("comment", [pin("a", 1)], () => respond(503, { error: "Review store unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Designer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  fireEvent.change(await screen.findByLabelText("Reply to comment"), { target: { value: "Lower it" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await screen.findByTestId("thread-write-error");
+  expect(screen.queryByRole("button", { name: "Open comments to retry" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "c" });
+  const reopen = await screen.findByRole("button", { name: "Open comments to retry" });
+  const alert = screen.getByText("Review store unavailable");
+  expect(alert.closest("header")).toBeTruthy();
+  fireEvent.click(reopen);
+  const sheet = await screen.findByRole("dialog");
+  expect((sheet.querySelector('input[aria-label="Reply to comment"]') as HTMLInputElement).value).toBe("Lower it");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("keeps the requested-changes note and relabels Send request Retry after a failure", async () => {
+  serve("comment", [], () => respond(503, { error: "Decision unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Director" } });
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  fireEvent.change(screen.getByLabelText("Requested changes"), { target: { value: "Raise the rail" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+  expect((await screen.findByText("Decision unavailable")).getAttribute("role")).toBe("alert");
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect((screen.getByLabelText("Requested changes") as HTMLInputElement).value).toBe("Raise the rail");
+  expect(screen.queryByTestId("thread-write-error")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open comments to retry" })).toBeNull();
 });
