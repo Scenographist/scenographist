@@ -88,6 +88,7 @@ it('bootstraps only a matching strictly verified Google identity, once for all h
   expect(await env.DB.prepare("SELECT count(*) n FROM admin_audit WHERE action='admin.bootstrap' AND outcome='succeeded'").first()).toEqual({n:1});
   await audited(()=>requestAs(admin,'/api/admin/session'),200);
   await audited(()=>requestAs(password,'/api/admin/session'),403);
+  await audited(()=>requestAs(password,'/api/%61dmin/grants'),403);
   const login=await request('/api/auth/login',json('POST',{email:seedEmail,password:'test-password-123'}));
   expect(login.status).toBe(200);expect(await login.clone().text()).not.toContain(seedEmail);
   const cookie=login.headers.getSetCookie().find(value=>value.startsWith(`${SESSION_COOKIE}=`))!.split(';')[0];
@@ -106,7 +107,7 @@ it('rejects ordinary, anonymous, bearer and review credentials across the whole 
   const created=await requestAs(ordinary,`/api/scenes/${scene.id}/review-links`,json('POST',{access:'view'}));
   expect(created.status).toBe(201);const review=await created.json() as {token:string};
   expect((await request(`/api/review/${review.token}`)).status).toBe(200);
-  for(const path of ['/api/admin','/api/admin/session','/api/admin/grants','/api/admin/grants/synthetic/revoke','/api/admin/unknown']) {
+  for(const path of ['/api/admin','/api/admin/session','/api/admin/grants','/api/admin/grants/synthetic/revoke','/api/admin/unknown','/api/%61dmin/grants','/ap%69/admin/session','/api/admin/%67rants']) {
     for(const [method,body] of [['GET',undefined],['POST',{reason:'Synthetic'}],['PUT',{}],['DELETE',undefined]] as const) {
       const init=body===undefined?{method}:json(method,body);
       await audited(()=>request(path,init),401);
@@ -116,6 +117,7 @@ it('rejects ordinary, anonymous, bearer and review credentials across the whole 
     }
   }
   await audited(()=>requestAs(admin,'/api/admin/session',{headers:{Authorization:`Bearer ${token.token}`}}),403);
+  await audited(()=>requestAs(admin,'/api/%61dmin/grants'),200);
 });
 
 it('revokes an already-open Google session without promoting the same-user password session',async()=>{

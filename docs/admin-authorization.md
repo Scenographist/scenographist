@@ -1,6 +1,6 @@
 # Administrator authorization (#126)
 
-This server boundary is independent of subscription tiers, project ownership, MCP credentials and review-link credentials. Adding a route anywhere under `/api/admin` inherits `requireSuperAdmin` before route dispatch. Anonymous requests get 401; ordinary, password, Twitter, legacy and mismatched Google sessions get 403. A request presenting an Authorization header is refused even alongside an otherwise valid admin cookie.
+This server boundary is independent of subscription tiers, project ownership, MCP credentials and review-link credentials. Adding a route anywhere under `/api/admin` inherits `requireSuperAdmin` before route dispatch. Authentication classifies the same canonical path as Hono so encoded static segments cannot select a different boundary. Anonymous requests get 401; ordinary, password, Twitter, legacy and mismatched Google sessions get 403. A request presenting an Authorization header is refused even alongside an otherwise valid admin cookie.
 
 ## Identity and sessions
 
