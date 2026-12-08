@@ -1,0 +1,95 @@
+# Roadmap consolidation — 2026-12-08 (#2)
+
+This audits original acceptance criteria, including closed issues. Implementation,
+authored recordings, actual browser/file checks and external acceptance are
+distinct evidence. The roadmap remains open. No paid generation, infrastructure
+provisioning, gated-model acceptance or private design publication was performed.
+
+## Delivered work and integration
+
+The original assigned PRs #43, #45, #46, #48 and #50 are merged. Unique World and
+Dress route fixes were preserved; the editor and scene graph were not rebuilt.
+S07 subsequently delivered #54, #56, #65–#70, #72–#74. S08's #71 material work is
+merged and preserved. #74 retains the original #58, #60, #61, #62 and #64 commits;
+GitHub marked those PRs merged automatically. #59 is also merged. No unmerged
+branch was deleted and no active session's worktree was changed.
+
+Security #75 and design acceptance #76 are the final focused follow-ups. Their
+merge/CI status is recorded in the accompanying #2 issue update; this document
+does not infer completion merely from an open PR.
+
+| Area / original issues | Verified engineering | Remaining acceptance boundary |
+| --- | --- | --- |
+| Scene foundation #3 | Strict shared document, object hierarchy, metre coordinates, server provenance, D1/DO persistence, revisions, operation history, lock/bounds/overlap validation, authorization and concurrent/live writes | Production deployment is a separate operational action |
+| Studio #5 and Blockout #7 | Selection, numeric/gizmo transforms, rollback, measurement, hierarchy, undo/history, four modes, recovery, saving/reopening; actual editable part meshes; 500-object browser case | Original provider-export provenance for optional asset acceptance remains unresolved; a downloaded/reprocessed candidate is not substituted as original evidence |
+| Design #4 / reconciliation #34 | Approved measured tokens/fonts, shared gallery/states, focus/keyboard/recovery, desktop/tablet/phone checks; required feature artboards and final component sheet after prerequisites, kept private | Full-size private sheet PNG export is transparent; six complete inspected companion exports work. No claim that all 156 private pages received visual QA |
+| Brief #6 | Seven authored discipline recordings, structured validation, dimensions/materials/constraints, source attribution, quantity/layout, owned references, interrupted-run CAS and idempotent confirmation | Live model/account availability, quality/latency/failure measurements and required provider permissions remain unverified |
+| Provider register #8 | Primary-source records updated; explicit gates, separate provider/product accounting, no invented quote | Meshy product agreement, Zoo downstream use/data/rate, SAM model/host permissions and applicable account entitlements need owner confirmation; historical issue closure does not establish these permissions |
+| Dress #9 | Per-object jobs/candidates/fit/budgets, retries/caps/output formats, ownership and unchanged measured boxes; corrected `/dress/jobs` route | No paid generation or live provider-quality claim |
+| Takes #10 / command rail #11 | Immutable snapshots, branches/restore/compare, free validated operations, proposals/confirmation/cost-before-apply, per-command undo and history | Recorded model responses do not prove live model behavior |
+| World #12 | Actual PLY/SPZ/SPLAT/KSPLAT/SOG loading, bounded header/point metadata, range streaming, upload cancel/retry, per-layer settings, two-layer lifecycle, shared resources/LOD targets and hidden-layer release | Actual World Labs output alignment/quality and physical-phone GPU budget remain unverified; provider retirement requires an owner migration decision |
+| Dashboard #13 / queue #14 | Derived stages/filters/reviews/usage, truthful failures, scene job tree/detail/retry accounting and ownership | Fixture rows are not live generation results |
+| Film #15 / stage #16 | Camera optics/frusta/LED coverage, shots/moves, seating/sightlines/fixtures/patch, drawings; preserved MVR mounting plus Beam alignment, identities/profiles and nested transforms | Receiving-application imports and manufacturer profile/photometric calibration are not established by parser success |
+| Games #17 | Metrics/collision/walk/overlays/kit, per-object budgets and measured LOD readouts | Counts remain actual measurements; minimum topology may prevent strict halving. Working platform defaults are not platform-holder or phone hardware certification |
+| Architecture/interior #18 | Plan/area/clearance/section/daylight previews, shared imperial boundaries, full-row catalogue preview/material/history and schedules | IFC furniture/generated geometry remains explicitly bounded proxy geometry, not generated BIM or compliance checking |
+| Review #19 | Pinned take access, comments/decisions, owner isolation, reviewer sockets, mobile recovery and immediate revocation | AR requires an actual compatible USDZ asset |
+| Handoff #20 | Plans match queued files; private R2 downloads, honest target availability, no generation charges; independent format readers | Native unavailable formats and professional application imports remain unavailable/unverified. Worker peak-memory/long-duration hardware evidence is not invented |
+| MCP #21 | Static-token configured-header clients, tools/schema consistency, scene operations/conflicts, costs, token revocation/rate isolation; supported 2025 protocol revisions documented | OAuth discovery/current 2026 protocol and native remote connectors remain a separate engineering/integration follow-up. Token existence is not proof that a professional application is installed or connected |
+| Image layout #22 / SAM #31 | Separate editable visual-only objects; host/adapter/GPU worker, masks/GLB/PLY/poses, signed job-scoped uploads, cancellation/timeouts, pinned dependencies and diagnostics; 19 CPU tests | Gated model permission, real GPU build/lock, reconstruction quality/VRAM/latency/utilization, owner-approved host deployment and price require the actual environment |
+| Parts/materials #23 / segmentation #32 | Nested stable IDs, transforms/materials/visibility, actual part roots, isolate/explode, palette/history/export assignment, malformed/oversized GLB checks, atomic active-job claim and retries | Tripo API price is sourced; product quote awaits owner choice. Actual paid semantic quality and unavailable confidence are not fabricated. Part regeneration stays honestly disabled; Hunyuan remains ineligible |
+| Build sheets #24 / #33 / custom CAD #41 | Template drawings/exploded views/cut lists/checks/STEP, plus strict custom rectangular parametric specs, explicit dimension grammar, deterministic cuts/repeats, owner preview/export and independent CAD read-back | General natural-language/curved modeling, scene/build-sheet integration and a future kernel/provider host require the recorded architecture/scope choice; no fabrication or structural certification |
+| Experiential/exhibition #47 | Portable zone/route/POI/grid/sequence/equipment schemas, geometry/viewing methods, indicative sourced power and seven handoff files per fixture | Owner choice between compatible optional presets and new disciplines is pending; no breaking enum change or hidden activation. Integrated planning UI/persistence/package contributors are not claimed shipped |
+
+## Complete-flow evidence
+
+Five new Worker integration cases use authored brief recordings for stage, film,
+architecture, interior and game. Each runs the real confirmation, scene edits,
+read-back/revision log, take, anonymous review approval, template PDF/CSV/STEP,
+all four handoff package plans/consumers/R2 downloads and other-owner refusals.
+Each makes one injected recording call and creates zero generation jobs. These
+complement actual Chromium workflows; they are not live LLM/provider evaluations.
+
+The full Chromium suite exercises actual local D1/R2/Queues/WebSockets, source
+geometry preservation in all five discipline UI flows, real compressed GLBs,
+actual part geometry/materials, review/export recovery and all five splat formats.
+The disposable Worker omits its AI binding and uses no provider secrets. Fresh
+migrations are applied by the harness on every run, including segmentation's
+active-claim index. Historical duplicate numeric prefixes are retained because
+D1 records full migration filenames; renaming applied files could reapply them.
+
+| Check | Recorded result |
+| --- | --- |
+| #74 CI | All seven jobs passed; 30 Chromium passed / two optional original-provider asset tests skipped (4.7 minutes) |
+| #74 local complete Chromium | 30 passed / two optional skipped (1.9 minutes); prior six failures were registration 429s, resolved by legitimate fixture-session reuse, without changing production limits |
+| #75 local patched dependencies | 622 Worker and 135 client tests, all TypeScript targets, three Node security smoke cases and production build passed |
+| #75 local complete Chromium | 30 passed / two optional original-provider tests skipped (1.8 minutes) |
+| Production dependency audit | 29 initial findings → 10 after compatible updates → zero after targeted patches; dated registry result, not an application-security guarantee |
+| Independent formats | pymvr/pygdtf, ezdxf, ifcopenshell, usd-core and pygltflib: zero failures; five representative MVR rigs and injected orientation/unit regressions passed |
+| Independent custom STEP | OpenCascade 7.9.3.1.1: eight valid B-reps, expected solid/face counts, analytic volume and mm bounds; repeated in Linux CI |
+| Brief offline evaluation | Seven of seven authored recordings valid/dimension-consistent; zero live provider calls; live latency/failure rate remains unmeasured |
+| Portable planning exports | 11 domain tests; 10 CSVs and two layouts opened independently with Python across 14 generated files |
+| World extra coverage | Seven resource tests and four Chromium cases passed; actual two-layer lifecycle and a clearly labelled 32 MB synthetic upload/range/admission stress fixture |
+
+The 500-object case observed first-ready 1787 ms, 40 fps and 6,212 rendered
+triangles on Apple M3 Pro / ANGLE Metal. The synthetic 32,000,000-byte / one-million
+point scan upload-registration-range sequence took 757 ms and made zero splat
+asset requests at the phone-emulated admission layout. These are single local
+observations, not sustained benchmarks, peak-memory measurements, captured-world
+quality tests or physical-phone GPU evidence.
+
+## Reproduction and next owner actions
+
+Use the lockfile and `npm ci`; run `npm run check`, `npm test`, `npm run build`,
+`npm run test:e2e`, `npm audit --omit=dev` and the security smoke command in
+[dependency-security.md](dependency-security.md). CI also runs the independent
+export, MVR, custom CAD and SAM CPU/static-container checks. See
+[custom CAD](custom-cad.md), [World](world-layer.md), [SAM performance](../gpu/sam3d/PERFORMANCE.md),
+[planning proposal](experience-domains.md), [design completion](design-reconciliation.md),
+[provider register](providers.md) and [MCP boundary](mcp.md).
+
+Owner decisions already requested: the Tripo product quote and #47's product
+structure. Further deployment choices concern World replacement, an authorized
+GPU/model environment, future CAD host/scope and the applicable provider product
+agreements. No elapsed wait is treated as approval. Original provider files,
+physical phone tests and professional receiving applications need legitimate
+inputs/environments. The roadmap must remain open for those exact criteria.
