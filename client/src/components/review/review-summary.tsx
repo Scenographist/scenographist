@@ -25,10 +25,17 @@ const iso = (at: string) => (/^\d{4}-\d{2}-\d{2} \d/.test(at) ? `${at.replace(" 
  * The dashboard's "Open review" opens Studio's share sheet on this section.
  */
 export function ReviewSummary({ sceneId, focus }: { sceneId: string; focus?: boolean }) {
-  const review = useQuery<OwnerReview>({ queryKey: [`/api/scenes/${sceneId}/review`] });
-  const heading = useRef<HTMLHeadingElement>(null);
+  // Refetch each time the section mounts: the app default (staleTime Infinity)
+  // would keep showing decisions from the first open until a reload.
+  const review = useQuery<OwnerReview>({ queryKey: [`/api/scenes/${sceneId}/review`], staleTime: 0 });
+  const heading = useRef<HTMLHeadingElement>(null),
+    focused = useRef(false);
   useEffect(() => {
-    if (focus && review.data) heading.current?.focus();
+    // Once per mount, so a background refetch does not pull focus back.
+    if (focus && review.data && !focused.current) {
+      focused.current = true;
+      heading.current?.focus();
+    }
   }, [focus, review.data]);
   const open = review.data?.threads.filter((t) => !t.resolvedAt) ?? [];
   const resolved = (review.data?.threads.length ?? 0) - open.length;

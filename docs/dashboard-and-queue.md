@@ -50,7 +50,8 @@ moves to Handed off without waiting for its next edit.
   decisions: a scene's latest decision while it is on the scene's latest take,
   dropping an approved scene once it is handed off. With no items the list
   reads "Nothing waiting on you." Eight items show; "Show all n" lists the
-  rest. Counts always equal the item totals by kind.
+  rest. Counts always equal the item totals by kind: each kind's count and
+  items come from one read, so a job failing mid-request cannot split them.
 - Filters by discipline, stage and handoff format with an "N of M scenes"
   count and Clear (`X`), and a card per scene with its footprint, object
   count, latest take, latest review decision, a five-step stage bar and the
@@ -59,7 +60,8 @@ moves to Handed off without waiting for its next edit.
   with no decision), the latest decision, or "No review link", with open and
   out-of-date pin counts and the decider, decision time and note. "Open review"
   opens Studio's share sheet focused on its Review section (decisions and open
-  pins from `GET /api/scenes/:id/review`, `?review=1`); "Share a take" opens
+  pins from `GET /api/scenes/:id/review`, refetched each time it opens,
+  `?review=1`); "Share a take" opens
   the share sheet (`?share=1`). The title is then the Studio link, since links
   cannot nest; without review status the whole card stays the link. A failed scene list
   retries with `R`. With no scenes, the five stages are listed in order.

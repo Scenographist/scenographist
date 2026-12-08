@@ -9,6 +9,7 @@ import type { DashboardScene, NeedsYou, NeedsYouItem, SceneReviewStatus } from "
 import { NeedsYouList, NeedsYouStrip } from "@/pages/dashboard";
 import { SceneCard } from "./scene-card";
 import { ShareSheet } from "@/components/review/share-sheet";
+import { ReviewSummary } from "@/components/review/review-summary";
 
 afterEach(() => {
   cleanup();
@@ -147,4 +148,28 @@ it("Open review shows the owner's decisions and open pins in the share sheet", a
   expect(threads[0].textContent).toContain("Pin 1 · Bo: Too high");
   expect(threads[0].textContent).toContain("Out of date");
   await waitFor(() => expect(document.activeElement?.id).toBe("owner-review-title"));
+});
+
+it("the owner's Review section refetches each time it opens, not the first open's decisions", async () => {
+  let reviewer = "Ada";
+  const fetchMock = vi.fn(async () =>
+    new Response(
+      JSON.stringify({ decisions: [{ id: `d-${reviewer}`, decision: "approved", note: null, reviewerName: reviewer, createdAt: "2026-12-02 10:00:00" }], threads: [] }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const mount = () =>
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ReviewSummary sceneId="s1" />
+      </QueryClientProvider>,
+    );
+  const first = mount();
+  await waitFor(() => expect(screen.getByTestId("review-decision").textContent).toContain("Approved · Ada"));
+  first.unmount();
+  reviewer = "Bo";
+  mount();
+  await waitFor(() => expect(screen.getByTestId("review-decision").textContent).toContain("Approved · Bo"));
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

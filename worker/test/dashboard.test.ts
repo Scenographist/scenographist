@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { json, requestAs, resetDatabase } from "./helpers";
+import app from "../index";
 import { input, ops, sceneFor } from "./lens-helpers";
 import { ensureDressColumns, insertJobRow } from "./fixtures/dress-columns";
 import { deriveStage } from "../services/stage";
@@ -176,6 +177,55 @@ describe("dashboard routes", () => {
     expect(cards.find((s) => s.id === approved.id)!.review).toEqual({ state: "decided", decision: "approved", decidedBy: "Ada", decidedAt: "2026-12-04T10:00:00Z", note: "Ship it", openPins: 0, outOfDatePins: 0 });
     expect(cards.find((s) => s.id === a.scene.id)!.review).toMatchObject({ state: "no_link" });
     expect(cards.find((s) => s.id === approved.id)!.latestReview).toBe("approved");
+  });
+  it("keeps the failed-job count equal to its items when a job fails mid-request", async () => {
+    const a = await sceneFor("dash-items-race@example.test", "stage");
+    await insertJobRow({ id: "r1", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "First" });
+    await insertJobRow({ id: "r2", userId: a.user.id, sceneId: a.scene.id, status: "running" });
+    // Stand in for the queue consumer: right after the request first reads the
+    // failed jobs, job r2 is marked failed, before any later read can run.
+    let flipped = false;
+    const DB = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop !== "prepare") return Reflect.get(target, prop, target);
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!/FROM generation_jobs j/.test(sql) || !sql.includes("status='failed'")) return stmt;
+          return new Proxy(stmt, {
+            get(st, p) {
+              if (p !== "bind") return Reflect.get(st, p, st);
+              return (...args: unknown[]) => {
+                const bound = st.bind(...args);
+                const read = async <T,>(run: () => Promise<T>) => {
+                  const out = await run();
+                  if (!flipped) {
+                    flipped = true;
+                    await target.prepare("UPDATE generation_jobs SET status='failed' WHERE id='r2'").run();
+                  }
+                  return out;
+                };
+                return new Proxy(bound, {
+                  get(b, q) {
+                    if (q === "all") return () => read(() => b.all());
+                    if (q === "first") return () => read(() => b.first());
+                    return Reflect.get(b, q, b);
+                  },
+                });
+              };
+            },
+          });
+        };
+      },
+    });
+    const res = await app.fetch(
+      new Request("https://example.com/api/dashboard/needs-you", { headers: { Cookie: a.user.cookie, "cf-connecting-ip": "203.0.113.7" } }),
+      { ...env, DB },
+    );
+    const needs = (await res.json()) as NeedsYou;
+    expect(flipped).toBe(true);
+    const items = needs.items!.filter((i) => i.kind === "failed_job");
+    expect(needs.failedJobs.count).toBe(items.length);
+    expect(needs.failedJobs.scenes.reduce((n, s) => n + s.count, 0)).toBe(items.length);
   });
   it("drops a decision from needs-you once a newer take answers it, or the approved scene is handed off", async () => {
     const a = await sceneFor("dash-items-c@example.test", "stage");

@@ -62,33 +62,6 @@ async function latestTakes(db: D1Database, userId: string) {
     .all<{ scene_id: string; name: string }>();
   return new Map(results.map((r) => [r.scene_id, r.name]));
 }
-async function failedJobs(db: D1Database, userId: string): Promise<NeedsYou["failedJobs"]> {
-  const scoped = await hasColumns(db, "generation_jobs", "scene_id");
-  // Jobs already retried through #9's service are not waiting on anyone.
-  const superseded = (await hasColumns(db, "generation_jobs", "superseded_by"))
-    ? " AND j.superseded_by IS NULL"
-    : "";
-  if (!scoped) {
-    const row = await db
-      .prepare(`SELECT COUNT(*) AS n FROM generation_jobs j WHERE j.user_id=? AND j.status='failed'${superseded}`)
-      .bind(userId)
-      .first<{ n: number }>();
-    return { count: row?.n ?? 0, scenes: row?.n ? [{ sceneId: null, title: null, count: row.n }] : [] };
-  }
-  const { results } = await db
-    .prepare(
-      `SELECT j.scene_id AS scene_id, s.title AS title, COUNT(*) AS n FROM generation_jobs j
-       LEFT JOIN scenes s ON s.id=j.scene_id AND s.user_id=j.user_id
-       WHERE j.user_id=? AND j.status='failed'${superseded} GROUP BY j.scene_id ORDER BY n DESC`,
-    )
-    .bind(userId)
-    .all<{ scene_id: string | null; title: string | null; n: number }>();
-  return {
-    count: results.reduce((sum, r) => sum + r.n, 0),
-    scenes: results.map((r) => ({ sceneId: r.scene_id, title: r.title, count: r.n })),
-  };
-}
-
 /** D1's datetime('now') ("YYYY-MM-DD HH:MM:SS", UTC) or ISO, as ISO 8601. */
 export function toIso(at: string) {
   return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(at) ? `${at.replace(" ", "T")}Z` : at;
@@ -96,8 +69,12 @@ export function toIso(at: string) {
 const clip = (text: string, max = 140) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const reviewHref = (sceneId: string) => `/studio/${sceneId}?review=1`;
 
-/** One item per failed job counted by failedJobs (#163). */
-async function failedJobItems(db: D1Database, userId: string): Promise<NeedsYouItem[]> {
+/**
+ * Failed jobs not yet retried through #9's service (they are waiting on no
+ * one once superseded), as the failedJobs count and one item per job (#163).
+ * Both come from one read so the count always equals the failed_job items.
+ */
+async function failedJobs(db: D1Database, userId: string): Promise<{ counted: NeedsYou["failedJobs"]; items: NeedsYouItem[] }> {
   const scoped = await hasColumns(db, "generation_jobs", "scene_id");
   const superseded = (await hasColumns(db, "generation_jobs", "superseded_by"))
     ? " AND j.superseded_by IS NULL"
@@ -107,22 +84,33 @@ async function failedJobItems(db: D1Database, userId: string): Promise<NeedsYouI
       scoped
         ? `SELECT j.id, j.error, j.updated_at, j.scene_id AS scene_id, s.title AS title FROM generation_jobs j
            LEFT JOIN scenes s ON s.id=j.scene_id AND s.user_id=j.user_id
-           WHERE j.user_id=? AND j.status='failed'${superseded}`
+           WHERE j.user_id=? AND j.status='failed'${superseded} ORDER BY j.scene_id`
         : `SELECT j.id, j.error, j.updated_at, NULL AS scene_id, NULL AS title FROM generation_jobs j
            WHERE j.user_id=? AND j.status='failed'${superseded}`,
     )
     .bind(userId)
     .all<{ id: string; error: string | null; updated_at: string; scene_id: string | null; title: string | null }>();
-  return results.map((r) => ({
-    id: `job:${r.id}`,
-    kind: "failed_job",
-    text: clip(r.error ? `Job failed · ${r.error}` : "Job failed"),
-    sceneId: r.scene_id,
-    sceneTitle: r.title,
-    at: toIso(r.updated_at),
-    target: "queue",
-    href: "/queue?status=failed",
-  }));
+  // Grouped by scene (null when the job has none), most failures first; ties
+  // keep scene_id order, as the former GROUP BY scene_id query returned them.
+  const byScene = new Map<string | null, { sceneId: string | null; title: string | null; count: number }>();
+  for (const r of results) {
+    const e = byScene.get(r.scene_id) ?? { sceneId: r.scene_id, title: r.title, count: 0 };
+    e.count++;
+    byScene.set(r.scene_id, e);
+  }
+  return {
+    counted: { count: results.length, scenes: Array.from(byScene.values()).sort((a, b) => b.count - a.count) },
+    items: results.map((r) => ({
+      id: `job:${r.id}`,
+      kind: "failed_job",
+      text: clip(r.error ? `Job failed · ${r.error}` : "Job failed"),
+      sceneId: r.scene_id,
+      sceneTitle: r.title,
+      at: toIso(r.updated_at),
+      target: "queue",
+      href: "/queue?status=failed",
+    })),
+  };
 }
 
 /** Latest review decision per scene (#19); "none" for a scene with a link but no decision yet. */
@@ -413,7 +401,7 @@ dashboard.get("/api/dashboard/needs-you", async (c) => {
   const failed = await failedJobs(c.env.DB, userId);
   const decisions = decisionsWaiting(await latestDecisions(c.env.DB, userId));
   const items = [
-    ...(await failedJobItems(c.env.DB, userId)),
+    ...failed.items,
     ...(reviews?.items ?? []),
     ...(comments?.items ?? []),
     ...(decisions?.items ?? []),
@@ -421,7 +409,7 @@ dashboard.get("/api/dashboard/needs-you", async (c) => {
   const body: NeedsYou = {
     reviews: reviews?.counted ?? null,
     comments: comments?.counted ?? null,
-    failedJobs: failed,
+    failedJobs: failed.counted,
     decisions: decisions?.counted ?? null,
     items,
   };
