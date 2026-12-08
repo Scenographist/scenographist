@@ -343,6 +343,48 @@ it.each([
   expect(tripo.some(call => call.path === "/v3/mesh/segment")).toBe(false);
 });
 
+async function queuedRecentTripoSource() {
+  configure();
+  await env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,status,prompt,provider,provider_job_id,r2_key,scene_id,object_id,finished_at) VALUES ('queued-src',?,'object','succeeded','chair','tripo','recent-remote-task',?,?,'chair',CURRENT_TIMESTAMP)")
+    .bind(user.id, ASSET(), scene.id).run();
+  const res = await split();
+  expect(res.status).toBe(202);
+  expect((sent[0] as Extract<GenerationMessage, { kind: "segmentation" }>).request.sourceTaskId).toBe("recent-remote-task");
+  return (await res.json() as { job: { id: string } }).job;
+}
+async function ageSource() {
+  await env.DB.prepare("UPDATE generation_jobs SET created_at = '2000-01-01T00:00:00Z', finished_at = CURRENT_TIMESTAMP WHERE id = 'queued-src'").run();
+}
+it("rechecks the source task when a queued delivery reaches dispatch", async () => {
+  await queuedRecentTripoSource();
+  await ageSource();
+  await run(sent[0]);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+  expect((sent[0] as Extract<GenerationMessage, { kind: "segmentation" }>).request.sourceTaskId).toBe("recent-remote-task");
+});
+it("rechecks cached task IDs when a failed split is manually retried", async () => {
+  const job = await queuedRecentTripoSource();
+  segmentStatus = "failed";
+  await run(sent[0]);
+  await poll(job.id);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  await ageSource();
+  tripo.length = 0;
+  expect((await requestAs(user, `/api/jobs/${job.id}/retry`, { method: "POST" })).status).toBe(202);
+  await run(sent.at(-1)!);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+});
+it("fails before provider dispatch when an aged task has no owned backup", async () => {
+  const job = await queuedRecentTripoSource();
+  const before = await getScene(user, scene.id);
+  await ageSource();
+  await env.BUCKET.delete(ASSET());
+  await run(sent[0]);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(tripo).toHaveLength(0);
+  expect(await getScene(user, scene.id)).toEqual(before);
+});
+
 it("records settled provider credits separately from the product quote",async()=>{
   configure();const {job}=await(await split()).json() as {job:{id:string}};await run(sent[0]);await poll(job.id);await poll(job.id);
   const accounting=await env.BUCKET.get(`users/${user.id}/models/${job.id}.accounting.json`);
