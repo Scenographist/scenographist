@@ -5,6 +5,7 @@
  * named with "(visual only)" and carrying Pset_ScenographistProvenance; its
  * mesh is never written into the file.
  */
+import { surfaceMaterial } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import { apply, drawnObjects, num, rotationMatrix, toZUp, type Vec3 } from "./geometry";
 
@@ -41,6 +42,7 @@ function str(s: string) {
     const c = ch.codePointAt(0)!;
     if (c >= 32 && c < 127) out += ch === "\\" ? "\\\\" : ch;
     else if (c <= 0xffff) out += `\\X2\\${c.toString(16).toUpperCase().padStart(4, "0")}\\X0\\`;
+    else out += `\\X4\\${c.toString(16).toUpperCase().padStart(8, "0")}\\X0\\`;
   }
   return `'${out}'`;
 }
@@ -112,7 +114,9 @@ export function writeIfc(scene: Scene, timestamp = new Date().toISOString()): st
     const element = add(
       `IFCBUILDINGELEMENTPROXY(${guid(`object:${o.id}`)},${owner},${str(visual ? `${o.name} (visual only)` : o.name)},${str(o.role || o.kind)},${str(o.kind)},${placement},${definition},${str(o.id)},.NOTDEFINED.)`,
     );
+    const material=surfaceMaterial(scene,o);
     const props = [
+      ...(material ? [add(`IFCPROPERTYSINGLEVALUE('MaterialId',$,IFCIDENTIFIER(${str(material.id)}),$)`),add(`IFCPROPERTYSINGLEVALUE('MaterialName',$,IFCTEXT(${str(material.name)}),$)`)] : []),
       add(`IFCPROPERTYSINGLEVALUE('Provenance',$,IFCLABEL(${str(o.provenance)}),$)`),
       add(`IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL(${str(o.status)}),$)`),
       add(`IFCPROPERTYSINGLEVALUE('Group',$,IFCLABEL(${str(o.group)}),$)`),

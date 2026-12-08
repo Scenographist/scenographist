@@ -1,9 +1,10 @@
 import type { SceneObject } from "./scene";
 /** Parts inherit a mesh through part ancestors; an independent object is a boundary. */
-export function partOwner(
-  objects: SceneObject[],
-  part: SceneObject,
-): SceneObject | undefined {
+type PartNode=Pick<SceneObject,"id"|"kind"|"parentId"|"asset">;
+export function partOwner<T extends PartNode>(
+  objects: T[],
+  part: T,
+): T | undefined {
   const seen = new Set<string>([part.id]);
   let parent = objects.find((o) => o.id === part.parentId);
   while (parent && !seen.has(parent.id)) {
@@ -12,7 +13,7 @@ export function partOwner(
     parent = objects.find((o) => o.id === parent!.parentId);
   }
 }
-export function objectParts(objects: SceneObject[], objectId: string) {
+export function objectParts<T extends PartNode>(objects: T[], objectId: string) {
   return objects.filter(
     (o) => o.kind === "part" && partOwner(objects, o)?.id === objectId,
   );

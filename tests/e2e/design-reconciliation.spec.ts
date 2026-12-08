@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { fixtureOwner } from './fixture-auth';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 test('materials, build sheets, export and anonymous review recover and remain usable', async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect((await context.request.post('/api/auth/register', { data: { email: `handoff-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  await fixtureOwner(context,'reconciliation');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
   let scene: Scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage' } })).json();
   const object: SceneObjectInput = {
@@ -22,7 +23,7 @@ test('materials, build sheets, export and anonymous review recover and remain us
   const palette = page.getByRole('region', { name: 'Material palette' });
   await expect(palette.getByText('Oak', { exact: true })).toBeVisible();
   await palette.getByRole('button', { name: 'Replace', exact: true }).click();
-  await expect(palette.getByText('1 surface will change.')).toBeVisible();
+  await expect(palette.getByText('1 explicit assignment will change; 1 object or part affected.')).toBeVisible();
   await palette.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
   await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
@@ -69,7 +70,7 @@ test('materials, build sheets, export and anonymous review recover and remain us
 
 test('parts stay editable and visual only through keyboard selection, explode, hide and material edits', async ({ page, context }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect((await context.request.post('/api/auth/register', { data: { email: `parts-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  await fixtureOwner(context,'reconciliation');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Skyline terrace lounge', category: 'interior-design', chatType: 'concept' } })).json();
   const scene: Scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Parts fixture' } })).json();
   const glb = await readFile(new URL('../fixtures/gltf/meshopt.glb', import.meta.url));

@@ -149,3 +149,9 @@ cameras download keeps `/Cameras`.
 - Files are delivered individually under a prefix; there is no archive writer.
 - Live link tab reads `GET /api/live-links` (#21). Push and pull stay disabled until a tool add-on exists.
 - Claude Design prompt 14 artboards have not been produced.
+
+## Scene material assignments
+
+All four packs include `materials.json` when the scene has material assignments. It preserves the full palette, owner-assigned names, explicit/effective object and nested-part IDs, hierarchy, source node hints and original geometry provenance. Its fidelity considers all recorded objects, including parts. GLB layout proxies use palette PBR values with sRGB colours converted to linear factors; USD layout proxies have display colours and material ID/name metadata; IFC proxies carry MaterialId/MaterialName custom properties. Schedule CSV resolves names and appends `Finish ID` without changing metre columns.
+
+Copied provider GLB/FBX/USDZ files are unchanged. Scene overrides are not baked into their textures or mesh primitives. No native USD shader network, IFC material-layer binding, calibrated material property or fabrication suitability is asserted. Export planning and the material manifest state these limits. See [the validation record](s08-material-integrations.md).

@@ -124,7 +124,7 @@ const row = async (id: string) =>
 describe("GLB part reader", () => {
   it("reads names, mesh indices, parents and transformed bounds from the JSON chunk", () => {
     const parts = glbParts(glbJson(makeGlb([{ name: "Lamp", min: [0, 0, 0], max: [1, 2, 1], t: [10, 0, 0] }], "Desk")));
-    expect(parts).toEqual([{ meshIndex: 0, nodeIndex: 1, name: "Lamp", parentName: "Desk", min: [10, 0, 0], max: [11, 2, 1] }]);
+    expect(parts).toEqual([{ meshIndex: 0, name: "Lamp", parentName: "Desk", nodeIndex: 1, sourcePath: "/desk/lamp", min: [10, 0, 0], max: [11, 2, 1] }]);
     expect(() => glbJson(new Uint8Array(40))).toThrow(/not.*GLB/i);
   });
 
@@ -231,7 +231,7 @@ describe("split into parts", () => {
     const parts = partsOf(await getScene(user, scene.id));
     expect(parts).toHaveLength(3);
     const seat = parts.find((p) => p.id === "seat-part")!;
-    expect(seat.params).toEqual({ name: "seat", meshRef: "node:1", source: "automatic", confidence: null, hidden: true, materialId: "oak" });
+    expect(seat.params).toEqual({ name: "seat", meshRef: "node:1", source: "automatic", confidence: null, hidden: true, materialId: "oak", sourceNodeIndex: 1, sourcePath: "/chair/seat" });
     expect(seat.name).toBe("My seat");
   });
 

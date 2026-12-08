@@ -9,7 +9,8 @@ import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { sceneRequest, writeScene } from "../services/scene";
 import { initPaletteOps, replaceMaterialOps } from "../services/materials";
-import { materialUsage, type Scene } from "../../shared/scene";
+import { materialUsage, sceneContent, SceneValidationError, type Scene } from "../../shared/scene";
+import { cataloguePlan } from '../services/catalogue';
 import { ApiError } from "../lib/errors";
 
 const initSchema = z
@@ -73,8 +74,16 @@ routes.post("/api/scenes/:id/materials/replace", async (c) => {
   const userId = c.get("userId"),
     id = c.req.param("id");
   const scene = await snapshot(c.env, userId, id);
-  const { ops, changed } = replaceMaterialOps(scene, body.from, body.to);
-  if (body.dryRun) return c.json({ changed });
+  if (scene.revision !== body.baseRevision) throw new ApiError(409, 'Scene changed; refresh the replacement preview', {revision:scene.revision});
+  let plan;
+  try { plan = replaceMaterialOps(scene, body.from, body.to); }
+  catch (error) {
+    if (error instanceof SceneValidationError) throw new ApiError(422, error.message, error.violations);
+    throw error;
+  }
+  const { ops, ...preview } = plan;
+  const {changed} = preview;
+  if (body.dryRun) return c.json(preview);
   if (!changed) throw new ApiError(400, "No surface uses that material");
   const res = await writeScene(
     c.env,
@@ -86,6 +95,24 @@ routes.post("/api/scenes/:id/materials/replace", async (c) => {
   );
   if (!res.ok) return res;
   return c.json({ scene: await res.json(), changed });
+});
+
+
+const catalogueSchema=z.object({baseRevision:z.number().int().nonnegative(),objectIds:z.array(z.string().min(1).max(100)).min(1).max(500),itemId:z.string().min(1).max(100),overrideFinish:z.boolean().default(false),dryRun:z.boolean().default(false)}).strict();
+routes.post('/api/scenes/:id/catalogue/replace',async c=>{
+  const body=await parseBody(await c.req.json().catch(()=>null),catalogueSchema), userId=c.get('userId'), id=c.req.param('id');
+  const scene=await snapshot(c.env,userId,id);
+  if(scene.revision!==body.baseRevision) throw new ApiError(409,'Scene changed; refresh the catalogue preview',{revision:scene.revision});
+  let plan;
+  try {plan=cataloguePlan(scene,body.objectIds,body.itemId,body.overrideFinish);}
+  catch(error) {if(error instanceof SceneValidationError) throw new ApiError(422,error.message,error.violations); throw error;}
+  const {next,...preview}=plan;
+  if(body.dryRun) return c.json(preview);
+  if(!plan.changed) throw new ApiError(400,'No unlocked schedule objects can change');
+  if(plan.violations.length) throw new ApiError(422,'Catalogue replacement violates scene rules',plan.violations);
+  const response=await sceneRequest(c.env,userId,id,'/replace','PUT',{baseRevision:body.baseRevision,...sceneContent(next)},'drawn','catalogue:replace');
+  if(!response.ok) return response;
+  return c.json({scene:await response.json(),changed:plan.changed});
 });
 
 export default routes;

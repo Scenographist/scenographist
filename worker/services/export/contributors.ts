@@ -2,6 +2,8 @@
  * Built-in file contributors (#20) plus contributors registered by other
  * issues. Import this module once wherever packages are planned or written.
  */
+import { effectiveMaterialKey } from "../../../shared/scene";
+import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
@@ -247,7 +249,7 @@ pure("ifc", ["bim"], [{ path: "bim/scene.ifc", write: (s) => writeIfc(s, fixedTi
 /** Schedule CSV with the Architecture lens grouping (#18). */
 export const SCHEDULE_HEADER = scheduleCsv([]).split(",");
 export function writeSchedule(scene: Scene): string {
-  return scheduleCsv(scheduleRows(drawnObjects(scene)));
+  return scheduleCsv(scheduleRows(drawnObjects(scene)), scene);
 }
 pure("schedule", ["bim"], [
   {
@@ -418,3 +420,6 @@ registerFileContributor({
     return new Uint8Array(await object.arrayBuffer());
   },
 });
+
+// Scene assignments accompany every pack, including nested/non-rendered parts.
+pure("scene-materials",["previs","stage","bim","engine"],[{path:"materials.json",when:s=>s.objects.some(o=>effectiveMaterialKey(s,o)!==null),write:s=>JSON.stringify(materialManifest(s),null,2),fidelity:s=>fidelityOf(s.objects)}]);

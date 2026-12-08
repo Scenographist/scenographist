@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { fixtureOwner } from "./fixture-auth";
 import { glbJson, glbParts } from "../../shared/glb-parts";
 import { splitOps } from "../../shared/parts-split";
 import type { SceneObject } from "../../shared/scene";
@@ -7,16 +8,7 @@ test("renders actual repeated-node parts, preserves original materials, hides an
   page,
   context,
 }, info) => {
-  expect(
-    (
-      await context.request.post("/api/auth/register", {
-        data: {
-          email: `parts-mesh-${crypto.randomUUID()}@example.test`,
-          password: "test-password-123",
-        },
-      })
-    ).status(),
-  ).toBe(201);
+  await fixtureOwner(context,"small-mesh-ui");
   const project = await (
     await context.request.post("/api/projects", {
       data: {

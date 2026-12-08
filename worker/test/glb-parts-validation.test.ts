@@ -19,7 +19,7 @@ function binary(doc: unknown) {
   bytes.set(data, 20);
   return bytes;
 }
-it("keeps repeated mesh instances distinct and preserves repeated-name IDs/materials", () => {
+it("keeps repeated mesh instances distinct and preserves identified repeated-name IDs/materials", () => {
   const parts = glbParts(glbJson(binary(cases[0].document)));
   expect(parts.filter((p) => p.name === "Panel")).toHaveLength(2);
   expect(new Set(parts.map((p) => p.nodeIndex)).size).toBe(parts.length);
@@ -35,6 +35,7 @@ it("keeps repeated mesh instances distinct and preserves repeated-name IDs/mater
           ...primitive("part", `old-${i}`, { parentId: "root" }),
           params: {
             name: "Panel",
+            sourcePath: p.sourcePath,
             meshRef: null,
             source: "manual",
             confidence: null,

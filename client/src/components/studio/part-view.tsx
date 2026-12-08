@@ -3,10 +3,12 @@
  * controls and the exploded-view slider. Parts are scene objects of kind
  * "part" whose parentId is the object they belong to.
  */
-import { objectParts } from "@shared/part-tree";
 import { Trash2, Eye, EyeOff } from "lucide-react";
 import {
   paletteOf,
+  meshPartsOf,
+  effectiveMaterialKey,
+  materialName,
   type Scene,
   type SceneObject,
   type SceneOp,
@@ -30,7 +32,7 @@ export interface PartParams {
 }
 export const partParams = (o: SceneObject) => o.params as unknown as PartParams;
 export function partsOf(scene: Scene, objectId: string) {
-  return objectParts(scene.objects, objectId);
+  return meshPartsOf(scene.objects, objectId);
 }
 
 /**
@@ -240,7 +242,7 @@ export function PartInspector({
             ])
           }
         >
-          <option value="">Same as object</option>
+          <option value="">Inherit parent material{parent ? ` · ${materialName(scene, effectiveMaterialKey(scene, parent)) ?? "none"}` : ""}</option>
           {palette?.materials.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}

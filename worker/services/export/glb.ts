@@ -4,6 +4,7 @@
  * objects are drawn as boxes here too; their meshes are copied as separate
  * files (see models.ts), never merged into this file.
  */
+import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import { drawnObjects, quaternion, rotationMatrix } from "./geometry";
 
@@ -41,6 +42,8 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
     indices: 2,
     material,
   });
+  const assigned=Array.from(new Map(objects.flatMap(o=>{const m=surfaceMaterial(scene,o);return m?[[m.id,m] as const]:[];})).values());
+  const assignedIndex=new Map(assigned.map((m,i)=>[m.id,i+2]));
   const gltf = {
     asset: { version: "2.0", generator: "Scenographist handoff export" },
     extras: { units: "metres", upAxis: "Y", sceneId: scene.id, revision: scene.revision },
@@ -48,7 +51,7 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
     scenes: [{ name: scene.title, nodes: objects.map((_, i) => i) }],
     nodes: objects.map((o) => ({
       name: o.name,
-      mesh: o.provenance === "exact" ? 0 : 1,
+      mesh: assignedIndex.get(surfaceMaterial(scene,o)?.id??"") ?? (o.provenance === "exact" ? 0 : 1),
       translation: [o.position.x, o.position.y, o.position.z],
       rotation: quaternion(rotationMatrix(o.rotation)),
       scale: [o.size.width, o.size.height, o.size.depth],
@@ -58,6 +61,8 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
         group: o.group,
         status: o.status,
         provenance: o.provenance,
+        materialId: surfaceMaterial(scene,o)?.id ?? null,
+        materialName: surfaceMaterial(scene,o)?.name ?? null,
         // A generated object is drawn here as a grey box at its measured size.
         ...(o.asset ? { asset: `models/${o.id}.glb` } : {}),
       },
@@ -65,11 +70,14 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
     meshes: [
       { name: "box exact", primitives: [primitive(0)] },
       { name: "box visual only", primitives: [primitive(1)] },
+      ...assigned.map((m,i)=>({name:m.name,primitives:[primitive(i+2)]})),
     ],
     materials: [
       { name: "exact", pbrMetallicRoughness: { baseColorFactor: [0.44, 0.47, 0.46, 1], metallicFactor: 0, roughnessFactor: 0.85 } },
       { name: "visual only", pbrMetallicRoughness: { baseColorFactor: [0.6, 0.6, 0.6, 1], metallicFactor: 0, roughnessFactor: 0.85 } },
+      ...assigned.map(m=>({name:m.name,extras:{materialId:m.id},pbrMetallicRoughness:{baseColorFactor:[...linearColor(m.color),1],metallicFactor:m.metalness,roughnessFactor:m.roughness}})),
     ],
+      // Assigned palette materials are previews, independent of geometry provenance.
     buffers: [{ byteLength: bin.byteLength }],
     bufferViews: [
       { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
