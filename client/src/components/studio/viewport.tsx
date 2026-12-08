@@ -24,6 +24,7 @@ import { objectRenderers } from "./renderers";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
+import { WorldGeneratingStatus } from "./world-status";
 import {
   useViewportBridge,
   viewportBridge,
@@ -1140,6 +1141,7 @@ export function Viewport({
           </span>
         </div>
       )}
+      {!plan && <WorldGeneratingStatus objects={scene.objects} />}
       {scene.objects.some((o) => o.kind === "world" && o.visible) && !plan && (
         <div
           aria-label="Viewport legend"

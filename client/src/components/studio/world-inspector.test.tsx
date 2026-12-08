@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { BAKED_LIGHTING, defaultWorldParams, newWorldObject, type WorldParams } from "@shared/world";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
-import { WorldInspector, scanFileProblem } from "./world-inspector";
+import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
+import { WORLD_PRICING, WorldInspector, scanFileProblem } from "./world-inspector";
 import { Outliner } from "./outliner";
 
 afterEach(() => {
@@ -60,25 +61,46 @@ it("shows the baked-lighting row and the visual-only tag in every state", () => 
   }
 });
 
-it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
+it("keeps World generation off with 'price unavailable' while the World price is not verified", async () => {
   const calls: string[] = [];
   mount(world({}), calls);
-  await waitFor(() => expect(screen.getByTestId("world-price-draft").textContent).toBe("13 credits · $0.26"));
-  expect(screen.getByTestId("world-price-final").textContent).toBe("124 credits · $2.48");
-  expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+  await waitFor(() => expect(screen.getByTestId("world-price-draft").textContent).toBe("13 credits · $0.26 · estimate, not verified"));
+  expect(screen.getByTestId("world-price-final").textContent).toBe("124 credits · $2.48 · estimate, not verified");
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "a city at dusk" } });
-  fireEvent.click(screen.getByRole("radio", { name: /final/i }));
-  fireEvent.click(screen.getByRole("button", { name: /^Generate · 124 credits/ }));
-  expect((await screen.findByRole("alert")).textContent).toContain("not configured");
-  expect(calls).toContain("POST /api/scenes/s1/worlds");
+  const generate = screen.getByRole("button", { name: "Generate · price unavailable" }) as HTMLButtonElement;
+  expect(generate.disabled).toBe(true);
+  expect(screen.getByText(/price unavailable until the World price is verified/)).toBeTruthy();
+  fireEvent.click(generate);
+  expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+  cleanup();
+  mount(world({ state: "failed", error: "Prompt was refused" }), calls);
+  expect(((await screen.findByRole("button", { name: "Retry · price unavailable" })) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("shows the provider's reason on failure and retries the failed run", async () => {
-  const calls: string[] = [];
-  mount(world({ state: "failed", error: "Prompt was refused" }), calls);
-  expect(screen.getByTestId("world-failed").textContent).toContain("Prompt was refused");
-  fireEvent.click(await screen.findByRole("button", { name: "Retry · 13 credits" }));
-  await waitFor(() => expect(calls).toContain("POST /api/jobs/job-9/retry"));
+describe("with a verified World price", () => {
+  beforeEach(() => { WORLD_PRICING.verified = true; });
+  afterEach(() => { WORLD_PRICING.verified = false; });
+
+  it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
+    const calls: string[] = [];
+    mount(world({}), calls);
+    await waitFor(() => expect(screen.getByTestId("world-price-draft").textContent).toBe("13 credits · $0.26"));
+    expect(screen.getByTestId("world-price-final").textContent).toBe("124 credits · $2.48");
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "a city at dusk" } });
+    fireEvent.click(screen.getByRole("radio", { name: /final/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate · 124 credits/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("not configured");
+    expect(calls).toContain("POST /api/scenes/s1/worlds");
+  });
+
+  it("shows the provider's reason on failure and retries the failed run", async () => {
+    const calls: string[] = [];
+    mount(world({ state: "failed", error: "Prompt was refused" }), calls);
+    expect(screen.getByTestId("world-failed").textContent).toContain("Prompt was refused");
+    fireEvent.click(await screen.findByRole("button", { name: "Retry · 13 credits" }));
+    await waitFor(() => expect(calls).toContain("POST /api/jobs/job-9/retry"));
+  });
 });
 
 it("shows points, size, collider, exposure, tint and a clip box in metres", () => {
@@ -140,7 +162,9 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
   expect(selected).toEqual([add.object.id]);
 });
 
-it("does not allow generation when the price request fails", async () => {
+it("does not allow generation when a verified price cannot be read", async () => {
+  WORLD_PRICING.verified = true;
+  onTestFinished(() => { WORLD_PRICING.verified = false; });
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
   await screen.findByText("Estimate unavailable · price could not be read");
@@ -260,4 +284,164 @@ it("reports a failed reference upload and keeps generation disabled", async () =
   fireEvent.change(screen.getByLabelText("Reference image"), { target: { files: [new File(["png"], "ref.png", { type: "image/png" })] } });
   expect((await screen.findByRole("alert")).textContent).toContain("Image transfer interrupted");
   expect(screen.getByRole("button", { name: /^Generate/ })).toHaveProperty("disabled", true);
+});
+
+const lastParams = (ops: SceneOp[][]) => (ops.at(-1)![0] as unknown as { params: WorldParams }).params;
+const press = (key: string, target?: Element) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  if (target) target.addEventListener("keydown", (e) => handleShortcut(e as KeyboardEvent), { once: true });
+  if (target) target.dispatchEvent(event);
+  else handleShortcut(event);
+};
+
+it("explains an empty World group and keeps 'No objects' for other groups", () => {
+  const added: string[] = [];
+  render(
+    <Outliner
+      scene={sceneWith([])}
+      selected={[]}
+      onSelect={() => {}}
+      onEdit={() => {}}
+      disabled={false}
+      onAddWorld={() => added.push("world")}
+    />,
+  );
+  expect(screen.getByTestId("world-empty").textContent).toMatch(/environment around the set.*Gaussian splat kept apart from mesh objects/);
+  expect(screen.getAllByText("No objects").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "+ Add world" }));
+  expect(added).toEqual(["world"]);
+});
+
+it("gives a reason and a next step for common files that are not splats", () => {
+  const list = "ply, spz, splat, ksplat, sog";
+  const e57 = scanFileProblem({ name: "x.e57", size: 1 })!;
+  expect(e57).toMatch(/point cloud/);
+  expect(e57).toContain(list);
+  expect(scanFileProblem({ name: "site.LAZ", size: 1 })).toMatch(/point cloud/);
+  const glb = scanFileProblem({ name: "chair.glb", size: 1 })!;
+  expect(glb).toMatch(/mesh\. Import it as a mesh object/);
+  expect(glb).toContain(list);
+  expect(scanFileProblem({ name: "walk.mp4", size: 1 })).toMatch(/training job.*not available here/);
+  expect(scanFileProblem({ name: "photos.zip", size: 1 })).toMatch(/training job/);
+  expect(scanFileProblem({ name: "notes.txt", size: 1 })).toBe(`Use a splat file: ${list}`);
+  expect(scanFileProblem({ name: "big.spz", size: 101 * 1024 * 1024 })).toBe("big.spz is 101.0 MB. Splat files can be at most 100 MB");
+  expect(scanFileProblem({ name: "empty.spz", size: 0 })).toBe("Choose a non-empty splat file");
+});
+
+it("shows the local-processing note, a focusable drop zone and a Choose file button with U", async () => {
+  mount(world({ source: "scan" }));
+  expect(screen.getByTestId("scan-local-note").textContent).toMatch(/local processing with no paid job.*stay available after the World API/);
+  expect(screen.getByTestId("scan-drop-zone").className).toContain("focus-within:ring");
+  const input = screen.getByLabelText("Splat file") as HTMLInputElement;
+  const clicks = vi.spyOn(input, "click").mockImplementation(() => {});
+  fireEvent.click(screen.getByRole("button", { name: /Choose file/ }));
+  expect(clicks).toHaveBeenCalledTimes(1);
+  press("u");
+  expect(clicks).toHaveBeenCalledTimes(2);
+  // Never while typing in a field.
+  press("u", screen.getByLabelText("Location"));
+  expect(clicks).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/Generate/)).toBeNull();
+});
+
+it("disables Choose file and U while a scan is uploading", async () => {
+  vi.stubGlobal("XMLHttpRequest", class {
+    upload: { onprogress?: unknown } = {};
+    open() {} setRequestHeader() {} send() {} abort() {}
+  });
+  mount(world({ source: "scan" }));
+  const input = screen.getByLabelText("Splat file") as HTMLInputElement;
+  const clicks = vi.spyOn(input, "click").mockImplementation(() => {});
+  fireEvent.change(input, { target: { files: [new File(["x"], "room.spz")] } });
+  await waitFor(() => expect(screen.getByRole("button", { name: /Choose file/ })).toHaveProperty("disabled", true));
+  press("u");
+  expect(clicks).not.toHaveBeenCalled();
+});
+
+it("adds the replacement-provider and local-scan lines to the retirement note", () => {
+  mount(world({}));
+  expect(screen.getByText(/World API retirement: 8 January 2027/).textContent).toMatch(
+    /Replacement provider decision\s+pending\. Local scan import stays available\./,
+  );
+});
+
+it("edits scale and ground offset as set params ops and refuses invalid values", () => {
+  const ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", metricScale: 1.8, groundOffset: -0.6 }));
+  expect(screen.getByTestId("world-convention").textContent).toBe("+Y up · front faces +Z · ground at Y 0");
+  expect(screen.getByText(/Scale \(from the World API\)/)).toBeTruthy();
+  const scale = screen.getByLabelText("Scale") as HTMLInputElement;
+  expect(scale.value).toBe("1.8");
+  fireEvent.change(scale, { target: { value: "0" } });
+  fireEvent.blur(scale);
+  expect(screen.getByRole("alert").textContent).toMatch(/greater than 0/);
+  expect(ops).toHaveLength(0);
+  fireEvent.change(scale, { target: { value: "-2" } });
+  fireEvent.blur(scale);
+  expect(ops).toHaveLength(0);
+  fireEvent.change(scale, { target: { value: "2.5" } });
+  fireEvent.keyDown(scale, { key: "Enter" });
+  fireEvent.blur(scale);
+  expect(ops).toHaveLength(1);
+  expect(ops[0]).toHaveLength(1);
+  expect(ops[0][0]).toMatchObject({ type: "set params", id: "w1" });
+  expect(lastParams(ops).metricScale).toBe(2.5);
+
+  const ground = screen.getByLabelText("Ground offset") as HTMLInputElement;
+  fireEvent.change(ground, { target: { value: "1200" } });
+  fireEvent.blur(ground);
+  expect(screen.getByRole("alert").textContent).toMatch(/at most/);
+  expect(ops).toHaveLength(1);
+  fireEvent.change(ground, { target: { value: "0.4" } });
+  fireEvent.blur(ground);
+  expect(ops).toHaveLength(2);
+  expect(lastParams(ops).groundOffset).toBe(0.4);
+  expect(screen.getByRole("switch", { name: "Flip upright" })).toBeTruthy();
+});
+
+it("toggles the clip box (K), the collider (L) and exposure ([ ]) through registered shortcuts", () => {
+  const ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", colliderKey: "users/u/c.glb", exposure: 3.5 }));
+  press("k");
+  expect(lastParams(ops).clip!.size).toEqual({ width: 40, depth: 32, height: 16 });
+  press("l");
+  expect(lastParams(ops).showCollider).toBe(true);
+  press("]");
+  expect(lastParams(ops).exposure).toBe(4);
+  press("[");
+  expect(lastParams(ops).exposure).toBe(3);
+  const count = ops.length;
+  press("k", screen.getByLabelText("Scale"));
+  expect(ops).toHaveLength(count);
+});
+
+it("lists the world shortcuts in the palette and keeps L off without a collider", () => {
+  let commands: { id: string; key: string }[] = [];
+  function Probe() {
+    commands = useShortcuts();
+    return null;
+  }
+  render(<Probe />);
+  const ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", colliderKey: null }));
+  expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual(["[", "]", "k", "l"]);
+  press("l");
+  expect(ops).toHaveLength(0);
+  cleanup();
+  press("k");
+  expect(ops).toHaveLength(0);
+});
+
+it("keeps keyboard focus on the exposure slider when exposure changes", () => {
+  const object = world({ state: "succeeded", splatKey: "users/u/w.spz", exposure: 0 });
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: async () => estimate, retry: false } } });
+  const view = (o: SceneObject) => (
+    <QueryClientProvider client={client}>
+      <WorldInspector scene={sceneWith([o])} object={o} onEdit={() => {}} disabled={false} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(object));
+  const slider = screen.getByRole("slider", { name: "Exposure" }) as HTMLInputElement;
+  slider.focus();
+  rerender(view({ ...object, params: { ...(object.params as WorldParams), exposure: 0.5 } }));
+  expect(screen.getByRole("slider", { name: "Exposure" })).toBe(slider);
+  expect(document.activeElement).toBe(slider);
+  expect(slider.value).toBe("0.5");
 });

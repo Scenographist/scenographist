@@ -298,3 +298,23 @@ The poor larger-grid frame rates do not establish a production-ready budget.
 The renderer target is not an exact aggregate point or resident-memory cap.
 Physical-phone, representative production-world and sustained camera-motion
 benchmarks remain outstanding. No GPU memory value is invented (`null`).
+
+## World inspector UI pass
+
+- Placement: Scale (unitless, greater than 0, at most 100,000) and Ground offset
+  (metres, within ±1000 m) are editable and saved as one `set params` op each.
+  Invalid values are refused with a message and no op. The convention line reads
+  "+Y up · front faces +Z · ground at Y 0". There is no rotation field and no
+  "Align ground to floor deck" action: the schema stores no yaw and does not keep
+  the provider's ground offset apart from an edited one.
+- Shortcuts (registered in `client/src/lib/shortcuts.ts`, off while typing):
+  K adds or removes the keep-inside clip box, L toggles the collider wireframe
+  (only when a collider exists), `[` and `]` step exposure by 0.5 stops, and U
+  opens the scan file picker (off while a transfer or registration runs).
+  Generate has no single-key shortcut because it spends credits.
+- Scan: a visible Choose file button, a focus ring on the drop zone, a note that
+  adding a splat is local processing with no paid job, and a reason plus next
+  step for point clouds (e57, las, laz), meshes (obj, fbx, glb, gltf) and
+  footage or photo archives (mp4, mov, zip).
+- The viewport announces "Generating world · name" for visible queued or running
+  worlds, with no percentage because no real progress is reported.
