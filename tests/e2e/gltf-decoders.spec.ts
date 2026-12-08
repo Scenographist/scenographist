@@ -110,11 +110,15 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   stage('initial asset rendered');
   await page.getByLabel('Scene viewport').locator('canvas').hover();
   await page.mouse.wheel(0, -650);
+  stage('zoomed');
   await info.attach(`${sample.file}-render`, { body: await page.screenshot(), contentType: 'image/png' });
+  stage('screenshot taken');
   for (let cycle = 0; cycle < 3; cycle++) {
     const completed = await page.evaluate(() => (window as any).decoderProbe.completed);
     await switchScene(page, empty);
+    stage(`reload ${cycle + 1} switched to empty`);
     await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.workers)).toBe(0);
+    stage(`reload ${cycle + 1} workers stopped`);
     await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.images)).toBe(0);
     stage(`reload ${cycle + 1} released`);
     await switchScene(page, filled);
