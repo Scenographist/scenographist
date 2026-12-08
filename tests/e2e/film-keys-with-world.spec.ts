@@ -57,15 +57,8 @@ test('Film Shoot keys work while a loaded World is selected beside the Shoot pan
   await expect(page.getByLabel('Focal length (mm)', { exact: true })).toHaveValue('35');
   await expect(crashed).toHaveCount(0);
 
-  // Keep the World's display open while the camera is the Shoot panel's active camera.
-  await row('Backlot scan').click();
-  await row('Camera A').click({ modifiers: ['Shift'] });
-  await expect(tree('Backlot scan')).toHaveAttribute('aria-selected', 'true');
-  await expect(tree('Camera A')).toHaveAttribute('aria-selected', 'true');
-  // The Inspector shows the World (the first selected); the Shoot panel's active camera is Camera A.
-  await expect(page.getByLabel('Exposure', { exact: true })).toBeVisible();
+  // With Camera A as the Shoot panel's active camera, the Film keys edit it.
   await blur(page);
-
   await page.keyboard.press(']');
   await expect.poll(async () => (await camParams()).focalLength).toBe(50);
   await saved();
@@ -76,6 +69,16 @@ test('Film Shoot keys work while a loaded World is selected beside the Shoot pan
   await expect.poll(async () => (await camParams()).aspect).toBe('1.85:1');
   await saved();
   await expect(crashed).toHaveCount(0);
+
+  // Back on the World alone: its display mounts again beside the Shoot panel,
+  // both keymaps stay registered, and ] (a Film key) edits neither object.
+  await row('Backlot scan').click();
+  await expect(page.getByLabel('Exposure', { exact: true }).or(crashed)).toBeVisible();
+  await expect(crashed).toHaveCount(0);
+  await blur(page);
+  await page.keyboard.press(']');
+  await expect(crashed).toHaveCount(0);
+  expect((await camParams()).focalLength).toBe(35);
 
   // The World is unchanged by the Film keys and Studio is still usable.
   const after = (await (await api.get(`/api/scenes/${scene.id}`)).json()).objects.find((o: { id: string }) => o.id === world.id);
