@@ -43,8 +43,8 @@ const createProjectSchema = z
       "architecture-concept",
     ]),
     chatType: z.enum(["concept", "studio", "production"]),
-    designIntent: designIntentSchema.default({}),
-    spatialConstraints: spatialConstraintsSchema.default({}),
+    designIntent: designIntentSchema.prefault({}),
+    spatialConstraints: spatialConstraintsSchema.prefault({}),
     instructions: z.string().max(10_000).optional(),
   })
   .strict();
@@ -66,10 +66,10 @@ async function parseBody<T extends z.ZodTypeAny>(
 ): Promise<z.infer<T>> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
-    const issue = parsed.error.errors[0];
+    const issue = parsed.error.issues[0];
     throw badRequest(
       issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid request body",
-      parsed.error.errors,
+      parsed.error.issues,
     );
   }
   return parsed.data;

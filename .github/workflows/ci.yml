@@ -36,6 +36,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - run: node --import tsx --test scripts/security-smoke.test.mjs
       - run: npm run build
   studio-e2e:
     runs-on: ubuntu-latest

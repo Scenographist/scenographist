@@ -37,7 +37,7 @@ auth.use("/api/auth/register", rateLimit("RL_AUTH"));
 auth.post("/api/auth/register", async (c) => {
   const parsed = registerSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    throw badRequest(parsed.error.errors[0]?.message ?? "Invalid request");
+    throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   }
   const { email, password, firstName, lastName } = parsed.data;
   const normalizedEmail = email.toLowerCase();
@@ -79,7 +79,7 @@ auth.post("/api/auth/register", async (c) => {
 auth.post("/api/auth/login", async (c) => {
   const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    throw badRequest(parsed.error.errors[0]?.message ?? "Invalid request");
+    throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   }
   const { email, password } = parsed.data;
 

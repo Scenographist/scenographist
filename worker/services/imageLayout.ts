@@ -51,7 +51,7 @@ export function parseLayoutResult(raw: unknown):
   | { ok: false; error: string } {
   const parsed = layoutResultSchema.safeParse(raw);
   if (parsed.success) return { ok: true, result: parsed.data };
-  const issue = parsed.error.errors[0];
+  const issue = parsed.error.issues[0];
   return {
     ok: false,
     error: `Layout result did not match the schema${issue ? `: ${issue.path.join(".") || "result"} ${issue.message}` : ""}`,
