@@ -23,6 +23,11 @@ disciplines after that decision. No D1 migration or existing-scene rewrite is
 needed for these pure modules. UI/persistence integration awaits the owner choice
 recorded in #47; this is not a claim that dedicated workflows have shipped.
 
+The additive [computational geometry modules](experience-geometry.md) extend this
+foundation with route topology, concave venue containment/union utilization and
+explicit-input flat AV calculations. They preserve these schemas and handoffs;
+the same owner architecture decision remains pending.
+
 ## Implemented reusable modules
 
 `shared/lens/experience/` operates on validated existing scene objects. It does

@@ -87,16 +87,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsx scripts/export-fixtures.ts export-fixtures
+      - run: node --import tsx script/evaluate-experience-geometry.ts test-results/experience-geometry
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python -m pip install -r scripts/export-validate-requirements.txt
       - run: python scripts/validate_exports.py export-fixtures
+      - run: python scripts/check-experience-geometry.py test-results/experience-geometry --self-test
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: export-fixtures
-          path: export-fixtures/
+          path: |
+            export-fixtures/
+            test-results/experience-geometry/
           retention-days: 7
 
   sam3d-cpu:
