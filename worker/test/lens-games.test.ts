@@ -15,6 +15,7 @@ import {
   snapPosition,
 } from "../../shared/lens/games/metrics";
 import { colliders, stepCapsule } from "../../shared/lens/games/collision";
+import { areaSummary, observerVisibility, routeSegments } from "../../shared/lens/games/metrics";
 import { defaultGamesSettings as m } from "../../shared/lens/games/schema";
 
 const door = (id: string, width: number, height = 2.1) =>
@@ -163,5 +164,39 @@ describe("per-object budget", () => {
     ]);
     expect(rows[0].share).toBe(100_000);
     expect(rows[0].provenance).toBe("visual only");
+  });
+});
+
+describe("areas, routes and observer visibility", () => {
+  const wall = obj("wall", { name: "Wall", position: { x: 0, y: 2, z: 0 }, size: { width: 0.4, depth: 16, height: 4 } });
+  it("walkable area sums walkable tops; a steep ramp fails", () => {
+    const deck = obj("deck", { kind: "platform", position: { x: 0, y: 0.2, z: 0 }, size: { width: 4, depth: 5, height: 0.4 } });
+    const ramp = obj("ramp", { kind: "ramp", name: "Ramp", position: { x: 5, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 2 } });
+    const a = areaSummary([deck, ramp], m);
+    expect(a.walkableArea).toBeCloseTo(20, 9);
+    expect(a.failing).toEqual([{ id: "ramp", name: "Ramp", reason: "steep" }]);
+  });
+  it("a segment crossing a blocker taller than the step is flagged with its name; a low kerb is not", () => {
+    const kerb = obj("kerb", { name: "Kerb", position: { x: 0, y: 0.1, z: 5 }, size: { width: 0.3, depth: 2, height: 0.2 } });
+    const short = { ...wall, size: { ...wall.size, depth: 6 } };
+    const r = routeSegments([{ x: -3, z: 0 }, { x: 3, z: 0 }, { x: 3, z: 5 }, { x: -3, z: 5 }], [short, kerb], m);
+    expect(r.segments.map((s) => s.blockers.map((b) => b.name))).toEqual([["Wall"], [], []]);
+    expect(r.segments[0].blockers[0].rise).toBeCloseTo(4, 9);
+    expect(r.length).toBeCloseTo(17, 9);
+    expect(r.runSeconds).toBeCloseTo(17 / m.runSpeed, 9);
+    expect(r.walkSeconds).toBeCloseTo((17 / m.runSpeed) * 2, 9);
+  });
+  it("an observer on one side of a full-height wall sees fewer cells than there are, none beyond the wall", () => {
+    const v = observerVisibility({ x: -5, z: 0 }, [wall], m, { width: 20, depth: 16 });
+    expect(v.visible).toBeLessThan(v.total);
+    expect(v.cells.filter((c) => c.x > 0.5).every((c) => !c.visible)).toBe(true);
+    expect(v.cells.filter((c) => c.x < -0.5).every((c) => c.visible)).toBe(true);
+    expect(v.cover[0]).toMatchObject({ id: "wall", cover: "high", visualOnly: false });
+  });
+  it("a generated object is measured by its box and labelled visual only", () => {
+    const statue = obj("statue", { name: "Statue", asset: "users/u/models/s.glb", provenance: "visual only", position: { x: 0, y: 1.5, z: 0 }, size: { width: 2, depth: 2, height: 3 } });
+    const v = observerVisibility({ x: -5, z: 0 }, [statue], m, { width: 20, depth: 16 });
+    expect(v.cover[0]).toMatchObject({ id: "statue", visualOnly: true });
+    expect(routeSegments([{ x: -3, z: 0 }, { x: 3, z: 0 }], [statue], m).segments[0].blockers[0]).toMatchObject({ name: "Statue", visualOnly: true });
   });
 });

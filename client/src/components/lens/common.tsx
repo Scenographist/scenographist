@@ -119,7 +119,10 @@ export function PlanSvg({
   className,
   fit = "bounds",
   onPointer,
+  role = "img",
 }: {
+  /** "group" when the plan holds focusable controls (an img hides its children). */
+  role?: "img" | "group";
   /** Pointer down, move and up in plan metres, for dragging on the plan. */
   onPointer?: (type: "down" | "move" | "up", p: Vec2) => void;
   fit?: "bounds" | "objects";
@@ -149,7 +152,7 @@ export function PlanSvg({
   const vb = [box.x0 - padding, box.z0 - padding, box.x1 - box.x0 + 2 * padding, box.z1 - box.z0 + 2 * padding];
   return (
     <svg
-      role="img"
+      role={role}
       aria-label={label}
       viewBox={vb.join(" ")}
       className={`${className ?? "w-full h-56 bg-muted/30 rounded-sm"}${onPointer ? " select-none touch-none" : ""}`}

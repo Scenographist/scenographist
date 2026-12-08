@@ -166,6 +166,46 @@ export interface MvrOptions {
 }
 export class MvrValidationError extends Error {}
 
+export interface PatchProblem {
+  /** The fixture the problem is shown on. */
+  id: string;
+  field: "channel" | "address";
+  message: string;
+}
+/**
+ * Patch problems per fixture, before export: the same channel and address
+ * rules inspectRig enforces (duplicate channel, a footprint past address 512,
+ * overlapping DMX addresses), reported on every fixture involved and naming
+ * the other one. A rig with none of these passes those inspectRig checks.
+ */
+export function patchProblems(objects: SceneObject[]): PatchProblem[] {
+  const rig = objects
+    .filter((o) => o.kind === "fixture" && o.visible)
+    .flatMap((o) => {
+      const parsed = fixtureParamsSchema.safeParse(o.params);
+      if (!parsed.success) return [];
+      const p = parsed.data;
+      const start = absoluteAddress(p);
+      return [{ o, p, start, end: start + modeChannels(p.type).length - 1 }];
+    });
+  const out: PatchProblem[] = [];
+  for (const a of rig) {
+    for (const b of rig) {
+      if (a === b) continue;
+      if (a.p.channel === b.p.channel)
+        out.push({ id: a.o.id, field: "channel", message: `Channel ${a.p.channel} is also used by ${b.o.name}` });
+    }
+    if (a.p.address + modeChannels(a.p.type).length - 1 > 512)
+      out.push({ id: a.o.id, field: "address", message: `Its ${modeChannels(a.p.type).length} channels run past address 512` });
+    for (const b of rig) {
+      if (a === b) continue;
+      if (a.start <= b.end && b.start <= a.end)
+        out.push({ id: a.o.id, field: "address", message: `Overlaps ${b.o.name} at DMX ${b.p.universe}.${String(b.p.address).padStart(3, "0")}` });
+    }
+  }
+  return out;
+}
+
 /** Fail before producing an ambiguous patch or malformed XML archive. */
 export function inspectRig(scene: Scene) {
   const objects = new Map<string, SceneObject>();
