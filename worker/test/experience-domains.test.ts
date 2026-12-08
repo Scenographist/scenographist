@@ -1,4 +1,6 @@
 import {describe,it,expect} from 'vitest';
+import {materialAssembly} from '../../tests/fixtures/experience/material-assembly';
+import {PARTS_MATERIALS_KEY} from '../../shared/scene';
 import experiential from '../../tests/fixtures/experience/experiential.json';
 import exhibition from '../../tests/fixtures/experience/exhibition-event.json';
 import {sceneSchema,type Scene} from '../../shared/scene';
@@ -16,7 +18,7 @@ describe('portable experiential/exhibition planning',()=>{
     expect(a.indicativePower).toEqual({knownRatedWatts:600,unknownItems:2,estimatedItems:1,diversityApplied:false,circuitSizingAvailable:false});
     expect(a.routes[0].assumedTravelSeconds).toBe(12);
     const files=experienceHandoff(sample.plan,s);
-    expect(Object.keys(files)).toHaveLength(7);
+    expect(Object.keys(files)).toHaveLength(8);
     expect(files['graphics.csv']).toContain('Arrival graphic');expect(files['av-equipment.csv']).toContain('Projection surface');
     expect(JSON.parse(files['exhibition-layout.json']).sequence[2].assumedDurationSeconds).toBeNull();
     expect(files['README.txt']).toContain('no fire');
@@ -90,4 +92,49 @@ describe('analytic plan geometry',()=>{
     expect(gridOffset({x:1.2,z:-.4},{x:0,z:0},1)).toEqual({snapped:{x:1,z:0},offsetM:Math.hypot(.2,.4)});
     expect(()=>gridOffset({x:0,z:0},{x:0,z:0},0)).toThrow();
   });
+});
+
+describe('source-faithful professional handoffs',()=>{
+  it('retains explicit and inherited part finishes without inheriting organizational authored children',()=>{
+    const {s,p}=materialAssembly(),before=JSON.stringify(s),a=analyzeExperience(p,s);
+    expect(a.equipment.map(e=>e.material)).toEqual(['panel-finish','panel-finish','root-wood',null]);
+    expect(a.equipment.slice(0,3).every(e=>e.provenance==='visual only')).toBe(true);
+    expect(a.equipment.map(e=>e.materialAssignment)).toEqual(['explicit','inherited','inherited','unassigned']);
+    expect(a.equipment.map(e=>e.materialName)).toEqual(['Panel \"A\", satin\nowner label','Panel \"A\", satin\nowner label','Root plywood',null]);
+    expect(JSON.stringify(s)).toBe(before);
+    const csv=experienceHandoff(p,s)['graphics.csv'];expect(csv).toContain('panel-finish');expect(csv).toContain('root-wood');
+  });
+  it('exports stable material keys, safely quoted source labels and unassigned values',()=>{
+    const {s,p}=materialAssembly(),files=experienceHandoff(p,s);
+    expect(files['material-assignments.csv']).toContain('"panel-finish","Panel ""A"", satin\nowner label","explicit","visual only"');
+    expect(files['material-assignments.csv']).toContain('"item-3","authored-child","Arrival graphic","graphics","","","unassigned","exact"');
+    (s.settings[PARTS_MATERIALS_KEY] as {materials:{name:string}[]}).materials[1].name='=unsafe';
+    expect(experienceHandoff(p,s)['material-assignments.csv']).toContain('"\'=unsafe"');
+    s.settings={};expect(analyzeExperience(p,s).equipment.map(e=>e.materialName)).toEqual(['panel-finish','panel-finish','root-wood',null]);
+  });
+  it('rejects a finite positive assumption whose derived travel time exceeds numeric range',()=>{
+    const p=structuredClone(experiential.plan);p.routes[0].assumedSpeedMps=Number.MIN_VALUE;
+    expect(()=>analyzeExperience(p,scene())).toThrow(/travel time.*numeric range/i);
+    expect(()=>experienceHandoff(p,scene())).toThrow(/travel time.*numeric range/i);
+  });
+  it('keeps very slow finite assumptions and unknown or zero-distance journeys distinct',()=>{
+    const p=structuredClone(experiential.plan);p.routes[0].assumedSpeedMps=1e-100;
+    expect(analyzeExperience(p,scene()).routes[0].assumedTravelSeconds).toBe(12/1e-100);
+    p.routes[0].points=[{x:0,z:0},{x:0,z:0}];p.routes[0].assumedSpeedMps=Number.MIN_VALUE;
+    expect(analyzeExperience(p,scene()).routes[0].assumedTravelSeconds).toBe(0);
+    p.routes[0].assumedSpeedMps=null as any;expect(analyzeExperience(p,scene()).routes[0].assumedTravelSeconds).toBeNull();
+  });
+});
+
+it('rejects nonfinite grid candidates from finite positive spacing',()=>{
+  expect(()=>gridOffset({x:1,z:0},{x:0,z:0},Number.MIN_VALUE)).toThrow(/numeric range/i);
+});
+it('rejects nonfinite grid coordinates rather than emitting NaN',()=>{
+  expect(()=>gridOffset({x:NaN,z:0},{x:0,z:0},1)).toThrow(/finite/);
+  expect(()=>gridOffset({x:0,z:0},{x:Infinity,z:0},1)).toThrow(/finite/);
+});
+
+it('rejects positive journey time underflow instead of reporting an instantaneous trip',()=>{
+  const p=structuredClone(experiential.plan);p.routes[0].points=[{x:0,z:0},{x:Number.MIN_VALUE,z:0}];p.routes[0].assumedSpeedMps=20;
+  expect(()=>analyzeExperience(p,scene())).toThrow(/travel time.*numeric range/i);
 });

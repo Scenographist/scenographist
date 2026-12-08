@@ -1,9 +1,10 @@
-import type {Scene} from '../../scene';
+import {effectiveMaterialKey, materialName, type Scene} from '../../scene';
 import {containsPoint, objectFootprint, polygonsIntersect, polygonArea, routeClearance, routeDistance} from './geometry';
 import {validateExperiencePlan} from './schema';
+export type ExperienceScene=Pick<Scene,'objects'|'bounds'>&Partial<Pick<Scene,'settings'>>;
 export const EXPERIENCE_LIMITS='Static plan-box geometry and explicitly labelled assumptions only; no fire, accessibility, crowd-capacity, electrical or structural certification.';
 export const MAX_EXPERIENCE_WORK=2_000_000;
-export function analyzeExperience(raw:unknown,scene:Pick<Scene,'objects'|'bounds'>) {
+export function analyzeExperience(raw:unknown,scene:ExperienceScene) {
   const plan=validateExperiencePlan(raw,scene),objects=new Map(scene.objects.map(o=>[o.id,o]));
   const obstacles=scene.objects.filter(o=>o.visible&&!['world','lights','cameras','people'].includes(o.group)&&o.kind!=='volume'&&o.kind!=='opening');
   const footprints=obstacles.map(objectFootprint);
@@ -14,12 +15,15 @@ export function analyzeExperience(raw:unknown,scene:Pick<Scene,'objects'|'bounds
   for(let i=0;i<zones.length;i++)for(let j=i+1;j<zones.length;j++)if(polygonsIntersect(zones[i].outline,zones[j].outline))relationships.push({a:zones[i].id,b:zones[j].id,relationship:'touch-or-overlap' as const});
   const routes=plan.routes.map(r=>{
     const lengthM=routeDistance(r.points),clearanceM=routeClearance(r.points,footprints.map(f=>f.outline));
+    const assumedTravelSeconds=r.assumedSpeedMps===null?null:lengthM/r.assumedSpeedMps;
+    if(assumedTravelSeconds!==null&&(!Number.isFinite(assumedTravelSeconds)||(lengthM>0&&assumedTravelSeconds===0)))throw new Error(`Assumed travel time exceeds numeric range: ${r.id}`);
     return {...r,lengthM,clearanceM,centredCorridorWidthM:clearanceM===null?null:2*clearanceM,underTarget:clearanceM===null?null:2*clearanceM<r.targetWidthM,
-      assumedTravelSeconds:r.assumedSpeedMps===null?null:lengthM/r.assumedSpeedMps};
+      assumedTravelSeconds};
   });
   const equipment=plan.equipment.map(e=>{
-    const o=objects.get(e.objectId)!;
-    return {...e,name:o.name,quantity:1,widthM:o.size.width,depthM:o.size.depth,heightM:o.size.height,material:o.material,position:o.position,rotation:o.rotation,provenance:o.provenance};
+    const o=objects.get(e.objectId)!,material=effectiveMaterialKey(scene,o);
+    const materialAssignment=material===null?'unassigned':o.kind==='part'&&o.params.materialId===null?'inherited':'explicit';
+    return {...e,name:o.name,quantity:1,widthM:o.size.width,depthM:o.size.depth,heightM:o.size.height,material,materialName:materialName({settings:scene.settings??{}},material),materialAssignment,position:o.position,rotation:o.rotation,provenance:o.provenance};
   });
   const conflicts=[];let conflictCount=0;
   for(let i=0;i<obstacles.length;i++)for(let j=i+1;j<obstacles.length;j++)if(polygonsIntersect(footprints[i].outline,footprints[j].outline)) {
