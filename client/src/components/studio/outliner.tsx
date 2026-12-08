@@ -121,7 +121,13 @@ export function Outliner({
           <section key={group} className="mb-5">
             <h3 className="uppercase tracking-wider text-muted-foreground mb-2">{group}</h3>
             <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>
-            {!objects.length && <span className="text-muted-foreground">No objects</span>}
+            {!objects.length && (
+              <span className="text-muted-foreground" data-testid={group === "world" ? "world-empty" : undefined}>
+                {group === "world"
+                  ? "No world yet. A world is the environment around the set: a Gaussian splat kept apart from mesh objects."
+                  : "No objects"}
+              </span>
+            )}
             {group === "world" && onAddWorld && (
               <button type="button" className="block mt-2 text-primary disabled:opacity-50"
                 disabled={disabled} onClick={onAddWorld}>

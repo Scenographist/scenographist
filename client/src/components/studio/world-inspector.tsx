@@ -26,6 +26,7 @@ import { Switch } from "@/components/ui/switch";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
+import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 
 interface Estimate {
@@ -54,11 +55,24 @@ function errorText(message: string): string {
   }
 }
 
+/** Common files that are not splats, with the reason and the next step. */
+const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
+  { exts: ["e57", "las", "laz"], reason: "is a point cloud, not a Gaussian splat" },
+  { exts: ["obj", "fbx", "glb", "gltf"], reason: "is a mesh. Import it as a mesh object instead" },
+  {
+    exts: ["mp4", "mov", "zip"],
+    reason: "needs a training job to become a splat, which is not available here",
+  },
+];
+
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
 export function scanFileProblem(file: { name: string; size: number }): string | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(ext))
-    return `Use a splat file: ${SPLAT_EXTENSIONS.join(", ")}`;
+  if (!(SPLAT_EXTENSIONS as readonly string[]).includes(ext)) {
+    const known = NOT_A_SPLAT.find((k) => k.exts.includes(ext));
+    const list = `Use a splat file: ${SPLAT_EXTENSIONS.join(", ")}`;
+    return known ? `${file.name} ${known.reason}. ${list}` : list;
+  }
   if (!file.size) return "Choose a non-empty splat file";
   if (file.size > MAX_SPLAT_BYTES)
     return `${file.name} is ${formatBytes(file.size)}. Splat files can be at most ${LIMIT_MB} MB`;
@@ -224,7 +238,8 @@ export function WorldInspector({
             ))}
           </div>
           <p role="note" className="text-xs text-muted-foreground">
-            World API retirement: 8 January 2027. Keep copies of provider assets.{" "}
+            World API retirement: 8 January 2027. Keep copies of provider assets. Replacement provider decision
+            pending. Local scan import stays available.{" "}
             <a className="underline" href="https://docs.worldlabs.ai/discontinuation" target="_blank" rel="noreferrer">Provider notice</a>
           </p>
           {estimate.isError && <p role="alert" className="text-xs text-destructive">
@@ -288,6 +303,47 @@ function WorldDisplay({
 }) {
   const frame = worldFrame(params);
   const clip = params.clip;
+  const defaultClip = () => ({
+    centre: { x: 0, y: object.size.height / 2, z: 0 },
+    size: { width: object.size.width * 2, depth: object.size.depth * 2, height: object.size.height * 2 },
+  });
+  // Shortcuts shown beside the controls (K, L, [ and ]). They read the latest
+  // params through a ref so they register once per mounted world.
+  const latest = useRef({ params, set, disabled, defaultClip });
+  latest.current = { params, set, disabled, defaultClip };
+  useEffect(() => {
+    const enabled = () => !latest.current.disabled;
+    const exposure = (delta: number) => () => {
+      const { params: p, set: apply } = latest.current;
+      const next = Math.min(EXPOSURE_MAX, Math.max(EXPOSURE_MIN, p.exposure + delta));
+      if (next !== p.exposure) apply({ exposure: next });
+    };
+    const off = [
+      registerShortcut({
+        id: "world-clip-box",
+        label: "World: add or remove the keep-inside clip box",
+        key: "k",
+        enabled,
+        run: () => {
+          const { params: p, set: apply, defaultClip: make } = latest.current;
+          apply({ clip: p.clip ? null : make() });
+        },
+      }),
+      registerShortcut({
+        id: "world-collider",
+        label: "World: show collider wireframe",
+        key: "l",
+        enabled: () => enabled() && !!latest.current.params.colliderKey,
+        run: () => {
+          const { params: p, set: apply } = latest.current;
+          apply({ showCollider: !p.showCollider });
+        },
+      }),
+      registerShortcut({ id: "world-exposure-down", label: "World: exposure down", key: "[", enabled, run: exposure(-EXPOSURE_STEP) }),
+      registerShortcut({ id: "world-exposure-up", label: "World: exposure up", key: "]", enabled, run: exposure(EXPOSURE_STEP) }),
+    ];
+    return () => off.forEach((fn) => fn());
+  }, []);
   const num = (label: string, value: number, apply: (v: number) => void, min?: number) => (
     <label className="block text-[11px]" key={label}>
       {label.replace(' (m)', '')}
@@ -303,10 +359,6 @@ function WorldDisplay({
         <dd data-testid="world-bytes">{params.byteSize === null ? "—" : formatBytes(params.byteSize)}</dd>
         <dt className="text-muted-foreground">Format</dt>
         <dd>{params.splatFormat ?? "—"}</dd>
-        <dt className="text-muted-foreground">Scale</dt>
-        <dd>× {frame.scale.toFixed(2)}{params.metricScale ? " (from the World API)" : ""}</dd>
-        <dt className="text-muted-foreground">Ground</dt>
-        <dd>{formatLength(frame.groundOffset)}</dd>
         {params.source === "scan" && (
           <>
             <dt className="text-muted-foreground">Captured</dt>
@@ -316,8 +368,29 @@ function WorldDisplay({
           </>
         )}
       </dl>
+      <fieldset className="border p-2 space-y-2" data-testid="world-placement">
+        <legend className="px-1">Scale, orientation, ground</legend>
+        <p className="text-muted-foreground" data-testid="world-convention">+Y up · front faces +Z · ground at Y 0</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[11px]">
+            Scale{params.metricScale && params.source !== "scan" ? " (from the World API)" : ""}
+            <ScaleInput value={frame.scale} disabled={disabled} onCommit={(metricScale) => set({ metricScale })} />
+          </label>
+          <label className="block text-[11px]">
+            Ground offset
+            <LengthInput
+              aria-label="Ground offset"
+              value={frame.groundOffset}
+              min={-GROUND_LIMIT}
+              max={GROUND_LIMIT}
+              disabled={disabled}
+              onCommit={(groundOffset) => set({ groundOffset })}
+            />
+          </label>
+        </div>
+      </fieldset>
       <label className="flex items-center justify-between">
-        Show collider
+        <span>Show collider <kbd className="ml-1 text-muted-foreground">L</kbd></span>
         <Switch
           aria-label="Show collider"
           checked={params.showCollider}
@@ -337,13 +410,14 @@ function WorldDisplay({
       </label>
       <label className="block">
         Exposure · {params.exposure > 0 ? "+" : ""}
-        {params.exposure.toFixed(1)} stops (splat only)
+        {params.exposure.toFixed(1)} stops (splat only) <kbd className="ml-1 text-muted-foreground">[ ]</kbd>
         <input
+          key={params.exposure}
           type="range"
           aria-label="Exposure"
-          min={-4}
-          max={4}
-          step={0.5}
+          min={EXPOSURE_MIN}
+          max={EXPOSURE_MAX}
+          step={EXPOSURE_STEP}
           defaultValue={params.exposure}
           disabled={disabled}
           className="w-full"
@@ -362,7 +436,9 @@ function WorldDisplay({
         />
       </label>
       <fieldset className="border p-2 space-y-2" data-testid="clip-box">
-        <legend className="px-1">Clip box</legend>
+        <legend className="px-1">
+          Clip box (keep inside) <kbd className="ml-1 text-muted-foreground">K</kbd>
+        </legend>
         {clip ? (
           <>
             <p data-testid="clip-size">
@@ -385,20 +461,56 @@ function WorldDisplay({
             size="sm"
             variant="outline"
             disabled={disabled}
-            onClick={() =>
-              set({
-                clip: {
-                  centre: { x: 0, y: object.size.height / 2, z: 0 },
-                  size: { width: object.size.width * 2, depth: object.size.depth * 2, height: object.size.height * 2 },
-                },
-              })
-            }
+            onClick={() => set({ clip: defaultClip() })}
           >
             Add clip box
           </Button>
         )}
       </fieldset>
     </div>
+  );
+}
+
+const EXPOSURE_MIN = -4;
+const EXPOSURE_MAX = 4;
+const EXPOSURE_STEP = 0.5;
+/** Bounds the shared schema accepts for placement. */
+const GROUND_LIMIT = 1000;
+const SCALE_MAX = 100_000;
+
+/** Unitless world scale; refuses zero, negative and out-of-range values. */
+function ScaleInput({ value, onCommit, disabled }: { value: number; onCommit: (v: number) => void; disabled: boolean }) {
+  const shown = String(Number(value.toFixed(3)));
+  const [draft, setDraft] = useState(shown);
+  const [error, setError] = useState("");
+  useEffect(() => { setDraft(shown); setError(""); }, [shown]);
+  const commit = (text: string) => {
+    if (text === shown) return;
+    const v = Number(text);
+    if (!text.trim() || !Number.isFinite(v) || v <= 0 || v > SCALE_MAX) {
+      setError(`Scale must be greater than 0 and at most ${SCALE_MAX.toLocaleString()}.`);
+      return;
+    }
+    setError("");
+    if (v !== value) onCommit(v);
+  };
+  return (
+    <>
+      <Input
+        aria-label="Scale"
+        inputMode="decimal"
+        value={draft}
+        disabled={disabled}
+        aria-invalid={!!error}
+        onChange={(e) => { setDraft(e.target.value); setError(""); }}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+          if (e.key === "Escape") { setDraft(shown); setError(""); }
+        }}
+      />
+      {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+    </>
   );
 }
 
@@ -446,6 +558,7 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
   const [result, setResult] = useState<WorldParams | null>(params.source === "scan" && params.splatKey ? params : null);
 
   const active = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const lastFile = useRef<File | null>(null);
   const stored = useRef<{ file: File; key: string } | null>(null);
   useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
@@ -482,6 +595,20 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
     }
   }
   const index = STAGES.findIndex((s) => s.id === stage);
+  const inFlight = stage === "uploading" || stage === "registering";
+  const blocked = useRef(true);
+  blocked.current = disabled || inFlight;
+  useEffect(
+    () =>
+      registerShortcut({
+        id: "world-upload-scan",
+        label: "World: choose a scan file to upload",
+        key: "u",
+        enabled: () => !blocked.current,
+        run: () => fileInput.current?.click(),
+      }),
+    [],
+  );
   return (
     <div className="space-y-2 text-xs" data-testid="scan-upload">
       <div className="grid grid-cols-2 gap-2">
@@ -494,25 +621,41 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
           <Input aria-label="Location" maxLength={200} value={location} onChange={(e) => setLocation(e.target.value)} />
         </label>
       </div>
+      <p role="note" className="text-muted-foreground" data-testid="scan-local-note">
+        Adding a splat file is local processing with no paid job. Local scans stay available after the World API
+        retires.
+      </p>
       <label
-        className="block border border-dashed p-4 text-center cursor-pointer"
+        className="block border border-dashed p-4 text-center cursor-pointer focus-within:ring-2 focus-within:ring-ring"
+        data-testid="scan-drop-zone"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
           const file = e.dataTransfer.files[0];
-          if (file && !disabled && stage !== "uploading" && stage !== "registering") void upload(file);
+          if (file && !disabled && !inFlight) void upload(file);
         }}
       >
         Drop a splat file ({SPLAT_EXTENSIONS.join(", ")}), up to {LIMIT_MB} MB
         <input
+          ref={fileInput}
           type="file"
           aria-label="Splat file"
           className="sr-only"
-          disabled={disabled || stage === "uploading" || stage === "registering"}
+          disabled={disabled || inFlight}
           accept={SPLAT_EXTENSIONS.map((e) => `.${e}`).join(",")}
           onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])}
         />
       </label>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled || inFlight}
+        aria-keyshortcuts="U"
+        onClick={() => fileInput.current?.click()}
+      >
+        Choose file <kbd className="ml-2 text-muted-foreground">U</kbd>
+      </Button>
       {stage !== "idle" && (
         <ol className="flex gap-2" aria-label="Upload stages">
           {STAGES.map((s, i) => (
