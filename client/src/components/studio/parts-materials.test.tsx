@@ -153,3 +153,51 @@ it("highlights parts for keyboard focus as well as pointer hover", () => {
   fireEvent.blur(select, { relatedTarget: null });
   expect(onHover).toHaveBeenLastCalledWith(null);
 });
+
+it("explains an all-grey scene has no materials yet and goes to Dress mode", () => {
+  const onDressMode = vi.fn();
+  const grey: Scene = { ...scene, settings: {}, objects: [base("box", { material: null, status: "blockout", provenance: "exact" })] };
+  wrap(<MaterialPalette scene={grey} onEdit={vi.fn()} onSelect={vi.fn()} disabled={false} onDressMode={onDressMode} />);
+  expect(screen.getByText("No materials yet")).toBeTruthy();
+  expect(screen.getByText(/Materials appear here once objects are\s+dressed/)).toBeTruthy();
+  expect(screen.queryByText("Create palette")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Go to Dress mode" }));
+  expect(onDressMode).toHaveBeenCalled();
+});
+
+it("keeps Create palette when material names are in use without a palette", () => {
+  wrap(<MaterialPalette scene={{ ...scene, settings: {} }} onEdit={vi.fn()} onSelect={vi.fn()} disabled={false} onDressMode={vi.fn()} />);
+  expect(screen.getByText("Create palette")).toBeTruthy();
+  expect(screen.queryByText("No materials yet")).toBeNull();
+});
+
+it("shows the replacement while it applies, then the failure inside the dialog with Retry and Cancel", async () => {
+  let apply!: (response: Response) => void;
+  const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.dryRun) return Promise.resolve(new Response(JSON.stringify({ changed: 2 })));
+    return new Promise<Response>((done) => { apply = done; });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  wrap(<MaterialPalette scene={scene} onEdit={vi.fn()} onSelect={vi.fn()} disabled={false} />);
+  fireEvent.click(screen.getAllByText("Replace")[0]);
+  fireEvent.click(await screen.findByRole("button", { name: "Replace 2" }));
+  const dialog = screen.getByRole("dialog", { name: "Replace material" });
+  expect((await screen.findByRole("status")).textContent).toBe("Replacing Oak → Steel on 2 surfaces…");
+  for (const button of Array.from(dialog.querySelectorAll("button"))) expect(button.disabled).toBe(true);
+  expect((screen.getByText("Undo material change") as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText("New material") as HTMLButtonElement).disabled).toBe(true);
+  apply(new Response(JSON.stringify({ error: "Scene changed since the preview" }), { status: 409 }));
+  const alert = await screen.findByText("Replace failed · nothing changed");
+  expect(dialog.contains(alert)).toBe(true);
+  expect(dialog.textContent).toContain("Scene changed since the preview");
+  expect(screen.queryByRole("status")).toBeNull();
+  const applies = () => fetchMock.mock.calls.filter((c) => !JSON.parse(String(c[1]?.body)).dryRun);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(applies()).toHaveLength(2));
+  expect(JSON.parse(String(applies()[1][1]?.body))).toEqual(JSON.parse(String(applies()[0][1]?.body)));
+  apply(new Response(JSON.stringify({ error: "Store unavailable" }), { status: 503 }));
+  await screen.findByText("Store unavailable");
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

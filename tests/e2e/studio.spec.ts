@@ -13,7 +13,10 @@ const object = (id: string, x = 0, parentId: string | null = null): SceneObjectI
 let fixtureGroup=0;
 async function create(context: BrowserContext, objects: SceneObjectInput[], bounds = { width: 24, depth: 18, height: 12 }) {
   const api = context.request;
-  await fixtureOwner(context,`studio-${Math.floor(fixtureGroup++/2)}`);
+  // One owner per case: a Studio case alone makes up to ~100 API calls (two
+  // pages, live reconnects, history and export polling), so two cases sharing
+  // one owner could exhaust the real per-user limit (100 a minute) together.
+  await fixtureOwner(context,`studio-${fixtureGroup++}`);
   const project = await (await api.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
   const response = await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds } });
   expect(response.status()).toBe(201);
@@ -65,8 +68,10 @@ test('edits, rejects invalid geometry, synchronises, reopens and exports a scene
   await numeric(page, 'size width', '1.5');
   await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await numeric(page, 'position x', '999');
+  // The rollback is announced over the viewport without opening the Console.
+  await expect(page.getByRole('alert').filter({ hasText: 'Edit rolled back · Grandchild' })).toContainText('Object lies outside the footprint');
   await page.getByRole('button', { name: 'Console', exact: true }).click();
-  await expect(page.getByText(/Object lies outside the footprint/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Console dock contents' }).getByText(/Object lies outside the footprint/)).toBeVisible();
   await expect(page.getByLabel('position x', { exact: true })).toHaveValue('5');
   await page.getByLabel('Parent', { exact: true }).selectOption('Root');
   await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects.find((o) => o.id === 'Grandchild')?.parentId).toBe('Root');

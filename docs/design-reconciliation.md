@@ -179,3 +179,29 @@ clipboard refusal, then retrieves the actual completed local export; it does not
 claim a real provider outage or generated output. Captures cover desktop parts
 and build sheet, tablet handoff recovery and phone review. Initial expanded runs
 failed on ambiguous alert selectors, corrected to identify the intended error.
+
+## Studio states (PR 5)
+
+Studio now shows a failed scene load with a heading, Retry, All scenes and New
+empty scene; a refused edit over the viewport ("Edit rolled back", the server
+reason, Open console, Dismiss); "Not added" with a red outline for a refused
+Blockout draw; "Nothing drawn yet" with the Platform, Wall and Volume tools; a
+scene summary with scene history when nothing is selected; a multi-selection
+Inspector with batch status, hide and lock; an outliner filter, group counts
+and provenance tags; Dress generation states and a legend in the outliner; a
+Generation failed notice with Retry and Edit prompt; "Nothing dressed yet";
+Minutes and "Price unavailable" in Dress all; the Still works list after a
+failed or blocked split; and No materials yet, Replacing… and "Replace failed ·
+nothing changed" in the material palette.
+
+Deliberate differences:
+- The design's ⌘⏎ to start Dress all is not registered: the New scene sheet
+  already uses ⌘⏎ while it is open, and the registry refuses a second command on
+  one key. Start stays a button.
+- Escape exits the part view only while a part view is open; elsewhere it stays
+  the Blockout "stop drawing" key. Enter isolates the selection only when focus
+  is not on a field or control, so Enter still activates focused buttons.
+- ⌘A selects visible, unlocked objects (the parts of the open part view inside
+  it) and ignores the outliner filter; in a field it selects text.
+- Loading keeps its single status line; simulated staged progress, attempt
+  counters and per-surface replacement counts are not shown.

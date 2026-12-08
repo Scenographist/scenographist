@@ -122,6 +122,18 @@ it("renders blockout, draft and final dots", () => {
   for (const s of ["blockout", "draft", "final"]) expect(screen.getByLabelText(s)).toBeTruthy();
 });
 
+it("renders the Dress generating and failed dots", () => {
+  render(
+    <>
+      <StatusDot status="generating" />
+      <StatusDot status="failed" />
+    </>,
+  );
+  expect(screen.getByLabelText("generating").className).toContain("animate-pulse");
+  // Failed is never colour alone: the ring carries visible text.
+  expect(screen.getByText("failed").closest("[data-status=failed]")).toBeTruthy();
+});
+
 it("renders the cost line in its known, estimating and unavailable states", () => {
   render(
     <>

@@ -108,6 +108,49 @@ it("rolls an optimistic transform back and exposes the server's violation", asyn
   expect(result.current.entries[0].failed).toBe(true);
   expect(result.current.entries[0].message).toContain("outside the footprint");
 });
+it("keeps the last refused edit for the viewport until the next accepted edit or Dismiss", async () => {
+  class Socket {
+    close() {}
+    onopen: unknown;
+    onmessage: unknown;
+    onclose: unknown;
+    onerror: unknown;
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  let refuse = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? refuse
+          ? Response.json({ error: "Object lies outside the footprint" }, { status: 422 })
+          : Response.json({ ...scene, revision: 1 })
+        : Response.json(scene),
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["/api/scenes", "scene"], scene);
+  const { result } = renderHook(() => useScene("scene"), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const move = { type: "move" as const, id: "box", position: { x: 999, y: 0.5, z: 0 } };
+  await act(() => result.current.edit([move]));
+  expect(result.current.refused).toMatchObject({
+    ops: [move],
+    message: "Object lies outside the footprint",
+  });
+  act(() => result.current.dismissRefused());
+  expect(result.current.refused).toBeNull();
+  await act(() => result.current.edit([move]));
+  expect(result.current.refused).not.toBeNull();
+  refuse = false;
+  await act(() => result.current.edit([{ ...move, position: { x: 1, y: 0.5, z: 0 } }]));
+  expect(result.current.refused).toBeNull();
+});
 it("selects registered panels by both mode and scene discipline", () => {
   const dispose = registerModePanel({
     id: "stage-light",

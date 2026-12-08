@@ -260,3 +260,57 @@ it("clears a recovered polling error without hiding an independent mutation fail
   await act(async () => poll());
   expect(screen.getByRole("alert").textContent).toBe("Cancel was rejected");
 });
+
+describe("Split recovery", () => {
+  it("lists what still works after a failed split, with Open materials and Go to Dress mode", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/estimate")
+        ? Response.json(estimate())
+        : Response.json({ jobs: [{ id: "j1", status: "failed", progress: 30, error: "Segmentation failed" }] }),
+    );
+    const onOpenMaterials = vi.fn(), onDressMode = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SplitParts sceneId="s1" object={object} disabled={false} onOpenMaterials={onOpenMaterials} onDressMode={onDressMode} />
+      </QueryClientProvider>,
+    );
+    const list = await screen.findByTestId("split-still-works");
+    expect(list.textContent).toContain("A whole-object material from the palette");
+    expect(list.textContent).toContain("Hide, scale and lock the object in the scene");
+    expect(list.textContent).toContain("New whole-object candidates in Dress mode");
+    fireEvent.click(screen.getByRole("button", { name: "Open materials" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to Dress mode" }));
+    expect(onOpenMaterials).toHaveBeenCalled();
+    expect(onDressMode).toHaveBeenCalled();
+  });
+
+  it("shows the list when the split is blocked, and hides it while running or after success", async () => {
+    let jobs: SplitJob[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/estimate")
+        ? Response.json(estimate({ hasModel: false }))
+        : Response.json({ jobs }),
+    );
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SplitParts sceneId="s1" object={object} disabled={false} onDressMode={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("split-still-works")).toBeTruthy();
+    unmount();
+    for (const status of ["running", "succeeded"] as const) {
+      jobs = [{ id: "j1", status, progress: 50, error: null }];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+        String(input).endsWith("/estimate") ? Response.json(estimate()) : Response.json({ jobs }),
+      );
+      const view = render(
+        <QueryClientProvider client={new QueryClient()}>
+          <SplitParts sceneId="s1" object={object} disabled={false} onDressMode={vi.fn()} />
+        </QueryClientProvider>,
+      );
+      await screen.findByTestId(status === "running" ? "split-running" : "split-done");
+      expect(screen.queryByTestId("split-still-works")).toBeNull();
+      view.unmount();
+    }
+  });
+});

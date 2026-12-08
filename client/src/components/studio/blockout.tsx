@@ -4,7 +4,8 @@
  * footprint area, tallest point, element count and the Structure locked switch.
  * Nothing here calls a model or spends credits.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import * as THREE from "three";
 import {
   blockoutKinds,
   blockoutSettings,
@@ -29,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatArea, formatLength } from "@/lib/units";
+import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 
 const toolKeys: Record<BlockoutKind, string> = {
@@ -75,6 +77,38 @@ export function drawToOp(scene: Scene, draw: PlanDraw): SceneOp {
   };
 }
 
+/** The primitive a refused draw tried to add, when the refused batch is one add. */
+export function rejectedPrimitive(refused: RefusedEdit | null | undefined) {
+  const op = refused?.ops.length === 1 ? refused.ops[0] : undefined;
+  return op?.type === "add" ? op.object : null;
+}
+
+/** A red outline where the refused primitive would have been. */
+export function rejectedOutline(object: {
+  position: { x: number; y: number; z: number };
+  size: { width: number; depth: number; height: number };
+}): ViewportExtras {
+  return ({ world }) => {
+    const geometry = new THREE.EdgesGeometry(
+      new THREE.BoxGeometry(object.size.width, object.size.height, object.size.depth),
+    );
+    const outline = new THREE.LineSegments(
+      geometry,
+      new THREE.LineDashedMaterial({ color: 0xff6b6b, dashSize: 0.2, gapSize: 0.12 }),
+    );
+    outline.computeLineDistances();
+    outline.position.set(object.position.x, object.position.y, object.position.z);
+    outline.userData.rejected = true;
+    world.add(outline);
+    return () => {
+      world.remove(outline);
+      geometry.dispose();
+    };
+  };
+}
+
+const quickTools: BlockoutKind[] = ["platform", "wall", "volume"];
+
 export function BlockoutWorkspace({
   scene,
   selected,
@@ -86,6 +120,9 @@ export function BlockoutWorkspace({
   onDress,
   estimate,
   extras,
+  refused,
+  onDismissRefused,
+  onNewScene,
 }: {
   scene: Scene;
   selected: string[];
@@ -98,9 +135,28 @@ export function BlockoutWorkspace({
   estimate?: ReactNode;
   /** Viewport overlays, e.g. the command rail's ghosts (#11). */
   extras?: ViewportExtras;
+  /** The last edit the server refused; a refused draw shows "Not added". */
+  refused?: RefusedEdit | null;
+  onDismissRefused?: () => void;
+  onNewScene?: () => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const settings = blockoutSettings(scene);
+  const rejected = rejectedPrimitive(refused);
+  const planExtras = useMemo<ViewportExtras | undefined>(() => {
+    if (!rejected) return extras;
+    const outline = rejectedOutline(rejected);
+    if (!extras) return outline;
+    return (context) => {
+      const a = extras(context),
+        b = outline(context);
+      return () => {
+        a?.();
+        b?.();
+      };
+    };
+    // Keyed by the refused edit, so a re-render does not rebuild the viewport.
+  }, [extras, rejected?.id, refused?.time]);
   useEffect(() => {
     const off = [
       ...blockoutKinds.map((kind) =>
@@ -129,8 +185,9 @@ export function BlockoutWorkspace({
     disabled,
     assetUrl,
     transformLocked: settings.structureLocked,
-    extras,
+    extras: planExtras,
   };
+  const empty = elementCount(scene.objects) === 0;
   return (
     <div className="flex flex-col h-full">
       <div className="flex-1 min-h-0 flex">
@@ -159,13 +216,74 @@ export function BlockoutWorkspace({
         </div>
         <ResizablePanelGroup direction="horizontal" className="flex-1">
           <ResizablePanel defaultSize={50} minSize={20}>
+            <div className="relative h-full">
             <Viewport
               {...shared}
               view="plan"
               tool={drawKind ? "select" : tool}
               drawKind={drawKind}
-              onDraw={(draw) => onEdit([drawToOp(scene, draw)])}
+              onDraw={(draw) => {
+                onDismissRefused?.();
+                onEdit([drawToOp(scene, draw)]);
+              }}
             />
+            {empty && !drawKind && (
+              <div
+                data-testid="blockout-empty"
+                className="absolute inset-0 grid place-items-center pointer-events-none"
+              >
+                <div className="pointer-events-auto max-w-sm space-y-2 border bg-background/95 p-4 text-xs font-mono rounded-[4px]">
+                  <h3 className="font-serif text-xl">Nothing drawn yet</h3>
+                  <p className="text-muted-foreground">
+                    Scene bounds {formatLength(scene.bounds.width)} ×{" "}
+                    {formatLength(scene.bounds.depth)} ×{" "}
+                    {formatLength(scene.bounds.height)}. Blockout is grey, at
+                    true scale and makes no model calls.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {quickTools.map((kind) => (
+                      <Button
+                        key={kind}
+                        size="sm"
+                        variant="outline"
+                        className="capitalize"
+                        disabled={disabled}
+                        onClick={() => setDrawKind(kind)}
+                      >
+                        {kind}
+                        <kbd className="ml-2 text-[10px]">
+                          ⇧{toolKeys[kind].slice(-1).toUpperCase()}
+                        </kbd>
+                      </Button>
+                    ))}
+                    {onNewScene && (
+                      <Button size="sm" variant="ghost" onClick={onNewScene}>
+                        New scene…
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+            {rejected && refused && (
+              <div
+                role="alert"
+                className="absolute left-3 right-3 top-3 z-10 space-y-1 border border-destructive/60 bg-background/95 p-3 text-xs font-mono rounded-[4px]"
+              >
+                <p className="text-destructive">Not added · {refused.message}</p>
+                <p className="text-muted-foreground">
+                  <span className="capitalize">{rejected.kind}</span>{" "}
+                  {formatLength(rejected.size.width)} ×{" "}
+                  {formatLength(rejected.size.depth)} at{" "}
+                  {formatLength(rejected.position.x)},{" "}
+                  {formatLength(rejected.position.z)} · outlined in the plan
+                </p>
+                <Button size="sm" variant="ghost" onClick={onDismissRefused}>
+                  Dismiss
+                </Button>
+              </div>
+            )}
+            </div>
           </ResizablePanel>
           <ResizableHandle withHandle />
           <ResizablePanel defaultSize={50} minSize={20}>

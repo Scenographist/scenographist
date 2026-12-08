@@ -44,14 +44,50 @@ async function errorText(res: Response) {
 /** Poll interval while a split runs. */
 export const SPLIT_POLL_MS = 4000;
 
+/** What still works when a split fails or cannot run, with the ways there. */
+export function StillWorks({
+  onOpenMaterials,
+  onDressMode,
+}: {
+  onOpenMaterials?: () => void;
+  onDressMode?: () => void;
+}) {
+  return (
+    <div data-testid="split-still-works" className="space-y-1 border-t pt-2">
+      <p className="uppercase tracking-wider text-muted-foreground">Still works</p>
+      <ul className="list-disc pl-4 space-y-0.5">
+        <li>A whole-object material from the palette</li>
+        <li>Hide, scale and lock the object in the scene</li>
+        <li>New whole-object candidates in Dress mode</li>
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        {onOpenMaterials && (
+          <Button size="sm" variant="outline" onClick={onOpenMaterials}>
+            Open materials
+          </Button>
+        )}
+        {onDressMode && (
+          <Button size="sm" variant="ghost" onClick={onDressMode}>
+            Go to Dress mode
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function SplitParts({
   sceneId,
   object,
   disabled,
+  onOpenMaterials,
+  onDressMode,
 }: {
   sceneId: string;
   object: SceneObject;
   disabled: boolean;
+  onOpenMaterials?: () => void;
+  onDressMode?: () => void;
 }) {
   const client = useQueryClient();
   const base = `/api/scenes/${sceneId}/objects/${object.id}/split`;
@@ -293,6 +329,11 @@ export function SplitParts({
       {job?.status === "succeeded" && (
         <p data-testid="split-done">Parts updated from the last split.</p>
       )}
+      {!active &&
+        job?.status !== "succeeded" &&
+        ((job?.status === "failed" && job.error !== "Cancelled") || !!blocked) && (
+          <StillWorks onOpenMaterials={onOpenMaterials} onDressMode={onDressMode} />
+        )}
       {(error || pollError) && (
         <p role="alert" className="text-destructive">
           {error ?? pollError}
