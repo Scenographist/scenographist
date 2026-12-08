@@ -171,3 +171,31 @@ clipboard refusal, then retrieves the actual completed local export; it does not
 claim a real provider outage or generated output. Captures cover desktop parts
 and build sheet, tablet handoff recovery and phone review. Initial expanded runs
 failed on ambiguous alert selectors, corrected to identify the intended error.
+
+## Lens design pass (2026-12-08)
+
+The Film, Stage, Games and Interior lens pages were compared with the shipped
+panels and only the missing states were added. Deliberate differences kept:
+
+- Games engine export and its failure/retry live in the Handoff dialog, not a
+  Games tab. Overlay number keys are not bound: 1–4 are the Studio modes.
+- Film Shoot keys are `[` `]` (prime lenses), `A` (aspect) and `←` `→`
+  (cameras), registered through `lib/shortcuts` while the panel is open. The
+  design's `C` and `W` keys are not bound because the Studio already uses them.
+  Shots reorder with Alt+↑/↓ or the row's arrow buttons.
+- Walk mode's `R` drops a route waypoint inside the existing walk-mode key
+  capture, because the Studio's `R` tool key is global. Walk speed is half the
+  run speed, as walk mode moves; the design's speeds were sample values.
+- Stage seat view uses the main viewport, not an inset image. MVR always
+  writes generic GDTF profiles, so a "missing profile" block does not apply;
+  MVR is blocked only by no fixtures or patch problems, with the reason shown.
+- Interior daylight keeps the city list and date picker. Traced rooms are
+  rectangular volumes; non-rectangular loops and T-junction walls are reported
+  as left out rather than guessed.
+- Export progress percentages in the pages were simulated; the panels show a
+  writing status and an inline failure with Retry instead.
+
+Every new figure (wing visibility, seat distance, LED coverage, walkable area,
+observer visibility, route blockers) is a geometric estimate from object boxes,
+labelled as such, and not a calibration, sightline, safety or accessibility
+certification.
