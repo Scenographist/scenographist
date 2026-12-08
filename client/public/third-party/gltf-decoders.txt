@@ -18,7 +18,8 @@ Full license: Apache-2.0.txt
 
 Meshoptimizer 1.1 (MIT): https://github.com/zeux/meshoptimizer/tree/v1.1
 Copyright (c) 2016-2026 Arseny Kapoulkine
-Bundled module: examples/jsm/libs/meshopt_decoder.module.js
+Bundled modules: examples/jsm/libs/meshopt_decoder.module.js
+                 examples/jsm/libs/meshopt_simplifier.module.js (static LOD worker)
 Full license: meshoptimizer-MIT.txt
 
 No modifications to decoder source or WASM bytes. Wrapper integration lives in

@@ -33,7 +33,7 @@ export const EXPORT_TARGETS: ExportTarget[] = [
   { id: "engine-manifest", pack: "engine", label: "Engine manifest (JSON)", status: "Built in", writers: ["engine-manifest"] },
   { id: "engine-fbx", pack: "engine", label: "FBX", status: "Built in", writers: ["models-fbx"], reason: "Copied when the provider returned an FBX for the generated object (Meshy does; Tripo does not). No FBX is converted: there is no FBX writer that runs in a Worker." },
   { id: "engine-collision", pack: "engine", label: "Collision meshes (GLB)", status: "Built in", writers: ["engine-collision"], reason: "From the Games lens collider module (#17)." },
-  { id: "engine-lod", pack: "engine", label: "LODs", status: "Built in", writers: ["engine-lods"], reason: "The LOD keys the Games lens (#17) persists per object, copied as stored." },
+  { id: "engine-lod", pack: "engine", label: "LODs", status: "Built in", writers: ["engine-lods"], reason: "Source-bound LODs saved by the Games lens (#17), copied as stored. Unbound or stale-source sets are omitted with a warning." },
   { id: "engine-textures", pack: "engine", label: "Separate texture files", status: "Soon", reason: "Textures stay embedded in each generated GLB until a GLB reader is added." },
   { id: "bim-ifc", pack: "bim", label: "IFC4", status: "Built in", writers: ["ifc"] },
   { id: "bim-dxf", pack: "bim", label: "DXF (interim for DWG)", status: "Built in", writers: ["dxf-bim"] },
