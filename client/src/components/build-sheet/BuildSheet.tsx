@@ -3,7 +3,7 @@
  * exact geometry; a generated object shows the blocked state and offers
  * "Rebuild as exact geometry". Lengths are stored in metres; metric workshop labels use mm, imperial labels use feet and inches.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { formatWorkshop, formatArea, useDisplayUnits } from "@/lib/units";
@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { LengthInput } from "@/components/ui/length-input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
+import { registerShortcut, useShortcut } from "@/lib/shortcuts";
 import type { SceneObject } from "@shared/scene";
 
 interface Part {
@@ -68,19 +69,122 @@ export type Sheet =
 
 export interface BuildSheetProps {
   sceneId: string;
-  objectId: string;
+  /** The piece to draw; null shows the "No piece selected" state. */
+  objectId: string | null;
+  /** Pieces the in-sheet picker offers (the scene's non-part objects). */
+  pieces?: ObjectSummary[];
+  /** Switch the sheet to another piece without closing it. */
+  onSelectPiece?: (objectId: string) => void;
   /** Called after a rebuild changed the scene, so the Studio can refetch. */
   onSceneChanged?: () => void;
 }
 
+type ExportFormat = "pdf" | "csv" | "step";
+type ExportState = { status: "running" } | { status: "failed"; message: string };
+const EXPORT_LABELS: Record<ExportFormat, string> = { pdf: "Drawing (PDF)", csv: "Cut list (CSV)", step: "Solid (STEP)" };
+const CERTIFICATION = "Not structurally certified · not fabrication-approved";
+
 const provenance = (f: "exact" | "visual_only") => (f === "exact" ? "exact" : "visual only");
 
 export function BuildSheet(props: BuildSheetProps) {
-  // A mutation's callbacks must keep the object and cache key it started with.
-  return <BuildSheetSession key={JSON.stringify([props.sceneId, props.objectId])} {...props} />;
+  const { sceneId, objectId, pieces, onSelectPiece } = props;
+  return (
+    <div className="text-sm">
+      {pieces && onSelectPiece && <PiecePicker pieces={pieces} objectId={objectId} onSelect={onSelectPiece} />}
+      {objectId ? (
+        // A mutation's callbacks must keep the object and cache key it started with.
+        <BuildSheetSession key={JSON.stringify([sceneId, objectId])} {...props} objectId={objectId} />
+      ) : (
+        <div className="space-y-2 p-4" data-testid="build-sheet-empty">
+          <h2 className="text-base font-semibold">No piece selected</h2>
+          <p className="text-muted-foreground">
+            Build sheets exist only for exact or parametric pieces. Generated pieces show why they are blocked and can be
+            rebuilt as exact geometry.
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }
 
-function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProps) {
+/** Switch pieces without closing the sheet; each piece keeps its own checks. */
+function PiecePicker({ pieces, objectId, onSelect }: { pieces: ObjectSummary[]; objectId: string | null; onSelect: (id: string) => void }) {
+  const ref = useRef<HTMLSelectElement>(null);
+  useShortcut({ id: "build-sheet-piece", label: "Build sheet: pick a piece", key: "p", run: focusPicker });
+  function focusPicker() { ref.current?.focus(); }
+  const current = pieces.find((p) => p.id === objectId);
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+      <Label htmlFor="build-sheet-piece">Piece</Label>
+      <kbd className="text-[10px] text-muted-foreground" aria-hidden>P</kbd>
+      <select
+        id="build-sheet-piece"
+        ref={ref}
+        aria-keyshortcuts="P"
+        className="rounded border bg-background px-2 py-1 text-sm"
+        value={objectId ?? ""}
+        disabled={!pieces.length}
+        onChange={(e) => e.target.value && onSelect(e.target.value)}
+      >
+        <option value="" disabled>{pieces.length ? "Choose a piece" : "No pieces in this scene"}</option>
+        {pieces.map((p) => (
+          <option key={p.id} value={p.id}>{`${p.name} · ${p.provenance}`}</option>
+        ))}
+      </select>
+      {current && <ProvenanceTag value={current.provenance} />}
+    </div>
+  );
+}
+
+function fileNameFrom(res: Response, fallback: string) {
+  const match = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "");
+  return match?.[1] ?? fallback;
+}
+
+async function errorText(res: Response) {
+  const text = await res.text().catch(() => "");
+  try {
+    const body = JSON.parse(text) as { error?: string };
+    if (body.error) return body.error;
+  } catch { /* not JSON */ }
+  return text.trim() || `HTTP ${res.status}`;
+}
+
+/** Fetch one workshop file, report progress and failures in the sheet, then save it. */
+function useSheetExports(base: string, pieceName: string) {
+  const [exports, setExports] = useState<Partial<Record<ExportFormat, ExportState>>>({});
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  const run = async (format: ExportFormat) => {
+    setExports((e) => ({ ...e, [format]: { status: "running" } }));
+    let next: ExportState | undefined;
+    try {
+      const res = await fetch(`${base}.${format}`, { credentials: "include" });
+      if (!res.ok) throw new Error(await errorText(res));
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileNameFrom(res, `${pieceName}.${format}`);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e) {
+      next = { status: "failed", message: e instanceof Error ? e.message : "Export failed" };
+    }
+    if (!mounted.current) return;
+    setExports((e) => {
+      const copy = { ...e };
+      if (next) copy[format] = next;
+      else delete copy[format];
+      return copy;
+    });
+  };
+  return { exports, run };
+}
+
+function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProps & { objectId: string }) {
   useDisplayUnits();
   const client = useQueryClient();
   const key = ["/api/scenes", sceneId, "objects", objectId, "build-sheet"];
@@ -91,6 +195,14 @@ function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProp
       (await apiRequest("PATCH", `${base}/dimensions/${d.key}`, { checked: d.checked })).json(),
     onSuccess: (sheet: Sheet) => client.setQueryData(key, sheet),
   });
+  const sheetExports = useSheetExports(base, query.data?.state === "ready" ? query.data.piece.name : "build-sheet");
+  const failedExport = (Object.keys(sheetExports.exports) as ExportFormat[]).find((f) => sheetExports.exports[f]?.status === "failed");
+  const retryExport = useRef<() => void>(() => {});
+  retryExport.current = () => { if (failedExport) void sheetExports.run(failedExport); };
+  useEffect(() => {
+    if (!failedExport) return;
+    return registerShortcut({ id: "build-sheet-retry-export", label: "Build sheet: retry export", key: "shift+r", run: () => retryExport.current() });
+  }, [failedExport]);
   if (query.isLoading)
     return <p className="p-4 text-sm text-muted-foreground" role="status">Drawing build sheet…</p>;
   if (query.error || !query.data)
@@ -132,16 +244,39 @@ function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProp
         </div>
         {check.error && <p role="alert" className="text-destructive">Could not save dimension check: {check.error.message}</p>}
         <CutList sheet={sheet} />
-        <Dimensions sheet={sheet} pending={check.isPending} onCheck={(d, checked) => check.mutate({ key: d.key, checked })} />
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm"><a href={`${base}.pdf`} download>Drawing (PDF)</a></Button>
-          <Button asChild variant="outline" size="sm"><a href={`${base}.csv`} download>Cut list (CSV)</a></Button>
-          {sheet.step.available ? (
-            <Button asChild variant="outline" size="sm"><a href={`${base}.step`} download>Solid (STEP)</a></Button>
-          ) : (
-            <Button variant="outline" size="sm" disabled title={sheet.step.reason}>STEP unavailable</Button>
-          )}
+        <Dimensions
+          sheet={sheet}
+          pending={check.isPending}
+          saving={check.isPending ? check.variables?.key : undefined}
+          failed={check.isError ? check.variables?.key : undefined}
+          onRetry={() => check.variables && check.mutate(check.variables)}
+          onCheck={(d, checked) => check.mutate({ key: d.key, checked })}
+        />
+        <div className="flex flex-wrap gap-2" aria-label="Build sheet exports" role="group">
+          {(["pdf", "csv", "step"] as const).map((format) => {
+            if (format === "step" && !sheet.step.available)
+              return <Button key={format} variant="outline" size="sm" disabled title={sheet.step.reason}>STEP unavailable</Button>;
+            const running = sheetExports.exports[format]?.status === "running";
+            return (
+              <Button key={format} variant="outline" size="sm" disabled={running} aria-busy={running} onClick={() => void sheetExports.run(format)}>
+                {running ? `Exporting ${EXPORT_LABELS[format]}…` : EXPORT_LABELS[format]}
+              </Button>
+            );
+          })}
         </div>
+        {(Object.keys(sheetExports.exports) as ExportFormat[]).map((format) => {
+          const state = sheetExports.exports[format];
+          if (state?.status === "running")
+            return <p key={format} role="status" className="text-xs text-muted-foreground">Exporting {EXPORT_LABELS[format]}…</p>;
+          if (state?.status === "failed")
+            return (
+              <p key={format} role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                Export failed: {EXPORT_LABELS[format]}. {state.message}. The piece and sheet are kept.
+                <Button variant="outline" size="sm" aria-keyshortcuts="Shift+R" onClick={() => void sheetExports.run(format)}>Retry {EXPORT_LABELS[format]}</Button>
+              </p>
+            );
+          return null;
+        })}
         <p className="text-xs text-muted-foreground">STEP: {sheet.step.available ? sheet.step.note : sheet.step.reason}</p>
       </div>
       <aside className="space-y-4">
@@ -283,18 +418,45 @@ function CutList({ sheet }: { sheet: ReadySheet }) {
   );
 }
 
-function Dimensions({ sheet, onCheck, pending }: { sheet: ReadySheet; pending: boolean; onCheck: (d: Dim, checked: boolean) => void }) {
+function Dimensions({
+  sheet,
+  onCheck,
+  onRetry,
+  pending,
+  saving,
+  failed,
+}: {
+  sheet: ReadySheet;
+  pending: boolean;
+  saving?: string;
+  failed?: string;
+  onRetry: () => void;
+  onCheck: (d: Dim, checked: boolean) => void;
+}) {
   return (
     <fieldset className="space-y-1">
       <legend className="mb-1 text-xs font-medium">Dimensions · a person checks each one (* = unchecked)</legend>
       {sheet.dimensions.map((d) => (
-        <label key={d.key} className={`flex min-h-6 items-center gap-2 ${d.checked ? "" : "text-amber-500"}`}>
-          <Checkbox checked={d.checked} disabled={pending} onCheckedChange={(v) => onCheck(d, v === true)} aria-label={`${d.label} checked`} />
-          <span className="w-40">{d.label}</span>
-          <span className="font-mono">{formatWorkshop(d.valueM)}</span>
-          <span className="text-xs">{d.checked ? `checked ${d.checkedAt?.slice(0, 10) ?? ""}` : "unchecked *"}</span>
-        </label>
+        <div key={d.key} className="flex flex-wrap items-center gap-2">
+          <label className={`flex min-h-6 items-center gap-2 ${d.checked ? "" : "text-amber-500"}`}>
+            <Checkbox checked={d.checked} disabled={pending} onCheckedChange={(v) => onCheck(d, v === true)} aria-label={`${d.label} checked`} />
+            <span className="w-40">{d.label}</span>
+            <span className="font-mono">{formatWorkshop(d.valueM)}</span>
+            <span className="text-xs">{d.checked ? `checked ${d.checkedAt?.slice(0, 10) ?? ""}` : "unchecked *"}</span>
+          </label>
+          {saving === d.key && <span role="status" className="text-xs text-muted-foreground">saving…</span>}
+          {failed === d.key && (
+            <>
+              <span className="text-xs text-destructive">save failed · still {d.checked ? "checked" : "unchecked"}</span>
+              <Button variant="ghost" size="sm" onClick={onRetry} aria-label={`Retry ${d.label} check`}>Retry</Button>
+            </>
+          )}
+        </div>
       ))}
+      <p className="text-xs text-muted-foreground">
+        A check records that a person measured the value. It is not a structural certification or fabrication approval. A
+        failed save leaves the check as it was.
+      </p>
     </fieldset>
   );
 }
@@ -316,6 +478,7 @@ function TitleBlock({ sheet }: { sheet: ReadySheet }) {
           <dd className="border-b px-2 py-1">{v}</dd>
         </div>
       ))}
+      <div className="col-span-2 px-2 py-1 font-mono text-[11px] uppercase text-amber-500">{CERTIFICATION}</div>
     </dl>
   );
 }
@@ -323,22 +486,25 @@ function TitleBlock({ sheet }: { sheet: ReadySheet }) {
 function SourcePanel({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const copy = async () => {
+    setCopied(false);
+    setCopyError(false);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch { setCopyError(true); }
+  };
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
+  useEffect(
+    () => registerShortcut({ id: "build-sheet-copy-source", label: "Build sheet: copy parametric source", key: "y", run: () => void copyRef.current() }),
+    [],
+  );
   return (
     <section aria-label="Parametric source">
       <div className="mb-1 flex items-center justify-between">
         <h3 className="text-xs font-medium">Parametric source</h3>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={async () => {
-            setCopied(false);
-            setCopyError(false);
-            try {
-              await navigator.clipboard.writeText(text);
-              setCopied(true);
-            } catch { setCopyError(true); }
-          }}
-        >
+        <Button variant="ghost" size="sm" title="Copy (Y)" aria-keyshortcuts="Y" onClick={() => void copy()}>
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
@@ -370,6 +536,19 @@ function Blocked({
     thickness: 0.018,
   });
   const [error, setError] = useState("");
+  const rebuildButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!open && returnFocus.current) {
+      returnFocus.current = false;
+      rebuildButton.current?.focus();
+    }
+  }, [open]);
+  const canOpen = sheet.state === "blocked" && !open;
+  useEffect(() => {
+    if (!canOpen) return;
+    return registerShortcut({ id: "build-sheet-rebuild", label: "Build sheet: rebuild as exact geometry", key: "shift+r", run: () => setOpen(true) });
+  }, [canOpen]);
   const rebuild = useMutation({
     mutationFn: async () => {
       const { width, depth, height, ...rest } = form;
@@ -410,7 +589,11 @@ function Blocked({
         <ProvenanceTag value={sheet.object.provenance} />
       </div>
       <p role="status">{sheet.reason}</p>
-      {sheet.state === "blocked" && !open && <Button onClick={() => setOpen(true)}>Rebuild as exact geometry</Button>}
+      {canOpen && (
+        <Button ref={rebuildButton} title="Rebuild as exact geometry (⇧R)" aria-keyshortcuts="Shift+R" onClick={() => setOpen(true)}>
+          Rebuild as exact geometry
+        </Button>
+      )}
       {open && (
         <form
           className="grid max-w-md grid-cols-2 gap-3"
@@ -427,15 +610,42 @@ function Blocked({
           {field("treadDepth", "Tread depth", 1)}
           {field("riserHeight", "Riser height", 1)}
           {field("thickness", "Material thickness", 1)}
+          <div className="col-span-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!(form.steps > 0) || rebuild.isPending}
+              onClick={() =>
+                setForm((f) => (f.steps > 0 ? { ...f, riserHeight: f.height / f.steps, treadDepth: f.depth / f.steps } : f))
+              }
+            >
+              Derive riser and tread from steps
+            </Button>
+          </div>
           <div className="col-span-2 space-y-2">
             {/* A template rebuild has no provider call, so it costs 0 credits (#9). */}
             <p className="font-mono text-xs text-muted-foreground" role="status">
               Estimate · free (0 credits; template rebuild, no provider call)
             </p>
             {error && <p className="text-destructive" role="alert">{error}</p>}
-            <Button type="submit" disabled={rebuild.isPending}>
-              {rebuild.isPending ? "Rebuilding…" : "Replace with exact stepped platform"}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={rebuild.isPending}
+                onClick={() => {
+                  setError("");
+                  returnFocus.current = true;
+                  setOpen(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={rebuild.isPending}>
+                {rebuild.isPending ? "Rebuilding…" : "Replace with exact stepped platform"}
+              </Button>
+            </div>
           </div>
         </form>
       )}

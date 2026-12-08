@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { getQueryFn } from "@/lib/queryClient";
+import { handleShortcut } from "@/lib/shortcuts";
 import { ExportDialog } from "./ExportDialog";
 import { curlFor } from "./types";
 
@@ -141,4 +142,62 @@ it("retries a failed export with the chosen package and options", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Retry export" }));
   await waitFor(() => expect(screen.getByTestId("export-status").textContent).toContain("succeeded"));
   expect(bodies).toEqual([{ kind: "engine", options: { target: "ue5" } }, { kind: "engine", options: { target: "ue5" } }]);
+});
+
+const file = (path: string, status: string, error: string | null = null) => ({ path, writer: "w", fidelity: "exact", sizeBytes: status === "succeeded" ? 10 : null, status, error, url: status === "succeeded" ? `/api/exports/package-1/files/${path}` : null });
+
+it("shows how many files are written while a package runs, then the written total", async () => {
+  let reads = 0;
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    reads++;
+    return reads === 1
+      ? Response.json({ id: "package-1", status: "running", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "running"), file("stage/c.pdf", "queued")] })
+      : Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded"), file("stage/c.pdf", "succeeded")] });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  const progress = await screen.findByTestId("export-progress");
+  expect(progress.getAttribute("role")).toBe("status");
+  expect(progress.textContent).toBe("Writing 1 of 3 files");
+  await waitFor(() => expect(screen.getByTestId("export-progress").textContent).toBe("3 of 3 files written"), { timeout: 3000 });
+});
+
+it("names the failing file when a package fails", async () => {
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    return Response.json({ id: "package-1", status: "failed", error: "Package failed", files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "failed", "Storage write refused")] });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Package failed");
+  expect(alert.textContent).toContain("Failed file: stage/b.csv — Storage write refused");
+  expect(screen.getByTestId("export-progress").textContent).toBe("1 of 2 files written · package failed");
+  expect(screen.getByRole("link", { name: "stage/a.dxf" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry export" })).toBeTruthy();
+});
+
+it("chooses a package with Shift+letter and copies the curl with Shift+C, but not while typing", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  window.addEventListener("keydown", handleShortcut);
+  try {
+    setup(() => Response.json(stagePlan));
+    expect(screen.getByTestId("pack-stage").getAttribute("aria-keyshortcuts")).toBe("Shift+S");
+    fireEvent.keyDown(document.body, { key: "S", shiftKey: true });
+    await screen.findByTestId("export-file-tree");
+    fireEvent.keyDown(screen.getByLabelText("Export curl command"), { key: "C", shiftKey: true });
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "C", shiftKey: true });
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`-d '{"kind":"stage","options":{}}'`)));
+    expect(screen.getByText("Copy as curl").closest("details")?.open).toBe(true);
+    expect(await screen.findByText("Copied")).toBeTruthy();
+  } finally {
+    window.removeEventListener("keydown", handleShortcut);
+  }
 });
