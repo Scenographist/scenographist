@@ -56,6 +56,14 @@ describe('MVR rig packaging and validation', () => {
     expect(generalSceneDescription(s)).not.toContain('name="theatre profile 1"');
     expect(mvrWarnings(s).join(' ')).toContain('Hidden fixtures');
   });
+  it('rejects local millimetre overflow even when each world transform is finite', () => {
+    const s = source(), rig = s.objects.find(o => o.id === 'rig')!, bar = s.objects.find(o => o.id === 'bar')!;
+    rig.position.x = -1e305; bar.position.x = 1e305;
+    rig.rotation = { x: 0, y: 0, z: 0 };
+    expect(Number.isFinite(rig.position.x * 1000)).toBe(true);
+    expect(Number.isFinite(bar.position.x * 1000)).toBe(true);
+    expect(() => rigMvr(s)).toThrow('MVR non-finite local transform: bar');
+  });
   it.each(['definition','nan','xml','cycle','missing','duplicate-channel','overlap','cross-universe','focus-overflow','bar-reference','duplicate-id','bad-bar-parent'])('rejects malformed %s before archive output', (kind) => {
     const s=source(), f=s.objects.find(o=>o.id==='fixture-0')!, mover=s.objects.find(o=>o.id==='fixture-1')!;
     if(kind==='definition')f.params.type='invalid';

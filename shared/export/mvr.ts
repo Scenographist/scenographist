@@ -224,6 +224,13 @@ export function inspectRig(scene: Scene) {
       addresses.add(address);
     }
   }
+  // Finite world positions may still overflow when separated and rotated into
+  // a parent's frame, then converted to millimetres. Reject that local result.
+  for (const key of Array.from(needed)) {
+    const parent = parents.get(key);
+    if (!mvrTransform(objects.get(key)!, parent ? objects.get(parent) : undefined).flat().every(Number.isFinite))
+      throw new MvrValidationError(`MVR non-finite local transform: ${key}`);
+  }
   return { objects, fixtures, needed, parents };
 }
 export function mvrWarnings(scene: Scene) {
