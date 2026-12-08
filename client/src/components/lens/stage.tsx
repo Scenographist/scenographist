@@ -95,12 +95,13 @@ export function StageLightPanel(props: PanelProps) {
         <Button
           size="sm"
           variant="ghost"
-          disabled={!scene.objects.some((o) => o.kind === "fixture")}
+          disabled={!scene.objects.some((o) => o.kind === "fixture" && o.visible)}
           onClick={() => void run("MVR", () => download(rigMvr(scene), `${slug(scene)}-rig.mvr`, "application/zip"))}
         >
           Rig MVR
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">MVR uses generic GDTF profiles for visual reference. Match manufacturer modes and verify the patch in the receiving lighting application before use.</p>
       <Tabs defaultValue="plot">
         <TabsList>
           <TabsTrigger value="plot">Light plot</TabsTrigger>

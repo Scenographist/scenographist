@@ -56,6 +56,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
   await page.route('https://**/*', (route) => route.abort());
+  const assetOrigin = new URL(info.project.use.baseURL!).origin;
   page.on('request', (request) => {
     const url = new URL(request.url());
     if (['http:', 'https:'].includes(url.protocol) && url.origin !== new URL(info.project.use.baseURL!).origin && !['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)) external.push(request.url());

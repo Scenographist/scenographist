@@ -1,0 +1,172 @@
+"""Independent reader checks. No imports from the TypeScript exporter.
+
+pymvr supplies scene graph and matrix decoding; pygdtf supplies fixture profiles.
+Python zipfile/ElementTree independently check packaging and reference integrity.
+Golden world transforms use trigonometric matrices computed from source scenes.
+This is parser interoperability evidence, not a professional application import.
+"""
+import argparse
+import io
+import json
+import math
+from pathlib import Path
+import tempfile
+import uuid
+import zipfile
+import xml.etree.ElementTree as ET
+import pymvr
+import pygdtf
+
+IDENTITY = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]
+C = [[1., 0., 0., 0.], [0., 0., -1., 0.], [0., 1., 0., 0.], [0., 0., 0., 1.]]
+CI = [[1., 0., 0., 0.], [0., 0., 1., 0.], [0., -1., 0., 0.], [0., 0., 0., 1.]]
+def mul(a, b):
+    return [[sum(a[i][k]*b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+def golden(obj):
+    x, y, z = [math.radians(obj['rotation'][axis]) for axis in 'xyz']
+    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+    rx = [[1,0,0,0],[0,cx,-sx,0],[0,sx,cx,0],[0,0,0,1]]
+    ry = [[cy,0,sy,0],[0,1,0,0],[-sy,0,cy,0],[0,0,0,1]]
+    rz = [[cz,-sz,0,0],[sz,cz,0,0],[0,0,1,0],[0,0,0,1]]
+    result = mul(mul(mul(C, rz), mul(ry, rx)), CI)
+    result[0][3], result[1][3], result[2][3] = obj['position']['x']*1000, -obj['position']['z']*1000, obj['position']['y']*1000
+    return result
+
+def close(actual, expected, label):
+    assert all(math.isfinite(v) for row in actual for v in row), label
+    for i in range(4):
+        for j in range(4):
+            assert abs(actual[i][j]-expected[i][j]) < (1e-4 if j == 3 else 1e-8), (label, i, j, actual, expected)
+
+def read_zip(source, root):
+    archive = zipfile.ZipFile(source)
+    assert archive.testzip() is None, 'CRC'
+    assert len(set(archive.namelist())) == len(archive.namelist()), 'duplicate names'
+    assert root in archive.namelist(), root
+    for info in archive.infolist():
+        assert '/' not in info.filename and '\\' not in info.filename, info.filename
+        assert info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+        assert not info.flag_bits & 1, 'encrypted'
+    return archive
+
+def verify(path, rig):
+    scene = rig['scene']
+    source = {o['id']: o for o in scene['objects']}
+    archive = read_zip(path, 'GeneralSceneDescription.xml')
+    root = ET.fromstring(archive.read('GeneralSceneDescription.xml'))
+    assert (root.get('verMajor'), root.get('verMinor')) == ('1', '6')
+    mappings = {n.get('uuid'): n for n in root.findall('./UserData/Data/SourceObject')}
+    assert root.find('./UserData/Data/Scene').get('provenance') == 'visual only'
+    assert len(root.findall('./UserData/Data/Warning')) >= 3
+    parsed = pymvr.GeneralSceneDescription(str(path))
+    definitions = root.findall('./Scene/Layers/Layer') + root.findall('.//GroupObject') + root.findall('.//Fixture') + root.findall('.//FocusPoint') + root.findall('./Scene/AUXData/Position')
+    ids = [n.get('uuid') for n in definitions]
+    assert len(set(ids)) == len(ids)
+    for value in ids:
+        uuid.UUID(value)
+    positions = {n.get('uuid') for n in root.findall('./Scene/AUXData/Position')}
+    focuses = {n.get('uuid'): n for n in root.findall('.//FocusPoint')}
+    seen, fixture_ids, checked_profiles = set(), set(), set()
+    # pymvr represents the three basis columns as rows, then origin as row 4.
+    def walk(children, parent, parent_id=None):
+        for node in children.group_objects + children.fixtures:
+            sid = mappings[str(node.uuid)].get('id')
+            obj = source[sid]
+            rows = node.matrix.matrix
+            local = [[rows[col][row] for col in range(4)] for row in range(3)] + [[0,0,0,1]]
+            world = mul(parent, local)
+            close(world, golden(obj), sid)
+            assert obj['parentId'] == parent_id, (sid, parent_id)
+            assert mappings[str(node.uuid)].get('provenance') == obj['provenance']
+            seen.add(sid)
+            if obj['kind'] == 'fixture':
+                p = obj['params']
+                fixture_ids.add(sid)
+                assert int(node.fixture_id_numeric) == p['channel']
+                assert int(node.unit_number) == p['channel']
+                assert str(node.position) in positions
+                assert str(node.focus) in focuses
+                focus = focuses[str(node.focus)]
+                focus_rows = pymvr.Matrix(focus.findtext('Matrix')).matrix
+                target = [p['focus']['x']*1000, -p['focus']['z']*1000, p['focus']['y']*1000]
+                assert all(abs(focus_rows[3][i]-target[i]) < 1e-6 for i in range(3))
+                assert focus.find('Geometries') is not None
+                fxml = next(f for f in root.findall('.//Fixture') if f.get('uuid') == str(node.uuid))
+                assert int(fxml.findtext('./Addresses/Address')) == (p['universe']-1)*512+p['address']
+                alignment = fxml.find('./Alignments/Alignment')
+                assert alignment.get('geometry') == 'Beam'
+                direction = [float(v) for v in alignment.get('direction').split(',')]
+                up = [float(v) for v in alignment.get('up').split(',')]
+                assert abs(sum(v*v for v in direction)-1) < 1e-8
+                assert abs(sum(v*v for v in up)-1) < 1e-8
+                assert abs(sum(direction[i]*up[i] for i in range(3))) < 1e-8
+                world_beam = [sum(world[i][j]*direction[j] for j in range(3)) for i in range(3)]
+                displacement = [p['focus']['x']-obj['position']['x'], -(p['focus']['z']-obj['position']['z']), p['focus']['y']-obj['position']['y']]
+                magnitude = math.sqrt(sum(v*v for v in displacement))
+                assert all(abs(world_beam[i]-displacement[i]/magnitude) < 1e-8 for i in range(3))
+                assert node.alignments is not None
+                assert node.gdtf_spec in archive.namelist()
+                profile_bytes = archive.read(node.gdtf_spec)
+                gdtf_zip = read_zip(io.BytesIO(profile_bytes), 'description.xml')
+                description = ET.fromstring(gdtf_zip.read('description.xml'))
+                profile = pygdtf.FixtureType(io.BytesIO(profile_bytes))
+                assert profile.data_version == '1.2'
+                uuid.UUID(profile.fixture_type_id)
+                mode = next(mode for mode in profile.dmx_modes if mode.name == node.gdtf_mode)
+                assert len(mode.dmx_channels) == (3 if p['type'] == 'moving head' else 1)
+                geometries = {n.get('Name') for n in description.findall('.//Geometries//*')}
+                attributes = {n.get('Name') for n in description.findall('.//Attributes/Attribute')}
+                mode_xml = next(n for n in description.findall('.//DMXMode') if n.get('Name') == node.gdtf_mode)
+                assert mode_xml.get('Geometry') in geometries
+                for index, channel in enumerate(mode_xml.findall('./DMXChannels/DMXChannel')):
+                    assert channel.get('Geometry') in geometries
+                    assert int(channel.get('Offset')) == index+1
+                    logical = channel.find('LogicalChannel')
+                    assert logical.get('Attribute') in attributes
+                    assert channel.get('InitialFunction') == channel.get('Geometry')+'_'+logical.get('Attribute')+'.'+logical.get('Attribute')+'.'+logical.find('ChannelFunction').get('Name')
+                assert len(profile.geometries) > 0
+                beam = description.find('.//Beam')
+                assert float(beam.get('BeamAngle')) == p['beamAngle']
+                assert [(m.length, m.width, m.height) for m in profile.models] == [(0.3,0.3,0.4)] # metres, not MVR mm
+                checked_profiles.add(node.gdtf_spec)
+            if node.child_list:
+                walk(node.child_list, world, sid)
+    for layer in parsed.scene.layers:
+        walk(layer.child_list, IDENTITY)
+    assert fixture_ids == {o['id'] for o in scene['objects'] if o['kind'] == 'fixture' and o['visible']}
+    assert seen == set(source)
+    return {'rig': rig['id'], 'objects': len(seen), 'fixtures': len(fixture_ids), 'gdtf_profiles': len(checked_profiles), 'result': 'passed'}
+
+def negative_check(path, rig, kind):
+    with zipfile.ZipFile(path) as archive:
+        files = {n: archive.read(n) for n in archive.namelist()}
+    root = ET.fromstring(files['GeneralSceneDescription.xml'])
+    if kind == 'orientation-loss':
+        for matrix in root.findall('.//Matrix'):
+            rows = pymvr.Matrix(matrix.text).matrix
+            matrix.text = '{1,0,0}{0,1,0}{0,0,1}{%s,%s,%s}' % tuple(rows[3][:3])
+    else:
+        matrix = root.find('.//GroupObject/Matrix')
+        rows = pymvr.Matrix(matrix.text).matrix
+        matrix.text = ''.join('{'+','.join(str(v) for v in row[:3])+'}' for row in rows[:3]+[[v/1000 for v in rows[3]]])
+    files['GeneralSceneDescription.xml'] = ET.tostring(root, encoding='utf-8')
+    with tempfile.TemporaryDirectory() as temp:
+        broken = Path(temp)/'broken.mvr'
+        with zipfile.ZipFile(broken, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, data in files.items(): archive.writestr(name, data)
+        try: verify(broken, rig)
+        except AssertionError: return
+        raise AssertionError('Verifier failed to detect '+kind)
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--self-test', action='store_true')
+    args = parser.parse_args()
+    rigs = json.loads((Path(__file__).parents[2]/'tests/fixtures/mvr/rigs.json').read_text())
+    for rig in rigs:
+        print(json.dumps(verify(args.directory/(rig['id']+'.mvr'), rig)))
+    if args.self_test:
+        for kind in ('orientation-loss', 'metres-as-millimetres'):
+            negative_check(args.directory/(rigs[0]['id']+'.mvr'), rigs[0], kind)
+            print(json.dumps({'negative_regression': kind, 'detected': True}))

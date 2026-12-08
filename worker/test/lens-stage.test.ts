@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { unzipSync, strFromU8 } from "fflate";
 import { resetDatabase, registerUser, requestAs } from "./helpers";
@@ -179,36 +179,38 @@ describe("stage exports", () => {
 });
 
 describe("MVR orientation", () => {
-  const beamOf = (m: number[][]) => m[2].map((c) => -c);
+  const beamOf = (m: number[][], direction: number[]) => [0,1,2].map((axis) => m.slice(0,3).reduce((sum,basis,i) => sum + basis[axis]*direction[i],0));
   const toMvr = (p: { x: number; y: number; z: number }) => [p.x, -p.z, p.y];
   const unit = (v: number[]) => {
     const l = Math.hypot(...v);
     return v.map((c) => c / l);
   };
-  it("aims each conventional unit's beam (-Z) at its focus, with a proper rotation", () => {
+  it("keeps the mounting rotation and aligns each conventional beam at its focus", () => {
     const scene = stageScene([
       obj("f4", { kind: "fixture", group: "lights", name: "Side 4", params: fixture({ channel: 4, address: 20, offset: 1, focus: { x: 3, y: 1, z: 2 } }) }),
     ]);
     const back = readMvr(rigMvr(scene));
     for (const f of scene.objects.filter((o) => o.kind === "fixture" && (o.params as FixtureParams).type !== "moving head")) {
       const p = f.params as FixtureParams;
-      const m = back.fixtures.find((x) => x.name === f.name)!.matrix!;
-      const at = fixtureOnBar(scene.objects.find((o) => o.id === p.positionId)!, p.offset);
+      const exported = back.fixtures.find((x) => x.name === f.name)!;
+      const m = exported.matrix!;
+      const at = f.position;
       const want = unit(toMvr(p.focus).map((c, i) => c - toMvr(at)[i]));
-      beamOf(m).forEach((c, i) => expect(c).toBeCloseTo(want[i], 5));
+      beamOf(m, exported.alignment!).forEach((c, i) => expect(c).toBeCloseTo(want[i], 5));
       // Orthonormal and right handed: u × v = w.
       const [u, v, w] = m;
       [u, v, w].forEach((a) => expect(Math.hypot(...a)).toBeCloseTo(1, 5));
       const uv = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
       uv.forEach((c, i) => expect(c).toBeCloseTo(w[i], 5));
-      // Position is the hung point in millimetres.
+      // Position is the authoritative stored insertion point in millimetres.
       m[3].forEach((c, i) => expect(c).toBeCloseTo(toMvr(at)[i] * 1000, 2));
     }
   });
-  it("turns a rotated bar's fixtures with it, and records a moving head's pan and tilt", () => {
+  it("preserves an explicitly rotated moving-head mount and records reference pan/tilt", () => {
     const scene = stageScene();
     const bar = scene.objects.find((o) => o.id === "lx1")!;
     bar.rotation = { x: 0, y: 90, z: 0 };
+    scene.objects.find((o) => o.name === "Mover 3")!.rotation = { ...bar.rotation };
     const back = readMvr(rigMvr(scene));
     const mover = back.fixtures.find((f) => f.name === "Mover 3")!;
     // The hang matrix's X follows the bar's direction.
@@ -217,7 +219,7 @@ describe("MVR orientation", () => {
     const along = unit(toMvr(b).map((c, i) => c - toMvr(a)[i]));
     mover.matrix![0].forEach((c, i) => expect(c).toBeCloseTo(along[i], 5));
     expect(mover.matrix![2]).toEqual([0, 0, 1]);
-    expect(back.xml).toMatch(/<Aim pan="-?[\d.]+" tilt="[\d.]+"\/>/);
+    expect(back.xml).toMatch(/<Aim[^>]+pan="-?[\d.]+" tilt="[\d.]+"/);
     // Straight down is tilt 0; level is tilt 90.
     expect(panTilt({ x: 0, y: 5, z: 0 }, { x: 0, y: 0, z: 0 }, 0).tilt).toBe(0);
     expect(panTilt({ x: 0, y: 5, z: 0 }, { x: 4, y: 5, z: 0 }, 0)).toEqual({ pan: 0, tilt: 90 });
@@ -253,4 +255,15 @@ describe("stage lens operations", () => {
     expect((await ops(other, scene, [{ type: "add", object: input("f1", { kind: "fixture", params: fixture({ positionId: null }) }) }])).status).toBe(404);
     expect((await requestAs(other, `/api/scenes/${scene.id}`)).status).toBe(404);
   });
+});
+
+// Package planning may run long before the queue writes these same PDFs.
+it("drawing metadata stays deterministic within the printed drawing date", async () => {
+  try {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-08T00:00:00Z"));
+    const first = await stagePlanPdf(stageScene());
+    vi.setSystemTime(new Date("2026-12-08T23:59:59Z"));
+    expect(await stagePlanPdf(stageScene())).toEqual(first);
+  } finally { vi.useRealTimers(); }
 });
