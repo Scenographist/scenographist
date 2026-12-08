@@ -8,6 +8,7 @@ import { partOwner, objectParts, partVisible } from "@shared/part-tree";
 import { retainPart, hideAssignedParts } from "./part-mesh";
 import { createModelCache, disposeObject } from "./model-cache";
 import { createStudioGLTFLoader } from "./gltf-loader";
+import { measureGeometry } from '@/lib/geometry-measure';
 import {
   combinedBox,
   distance,
@@ -187,11 +188,13 @@ export function Viewport({
     renderer.shadowMap.enabled = true;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
+    const unregisterRenderer=viewportBridge.registerRenderer(renderer);
     cameraState.current = undefined;
     baseFov.current = 45;
     const cache = createModelCache(createStudioGLTFLoader(renderer));
     modelCache.current = cache;
     return () => {
+      unregisterRenderer();
       rendererRef.current = undefined;
       modelCache.current = undefined;
       cache.dispose();
@@ -452,17 +455,10 @@ export function Viewport({
             );
             fit.scale.setScalar(scale);
             fit.position.y = -object.size.height / 2 + (size.y * scale) / 2;
-            let triangles = 0;
-            (partAsset ? gltf.scene : template.scene).traverse((node) => {
-              const mesh = node as THREE.Mesh;
-              if (!mesh.isMesh || !mesh.geometry) return;
-              const g = mesh.geometry;
-              triangles += Math.floor(
-                (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3,
-              );
-            });
+            const source=measureGeometry(template.scene);
+            if(!partAsset) root.userData.sourceMeasurement={...source,key:renderedAsset,...template.loadMeasurement,bounds:{min:box.min.toArray(),max:box.max.toArray()}};
             if (!partAsset) latest.current.onMeasured?.(object.id, renderedAsset, {
-              triangleCount: triangles,
+              triangleCount: source.triangles,
               bbox: { width: size.x, depth: size.z, height: size.y },
             });
             if (shape) {
@@ -490,20 +486,21 @@ export function Viewport({
     const publishStats = () => {
       const stats = new Map<string, ObjectStats>();
       for (const [id, root] of Array.from(roots.entries())) {
-        let triangles = 0,
-          drawCalls = 0,
-          textureBytes = 0;
+        const measured=measureGeometry(root,true);
+        let textureBytes = 0;
         const materials = new Set<THREE.Material>();
+        const textures = new Set<THREE.Texture>();
         root.traverse((node) => {
           const mesh = node as THREE.Mesh;
           if (!mesh.isMesh) return;
-          drawCalls++;
-          const g = mesh.geometry;
-          triangles += (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
           for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
             if (materials.has(m)) continue;
             materials.add(m);
             for (const value of Object.values(m)) {
+              if((value as THREE.Texture | null)?.isTexture) {
+                if(textures.has(value as THREE.Texture))continue;
+                textures.add(value as THREE.Texture);
+              }
               const image = (value as THREE.Texture | null)?.isTexture
                 ? ((value as THREE.Texture).image as { width?: number; height?: number } | null)
                 : null;
@@ -511,7 +508,7 @@ export function Viewport({
             }
           }
         });
-        stats.set(id, { triangles: Math.round(triangles), materials: materials.size, textureBytes, drawCalls, measured: "browser" });
+        stats.set(id, { triangles:measured.triangles,vertices:measured.vertices,geometryBytes:measured.geometryBytes,asset:root.userData.sourceMeasurement, materials: materials.size, textureBytes, drawCalls:measured.drawCalls, measured: "browser" });
       }
       viewportBridge.setStats(stats);
     };
@@ -827,15 +824,25 @@ export function Viewport({
     Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 0.5, far: extent * 6 });
     world.add(sun, sun.target);
     let seenVersion = -1;
+    const overlayDisposers=new Map<THREE.Object3D,()=>void>();
+    const clearOverlays=()=>{
+      for(const child of overlayGroup.children.slice()) {
+        overlayGroup.remove(child);
+        const release=overlayDisposers.get(child);
+        if(release)release();else disposeObject(child);
+      }
+      overlayDisposers.clear();
+    };
     const syncBridge = () => {
       const b = viewportBridge.get();
-      if (b.version === seenVersion) return;
-      seenVersion = b.version;
-      for (const child of overlayGroup.children.slice()) {
-        overlayGroup.remove(child);
-        disposeObject(child);
-      }
+      if (b.overlayVersion === seenVersion) return;
+      seenVersion = b.overlayVersion;
+      clearOverlays();
       for (const make of Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
+      for(const make of Array.from(b.managedOverlays.values())) {
+        const mounted=make(THREE,renderer);
+        overlayGroup.add(mounted.object);overlayDisposers.set(mounted.object,mounted.dispose);
+      }
       sun.visible = !!b.sun;
       light.visible = !b.sun;
       if (b.sun) {
@@ -979,6 +986,7 @@ export function Viewport({
       observer.disconnect();
       controls?.dispose();
       orbit.dispose();
+      clearOverlays();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointermove", onMove);

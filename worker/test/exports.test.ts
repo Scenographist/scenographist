@@ -349,7 +349,7 @@ describe("lens writers and stored variants in packages", () => {
       settings: {
         ...scene.settings,
         "lens-film": { shots: [{ id: "s1", number: 1, cameraId: "cam", size: "WS", lens: 50, cameraHeight: 1.6, movement: "static", notes: "", thumbnail: null, dolly: null }] },
-        "lens-games": { capsuleHeight: 1.8, capsuleRadius: 0.35, stepHeight: 0.45, jumpHeight: 1.2, jumpDistance: 3.5, minDoorWidth: 1, minDoorHeight: 2.1, eyeHeight: 1.65, runSpeed: 6, slopeLimit: 45, target: "PC", kitGrid: 4, kitSnap: false, lods: { chair: [`${prefix}/models/job-1-lod1.glb`] } },
+        "lens-games": { capsuleHeight: 1.8, capsuleRadius: 0.35, stepHeight: 0.45, jumpHeight: 1.2, jumpDistance: 3.5, minDoorWidth: 1, minDoorHeight: 2.1, eyeHeight: 1.65, runSpeed: 6, slopeLimit: 45, target: "PC", kitGrid: 4, kitSnap: false, lodSources: {chair: `${prefix}/models/job-1.glb`}, lods: { chair: [`${prefix}/models/job-1-lod1.glb`] } },
       },
       objects: [
         ...scene.objects,
@@ -424,6 +424,20 @@ describe("lens writers and stored variants in packages", () => {
     const plan = await planned("bim");
     expect(plan.files.find((f) => f.path === "models/chair.usdz")).toMatchObject({ fidelity: "visual_only", estimatedBytes: 20 });
     expect(plan.warnings.some((w) => w.includes("no generated mesh is written"))).toBe(false);
+  });
+
+  it.each(['unbound','changed'])('engine: omits %s LODs from files and manifest with a visible warning',async(reason)=>{
+    const settings=structuredClone(rich.settings['lens-games']) as {lodSources:Record<string,string>};
+    if(reason==='unbound')delete settings.lodSources.chair;
+    else settings.lodSources.chair=`users/${user.id}/models/previous.glb`;
+    const changed={...rich,settings:{...rich.settings,'lens-games':settings}};
+    const context={...ctx,scene:changed};
+    const plan=planPackage(changed,'engine',await loadExtras(context,'engine'));
+    expect(plan.files.some(f=>f.writer==='engine-lods')).toBe(false);
+    expect(plan.warnings.join(' ')).toContain('source model is unverified or has changed');
+    const writer=contributor('engine-manifest')!;
+    const manifest=JSON.parse(await writer.write('engine/manifest.json',changed,{},context) as string);
+    expect(manifest.objects.find((o:{id:string})=>o.id==='chair').lods).toEqual([]);
   });
 
   it("never copies another user's stored keys", async () => {

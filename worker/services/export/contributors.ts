@@ -29,7 +29,7 @@ import { rigMvr } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
 import { sectionCut } from "../../../shared/lens/arch/plan";
 import { colliders } from "../../../shared/lens/games/collision";
-import { gamesSettings } from "../../../shared/lens/games/schema";
+import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { scheduleCsv, scheduleRows } from "../../../shared/lens/arch/schedule";
 import type { WorldParams } from "../../../shared/world";
 import "../buildsheet/register";
@@ -273,9 +273,9 @@ pure("engine-collision", ["engine"], [
 /** LOD1..3 keys persisted by the Games lens (#17); LOD0 is the object's own mesh. */
 const lodPath = (id: string, level: number) => `engine/lods/${id}_lod${level}.glb`;
 copies("engine-lods", ["engine"], async (scene) => {
-  const lods = gamesSettings(scene).lods;
+  const lods = gamesSettings(scene);
   return drawnObjects(scene).flatMap((o) =>
-    (lods[o.id] ?? []).map((key, i) => ({ path: lodPath(o.id, i + 1), key, label: `LOD${i + 1} of ${o.name}` })),
+    verifiedLodKeys(lods,o).map((key, i) => ({ path: lodPath(o.id, i + 1), key, label: `LOD${i + 1} of ${o.name}` })),
   );
 });
 
@@ -295,7 +295,7 @@ pure(
       write: (scene, extra) => {
         const { target, variants } = extra as { target: EngineTarget; variants?: Record<string, string[]> };
         const objects = drawnObjects(scene);
-        const lods = gamesSettings(scene).lods;
+        const lods = gamesSettings(scene);
         const solid = new Map(colliders(scene.objects).map((c) => [c.objectId, c]));
         return JSON.stringify(
           {
@@ -322,7 +322,7 @@ pure(
                 rotation_deg: o.rotation,
                 mesh: o.asset ? `models/${o.id}.glb` : null,
                 fbx: variants?.[o.id]?.includes("fbx") ? `models/${o.id}.fbx` : null,
-                lods: (lods[o.id] ?? []).map((_, i) => lodPath(o.id, i + 1)),
+                lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 collision: c
                   ? { node: colliderName(c), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
                   : null,
