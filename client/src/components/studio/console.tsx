@@ -1,9 +1,18 @@
+export interface ConsoleAction {
+  label: string;
+  run: () => void;
+  disabled?: boolean;
+  /** Plain text shown after the action, e.g. what the rail's undo reverts. */
+  note?: string;
+}
 export interface ConsoleRow {
   time: string;
   message: string;
   failed: boolean;
   /** An inline action, e.g. the rail's undo link (#11). */
-  action?: { label: string; run: () => void; disabled?: boolean };
+  action?: ConsoleAction;
+  /** Further inline actions after the first, e.g. opening the take a command saved. */
+  more?: ConsoleAction[];
 }
 export function StudioConsole({ rows }: { rows: ConsoleRow[] }) {
   return (
@@ -19,15 +28,23 @@ export function StudioConsole({ rows }: { rows: ConsoleRow[] }) {
             {new Date(r.time).toLocaleTimeString()}
           </time>
           {r.message}
-          {r.action && (
-            <button
-              type="button"
-              className="ml-3 underline disabled:no-underline disabled:text-muted-foreground"
-              disabled={r.action.disabled}
-              onClick={r.action.run}
-            >
-              {r.action.label}
-            </button>
+          {[r.action, ...(r.more ?? [])].map(
+            (a, j) =>
+              a && (
+                <span key={j}>
+                  <button
+                    type="button"
+                    className="ml-3 underline disabled:no-underline disabled:text-muted-foreground"
+                    disabled={a.disabled}
+                    onClick={a.run}
+                  >
+                    {a.label}
+                  </button>
+                  {a.note && (
+                    <span className="ml-2 text-muted-foreground">{a.note}</span>
+                  )}
+                </span>
+              ),
           )}
         </li>
       ))}
