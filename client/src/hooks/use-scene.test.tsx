@@ -105,3 +105,21 @@ it("recovers the committed snapshot when the HTTP acknowledgement is lost", asyn
   expect(result.current.pending).toBe(false);
   client.clear();
 });
+
+it("keeps a newer socket revision when an older reconnect snapshot finishes later", async () => {
+  const { client, wrapper } = setup();
+  const initial = scene("a");
+  client.setQueryData(["/api/scenes", "a"], initial);
+  let finish!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+  const { result } = renderHook(() => useScene("a"), { wrapper });
+  act(() => Socket.instances[0].onopen?.());
+  await waitFor(() => expect(finish).toBeTruthy());
+  act(() => Socket.instances[0].onmessage?.({ data: JSON.stringify({ revision: 2, ops: [{ type: "set scene setting", key: "blockout", value: { structureLocked: false, centreLine: 1, settingLine: 0, northAngle: 0 } }], provenance: {} }) }));
+  await waitFor(() => expect(result.current.data?.revision).toBe(2));
+  await act(async () => { finish(Response.json(initial)); });
+  await waitFor(() => expect(result.current.isFetching).toBe(false));
+  expect(result.current.data?.revision).toBe(2);
+  expect(result.current.data?.settings.blockout).toMatchObject({ centreLine: 1 });
+  client.clear();
+});
