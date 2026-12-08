@@ -147,14 +147,14 @@ terms, price and owner authorization before enabling or repricing it.
 
 
 Renewed local validation: 636 Worker tests, 152 client tests, all three TypeScript
-targets and production build pass. The six focused Worker files pass45cases,
-and the flow file passes10DOM cases. Seven authored recordings match geometry,
+targets and production build pass. The six focused Worker files pass 45 cases,
+and the flow file passes 10 DOM cases. Seven authored recordings match geometry,
 dimensions and quantities; five cases with explicit material labels match, while
 the other two are not scored for material. Provider calls remain zero and provider
-latency/failure rates remain null. The affected Chromium batch passed4cases in
-20.5s; after the final cached-quote guard, both brief cases passed in14.2s at
-desktop/tablet/phone sizes. The explicit phone-bounds regression failed at465px
-before the responsive fix, then passed within the390px viewport. Close-save,
+latency/failure rates remain null. The affected Chromium batch passed 4 cases in
+20.5 s; after the final cached-quote guard, both brief cases passed in 14.2 s at
+desktop/tablet/phone sizes. The explicit phone-bounds regression failed at 465 px
+before the responsive fix, then passed within the 390 px viewport. Close-save,
 failed reopening, cached-quote bypass, draft-write conflict and blank attribution
 regressions were reproduced before their fixes. Actual application captures were
 inspected; no private artboard exports are published.
