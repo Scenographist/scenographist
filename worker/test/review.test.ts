@@ -1,12 +1,13 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject, runDurableObjectAlarm, evictDurableObject } from "cloudflare:test";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import type { AppEnv } from "../env";
 import { requireAuth } from "../middleware/auth";
 import { onError } from "../lib/errors";
 import reviewRoutes from "../routes/review";
-import { writeScene } from "../services/scene";
+import { writeScene, sceneRequest } from "../services/scene";
+import { signGrant } from "../review/grant";
 import { MAX_REVIEWERS_PER_LINK } from "../durable/SceneGraph";
 import {
   json,
@@ -410,9 +411,9 @@ describe("reviewer sockets", () => {
   live.use("/api/*", requireAuth);
   live.route("/", reviewRoutes);
   live.onError(onError);
-  const connect = async (token: string, name: string) => {
+  const connect = async (token: string, name: string, grant?: string) => {
     const res = await live.fetch(
-      new Request(`https://example.com/api/review/${token}/live?name=${name}`, { headers: { Upgrade: "websocket" } }),
+      new Request(`https://example.com/api/review/${token}/live?name=${encodeURIComponent(name)}${grant ? `&grant=${encodeURIComponent(grant)}` : ""}`, { headers: { Upgrade: "websocket" } }),
       env,
     );
     expect(res.status).toBe(101);
@@ -453,6 +454,131 @@ describe("reviewer sockets", () => {
     bo.ws.close(1000);
     expect(await ada.next()).toMatchObject({ type: "leave", sid: boState.self });
     ada.ws.close(1000);
+  });
+
+  it("refuses presence over an already-open expired review link", async () => {
+    const { token, link: created } = await link({ access: "view", expiresInHours: 1 / 3600 });
+    const ada = await connect(token, "Ada");
+    await ada.next();
+    const bo = await connect(token, "Bo");
+    await bo.next();
+    await ada.next();
+    const closed = new Promise<{ code: number }>(resolve => ada.ws.addEventListener("close", e => resolve({ code: e.code }), { once: true }));
+    try {
+      const row = await env.DB.prepare("SELECT expires_at FROM review_links WHERE id=?").bind(created.id).first<{ expires_at: string }>();
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, Date.parse(row!.expires_at) - Date.now() + 20)));
+      expect((await request(`/api/review/${token}`)).status).toBe(410);
+      if (bo.ws.readyState === WebSocket.OPEN)
+        bo.ws.send(JSON.stringify({ type: "presence", name: "Expired reviewer" }));
+      expect(await Promise.race([ada.next(), closed])).toMatchObject({ code: 4403 });
+    } finally { ada.ws.close(1000); bo.ws.close(1000); }
+  }, 10000);
+
+  it("expires idle hibernated reviewers in deadline order while preserving unbounded and owner sockets", async () => {
+    const first = await link({ access: "view", expiresInHours: 1 });
+    const second = await link({ access: "view", expiresInHours: 2 });
+    const unlimited = await link({ access: "view" });
+    const a = await connect(first.token, "First"); await a.next();
+    const b = await connect(second.token, "Second"); await b.next();
+    const u = await connect(unlimited.token, "Unlimited"); await u.next();
+    const editor = (await sceneRequest(env, owner.id, scene.id, "/live")).webSocket!;
+    editor.accept();
+    const aClosed = new Promise<number>(r => a.ws.addEventListener("close", e => r(e.code), { once: true }));
+    const bClosed = new Promise<number>(r => b.ws.addEventListener("close", e => r(e.code), { once: true }));
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    const deadlines = await env.DB.prepare("SELECT expires_at FROM review_links WHERE id IN (?,?) ORDER BY expires_at").bind(first.link.id, second.link.id).all<{expires_at: string}>();
+    const [firstAt, secondAt] = deadlines.results.map(r => Date.parse(r.expires_at));
+    expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBe(firstAt);
+    await evictDurableObject(stub);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(firstAt + 1);
+    try {
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await aClosed).toBe(4403);
+      expect(b.ws.readyState).toBe(WebSocket.OPEN);
+      expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBe(secondAt);
+      clock.mockReturnValue(secondAt + 1);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await bClosed).toBe(4403);
+      expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBeNull();
+      expect(u.ws.readyState).toBe(WebSocket.OPEN);
+      expect(editor.readyState).toBe(WebSocket.OPEN);
+    } finally { clock.mockRestore(); a.ws.close(1000); b.ws.close(1000); u.ws.close(1000); editor.close(1000); }
+  });
+
+  it.each([null, 1])("bounds password socket access by the earlier link/grant deadline (link hours: %s)", async (hours) => {
+    const protectedLink = await link({ access: "view", password: "door", ...(hours === null ? {} : { expiresInHours: hours }) });
+    const grant = await signGrant(env.SESSION_SECRET, protectedLink.link.id);
+    const reviewer = await connect(protectedLink.token, "Password", grant.grant); await reviewer.next();
+    const closed = new Promise<number>(r => reviewer.ws.addEventListener("close", e => r(e.code), { once: true }));
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    const row = await env.DB.prepare("SELECT expires_at FROM review_links WHERE id=?").bind(protectedLink.link.id).first<{expires_at: string|null}>();
+    const deadline = hours === null ? Date.parse(grant.expiresAt) : Date.parse(row!.expires_at!);
+    expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBe(deadline);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(deadline + 1);
+    try {
+      expect((await request(`/api/review/${protectedLink.token}?grant=${grant.grant}`)).status).toBe(hours === null ? 401 : 410);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await closed).toBe(4403);
+    } finally { clock.mockRestore(); reviewer.ws.close(1000); }
+  });
+
+  it("refuses outgoing presence to an expired grant while a newer reviewer stays connected", async () => {
+    const protectedLink = await link({ access: "view", password: "door" });
+    const oldGrant = await signGrant(env.SESSION_SECRET, protectedLink.link.id, Date.now() - 12 * 3600_000 + 60_000);
+    const newGrant = await signGrant(env.SESSION_SECRET, protectedLink.link.id);
+    const old = await connect(protectedLink.token, "Old", oldGrant.grant); await old.next();
+    const current = await connect(protectedLink.token, "Current", newGrant.grant); await current.next(); await old.next();
+    const closed = new Promise<number>(r => old.ws.addEventListener("close", e => r(e.code), { once: true }));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(oldGrant.expiresAt) + 1);
+    try {
+      current.ws.send(JSON.stringify({ type: "presence", name: "Still authorized" }));
+      expect(await closed).toBe(4403);
+      expect(await current.next()).toMatchObject({ type: "leave" });
+      expect(current.ws.readyState).toBe(WebSocket.OPEN);
+    } finally { clock.mockRestore(); old.ws.close(1000); current.ws.close(1000); }
+  });
+
+  it("requires a legacy socket to reauthenticate while preserving a current unlimited lease", async () => {
+    const unlimited = await link({ access: "view" });
+    const legacy = await connect(unlimited.token, "Legacy"); await legacy.next();
+    const current = await connect(unlimited.token, "Current"); await current.next(); await legacy.next();
+    const closed = new Promise<number>(r => legacy.ws.addEventListener("close", e => r(e.code), { once: true }));
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    await runInDurableObject(stub, (_, state) => {
+      for (const socket of state.getWebSockets()) {
+        const attachment = socket.deserializeAttachment();
+        if (attachment.name === "Legacy") { delete attachment.reviewExpiresAt; socket.serializeAttachment(attachment); }
+      }
+    });
+    await evictDurableObject(stub);
+    try {
+      expect((await requestAs(owner, `/api/scenes/${scene.id}`)).status).toBe(200);
+      expect(await closed).toBe(4403);
+      expect(current.ws.readyState).toBe(WebSocket.OPEN);
+    } finally { legacy.ws.close(1000); current.ws.close(1000); }
+  });
+
+  it("cancels the deadline when its last reviewer leaves", async () => {
+    const expiring = await link({ access: "view", expiresInHours: 1 });
+    const reviewer = await connect(expiring.token, "Leaving"); await reviewer.next();
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).not.toBeNull();
+    reviewer.ws.close(1000);
+    await expect.poll(() => runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBeNull();
+  });
+
+  it.each(["revoke", "delete scene"])("clears a reviewer deadline on %s", async (action) => {
+    const expiring = await link({ access: "view", expiresInHours: 1 });
+    const reviewer = await connect(expiring.token, "Closing"); await reviewer.next();
+    const closed = new Promise<number>(r => reviewer.ws.addEventListener("close", e => r(e.code), { once: true }));
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).not.toBeNull();
+    try {
+      const response = await requestAs(owner, action === "revoke" ? `/api/review-links/${expiring.link.id}` : `/api/scenes/${scene.id}`, { method: "DELETE" });
+      expect(response.status).toBe(204);
+      expect(await closed).toBe(action === "revoke" ? 4403 : 1000);
+      expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBeNull();
+    } finally { reviewer.ws.close(1000); }
   });
 
   it("caps reviewers per link", async () => {

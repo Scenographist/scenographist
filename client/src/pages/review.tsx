@@ -258,7 +258,7 @@ function ReviewView({
       };
       ws.onclose = (e) => {
         if (closed) return;
-        if (e.code === 4403) onRefused({ status: 410, message: "This review link has been revoked" });
+        if (e.code === 4403) onRefused({ status: 410, message: e.reason || "This review link has been revoked" });
         else timer = setTimeout(connect, 2000);
       };
     };
