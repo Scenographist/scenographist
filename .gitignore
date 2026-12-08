@@ -18,3 +18,4 @@ gpu/sam3d/.env*
 gpu/sam3d/signed-job*.json
 gpu/sam3d/evidence/
 sam3d-build-records/
+/export-fixtures/

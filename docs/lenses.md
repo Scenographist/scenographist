@@ -118,8 +118,11 @@ The MVR was checked with independent readers, not only with this code:
 [pymvr](https://pypi.org/project/pymvr/) 1.0.7 reads a generated file as MVR
 1.6 with every fixture, and its fixture IDs, modes, universes and addresses
 match the patch table; [pygdtf](https://pypi.org/project/pygdtf/) 1.4.5 loads
-each bundled GDTF with its DMX modes and geometry. Neither is a dependency; a
-check in a real console or visualiser is still worth doing before release.
+each bundled GDTF with its DMX modes and geometry. Both now run in CI (job
+`export-parsers`, see `docs/handoff-packages.md`), which also checks that the
+profile's beam points at its focus and the moving head hangs level along the
+bar. They are not runtime dependencies; a check in a real console or
+visualiser is still worth doing before release.
 
 ## Games lens (#17): Blockout mode
 

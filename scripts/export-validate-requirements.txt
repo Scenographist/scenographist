@@ -1,0 +1,8 @@
+# Independent parsers for scripts/validate_exports.py (CI job "export-parsers").
+# Pinned to the versions the validator was written against.
+ezdxf==1.4.5
+ifcopenshell==0.9.0.post1
+pygdtf==1.4.5
+pygltflib==1.16.5
+pymvr==1.0.7
+usd-core==26.11
