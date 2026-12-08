@@ -18,8 +18,14 @@ The follow-up fixes these boundaries without changing contract2, shared scene
 schemas, coordinates, signed grants, price rows or provider clearance. Current
 local checks:37 deterministic CPU tests (Python3.9.6 existing environment),
 22 SAM Worker tests, all three TypeScript targets, shell syntax, diff checks
-and exact upstream AST pins passed. CI will verify Python3.11/hash lock and
-static BuildKit; neither is a full CUDA build or reconstruction.
+and exact upstream AST pins passed. [PR93](https://github.com/Scenographist/scenographist/pull/93)
+merged as 6d73941 after all seven PR CI jobs passed. Post-merge
+[main run48018592972](https://github.com/Scenographist/scenographist/actions/runs/48018592972)
+also passed all seven: 37 CPU tests on Python3.11/hash lock, 638 Worker / 160 client /
+3 security tests, all TypeScript targets/build/audit zero, static BuildKit and
+independent export/CAD/MVR checks, plus 33 Chromium cases/three intentional skips
+(6.7 min). The skips are two optional external assets and the opt-in hardware
+observation. Static BuildKit is not a full CUDA build or reconstruction.
 
 GPU verify mode now requires six owner-approved files and replays/compares
 hashed conda artifacts as well as the pip freeze. No approved GPU lock was
@@ -33,7 +39,8 @@ approved GPU lock, actual inference/quality/VRAM/latency/utilization evidence,
 host deployment/credentials, measured pricing and provider enablement. No
 compatible NVIDIA runtime or Docker daemon exists locally. No paid job,
 provisioning, gated acceptance, secrets exposure or false GPU result occurred.
-PR/CI evidence is added after publication. The earlier record below is history.
+The [issue31 evidence](https://github.com/Scenographist/scenographist/issues/31#issuecomment-7510593389)
+records the external checks still outstanding. The earlier record below is history.
 
 ## Previous implementation record
 

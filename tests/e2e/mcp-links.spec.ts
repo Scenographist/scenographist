@@ -27,9 +27,19 @@ test('MCP token activity, live Studio moves and revocation stay truthful across 
   const minted = await context.request.post('/api/tokens', { data: { label: 'HTTP fixture only', clientKind: 'blender', sceneId: scene.id } });
   expect(minted.status()).toBe(201);
   const credential = await minted.json();
+  // Unsupported HTTP revisions must not execute a valid scene edit. This is
+  // an actual local HTTP request, not a native receiving-application test.
+  const unsupported = await context.request.post('/api/mcp', {
+    headers: { Authorization: `Bearer ${credential.token}`, 'MCP-Protocol-Version': '2026-07-28' },
+    data: { jsonrpc: '2.0', id: 'unsupported', method: 'tools/call', params: {
+      name: 'move', arguments: { sceneId: scene.id, id: 'platform', position: { x: 3, y: 1, z: 0 } },
+    } },
+  });
+  expect(unsupported.status()).toBe(400);
+  expect(await (await context.request.get(`/api/scenes/${scene.id}`)).json()).toEqual(scene);
   let rpcId = 0;
   async function rpc(method: string, params: unknown) {
-    return context.request.post('/api/mcp', { headers: { Authorization: `Bearer ${credential.token}` }, data: { jsonrpc: '2.0', id: ++rpcId, method, params } });
+    return context.request.post('/api/mcp', { headers: { Authorization: `Bearer ${credential.token}`, 'MCP-Protocol-Version': '2025-06-18' }, data: { jsonrpc: '2.0', id: ++rpcId, method, params } });
   }
   // This is an actual HTTP client fixture, not proof of a Blender installation.
   row = await liveTab();
