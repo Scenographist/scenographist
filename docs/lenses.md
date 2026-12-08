@@ -98,28 +98,25 @@ default acting area is the stage bounds inset by 0.5 m.
 - Pool diameter is `2 · throw · tan(beam / 2)`.
 
 Exports: ground plan PDF at 1:50 with centre line (CL) and setting line (SL),
-centre-line section PDF at 1:50, and an MVR 1.6 file. The MVR is a ZIP with
-`GeneralSceneDescription.xml` and one `.gdtf` file per fixture type at the
-root. Each fixture has `FixtureID`, `FixtureIDNumeric` and `UnitNumber`;
-matrices are in mm, Z up; `Address` is the absolute DMX address with
-`break="0"`.
+centre-line section PDF at 1:50, and MVR 1.6. Source world-space positions and
+ZYX mounting rotations are converted to right-handed Z-up/mm. Nested grouping
+uses parent-relative matrices without reapplying source parent transforms.
+Stable UUIDs support repeat exports; FixtureID/Numeric and UnitNumber use the
+channel. Generic GDTF profiles are separated by type/beam angle and labelled
+visual only; source provenance is retained separately. Invalid patches fail
+before export jobs are queued.
 
-Orientation: a matrix's `{u}{v}{w}` are where the fixture's own X, Y and Z
-point, and a GDTF beam leaves along the fixture's -Z.
-- A profile, fresnel or wash is aimed by turning its body. Its -Z points at
-  its focus point, and its X stays along the bar as far as the aim allows.
-- A moving head hangs straight down and takes the bar's turn about the
-  vertical. It reaches its focus by pan and tilt: the `FocusPoint` holds the
-  target, and `UserData > Aim` records the pan and tilt in degrees (tilt 0 is
-  straight down).
-- A fixture without a bar uses its own turn about the vertical.
+Beam aim reuses the focus-basis helpers from #55 through an MVR Beam
+Alignment, expressed in the full mounting frame. Mounting matrices retain the
+stored pitch, yaw and roll; the beam direction and FocusPoint retain the focus.
+Moving-head pan/tilt in root UserData is a yaw-only diagnostic, not DMX or a
+replacement for a manufacturer profile.
 
-The MVR was checked with independent readers, not only with this code:
-[pymvr](https://pypi.org/project/pymvr/) 1.0.7 reads a generated file as MVR
-1.6 with every fixture, and its fixture IDs, modes, universes and addresses
-match the patch table; [pygdtf](https://pypi.org/project/pygdtf/) 1.4.5 loads
-each bundled GDTF with its DMX modes and geometry. Neither is a dependency; a
-check in a real console or visualiser is still worth doing before release.
+The [S08 validation record](s08-mvr-validation.md) documents the five-rig corpus,
+independent pymvr/pygdtf checks in CI and the real local package/direct-download
+regression. No actual Vectorworks, grandMA3, Capture, Depence or Lightwright
+import was available. These application acceptance checks remain open; valid
+archives/readers alone do not establish product compatibility.
 
 ## Games lens (#17): Blockout mode
 

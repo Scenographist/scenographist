@@ -5,7 +5,6 @@ import { footprint } from "../lens/geometry";
 import { cameraOptics, frustumCorners } from "../lens/film/optics";
 import { filmSettings, type CameraParams } from "../lens/film/schema";
 import type { FixtureParams, LightingPositionParams } from "../lens/stage/schema";
-import { fixtureOnBar } from "../lens/stage/sightlines";
 import { sectionCut } from "../lens/arch/plan";
 import { drawingPdf, provenanceMark, tablePdf, type Shape } from "./drawing";
 
@@ -121,10 +120,9 @@ export function stagePlanShapes(scene: Scene): Shape[] {
     { type: "text", at: { x: w, y: -sl + 0.1 }, text: "SL", size: 8 },
   ];
   const bars = new Map(scene.objects.filter((o) => o.kind === "lighting_position").map((o) => [o.id, o]));
-  for (const f of scene.objects.filter((o) => o.kind === "fixture")) {
+  for (const f of scene.objects.filter((o) => o.kind === "fixture" && o.visible)) {
     const p = f.params as FixtureParams;
-    const bar = p.positionId ? bars.get(p.positionId) : undefined;
-    const at = bar ? fixtureOnBar(bar, p.offset) : f.position;
+    const at = f.position;
     const r = 0.15;
     shapes.push(
       { type: "poly", points: [{ x: at.x - r, y: -at.z - r }, { x: at.x + r, y: -at.z - r }, { x: at.x + r, y: -at.z + r }, { x: at.x - r, y: -at.z + r }], closed: true },

@@ -232,10 +232,10 @@ const planUuid = () => `00000000-0000-4000-8000-${(planUuidN++).toString(16).toU
 pure("stage-mvr", ["stage"], [
   {
     path: "stage/rig.mvr",
-    when: (s) => s.objects.some((o) => o.kind === "fixture"),
+    when: (s) => s.objects.some((o) => o.kind === "fixture" && o.visible),
     write: (s) => rigMvr(s),
     size: (s) => rigMvr(s, { uuid: planUuid }).byteLength,
-    fidelity: visibleMark,
+    fidelity: () => "visual_only",
   },
 ]);
 pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);

@@ -52,9 +52,10 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
   await page.route('https://**/*', (route) => route.abort());
+  const assetOrigin = new URL(info.project.use.baseURL!).origin;
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (['http:', 'https:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:4180' && !['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)) external.push(request.url());
+    if (['http:', 'https:'].includes(url.protocol) && url.origin !== assetOrigin && !['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)) external.push(request.url());
   });
   // Observe native workers/bitmaps, without modifying the production loader.
   await page.addInitScript(() => {

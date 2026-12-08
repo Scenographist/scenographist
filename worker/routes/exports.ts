@@ -12,7 +12,8 @@ import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene, sceneRequest } from "../services/scene";
 import { id, now } from "../lib/ids";
-import { notFound } from "../lib/errors";
+import { badRequest, notFound } from "../lib/errors";
+import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
 import { loadExtras, planPackage } from "../services/export/manifest";
 import { markHandedOff } from "../services/export/handler";
 import { PACK_KINDS, type PackKind } from "../services/export/registry";
@@ -49,6 +50,13 @@ async function snapshot(env: Env, userId: string, sceneId: string, takeId?: stri
 async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typeof exportRequestSchema>) {
   await ownedScene(env.DB, sceneId, userId);
   const scene = await snapshot(env, userId, sceneId, body.options.takeId);
+  if (body.kind === "stage") {
+    try { inspectRig(scene); }
+    catch (error) {
+      if (error instanceof MvrValidationError) throw badRequest(error.message);
+      throw error;
+    }
+  }
   const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene }, body.kind);
   return { scene, plan: planPackage(scene, body.kind, extras) };
 }

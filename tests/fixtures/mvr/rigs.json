@@ -1,0 +1,1144 @@
+[
+  {
+    "id": "theatre",
+    "title": "Theatre: front-of-house bridge, crossed profiles and backlight",
+    "scene": {
+      "id": "mvr-theatre",
+      "projectId": "interop",
+      "title": "Theatre: front-of-house bridge, crossed profiles and backlight",
+      "discipline": "stage",
+      "bounds": {
+        "width": 40,
+        "depth": 30,
+        "height": 20
+      },
+      "revision": 1,
+      "settings": {},
+      "objects": [
+        {
+          "id": "rig",
+          "parentId": null,
+          "name": "Rig & house <theatre>",
+          "group": "lights",
+          "role": "",
+          "kind": "box",
+          "params": {},
+          "position": {
+            "x": 1,
+            "y": 2,
+            "z": -1
+          },
+          "rotation": {
+            "x": 15,
+            "y": -25,
+            "z": 35
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "bar",
+          "parentId": "rig",
+          "name": "bar",
+          "group": "lights",
+          "role": "",
+          "kind": "lighting_position",
+          "params": {
+            "type": "truss",
+            "label": "LX1",
+            "length": 8,
+            "height": 8
+          },
+          "position": {
+            "x": -6,
+            "y": 8,
+            "z": -3
+          },
+          "rotation": {
+            "x": 10,
+            "y": 30,
+            "z": -5
+          },
+          "size": {
+            "width": 8,
+            "depth": 0.3,
+            "height": 0.3
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-0",
+          "parentId": "bar",
+          "name": "theatre profile 1",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "profile",
+            "mode": "Generic 1ch",
+            "channel": 1,
+            "universe": 1,
+            "address": 1,
+            "colour": "#ffffff",
+            "purpose": "key",
+            "positionId": "bar",
+            "offset": 2,
+            "focus": {
+              "x": -1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": -8,
+            "y": 7.75,
+            "z": -3
+          },
+          "rotation": {
+            "x": 10,
+            "y": 30,
+            "z": -5
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "parentId": "bar",
+          "name": "theatre moving head 2",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "moving head",
+            "mode": "Generic 3ch",
+            "channel": 2,
+            "universe": 1,
+            "address": 510,
+            "colour": "#ffffff",
+            "purpose": "wash",
+            "positionId": "bar",
+            "offset": 4,
+            "focus": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": -6,
+            "y": 7.75,
+            "z": -2.5
+          },
+          "rotation": {
+            "x": 27,
+            "y": 7,
+            "z": 26
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "parentId": "rig",
+          "name": "theatre profile 3",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "profile",
+            "mode": "Generic 1ch",
+            "channel": 3,
+            "universe": 2,
+            "address": 1,
+            "colour": "#10e6c2",
+            "purpose": "back",
+            "positionId": "bar",
+            "offset": 6,
+            "focus": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 36
+          },
+          "position": {
+            "x": -4,
+            "y": 7.75,
+            "z": -2
+          },
+          "rotation": {
+            "x": 44,
+            "y": -16,
+            "z": 57
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "visual only"
+        }
+      ]
+    }
+  },
+  {
+    "id": "concert",
+    "title": "Concert: rotated flown truss and moving-head wash",
+    "scene": {
+      "id": "mvr-concert",
+      "projectId": "interop",
+      "title": "Concert: rotated flown truss and moving-head wash",
+      "discipline": "stage",
+      "bounds": {
+        "width": 40,
+        "depth": 30,
+        "height": 20
+      },
+      "revision": 1,
+      "settings": {},
+      "objects": [
+        {
+          "id": "rig",
+          "parentId": null,
+          "name": "Rig & house <concert>",
+          "group": "lights",
+          "role": "",
+          "kind": "box",
+          "params": {},
+          "position": {
+            "x": 1,
+            "y": 2,
+            "z": -1
+          },
+          "rotation": {
+            "x": 15,
+            "y": -25,
+            "z": 35
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "bar",
+          "parentId": "rig",
+          "name": "bar",
+          "group": "lights",
+          "role": "",
+          "kind": "lighting_position",
+          "params": {
+            "type": "truss",
+            "label": "LX1",
+            "length": 8,
+            "height": 10
+          },
+          "position": {
+            "x": 4,
+            "y": 10,
+            "z": 2
+          },
+          "rotation": {
+            "x": -20,
+            "y": 45,
+            "z": 15
+          },
+          "size": {
+            "width": 8,
+            "depth": 0.3,
+            "height": 0.3
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-0",
+          "parentId": "bar",
+          "name": "concert moving head 1",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "moving head",
+            "mode": "Generic 3ch",
+            "channel": 1,
+            "universe": 1,
+            "address": 1,
+            "colour": "#ffffff",
+            "purpose": "key",
+            "positionId": "bar",
+            "offset": 2,
+            "focus": {
+              "x": -1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 18
+          },
+          "position": {
+            "x": 2,
+            "y": 9.75,
+            "z": 2
+          },
+          "rotation": {
+            "x": -20,
+            "y": 45,
+            "z": 15
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "parentId": "bar",
+          "name": "concert moving head 2",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "moving head",
+            "mode": "Generic 3ch",
+            "channel": 2,
+            "universe": 1,
+            "address": 510,
+            "colour": "#ffffff",
+            "purpose": "wash",
+            "positionId": "bar",
+            "offset": 4,
+            "focus": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": 4,
+            "y": 9.75,
+            "z": 2.5
+          },
+          "rotation": {
+            "x": -3,
+            "y": 22,
+            "z": 46
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "parentId": "rig",
+          "name": "concert wash 3",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "wash",
+            "mode": "Generic 1ch",
+            "channel": 3,
+            "universe": 2,
+            "address": 1,
+            "colour": "#10e6c2",
+            "purpose": "back",
+            "positionId": "bar",
+            "offset": 6,
+            "focus": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 36
+          },
+          "position": {
+            "x": 6,
+            "y": 9.75,
+            "z": 3
+          },
+          "rotation": {
+            "x": 14,
+            "y": -1,
+            "z": 77
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "visual only"
+        }
+      ]
+    }
+  },
+  {
+    "id": "immersive",
+    "title": "Immersive exhibition: room groups and low-angle crosslight",
+    "scene": {
+      "id": "mvr-immersive",
+      "projectId": "interop",
+      "title": "Immersive exhibition: room groups and low-angle crosslight",
+      "discipline": "stage",
+      "bounds": {
+        "width": 40,
+        "depth": 30,
+        "height": 20
+      },
+      "revision": 1,
+      "settings": {},
+      "objects": [
+        {
+          "id": "rig",
+          "parentId": null,
+          "name": "Rig & house <immersive>",
+          "group": "lights",
+          "role": "",
+          "kind": "box",
+          "params": {},
+          "position": {
+            "x": 1,
+            "y": 2,
+            "z": -1
+          },
+          "rotation": {
+            "x": 15,
+            "y": -25,
+            "z": 35
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "bar",
+          "parentId": "rig",
+          "name": "bar",
+          "group": "lights",
+          "role": "",
+          "kind": "lighting_position",
+          "params": {
+            "type": "truss",
+            "label": "LX1",
+            "length": 8,
+            "height": 3
+          },
+          "position": {
+            "x": -3,
+            "y": 3,
+            "z": 5
+          },
+          "rotation": {
+            "x": 35,
+            "y": -60,
+            "z": 20
+          },
+          "size": {
+            "width": 8,
+            "depth": 0.3,
+            "height": 0.3
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-0",
+          "parentId": "bar",
+          "name": "immersive wash 1",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "wash",
+            "mode": "Generic 1ch",
+            "channel": 1,
+            "universe": 1,
+            "address": 1,
+            "colour": "#ffffff",
+            "purpose": "key",
+            "positionId": "bar",
+            "offset": 2,
+            "focus": {
+              "x": -1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": -5,
+            "y": 2.75,
+            "z": 5
+          },
+          "rotation": {
+            "x": 35,
+            "y": -60,
+            "z": 20
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "parentId": "bar",
+          "name": "immersive fresnel 2",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "fresnel",
+            "mode": "Generic 1ch",
+            "channel": 2,
+            "universe": 1,
+            "address": 510,
+            "colour": "#ffffff",
+            "purpose": "wash",
+            "positionId": "bar",
+            "offset": 4,
+            "focus": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": -3,
+            "y": 2.75,
+            "z": 5.5
+          },
+          "rotation": {
+            "x": 52,
+            "y": -83,
+            "z": 51
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "parentId": "rig",
+          "name": "immersive profile 3",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "profile",
+            "mode": "Generic 1ch",
+            "channel": 3,
+            "universe": 2,
+            "address": 1,
+            "colour": "#10e6c2",
+            "purpose": "back",
+            "positionId": "bar",
+            "offset": 6,
+            "focus": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 36
+          },
+          "position": {
+            "x": -1,
+            "y": 2.75,
+            "z": 6
+          },
+          "rotation": {
+            "x": 69,
+            "y": -106,
+            "z": 82
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "visual only"
+        }
+      ]
+    }
+  },
+  {
+    "id": "architectural",
+    "title": "Architectural installation: facade and grazing fixtures",
+    "scene": {
+      "id": "mvr-architectural",
+      "projectId": "interop",
+      "title": "Architectural installation: facade and grazing fixtures",
+      "discipline": "architecture",
+      "bounds": {
+        "width": 40,
+        "depth": 30,
+        "height": 20
+      },
+      "revision": 1,
+      "settings": {
+        "lens-arch": {
+          "units": "imperial",
+          "minRouteWidth": 0.9,
+          "clearances": {},
+          "sun": null
+        }
+      },
+      "objects": [
+        {
+          "id": "rig",
+          "parentId": null,
+          "name": "Rig & house <architectural>",
+          "group": "lights",
+          "role": "",
+          "kind": "box",
+          "params": {},
+          "position": {
+            "x": 1,
+            "y": 2,
+            "z": -1
+          },
+          "rotation": {
+            "x": 15,
+            "y": -25,
+            "z": 35
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "bar",
+          "parentId": "rig",
+          "name": "bar",
+          "group": "lights",
+          "role": "",
+          "kind": "lighting_position",
+          "params": {
+            "type": "truss",
+            "label": "LX1",
+            "length": 8,
+            "height": 6.096
+          },
+          "position": {
+            "x": 0.3048,
+            "y": 6.096,
+            "z": -1.2192
+          },
+          "rotation": {
+            "x": 0,
+            "y": 90,
+            "z": 15
+          },
+          "size": {
+            "width": 8,
+            "depth": 0.3,
+            "height": 0.3
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-0",
+          "parentId": "bar",
+          "name": "architectural wash 1",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "wash",
+            "mode": "Generic 1ch",
+            "channel": 1,
+            "universe": 1,
+            "address": 1,
+            "colour": "#ffffff",
+            "purpose": "key",
+            "positionId": "bar",
+            "offset": 2,
+            "focus": {
+              "x": -1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": -1.6952,
+            "y": 5.846,
+            "z": -1.2192
+          },
+          "rotation": {
+            "x": 0,
+            "y": 90,
+            "z": 15
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "parentId": "bar",
+          "name": "architectural profile 2",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "profile",
+            "mode": "Generic 1ch",
+            "channel": 2,
+            "universe": 1,
+            "address": 510,
+            "colour": "#ffffff",
+            "purpose": "wash",
+            "positionId": "bar",
+            "offset": 4,
+            "focus": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": 0.30479999999999996,
+            "y": 5.846,
+            "z": -0.7192000000000001
+          },
+          "rotation": {
+            "x": 17,
+            "y": 67,
+            "z": 46
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "parentId": "rig",
+          "name": "architectural fresnel 3",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "fresnel",
+            "mode": "Generic 1ch",
+            "channel": 3,
+            "universe": 2,
+            "address": 1,
+            "colour": "#10e6c2",
+            "purpose": "back",
+            "positionId": "bar",
+            "offset": 6,
+            "focus": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 36
+          },
+          "position": {
+            "x": 2.3048,
+            "y": 5.846,
+            "z": -0.21920000000000006
+          },
+          "rotation": {
+            "x": 34,
+            "y": 44,
+            "z": 77
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "visual only"
+        }
+      ]
+    }
+  },
+  {
+    "id": "virtual-production",
+    "title": "Virtual production: volume ceiling, key and practical light",
+    "scene": {
+      "id": "mvr-virtual-production",
+      "projectId": "interop",
+      "title": "Virtual production: volume ceiling, key and practical light",
+      "discipline": "film",
+      "bounds": {
+        "width": 40,
+        "depth": 30,
+        "height": 20
+      },
+      "revision": 1,
+      "settings": {},
+      "objects": [
+        {
+          "id": "rig",
+          "parentId": null,
+          "name": "Rig & house <virtual-production>",
+          "group": "lights",
+          "role": "",
+          "kind": "box",
+          "params": {},
+          "position": {
+            "x": 1,
+            "y": 2,
+            "z": -1
+          },
+          "rotation": {
+            "x": 15,
+            "y": -25,
+            "z": 35
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "bar",
+          "parentId": "rig",
+          "name": "bar",
+          "group": "lights",
+          "role": "",
+          "kind": "lighting_position",
+          "params": {
+            "type": "truss",
+            "label": "LX1",
+            "length": 8,
+            "height": 5
+          },
+          "position": {
+            "x": 5,
+            "y": 5,
+            "z": -4
+          },
+          "rotation": {
+            "x": -30,
+            "y": 15,
+            "z": 60
+          },
+          "size": {
+            "width": 8,
+            "depth": 0.3,
+            "height": 0.3
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-0",
+          "parentId": "bar",
+          "name": "virtual-production fresnel 1",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "fresnel",
+            "mode": "Generic 1ch",
+            "channel": 1,
+            "universe": 1,
+            "address": 1,
+            "colour": "#ffffff",
+            "purpose": "key",
+            "positionId": "bar",
+            "offset": 2,
+            "focus": {
+              "x": -1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": 3,
+            "y": 4.75,
+            "z": -4
+          },
+          "rotation": {
+            "x": -30,
+            "y": 15,
+            "z": 60
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "parentId": "bar",
+          "name": "virtual-production wash 2",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "wash",
+            "mode": "Generic 1ch",
+            "channel": 2,
+            "universe": 1,
+            "address": 510,
+            "colour": "#ffffff",
+            "purpose": "wash",
+            "positionId": "bar",
+            "offset": 4,
+            "focus": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 26
+          },
+          "position": {
+            "x": 5,
+            "y": 4.75,
+            "z": -3.5
+          },
+          "rotation": {
+            "x": -13,
+            "y": -8,
+            "z": 91
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "parentId": "rig",
+          "name": "virtual-production moving head 3",
+          "group": "lights",
+          "role": "",
+          "kind": "fixture",
+          "params": {
+            "type": "moving head",
+            "mode": "Generic 3ch",
+            "channel": 3,
+            "universe": 2,
+            "address": 1,
+            "colour": "#10e6c2",
+            "purpose": "back",
+            "positionId": "bar",
+            "offset": 6,
+            "focus": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "beamAngle": 36
+          },
+          "position": {
+            "x": 7,
+            "y": 4.75,
+            "z": -3
+          },
+          "rotation": {
+            "x": 4,
+            "y": -31,
+            "z": 122
+          },
+          "size": {
+            "width": 1,
+            "depth": 1,
+            "height": 1
+          },
+          "status": "final",
+          "asset": null,
+          "material": null,
+          "notes": null,
+          "visible": true,
+          "locked": false,
+          "provenance": "visual only"
+        }
+      ]
+    }
+  }
+]

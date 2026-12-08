@@ -9,6 +9,22 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  mvr-interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: python -m pip install --require-hashes -r scripts/mvr/requirements.txt
+      - run: node --import tsx scripts/mvr/generate.ts test-results/mvr
+      - run: python scripts/mvr/verify.py test-results/mvr --self-test
   validate:
     runs-on: ubuntu-latest
     steps:
