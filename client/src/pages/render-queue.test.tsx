@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { CommandPalette } from "@/components/command-palette";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
+import { Toaster } from "@/components/ui/toaster";
 import RenderQueue from "./render-queue";
 
 // cmdk measures its list; jsdom has neither API.
@@ -505,6 +506,30 @@ it("#159: Cancel in the detail panel is a keyboard-reachable button that asks fo
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel job" }));
   await waitFor(() => expect(cancelled).toEqual(["POST"]));
   expect(calls.some((c) => c.url === "/api/jobs/queu-0001/cancel" && c.method === "POST")).toBe(true);
+});
+
+it("#159: a refused cancel shows a destructive \"Cancel refused\" toast with the server message", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "queu-0002", objectName: "Desk", status: "queued" })])], { active: false }),
+    "/api/generate/jobs/queu-0002/detail": detail({ id: "queu-0002" }),
+    "/api/jobs/queu-0002/cancel": () =>
+      new Response(JSON.stringify({ error: "A succeeded job cannot be cancelled" }), { status: 409 }),
+  });
+  withClient(
+    <>
+      <RenderQueue />
+      <Toaster />
+    </>,
+  );
+  await openCollapsed("queu-000");
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel job" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel job" }));
+  const title = await screen.findByText("Cancel refused");
+  expect(screen.queryByText("Retry refused")).toBeNull();
+  const toast = title.closest("li")!;
+  expect(toast.className.split(" ")).toContain("destructive");
+  expect(toast.textContent).toContain("A succeeded job cannot be cancelled");
+  expect(calls.some((c) => c.url === "/api/jobs/queu-0002/cancel" && c.method === "POST")).toBe(true);
 });
 
 it("#159: a running job in the detail panel offers Cancel; a succeeded one does not", async () => {

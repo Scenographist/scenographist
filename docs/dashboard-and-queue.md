@@ -121,10 +121,16 @@ those three statuses, so other rows answer exactly as before.
   the provider task best effort. The queue consumer, the poller and every
   settle path act only on queued or running rows, so cancelled work is
   skipped and never overwritten.
-- Credits: a job no provider accepted (`provider_job_id` is null) never
-  started, so its recorded quote is released (`cost_credits` set to null) and
-  usage never counts it. A running job a provider already accepted keeps its
-  quote; whether the provider charges for a stopped task is the provider's.
+- Credits: a queued job never started, so its recorded quote is released
+  (`cost_credits` set to null) and usage never counts it. A running job keeps
+  its quote, even before `provider_job_id` is written: the consumer may have a
+  paid submission in flight. The consumer releases that quote only when it
+  knows nothing reached the provider (cancelled before the call, input
+  preparation failed, or the provider explicitly refused the submission). If
+  the provider accepted it after the cancel, the consumer records
+  `provider_job_id` on the cancelled row for reconciliation and asks the
+  provider to stop the task, best effort. Whether the provider charges for a
+  stopped task is the provider's.
 - Nothing in this change sets `blocked` or `interrupted` yet; the queue
   filters, labels (warning intent), reasons and retry rules are ready for the
   code paths that will.

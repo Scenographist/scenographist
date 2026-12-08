@@ -821,7 +821,7 @@ export default function RenderQueue() {
             <AlertDialogDescription asChild>
               {confirm?.action === "cancel" ? (
                 <div>
-                  The job stops and cannot be retried. A job no provider has accepted yet records no credits; a running provider task is stopped where the provider allows it.
+                  The job stops and cannot be retried. A queued job records no credits; a running job keeps its recorded quote, and its provider task is stopped where the provider allows it.
                 </div>
               ) : (
                 <div>

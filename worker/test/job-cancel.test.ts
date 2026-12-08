@@ -10,6 +10,7 @@ import { registerAdapter, type TaskState } from "../services/adapters";
 import { handleGenerationBatch, startJob, type GenerationMessage } from "../queue";
 import type { GenerationJob } from "../../shared/dress";
 import type { JobDetail, JobTree } from "../../shared/schema";
+import { ApiError } from "../lib/errors";
 
 let owner: TestUser, other: TestUser;
 const cancel = (user: TestUser, id: string, body?: unknown) =>
@@ -144,5 +145,52 @@ describe("queue consumer", () => {
     expect(messages).toEqual([]);
     expect(start).not.toHaveBeenCalled();
     expect(await row(job.id)).toMatchObject({ status: "cancelled", cost_credits: null });
+  });
+  const quote = 25;
+  it("keeps the quote and records the provider task when cancel lands while the paid submission is in flight", async () => {
+    let release!: (task: TaskState) => void;
+    let entered!: () => void;
+    const inStart = new Promise<void>((r) => (entered = r));
+    start.mockImplementation(async () => {
+      // A priced job: give the claimed row a recorded quote (unpriced prompt
+      // jobs pass the dispatch quote check only with NULL).
+      await env.DB.prepare("UPDATE generation_jobs SET cost_credits = ? WHERE status = 'running' AND provider_job_id IS NULL").bind(quote).run();
+      entered();
+      return new Promise<TaskState>((r) => (release = r));
+    });
+    const providerCancel = vi.fn(async () => undefined);
+    restore();
+    restore = registerAdapter({ kind: "prompt", provider: "tripo", secret: "TRIPO_API_KEY", start, cancel: providerCancel, poll: async () => ({ status: "running", progress: 0 }) });
+    const job = await insertJob(env, { userId: owner.id, request: { kind: "prompt", provider: "tripo", userId: owner.id, prompt: "mock" } });
+    const running = startJob(messages[0], env);
+    await inStart;
+    expect((await cancel(owner, job.id)).status).toBe(200);
+    // The claim already made the row running: the quote is not released.
+    expect(await row(job.id)).toMatchObject({ status: "cancelled", cost_credits: quote });
+    release({ taskId: "remote-late", stage: "model", quality: null });
+    expect(await running).toBe("skipped");
+    const stored = await env.DB.prepare("SELECT status, provider_job_id, cost_credits FROM generation_jobs WHERE id = ?").bind(job.id).first();
+    expect(stored).toEqual({ status: "cancelled", provider_job_id: "remote-late", cost_credits: quote });
+    expect(providerCancel).toHaveBeenCalledOnce();
+  });
+  it("releases the quote when the provider explicitly refuses a submission cancelled in flight", async () => {
+    let reject!: (e: unknown) => void;
+    let entered!: () => void;
+    const inStart = new Promise<void>((r) => (entered = r));
+    start.mockImplementation(async () => {
+      // A priced job: give the claimed row a recorded quote (unpriced prompt
+      // jobs pass the dispatch quote check only with NULL).
+      await env.DB.prepare("UPDATE generation_jobs SET cost_credits = ? WHERE status = 'running' AND provider_job_id IS NULL").bind(quote).run();
+      entered();
+      return new Promise<TaskState>((_, r) => (reject = r));
+    });
+    const job = await insertJob(env, { userId: owner.id, request: { kind: "prompt", provider: "tripo", userId: owner.id, prompt: "mock" } });
+    const running = startJob(messages[0], env);
+    await inStart;
+    expect((await cancel(owner, job.id)).status).toBe(200);
+    reject(new ApiError(400, "Prompt refused"));
+    await expect(running).rejects.toMatchObject({ status: 400 });
+    const stored = await env.DB.prepare("SELECT status, provider_job_id, cost_credits FROM generation_jobs WHERE id = ?").bind(job.id).first();
+    expect(stored).toEqual({ status: "cancelled", provider_job_id: null, cost_credits: null });
   });
 });
