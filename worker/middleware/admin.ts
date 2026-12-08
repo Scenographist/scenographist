@@ -10,7 +10,7 @@ export function isAdminPath(path: string) {
 
 /** Re-evaluated against D1 on every request, never inferred from users.auth_provider. */
 export const requireSuperAdmin = createMiddleware<AppEnv>(async(c,next) => {
-  c.set("adminAudit",{correlationId:crypto.randomUUID(),action:"admin.access",target:null,reason:"session_required"});
+  c.set("adminAudit",{correlationId:c.res.headers.get("X-Correlation-Id") ?? crypto.randomUUID(),action:"admin.access",target:null,reason:"session_required"});
   c.header("X-Correlation-Id",c.get("adminAudit").correlationId);
   try {
     const session=await getSessionIdentity(c);

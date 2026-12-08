@@ -1,5 +1,8 @@
 /** Synthetic identities only. No live OAuth, operator identity or provisioning. */
 import { env } from 'cloudflare:test';
+import { Hono } from 'hono';
+import type { AppEnv } from '../env';
+import { createApp } from '../index';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { request, requestAs, registerUser, resetDatabase, json, type TestUser } from './helpers';
 import { hashToken, SESSION_COOKIE } from '../auth/session';
@@ -268,4 +271,14 @@ it('keeps callback credentials, address and bootstrap digest out of responses, l
   const output=JSON.stringify({response:await response.text(),account:await account.text(),takeList,
     audit:(await env.DB.prepare('SELECT * FROM admin_audit').all()).results,logs:logs.map(spy=>spy.mock.calls)});
   for(const sensitive of [seedEmail,digest,'synthetic-access-token','synthetic-secret'])expect(output).not.toContain(sensitive);
+});
+
+it('reuses only an outer server response correlation for the audit boundary',async()=>{
+  const admin=await first(),id=crypto.randomUUID();
+  const outer=new Hono<AppEnv>();
+  outer.use('*',async(c,next)=>{c.header('X-Correlation-Id',id);await next();});
+  outer.route('/',createApp());
+  const response=await audited(async()=>outer.fetch(new Request('https://example.com/api/admin/session',{headers:{Cookie:admin.cookie,'X-Correlation-Id':'untrusted-request-value'}}),env),200);
+  expect(response.headers.get('X-Correlation-Id')).toBe(id);
+  expect(await env.DB.prepare('SELECT count(*) n FROM admin_audit WHERE correlation_id=?').bind(id).first()).toEqual({n:1});
 });
