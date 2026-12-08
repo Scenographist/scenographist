@@ -14,9 +14,10 @@ merged and preserved. #74 retains the original #58, #60, #61, #62 and #64 commit
 GitHub marked those PRs merged automatically. #59 is also merged. No unmerged
 branch was deleted and no active session's worktree was changed.
 
-Security #75 and design acceptance #76 are the final focused follow-ups. Their
-merge/CI status is recorded in the accompanying #2 issue update; this document
-does not infer completion merely from an open PR.
+Security #75 and design acceptance #76 merged after all seven CI jobs passed.
+A separate build/test dependency follow-up removes the remaining development-tree
+advisories and checks the full dependency tree in CI. Its final merge/CI status
+is recorded in the accompanying #2 issue update; an open PR is not completion.
 
 | Area / original issues | Verified engineering | Remaining acceptance boundary |
 | --- | --- | --- |
@@ -64,6 +65,7 @@ D1 records full migration filenames; renaming applied files could reapply them.
 | #75 local patched dependencies | 622 Worker and 135 client tests, all TypeScript targets, three Node security smoke cases and production build passed |
 | #75 local complete Chromium | 30 passed / two optional original-provider tests skipped (1.8 minutes) |
 | Production dependency audit | 29 initial findings → 10 after compatible updates → zero after targeted patches; dated registry result, not an application-security guarantee |
+| Full dependency audit follow-up | 14 development-tree findings after production cleanup → zero after compatible lock updates and scoped patches; preserves Worker test-pool API and runtimes |
 | Independent formats | pymvr/pygdtf, ezdxf, ifcopenshell, usd-core and pygltflib: zero failures; five representative MVR rigs and injected orientation/unit regressions passed |
 | Independent custom STEP | OpenCascade 7.9.3.1.1: eight valid B-reps, expected solid/face counts, analytic volume and mm bounds; repeated in Linux CI |
 | Brief offline evaluation | Seven of seven authored recordings valid/dimension-consistent; zero live provider calls; live latency/failure rate remains unmeasured |
@@ -80,7 +82,7 @@ quality tests or physical-phone GPU evidence.
 ## Reproduction and next owner actions
 
 Use the lockfile and `npm ci`; run `npm run check`, `npm test`, `npm run build`,
-`npm run test:e2e`, `npm audit --omit=dev` and the security smoke command in
+`npm run test:e2e`, `npm audit` and the security smoke command in
 [dependency-security.md](dependency-security.md). CI also runs the independent
 export, MVR, custom CAD and SAM CPU/static-container checks. See
 [custom CAD](custom-cad.md), [World](world-layer.md), [SAM performance](../gpu/sam3d/PERFORMANCE.md),
