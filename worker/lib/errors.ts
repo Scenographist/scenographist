@@ -30,13 +30,21 @@ export const tooManyRequests = (message = "Too many requests. Please try again l
 export const serviceUnavailable = (message: string) => new ApiError(503, message);
 
 /**
+ * The JSON-RPC endpoint. Its bodies have a fixed shape that clients validate,
+ * so the correlation id is never added to them; the response header carries it.
+ */
+export const isJsonRpcPath = (pathname: string) =>
+  pathname === "/api/mcp" || pathname.startsWith("/api/mcp/");
+
+/**
  * Terminal error handler. Known ApiErrors keep their status and message;
  * everything else becomes an opaque 500.
  */
 export function onError(err: Error, c: Context): Response {
   // Set by the telemetry middleware (#127); absent on apps that do not mount it.
+  // JSON-RPC (/api/mcp) bodies keep their own shape; the header carries the id.
   const correlationId = c.get("correlationId") as string | undefined;
-  const trace = correlationId ? { correlationId } : {};
+  const trace = correlationId && !isJsonRpcPath(c.req.path) ? { correlationId } : {};
   if (err instanceof ApiError) {
     return c.json(
       { error: err.message, ...(err.details ? { details: err.details } : {}), ...trace },

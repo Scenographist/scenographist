@@ -71,10 +71,24 @@ async function sessionWith(user: TestUser, method: string | null, subject: strin
  * Sign in through the real Google routes with Google itself stubbed: the
  * token exchange and the userinfo call are answered locally.
  */
-async function googleSignIn(
-  testEnv: TestEnv,
-  profile: { sub: string; email?: string; email_verified?: boolean },
-) {
+type GoogleProfile = { sub: string; email?: string; email_verified?: boolean };
+
+async function googleSignIn(testEnv: TestEnv, profile: GoogleProfile) {
+  const res = await googleCallback(testEnv, profile);
+  const session = res.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  expect(res.headers.get("location")).toBe("/projects");
+  expect(session).toBeTruthy();
+  const user = await env.DB.prepare("SELECT id FROM users WHERE google_id = ?")
+    .bind(profile.sub)
+    .first<{ id: string }>();
+  return { id: user!.id, email: profile.email ?? "", cookie: session! } satisfies TestUser;
+}
+
+/** The Google callback's raw response, with Google itself stubbed. */
+async function googleCallback(testEnv: TestEnv, profile: GoogleProfile): Promise<Response> {
   const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}-${crypto.randomUUID()}`;
   const start = await app.fetch(
     new Request("https://example.com/api/auth/google", { headers: { "cf-connecting-ip": ip } }),
@@ -103,16 +117,7 @@ async function googleSignIn(
   );
   outbound.mockRestore();
   await flushTelemetry();
-  const session = res.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  expect(res.headers.get("location")).toBe("/projects");
-  expect(session).toBeTruthy();
-  const user = await env.DB.prepare("SELECT id FROM users WHERE google_id = ?")
-    .bind(profile.sub)
-    .first<{ id: string }>();
-  return { id: user!.id, email: profile.email ?? "", cookie: session! } satisfies TestUser;
+  return res;
 }
 
 async function googleEnv(extra: Record<string, string> = {}): Promise<TestEnv> {
@@ -591,6 +596,196 @@ describe("first-operator bootstrap", () => {
 });
 
 /* ---------------------------------------------------------------------------
+ * Review hardening: CSRF, atomic audit, usable grants, identity linking
+ * ------------------------------------------------------------------------ */
+
+/**
+ * Make every audit insert for `action` fail while `run` executes, standing in
+ * for an audit write that fails mid-operation. The trigger is test-only and
+ * dropped afterwards.
+ */
+async function withFailingAudit<T>(action: string, run: () => Promise<T>): Promise<T> {
+  await env.DB.prepare(
+    `CREATE TRIGGER test_admin_audit_fails BEFORE INSERT ON admin_audit
+     WHEN NEW.action = '${action}'
+     BEGIN SELECT RAISE(ABORT, 'stub: audit insert failed'); END`,
+  ).run();
+  try {
+    return await run();
+  } finally {
+    await env.DB.prepare("DROP TRIGGER IF EXISTS test_admin_audit_fails").run();
+  }
+}
+
+describe("admin CSRF guard", () => {
+  const grantBody = (userId: string) => JSON.stringify({ userId, reason: "On-call cover" });
+
+  it("refuses state-changing requests from another origin, without an origin, or without JSON", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const second = await googleSessionFor(await registerUser("second@example.test"), "sub-second");
+    const grants = () => count("SELECT COUNT(*) AS n FROM admin_grants");
+    const post = (headers: Record<string, string>, body = grantBody(second.id)) =>
+      requestAs(admin, "/api/admin/grants", { method: "POST", headers, body });
+
+    // A foreign origin: refused, nothing written.
+    for (const origin of ["https://attacker.example.test", "http://example.com", "https://example.com:8443", "null"]) {
+      const res = await post({ Origin: origin, "Content-Type": "application/json" });
+      expect(res.status, origin).toBe(403);
+    }
+    // No origin at all: refused.
+    expect((await post({ "Content-Type": "application/json" })).status).toBe(403);
+    expect(await grants()).toBe(1);
+    // Same origin, but a body a plain form could send: refused as unsupported.
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"])
+      expect((await post({ Origin: "https://example.com", "Content-Type": type })).status, type).toBe(415);
+    expect((await post({ Origin: "https://example.com" })).status).toBe(415);
+    expect(await grants()).toBe(1);
+    // None of those reached the grant code, so none left an audit row.
+    expect(await auditRows()).toBe(0);
+
+    // Revocation is guarded the same way.
+    const revoke = await requestAs(admin, `/api/admin/grants/${admin.id}/revoke`, {
+      method: "POST",
+      headers: { Origin: "https://attacker.example.test", "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "forged" }),
+    });
+    expect(revoke.status).toBe(403);
+
+    // The same request from this origin with a JSON body succeeds.
+    const ok = await post({ Origin: "https://example.com", "Content-Type": "application/json; charset=utf-8" });
+    expect(ok.status).toBe(201);
+    expect(await grants()).toBe(2);
+
+    // Reads are not affected.
+    expect((await requestAs(admin, "/api/admin/grants")).status).toBe(200);
+  });
+});
+
+describe("admin hardening", () => {
+  it("rolls a revocation back when its audit row cannot be written", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const second = await makeSuperAdmin(await registerUser("second@example.test"), "sub-second");
+
+    const res = await withFailingAudit("admin.revoke", () =>
+      requestAs(admin, `/api/admin/grants/${second.id}/revoke`, json("POST", { reason: "Cover ended" })),
+    );
+    expect(res.status).toBe(500);
+    // No privilege change without its audit row.
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL", second.id)).toBe(1);
+    expect(await auditRows("admin.revoke")).toBe(0);
+    expect((await requestAs(second, "/api/admin/overview")).status).toBe(200);
+
+    // With the audit working again the same revocation goes through, once.
+    const retried = await requestAs(admin, `/api/admin/grants/${second.id}/revoke`, json("POST", { reason: "Cover ended" }));
+    expect(retried.status).toBe(200);
+    expect(await auditRows("admin.revoke")).toBe(1);
+  });
+
+  it("creates no bootstrap grant when its audit row cannot be written", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const testEnv = await googleEnv();
+    // The sign-in itself still succeeds; only the grant is withheld.
+    const operator = await withFailingAudit("admin.bootstrap", () =>
+      googleSignIn(testEnv, { sub: "sub-operator", email: OPERATOR, email_verified: true }),
+    );
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants")).toBe(0);
+    expect(await auditRows()).toBe(0);
+    expect((await requestAs(operator, "/api/admin/overview")).status).toBe(403);
+
+    // Nothing was left behind that blocks a later, working bootstrap.
+    const again = await googleSignIn(testEnv, { sub: "sub-operator", email: OPERATOR, email_verified: true });
+    expect((await requestAs(again, "/api/admin/overview")).status).toBe(200);
+    expect(await auditRows("admin.bootstrap")).toBe(1);
+  });
+
+  it("records concurrent denied requests from one user exactly once", async () => {
+    const user = await registerUser("ordinary@example.test");
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () => requestAs(user, "/api/admin/overview")),
+    );
+    for (const res of results) expect(res.status).toBe(403);
+    expect(await auditRows("admin.denied")).toBe(1);
+  });
+
+  it("counts only usable grants when refusing to revoke the last one", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    // A second active grant whose user has since changed Google identity: it
+    // can no longer open an admin session.
+    const stale = await makeSuperAdmin(await registerUser("stale@example.test"), "sub-stale");
+    await env.DB.prepare("UPDATE users SET google_id = 'sub-stale-replaced' WHERE id = ?").bind(stale.id).run();
+    expect((await requestAs(stale, "/api/admin/overview")).status).toBe(403);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE revoked_at IS NULL")).toBe(2);
+
+    // The admin is the only usable grant, so it cannot be revoked.
+    const self = await requestAs(admin, `/api/admin/grants/${admin.id}/revoke`, json("POST", { reason: "leaving" }));
+    expect(self.status).toBe(409);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL", admin.id)).toBe(1);
+    expect((await requestAs(admin, "/api/admin/overview")).status).toBe(200);
+    expect(
+      await count("SELECT COUNT(*) AS n FROM admin_audit WHERE action = 'admin.revoke' AND outcome = 'refused'"),
+    ).toBe(1);
+
+    // The unusable grant can be revoked: a usable one remains.
+    const cleanup = await requestAs(admin, `/api/admin/grants/${stale.id}/revoke`, json("POST", { reason: "Identity changed" }));
+    expect(cleanup.status).toBe(200);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE revoked_at IS NULL")).toBe(1);
+  });
+
+  it("rejects reasons that contain an email address", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const second = await googleSessionFor(await registerUser("second@example.test"), "sub-second");
+    for (const reason of [
+      "requested by second@example.test",
+      "per lead @ example.test",
+      "contact: Someone@Sub.Example.Test today",
+    ]) {
+      const res = await requestAs(admin, "/api/admin/grants", json("POST", { userId: second.id, reason }));
+      expect(res.status, reason).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/email address/);
+      const revoke = await requestAs(admin, `/api/admin/grants/${admin.id}/revoke`, json("POST", { reason }));
+      expect(revoke.status, reason).toBe(400);
+    }
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants")).toBe(1);
+    expect(await auditRows()).toBe(0);
+    // An "@" that is not followed by a domain is ordinary text.
+    for (const reason of ["paged @oncall", "cover 2 @ 3pm"])
+      expect(
+        (await requestAs(admin, "/api/admin/grants", json("POST", { userId: second.id, reason }))).status,
+        reason,
+      ).not.toBe(400);
+  });
+});
+
+describe("Google sign-in linking", () => {
+  it("links by verified address only an account with no Google identity, and never re-binds one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const testEnv = await googleEnv({ SUPER_ADMIN_BOOTSTRAP_SHA256: "" });
+    const bound = await registerUser("bound@example.test");
+    await env.DB.prepare("UPDATE users SET google_id = 'sub-original' WHERE id = ?").bind(bound.id).run();
+    const users = await count("SELECT COUNT(*) AS n FROM users");
+
+    // A different Google subject presenting the same verified address.
+    const res = await googleCallback(testEnv, { sub: "sub-intruder", email: "bound@example.test", email_verified: true });
+    expect(res.headers.get("location")).toBe("/login?error=google_failed");
+    expect(res.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBe(false);
+    const row = await env.DB.prepare("SELECT google_id FROM users WHERE id = ?").bind(bound.id).first<{ google_id: string }>();
+    expect(row!.google_id).toBe("sub-original");
+    expect(await count("SELECT COUNT(*) AS n FROM users")).toBe(users);
+    expect(await count("SELECT COUNT(*) AS n FROM users WHERE google_id = 'sub-intruder'")).toBe(0);
+    // Counted as a failed Google sign-in.
+    expect(await count("SELECT COALESCE(SUM(count), 0) AS n FROM auth_events WHERE kind = 'signin.failure.google'")).toBe(1);
+
+    // The original subject still signs in to the same account.
+    expect((await googleSignIn(testEnv, { sub: "sub-original", email: "bound@example.test", email_verified: true })).id).toBe(bound.id);
+
+    // An account with no Google identity yet is linked as before.
+    const fresh = await registerUser("fresh@example.test");
+    expect((await googleSignIn(testEnv, { sub: "sub-fresh", email: "fresh@example.test", email_verified: true })).id).toBe(fresh.id);
+  });
+});
+
+/* ---------------------------------------------------------------------------
  * Operations overview
  * ------------------------------------------------------------------------ */
 
@@ -939,6 +1134,141 @@ describe("operations overview", () => {
       tokensUsedLast24h: 1,
       mcpErrorsLast24h: 6,
     });
+  });
+
+  it("draws every window boundary where documented", async () => {
+    const SECOND = 1000;
+    const iso = (agoMs: number) => new Date(now - agoMs).toISOString();
+    const minute = (agoMs: number) => new Date(now - agoMs).toISOString().slice(0, 16);
+    const inside = (windowMs: number) => windowMs - SECOND;
+    const outside = (windowMs: number) => windowMs + SECOND;
+    const owner = await registerUser("boundary-owner@example.test");
+    const veteran = await registerUser("boundary-veteran@example.test");
+    const job = (id: string, status: string, provider: string, credits: number, createdAgo: number, finishedAgo: number | null) =>
+      env.DB.prepare(
+        `INSERT INTO generation_jobs (id, user_id, kind, status, prompt, provider, cost_credits,
+                                      created_at, updated_at, finished_at)
+         VALUES (?, ?, 'object', ?, 'boundary', ?, ?, ?, ?, ?)`,
+      ).bind(
+        id,
+        owner.id,
+        status,
+        provider,
+        credits,
+        iso(createdAgo),
+        iso(finishedAgo ?? createdAgo),
+        finishedAgo === null ? null : iso(finishedAgo),
+      );
+    const exported = (id: string, status: string, createdAgo: number, updatedAgo: number) =>
+      env.DB.prepare(
+        `INSERT INTO export_packages (id, user_id, scene_id, kind, snapshot, status, r2_prefix, created_at, updated_at)
+         VALUES (?, ?, 'scene-1', 'stage', '{}', ?, 'users/x/', ?, ?)`,
+      ).bind(id, owner.id, status, iso(createdAgo), iso(updatedAgo));
+    const rollup = (agoMs: number, route: string, cls: string, n: number) =>
+      env.DB.prepare(
+        "INSERT INTO request_rollups (minute, route, status_class, count, total_ms, max_ms) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(minute(agoMs), route, cls, n, n * 10, 10);
+    const token = (id: string, usedAgo: number) =>
+      env.DB.prepare(
+        `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, last_used_at)
+         VALUES (?, ?, ?, 'boundary', 'blender', ?)`,
+      ).bind(id, owner.id, `hash-${id}`, iso(usedAgo));
+
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM generation_jobs"),
+      env.DB.prepare("DELETE FROM export_packages"),
+      env.DB.prepare("DELETE FROM api_tokens"),
+      // Users: one created just inside the 7-day window, one just outside.
+      env.DB.prepare("UPDATE users SET created_at = ?").bind(iso(40 * DAY)),
+      env.DB.prepare("UPDATE users SET created_at = ? WHERE id = ?").bind(iso(inside(7 * DAY)), owner.id),
+      env.DB.prepare("UPDATE users SET created_at = ? WHERE id = ?").bind(iso(outside(7 * DAY)), veteran.id),
+
+      // 24 hours, by creation (jobs, credits) and by completion (outcomes).
+      job("j-created-in-24h", "succeeded", "meshy", 1, inside(DAY), HOUR),
+      // Created before the day began but finished inside it: an outcome of the
+      // day, but not a job or a credit of the day.
+      job("j-created-before-finished-in", "succeeded", "meshy", 10, outside(DAY), inside(DAY)),
+      job("j-finished-out-24h", "failed", "tripo", 100, 25 * HOUR, outside(DAY)),
+      // 30 days, by creation.
+      job("j-in-30d", "failed", "worldlabs", 1000, inside(30 * DAY), inside(30 * DAY)),
+      job("j-out-30d", "succeeded", "meshy", 10000, outside(30 * DAY), outside(30 * DAY)),
+      // Queued between 10 and 15 minutes: stale.
+      job("j-queued-12m", "queued", "meshy", 0, 12 * MINUTE, null),
+
+      // Exports: failures just inside and outside 24 hours and 7 days, and a
+      // queued export exactly 10 minutes old, which is not yet stale.
+      exported("e-failed-in-24h", "failed", inside(DAY), inside(DAY)),
+      exported("e-failed-out-24h", "failed", outside(DAY), outside(DAY)),
+      exported("e-failed-in-7d", "failed", inside(7 * DAY), inside(7 * DAY)),
+      exported("e-failed-out-7d", "failed", outside(7 * DAY), outside(7 * DAY)),
+      exported("e-queued-10m", "queued", 10 * MINUTE, 10 * MINUTE),
+
+      // Rollups: the minute exactly 60 minutes ago is outside the window, the
+      // next one is inside. Likewise for the 24-hour MCP count.
+      env.DB.prepare("DELETE FROM request_rollups"),
+      env.DB.prepare("DELETE FROM request_errors"),
+      env.DB.prepare("DELETE FROM auth_events"),
+      rollup(60 * MINUTE, "/api/projects", "2xx", 7),
+      rollup(59 * MINUTE, "/api/projects", "2xx", 3),
+      rollup(DAY, "/api/mcp", "5xx", 5),
+      rollup(DAY - MINUTE, "/api/mcp", "4xx", 2),
+      env.DB.prepare(
+        `INSERT INTO request_errors (correlation_id, at, route, status, duration_ms) VALUES
+           ('err-in-24h', ?, '/api/projects', 500, 1),
+           ('err-out-24h', ?, '/api/projects', 500, 1)`,
+      ).bind(iso(inside(DAY)), iso(outside(DAY))),
+      env.DB.prepare("INSERT INTO auth_events (minute, kind, count) VALUES (?, 'signin.failure.password', 50)").bind(
+        minute(DAY),
+      ),
+      env.DB.prepare("INSERT INTO auth_events (minute, kind, count) VALUES (?, 'signin.success.google', 4)").bind(
+        minute(DAY - MINUTE),
+      ),
+      token("tok-in-24h", inside(DAY)),
+      token("tok-out-24h", outside(DAY)),
+    ]);
+
+    const s = (await overviewWith(admin)).sections;
+
+    expect(s.api.data).toMatchObject({ requests: 3, errors5xx: 0 });
+    expect(s.api.data.recentErrors.map((e: { correlationId: string }) => e.correlationId)).toEqual(["err-in-24h"]);
+    expect(s.api.status).toBe("ok");
+
+    expect(s.queue.status).toBe("degraded");
+    expect(s.queue.reason).toBe("oldest queued generation work has waited over 10 minutes");
+    expect(s.queue.data.workloads).toEqual([
+      { workload: "generation", queued: 1, running: 0, oldestQueuedSeconds: 720, failedLast24h: 0, succeededLast24h: 2 },
+      { workload: "export", queued: 1, running: 0, oldestQueuedSeconds: 600, failedLast24h: 1, succeededLast24h: 0 },
+    ]);
+
+    const byId = Object.fromEntries((s.providers.data.providers as any[]).map((p) => [p.id, p]));
+    expect(byId.meshy).toMatchObject({ failedLast24h: 0, succeededLast24h: 2 });
+    expect(byId.tripo).toMatchObject({ failedLast24h: 0, succeededLast24h: 0 });
+    expect(byId.worldlabs).toMatchObject({ failedLast24h: 0, succeededLast24h: 0 });
+
+    expect(s.usage.data).toMatchObject({
+      newUsers7d: 1,
+      // The job created just inside the day and the queued one; not the one
+      // created just before the day began, though it finished inside it.
+      jobsLast24h: 2,
+      creditsLast24h: 1,
+      creditsLast30d: 1 + 10 + 100 + 1000,
+    });
+
+    expect(s.exports.data).toEqual({
+      failedLast24h: 1,
+      succeededLast24h: 0,
+      queued: 1,
+      oldestQueuedSeconds: 600,
+      recentFailures: [
+        { packageId: "e-failed-in-24h", kind: "stage", at: iso(inside(DAY)) },
+        { packageId: "e-failed-out-24h", kind: "stage", at: iso(outside(DAY)) },
+        { packageId: "e-failed-in-7d", kind: "stage", at: iso(inside(7 * DAY)) },
+      ],
+    });
+
+    expect(s.auth.data).toMatchObject({ signInsLast24h: 4, failedSignInsLast24h: 0, rateLimitedLast24h: 0 });
+    expect(s.connectors.data).toMatchObject({ tokensUsedLast24h: 1, mcpErrorsLast24h: 2 });
+    expect(s.connectors.status).toBe("ok");
   });
 
   it("reports healthy sections as ok", async () => {

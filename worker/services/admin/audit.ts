@@ -21,23 +21,47 @@ export interface AuditInput {
   correlationId?: string | null;
 }
 
+const auditValues = (entry: AuditInput, at: string) => [
+  secureId(),
+  at,
+  entry.actorUserId,
+  entry.action,
+  entry.target ?? null,
+  entry.reason ?? null,
+  entry.outcome,
+  entry.correlationId ?? null,
+];
+
+const AUDIT_INSERT =
+  "INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome, correlation_id)";
+
 /** The INSERT for one audit row, for use on its own or inside a batch. */
 export function auditStatement(db: D1Database, entry: AuditInput, at = now()) {
   return db
-    .prepare(
-      `INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome, correlation_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      secureId(),
-      at,
-      entry.actorUserId,
-      entry.action,
-      entry.target ?? null,
-      entry.reason ?? null,
-      entry.outcome,
-      entry.correlationId ?? null,
-    );
+    .prepare(`${AUDIT_INSERT} VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(...auditValues(entry, at));
+}
+
+/**
+ * The INSERT for one audit row that is written only when `condition` holds
+ * at the moment the statement runs. `condition` is trusted SQL from this
+ * codebase (never user input); its own parameters follow the row's.
+ *
+ * Inside a D1 batch the statements share one transaction, so a condition of
+ * `changes() > 0` ties the row to the statement directly before it: the audit
+ * row exists exactly when that change happened, and a failing audit insert
+ * rolls the change back with it.
+ */
+export function conditionalAuditStatement(
+  db: D1Database,
+  entry: AuditInput,
+  condition: string,
+  conditionBinds: unknown[] = [],
+  at = now(),
+) {
+  return db
+    .prepare(`${AUDIT_INSERT} SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${condition}`)
+    .bind(...auditValues(entry, at), ...conditionBinds);
 }
 
 export async function writeAudit(env: Env, entry: AuditInput): Promise<void> {

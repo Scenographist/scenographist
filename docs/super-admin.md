@@ -24,6 +24,13 @@ can later gain a Google identity while the password keeps working. A role on
 the account would then be reachable with the password. Here the same account
 signed in with its password, or through X, is an ordinary user.
 
+Linking by verified address happens only while the account has **no** Google
+identity (`users.google_id IS NULL`, checked inside the UPDATE). If the
+account is already bound to a different Google subject, the sign-in is
+refused as a failed Google sign-in and the stored identity is left as it is;
+an address that changes hands at Google cannot take over the account or the
+grant bound to its identity.
+
 Consequences worth knowing:
 
 - Sessions created before migration `0013_admin.sql` have no recorded method
@@ -40,6 +47,20 @@ Consequences worth knowing:
 The gate is mounted once in `worker/index.ts`
 (`app.use("/api/admin/*", requireSuperAdmin)`, directly after `requireAuth`),
 so a route added under that prefix is refused by default.
+
+### Cross-site request forgery
+
+The session cookie travels with requests a browser makes on an admin's
+behalf, so every `/api/admin/*` request other than `GET` and `HEAD` must also:
+
+- carry an `Origin` header equal to the request's own origin (scheme, host
+  and port), otherwise `403 {"error":"Cross-origin request refused"}`; a
+  missing `Origin` is refused the same way;
+- declare `Content-Type: application/json` (parameters such as `charset` are
+  allowed), otherwise `415`.
+
+This guard (`requireSameOriginJson`) runs before the super admin check, so a
+forged request never reaches the grant code and leaves no audit row.
 
 ## Bootstrap: the first operator
 
@@ -110,17 +131,61 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 - `POST /api/admin/grants` `{"userId","reason"}` grants an existing user. The
   user must already have a linked Google identity (400 otherwise), because the
   grant binds to it. A second active grant for the same user is 409.
-- `POST /api/admin/grants/:userId/revoke` `{"reason"}` revokes. The last
-  active grant cannot be revoked (409); the check is part of the UPDATE, so two
-  admins revoking each other at once cannot leave none.
-- `reason` is required, trimmed, 1 to 500 characters.
+- `POST /api/admin/grants/:userId/revoke` `{"reason"}` revokes. A revocation
+  that would leave no other **usable** grant is refused (409). A usable grant
+  is active and bound to the Google subject its user still holds
+  (`users.google_id = admin_grants.google_sub`); an active grant whose user
+  has since changed Google identity cannot open an admin session and does not
+  count. The check is part of the UPDATE, so two admins revoking each other at
+  once cannot leave none.
+- `reason` is required, trimmed, 1 to 500 characters, and must not contain
+  an email address: text with an `@` followed by a domain name (for example
+  `name@example.test`, or `@ example.test`) is refused with 400 and nothing is
+  written. Refer to people by user id. An `@` not followed by a domain
+  (`@oncall`) is ordinary text.
 - `GET /api/admin/grants` lists every grant, active and revoked, by user id.
 
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
 
-Recovery if every admin loses access: there is deliberately no API for it. An
-owner with database access inserts a grant row by hand and records why.
+### Recovery if no usable admin remains
+
+There is deliberately no API for it. This can happen when the only admin's
+Google identity changes or their account is lost. An owner with write access
+to the target's D1 database restores access by hand:
+
+1. Pick the user to restore by **user id**. They must sign in with Google
+   once first, so `users.google_id` holds their current subject. Look both
+   up without printing anything else:
+
+   ```sh
+   npx wrangler d1 execute DB --remote --env <environment> --config wrangler.toml \
+     --command "SELECT id, google_id FROM users WHERE id = '<user-id>'"
+   ```
+
+2. Revoke any stale active grant for that user, then insert a grant bound to
+   the current subject and an audit row saying why, in one command. Then
+   check that both the grant and the audit row exist (`SELECT` them by user
+   id) before going on:
+
+   ```sh
+   npx wrangler d1 execute DB --remote --env <environment> --config wrangler.toml --command "
+     UPDATE admin_grants SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+            revoke_reason = 'manual recovery' WHERE user_id = '<user-id>' AND revoked_at IS NULL;
+     INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+       SELECT lower(hex(randomblob(16))), id, google_id, NULL,
+              strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'manual recovery: <ticket reference>'
+         FROM users WHERE id = '<user-id>' AND google_id IS NOT NULL;
+     INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome)
+       VALUES (lower(hex(randomblob(16))), strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL,
+               'admin.grant', '<user-id>', 'manual recovery: <ticket reference>', 'success');"
+   ```
+
+3. The user signs in with Google again and checks `GET /api/admin/overview`
+   is 200; then `GET /api/admin/audit` shows the manual row.
+
+Use placeholders only as shown: a user id and a ticket reference, never an
+address or a name, in the command, the reason or the ticket.
 
 ## Audit trail
 
@@ -130,13 +195,19 @@ owner with database access inserts a grant row by hand and records why.
 
 - Append-only. No code updates or deletes rows, and database triggers abort
   any `UPDATE`, `DELETE` or `INSERT OR REPLACE` on the table.
-- A grant and its audit row are written in one batch.
+- Every privilege change and its audit row are written in one D1 batch (one
+  transaction): grant, revoke and bootstrap. For revoke and bootstrap, whose
+  change is conditional, the audit insert is itself conditional on the change
+  (`INSERT ... SELECT ... WHERE changes() > 0`), so a refused change writes no
+  success row, and a failing audit insert rolls the change back.
 - Refused grant or revoke attempts (unknown target, duplicate, last grant) are
   recorded with outcome `refused`. Requests rejected as malformed (no reason)
   are not.
 - A denied attempt records the method and route pattern, never the concrete
   path. Denied attempts by signed-in users are recorded at most **once per
-  user per minute**, so a refused caller cannot flood the trail. Every denied request
+  user per minute**, so a refused caller cannot flood the trail. The check and
+  the write are one `INSERT ... SELECT ... WHERE NOT EXISTS` statement, so a
+  burst of concurrent refusals still writes one row. Every denied request
   is still refused. Anonymous requests (401) have no actor and are not audited;
   they appear in the request rollups.
 - Admin reads (overview, incidents, audit, grants list) write no audit row.
@@ -149,16 +220,21 @@ Pass `nextCursor` back as `cursor` for the next page.
 
 `worker/middleware/telemetry.ts` runs first on `/api/*`.
 
-- **Correlation id.** Cloudflare's `cf-ray` when present and well-formed,
-  otherwise a random UUID. Returned as the `x-correlation-id` header on every
-  API response (WebSocket upgrades excepted) and as `correlationId` in every JSON error body.
+- **Correlation id.** A fresh random UUID (`crypto.randomUUID()`) for every
+  request. Inbound headers, `cf-ray` included, are caller-controlled and are
+  neither used nor recorded. Returned as the `x-correlation-id` header on every
+  API response (WebSocket upgrades excepted) and as `correlationId` in every
+  JSON error body, except on `/api/mcp`: JSON-RPC bodies keep their exact
+  shape there, and the id is in the header only.
 - **Rollups.** One row per minute, route and status class in
   `request_rollups`: count, total and maximum duration. `route` is the matched
   route *pattern* (`/api/scenes/:id`); requests that match no route share the
   label `(unmatched)`.
 - **Error sample.** Each 5xx response leaves one row in `request_errors`
   (correlation id, time, route pattern, status, duration, and the job or
-  export id when the route is a job or export route). Capped to the newest 500.
+  export id when the route is a job or export route and the path segment looks
+  like an opaque id, `^[A-Za-z0-9_-]{8,64}$`; anything else is stored as
+  null). Capped to the newest 500.
   4xx responses are counted in the rollups but not sampled.
 - **Auth counters.** `auth_events` counts sign-in successes and failures by
   method, and rate-limit refusals by limiter name, per minute.
@@ -236,7 +312,11 @@ of those places and asserts that none appears in any admin response.
 ## Release and rollback
 
 Migration `0013_admin.sql` is additive (new tables, two nullable session
-columns). Apply it before deploying the Worker: new sessions write the new
-columns. Rollback is the previous Worker; it ignores the new tables and
+columns). It **must be applied before the Worker is deployed**: every sign-in
+writes the new session columns, so this Worker against the old schema fails
+sign-in. `npm run deploy` does not apply migrations (a deployment preflight
+test pins that), so run `npm run db:migrate:remote` for the same target first
+and confirm `wrangler d1 migrations list` shows nothing pending; see
+[deployment.md](deployment.md#database-initialization-and-migration-history). Rollback is the previous Worker; it ignores the new tables and
 columns. Provisioning the first operator is a separate, private step after the
 server-side check is live and verified.

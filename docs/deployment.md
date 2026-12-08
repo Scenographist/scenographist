@@ -101,6 +101,8 @@ npx wrangler d1 migrations list DB --remote --env preview --config wrangler.toml
 npx wrangler d1 execute DB --remote --env preview --config wrangler.toml --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
 ```
 
+**Order: migrate, then deploy.** `npm run deploy` (`operate.ts deploy`) builds and uploads the Worker only; it never applies D1 migrations, and a deployment preflight test pins that. Run `npm run db:migrate:remote` for the same target first and confirm with `wrangler d1 migrations list` that nothing is pending. In particular, migration `0013_admin.sql` must be applied before a Worker that includes the super admin code (#126 to #128) is deployed: every sign-in writes the session columns it adds, so the new Worker against the old schema fails sign-in. See [super-admin.md](super-admin.md#release-and-rollback).
+
 Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob and `v2` SceneGraph SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
 
 ## Database backup and restoration

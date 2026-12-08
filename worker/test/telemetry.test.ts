@@ -13,16 +13,23 @@ import {
   ROLLUP_RETENTION_DAYS,
   UNMATCHED_ROUTE,
   flushTelemetry,
+  idAfter,
   minuteOf,
   pruneTelemetry,
   resetTelemetryPruneClock,
   telemetry,
 } from "../middleware/telemetry";
-import { json, registerUser, request, requestAs, resetDatabase } from "./helpers";
+import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase } from "./helpers";
 
 type TestEnv = typeof env;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 beforeEach(async () => {
+  // Freeze the clock in the middle of a minute, so a test's requests can never
+  // straddle a minute boundary and land in two rollup buckets.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 30_000);
   await resetDatabase();
   resetTelemetryPruneClock();
 });
@@ -217,23 +224,47 @@ describe("request telemetry", () => {
     expect((tables[0] as unknown as Rollup[]).map((r) => r.route)).toContain("/api/projects/:id");
   });
 
-  it("uses Cloudflare's ray id when present and well-formed", async () => {
-    const withRay = await request("/api/auth/user", { headers: { "cf-ray": "8f2a1b3c4d5e6f70-LHR" } });
-    expect(withRay.status).toBe(401);
-    expect(withRay.headers.get("x-correlation-id")).toBe("8f2a1b3c4d5e6f70-LHR");
-    expect(((await withRay.json()) as { correlationId: string }).correlationId).toBe("8f2a1b3c4d5e6f70-LHR");
-
-    // A value that could not have come from Cloudflare is not echoed back.
-    for (const ray of ["<script>", "x", "a".repeat(200), "has space in it"]) {
-      const res = await request("/api/auth/user", { headers: { "cf-ray": ray } });
-      expect(res.headers.get("x-correlation-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+  it("always issues a fresh correlation id and ignores an inbound cf-ray", async () => {
+    const ray = "8f2a1b3c4d5e6f70-LHR";
+    const first = await request("/api/auth/user", { headers: { "cf-ray": ray } });
+    const second = await request("/api/auth/user", { headers: { "cf-ray": ray } });
+    expect(first.status).toBe(401);
+    const ids = [first, second].map((res) => res.headers.get("x-correlation-id"));
+    for (const id of ids) expect(id).toMatch(UUID);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(((await first.json()) as { correlationId: string }).correlationId).toBe(ids[0]);
+    for (const value of ["<script>", "x", "a".repeat(200), "has space in it"]) {
+      const res = await request("/api/auth/user", { headers: { "cf-ray": value } });
+      expect(res.headers.get("x-correlation-id")).toMatch(UUID);
     }
 
     // Success responses get the header too, including ones built without c.json.
     const test = testApp();
-    expect((await call(test, "/api/raw")).headers.get("x-correlation-id")).toBeTruthy();
+    expect((await call(test, "/api/raw")).headers.get("x-correlation-id")).toMatch(UUID);
     const user = await registerUser("ray@example.test");
-    expect((await requestAs(user, "/api/projects")).headers.get("x-correlation-id")).toBeTruthy();
+    expect((await requestAs(user, "/api/projects")).headers.get("x-correlation-id")).toMatch(UUID);
+  });
+
+  it("keeps JSON-RPC bodies on /api/mcp unchanged and carries the id in the header only", async () => {
+    const user = await registerUser("mcp-telemetry@example.test");
+    const created = await requestAs(user, "/api/tokens", json("POST", { label: "Blender", clientKind: "blender" }));
+    expect(created.status).toBe(201);
+    const { token } = (await created.json()) as { token: string };
+
+    const parse = await requestWithBearer(token, "/api/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    expect(parse.status).toBe(400);
+    expect(parse.headers.get("x-correlation-id")).toMatch(UUID);
+    expect(await parse.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+
+    // An error thrown on the endpoint (no credential) is not tagged either.
+    const anonymous = await request("/api/mcp", json("POST", { jsonrpc: "2.0", id: 1, method: "ping" }));
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get("x-correlation-id")).toMatch(UUID);
+    expect(await anonymous.json()).not.toHaveProperty("correlationId");
   });
 
   it("samples a real 500 with its correlation id and links the job or export by id", async () => {
@@ -248,16 +279,19 @@ describe("request telemetry", () => {
     );
     await flushTelemetry();
     expect(res.status).toBe(500);
-    expect(res.headers.get("x-correlation-id")).toBe("7e1d9c0b8a7f6e5d-AMS");
-    expect(await res.json()).toEqual({ error: "Internal server error", correlationId: "7e1d9c0b8a7f6e5d-AMS" });
+    const correlationId = res.headers.get("x-correlation-id");
+    // The inbound ray id is not used, recorded or echoed.
+    expect(correlationId).toMatch(UUID);
+    expect(await res.json()).toEqual({ error: "Internal server error", correlationId });
     expect(await errorRows()).toEqual([
-      expect.objectContaining({ correlation_id: "7e1d9c0b8a7f6e5d-AMS", route: "/api/projects", status: 500 }),
+      expect.objectContaining({ correlation_id: correlationId, route: "/api/projects", status: 500 }),
     ]);
+    expect(JSON.stringify(await errorRows())).not.toContain("7e1d9c0b8a7f6e5d");
     expect(await rollups()).toContainEqual(expect.objectContaining({ route: "/api/projects", status_class: "5xx", count: 1 }));
 
     const test = testApp();
     const job = await call(test, "/api/jobs/job-1a2b3c4d/boom");
-    const exported = await call(test, "/api/exports/exp-99/files/model/scene.glb");
+    const exported = await call(test, "/api/exports/exp-9900ab/files/model/scene.glb");
     expect(exported.status).toBe(503);
     const rows = await errorRows();
     expect(rows.find((r) => r.correlation_id === job.headers.get("x-correlation-id"))).toMatchObject({
@@ -269,8 +303,20 @@ describe("request telemetry", () => {
       route: "/api/exports/:id/files/*",
       status: 503,
       job_id: null,
-      export_id: "exp-99",
+      export_id: "exp-9900ab",
     });
+
+    // A path segment that does not look like an opaque id is not stored.
+    for (const id of ["short", "has.dot.in.it", "a".repeat(65), "%3Cscript%3E-xyz"]) {
+      const res = await call(test, `/api/jobs/${id}/boom`);
+      expect(res.status).toBe(500);
+      expect((await errorRows()).find((r) => r.correlation_id === res.headers.get("x-correlation-id"))).toMatchObject({
+        job_id: null,
+      });
+    }
+    expect(idAfter("/api/jobs/:id/boom", "/api/jobs/job_1-AbCdEf/boom", "jobs")).toBe("job_1-AbCdEf");
+    expect(idAfter("/api/jobs/:id/boom", "/api/jobs/1234567/boom", "jobs")).toBeUndefined();
+    expect(idAfter("/api/jobs/:id/boom", `/api/jobs/${"b".repeat(64)}/boom`, "jobs")).toBe("b".repeat(64));
   });
 
   it("never fails or waits for a request when the telemetry write fails", async () => {

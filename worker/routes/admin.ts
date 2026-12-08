@@ -15,11 +15,21 @@ import { buildOverview, findIncident } from "../services/admin/overview";
 
 const admin = new Hono<AppEnv>();
 
+/**
+ * Text shaped like an email address: an "@" followed by a domain name. The
+ * audit trail identifies people by user id only, so a reason that would put
+ * an address into it is refused.
+ */
+export const ADDRESS_SHAPED = /@\s*[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+/;
+
 const reason = z
   .string()
   .trim()
   .min(1, "A reason is required")
-  .max(500, "The reason must be 500 characters or fewer");
+  .max(500, "The reason must be 500 characters or fewer")
+  .refine((text) => !ADDRESS_SHAPED.test(text), {
+    message: "The reason must not contain an email address; refer to people by user id",
+  });
 const grantSchema = z.object({ userId: z.string().min(1).max(100), reason }).strict();
 const revokeSchema = z.object({ reason }).strict();
 

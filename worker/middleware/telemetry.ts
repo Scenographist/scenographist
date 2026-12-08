@@ -1,10 +1,11 @@
 /**
  * Request telemetry (#127), mounted first on /api/*.
  *
- *  - Gives every request a correlation id (the inbound cf-ray when Cloudflare
- *    stamped one, otherwise a random UUID), returns it as `x-correlation-id`
- *    and adds it to JSON error bodies so a user's report can be matched to a
- *    row here.
+ *  - Gives every request a fresh random correlation id (never an inbound
+ *    header such as cf-ray, which a caller can set), returns it as
+ *    `x-correlation-id` and adds it to JSON error bodies, except on the
+ *    JSON-RPC endpoint /api/mcp, so a user's report can be matched to a row
+ *    here.
  *  - After the response is ready, adds the request to a per-minute rollup in
  *    D1 keyed by the matched route *pattern* and status class. It stores no
  *    concrete path, query string, body, user id or address.
@@ -21,6 +22,7 @@ import { createMiddleware } from "hono/factory";
 import { matchedRoutes } from "hono/route";
 import type { Context } from "hono";
 import type { AppEnv, Env } from "../env";
+import { isJsonRpcPath } from "../lib/errors";
 
 export const ROLLUP_RETENTION_DAYS = 14;
 export const ERROR_SAMPLE_LIMIT = 500;
@@ -136,15 +138,19 @@ export function routePattern(c: Context<AppEnv>): string {
   return UNMATCHED_ROUTE;
 }
 
+/** The shape of an opaque job or export id; anything else is not stored. */
+const OPAQUE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
 /**
  * The opaque id a job or export route was called with: the path segment that
- * sits where the pattern has `:id` directly after `collection`.
+ * sits where the pattern has `:id` directly after `collection`. The caller
+ * chooses that segment, so it is kept only when it looks like an id.
  */
-function idAfter(pattern: string, pathname: string, collection: "jobs" | "exports") {
+export function idAfter(pattern: string, pathname: string, collection: "jobs" | "exports") {
   const parts = pattern.split("/");
   const index = parts.findIndex((part, i) => part === ":id" && parts[i - 1] === collection);
   const value = index < 0 ? undefined : pathname.split("/")[index];
-  return value ? value.slice(0, 80) : undefined;
+  return value && OPAQUE_ID.test(value) ? value : undefined;
 }
 
 const statusClass = (status: number) =>
@@ -154,11 +160,6 @@ function isWebSocketUpgrade(c: Context<AppEnv>) {
   return c.req.header("Upgrade")?.toLowerCase() === "websocket" || c.res.status === 101;
 }
 
-/** Cloudflare's ray id when present and well-formed, otherwise a UUID. */
-function correlationIdFor(c: Context<AppEnv>): string {
-  const ray = c.req.header("cf-ray");
-  return ray && /^[A-Za-z0-9-]{8,64}$/.test(ray) ? ray : crypto.randomUUID();
-}
 
 /** Add the correlation id to a JSON error body that does not carry it yet. */
 async function tagErrorBody(c: Context<AppEnv>, correlationId: string): Promise<void> {
@@ -181,16 +182,18 @@ async function tagErrorBody(c: Context<AppEnv>, correlationId: string): Promise<
 }
 
 export const telemetry = createMiddleware<AppEnv>(async (c, next) => {
-  const correlationId = correlationIdFor(c);
+  // Always fresh: an inbound header (cf-ray included) is caller-controlled.
+  const correlationId = crypto.randomUUID();
   c.set("correlationId", correlationId);
   const started = Date.now();
+  const pathname = new URL(c.req.url).pathname;
 
   await next();
 
   if (isWebSocketUpgrade(c)) return;
 
   try {
-    await tagErrorBody(c, correlationId);
+    if (!isJsonRpcPath(pathname)) await tagErrorBody(c, correlationId);
     try {
       c.res.headers.set("x-correlation-id", correlationId);
     } catch {
@@ -204,7 +207,6 @@ export const telemetry = createMiddleware<AppEnv>(async (c, next) => {
     console.warn("Correlation id not attached:", (err as Error)?.message ?? "unknown");
   }
 
-  const pathname = new URL(c.req.url).pathname;
   if (pathname === "/api/health" || !telemetryEnabled(c.env)) return;
 
   const nowMs = Date.now();

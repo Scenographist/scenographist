@@ -11,7 +11,7 @@
 import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
-import { auditStatement, writeAudit } from "./audit";
+import { auditStatement, conditionalAuditStatement, writeAudit } from "./audit";
 
 /**
  * True only when all of these hold, evaluated on every request so a
@@ -66,25 +66,31 @@ export async function bootstrapSuperAdmin(
   const actual = await sha256Hex(input.verifiedEmail.trim().toLowerCase());
   if (!constantTimeEqual(actual, expected)) return false;
 
+  // The grant and its audit row commit together or not at all: the audit
+  // insert runs only when the grant insert changed a row, in the same batch.
   const at = now();
-  const inserted = await env.DB.prepare(
-    `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
-     SELECT ?, ?, ?, NULL, ?, 'bootstrap'
-      WHERE NOT EXISTS (SELECT 1 FROM admin_grants)`,
-  )
-    .bind(secureId(), input.userId, input.googleSub, at)
-    .run();
-  if (!inserted.meta.changes) return false;
-
-  await writeAudit(env, {
-    actorUserId: input.userId,
-    action: "admin.bootstrap",
-    target: input.userId,
-    reason: "bootstrap",
-    outcome: "success",
-    correlationId: input.correlationId,
-  });
-  return true;
+  const [inserted] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+       SELECT ?, ?, ?, NULL, ?, 'bootstrap'
+        WHERE NOT EXISTS (SELECT 1 FROM admin_grants)`,
+    ).bind(secureId(), input.userId, input.googleSub, at),
+    conditionalAuditStatement(
+      env.DB,
+      {
+        actorUserId: input.userId,
+        action: "admin.bootstrap",
+        target: input.userId,
+        reason: "bootstrap",
+        outcome: "success",
+        correlationId: input.correlationId,
+      },
+      "changes() > 0",
+      [],
+      at,
+    ),
+  ]);
+  return !!inserted.meta.changes;
 }
 
 interface GrantRow {
@@ -194,46 +200,61 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
 }
 
 /**
- * Revoke a user's active grant. The last active grant cannot be revoked; the
- * check lives inside the UPDATE itself, so two admins revoking each other at
- * the same moment cannot leave the platform with none.
+ * A grant that can actually open an admin session: active, and bound to the
+ * Google subject its user still holds. A grant whose user has since changed
+ * Google identity counts for nothing.
+ */
+const USABLE_GRANT = `admin_grants g JOIN users u ON u.id = g.user_id
+  WHERE g.revoked_at IS NULL AND u.google_id = g.google_sub`;
+
+/**
+ * Revoke a user's active grant. Revoking is refused when no other *usable*
+ * grant would remain, so the platform cannot be left without an admin who can
+ * sign in. The check lives inside the UPDATE itself, so two admins revoking
+ * each other at the same moment cannot leave none. The UPDATE and its audit
+ * row are one batch; the audit insert runs only when the UPDATE changed a row,
+ * and if it fails the revocation is rolled back with it.
  */
 export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, reason: string) {
   const at = now();
-  const updated = await env.DB.prepare(
-    `UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
-      WHERE user_id = ? AND revoked_at IS NULL
-        AND (SELECT COUNT(*) FROM admin_grants WHERE revoked_at IS NULL) > 1
-      RETURNING ${GRANT_COLUMNS}`,
+  const [updated] = await env.DB.batch<GrantRow>([
+    env.DB.prepare(
+      `UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
+        WHERE user_id = ? AND revoked_at IS NULL
+          AND EXISTS (SELECT 1 FROM ${USABLE_GRANT} AND g.user_id <> ?)
+        RETURNING ${GRANT_COLUMNS}`,
+    ).bind(at, actor.userId, reason, targetUserId, targetUserId),
+    conditionalAuditStatement(
+      env.DB,
+      {
+        actorUserId: actor.userId,
+        action: "admin.revoke",
+        target: targetUserId,
+        reason,
+        outcome: "success",
+        correlationId: actor.correlationId,
+      },
+      "changes() > 0",
+      [],
+      at,
+    ),
+  ]);
+  const row = updated.results[0];
+  if (row) return toGrant(row);
+
+  const active = await env.DB.prepare(
+    "SELECT 1 AS ok FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL",
   )
-    .bind(at, actor.userId, reason, targetUserId)
-    .first<GrantRow>();
-
-  if (!updated) {
-    const active = await env.DB.prepare(
-      "SELECT 1 AS ok FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL",
-    )
-      .bind(targetUserId)
-      .first();
-    if (!active) throw notFound("No active grant for this user");
-    await writeAudit(env, {
-      actorUserId: actor.userId,
-      action: "admin.revoke",
-      target: targetUserId,
-      reason,
-      outcome: "refused",
-      correlationId: actor.correlationId,
-    });
-    throw new ApiError(409, "The last active grant cannot be revoked");
-  }
-
+    .bind(targetUserId)
+    .first();
+  if (!active) throw notFound("No active grant for this user");
   await writeAudit(env, {
     actorUserId: actor.userId,
     action: "admin.revoke",
     target: targetUserId,
     reason,
-    outcome: "success",
+    outcome: "refused",
     correlationId: actor.correlationId,
   });
-  return toGrant(updated);
+  throw new ApiError(409, "The last usable grant cannot be revoked");
 }

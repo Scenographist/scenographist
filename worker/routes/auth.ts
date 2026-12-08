@@ -232,11 +232,18 @@ auth.get("/api/auth/google/callback", async (c) => {
       .bind(email)
       .first<UserRow>();
     if (user) {
-      await c.env.DB.prepare(
-        "UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ? WHERE id = ?",
+      // Link only an account that has no Google identity yet. An account
+      // already bound to a different Google subject is never re-bound by
+      // address: that would hand it (and any grant bound to its identity) to
+      // whoever now holds the address at Google. The condition is part of the
+      // UPDATE so a concurrent link cannot slip between check and write.
+      const linked = await c.env.DB.prepare(
+        `UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ?
+          WHERE id = ? AND google_id IS NULL`,
       )
         .bind(profile.sub, profile.picture ?? null, now(), user.id)
         .run();
+      if (!linked.meta.changes) return failed();
     }
   }
 

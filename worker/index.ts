@@ -22,7 +22,7 @@ import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
-import { requireSuperAdmin } from "./middleware/admin";
+import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry } from "./middleware/telemetry";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
@@ -91,8 +91,10 @@ export function createApp(
    * Super admin gate (#126) for the whole /api/admin prefix, so an admin
    * route is refused by default. None of the authenticator prefixes or public
    * paths in middleware/auth.ts overlaps /api/admin, so only a session cookie
-   * can get this far.
+   * can get this far. State-changing admin requests must also come from this
+   * origin with a JSON body (CSRF guard), checked first.
    */
+  app.use("/api/admin/*", requireSameOriginJson);
   app.use("/api/admin/*", requireSuperAdmin);
 
   /**

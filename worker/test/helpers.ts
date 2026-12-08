@@ -90,7 +90,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   if (!headers.has("cf-connecting-ip")) {
     headers.set("cf-connecting-ip", `203.0.113.${Math.floor(Math.random() * 254) + 1}-${crypto.randomUUID()}`);
   }
-  const res = await app.fetch(new Request(`https://example.com${path}`, { ...init, headers }), env);
+  const res = await app.fetch(new Request(`${TEST_ORIGIN}${path}`, { ...init, headers }), env);
   // Deterministic for tests that read the rollups; production never waits.
   await flushTelemetry();
   return res;
@@ -118,11 +118,17 @@ export async function requestWithBearer(
   return request(path, { ...init, headers });
 }
 
-/** JSON body helper for POST/PATCH/PUT. */
+/** The origin `request()` sends every request to. */
+export const TEST_ORIGIN = "https://example.com";
+
+/**
+ * JSON body helper for POST/PATCH/PUT. It sends the same-origin `Origin`
+ * header a browser would, which the admin CSRF guard requires.
+ */
 export function json(method: string, body: unknown): RequestInit {
   return {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN },
     body: JSON.stringify(body),
   };
 }

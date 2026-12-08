@@ -390,6 +390,20 @@ test("mutation plans reject implicit/local targets and require reviewed online i
   assert(p.commands[1].args.includes("preview"));
   assert.throws(() => plan("create", args, f.root));
 });
+test("deploy never applies D1 migrations; they are a separate, earlier migrate step", () => {
+  // The Worker may depend on new schema (migration 0013_admin.sql adds the
+  // session columns every sign-in writes), and `deploy` does not migrate. The
+  // operator runs `migrate` first; docs/deployment.md and docs/super-admin.md
+  // state this order. If deploy ever starts migrating, revisit both.
+  const f = fixture();
+  writeFileSync(join(f.root, "intent.json"), JSON.stringify(f.intent));
+  const args = ["--target", "preview", "--intent", "intent.json", "--online"];
+  const deploy = plan("deploy", args, f.root).commands.map((c) => c.args.join(" "));
+  assert(deploy.every((line) => !/\bmigrations\b/.test(line)));
+  const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
+  assert.equal(migrate.length, 1);
+  assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
+});
 function fakeApi(
   f: ReturnType<typeof fixture>,
   override?: (url: URL) => Response | undefined,
