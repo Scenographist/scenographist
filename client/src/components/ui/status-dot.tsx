@@ -17,7 +17,14 @@ const dot = cva("inline-block h-1.5 w-1.5 shrink-0 rounded-full", {
   },
 });
 
-export function StatusDot({ status }: { status: DotStatus }) {
+/**
+ * A scene-object status dot. On its own it is an image named by its status.
+ * Pass `decorative` when the surrounding control already says the status in
+ * text (an outliner row, a legend line): the dot is then hidden from assistive
+ * technology and the failed ring drops its own "failed" word.
+ */
+export function StatusDot({ status, decorative = false }: { status: DotStatus; decorative?: boolean }) {
+  if (decorative) return <span className={dot({ status })} aria-hidden data-status={status} />;
   if (status === "failed")
     // Failed is never colour alone: the ring carries visible text.
     return (
@@ -26,5 +33,5 @@ export function StatusDot({ status }: { status: DotStatus }) {
         failed
       </span>
     );
-  return <span className={dot({ status })} title={status} aria-label={status} data-status={status} />;
+  return <span role="img" className={dot({ status })} title={status} aria-label={status} data-status={status} />;
 }

@@ -312,8 +312,9 @@ export function SceneSummary({ scene }: { scene: Scene }) {
   const name = (id: string) => scene.objects.find((o) => o.id === id)?.name;
   return (
     <aside className="p-4 space-y-3 overflow-auto h-full font-mono text-xs" aria-label="Scene summary">
-      <span className="uppercase tracking-wider">Scene</span>
-      <h3 className="font-serif text-xl">{scene.title}</h3>
+      {/* The page heading already names the scene; this panel's heading is "Scene". */}
+      <h3 className="uppercase tracking-wider">Scene</h3>
+      <p className="font-serif text-xl">{scene.title}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">Discipline</dt>
         <dd>{scene.discipline}</dd>

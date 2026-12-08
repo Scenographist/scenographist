@@ -160,7 +160,9 @@ export function Outliner({
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
                     onDoubleClick={() => o.kind !== "part" && onIsolate?.(o.id)}
                   >
+                    {/* The row text says the state, so the dot is decorative. */}
                     <StatusDot
+                      decorative
                       status={
                         state?.kind === "generating" || state?.kind === "failed"
                           ? state.kind
@@ -170,18 +172,17 @@ export function Outliner({
                     <span className="truncate">
                       {o.kind === "part" ? partParams(o).name : o.name}
                     </span>
-                    {/* A failed dot already carries visible "failed" text (#105). */}
-                    {stateLabel && state?.kind !== "failed" && (
+                    {stateLabel && (
                       <span
-                        className="shrink-0 text-[10px] text-primary"
+                        className={`shrink-0 text-[10px] ${state?.kind === "failed" ? "text-destructive" : "text-primary"}`}
                       >
-                        {state?.kind === "generating" ? `${state.progress}%` : stateLabel}
+                        {stateLabel}
                       </span>
                     )}
-                    {(dressing || o.kind === "world" || o.provenance === "visual only") && (
-                      <ProvenanceTag value={o.provenance} />
-                    )}
                   </button>
+                  {(dressing || o.kind === "world" || o.provenance === "visual only") && (
+                    <ProvenanceTag value={o.provenance} />
+                  )}
                   <button className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring" aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`} disabled={disabled}
                     onClick={() => onEdit([{ type: "set visible", id: o.id, visible: !o.visible }])}>
                     {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
@@ -213,10 +214,10 @@ export function Outliner({
       })}
       {dressing && (
         <ul aria-label="Dress legend" className="mt-2 space-y-1 border-t pt-2 text-[10px] text-muted-foreground">
-          <li><StatusDot status="blockout" /> grey · not dressed</li>
-          <li><StatusDot status="draft" /> draft · <StatusDot status="final" /> final</li>
-          <li><StatusDot status="generating" /> generating · <span className="text-primary">candidates ready</span></li>
-          <li><StatusDot status="failed" /> · grey primitive unchanged</li>
+          <li><StatusDot decorative status="blockout" /> grey · not dressed</li>
+          <li><StatusDot decorative status="draft" /> draft · <StatusDot decorative status="final" /> final</li>
+          <li><StatusDot decorative status="generating" /> generating · <span className="text-primary">candidates ready</span></li>
+          <li><StatusDot decorative status="failed" /> failed · grey primitive unchanged</li>
         </ul>
       )}
     </nav>

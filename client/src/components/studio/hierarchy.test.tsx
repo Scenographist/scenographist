@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import axe from "axe-core";
 import type { Scene, SceneObject } from "@shared/scene";
 import { Outliner } from "./outliner";
 import { Inspector } from "./inspector";
@@ -97,8 +98,10 @@ it("shows Dress generation states in the outliner with a legend only in Dress mo
   expect(screen.getByRole("button", { name: "Bar counter · generating 40%" }).textContent).toContain("40%");
   expect(screen.getByRole("button", { name: "Table · failed" }).querySelector('[data-status="failed"]')).toBeTruthy();
   expect(screen.getByRole("button", { name: "Lamp · candidates ready" })).toBeTruthy();
-  expect(within(screen.getByRole("button", { name: "Stool" })).getByText("visual only")).toBeTruthy();
-  expect(within(screen.getByRole("button", { name: "Table · failed" })).getByText("exact")).toBeTruthy();
+  // The provenance tag sits beside the select button, inside the same row.
+  const row = (name: string) => screen.getByRole("button", { name }).parentElement as HTMLElement;
+  expect(within(row("Stool")).getByText("visual only")).toBeTruthy();
+  expect(within(row("Table · failed")).getByText("exact")).toBeTruthy();
   expect(screen.getByRole("list", { name: "Dress legend" })).toBeTruthy();
   rerender(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Blockout" jobs={jobs} />);
   expect(screen.queryByRole("list", { name: "Dress legend" })).toBeNull();
@@ -197,4 +200,19 @@ it("offers a keyboard route into the part view for one selected object", () => {
   fireEvent.click(screen.getByRole("button", { name: /Isolate parts/ }));
   expect(onIsolate).toHaveBeenCalledWith("bar");
   client.clear();
+});
+
+it("keeps outliner row names equal to their visible text and dots free of prohibited labels", async () => {
+  const jobs = [
+    job("j1", "bar", { status: "running", progress: 40 }),
+    job("j2", "table", { status: "failed", error: "Provider timed out" }),
+    job("j3", "lamp", { assetKey: "users/u/lamp.glb" }),
+  ];
+  const { container } = render(
+    <Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Dress" jobs={jobs} />,
+  );
+  const result = await axe.run(container, {
+    runOnly: { type: "rule", values: ["aria-prohibited-attr", "label-content-name-mismatch", "button-name"] },
+  });
+  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" | ")}`)).toEqual([]);
 });
