@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 const platform: SceneObjectInput = { id:'platform', name:'Precise platform', kind:'platform', params:{deckThickness:.0185}, parentId:null, group:'set', role:'platform', position:{x:-1.23456789,y:.15,z:0}, size:{width:2.123456789,depth:1,height:.3}, rotation:{x:0,y:13.25,z:0}, status:'blockout', asset:null, material:null, notes:null, visible:true, locked:false };
@@ -6,7 +7,8 @@ const platform: SceneObjectInput = { id:'platform', name:'Precise platform', kin
 for (const discipline of ['stage','film','architecture','interior','game'] as const) test(`${discipline}: display preferences reach dimensions and panels without changing metre geometry`, async ({page,context},info) => {
   test.setTimeout(90_000);
   const api=context.request;
-  expect((await api.post('/api/auth/register',{data:{email:`units-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  // Separate owners preserve each discipline's normal API request budget.
+  await fixtureOwner(context,`units-${discipline}`);
   const project=await (await api.post('/api/projects',{data:{title:'Measurement regressions',category:'stage-design',chatType:'concept'}})).json();
   let scene:Scene=await (await api.post(`/api/projects/${project.id}/scenes`,{data:{title:`${discipline} units`,discipline,bounds:{width:24,depth:18,height:12}}})).json();
   const objects:SceneObjectInput[]=[structuredClone(platform)];

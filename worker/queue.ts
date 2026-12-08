@@ -212,7 +212,7 @@ export async function startJob(
     "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string;cost_credits:number|null }>();
+    .first<{ status: string; cost_credits: number | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
 
@@ -230,9 +230,13 @@ export async function startJob(
   if (adapterProblem(env, adapter))
     throw new ApiError(503, `${provider} generation is not configured`);
   // Recheck both owner clearance and recorded pricing at dispatch time.
-  const quote=quoteJob(env, job);
-  if(quote.cost!==row.cost_credits)throw new ApiError(409,"The recorded quote changed; request a new estimate");
-  await assertJobSource(env,{...job,kind});
+  const quote = quoteJob(env, job);
+  if (quote.cost !== row.cost_credits)
+    throw new ApiError(
+      409,
+      "The recorded quote changed; request a new estimate",
+    );
+  await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 
   const input: StartInput = {
@@ -244,30 +248,7 @@ export async function startJob(
     imageUrl: "imageUrl" in job ? job.imageUrl : undefined,
     request: "request" in job ? job.request : undefined,
   };
-  if (adapter.hostAccess) {
-    // A self-hosted worker fetches the image itself through a signed URL and
-    // uploads its files under the job's prefix (#31); no data URI is built.
-    const imageKey = "referenceKey" in job ? job.referenceKey : null;
-    if (
-      !imageKey ||
-      !imageKey.startsWith(`users/${job.userId}/`) ||
-      imageKey.includes("..")
-    )
-      throw new ApiError(400, "Reference image must belong to the job owner");
-    const uploadPrefix = adapter.prefix?.({
-      userId: job.userId,
-      jobId: job.jobId,
-    });
-    if (!uploadPrefix?.endsWith("/"))
-      throw new ApiError(500, "Host adapter needs a folder prefix");
-    input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, {
-      imageKey,
-      uploadPrefix,
-    });
-  } else if ("referenceKey" in job && job.referenceKey)
-    input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
-  if ("modelKey" in job && job.modelKey)
-    input.file = await modelFile(env, job.userId, job.modelKey);
+
   {
     // Persist a watchdog for every provider, not only the GPU host. A process
     // interrupted after a paid POST must not auto-submit a replacement.
@@ -305,6 +286,49 @@ export async function startJob(
       .first<{ status: string }>();
     return current?.status === "queued" ? "capped" : "skipped";
   }
+  // Claim before buffering images/models. Duplicate messages must not each
+  // allocate the same potentially 50-MiB model while racing to submit it.
+  try {
+    if (adapter.hostAccess) {
+      // A self-hosted worker fetches the image itself through a signed URL and
+      // uploads its files under the job's prefix (#31); no data URI is built.
+      const imageKey = "referenceKey" in job ? job.referenceKey : null;
+      if (
+        !imageKey ||
+        !imageKey.startsWith(`users/${job.userId}/`) ||
+        imageKey.includes("..")
+      )
+        throw new ApiError(400, "Reference image must belong to the job owner");
+      const uploadPrefix = adapter.prefix?.({
+        userId: job.userId,
+        jobId: job.jobId,
+      });
+      if (!uploadPrefix?.endsWith("/"))
+        throw new ApiError(500, "Host adapter needs a folder prefix");
+      input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, {
+        imageKey,
+        uploadPrefix,
+      });
+    } else if ("referenceKey" in job && job.referenceKey)
+      input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
+    if ("modelKey" in job && job.modelKey)
+      input.file = await modelFile(env, job.userId, job.modelKey);
+    await assertJobSource(env, { ...job, kind });
+  } catch (error) {
+    // Input preparation made no provider call, so retry is safe.
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND user_id = ? AND status = 'running' AND provider_job_id IS NULL",
+    )
+      .bind(job.jobId, job.userId)
+      .run();
+    throw error;
+  }
+  const stillActive = await env.DB.prepare(
+    "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(job.jobId, job.userId)
+    .first<{ status: string }>();
+  if (stillActive?.status !== "running") return "skipped";
   let task: Awaited<ReturnType<typeof adapter.start>>;
   try {
     task = await adapter.start(key, input, adapterConfig(env, adapter));
@@ -380,6 +404,7 @@ export async function startJob(
     }),
   });
   if (coordinated.status === 409) return "skipped";
-  if (!coordinated.ok) throw new ApiError(503,"Could not coordinate the submitted job");
+  if (!coordinated.ok)
+    throw new ApiError(503, "Could not coordinate the submitted job");
   return "started";
 }

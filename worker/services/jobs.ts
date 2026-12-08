@@ -51,6 +51,16 @@ export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
   const jobId = id("job"),
     time = now();
+  // Register durable recovery before INSERT, closing the insert-to-send
+  // interruption window. Only a small identity is stored in the coordinator.
+  const recovery = await env.GENERATION_JOB.get(
+    env.GENERATION_JOB.idFromName(jobId),
+  ).fetch("https://do/enqueue", {
+    method: "POST",
+    body: JSON.stringify({ jobId, userId: input.userId }),
+  });
+  if (!recovery.ok)
+    throw new ApiError(503, "Could not register queued job recovery");
   const dedupeKey =
     kind === "segmentation" && input.sceneId && input.objectId
       ? JSON.stringify([input.userId, input.sceneId, input.objectId])
@@ -109,13 +119,9 @@ export async function insertJob(env: Env, input: JobInput) {
       jobId,
     } as GenerationMessage);
   } catch (error) {
-    console.error(`Queue send failed for ${jobId}:`, error);
-    await env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = 'Could not queue the job', updated_at = ? WHERE id = ?",
-    )
-      .bind(now(), jobId)
-      .run();
-    throw new ApiError(503, "Could not queue the job");
+    // The durable alarm owns recovery; callers retain this job identity rather
+    // than creating another job after an ambiguous queue acknowledgement.
+    console.error(`Queue send deferred for ${jobId}`);
   }
   return getJob(env, input.userId, jobId);
 }
