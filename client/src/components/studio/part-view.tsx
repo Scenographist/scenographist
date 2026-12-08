@@ -149,6 +149,7 @@ export function PartList({
         return (
           <div
             key={p.id}
+            style={{ marginLeft: p.parentId === object.id ? 0 : 12 }}
             data-testid={`part-row-${p.id}`}
             onMouseEnter={() => onHover?.(p.id)}
             onMouseLeave={(event) => {

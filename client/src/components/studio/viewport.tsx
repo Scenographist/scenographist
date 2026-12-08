@@ -4,12 +4,13 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
+import { partOwner, objectParts, partVisible } from "@shared/part-tree";
+import { retainPart, hideAssignedParts } from "./part-mesh";
 import { createModelCache, disposeObject } from "./model-cache";
 import { createStudioGLTFLoader } from "./gltf-loader";
 import {
   combinedBox,
   distance,
-  meshPartsOf,
   type Scene,
   type SceneObject,
   type SceneOp,
@@ -315,28 +316,31 @@ export function Viewport({
         target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
       });
     });
-    const isolatedParts = new Set(isolatedId ? meshPartsOf(scene.objects, isolatedId).map(p=>p.id) : []);
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
       : undefined;
     const loader = new GLTFLoader();
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
+    const ownedPartMaterials = new Set<THREE.Material>();
     for (const object of scene.objects) {
       const part =
         object.kind === "part"
-          ? (object.params as { hidden?: boolean; materialId?: string | null })
+          ? (object.params as { hidden?: boolean; materialId?: string | null; meshRef?: number | string | null })
           : null;
+      const partParent = part ? partOwner(scene.objects, object) : undefined;
+      const partAsset = !object.asset && part?.meshRef !== null && part?.meshRef !== undefined ? partParent?.asset : null;
       // #23 part view: only the isolated object and its parts are drawn.
       if (
         isolatedId &&
         object.id !== isolatedId &&
-        !isolatedParts.has(object.id)
+        !(part && partParent?.id === isolatedId)
       )
         continue;
-      if (part?.hidden) continue;
-      // Outside part view, parts are drawn by their parent's mesh.
-      if (part && !isolatedId) continue;
+      if (part && !partVisible(scene.objects, object)) continue;
+      // Referenced parts render as their own editable mesh roots in every view.
+      // Manual/unmatched boxes are only shown while isolated.
+      if (part && !isolatedId && !partAsset) continue;
       const root = new THREE.Group();
       root.userData.objectId = object.id;
       root.visible = object.visible;
@@ -373,8 +377,7 @@ export function Viewport({
           ? // A world is drawn by its splat (mountWorld), never as its footprint box.
             undefined
           : (objectRenderers.get(object.kind) ?? objectRenderers.get("box"))?.(object);
-      // Only newly created layout shapes are recoloured. Cached provider meshes
-      // keep their baked PBR materials and resource ownership.
+      // New layout shapes are owned here; provider templates remain in cache.
       if (partMaterial && !part) shape?.traverse(node=>{
         if (!(node as THREE.Mesh).isMesh) return;
         const material=(node as THREE.Mesh).material;
@@ -414,13 +417,26 @@ export function Viewport({
         continue;
       }
       if (object.visible) pickables.push(root);
-      if (object.asset) {
-        models.load(latest.current.assetUrl(object.asset))
+      const renderedAsset = object.asset ?? partAsset;
+      if (renderedAsset) {
+        models.load(latest.current.assetUrl(renderedAsset))
           .then((template) => {
             if (disposed) return;
             const gltf = { scene: cloneModel(template.scene) };
             gltf.scene.traverse((node) => { node.userData.cachedAsset = true; });
-            const box = new THREE.Box3().setFromObject(gltf.scene),
+            if (partAsset) {
+              retainPart(gltf.scene, part!.meshRef!);
+              if (partMaterial) {
+                const material = new THREE.MeshStandardMaterial({ color: partMaterial.color, roughness: partMaterial.roughness, metalness: partMaterial.metalness });
+                ownedPartMaterials.add(material);
+                gltf.scene.traverse((node) => { if ((node as THREE.Mesh).isMesh) (node as THREE.Mesh).material = material; });
+              }
+            } else {
+              // Referenced meshes render through their own editable part roots.
+              const references = objectParts(scene.objects, object.id).map((candidate) => (candidate.params as { meshRef?: number | string | null }).meshRef ?? null);
+              hideAssignedParts(gltf.scene, references);
+            }
+            const box = new THREE.Box3().setFromObject(partAsset ? gltf.scene : template.scene),
               size = box.getSize(new THREE.Vector3()),
               centre = box.getCenter(new THREE.Vector3());
             if (Math.min(size.x, size.y, size.z) <= 0)
@@ -437,7 +453,7 @@ export function Viewport({
             fit.scale.setScalar(scale);
             fit.position.y = -object.size.height / 2 + (size.y * scale) / 2;
             let triangles = 0;
-            gltf.scene.traverse((node) => {
+            (partAsset ? gltf.scene : template.scene).traverse((node) => {
               const mesh = node as THREE.Mesh;
               if (!mesh.isMesh || !mesh.geometry) return;
               const g = mesh.geometry;
@@ -445,7 +461,7 @@ export function Viewport({
                 (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3,
               );
             });
-            latest.current.onMeasured?.(object.id, object.asset!, {
+            if (!partAsset) latest.current.onMeasured?.(object.id, renderedAsset, {
               triangleCount: triangles,
               bbox: { width: size.x, depth: size.z, height: size.y },
             });
@@ -949,6 +965,7 @@ export function Viewport({
       live.current = undefined;
       abort.abort();
       worldDisposers.forEach((d) => d());
+      ownedPartMaterials.forEach((material) => material.dispose());
       viewportBridge.registerCapture(null);
       // A lens view override is temporary; keep the orbit the user left.
       if (!viewportBridge.get().view)

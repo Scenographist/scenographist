@@ -80,9 +80,29 @@ A failed replacement-count request displays the server refusal and leaves Apply 
   authorization to spend. CPU/API fixtures are authored deterministic data,
   not successful paid segmentation evidence.
 
-The actual part-mesh rendering and request-recovery UI follow-up is tracked in
-S07's next focused PR. Until that follow-up merges, the shipped isolated view
-still uses part boxes. The reusable authored corpus covers nested groups/mesh
+## Actual mesh editing
+
+The viewport resolves numeric legacy mesh references and new per-node instance
+references against cached glTF metadata. It renders those meshes through their
+own part roots in both assembled and isolated views, preserving hierarchy
+transforms and original primitive materials. Assigned geometry is removed from
+the parent clone to avoid double rendering. Nested mesh nodes retain transform
+frames when ancestor geometry is removed. Cache-owned geometry/textures remain
+shared; palette override materials are separately disposed. Missing references
+keep a visible box/error until resplit rather than selecting another instance.
+Manual/unmatched part boxes remain available in isolated view.
+
+Hide/show and nested visibility, independent transforms, palette changes and
+exploded positions persist through existing scene operations; explosion itself
+is a temporary view. Original multi-material assignments remain until an
+explicit palette replacement. Imported/generated descendants stay visual-only.
+Configuration failures expose Retry; failed submissions retain detail and show
+a visible error. Old-object estimate/job responses are ignored after selection
+changes, and duplicate pending UI submissions are guarded.
+
+The Chromium regression uses authored tetrahedra:16 actual mesh triangles,
+versus bounding-box/double-parent rendering. It checks hide/show/reopen and
+visual-only state, with existing material/review workflows retained. The reusable authored corpus covers nested groups/mesh
 parents, repeated names/instances, multiple materials, mirrored and rotated
 transforms, millimetre coordinates and invalid documents; see
 `tests/fixtures/parts/README.md`.
