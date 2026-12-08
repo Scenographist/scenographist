@@ -465,8 +465,13 @@ it("restores the World API ground offset with Align ground after a user edit, an
   ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", groundOffset: -0.42, providerGroundOffset: -0.42 }));
   expect((screen.getByRole("button", { name: "Align ground to floor deck" }) as HTMLButtonElement).disabled).toBe(true);
   cleanup();
-  // No provider value (a scan, or a world saved before #162): no button.
-  for (const params of [{ groundOffset: 0.3 }, { groundOffset: 0.3, providerGroundOffset: null }]) {
+  // No provider value (a scan, or a world saved before #162): no button. A
+  // scan stored over a generated world with a stale provider value: no button.
+  for (const params of [
+    { groundOffset: 0.3 },
+    { groundOffset: 0.3, providerGroundOffset: null },
+    { source: "scan" as const, groundOffset: 0.3, providerGroundOffset: -0.42 },
+  ]) {
     mount(world({ state: "succeeded", splatKey: "users/u/w.spz", ...params }));
     expect(screen.queryByRole("button", { name: "Align ground to floor deck" })).toBeNull();
     expect(screen.queryByTestId("world-align-ground")).toBeNull();

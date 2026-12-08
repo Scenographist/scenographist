@@ -53,9 +53,13 @@ returns it in radians and `worldFrameGroup` applies it after the upright flip
 collider, so they stay aligned at any yaw. Absent means 0: a world saved earlier
 places exactly as before. `providerGroundOffset` keeps the World API's
 `ground_plane_offset` as it arrived (null when absent or out of range). Only the
-generation pipeline writes it: the Scene Graph carries the stored value over any
-`set params` sent by the owner over HTTP or the socket. "Align ground to floor
-deck" writes it back into `groundOffset`.
+generation pipeline (source `worlds`) and a take restore (source `takes`) write
+it. For every other write (`set params` over HTTP or the socket, a `remove` +
+`add` of the same id in one batch, a `PUT /api/scenes/:id` replacement,
+commands) the Scene Graph carries over the stored value of a world that already
+exists and drops the field from a new world. Registering a scan over a
+generated world clears it to null. "Align ground to floor deck" writes it back
+into `groundOffset`.
 
 **Primary convention verified on 2026-12-08.** The [official third-party rendering
 guide](https://docs.worldlabs.ai/api/rendering-spz) specifies centre × metric scale,
@@ -319,8 +323,8 @@ benchmarks remain outstanding. No GPU memory value is invented (`null`).
   field and two quarter-turn buttons (90° anticlockwise and clockwise); they
   are reached with Tab and Enter and add no shortcut key. "Align ground to floor
   deck" restores the World API's ground offset (`providerGroundOffset`) after an
-  edit. It is hidden when no provider value exists (scans, worlds saved before
-  #162) and disabled when the ground already matches it.
+  edit. It is hidden for scans and when no provider value exists (worlds saved
+  before #162) and disabled when the ground already matches it.
 - Shortcuts (registered in `client/src/lib/shortcuts.ts`, off while typing):
   K adds or removes the keep-inside clip box, Shift+L toggles the collider
   wireframe (only when a collider exists), `,` and `.` step exposure down and up

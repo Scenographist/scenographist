@@ -436,7 +436,7 @@ function WorldDisplay({
             </Button>
           </div>
         </div>
-        {typeof params.providerGroundOffset === "number" && (
+        {typeof params.providerGroundOffset === "number" && params.source !== "scan" && (
           <div className="flex items-center justify-between gap-2" data-testid="world-align-ground">
             <span className="text-muted-foreground">
               World API ground: {formatLength(params.providerGroundOffset, undefined, 2)}

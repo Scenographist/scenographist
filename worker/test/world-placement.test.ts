@@ -218,3 +218,64 @@ it("keeps the provider's ground offset through user edits, so Align ground resto
   expect(params.groundOffset).toBe(-0.42);
   expect(worldFrame(params)).toEqual({ scale: 1, groundOffset: -0.42, flipX: Math.PI, yaw: Math.PI / 2 });
 });
+
+it("keeps the provider's ground offset through a scene replacement and a remove + add in one batch (#162)", async () => {
+  semantics = { metric_scale_factor: 1, ground_plane_offset: -0.42 };
+  const { node } = await generateFinal();
+  const stored = async () =>
+    (await getScene(user, scene.id)).objects.find((o) => o.id === node.id)!.params as typeof node.params;
+  // PUT /api/scenes/:id (source "replace") may not write the provider value.
+  let current = await getScene(user, scene.id);
+  const objects = current.objects.map(({ provenance: _p, ...o }) =>
+    o.id === node.id ? { ...o, params: { ...o.params, groundOffset: 0.3, providerGroundOffset: 7 } } : o,
+  );
+  const put = await requestAs(user, `/api/scenes/${scene.id}`, json("PUT", { baseRevision: current.revision, objects }));
+  expect(put.status).toBe(200);
+  expect(await stored()).toMatchObject({ groundOffset: 0.3, providerGroundOffset: -0.42 });
+  // Nor may a remove + add of the same world id in one /ops batch.
+  current = await getScene(user, scene.id);
+  const world = current.objects.find((o) => o.id === node.id)!;
+  const { provenance: _p, ...input } = world;
+  const ops = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", {
+    baseRevision: current.revision,
+    ops: [{ type: "remove", id: node.id }, { type: "add", object: { ...input, params: { ...world.params, providerGroundOffset: 9 } } }],
+  }));
+  expect(ops.status).toBe(200);
+  expect((await stored()).providerGroundOffset).toBe(-0.42);
+  // A brand-new world added by the user gets no provider value.
+  current = await getScene(user, scene.id);
+  const fresh = newWorldObject("world-fresh", scene.bounds, "Fresh", { ...defaultWorldParams(), providerGroundOffset: 3 } as never);
+  const add = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: current.revision, ops: [{ type: "add", object: fresh }] }));
+  expect(add.status).toBe(200);
+  expect((await getScene(user, scene.id)).objects.find((o) => o.id === "world-fresh")!.params).not.toHaveProperty("providerGroundOffset");
+});
+
+it("restores the provider's ground offset with a take restore (#162)", async () => {
+  semantics = { metric_scale_factor: 1, ground_plane_offset: -0.42 };
+  const { node } = await generateFinal();
+  const saved = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", {}));
+  expect(saved.status).toBe(201);
+  const take = (await saved.json()) as { id: string };
+  const current = await getScene(user, scene.id);
+  const removed = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: current.revision, ops: [{ type: "remove", id: node.id }] }));
+  expect(removed.status).toBe(200);
+  expect((await requestAs(user, `/api/takes/${take.id}/restore`, json("POST", {}))).status).toBe(200);
+  const back = (await getScene(user, scene.id)).objects.find((o) => o.id === node.id)!;
+  expect(back.params).toMatchObject({ groundOffset: -0.42, providerGroundOffset: -0.42 });
+});
+
+it("drops the World API ground when a scan replaces a generated world (#162)", async () => {
+  semantics = { metric_scale_factor: 1, ground_plane_offset: -0.42 };
+  const { node } = await generateFinal();
+  const body = ply(321);
+  const put = await requestAs(user, `/api/worlds/scans/upload?filename=lobby.ply`, {
+    method: "PUT",
+    body,
+    headers: { "Content-Length": String(body.length) },
+  });
+  const { key } = (await put.json()) as { key: string };
+  const res = await requestAs(user, `/api/scenes/${scene.id}/worlds/scans`, json("POST", { key, worldId: node.id }));
+  expect(res.status).toBe(201);
+  const scan = (await getScene(user, scene.id)).objects.find((o) => o.id === node.id)!;
+  expect(scan.params).toMatchObject({ source: "scan", providerGroundOffset: null });
+});
