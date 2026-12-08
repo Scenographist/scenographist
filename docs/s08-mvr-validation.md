@@ -44,7 +44,7 @@ verify those behaviors after profile matching in the actual application.
 Default RFC UUIDv5 identities are stable across export, object reorder, rename,
 position/rotation edits and channel changes. The namespace includes scene ID,
 source object ID and node purpose. AUX positions, focus points and Layer IDs
-are also stable. `uuid@11.1.0` is an exact, integrity-locked runtime dependency.
+are also stable. `uuid@11.1.1` is an exact, integrity-locked runtime dependency.
 FixtureID/Numeric and UnitNumber use the source channel; no separate unit-number
 field exists in the source schema. Patch addresses are absolute and 1-based;
 the original universe/address pair is preserved.
@@ -82,16 +82,16 @@ is claimed. A full DIN certification is not claimed.
 
 Original scene fixtures are committed in `tests/fixtures/mvr/rigs.json`:
 
-| Rig | Representative coverage |
-| --- | --- |
-| Theatre | FOH bridge, crossed profiles/backlight, nested grouping, two universes |
-| Concert | Flown truss, compound rotations, moving-head mode at slots 510–512 |
-| Immersive exhibition | Room grouping, signed placements and low-angle crosslight |
-| Architectural | Facade/grazing fixtures, imperial display preference with canonical metre values (0.3048 m = 304.8 mm) |
-| Virtual production | Ceiling/key/practical grouping and mixed source provenance |
+| Rig                  | Representative coverage                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------ |
+| Theatre              | FOH bridge, crossed profiles/backlight, nested grouping, two universes                                 |
+| Concert              | Flown truss, compound rotations, moving-head mode at slots 510–512                                     |
+| Immersive exhibition | Room grouping, signed placements and low-angle crosslight                                              |
+| Architectural        | Facade/grazing fixtures, imperial display preference with canonical metre values (0.3048 m = 304.8 mm) |
+| Virtual production   | Ceiling/key/practical grouping and mixed source provenance                                             |
 
 The fixtures are original test data, not copied vendor rigs or private designs.
-Across five rigs, independent checks cover 25 source objects, 15 fixtures and
+Across five rigs, independent checks cover 26 source objects, 15 fixtures and
 15 generated profiles. TypeScript tests compare matrix conversion with
 Three.js and cover principal axes, compound rotations and a near-gimbal pose.
 
@@ -102,7 +102,37 @@ translation tolerance 1e-4 mm). zipfile checks CRC, compression method,
 root structure and unique names; ElementTree checks XML/references. Checks
 also verify UUIDs, hierarchy, focus targets, DMX footprints/modes/geometry links,
 beam angles, model units, local beam alignment/reconstructed aim and source provenance. The negative verifier tests
-inject identity orientations and metre/mm errors and must detect both.
+inject identity orientations, metre/mm errors and a missing empty-group
+ChildList, and must detect all three.
+
+## Empty-group schema interoperability follow-up
+
+The architectural rig now includes a separately referenced logical lighting
+position with no fixture children. Its identity, local mounting transform and
+exact source provenance remain in the archive; the fixture's own parentage and
+world transform are unchanged. This is a valid use of the existing distinction
+between a logical Position reference and scene hierarchy.
+
+The [published MVR 1.6 prose](https://github.com/mvrdevelopment/spec/blob/main/mvr-spec.md)
+allows zero or one GroupObject ChildList. The [official tools XSD](https://github.com/mvrdevelopment/tools/blob/20bd12339c225f53b57737fa38f1b43a58c1b1ef/mvr.xsd)
+at that immutable revision requires a ChildList.
+Always emitting `<ChildList/>` for an empty group satisfies both representations
+without fabricating children, flattening hierarchy or deleting provenance.
+
+Before correction, the new Worker regression failed and the independent Python
+reader rejected the architectural rig for its missing list. After correction,
+all 31 MVR Worker cases and all five native rig readbacks passed, including the
+new removal mutation. An unmodified optional xmllint 2.9.13 audit of the real
+export-validation rig changed from two MVR diagnostics (Data and GroupObject)
+to **Data only**; both generic GDTF profiles still pass their schema checks.
+The schema SHA-256s and reproduction are recorded in
+[the export validation audit](s08-export-validation.md#xml-schema-investigation-qualified-result).
+
+Full MVR XSD validation still **fails** because that XSD disallows provider Data
+content permitted by the prose. Source provenance and warnings are retained.
+The schemas are not vendored and no redistribution permission is inferred.
+This is a specific schema interoperability improvement, not professional
+receiving-application import evidence or full DIN certification.
 
 ```sh
 python3 -m venv /tmp/scenographist-mvr
@@ -133,13 +163,13 @@ trial activation, license acceptance or console session was initiated. **Actual
 application imports have not been performed.** ZIP/XML and parser success alone
 are not presented as compatibility with these products.
 
-| Product / primary documentation checked 8 Dec 2026 | Documented route and concrete verification still needed |
-| --- | --- |
-| [Vectorworks 2027 MVR import](https://app-help.vectorworks.net/2027/eng/VW2027_Guide/Import/Importing_MVR.htm) | Imports GDTF resources; new devices may use their thumbnail and can be replaced by lighting-device symbols. Verify XYZ, mounting rotation, focus, layer/group structure and symbol replacement without a 180° flip. |
-| [grandMA3 2.5 MVR](https://help.malighting.com/grandMA3/2.5/HTML/patch_mvr.html) | MVR import through Partial Show Read; GDTF fixture types are supported separately. Verify Fixture IDs, universe/slot footprints, generic mode mapping, orientation, groups and an update import using the same UUIDs. No cues are supplied. |
-| [Capture 2025 manual](https://www.capture.se/Manual/en-UK/2025/FileMenu.html#my-virtual-rig-.mvr) | Documents MVR 1.4+ and asks users to match types from its own library. Match the exact mode and original position; verify orientation after replacement. Its non-uniform-scale replacement limitation is why source object size is not exported as a group scale. |
-| [Depence R4 MVR](https://help.depence.com/depence-construction/mvr) | Imports fixtures/patch/positions/IDs/models but requires matching to its own fixture library and mode; it does not use GDTF as its fixture format. Verify matched mounting/beam orientation and update options. Generic profiles cannot establish this automatically. |
-| [Lightwright's Capture handoff](https://www.lightwright.com/docs/user-guide/14-external-integration/05-import-mvr-to-capture.html) | Documents Capture library/profile mapping and choosing original placement, then checking XYZ/scale. Verify source ID/address schedule and mapped placement in the actual paired applications. |
+| Product / primary documentation checked 8 Dec 2026                                                                                 | Documented route and concrete verification still needed                                                                                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Vectorworks 2027 MVR import](https://app-help.vectorworks.net/2027/eng/VW2027_Guide/Import/Importing_MVR.htm)                     | Imports GDTF resources; new devices may use their thumbnail and can be replaced by lighting-device symbols. Verify XYZ, mounting rotation, focus, layer/group structure and symbol replacement without a 180° flip.                                                   |
+| [grandMA3 2.5 MVR](https://help.malighting.com/grandMA3/2.5/HTML/patch_mvr.html)                                                   | MVR import through Partial Show Read; GDTF fixture types are supported separately. Verify Fixture IDs, universe/slot footprints, generic mode mapping, orientation, groups and an update import using the same UUIDs. No cues are supplied.                           |
+| [Capture 2025 manual](https://www.capture.se/Manual/en-UK/2025/FileMenu.html#my-virtual-rig-.mvr)                                  | Documents MVR 1.4+ and asks users to match types from its own library. Match the exact mode and original position; verify orientation after replacement. Its non-uniform-scale replacement limitation is why source object size is not exported as a group scale.     |
+| [Depence R4 MVR](https://help.depence.com/depence-construction/mvr)                                                                | Imports fixtures/patch/positions/IDs/models but requires matching to its own fixture library and mode; it does not use GDTF as its fixture format. Verify matched mounting/beam orientation and update options. Generic profiles cannot establish this automatically. |
+| [Lightwright's Capture handoff](https://www.lightwright.com/docs/user-guide/14-external-integration/05-import-mvr-to-capture.html) | Documents Capture library/profile mapping and choosing original placement, then checking XYZ/scale. Verify source ID/address schedule and mapped placement in the actual paired applications.                                                                         |
 
 To complete the gate, import all five generated rigs into the available product
 and record product/build, operating system, library/profile mappings, importer

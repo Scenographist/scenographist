@@ -6,6 +6,7 @@ import { mvrTransform } from '../../shared/export/mvr-transform';
 import { stagePlanShapes } from '../../shared/export/plans';
 import type { Scene } from '../../shared/scene';
 import rigs from '../../tests/fixtures/mvr/rigs.json';
+import { DOMParser } from '@xmldom/xmldom';
 
 const source = () => structuredClone(rigs[0].scene) as Scene;
 const frame = (x=0,y=0,z=0,rx=0,ry=0,rz=0) => ({ position:{x,y,z},rotation:{x:rx,y:ry,z:rz} });
@@ -28,6 +29,19 @@ describe('MVR coordinate conversion against independent Three.js matrices', () =
   });
 });
 describe('MVR rig packaging and validation', () => {
+  it('retains an explicit empty child list for a logical position independent of fixture parentage', () => {
+    const scene = rigs.find(r => r.id === 'architectural')!.scene as Scene;
+    const xml = generalSceneDescription(scene);
+    const document = new DOMParser().parseFromString(xml, 'application/xml');
+    const group = Array.from(document.getElementsByTagName('GroupObject')).find(node => node.getAttribute('name') === 'Logical facade position')!;
+    expect(group).toBeTruthy();
+    expect(group.getElementsByTagName('Matrix')).toHaveLength(1);
+    const childLists = group.getElementsByTagName('ChildList');
+    expect(childLists).toHaveLength(1);
+    expect(Array.from(childLists[0].childNodes).filter(node => node.nodeType === 1)).toHaveLength(0);
+    expect(xml).toContain(`id="logical-position" kind="lighting_position" provenance="exact"`);
+    expect(xml).toContain('<Warning>');
+  });
   it.each(rigs.map(r=>[r.id,r.scene] as const))('exports representative %s hierarchy, exact source positions and profile references', (_id,scene) => {
     const s=scene as Scene, files=unzipSync(rigMvr(s));
     const xml=strFromU8(files['GeneralSceneDescription.xml']);
