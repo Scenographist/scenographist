@@ -117,6 +117,29 @@ describe("billing portal", () => {
   });
 });
 
+describe("checkout", () => {
+  for (const status of ["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]) {
+    it(`refuses a second subscription while one is ${status}`, async () => {
+      const alice = await registerUser("alice@example.com");
+      await env.DB.prepare("UPDATE users SET subscription_status = ?, stripe_customer_id = ? WHERE email = ?")
+        .bind(status, "cus_alice", "alice@example.com")
+        .run();
+      const res = await requestAs(alice, "/api/stripe/checkout", json("POST", { priceId: "price_studio" }));
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain("already have a subscription");
+    });
+  }
+
+  it("reports the recorded subscription status to the signed-in user", async () => {
+    const alice = await registerUser("alice@example.com");
+    const before = (await (await requestAs(alice, "/api/auth/user")).json()) as { subscriptionStatus: unknown };
+    expect(before.subscriptionStatus).toBeNull();
+    await env.DB.prepare("UPDATE users SET subscription_status = 'past_due' WHERE email = ?").bind("alice@example.com").run();
+    const after = (await (await requestAs(alice, "/api/auth/user")).json()) as { subscriptionStatus: unknown };
+    expect(after.subscriptionStatus).toBe("past_due");
+  });
+});
+
 describe("stripe webhook", () => {
   it("rejects a request with no signature", async () => {
     const res = await request("/api/stripe/webhook", json("POST", { type: "test" }));

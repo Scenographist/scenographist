@@ -8,6 +8,7 @@ import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
+import { clearPlanIntent, peekPlanIntent, planIntentFromSearch, rememberPlanIntent } from "@/lib/plan-checkout";
 
 interface Point {
   x: number;
@@ -170,6 +171,34 @@ export default function LoginPage() {
   const [lastName, setLastName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // A plan chosen on the landing page (/login?next=checkout&tier=…) is kept
+  // through sign-in, including the Google redirect; checkout starts after.
+  // A plain /login visit forgets an older choice; an OAuth error return
+  // (/login?error=…) keeps it, and the note always says what will happen.
+  const [planIntent, setPlanIntent] = useState(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    const fromLink = planIntentFromSearch(window.location.search);
+    if (fromLink) rememberPlanIntent(fromLink);
+    else if (!params.has("error")) clearPlanIntent();
+    return peekPlanIntent();
+  });
+  const planNote = planIntent && (
+    <p className="text-xs text-muted-foreground mt-2" role="status" data-testid="text-plan-intent">
+      Sign in or create an account to continue to {planIntent === "studio" ? "Studio" : "Production"} checkout.{" "}
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:text-foreground"
+        onClick={() => {
+          clearPlanIntent();
+          setPlanIntent(null);
+        }}
+        data-testid="button-skip-plan-intent"
+      >
+        Don't continue to checkout
+      </button>
+    </p>
+  );
 
   const handleGoogleLogin = () => {
     window.location.href = "/api/auth/google";
@@ -216,6 +245,7 @@ export default function LoginPage() {
             <p className="text-sm text-muted-foreground">
               {isRegisterMode ? "Create your account" : "Sign in with email"}
             </p>
+            {planNote}
           </div>
 
           <form onSubmit={handleEmailSubmit} className="space-y-4">
@@ -334,6 +364,7 @@ export default function LoginPage() {
             />
           </div>
           <p className="text-sm text-muted-foreground mt-1">Sign in to continue</p>
+          {planNote}
         </div>
 
         <div className="space-y-3">

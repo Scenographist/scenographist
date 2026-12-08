@@ -29,6 +29,7 @@ import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
+import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -256,6 +257,8 @@ function AppContent() {
       <TooltipProvider>
         <AuthenticatedApp />
         <Toaster />
+        {/* After the Toaster, so its effects run once the Toaster listens. */}
+        <PlanCheckoutRunner />
       </TooltipProvider>
     </AppContext.Provider>
   );

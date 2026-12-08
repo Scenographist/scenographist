@@ -102,6 +102,8 @@ export interface SessionUser {
   lastName: string | null;
   profileImageUrl: string | null;
   subscriptionTier: "concept" | "studio" | "production";
+  /** Stripe subscription status as last recorded by the webhook (null before any subscription). */
+  subscriptionStatus: string | null;
   stripeCustomerId: string | null;
 }
 
