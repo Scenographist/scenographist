@@ -22,20 +22,22 @@ export function plyPointCount(head: Uint8Array): number | null {
   if (!end) return null;
   const header = text.slice(0, end.index);
   if (!/^format (ascii|binary_little_endian|binary_big_endian) 1\.0\r?$/m.test(header)) return null;
-  let count = 0, vertex = false;
+  let count = 0, vertex = false, seenVertex = false;
   const fields = new Set<string>();
   for (const line of header.split(/\r?\n/)) {
-    const element = /^element (\w+) (\d+)$/.exec(line);
-    if (element) {
-      vertex = element[1] === "vertex";
+    const tokens = line.trim().split(/[ \t]+/);
+    if (tokens[0] === "element") {
+      if (tokens.length !== 3 || !/^\d+$/.test(tokens[2])) return null;
+      vertex = tokens[1] === "vertex";
       if (vertex) {
-        if (count) return null; // Ambiguous duplicate vertex element.
-        count = Number(element[2]);
+        if (seenVertex) return null; // Ambiguous even when the first count is zero.
+        seenVertex = true;
+        count = Number(tokens[2]);
       }
       continue;
     }
-    const property = /^property \w+ (\w+)$/.exec(line);
-    if (vertex && property) fields.add(property[1]);
+    if (vertex && tokens[0] === "property" && tokens.length === 3
+      && /^\w+$/.test(tokens[1]) && /^\w+$/.test(tokens[2])) fields.add(tokens[2]);
   }
   // Only vertex properties describe splats; other elements cannot supply them.
   const unpacked = ["x", "y", "z", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "f_dc_0", "f_dc_1", "f_dc_2"];
