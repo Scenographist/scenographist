@@ -171,8 +171,11 @@ export default function Gallery() {
             </SelectTrigger>
             <SelectContent><SelectItem value="oak">Oak</SelectItem><SelectItem value="steel">Steel</SelectItem></SelectContent>
           </Select>
-          <Textarea aria-label={`Notes, ${s} preview`} aria-invalid={s === "error"} aria-describedby={s === "error" ? "gallery-material-error" : undefined} disabled={s === "disabled" || s === "loading"} defaultValue={s === "empty" ? "" : "Check platform clearance."} placeholder="Add a scene note" className="min-h-20" />
-          {s === "error" && <p id="gallery-material-error" className="text-xs text-destructive">Material unavailable. Choose another material.</p>}
+          <Textarea aria-label={`Notes, ${s} preview`} aria-invalid={s === "error"} aria-describedby={s === "error" ? "gallery-note-error" : undefined} disabled={s === "disabled" || s === "loading"} defaultValue={s === "empty" ? "" : "Check platform clearance."} placeholder="Add a scene note" className="min-h-20" />
+          {s === "error" && <>
+            <p id="gallery-material-error" className="text-xs text-destructive">Material unavailable. Choose another material.</p>
+            <p id="gallery-note-error" className="text-xs text-destructive">Invalid note. Review the note text.</p>
+          </>}
         </div>
       )} />
       <section className="space-y-2" data-testid="gallery-shortcuts">

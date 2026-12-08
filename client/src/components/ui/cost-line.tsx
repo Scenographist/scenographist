@@ -9,8 +9,8 @@ export function CostLine({
 }) {
   return (
     <p className="text-xs text-muted-foreground font-mono" role="status">
-      {state === "known" && amount !== undefined && Number.isFinite(amount) && amount >= 0 && unit?.trim()
-        ? `Estimate · ${amount} ${unit}`
+      {state === "known" && amount !== undefined && Number.isFinite(amount) && amount >= 0 && typeof unit === "string" && unit.trim()
+        ? `Estimate · ${amount} ${unit.trim()}`
         : state === "estimating"
           ? "Estimate · calculating…"
           : "Estimate unavailable · no price configured"}

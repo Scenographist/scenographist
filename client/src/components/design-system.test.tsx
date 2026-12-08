@@ -170,3 +170,25 @@ it("opens the gallery's real palette and executes only its local preview", () =>
   fireEvent.keyDown(window, { key: "?" });
   expect(within(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).getByText("Preview selection")).toBeTruthy();
 });
+
+it("treats malformed price units as unavailable without crashing the workspace", () => {
+  for (const unit of [0, {}, ["credits"], "", "   "]) {
+    // Model failed API data at the component boundary, beyond its static type.
+    const view = render(<CostLine state="known" amount={10} unit={unit as unknown as string} />);
+    expect(screen.getByText("Estimate unavailable · no price configured")).toBeTruthy();
+    view.unmount();
+  }
+  render(<CostLine state="known" amount={10} unit=" credits " />);
+  expect(screen.getByText("Estimate · 10 credits")).toBeTruthy();
+});
+
+it("associates each invalid gallery field with its own error", () => {
+  render(<Gallery />);
+  const material = screen.getByLabelText("Material, error preview");
+  const notes = screen.getByLabelText("Notes, error preview");
+  const materialError = document.getElementById(material.getAttribute("aria-describedby")!);
+  const noteError = document.getElementById(notes.getAttribute("aria-describedby")!);
+  expect(materialError).not.toBe(noteError);
+  expect(materialError?.textContent).toMatch(/material/i);
+  expect(noteError?.textContent).toMatch(/note/i);
+});
