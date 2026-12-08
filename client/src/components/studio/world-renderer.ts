@@ -68,6 +68,9 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
     disposed = true;
     disposers.splice(0).reverse().forEach((dispose) => dispose());
   };
+  // Hidden layers release their renderer budget/assets and contribute no load
+  // messages. An invisible parent group alone would still download the splat.
+  if (!object.visible) return cleanup;
   // The clip box, always drawn so a designer can see what is kept.
   if (params.clip) {
     const { centre, size } = params.clip;
