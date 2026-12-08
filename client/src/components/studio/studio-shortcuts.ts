@@ -88,14 +88,16 @@ export function useStudioShortcuts(state: {
       registerShortcut({
         id: "studio-explode-less",
         label: "Part view: exploded view −0.1",
-        key: "[",
+        // Not [ and ]: the Film lens and World exposure panels own those and
+        // stay mounted in part view; the shared registry rejects duplicates.
+        key: "-",
         run: () => stepExplode(-0.1),
         enabled: () => !!live.current.isolated,
       }),
       registerShortcut({
         id: "studio-explode-more",
         label: "Part view: exploded view +0.1",
-        key: "]",
+        key: "=",
         run: () => stepExplode(0.1),
         enabled: () => !!live.current.isolated,
       }),

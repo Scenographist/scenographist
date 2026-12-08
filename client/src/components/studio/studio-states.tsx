@@ -151,7 +151,7 @@ export function DressEmptyNote({
     <div
       role="note"
       aria-label="Nothing dressed yet"
-      className="absolute top-14 left-5 right-5 z-10 flex flex-wrap items-center gap-3 p-3 bg-background/90 text-xs font-mono pointer-events-none rounded-[4px]"
+      className="flex flex-wrap items-center gap-3 border-b px-3 py-2 text-xs font-mono"
     >
       <span>
         Nothing dressed yet · 0 of {all.length}
@@ -159,7 +159,7 @@ export function DressEmptyNote({
       <span className="text-muted-foreground">
         Select a grey object to generate it, or dress them all at once.
       </span>
-      <span className="ml-auto flex gap-2 pointer-events-auto">
+      <span className="ml-auto flex gap-2">
         <Button size="sm" variant="outline" onClick={onDressAll}>
           Dress all…
         </Button>

@@ -92,7 +92,8 @@ it("notes a scene with nothing dressed and hides once one object is dressed", ()
   fireEvent.click(screen.getByRole("button", { name: "Select Table" }));
   expect(onDressAll).toHaveBeenCalled();
   expect(onSelect).toHaveBeenCalledWith("Table");
-  expect(screen.getByRole("note").className).toContain("pointer-events-none");
+  // In the page flow, never an overlay over the viewport's own controls.
+  expect(screen.getByRole("note").className).not.toContain("absolute");
   rerender(
     <DressEmptyNote scene={scene([object("Table", { status: "draft" }), object("Bar")])} onDressAll={onDressAll} onSelect={onSelect} />,
   );
@@ -214,9 +215,9 @@ it("registers Studio selection and part view shortcuts that stay out of fields a
   press("Enter");
   expect(setIsolated).toHaveBeenCalledWith("table");
   rerender({ isolated: "table", mode: "Dress" });
-  press("]");
-  press("]");
-  press("[");
+  press("=");
+  press("=");
+  press("-");
   expect(explode).toBe(0.1);
   press("Escape");
   expect(setIsolated).toHaveBeenLastCalledWith(null);
@@ -235,5 +236,5 @@ it("lists the new Studio shortcuts in the shared registry", () => {
     return useShortcuts();
   });
   const keys = result.current.map((c) => c.key);
-  for (const key of ["shift+d", "mod+a", "enter", "[", "]", "escape"]) expect(keys).toContain(key);
+  for (const key of ["shift+d", "mod+a", "enter", "-", "=", "escape"]) expect(keys).toContain(key);
 });
