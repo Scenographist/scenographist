@@ -111,3 +111,9 @@ opening the files in a commercial CAD package (Fusion, SolidWorks, Rhino).
   through a third-party product and the per-call cost are unconfirmed. See
   `docs/providers.md`.
 - Claude Design prompt 17 artboards were not produced (#34).
+
+## Custom parts without a template (#41)
+
+The separate [restricted CAD preview and STEP API](custom-cad.md) accepts explicit
+parametric specifications. Its exports are unreviewed, do not alter scene
+provenance and are not yet integrated into the template build-sheet workflow.
