@@ -1,10 +1,12 @@
 import {effectiveMaterialKey, materialName, type Scene} from '../../scene';
 import {containsPoint, objectFootprint, polygonsIntersect, polygonArea, routeClearance, routeDistance} from './geometry';
 import {validateExperiencePlan} from './schema';
+import {checkAnalysisScene} from './planar';
 export type ExperienceScene=Pick<Scene,'objects'|'bounds'>&Partial<Pick<Scene,'settings'>>;
 export const EXPERIENCE_LIMITS='Static plan-box geometry and explicitly labelled assumptions only; no fire, accessibility, crowd-capacity, electrical or structural certification.';
 export const MAX_EXPERIENCE_WORK=2_000_000;
 export function analyzeExperience(raw:unknown,scene:ExperienceScene) {
+  checkAnalysisScene(scene);
   const plan=validateExperiencePlan(raw,scene),objects=new Map(scene.objects.map(o=>[o.id,o]));
   const obstacles=scene.objects.filter(o=>o.visible&&!['world','lights','cameras','people'].includes(o.group)&&o.kind!=='volume'&&o.kind!=='opening');
   const footprints=obstacles.map(objectFootprint);

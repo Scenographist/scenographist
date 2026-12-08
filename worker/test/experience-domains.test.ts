@@ -138,3 +138,26 @@ it('rejects positive journey time underflow instead of reporting an instantaneou
   const p=structuredClone(experiential.plan);p.routes[0].points=[{x:0,z:0},{x:Number.MIN_VALUE,z:0}];p.routes[0].assumedSpeedMps=20;
   expect(()=>analyzeExperience(p,scene())).toThrow(/travel time.*numeric range/i);
 });
+
+describe('planning source-scene validation',()=>{
+  for(const kind of ['duplicate-id','nonfinite-size','invalid-bounds','hidden-budget'])it(`rejects ${kind} before producing a handoff`,()=>{
+    const s=scene(),p=structuredClone(experiential.plan);
+    if(kind==='duplicate-id')s.objects.push({...structuredClone(s.objects[0]),material:'wrong-duplicate'});
+    if(kind==='nonfinite-size')s.objects[0].size.width=NaN;
+    if(kind==='invalid-bounds'){s.bounds.width=NaN;p.zones=[];p.routes=[];p.equipment=[];p.pointsOfInterest=[];p.sequence=[];}
+    if(kind==='hidden-budget'){s.objects=Array.from({length:1001},(_,i)=>({...structuredClone(s.objects[0]),id:`hidden${i}`,visible:false}));p.zones=[];p.routes=[];p.equipment=[];p.pointsOfInterest=[];p.sequence=[];}
+    expect(()=>analyzeExperience(p,s)).toThrow();
+    expect(()=>experienceHandoff(p,s)).toThrow();
+  });
+});
+
+it.each([' graphic ','\tgraphic\n','Écran A','graphic'])('preserves opaque scene object reference %j',id=>{
+  const s=scene(),p=structuredClone(experiential.plan),original=s.objects[0].id;
+  s.objects[0].id=id;
+  for(const z of p.zones)z.objectIds=z.objectIds.map(value=>value===original?id:value);
+  for(const e of p.equipment)if(e.objectId===original)e.objectId=id;
+  for(const point of p.pointsOfInterest)if(point.objectId===original)point.objectId=id;
+  const before=JSON.stringify({s,p}),a=analyzeExperience(p,s);
+  expect(a.equipment[0].objectId).toBe(id);expect(a.equipment[0].material).toBe('plywood');
+  expect(JSON.stringify({s,p})).toBe(before);
+});

@@ -3,6 +3,8 @@ import {z} from 'zod';
 import {validPolygon} from './geometry';
 import type {Scene} from '../../scene';
 const id=z.string().trim().min(1).max(100);
+// Existing scene object IDs are opaque; validate presence without normalizing keys.
+const sceneObjectId=z.string().min(1).max(100).refine(value=>value.trim().length>0,'Scene object IDs must not be empty');
 const text=z.string().trim().min(1).max(200);
 const coordinate=z.number().finite().min(-10000).max(10000);
 const point=z.object({x:coordinate,z:coordinate}).strict();
@@ -11,10 +13,10 @@ const polygon=z.array(point).min(3).max(64).refine(validPolygon,'A zone needs a 
 export const experiencePlanSchema=z.object({
   version:z.literal(1),units:z.literal('m'),profile:z.enum(['experiential','exhibition-event']),
   grid:z.object({origin:point,spacing:z.number().finite().positive().max(100)}).strict(),
-  zones:z.array(z.object({id,name:text,kind:z.enum(['experience','exhibitor','booth','dwell','interaction','sound']),outline:polygon,objectIds:z.array(id).max(500),notes:z.string().max(2000)}).strict()).max(100),
+  zones:z.array(z.object({id,name:text,kind:z.enum(['experience','exhibitor','booth','dwell','interaction','sound']),outline:polygon,objectIds:z.array(sceneObjectId).max(500),notes:z.string().max(2000)}).strict()).max(100),
   routes:z.array(z.object({id,name:text,points:z.array(point).min(2).max(200),targetWidthM:z.number().finite().positive().max(100),assumedSpeedMps:z.number().finite().positive().max(20).nullable()}).strict()).max(50),
-  pointsOfInterest:z.array(z.object({id,name:text,position:point,zoneId:id.nullable(),objectId:id.nullable(),kind:z.enum(['arrival','interaction','display','exit']),assumedDwellSeconds:duration}).strict()).max(200),
-  equipment:z.array(z.object({id,objectId:id,zoneId:id.nullable(),kind:z.enum(['graphics','projection','led-screen','audio','av','installation']),ratedWatts:z.number().finite().nonnegative().max(1000000).nullable(),powerSource:z.enum(['manufacturer','owner-estimate','unknown']),notes:z.string().max(2000)}).strict()).max(500),
+  pointsOfInterest:z.array(z.object({id,name:text,position:point,zoneId:id.nullable(),objectId:sceneObjectId.nullable(),kind:z.enum(['arrival','interaction','display','exit']),assumedDwellSeconds:duration}).strict()).max(200),
+  equipment:z.array(z.object({id,objectId:sceneObjectId,zoneId:id.nullable(),kind:z.enum(['graphics','projection','led-screen','audio','av','installation']),ratedWatts:z.number().finite().nonnegative().max(1000000).nullable(),powerSource:z.enum(['manufacturer','owner-estimate','unknown']),notes:z.string().max(2000)}).strict()).max(500),
   sequence:z.array(z.object({zoneId:id,assumedDurationSeconds:duration}).strict()).max(200),
 }).strict();
 export type ExperiencePlan=z.infer<typeof experiencePlanSchema>;
