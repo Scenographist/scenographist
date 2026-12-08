@@ -3,7 +3,10 @@
 This is an evidence snapshot for #2, #4 and #34, not a declaration that the
 roadmap or every provider is complete. Main was refreshed from `e4a7fe3` to `52aed24`; #4 and
 #34 are already closed, and #2 remains open. S07's merged #93–#95 and #97/#98 and
-all eight pending S08 deliverables are preserved. This verification did not alter protected main, publish private design,
+the eight S08 deliverables in the pinned composition are preserved. The subsequent
+main `7d99b44` merged #80/#82; those two rows now reflect their main status.
+The original composition remains immutable evidence, not a claim that its PRs
+are all still open. This verification did not alter protected main, publish private design,
 provision production services or run paid inference.
 
 ## Status definitions
