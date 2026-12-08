@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { BuildSheet, type ReadySheet, type Sheet } from "./BuildSheet";
 import { formatMillimetres } from "@/lib/units";
-import { handleShortcut } from "@/lib/shortcuts";
+import { handleShortcut, registerShortcut } from "@/lib/shortcuts";
 import { lengthInput } from "@shared/units";
 
 afterEach(() => {
@@ -123,7 +123,8 @@ function withShortcuts() {
 it("shows the certification limits next to the title block and dimension checks", async () => {
   mount(ready);
   await screen.findByTestId("build-sheet");
-  expect(screen.getByLabelText("Title block").textContent).toContain("Not structurally certified · not fabrication-approved");
+  // The note sits in the title block's frame, just below its definition list.
+  expect(screen.getByLabelText("Title block").parentElement?.textContent).toContain("Not structurally certified · not fabrication-approved");
   expect(screen.getByText(/A check records that a person measured the value/)).toBeTruthy();
 });
 
@@ -180,10 +181,7 @@ it("labels the row being saved, then offers Retry on the failed row with the sam
 it("cancels the rebuild form back to the Rebuild button and derives riser and tread from steps", async () => {
   mount({ state: "blocked", reason: "generated, visual only", object: { ...ready.object, provenance: "visual only" } });
   await screen.findByTestId("build-sheet-blocked");
-  const off = withShortcuts();
-  try {
-    fireEvent.keyDown(document.body, { key: "R", shiftKey: true });
-  } finally { off(); }
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild as exact geometry" }));
   expect(screen.getByLabelText("Number of steps")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Derive riser and tread from steps" }));
   expect(screen.getByLabelText("Riser height (m)")).toHaveProperty("value", lengthInput(1 / 3, "metric"));
@@ -228,10 +226,7 @@ it("shows a per-format exporting state, then Export failed with Retry that keeps
   expect(alert.textContent).toContain("Export failed: Solid (STEP). STEP writer unavailable");
   expect(screen.getByTestId("build-sheet")).toBeTruthy();
   expect(createObjectURL).not.toHaveBeenCalled();
-  const off = withShortcuts();
-  try {
-    fireEvent.keyDown(document.body, { key: "R", shiftKey: true });
-  } finally { off(); }
+  fireEvent.click(screen.getByRole("button", { name: "Retry Solid (STEP)" }));
   expect(fetcher).toHaveBeenCalledTimes(2);
   await act(async () => { respond(new Response("ISO-10303-21;", { headers: { "Content-Disposition": 'attachment; filename="platform.step"' } })); });
   await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
@@ -254,4 +249,19 @@ it("copies the parametric source with Y but not while typing", async () => {
     fireEvent.keyDown(document.body, { key: "y" });
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
   } finally { off(); input.remove(); }
+});
+
+it("opens a blocked sheet and a failed export over Blockout, whose Shift+R ramp key stays registered", async () => {
+  // Studio opens the sheet in Blockout mode; the registry throws on a second command for one key.
+  const off = registerShortcut({ id: "blockout-tool-ramp", label: "Ramp", key: "shift+r", run: () => {} });
+  try {
+    mount({ state: "blocked", reason: "generated, visual only", object: { ...ready.object, provenance: "visual only" } });
+    await screen.findByTestId("build-sheet-blocked");
+    cleanup();
+    mount(ready);
+    await screen.findByTestId("build-sheet");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "PDF writer unavailable" }, { status: 503 })));
+    fireEvent.click(screen.getByRole("button", { name: "Drawing (PDF)" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Export failed: Drawing (PDF)");
+  } finally { off(); }
 });

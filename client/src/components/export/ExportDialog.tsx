@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
 import {
@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
-import { registerShortcut } from "@/lib/shortcuts";
 import { LiveLinkTab } from "./live-link-tab";
 import {
   ENGINES,
@@ -25,10 +24,6 @@ import {
   type PackagePlan,
   type PackageStatus,
 } from "./types";
-
-/** Pack keys carry Shift: plain P/S/E/B are Studio and app keys while the dialog is open. */
-const PACK_KEYS: Record<PackKind, string> = { previs: "shift+p", stage: "shift+s", engine: "shift+e", bim: "shift+b" };
-const PACK_KEY_HINT: Record<PackKind, string> = { previs: "⇧P", stage: "⇧S", engine: "⇧E", bim: "⇧B" };
 
 /** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
 export function progressLine(status: PackageStatus) {
@@ -95,44 +90,6 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const curl = body ? curlFor(location.origin, scene.id, body) : "";
   const copied = copiedCommand === curl;
   const copyError = failedCommand === curl;
-  const [curlOpen, setCurlOpen] = useState(false);
-  const copyCurl = async () => {
-    setCopiedCommand(null);
-    setFailedCommand(null);
-    try {
-      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(curl);
-      setCopiedCommand(curl);
-    } catch {
-      setFailedCommand(curl);
-    }
-  };
-  const choosePack = (next: PackKind) => {
-    setKind(next);
-    setStep(2);
-  };
-  // Shortcuts read the latest handlers without re-registering on every render.
-  const latest = useRef({ choosePack, copyCurl });
-  latest.current = { choosePack, copyCurl };
-  useEffect(() => {
-    if (!open || step !== 1) return;
-    const off = PACKS.map((p) =>
-      registerShortcut({ id: `export-pack-${p.kind}`, label: `Export: ${p.title}`, key: PACK_KEYS[p.kind], run: () => latest.current.choosePack(p.kind) }),
-    );
-    return () => off.forEach((fn) => fn());
-  }, [open, step]);
-  useEffect(() => {
-    if (!open || step !== 2 || !curl) return;
-    return registerShortcut({
-      id: "export-copy-curl",
-      label: "Export: copy as curl",
-      key: "shift+c",
-      run: () => {
-        setCurlOpen(true);
-        void latest.current.copyCurl();
-      },
-    });
-  }, [open, step, curl]);
   const failed = status.data?.status === "failed";
   const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
 
@@ -169,14 +126,13 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     role="radio"
                     aria-checked={kind === p.kind}
                     data-testid={`pack-${p.kind}`}
-                    aria-keyshortcuts={`Shift+${PACK_KEYS[p.kind].slice(-1).toUpperCase()}`}
-                    onClick={() => choosePack(p.kind)}
+                    onClick={() => {
+                      setKind(p.kind);
+                      setStep(2);
+                    }}
                     className={`rounded-md border p-3 text-left hover:bg-accent ${kind === p.kind ? "border-primary" : ""}`}
                   >
-                    <div className="flex justify-between gap-2 font-medium">
-                      {p.title}
-                      <kbd className="font-mono text-[10px] text-muted-foreground" aria-hidden>{PACK_KEY_HINT[p.kind]}</kbd>
-                    </div>
+                    <div className="font-medium">{p.title}</div>
                     <p className="text-xs text-muted-foreground mt-1">{p.description}</p>
                   </button>
                 ))}
@@ -263,14 +219,24 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     </ul>
                   </>
                 )}
-                <details className="text-xs" open={curlOpen} onToggle={(e) => setCurlOpen(e.currentTarget.open)}>
-                  <summary className="cursor-pointer text-muted-foreground" title="Copy as curl (⇧C)" aria-keyshortcuts="Shift+C">Copy as curl</summary>
+                <details className="text-xs">
+                  <summary className="cursor-pointer text-muted-foreground">Copy as curl</summary>
                   <textarea aria-label="Export curl command" readOnly value={curl} rows={5} className="mt-2 w-full rounded border bg-muted p-2 font-mono" />
                   <Button
                     size="sm"
                     variant="outline"
                     className="mt-1"
-                    onClick={() => void copyCurl()}
+                    onClick={async () => {
+                      setCopiedCommand(null);
+                      setFailedCommand(null);
+                      try {
+                        if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+                        await navigator.clipboard.writeText(curl);
+                        setCopiedCommand(curl);
+                      } catch {
+                        setFailedCommand(curl);
+                      }
+                    }}
                   >
                     {copied ? "Copied" : "Copy"}
                   </Button>

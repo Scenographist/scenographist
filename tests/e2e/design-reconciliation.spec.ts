@@ -30,7 +30,11 @@ test('materials, build sheets, export and anonymous review recover and remain us
   await page.getByRole('button', { name: 'Platform A', exact: true }).click();
   await page.getByRole('button', { name: 'Build sheet', exact: true }).click();
   await expect(page.getByTestId('build-sheet')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Solid (STEP)' })).toBeVisible();
+  // Exports are buttons that fetch the file, so a failure can be shown and retried.
+  const step = page.getByRole('button', { name: 'Solid (STEP)', exact: true });
+  await expect(step).toBeVisible();
+  const [stepFile] = await Promise.all([page.waitForEvent('download'), step.click()]);
+  expect(stepFile.suggestedFilename()).toMatch(/\.step$/i);
   await testInfo.attach('build-sheet-desktop', { body: await page.screenshot(), contentType: 'image/png' });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Export', exact: true }).click();

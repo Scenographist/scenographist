@@ -196,13 +196,6 @@ function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProp
     onSuccess: (sheet: Sheet) => client.setQueryData(key, sheet),
   });
   const sheetExports = useSheetExports(base, query.data?.state === "ready" ? query.data.piece.name : "build-sheet");
-  const failedExport = (Object.keys(sheetExports.exports) as ExportFormat[]).find((f) => sheetExports.exports[f]?.status === "failed");
-  const retryExport = useRef<() => void>(() => {});
-  retryExport.current = () => { if (failedExport) void sheetExports.run(failedExport); };
-  useEffect(() => {
-    if (!failedExport) return;
-    return registerShortcut({ id: "build-sheet-retry-export", label: "Build sheet: retry export", key: "shift+r", run: () => retryExport.current() });
-  }, [failedExport]);
   if (query.isLoading)
     return <p className="p-4 text-sm text-muted-foreground" role="status">Drawing build sheet…</p>;
   if (query.error || !query.data)
@@ -272,7 +265,7 @@ function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProp
             return (
               <p key={format} role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
                 Export failed: {EXPORT_LABELS[format]}. {state.message}. The piece and sheet are kept.
-                <Button variant="outline" size="sm" aria-keyshortcuts="Shift+R" onClick={() => void sheetExports.run(format)}>Retry {EXPORT_LABELS[format]}</Button>
+                <Button variant="outline" size="sm" onClick={() => void sheetExports.run(format)}>Retry {EXPORT_LABELS[format]}</Button>
               </p>
             );
           return null;
@@ -471,15 +464,18 @@ function TitleBlock({ sheet }: { sheet: ReadySheet }) {
     ["Geometry", <ProvenanceTag key="p" value={provenance(sheet.piece.fidelity)} />],
   ];
   return (
-    <dl className="grid grid-cols-[90px_1fr] border text-xs" aria-label="Title block">
-      {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="border-b px-2 py-1 text-muted-foreground">{k}</dt>
-          <dd className="border-b px-2 py-1">{v}</dd>
-        </div>
-      ))}
-      <div className="col-span-2 px-2 py-1 font-mono text-[11px] uppercase text-amber-500">{CERTIFICATION}</div>
-    </dl>
+    <div className="border text-xs">
+      <dl className="grid grid-cols-[90px_1fr]" aria-label="Title block">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="border-b px-2 py-1 text-muted-foreground">{k}</dt>
+            <dd className="border-b px-2 py-1">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {/* Outside the list: a <dl> may only hold dt/dd groups. */}
+      <p className="m-0 px-2 py-1 font-mono text-[11px] uppercase text-amber-500">{CERTIFICATION}</p>
+    </div>
   );
 }
 
@@ -545,10 +541,6 @@ function Blocked({
     }
   }, [open]);
   const canOpen = sheet.state === "blocked" && !open;
-  useEffect(() => {
-    if (!canOpen) return;
-    return registerShortcut({ id: "build-sheet-rebuild", label: "Build sheet: rebuild as exact geometry", key: "shift+r", run: () => setOpen(true) });
-  }, [canOpen]);
   const rebuild = useMutation({
     mutationFn: async () => {
       const { width, depth, height, ...rest } = form;
@@ -590,7 +582,7 @@ function Blocked({
       </div>
       <p role="status">{sheet.reason}</p>
       {canOpen && (
-        <Button ref={rebuildButton} title="Rebuild as exact geometry (⇧R)" aria-keyshortcuts="Shift+R" onClick={() => setOpen(true)}>
+        <Button ref={rebuildButton} onClick={() => setOpen(true)}>
           Rebuild as exact geometry
         </Button>
       )}

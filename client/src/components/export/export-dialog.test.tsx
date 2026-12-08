@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { getQueryFn } from "@/lib/queryClient";
-import { handleShortcut } from "@/lib/shortcuts";
+import { registerShortcut } from "@/lib/shortcuts";
 import { ExportDialog } from "./ExportDialog";
 import { curlFor } from "./types";
 
@@ -182,22 +182,16 @@ it("names the failing file when a package fails", async () => {
   expect(screen.getByRole("button", { name: "Retry export" })).toBeTruthy();
 });
 
-it("chooses a package with Shift+letter and copies the curl with Shift+C, but not while typing", async () => {
-  const writeText = vi.fn(async () => {});
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  window.addEventListener("keydown", handleShortcut);
+it("opens over Blockout, whose Shift+P/S/C tool keys stay registered, and adds no keys of its own", async () => {
+  // The registry throws on a second command for one key; Studio opens Export in Blockout mode.
+  const offs = ["platform", "stair", "column"].map((kind, i) =>
+    registerShortcut({ id: `blockout-tool-${kind}`, label: kind, key: ["shift+p", "shift+s", "shift+c"][i], run: () => {} }),
+  );
   try {
     setup(() => Response.json(stagePlan));
-    expect(screen.getByTestId("pack-stage").getAttribute("aria-keyshortcuts")).toBe("Shift+S");
-    fireEvent.keyDown(document.body, { key: "S", shiftKey: true });
+    fireEvent.click(screen.getByTestId("pack-stage"));
     await screen.findByTestId("export-file-tree");
-    fireEvent.keyDown(screen.getByLabelText("Export curl command"), { key: "C", shiftKey: true });
-    expect(writeText).not.toHaveBeenCalled();
-    fireEvent.keyDown(document.body, { key: "C", shiftKey: true });
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`-d '{"kind":"stage","options":{}}'`)));
-    expect(screen.getByText("Copy as curl").closest("details")?.open).toBe(true);
-    expect(await screen.findByText("Copied")).toBeTruthy();
   } finally {
-    window.removeEventListener("keydown", handleShortcut);
+    offs.forEach((off) => off());
   }
 });
