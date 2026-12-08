@@ -168,7 +168,7 @@ def find_objects(image, max_objects):
                 env={**os.environ, "CUDA_HOME": "/usr/local/cuda", "CONDA_PREFIX": "/opt/sam3-env"},
                 timeout=600,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 check=False,
             )
         except subprocess.TimeoutExpired:
@@ -305,9 +305,11 @@ def run(
             validate_file(ply_data, "ply")
         check_deadline()
         put(job_input["upload_url"], obj["glb"], glb)
+        check_deadline()
         if "ply" in formats:
             check_deadline()
             put(job_input["upload_url"], obj["ply"], ply_data)
+            check_deadline()
         objects.append(obj)
     if not objects:
         raise RuntimeError("No objects found in the image")
@@ -327,9 +329,19 @@ def validate_file(data, kind):
             or data[16:20] != b"JSON"
         ):
             raise ValueError("Malformed GLB output")
+        offset = 12
+        while offset < len(data):
+            if offset + 8 > len(data):
+                raise ValueError("Truncated GLB chunk header")
+            length = struct.unpack_from("<I", data, offset)[0]
+            if length % 4 or offset + 8 + length > len(data):
+                raise ValueError("Malformed GLB chunk length")
+            offset += 8 + length
         try:
             doc = json.loads(data[20 : 20 + struct.unpack_from("<I", data, 12)[0]])
-            if doc.get("asset", {}).get("version") != "2.0" or not doc.get("meshes"):
+            if (not isinstance(doc, dict) or not isinstance(doc.get("asset"), dict)
+                or doc["asset"].get("version") != "2.0" or not isinstance(doc.get("meshes"), list)
+                or not doc["meshes"]):
                 raise ValueError()
         except (ValueError, TypeError):
             raise ValueError("Malformed GLB JSON") from None

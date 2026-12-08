@@ -1,5 +1,42 @@
 # SAM 3D engineering work ledger (#31)
 
+## Renewed audit on main07e1924 (8 December2026)
+
+The existing #50/#53/#68 implementation is preserved. All24 tracked
+`gpu/sam3d` files, issue comments and related PRs were read before editing.
+The pinned source-interface audit and19-test baseline passed again. Public
+metadata for both exact checkpoint revisions still reports manual gates and
+custom licences; no weights or permissions were acquired.
+
+New CPU regressions reproduced mask channel/shape and binary-validation gaps,
+late success after the final upload deadline, GLB chunk overrun acceptance,
+unmanifested/configured-outside weights passing preflight, conda approval/drift
+being ignored, credential-bearing conda transcripts, infinite cost totals and
+unbounded/mis-scoped health checks returning a successful CLI status.
+
+The follow-up fixes these boundaries without changing contract2, shared scene
+schemas, coordinates, signed grants, price rows or provider clearance. Current
+local checks:37 deterministic CPU tests (Python3.9.6 existing environment),
+22 SAM Worker tests, all three TypeScript targets, shell syntax, diff checks
+and exact upstream AST pins passed. CI will verify Python3.11/hash lock and
+static BuildKit; neither is a full CUDA build or reconstruction.
+
+GPU verify mode now requires six owner-approved files and replays/compares
+hashed conda artifacts as well as the pip freeze. No approved GPU lock was
+fabricated. Model manifests cover all non-cache snapshot files, reject links,
+and bind configured paths to the verified inventory. Health output has byte
+and idle-read limits plus a cooperative between-chunk deadline; it is not a
+hard interrupt of an arbitrarily slow socket or proof of model readiness.
+
+External gates remain owner checkpoint access, Linux/CUDA build and complete
+approved GPU lock, actual inference/quality/VRAM/latency/utilization evidence,
+host deployment/credentials, measured pricing and provider enablement. No
+compatible NVIDIA runtime or Docker daemon exists locally. No paid job,
+provisioning, gated acceptance, secrets exposure or false GPU result occurred.
+PR/CI evidence is added after publication. The earlier record below is history.
+
+## Previous implementation record
+
 Current task: harden the proposed implementation in PR #50 in an isolated
 checkout/branch `codex/sam3d-deployment-hardening`, based on PR #50 head
 `4d60d9f38d4aa2ebb797f04a33ca2b3d63c4aa05`. No other session's checkout changed.

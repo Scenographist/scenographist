@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd /app
+case "${LOCK_MODE:-record}" in
+  verify) python3 record-install.py --check-locks ;;
+  record) ;;
+  *) echo 'LOCK_MODE must be record or verify'; exit 1 ;;
+esac
 fetch_source() {
   local source_repo="$1" source_pin="$2" source_dir="$3"
   git init -q "$source_dir"
@@ -18,8 +23,14 @@ fetch_source sam3 "$sam3_pin" /opt/sam3
 # SAM3's tokenizer is required; restore just this small asset (not all examples).
 printf '/sam3/assets/\n' >> /opt/sam3/.git/info/sparse-checkout
 git -C /opt/sam3 read-tree -mu HEAD
-micromamba create -y -p /opt/sam3d-env -f /opt/sam-3d-objects/environments/default.yml
-micromamba create -y -p /opt/sam3-env -c conda-forge python=3.12.9 pip=25.1.1
+if [ "${LOCK_MODE:-record}" = verify ]; then
+  # Explicit, hashed owner-approved conda artifacts; no new solver result.
+  micromamba create -y -p /opt/sam3d-env -f /app/locks/sam3d.conda-explicit.txt
+  micromamba create -y -p /opt/sam3-env -f /app/locks/sam3.conda-explicit.txt
+else
+  micromamba create -y -p /opt/sam3d-env -f /opt/sam-3d-objects/environments/default.yml
+  micromamba create -y -p /opt/sam3-env -c conda-forge python=3.12.9 pip=25.1.1
+fi
 mkdir -p /app/build-records
 for env_name in sam3d sam3; do
   env_python="/opt/${env_name}-env/bin/python"
