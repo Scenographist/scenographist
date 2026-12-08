@@ -47,5 +47,24 @@
     "Merge pullRequests[].sha in order, using git merge --no-ff",
     "Merge browserImplementationCandidate and compare HEAD^{tree} with browserCombinedTree",
     "Merge implementationCandidate and compare HEAD^{tree} with combinedTreeWithCandidate"
-  ]
+  ],
+  "followupComposition": {
+    "base": "91fe556feefb870783a66110765472a5d8073b88",
+    "heads": {
+      "provider": "4d57c35a94d5308701dabeea500c380e999fbc33",
+      "s07ColdStart": "f640de444e3e2b3fdfb31c4106ce4eecd2b2ad80",
+      "studio": "af073972cc7dc383f5873afbdba328e661c5a3c5",
+      "mvr": "7f376a1009600789a4c7ca1cbce7b0fc10aff376"
+    },
+    "tree": "3844476f7653cf2bd50ec114dda33a3b245591c8",
+    "functionalColdStartCommit": "cc71b4dd578de6cc094eb5ab11501cc44d4cdb18",
+    "latestPeerMergeIsContentIdentical": true,
+    "mergeOrder": ["provider", "s07ColdStart", "studio", "mvr"],
+    "scope": "Verification-only runtime snapshot before later acceptance-doc updates; no protected-main or deployment operation."
+  },
+  "latestInspectedMain": {
+    "sha": "3e2328ef2aad0ef0f9245570a0a570dad7ac7fac",
+    "provider": false,
+    "coldStart": true
+  }
 }
