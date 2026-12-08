@@ -64,6 +64,8 @@ export interface ViewportMarker {
   position: Vec3;
   objectId?: string | null;
   muted?: boolean;
+  /** Review pins: mint = open, dashed amber = out of date, grey = resolved. */
+  tone?: "open" | "out-of-date" | "resolved";
   onClick?: () => void;
 }
 interface Props {
@@ -1041,12 +1043,19 @@ export function Viewport({
               key={m.id}
               type="button"
               data-marker={m.id}
+              data-tone={m.tone}
               onClick={m.onClick}
               className={`absolute left-0 top-0 pointer-events-auto whitespace-nowrap rounded-sm border px-1.5 py-0.5 text-[11px] font-mono shadow ${
                 m.kind === "pin"
-                  ? m.muted
-                    ? "bg-background/80 text-muted-foreground border-dashed"
-                    : "bg-amber-400 text-black border-amber-600"
+                  ? m.tone === "open"
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : m.tone === "out-of-date"
+                      ? "bg-background/80 border-dashed border-amber-700 text-amber-700 dark:border-[#c2a97f] dark:text-[#c2a97f]"
+                      : m.tone === "resolved"
+                        ? "bg-background/80 text-muted-foreground border-muted-foreground/40"
+                        : m.muted
+                          ? "bg-background/80 text-muted-foreground border-dashed"
+                          : "bg-amber-400 text-black border-amber-600"
                   : "bg-sky-500/90 text-white border-sky-700"
               }`}
               aria-label={m.kind === "pin" ? `Pin ${m.label}` : `${m.label} is looking here`}

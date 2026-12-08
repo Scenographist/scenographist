@@ -63,6 +63,52 @@ it("does not claim clipboard success when permission is denied", async () => {
   await screen.findByText("Link created. Copy or select it before closing this sheet.");
   expect(screen.queryByText(/^Copied\./)).toBeNull();
   expect(screen.getByLabelText("Created review link")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("The browser blocked clipboard access");
+  // The manual Copy button reports the same denial instead of failing silently.
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(2));
+  expect((await screen.findByRole("status")).textContent).toContain("Click the link to select it");
+  expect(screen.queryByText(/^Copied\./)).toBeNull();
+});
+
+it("selects the whole created link when it is focused, for manual copying", async () => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(1)] });
+    return init?.method === "POST" ? respond(201, { path: "/review/abc" }) : respond(200, []);
+  }));
+  render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+  await waitFor(() => expect((screen.getByTestId("share-create") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByTestId("share-create"));
+  const field = (await screen.findByLabelText("Created review link")) as HTMLInputElement;
+  // No clipboard API at all counts as blocked.
+  expect(screen.getByRole("status").textContent).toContain("The browser blocked clipboard access");
+  fireEvent.focus(field);
+  expect(field.selectionStart).toBe(0);
+  expect(field.selectionEnd).toBe(field.value.length);
+  expect(field.value).toMatch(/\/review\/abc$/);
+});
+
+it("relabels Create link Retry after a failed create and keeps the settings", async () => {
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(1)] });
+    if (init?.method === "POST") return fail ? respond(503, { error: "Review links unavailable" }) : respond(201, { path: "/review/abc" });
+    return respond(200, []);
+  }));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => {}) } });
+  render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+  await waitFor(() => expect((screen.getByTestId("share-create") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.change(screen.getByLabelText("Password (optional)"), { target: { value: "stage-door" } });
+  fireEvent.click(screen.getByTestId("share-create"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Review links unavailable");
+  expect(screen.getByTestId("share-create").textContent).toBe("Retry");
+  expect(screen.getByLabelText("Password (optional)")).toHaveProperty("value", "stage-door");
+  fail = false;
+  fireEvent.click(screen.getByTestId("share-create"));
+  expect(await screen.findByText("Copied. This is the only time the link is shown.")).toBeTruthy();
+  expect(screen.getByTestId("share-create").textContent).toBe("Create link");
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 
@@ -104,6 +150,7 @@ it("does not let an old request unlock a newer request after closing and reopeni
   rerender(view(false)); rerender(view(true));
   fireEvent.click(screen.getByTestId("share-create"));
   await waitFor(() => expect(finishes).toHaveLength(2));
+  expect(screen.getByTestId("share-create").textContent).toBe("Creating link…");
   await act(async () => { finishes[0](new Response(JSON.stringify({ error: "Old failure" }), { status: 503 })); });
   expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
   expect(screen.queryByText(/Old failure/)).toBeNull();

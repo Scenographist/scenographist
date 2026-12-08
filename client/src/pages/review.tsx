@@ -11,7 +11,8 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useShortcut, handleShortcut } from "@/lib/shortcuts";
+import { useShortcut, registerShortcut } from "@/lib/shortcuts";
+import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
 import {
   Viewport,
@@ -207,6 +208,10 @@ function ReviewView({
   const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3 } | null>(null);
   const [sheet, setSheet] = useState(false);
   const [error, setError] = useState("");
+  // The thread whose last write failed, so it can show the failure inline and
+  // relabel its action "Retry"; decision failures stay in the header only.
+  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "pin"; message: string } | null>(null);
+  const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
   // "View in your space" only when dress stored a USDZ for an object in this
@@ -284,23 +289,33 @@ function ReviewView({
   const next = useCallback(() => go(1), [go]);
   useShortcut({ id: "review-prev-stop", label: "Previous viewpoint", key: "arrowleft", run: prev });
   useShortcut({ id: "review-next-stop", label: "Next viewpoint", key: "arrowright", run: next });
-  // The review route renders outside the app shell, so it listens itself.
+  // Number keys jump to the first nine stops. The review route renders outside
+  // the app shell, so its own CommandPalette (in the header) dispatches them.
   useEffect(() => {
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
+    const off = stops.slice(0, 9).map((s, i) =>
+      registerShortcut({ id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => setStop(i) }),
+    );
+    return () => off.forEach((fn) => fn());
+  }, [stops]);
+  const toggleSheet = useCallback(() => setSheet((v) => !v), []);
+  useEffect(
+    () => (mobile ? registerShortcut({ id: "review-comments", label: "Show or hide comments", key: "c", run: toggleSheet }) : undefined),
+    [mobile, toggleSheet],
+  );
   const view = stops[stop] ? { ...stops[stop], key: `${stops[stop].id}:${stop}` } : undefined;
 
+  const openCount = threads.filter((t) => !t.resolvedAt).length;
+  const shown = showResolved ? threads : threads.filter((t) => !t.resolvedAt);
   const markers: ViewportMarker[] = [
-    ...threads
+    ...shown
       .filter((t) => t.objectId && t.anchor)
       .map((t) => ({
         id: `pin-${t.id}`,
         kind: "pin" as const,
-        label: `${t.pinNumber}${t.outOfDate ? " · out of date" : ""}`,
+        label: `${t.pinNumber}${t.resolvedAt ? " · resolved" : t.outOfDate ? " · out of date" : ""}`,
         objectId: t.objectId,
         position: t.anchor!,
-        muted: !!t.resolvedAt || t.outOfDate,
+        tone: pinTone(t),
         onClick: () => setSheet(true),
       })),
     ...(draft ? [{ id: "pin-draft", kind: "pin" as const, label: "new", objectId: draft.objectId, position: draft.anchor }] : []),
@@ -310,12 +325,15 @@ function ReviewView({
   ];
 
   const needName = !name.trim();
-  async function post(path: string, body?: unknown) {
+  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "pin" }) {
     setError("");
+    setFailedWrite(null);
     try {
       return await call(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
     } catch (e) {
-      setError((e as Failure).message);
+      const message = (e as Failure).message;
+      setError(message);
+      if (thread) setFailedWrite({ ...thread, message });
       throw e;
     }
   }
@@ -325,7 +343,10 @@ function ReviewView({
       <div className="min-w-0">
         <h1 className="font-medium truncate">{data.link.sceneName}</h1>
         <p className="text-xs text-muted-foreground font-mono">
-          {data.link.takeName} · {new Date(data.link.takeDate).toLocaleDateString()}
+          {data.link.takeName} · {new Date(data.link.takeDate).toLocaleDateString()} ·{" "}
+          <span title="Pinned take · later edits don't appear">
+            pinned<span className="sr-only"> take · later edits don't appear</span>
+          </span>
           {!canComment && " · view only"}
         </p>
       </div>
@@ -341,7 +362,17 @@ function ReviewView({
         maxLength={80}
         onChange={(e) => setName(e.target.value)}
       />
-      {error && <p role="alert" className="w-full text-sm text-destructive">{error}</p>}
+      <CommandPalette />
+      {error && (
+        <div className="w-full flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">{error}</p>
+          {mobile && failedWrite && !sheet && (
+            <Button size="sm" variant="outline" className="h-7" onClick={() => setSheet(true)}>
+              Open comments to retry
+            </Button>
+          )}
+        </div>
+      )}
     </header>
   );
 
@@ -362,12 +393,29 @@ function ReviewView({
           {s.name}
         </Button>
       ))}
-      {!mobile && <span className="self-center text-[11px] text-muted-foreground font-mono">← → move between stops</span>}
+      {!mobile && (
+        <span className="self-center text-[11px] text-muted-foreground font-mono">
+          ← → or 1–{Math.min(stops.length, 9)} move between stops
+        </span>
+      )}
     </nav>
   );
 
+  const filterToggle = threads.some((t) => t.resolvedAt) && (
+    <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
+      {showResolved ? "Hide resolved" : "Show resolved"}
+    </Button>
+  );
+  const panelTitle = `Comments · ${openCount} open`;
   const threadList = (
     <div className="space-y-3 p-3">
+      {!mobile && (
+        <div className="flex items-center gap-2">
+          <h2 className="flex-1 text-sm font-medium">{panelTitle}</h2>
+          {filterToggle}
+        </div>
+      )}
+      {!canComment && <p className="text-xs text-muted-foreground font-mono">View-only link · comments are off</p>}
       {draft && (
         <PinDraft
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
@@ -375,7 +423,11 @@ function ReviewView({
           disabled={needName}
           onCancel={() => setDraft(null)}
           onSubmit={async (body) => {
-            const res = await post("/comments", { authorName: name.trim(), body, objectId: draft.objectId, anchor: draft.anchor });
+            const res = await post(
+              "/comments",
+              { authorName: name.trim(), body, objectId: draft.objectId, anchor: draft.anchor },
+              { threadId: "draft", kind: "pin" },
+            );
             setThreads(res.threads);
             setDraft(null);
           }}
@@ -386,12 +438,18 @@ function ReviewView({
           {canComment ? "No comments yet. Click a surface to drop a pin." : "No comments on this take."}
         </p>
       )}
-      {threads.map((t) => {
+      {threads.length > 0 && shown.length === 0 && !draft && (
+        <p className="text-sm text-muted-foreground">No open comments. Every thread is resolved.</p>
+      )}
+      {shown.map((t) => {
         const object = t.objectId ? objects.get(t.objectId) : undefined;
+        const failed = failedWrite?.threadId === t.id ? failedWrite : null;
         return (
           <article key={t.id} className={`rounded border p-2 text-sm space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
             <header className="flex items-center gap-2 flex-wrap">
-              <span className="font-mono text-xs bg-amber-400 text-black rounded-sm px-1">{t.pinNumber}</span>
+              <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
+                {t.pinNumber}
+              </span>
               <span className="font-medium">{object?.name ?? t.objectId}</span>
               {object && <ProvenanceTag value={object.provenance} />}
               {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
@@ -407,11 +465,20 @@ function ReviewView({
                 {r.body}
               </p>
             ))}
+            {failed && (
+              <p className="text-xs text-destructive" data-testid="thread-write-error">
+                {failed.kind === "reply" ? "Reply not saved" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
+                {failed.kind === "reply" && " Your text is kept below."}
+              </p>
+            )}
             {canComment && !t.resolvedAt && (
               <ReplyBox
                 disabled={needName}
-                onReply={async (body) => setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id })).threads)}
-                onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`)).threads)}
+                failed={failed?.kind === "reply"}
+                onReply={async (body) =>
+                  setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" })).threads)
+                }
+                onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`, undefined, { threadId: t.id, kind: "resolve" })).threads)}
               />
             )}
           </article>
@@ -421,7 +488,11 @@ function ReviewView({
     </div>
   );
 
-  const decisionBar = canComment && (
+  const decisionBar = !canComment ? (
+    <div className="border-t p-2 text-right text-xs text-muted-foreground font-mono" role="region" aria-label="Decision">
+      View-only link · approving and requesting changes are off
+    </div>
+  ) : (
     <DecisionBar
       disabled={needName}
       latest={decisions[0]}
@@ -459,8 +530,8 @@ function ReviewView({
         <div className="relative flex-1 min-h-0">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setSheet(true)}>
-              Comments ({threads.filter((t) => !t.resolvedAt).length})
+            <Button size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
+              Comments ({openCount})
             </Button>
             {arFile && (
               <Button size="sm" variant="secondary" asChild>
@@ -475,8 +546,9 @@ function ReviewView({
         {decisionBar}
         <Drawer open={sheet} onOpenChange={setSheet}>
           <DrawerContent className="max-h-[75vh]">
-            <DrawerHeader>
-              <DrawerTitle>Comments</DrawerTitle>
+            <DrawerHeader className="flex flex-row items-center gap-2 text-left">
+              <DrawerTitle className="flex-1 text-sm">{panelTitle}</DrawerTitle>
+              {filterToggle}
             </DrawerHeader>
             <div className="overflow-y-auto">{threadList}</div>
           </DrawerContent>
@@ -513,13 +585,15 @@ function PinDraft({
 }) {
   const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <form
       className="rounded border border-amber-500 p-2 space-y-2"
       onSubmit={async (e) => {
         e.preventDefault();
         setWorking(true);
-        await onSubmit(body.trim()).catch(() => undefined);
+        // The parent shows the error; the text stays for a retry.
+        setFailed(await onSubmit(body.trim()).then(() => false, () => true));
         setWorking(false);
       }}
     >
@@ -530,7 +604,7 @@ function PinDraft({
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled || !body.trim() || working}>
-          {working ? "Posting…" : "Post"}
+          {working ? "Posting…" : failed ? "Retry" : "Post"}
         </Button>
         <Button size="sm" variant="ghost" type="button" onClick={onCancel}>
           Cancel
@@ -542,10 +616,12 @@ function PinDraft({
 
 function ReplyBox({
   disabled,
+  failed,
   onReply,
   onResolve,
 }: {
   disabled: boolean;
+  failed: boolean;
   onReply: (body: string) => Promise<void>;
   onResolve: () => Promise<void>;
 }) {
@@ -566,7 +642,7 @@ function ReplyBox({
     >
       <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
       <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
-        Reply
+        {failed ? "Retry" : "Reply"}
       </Button>
       <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} onClick={async () => {
         setWorking(true);
@@ -590,14 +666,18 @@ function DecisionBar({
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
   const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
   const decide = async (d: Decision["decision"]) => {
     setWorking(true);
     try {
       await onDecide(d, note.trim());
       setAsking(false);
       setNote("");
+      setFailed(false);
     } catch {
-      /* error shown in the thread list */
+      /* The header shows the error; the note is kept for a retry. Only the
+         change request has a Retry label, so a failed Approve must not mark it. */
+      setFailed(d === "changes_requested");
     }
     setWorking(false);
   };
@@ -620,7 +700,7 @@ function DecisionBar({
             onChange={(e) => setNote(e.target.value)}
           />
           <Button size="sm" disabled={disabled || !note.trim() || working} onClick={() => decide("changes_requested")}>
-            Send request
+            {working ? "Sending…" : failed ? "Retry" : "Send request"}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
             Cancel
@@ -640,6 +720,15 @@ function DecisionBar({
     </div>
   );
 }
+
+type PinTone = "open" | "out-of-date" | "resolved";
+/** Comment pins: mint = open, dashed amber = out of date, grey = resolved. */
+const PIN_TONE: Record<PinTone, string> = {
+  open: "bg-primary text-primary-foreground border-primary",
+  "out-of-date": "bg-background/80 border-dashed border-amber-700 text-amber-700 dark:border-[#c2a97f] dark:text-[#c2a97f]",
+  resolved: "bg-background/80 text-muted-foreground border-muted-foreground/40",
+};
+const pinTone = (t: Thread): PinTone => (t.resolvedAt ? "resolved" : t.outOfDate ? "out-of-date" : "open");
 
 function ObjectList({ scene }: { scene: Scene }) {
   if (!scene.objects.length) return <p className="text-sm text-muted-foreground">This take has no objects.</p>;
