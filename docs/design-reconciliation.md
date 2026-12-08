@@ -34,6 +34,13 @@ performance. Prompt 18 must follow all required prompts 1–17.
 
 ## Independently verified usability fixes
 
+The later [S08 integration acceptance snapshot](s08-integration-acceptance.md)
+records the current application follow-up and precise source revisions. It
+preserves this private-artboard acceptance and intentional implementation
+differences while correcting verified keyboard, responsive and accessibility
+defects. Its six-state matrix keeps pending implementations and external
+acceptance criteria separate from verified main behavior.
+
 - Material replacement counts report request failures, preserve a changed target
   and ignore late responses after Cancel. Pending writes disable duplicate actions.
 - Share controls have accessible names. Failed take/link reads expose Retry;

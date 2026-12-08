@@ -4,11 +4,16 @@ import { fileURLToPath } from "node:url";
 test("executes portable experiential geometry in Chromium without a scene-schema extension", async ({
   page,
 }, info) => {
+  const reloads: string[] = [];
+  page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
+    if (typeof payload === "string" && payload.includes('"type":"full-reload"')) reloads.push(payload);
+  }));
   const port = Number(new URL(info.project.use.baseURL!).port) + 1;
   await page.route("**/api/auth/user", (route) =>
     route.fulfill({ status: 401, body: "{}" }),
   );
   await page.goto(`http://127.0.0.1:${port}/dev/gallery`);
+  await expect(page.getByRole("heading", { name: "Component gallery", exact: true })).toBeVisible();
   const prefix = "/@fs" + fileURLToPath(new URL("../../", import.meta.url));
   const result = await page.evaluate(async (prefix) => {
     const load = (url: string) => import(url);
@@ -36,6 +41,7 @@ test("executes portable experiential geometry in Chromium without a scene-schema
       unchanged: before === JSON.stringify(scene),
     };
   }, prefix);
+  expect(reloads, "Loading portable modules must not restart the document").toEqual([]);
   expect(result).toEqual({
     area: 20,
     inside: false,

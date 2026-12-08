@@ -329,10 +329,11 @@ export function AppSidebar() {
                     if (!groupItems?.length) return null;
 
                     return (
-                      <div key={groupName} className="space-y-1 mt-2">
+                      <li key={groupName} className="space-y-1 mt-2">
                         <div className="px-4 py-1.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
                           {groupName}
                         </div>
+                        <SidebarMenu>
                         {groupItems.slice(0, groupName === "January" ? 8 : 5).map((project) => (
                           <SidebarMenuItem key={`history-${project.id}`}>
                             <div className="group/item flex items-center pr-2">
@@ -349,7 +350,8 @@ export function AppSidebar() {
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <button 
-                                    className="p-1 opacity-0 group-hover/item:opacity-100 transition-opacity hover:bg-muted rounded"
+                                    className="inline-flex h-6 w-6 items-center justify-center p-1 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 focus-visible:ring-1 focus-visible:ring-ring transition-opacity hover:bg-muted rounded"
+                                    aria-label={`${project.title} actions`}
                                     data-testid={`button-history-menu-${project.id}`}
                                   >
                                     <MoreVertical className="h-3.5 w-3.5 text-muted-foreground" />
@@ -391,7 +393,8 @@ export function AppSidebar() {
                             </div>
                           </SidebarMenuItem>
                         ))}
-                      </div>
+                        </SidebarMenu>
+                      </li>
                     );
                   })}
                   {hasMoreProjects && (

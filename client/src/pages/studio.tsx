@@ -251,7 +251,7 @@ export default function Studio() {
           </p>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         {id && scene && (
           <>
             <label className="text-xs">Display units
@@ -617,7 +617,7 @@ export default function Studio() {
           </div>
         ) : (
           <ResizablePanelGroup direction="horizontal">
-            <ResizablePanel defaultSize={20} minSize={12}>
+            <ResizablePanel id="studio-outliner" defaultSize={20} minSize={12}>
               <Outliner
                 scene={scene}
                 header={outlinerHeader}
@@ -632,15 +632,15 @@ export default function Studio() {
                 onHover={setHovered}
               />
             </ResizablePanel>
-            <ResizableHandle withHandle />
-            <ResizablePanel defaultSize={55} minSize={25}>
+            <ResizableHandle withHandle aria-label="Resize outliner and viewport" />
+            <ResizablePanel id="studio-viewport" defaultSize={55} minSize={25}>
               <div className="flex flex-col h-full">
                 {centre}
                 {panelArea}
               </div>
             </ResizablePanel>
-            <ResizableHandle withHandle />
-            <ResizablePanel defaultSize={25} minSize={15}>
+            <ResizableHandle withHandle aria-label="Resize viewport and inspector" />
+            <ResizablePanel id="studio-inspector" defaultSize={25} minSize={15}>
               <Inspector
                 scene={scene}
                 generate={generate}
@@ -678,7 +678,7 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div className="max-h-44 overflow-auto border-t">
+          <div role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (

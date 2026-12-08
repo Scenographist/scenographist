@@ -24,6 +24,18 @@ it("formats lengths in metres with one decimal and the unit", () => {
   expect(formatLength(1.75)).toBe("1.8 m");
 });
 
+it('closes commands and help with Escape immediately after keyboard opening',()=>{
+  render(<CommandPalette />);
+  for(const event of [{key:'k',metaKey:true},{key:'?'}]) {
+    fireEvent.keyDown(window,event);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(window,{key:'Escape',isComposing:true});
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(window,{key:'Escape'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }
+});
+
 it("lists a command registered outside App.tsx in the palette and the overlay", () => {
   const off = registerShortcut({ id: "test-cmd", label: "Frame selection", key: "shift+f", run: () => {} });
   try {
@@ -143,7 +155,7 @@ it("keeps workspace commands behind the palette from firing during composition o
     render(<CommandPalette />);
     fireEvent.keyDown(window, { key: "g", isComposing: true });
     expect(invoked).toBe(0);
-    fireEvent.click(screen.getByRole("button", { name: "Open commands" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     expect(screen.getByRole("dialog", { name: "Commands" })).toBeTruthy();
     fireEvent.keyDown(window, { key: "g" });
     expect(invoked).toBe(0);
@@ -162,7 +174,7 @@ it("does not present invalid prices as known estimates and preserves free estima
 
 it("opens the gallery's real palette and executes only its local preview", () => {
   render(<Gallery />);
-  fireEvent.click(screen.getByRole("button", { name: "Open commands" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
   const dialog = screen.getByRole("dialog", { name: "Commands" });
   fireEvent.click(within(dialog).getByText("Preview selection"));
   expect(screen.queryByRole("dialog")).toBeNull();

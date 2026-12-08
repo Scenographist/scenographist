@@ -46,7 +46,7 @@ it("lists materials with counts and selects every surface using one", () => {
   wrap(<MaterialPalette scene={scene} onEdit={vi.fn()} onSelect={onSelect} disabled={false} />);
   expect(screen.getByTestId("count-oak").textContent).toBe("2");
   expect(screen.getByTestId("count-steel").textContent).toBe("1");
-  fireEvent.click(screen.getByLabelText("Select surfaces using Steel"));
+  fireEvent.click(screen.getByRole('button', { name: /^Select surfaces using Steel/ }));
   expect(onSelect).toHaveBeenCalledWith(["top"]);
 });
 

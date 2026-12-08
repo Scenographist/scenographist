@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "purpose": "Local verification only; not merged main or live-provider acceptance",
+  "base": "52aed2465fb708310bb557c16e83c0a0601cbb97",
+  "pullRequests": [
+    {
+      "number": 80,
+      "sha": "cf2f30d42b9e4993b3fd527cbfc66099cb94f4b2"
+    },
+    {
+      "number": 82,
+      "sha": "896f29acf9125a91ceac9d61983681f717948cdb"
+    },
+    {
+      "number": 84,
+      "sha": "06d8924564f4c4efe87c3d349ba705b7ee6632aa"
+    },
+    {
+      "number": 87,
+      "sha": "496112eeb46b602033efe48610522332567119e1"
+    },
+    {
+      "number": 88,
+      "sha": "77d8720e2482186eaed52672f8e4e66ed71bb501"
+    },
+    {
+      "number": 89,
+      "sha": "59ecfda782f547129cc54c4084b451e5448d5cd3"
+    },
+    {
+      "number": 92,
+      "sha": "c35b8b8889659fb1eb72502e43ff27b47d2809d2"
+    },
+    {
+      "number": 96,
+      "sha": "2fff347f66b83405594e639cd1ef03a2de868292"
+    }
+  ],
+  "implementationCandidate": "174e1b6437b9514b860733035ab83fb462846ce5",
+  "combinedTreeWithCandidate": "6c5300991423b9412516ccdca45676c22114fb35",
+  "browserImplementationCandidate": "72642a5996ed0c5dcccfea7ac883637973554b56",
+  "browserCombinedTree": "df99286c7628c93e1da30fa6083bae80504fd294",
+  "afterBrowserDelta": "Report-only diagnostics metadata guard; no application, fixture or browser-test changes. Four Node checks and sanitization of the actual completed browser report passed.",
+  "snapshotScope": "Implementation source snapshot, before acceptance-document commits; verified in a disposable worktree, never merged into protected main.",
+  "reproduce": [
+    "Start detached at base",
+    "Merge pullRequests[].sha in order, using git merge --no-ff",
+    "Merge browserImplementationCandidate and compare HEAD^{tree} with browserCombinedTree",
+    "Merge implementationCandidate and compare HEAD^{tree} with combinedTreeWithCandidate"
+  ]
+}

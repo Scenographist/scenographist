@@ -34,6 +34,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --test scripts/e2e-diagnostics.test.mjs
       - run: npm audit --audit-level=low
       - run: npm run check
       - run: npm test
@@ -49,7 +50,10 @@ jobs:
           retention-days: 7
   studio-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Decoder lifecycle, LOD and 21-state accessibility coverage share one runner.
+    # Software Chromium measured 3.4 minutes for one passing compressed case.
+    # Keep all per-test timeouts/assertions; allow the complete suite to finish.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,11 +63,14 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+        if: always()
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: studio-e2e-results
-          path: test-results/
+          # Raw JSON can embed base64 images; publish scalar diagnostics only.
+          path: test-results/public-summary.json
           retention-days: 7
 
   cad-readback:

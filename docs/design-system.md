@@ -102,6 +102,13 @@ The completed private Prompt 18 audit preserves older artboards. Current client 
 
 ## Where things live
 
+S08's [integration acceptance snapshot](s08-integration-acceptance.md) records the
+follow-up audit against these same foundations: real loaded fonts, computed
+colors, responsive action bounds, accessible labels/list structure, keyboard
+recovery and 21 automated workflow states. Private references and captures remain
+local; this is bounded implementation evidence, not complete accessibility or
+every-artboard certification.
+
 | Piece | File |
 | --- | --- |
 | Provenance tag | `client/src/components/ui/provenance-tag.tsx` |
