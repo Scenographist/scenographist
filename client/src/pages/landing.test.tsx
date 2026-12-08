@@ -11,6 +11,7 @@ afterEach(() => {
   // App uses the shared client; drop the cached session between tests.
   queryClient.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   window.history.replaceState(null, "", "/");
 });
@@ -162,17 +163,34 @@ it("shows Price unavailable for a tier with no active monthly price", () => {
   expect(cards.map((c) => c.price)).toEqual(["$19", null, null]);
 });
 
-it("does not render showcase imagery or captions until cleared images are configured", () => {
+it("shows the scene concepts with truthful captions and descriptive alt text", () => {
   serve({ "/api/stripe/products": { status: 200, body: products() } });
   withClient(<LandingPage />);
-  expect(content.SHOWCASE.every((s) => !s.src)).toBe(true);
+  const stage = screen.getByTestId("landing-hero-stage");
+  expect(within(stage).getAllByRole("img", { hidden: true })).toHaveLength(6);
+  expect(screen.getByRole("heading", { name: "Scene concepts" })).toBeTruthy();
+  expect(screen.queryByText(/Made with Scenographist/)).toBeNull();
+  // Design sample project names are not used as captions.
+  for (const name of ["Orbital Opera", "Derelict freighter", "Palace of the Sun King"]) expect(screen.queryByText(new RegExp(name))).toBeNull();
+  for (const item of content.SHOWCASE) {
+    expect(item.src).toMatch(/^\/landing\/scenographist-[a-z0-9]+\.webp$/);
+    expect(item.kind).toMatch(/^Scene concept · /);
+    expect(item.alt.length).toBeGreaterThan(30);
+  }
+  expect(screen.getByRole("link", { name: "See the concepts" }).getAttribute("href")).toBe("#work");
+  expect(screen.getByRole("link", { name: "Concepts" }).getAttribute("href")).toBe("#work");
+});
+
+it("does not render the stage or grid when no image has a source", () => {
+  vi.spyOn(content, "SHOWCASE", "get").mockReturnValue(content.SHOWCASE.map(({ src: _src, ...rest }) => rest));
+  serve({ "/api/stripe/products": { status: 200, body: products() } });
+  withClient(<LandingPage />);
   expect(screen.queryByTestId("landing-hero-stage")).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Made with Scenographist" })).toBeNull();
-  expect(screen.queryByText("Orbital Opera — main stage")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Scene concepts" })).toBeNull();
   expect(screen.getByRole("link", { name: "See the plans" }).getAttribute("href")).toBe("#plans");
 });
 
-const cleared = content.SHOWCASE.map((s, i) => ({ ...s, src: `/landing/test-${i}.webp` }));
+const cleared = content.SHOWCASE.map((s, i) => ({ ...s, src: s.src ?? `/landing/test-${i}.webp` }));
 
 it("crossfades cleared images every 5 s, stops on a manual pick, and lazy-loads all but the first", async () => {
   vi.spyOn(content, "SHOWCASE", "get").mockReturnValue(cleared);
@@ -191,7 +209,7 @@ it("crossfades cleared images every 5 s, stops on a manual pick, and lazy-loads 
   expect(dots[4].getAttribute("aria-pressed")).toBe("true");
   act(() => vi.advanceTimersByTime(15000));
   expect(dots[4].getAttribute("aria-pressed")).toBe("true");
-  expect(screen.getByRole("heading", { name: "Made with Scenographist" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Scene concepts" })).toBeTruthy();
 });
 
 it("does not auto-advance with prefers-reduced-motion", () => {
