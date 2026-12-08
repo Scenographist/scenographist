@@ -24,9 +24,12 @@ forms and general prose are rejected, rather than guessed.
 - 1 mm minimum supported dimension, explicit minimum feature and maximum
   overall dimensions, a ±100 m coordinate frame and at most 256 output solids.
 - Exact rectangular subtraction into disjoint box B-reps. Nonintersecting cuts,
-  entire removal, thin residual slivers, overlapping component volumes and
+  entire removal, cut openings or residual slivers below `minimumFeature`, overlapping component volumes and
   unsupported operations fail. Touching solids remain separate assembled masses;
-  there is no claim of a fused single solid or joining detail.
+  there is no claim of a fused single solid or joining detail. A cut opening is
+  measured where the tool intersects the original component, including a clipped
+  edge notch; an oversized tool cannot bypass the minimum. This is a bounded
+  geometric constraint, not a machining-tolerance or structural assessment.
 
 Preview returns normalized spec, solids, overall bounds, volume in m³, review
 notice and `execution {providerCalls:0,costCredits:0,appliedToScene:false}`.
@@ -58,6 +61,9 @@ OpenCascade read-back checks transfer, B-rep validity, solid/face counts, volume
 and millimetre bounds. Local macOS ARM64 run: all eight valid, dimensions within
 0.001 mm, analytic volume tolerance max(0.001 mm³, 1e-9 relative). Unit/API tests
 also cover ownership, no scene mutation, malformed/oversized data and budgets.
+Cut-limit regressions exercise all three axes: narrow through-slots, undersized
+edge intersections, exact-minimum openings and overlapping cuts with independently
+calculated remaining volume.
 These are geometric checks, not independent structural review or a claim of
 interoperability with every professional CAD application.
 
