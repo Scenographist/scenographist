@@ -434,6 +434,23 @@ it("rechecks the source task when a queued delivery reaches dispatch", async () 
   expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
   expect((sent[0] as Extract<GenerationMessage, { kind: "segmentation" }>).request.sourceTaskId).toBe("recent-remote-task");
 });
+it("loads a retained explicit modelKey once when falling back from an old task", async () => {
+  const job = await queuedRecentTripoSource();
+  await env.DB.prepare("UPDATE generation_jobs SET request_json = json_set(request_json, '$.modelKey', ?) WHERE id = ?").bind(ASSET(), job.id).run();
+  await ageSource();
+  const reads = vi.spyOn(env.BUCKET, "get");
+  await run({ ...sent[0], modelKey: ASSET() } as Extract<GenerationMessage, { kind: "segmentation" }>);
+  expect(reads.mock.calls.filter(args => args[0] === ASSET())).toHaveLength(1);
+  expect(tripo.map(call => call.path)).toEqual(["/v3/files", "/v3/models/import"]);
+});
+it("refuses a queued fallback whose explicit backup differs from its source asset", async () => {
+  const job = await queuedRecentTripoSource();
+  await ageSource();
+  await env.BUCKET.put(`users/${user.id}/models/different.glb`, makeGlb(CHAIR));
+  await run({ ...sent[0], modelKey: `users/${user.id}/models/different.glb` } as Extract<GenerationMessage, { kind: "segmentation" }>);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(tripo).toHaveLength(0);
+});
 it("rechecks cached task IDs when a failed split is manually retried", async () => {
   const job = await queuedRecentTripoSource();
   segmentStatus = "failed";

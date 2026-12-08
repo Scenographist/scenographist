@@ -190,6 +190,21 @@ async function modelFile(env: Env, userId: string, key: string) {
   };
 }
 
+/** Revalidate cached source IDs without rewriting persisted request history. */
+async function segmentationSourceInput(env: Env, job: SegmentationMessage): Promise<Pick<StartInput, "request" | "file">> {
+  if (!job.request.sourceTaskId) return {};
+  const source = await recentTripoSource(env.DB, job.userId, job.request.assetKey);
+  if (source === job.request.sourceTaskId) return {};
+  if (job.modelKey && job.modelKey !== job.request.assetKey)
+    throw new ApiError(400, "Segmentation backup must match the source asset");
+  return {
+    request: { ...job.request, sourceTaskId: null },
+    // Older records may already carry modelKey. The existing file-loading
+    // path handles those once; task-ID-only requests need their backup here.
+    ...(job.modelKey ? {} : { file: await modelFile(env, job.userId, job.request.assetKey) }),
+  };
+}
+
 /** Data URI for a reference image the owner uploaded, for providers that take one. */
 async function referenceImage(env: Env, userId: string, key: string) {
   if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
@@ -240,6 +255,7 @@ export async function startJob(
     seed: "seed" in job ? job.seed : undefined,
     imageUrl: "imageUrl" in job ? job.imageUrl : undefined,
     request: "request" in job ? job.request : undefined,
+    ...(job.kind === "segmentation" && provider === "tripo" ? await segmentationSourceInput(env, job) : {}),
   };
   if (adapter.hostAccess) {
     // A self-hosted worker fetches the image itself through a signed URL and
@@ -252,17 +268,7 @@ export async function startJob(
     input.host = await hostAccess(env.SESSION_SECRET, env.PUBLIC_ORIGIN!, { imageKey, uploadPrefix });
   } else if ("referenceKey" in job && job.referenceKey)
     input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
-  if (job.kind === "segmentation" && provider === "tripo" && job.request.sourceTaskId) {
-    const source = await recentTripoSource(env.DB, job.userId, job.request.assetKey);
-    if (source !== job.request.sourceTaskId) {
-      // Queue delay and manual retry can outlive task retention. Reuse owned
-      // bytes through the existing import path; keep cached request history intact.
-      input.request = { ...job.request, sourceTaskId: null };
-      input.file = await modelFile(env, job.userId, job.request.assetKey);
-    }
-  }
-  if (!input.file && "modelKey" in job && job.modelKey)
-    input.file = await modelFile(env, job.userId, job.modelKey);
+  if ("modelKey" in job && job.modelKey) input.file = await modelFile(env, job.userId, job.modelKey);
   if (adapter.hostAccess) {
     // Persist a watchdog before claiming the row. A process interrupted after
     // /run may have no provider task id; never auto-submit a replacement.
