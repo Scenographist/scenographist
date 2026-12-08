@@ -1050,7 +1050,7 @@ export function Viewport({
                   ? m.tone === "open"
                     ? "bg-primary text-primary-foreground border-primary"
                     : m.tone === "out-of-date"
-                      ? "bg-background/80 text-[#c2a97f] border-dashed border-[#c2a97f]"
+                      ? "bg-background/80 border-dashed border-amber-700 text-amber-700 dark:border-[#c2a97f] dark:text-[#c2a97f]"
                       : m.tone === "resolved"
                         ? "bg-background/80 text-muted-foreground border-muted-foreground/40"
                         : m.muted

@@ -298,7 +298,7 @@ export function ShareSheet({
                 </Button>
               </div>
               {clip === "denied" && (
-                <p role="status" className="text-xs text-amber-500">
+                <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
                   The browser blocked clipboard access. Click the link to select it, then copy it with ⌘C or Ctrl+C.
                 </p>
               )}

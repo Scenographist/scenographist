@@ -338,3 +338,24 @@ it("keeps the requested-changes note and relabels Send request Retry after a fai
   expect(screen.queryByTestId("thread-write-error")).toBeNull();
   expect(screen.queryByRole("button", { name: "Open comments to retry" })).toBeNull();
 });
+
+it("does not carry a failed Approve over to the change-request Retry label", async () => {
+  serve("comment", [], () => respond(503, { error: "Decision unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Director" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await screen.findByText("Decision unavailable");
+  await waitFor(() => expect((screen.getByRole("button", { name: "Request changes" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  expect(screen.getByRole("button", { name: "Send request" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("labels a resolved pin resolved even when it is also out of date", async () => {
+  serve("comment", [pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z", outOfDate: true })]);
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  const marker = document.querySelector('[data-marker="pin-c"]')!;
+  expect(marker.getAttribute("data-tone")).toBe("resolved");
+  expect(marker.getAttribute("aria-label")).toBe("Pin 1 · resolved");
+});

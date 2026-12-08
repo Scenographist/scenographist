@@ -312,7 +312,7 @@ function ReviewView({
       .map((t) => ({
         id: `pin-${t.id}`,
         kind: "pin" as const,
-        label: `${t.pinNumber}${t.outOfDate ? " · out of date" : t.resolvedAt ? " · resolved" : ""}`,
+        label: `${t.pinNumber}${t.resolvedAt ? " · resolved" : t.outOfDate ? " · out of date" : ""}`,
         objectId: t.objectId,
         position: t.anchor!,
         tone: pinTone(t),
@@ -467,7 +467,7 @@ function ReviewView({
             ))}
             {failed && (
               <p className="text-xs text-destructive" data-testid="thread-write-error">
-                {failed.kind === "reply" ? "Reply not saved" : "Not resolved"} · {failed.message}.
+                {failed.kind === "reply" ? "Reply not saved" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
                 {failed.kind === "reply" && " Your text is kept below."}
               </p>
             )}
@@ -675,8 +675,9 @@ function DecisionBar({
       setNote("");
       setFailed(false);
     } catch {
-      /* The header shows the error; the note is kept for a retry. */
-      setFailed(true);
+      /* The header shows the error; the note is kept for a retry. Only the
+         change request has a Retry label, so a failed Approve must not mark it. */
+      setFailed(d === "changes_requested");
     }
     setWorking(false);
   };
@@ -724,7 +725,7 @@ type PinTone = "open" | "out-of-date" | "resolved";
 /** Comment pins: mint = open, dashed amber = out of date, grey = resolved. */
 const PIN_TONE: Record<PinTone, string> = {
   open: "bg-primary text-primary-foreground border-primary",
-  "out-of-date": "bg-background/80 text-[#c2a97f] border-dashed border-[#c2a97f]",
+  "out-of-date": "bg-background/80 border-dashed border-amber-700 text-amber-700 dark:border-[#c2a97f] dark:text-[#c2a97f]",
   resolved: "bg-background/80 text-muted-foreground border-muted-foreground/40",
 };
 const pinTone = (t: Thread): PinTone => (t.resolvedAt ? "resolved" : t.outOfDate ? "out-of-date" : "open");
