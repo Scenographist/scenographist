@@ -7,6 +7,7 @@ import { priceTable } from "../services/pricing";
 import { glbJson, glbParts } from "../../shared/glb-parts";
 import { MAX_PARTS, placeParts, splitOps } from "../../shared/parts-split";
 import type { Scene, SceneObject } from "../../shared/scene";
+import invalidCases from "../../tests/fixtures/parts/invalid-cases.json";
 
 /** A GLB with only a JSON chunk: nodes, meshes and POSITION accessors with min/max. */
 export function makeGlb(parts: { name: string; min: number[]; max: number[]; t?: number[] }[], root = "Chair") {
@@ -322,6 +323,77 @@ it("concurrent split submissions share one job and queue message", async()=>{
 it("rejects malformed external GLB before inserting or calling a provider",async()=>{
   configure();await env.BUCKET.put(ASSET(),new TextEncoder().encode("not glb"));
   expect((await split()).status).toBe(400);expect(sent).toHaveLength(0);expect(tripo).toHaveLength(0);
+});
+it.each(invalidCases)("refuses external geometry before enqueue: $name", async ({ glbBase64 }) => {
+  configure();
+  const bytes = Uint8Array.from(atob(glbBase64), c => c.charCodeAt(0));
+  await env.BUCKET.put(ASSET(), bytes);
+  const before = await getScene(user, scene.id);
+  expect((await split()).status).toBe(400);
+  expect(sent).toHaveLength(0);
+  expect(tripo).toHaveLength(0);
+  expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first<{ n: number }>())!.n).toBe(0);
+  expect(await getScene(user, scene.id)).toEqual(before);
+});
+it("rejects an external GLB with no mesh before enqueue", async () => {
+  configure();
+  await env.BUCKET.put(ASSET(), makeGlb([]));
+  expect((await split()).status).toBe(400);
+  expect(sent).toHaveLength(0);
+  expect(tripo).toHaveLength(0);
+});
+
+it("refuses an oversized source without reading its body or starting a job", async () => {
+  configure();
+  const read = vi.fn(async () => { throw new Error("Oversized body must not be read"); });
+  vi.spyOn(env.BUCKET, "get").mockResolvedValue({ size: 50 * 1024 * 1024 + 1, arrayBuffer: read } as never);
+  expect((await split()).status).toBe(413);
+  expect(read).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+  expect(tripo).toHaveLength(0);
+  expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first<{ n: number }>())!.n).toBe(0);
+});
+
+it("fits nested-object parts to the latest pose when transforms change during a run", async () => {
+  configure();
+  await edit(user, scene.id, [
+    { type: "add", object: primitive("box", "assembly", { position: { x: 2, y: 0.6, z: 0 }, size: { width: 1, height: 1.2, depth: 1 } }) },
+    { type: "reparent", id: "chair", parentId: "assembly" },
+  ]);
+  const { job } = await (await split()).json() as { job: { id: string } };
+  await run(sent[0]);
+  expect((await edit(user, scene.id, [
+    { type: "move", id: "chair", position: { x: -3, y: 1, z: 0 } },
+    { type: "resize", id: "chair", size: { width: 2, height: 2, depth: 2 } },
+    { type: "rotate", id: "chair", rotation: { x: 0, y: 90, z: 0 } },
+  ])).status).toBe(200);
+  await poll(job.id);
+  await poll(job.id);
+  expect(await row(job.id)).toMatchObject({ status: "succeeded" });
+  const after = await getScene(user, scene.id);
+  expect(after.objects.find(o => o.id === "chair")).toMatchObject({ parentId: "assembly", position: { x: -3, y: 1, z: 0 }, rotation: { x: 0, y: 90, z: 0 }, size: { width: 2, height: 2, depth: 2 } });
+  const parts = partsOf(after);
+  expect(parts.map(p => p.position)).toEqual([{ x: -3, y: 0.75, z: 0 }, { x: -2.25, y: 1.4167, z: 0 }, { x: -3, y: 0.3333, z: 0 }]);
+  expect(parts.every(p => p.parentId === "chair" && p.provenance === "visual only")).toBe(true);
+  expect(after.objects.find(o => o.id === "assembly")?.provenance).toBe("exact");
+});
+
+it.each(invalidCases)("rejects the entire provider result without scene writes: $name", async ({ glbBase64 }) => {
+  configure();
+  const bytes = Uint8Array.from(atob(glbBase64), c => c.charCodeAt(0));
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === "https://cdn.test/seg.glb") return new Response(bytes, { headers: { "Content-Length": String(bytes.length) } });
+    return original(input, init);
+  });
+  const before = await getScene(user, scene.id);
+  const { job } = await (await split()).json() as { job: { id: string } };
+  await run(sent[0]);
+  await poll(job.id);
+  await poll(job.id);
+  expect(await row(job.id)).toMatchObject({ status: "failed" });
+  expect(await getScene(user, scene.id)).toEqual(before);
 });
 it("reimports expired Tripo source tasks from owned R2 instead of using an expired ID",async()=>{
   configure();await env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,status,prompt,provider,provider_job_id,r2_key,scene_id,object_id,finished_at) VALUES ('expired-src',?,'object','succeeded','chair','tripo','expired-7',?,?,'chair','2000-01-01T00:00:00Z')").bind(user.id,ASSET(),scene.id).run();
