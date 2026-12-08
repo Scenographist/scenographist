@@ -246,7 +246,7 @@ export default function SettingsPage() {
                           Popular
                         </Badge>
                       )}
-                      <div className="flex items-start justify-between gap-4">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="flex items-start gap-3">
                           <div className="rounded-lg bg-muted p-2">
                             <Icon className="h-5 w-5" />
@@ -273,7 +273,7 @@ export default function SettingsPage() {
                           {isCurrentPlan ? "Current Plan" : "Upgrade"}
                         </Button>
                       </div>
-                      <div className="mt-4 grid grid-cols-2 gap-2">
+                      <div className="mt-4 grid sm:grid-cols-2 gap-2">
                         {plan.features.map((feature, idx) => (
                           <div key={idx} className="flex items-center gap-2 text-sm text-muted-foreground">
                             <Check className="h-3 w-3 text-primary" />
@@ -627,24 +627,24 @@ export default function SettingsPage() {
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && handleClose()}>
       <DialogContent 
-        className="max-w-3xl max-h-[80vh] p-0 gap-0 flex overflow-hidden [&>button]:hidden"
+        className="max-w-3xl max-h-[80vh] p-0 gap-0 flex flex-col sm:flex-row overflow-hidden [&>button]:hidden"
         data-testid="settings-modal"
       >
-        <div className="w-56 border-r bg-muted/30 p-4 shrink-0">
-          <DialogHeader className="mb-6">
-            <DialogTitle className="text-xl px-2">Settings</DialogTitle>
+        <div className="sm:w-56 border-b sm:border-b-0 sm:border-r bg-muted/30 p-3 sm:p-4 shrink-0">
+          <DialogHeader className="mb-3 sm:mb-6">
+            <DialogTitle className="font-serif text-2xl px-2">Settings</DialogTitle>
             <DialogDescription className="sr-only">
               Configure your account, appearance, behavior, and data preferences
             </DialogDescription>
           </DialogHeader>
-          <nav className="space-y-1">
+          <nav aria-label="Settings sections" className="flex overflow-x-auto gap-1 sm:block sm:space-y-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               return (
                 <Button
                   key={tab.id}
                   variant={activeTab === tab.id ? "secondary" : "ghost"}
-                  className="w-full justify-start gap-3"
+                  className="sm:w-full justify-start gap-2"
                   onClick={() => setActiveTab(tab.id)}
                   data-testid={`tab-${tab.id}`}
                 >
@@ -656,19 +656,20 @@ export default function SettingsPage() {
           </nav>
         </div>
         
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <div className="flex items-center justify-end p-4 border-b">
             <Button
               variant="ghost"
               size="icon"
               onClick={handleClose}
+              aria-label="Close settings"
               data-testid="button-close-settings"
             >
               <X className="h-5 w-5" />
             </Button>
           </div>
           
-          <ScrollArea className="flex-1 p-6">
+          <ScrollArea className="flex-1 min-h-0 p-4 sm:p-6">
             {renderTabContent()}
           </ScrollArea>
         </div>

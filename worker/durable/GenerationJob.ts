@@ -60,6 +60,17 @@ export class GenerationJob implements DurableObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === "/prepare" && request.method === "POST") {
+      const job = (await request.json()) as Omit<JobState, "attempts">;
+      await this.state.blockConcurrencyWhile(async () => {
+        if (!await this.state.storage.get(STATE_KEY)) {
+          await this.state.storage.put(STATE_KEY, { ...job, attempts: 0 });
+          await this.state.storage.setAlarm(Date.now() + 5 * 60_000);
+        }
+      });
+      return Response.json({ ok: true });
+    }
+
     if (url.pathname === "/start" && request.method === "POST") {
       const job = (await request.json()) as Omit<JobState, "attempts">;
       await this.state.storage.put(STATE_KEY, { ...job, attempts: 0 });
@@ -74,7 +85,7 @@ export class GenerationJob implements DurableObject {
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       const adapter = job ? findAdapter(job.kind, job.provider) : undefined;
-      if (job && adapter?.cancel && !adapterProblem(this.env, adapter))
+      if (job?.taskId && adapter?.cancel && !adapterProblem(this.env, adapter))
         await adapter
           .cancel(this.env[adapter.secret] as string, job, adapterConfig(this.env, adapter))
           .catch((e) => console.error(`Job ${job.jobId} provider cancel failed:`, e));
@@ -93,6 +104,13 @@ export class GenerationJob implements DurableObject {
     const job = await this.state.storage.get<JobState>(STATE_KEY);
     if (!job) return;
 
+    if (job.stage === "submitting") {
+      const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.jobId).first<{ status: string }>();
+      if (row && (row.status === "queued" || row.status === "running"))
+        await this.fail(job, "Submission interrupted; inspect the GPU host before retrying");
+      else { await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); }
+      return;
+    }
     const adapter = findAdapter(job.kind, job.provider);
     const key = adapter && !adapterProblem(this.env, adapter) ? (this.env[adapter.secret] as string) : undefined;
     if (!adapter || !key) {
@@ -111,6 +129,12 @@ export class GenerationJob implements DurableObject {
       return;
     }
 
+    const active = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.jobId).first<{ status: string }>();
+    if (active && active.status !== "queued" && active.status !== "running") {
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return;
+    }
     if (result.status === "succeeded") {
       // A cancel that raced this poll: the row is no longer running.
       const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?")
@@ -150,6 +174,10 @@ export class GenerationJob implements DurableObject {
   }
 
   private async reschedule(job: JobState): Promise<void> {
+    const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.jobId).first<{ status: string }>();
+    if (row && row.status !== "running" && row.status !== "queued") {
+      await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return;
+    }
     const attempts = job.attempts + 1;
 
     if (attempts >= MAX_ATTEMPTS) {
@@ -236,8 +264,8 @@ export class GenerationJob implements DurableObject {
         }
       }
       const time = new Date().toISOString();
-      await this.env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ?",
+      const settled = await this.env.DB.prepare(
+        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running')",
       )
         .bind(
           stored.primary,
@@ -248,6 +276,7 @@ export class GenerationJob implements DurableObject {
           job.jobId,
         )
         .run();
+      if (!settled.meta.changes) { await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
       await adapter.finish?.(this.env, job, stored, result);
       await this.state.storage.deleteAll();
       await this.notify(job, "succeeded", 100);
@@ -259,12 +288,13 @@ export class GenerationJob implements DurableObject {
 
   private async fail(job: JobState, message: string): Promise<void> {
     const time = new Date().toISOString();
-    await this.env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ?",
+    const failed = await this.env.DB.prepare(
+      "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ?" + (job.provider === "sam3d" ? " AND status IN ('queued','running')" : ""),
     )
       .bind(message, time, time, job.jobId)
       .run();
     await this.state.storage.deleteAll();
+    if (job.provider === "sam3d" && !failed.meta.changes) return;
     await this.notify(job, "failed", job.progress ?? 0, message);
     const adapter = findAdapter(job.kind, job.provider);
     await adapter?.failed?.(this.env, job, message).catch((e) =>

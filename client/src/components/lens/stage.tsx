@@ -1,3 +1,4 @@
+import { formatLength } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SceneObject } from "@shared/scene";
@@ -237,7 +238,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
                 const set = (patchParams: Partial<FixtureParams>) => onEdit([{ type: "set params", id: f.id, params: { ...fp, ...patchParams } }]);
                 const cell = "w-full bg-transparent border-b border-transparent focus:border-border px-0.5";
                 return (
-                  <tr key={r.id} className={selected.includes(r.id) ? "text-emerald-300" : ""} onClick={() => onSelect(r.id, false)}>
+                  <tr key={r.id} className={selected.includes(r.id) ? "text-primary" : ""} onClick={() => onSelect(r.id, false)}>
                     <td>
                       <input key={r.channel} aria-label={`Channel of ${r.fixture}`} className={`${cell} w-10`} defaultValue={r.channel} disabled={disabled}
                         onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v > 0 && v !== fp.channel) set({ channel: v }); }} />
@@ -317,7 +318,7 @@ export function seatView(seat: SeatResult["seat"], target: { x: number; y: numbe
       z: 0,
     },
     fov: 50,
-    label: `Row ${seat.row}, seat ${seat.number} · eye ${seat.eye.y.toFixed(2)} m`,
+    label: `Row ${seat.row}, seat ${seat.number} · eye ${formatLength(seat.eye.y, undefined, 2)}`,
   };
 }
 
@@ -474,7 +475,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
       )}
       {seat && (
         <p className="text-xs" data-testid="seat-detail">
-          Section {seat.seat.section}, row {seat.seat.row}, seat {seat.seat.number} · eye height {seat.seat.eye.y.toFixed(2)} m · sees{" "}
+          Section {seat.seat.section}, row {seat.seat.row}, seat {seat.seat.number} · eye height {formatLength(seat.seat.eye.y, undefined, 2)} · sees{" "}
           {Math.round(seat.visible * 100)}% of the acting area.
           {seat.blockers.length > 0 && ` Blocked by ${seat.blockers.map((id) => scene.objects.find((o) => o.id === id)?.name ?? id).join(", ")}.`}
         </p>
@@ -543,7 +544,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground" data-testid="pool-size">
-        Throw {throwDistance.toFixed(2)} m · pool ⌀ {poolDiameter(throwDistance, p.beamAngle).toFixed(2)} m · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
+        Throw {formatLength(throwDistance, undefined, 2)} · pool ⌀ {formatLength(poolDiameter(throwDistance, p.beamAngle), undefined, 2)} · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
       </p>
     </div>
   );

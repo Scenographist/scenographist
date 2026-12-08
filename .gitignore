@@ -7,3 +7,14 @@ vite.config.ts.*
 .wrangler
 playwright-report/
 test-results/
+
+# Local SAM 3D tests/model artifacts (never credentials or weights in Git).
+__pycache__/
+*.pyc
+.venv-sam3d/
+gpu/sam3d/models/
+gpu/sam3d/checkpoints/
+gpu/sam3d/.env*
+gpu/sam3d/signed-job*.json
+gpu/sam3d/evidence/
+sam3d-build-records/

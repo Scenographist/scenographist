@@ -49,7 +49,7 @@ export default function Projects() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const { data: projects = [], isLoading } = useQuery<Project[]>({
+  const { data: projects = [], isLoading, isError, refetch } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
 
@@ -99,12 +99,20 @@ export default function Projects() {
     );
   }
 
+  if (isError) return (
+    <section role="alert" className="p-6 space-y-3">
+      <h1 className="font-serif text-2xl">Projects unavailable</h1>
+      <p className="text-muted-foreground">The project list could not be loaded.</p>
+      <Button variant="outline" onClick={() => void refetch()}>Retry loading projects</Button>
+    </section>
+  );
+
   return (
     <div className="flex-1 overflow-auto">
       <div className="p-6 max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
+            <h1 className="text-2xl font-serif font-normal">Projects</h1>
             <p className="text-muted-foreground">
               Manage and organize your scenography projects
             </p>
@@ -121,6 +129,7 @@ export default function Projects() {
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
+              aria-label="Search projects"
               placeholder="Search projects..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -128,9 +137,9 @@ export default function Projects() {
               data-testid="input-search-projects"
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-              <SelectTrigger className="w-[180px]" data-testid="select-category-filter">
+              <SelectTrigger aria-label="Filter by category" className="w-[180px] max-w-full" data-testid="select-category-filter">
                 <Filter className="h-4 w-4 mr-2" />
                 <SelectValue placeholder="Category" />
               </SelectTrigger>
@@ -144,7 +153,7 @@ export default function Projects() {
               </SelectContent>
             </Select>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[140px]" data-testid="select-status-filter">
+              <SelectTrigger aria-label="Filter by status" className="w-[140px] max-w-full" data-testid="select-status-filter">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>

@@ -1,0 +1,26 @@
+Studio glTF decoders
+
+Distributed with the application from the exact npm package three@0.187.0.
+The npm tarball SHA-512 integrity is recorded in package-lock.json. Decoder
+JS/WASM is emitted as hashed same-origin assets by Vite, never loaded from a
+third-party CDN or an asset-controlled URL. Meshopt's WASM is embedded in JS.
+
+Three.js (MIT): https://github.com/mrdoob/three.js/tree/r187
+Full license: three-MIT.txt
+
+Draco (Apache-2.0): https://github.com/google/draco
+Bundled glTF decoder: examples/jsm/libs/draco/gltf/
+Full license: Apache-2.0.txt
+
+Basis Universal (Apache-2.0): https://github.com/BinomialLLC/basis_universal
+Bundled transcoder: examples/jsm/libs/basis/
+Full license: Apache-2.0.txt
+
+Meshoptimizer 1.1 (MIT): https://github.com/zeux/meshoptimizer/tree/v1.1
+Copyright (c) 2016-2026 Arseny Kapoulkine
+Bundled module: examples/jsm/libs/meshopt_decoder.module.js
+Full license: meshoptimizer-MIT.txt
+
+No modifications to decoder source or WASM bytes. Wrapper integration lives in
+client/src/components/studio/gltf-loader.ts. The app requires WebAssembly,
+blob: workers and WebGL2; KTX2 GPU targets are selected with detectSupport().

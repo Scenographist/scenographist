@@ -128,7 +128,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
           <g key={r.id}>
             <polygon points={pts(r.outline)} fill="#6ee7b7" fillOpacity={0.05} stroke="none" />
             <text x={r.centre.x} y={r.centre.z} fontSize={0.35} textAnchor="middle" fill="currentColor">{r.name}</text>
-            <text x={r.centre.x} y={r.centre.z + 0.45} fontSize={0.28} textAnchor="middle" fill="currentColor" opacity={0.7}>{formatArea(r.area)}</text>
+            <text x={r.centre.x} y={r.centre.z + 0.45} fontSize={0.28} textAnchor="middle" fill="currentColor" opacity={0.7}>{formatArea(r.area, u)}</text>
           </g>
         ))}
         <Footprints objects={scene.objects.filter((o) => !walls.some((w) => w.id === o.id) && !openings.some((x) => x.id === o.id) && !rooms.some((r) => r.id === o.id))} selected={selected} onSelect={picking ? undefined : onSelect} highlight={showClear ? conflictIds : undefined} />
@@ -203,7 +203,7 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
               {areas.rows.map((r) => (
                 <tr
                   key={r.id}
-                  className={selected.includes(r.id) ? "cursor-pointer bg-emerald-300/10" : "cursor-pointer hover:bg-muted/40"}
+                  className={selected.includes(r.id) ? "cursor-pointer bg-primary/10" : "cursor-pointer hover:bg-muted/40"}
                   aria-selected={selected.includes(r.id)}
                   onClick={(e) => onSelect(r.id, e.shiftKey)}
                 >

@@ -5,6 +5,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
 import { createModelCache, disposeObject } from "./model-cache";
+import { createStudioGLTFLoader } from "./gltf-loader";
 import {
   combinedBox,
   distance,
@@ -13,7 +14,7 @@ import {
   type SceneObject,
   type SceneOp,
 } from "@shared/scene";
-import { formatLength } from "@/lib/units";
+import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
@@ -137,6 +138,7 @@ export function Viewport({
   onDoubleSelect,
   worldLayout,
 }: Props) {
+  useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),
@@ -185,7 +187,7 @@ export function Viewport({
     rendererRef.current = renderer;
     cameraState.current = undefined;
     baseFov.current = 45;
-    const cache = createModelCache();
+    const cache = createModelCache(createStudioGLTFLoader(renderer));
     modelCache.current = cache;
     return () => {
       rendererRef.current = undefined;
@@ -454,7 +456,7 @@ export function Viewport({
             if (!disposed && e.name !== "AbortError")
               setAssetErrors((errors) => [
                 ...errors,
-                `${object.name}: ${e.message}. Box retained; compressed GLB may need a decoder.`,
+                `${object.name}: ${e.message}. Box retained.`,
               ]);
           });
       }

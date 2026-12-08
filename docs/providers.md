@@ -163,17 +163,20 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 - **Secrets:** `SAM3D_ENDPOINT`, `SAM3D_API_KEY`, plus the `PUBLIC_ORIGIN` variable.
 - **Runtime needs** (from the repository README): a GPU with at least 32 GB, Linux, CUDA 12.1, torch 2.5.1. Masks come from SAM 3 (also SAM License, gated checkpoints).
 
-### GPU hosts (#31, read 2026-12-07; prices are search excerpts, not read at source)
+### GPU host and cost verification (#31)
 
-| Host | GPU fit | Billing | API | Verdict |
-|---|---|---|---|---|
-| **RunPod Serverless** | L40S 48 GB, A100 80 GB, H100 | Per second, flex workers scale to zero. About $0.00053/s (L40S), $0.00076/s (A100), $0.00116/s (H100) | `POST /run`, `GET /status/:id`, `POST /cancel/:id`, bearer key; results kept 30 min | **Recommended.** Implemented in `worker/services/sam3d.ts` and `gpu/sam3d` |
-| Modal | A100, H100, L40S | Per second, scales to zero | Python-defined web endpoints | Good alternative; needs its own handler wrapper |
-| Cloudflare Containers | No GPU | — | — | No |
-| Fly.io GPUs | Deprecated | — | — | No |
-| SageMaker Serverless Inference | No GPU | — | — | No (real-time endpoints are always-on and cost more) |
+RunPod's queue API is implemented; no endpoint has been provisioned by this
+work. The earlier search-excerpt dollar figures and speculative per-photo
+price have been removed. There is no approved SAM 3D credit row. The owner
+must supply a current rate for the selected GPU/region and measured timings
+to `gpu/sam3d/cost.py`, then review storage, idle/active policy and retries.
+See the [RunPod runbook](../gpu/sam3d/README.md) and
+[pinned inference/licence sources](../gpu/sam3d/SOURCES.md).
 
-Estimated cost per photo: about $0.05 to $0.12 for five objects, warm. The price row uses a 12-object upper bound. No infrastructure has been bought and no job has been run.
+SAM 3 and SAM 3D have separate environments because their dependency pins
+conflict. Both checkpoint repositories report a manual gate; reading the
+public SAM licences does not establish owner access approval. The register
+remains unconfirmed, and actual GPU build/inference is still outstanding.
 
 ## Hunyuan3D-Part
 

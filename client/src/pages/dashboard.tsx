@@ -103,7 +103,7 @@ function BriefBox({ projects }: { projects: Project[] }) {
       />
       <div className="flex flex-wrap gap-2">
         {examples.map((ex) => (
-          <button key={ex} type="button" onClick={() => setBrief(ex)} className="text-xs border rounded-full px-3 py-1 hover:border-primary text-left" data-testid="example-chip">
+          <button key={ex} type="button" onClick={() => setBrief(ex)} className="text-xs border rounded-md px-3 py-1 hover:border-primary text-left" data-testid="example-chip">
             {ex.split(":")[0]}
           </button>
         ))}

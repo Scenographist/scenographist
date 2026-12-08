@@ -1,3 +1,32 @@
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono/variable.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono/italic-variable.ttf') format('truetype');
+  font-style: italic;
+  font-weight: 100 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('/fonts/instrument-serif/regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('/fonts/instrument-serif/italic.ttf') format('truetype');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -46,7 +75,7 @@
   --accent: 220 14% 92%;
   --accent-foreground: 220 14% 20%;
 
-  --destructive: 0 84% 60%;
+  --destructive: 0 84% 45%;
   --destructive-foreground: 0 0% 100%;
 
   --input: 220 13% 87%;
@@ -57,8 +86,8 @@
   --chart-4: 42 87% 55%;
   --chart-5: 280 65% 60%;
 
-  --font-sans: 'Inter', 'DM Sans', sans-serif;
-  --font-serif: 'Source Serif 4', Georgia, serif;
+  --font-sans: var(--font-mono);
+  --font-serif: 'Instrument Serif', Georgia, serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
   --radius: .25rem;
   --shadow-2xs: 0 1px 2px 0 rgba(0,0,0,0.03);
@@ -94,57 +123,59 @@
   --destructive-border: hsl(from hsl(var(--destructive)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
 }
 
-/* DARK MODE - Scenographist professional dark theme */
+/* DARK MODE - Scenographist house rules (#4). Ground, panel, text, mint and the
+   hairline were measured from the "Scenographist - Platform" canvas (Platform v3);
+   see docs/design-system.md. */
 .dark {
-  --button-outline: rgba(255,255,255, .10);
-  --badge-outline: rgba(255,255,255, .05);
+  --button-outline: rgba(255,255,255, .08);
+  --badge-outline: rgba(255,255,255, .08);
 
   --opaque-button-border-intensity: 9;
 
   --elevate-1: rgba(255,255,255, .04);
   --elevate-2: rgba(255,255,255, .09);
 
-  --background: 220 15% 8%;
-  --foreground: 210 20% 93%;
+  --background: 210.000000 22.222222% 3.529412%;
+  --foreground: 210.000000 13.636364% 91.372549%;
 
-  --border: 220 13% 18%;
+  --border: 210.000000 6.896552% 11.372549%;
 
-  --card: 220 15% 11%;
-  --card-foreground: 210 20% 93%;
-  --card-border: 220 13% 18%;
+  --card: 210.000000 23.076923% 5.098039%;
+  --card-foreground: 210.000000 13.636364% 91.372549%;
+  --card-border: 216.000000 7.692308% 12.745098%;
 
-  --sidebar: 220 15% 6%;
-  --sidebar-foreground: 210 20% 85%;
-  --sidebar-border: 220 13% 15%;
-  --sidebar-primary: 174 62% 47%;
-  --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 220 15% 15%;
-  --sidebar-accent-foreground: 210 20% 93%;
-  --sidebar-ring: 174 62% 47%;
+  --sidebar: 210.000000 23.076923% 5.098039%;
+  --sidebar-foreground: 212.000000 8.982036% 67.254902%;
+  --sidebar-border: 216.000000 7.692308% 12.745098%;
+  --sidebar-primary: 164.268293 91.111111% 64.705882%;
+  --sidebar-primary-foreground: 210.000000 22.222222% 3.529412%;
+  --sidebar-accent: 216.000000 23.809524% 8.235294%;
+  --sidebar-accent-foreground: 210.000000 13.636364% 91.372549%;
+  --sidebar-ring: 164.268293 91.111111% 64.705882%;
 
-  --popover: 220 15% 11%;
-  --popover-foreground: 210 20% 93%;
-  --popover-border: 220 13% 18%;
+  --popover: 216.000000 23.809524% 8.235294%;
+  --popover-foreground: 210.000000 13.636364% 91.372549%;
+  --popover-border: 213.333333 11.392405% 15.490196%;
 
-  --primary: 174 62% 47%;
-  --primary-foreground: 0 0% 100%;
+  --primary: 164.268293 91.111111% 64.705882%;
+  --primary-foreground: 210.000000 22.222222% 3.529412%;
 
-  --secondary: 220 15% 18%;
-  --secondary-foreground: 210 20% 85%;
+  --secondary: 210.000000 20.000000% 5.882353%;
+  --secondary-foreground: 212.000000 8.982036% 67.254902%;
 
-  --muted: 220 15% 15%;
-  --muted-foreground: 220 9% 55%;
+  --muted: 210.000000 20.000000% 5.882353%;
+  --muted-foreground: 211.764706 8.056872% 58.627451%;
 
-  --accent: 220 15% 16%;
-  --accent-foreground: 210 20% 93%;
+  --accent: 216.000000 23.809524% 8.235294%;
+  --accent-foreground: 210.000000 13.636364% 91.372549%;
 
-  --destructive: 0 72% 51%;
-  --destructive-foreground: 0 0% 100%;
+  --destructive: 0 72% 58%;
+  --destructive-foreground: 210.000000 22.222222% 3.529412%;
 
-  --input: 220 13% 22%;
-  --ring: 174 62% 47%;
+  --input: 210.000000 6.896552% 11.372549%;
+  --ring: 164.268293 91.111111% 64.705882%;
   --chart-1: 217 91% 60%;
-  --chart-2: 174 62% 47%;
+  --chart-2: 164.268293 91.111111% 64.705882%;
   --chart-3: 220 14% 60%;
   --chart-4: 42 87% 55%;
   --chart-5: 280 65% 60%;
@@ -164,10 +195,29 @@
     @apply border-border;
   }
 
+  :root { color-scheme: light; }
+  .dark { color-scheme: dark; }
+
   body {
+    font-variant-numeric: tabular-nums;
     @apply font-mono text-sm antialiased bg-background text-foreground;
   }
 }
+
+  ::selection { background: hsl(var(--primary) / .22); color: hsl(var(--foreground)); }
+  input, textarea { caret-color: hsl(var(--ring)); }
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 
 @layer utilities {
   input[type="search"]::-webkit-search-cancel-button {
