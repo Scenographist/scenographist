@@ -18,6 +18,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
+import { StatusLabel } from "@/components/ui/status-label";
 import { Input } from "@/components/ui/input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -389,8 +390,8 @@ export function TakesPanel({
                           Take {take.number} · {take.name}
                         </strong>
                       )}
-                      {take.current && <span className="border px-1 text-[10px]">Current</span>}
-                      {take.approved && <span className="border border-emerald-300 text-emerald-300 px-1 text-[10px]">Approved</span>}
+                      {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
+                      {take.approved && <StatusLabel>Approved</StatusLabel>}
                     </div>
                     <p className="text-muted-foreground">
                       {take.author} · {new Date(take.createdAt).toLocaleString()}

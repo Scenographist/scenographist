@@ -15,9 +15,9 @@ The approved measurements below were read from Platform v3. S07 reuses S03's
 previously unmerged measured-token follow-up rather than replacing its system.
 Instrument Serif was confirmed in the prompt-0 review; JetBrains Mono remains
 the interface face. Prompt 1's seven Studio states are privately saved/reviewed.
-Prompt 18 has not run: its required feature prompts 1–17 are not all complete.
-The development gallery is an implementation reference, not a claimed final
-Claude Design component sheet.
+Prompt 18 is complete after feature prompts 1–17; its private completion and
+export limitation are recorded below. The development gallery is the live
+implementation reference; the private design sheet remains a separate artifact.
 
 
 ## House rules
@@ -82,18 +82,19 @@ These decisions preserve the approved reference and existing application behavio
 
 ## Audit of older screens (input to prompt 18)
 
-The implementation reconciliation fixes confirmed differences under issue #4. Prompt 18 remains a separate final artboard audit after its prerequisites. Remaining semantic decisions:
+The implementation reconciliation fixes confirmed differences under issue #4.
+The completed private Prompt 18 audit preserves older artboards. Current client rules:
 
-- **Hard-coded mint-like green** (`emerald-300/400/500`) used for things other than the primary action or the selection:
-  - `takes/takes-panel.tsx` (the Approved tag)
-  - `lens/film.tsx` (status line)
-  - `lens/games.tsx` (budget bar)
-  - `export/ExportDialog.tsx` ("Built in" status)
-  - `export/live-link-tab.tsx` (connected dot)
-  - `dashboard/scene-card.tsx` (current stage and approved)
-  - `studio/dress.tsx` (triangle budget bar)
-
-  The rule needs either a separate "ok" status colour or neutral styling.
+- **Workflow status labels** use `StatusLabel`: neutral for approval, success and
+  available formats; neutral emphasis for work in progress; amber for attention;
+  destructive for failures. Queue, Dashboard, Takes, Export and Live link share this
+  typography, spacing and radius. State text remains explicit. They do not reuse
+  the mint scene-object final dot or infer permissions from a colour.
+- The Dashboard current-stage marker uses the shared primary token. Mint remains
+  the action/selection/focus colour, plus the explicit scene-final dot exception.
+- Budget, sightline and coverage overlays are domain readouts, not workflow tags.
+  Their semantics remain owned by their discipline; S08's active LOD work is
+  preserved.
 - Stage and architecture selection rows now use `primary`, sharing the selection token.
 - Dashboard suggestions and project controls now use 4 px radii. Status dots and avatars retain circular shapes.
 - Legacy `font-sans` classes now resolve to the shared monospace face; they do not load a second interface font.
@@ -105,6 +106,7 @@ The implementation reconciliation fixes confirmed differences under issue #4. Pr
 | --- | --- |
 | Provenance tag | `client/src/components/ui/provenance-tag.tsx` |
 | Status dot | `client/src/components/ui/status-dot.tsx` |
+| Workflow status labels | `client/src/components/ui/status-label.tsx` |
 | Cost line | `client/src/components/ui/cost-line.tsx` |
 | Shortcut registry, key formatting | `client/src/lib/shortcuts.ts` |
 | Command palette and shortcuts overlay (`⌘K`, `?`) | `client/src/components/command-palette.tsx`, mounted in `client/src/App.tsx` |
@@ -146,7 +148,7 @@ The design detector ran once. Its two font-name warnings matched the approved
 Instrument Serif face; that explicit design requirement takes precedence over
 the generic suggestion to choose a different font. Private artboard screenshots
 are excluded from the public repository. Prompt 18 and feature-artboard
-reconciliation remain open until their prerequisites are completed.
+reconciliation are complete as recorded below.
 
 ## Final component sheet and audit
 
@@ -158,3 +160,20 @@ are preserved. The full2400×6400artboard is accompanied by six verified2400×16
 PNG export layouts because the editor's full-size export was transparent.
 See [the completion record](design-reconciliation.md#completion-record-2026-12-08).
 The owner's privacy instruction takes precedence over publishing design links.
+
+## Renewed implementation audit
+
+The live gallery includes the actual shared command dialog/shortcuts overlay,
+a registered local selection preview, workflow labels and select/textarea
+states alongside the existing controls. Its fixture command changes only the
+preview: it cannot edit a scene or spend credits. Loading cost lines calculate;
+empty/error lines show unavailable. Non-finite or negative amounts are not
+presented as valid estimates, and zero remains a valid amount.
+
+Apps' featured integration uses content height on phones/tablets so its truthful
+unavailable action stays inside the card. Category and generation-mode controls
+expose their pressed selection; legacy parameter pills use the shared 4 px
+radius. Select errors use the same destructive boundary as Input/Textarea.
+
+Dashboard card hover stays neutral; a recent Live link read is a neutral workflow
+label, preserving its existing refresh/revocation behavior and API values.

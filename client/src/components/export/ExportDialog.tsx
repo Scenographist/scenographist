@@ -11,7 +11,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { displayUnitsFor, formatLengthIn, formatVolume } from "@shared/units";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { StatusLabel } from "@/components/ui/status-label";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
 import {
@@ -24,12 +25,7 @@ import {
   type PackageStatus,
 } from "./types";
 
-const STATUS_STYLE: Record<string, string> = {
-  "Built in": "border-emerald-500/40 text-emerald-300",
-  "Add-on": "border-sky-500/40 text-sky-300",
-  Soon: "border-amber-500/40 text-amber-400",
-  "Desktop only": "border-muted-foreground/40 text-muted-foreground",
-};
+const STATUS_INTENT = { "Built in": "neutral", "Add-on": "neutral", Soon: "warning", "Desktop only": "neutral" } as const;
 
 /**
  * Export dialog (#20). Step 1 asks what is being handed off; step 2 shows the
@@ -152,7 +148,7 @@ export function ExportDialog({
                 )}
                 {plan.isLoading && <p className="text-sm text-muted-foreground">Planning files…</p>}
                 {plan.isError && (
-                  <p className="text-sm text-red-400" role="alert">
+                  <p className="text-sm text-destructive" role="alert">
                     Could not plan this package: {(plan.error as Error).message}
                   </p>
                 )}
@@ -183,8 +179,8 @@ export function ExportDialog({
                           <tr key={f.path}>
                             <td className="py-0.5">{f.path}</td>
                             <td className="text-right">{formatBytes(f.estimatedBytes)}</td>
-                            <td className={`text-right ${f.fidelity === "exact" ? "" : "text-amber-500"}`}>
-                              {f.fidelity === "exact" ? "exact" : "visual only"}
+                            <td className="text-right">
+                              <ProvenanceTag value={f.fidelity === "exact" ? "exact" : "visual only"} />
                             </td>
                           </tr>
                         ))}
@@ -196,9 +192,9 @@ export function ExportDialog({
                     <ul className="space-y-1 text-xs" aria-label="Targets">
                       {plan.data.targets.map((t) => (
                         <li key={t.id} className="flex gap-2 items-start">
-                          <Badge variant="outline" className={STATUS_STYLE[t.status]}>
+                          <StatusLabel intent={STATUS_INTENT[t.status]}>
                             {t.status}
-                          </Badge>
+                          </StatusLabel>
                           <span>
                             {t.label}
                             {t.status !== "Built in" && t.reason && (
@@ -238,7 +234,7 @@ export function ExportDialog({
                   </Button>
                 </div>
                 {create.isError && (
-                  <p className="text-sm text-red-400" role="alert">
+                  <p className="text-sm text-destructive" role="alert">
                     {(create.error as Error).message}
                   </p>
                 )}
@@ -252,7 +248,7 @@ export function ExportDialog({
                   <span className="font-mono">{status.data?.status ?? "queued"}</span>
                 </p>
                 {status.data?.error && (
-                  <p className="text-sm text-red-400" role="alert">
+                  <p className="text-sm text-destructive" role="alert">
                     {status.data.error}
                   </p>
                 )}
@@ -266,10 +262,10 @@ export function ExportDialog({
                       ) : (
                         <span>{f.path}</span>
                       )}
-                      <span className={f.status === "failed" ? "text-red-400" : "text-muted-foreground"}>
+                      <span className={`inline-flex flex-wrap items-center justify-end gap-1 ${f.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
                         {f.status === "failed" ? f.error : f.status}
                         {f.sizeBytes && f.status === "succeeded" ? ` · ${formatBytes(f.sizeBytes)}` : ""}
-                        {` · ${f.fidelity === "exact" ? "exact" : "visual only"}`}
+                        <ProvenanceTag value={f.fidelity === "exact" ? "exact" : "visual only"} />
                       </span>
                     </li>
                   ))}

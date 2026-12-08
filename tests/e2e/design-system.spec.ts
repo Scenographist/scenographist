@@ -26,6 +26,22 @@ for (const viewport of viewports) {
     await expect(button).toHaveCSS('color', 'rgb(7, 9, 11)');
     for (const control of [button, page.getByTestId('gallery-card-default'), page.getByLabel('Width in metres, default preview')])
       await expect(control).toHaveCSS('border-radius', '4px');
+    const materialError = page.getByLabel('Material, error preview', { exact: true });
+    await expect(materialError).toHaveAttribute('aria-invalid', 'true');
+    await expect(materialError).toHaveCSS('border-top-color', await page.getByLabel('Width in metres, error preview').evaluate((el) => getComputedStyle(el).borderTopColor));
+    await expect(page.getByLabel('Material, disabled preview', { exact: true })).toBeDisabled();
+    await expect(page.getByTestId('gallery-cost-line').locator('[data-state="loading"]')).toContainText('calculating…');
+    await expect(page.getByTestId('gallery-cost-line').locator('[data-state="empty"]')).toContainText('Estimate unavailable');
+    await page.getByRole('button', { name: 'Open commands', exact: true }).click();
+    await page.getByPlaceholder('Find a command').fill('Preview selection');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /Preview selection/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toHaveCount(0);
+    await page.keyboard.press('?');
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })).toBeVisible();
+    await expect(page.getByPlaceholder('Keyboard shortcuts')).toBeFocused();
+    await testInfo.attach(`shortcuts-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('gallery-button-disabled')).toBeDisabled();
     await expect(page.getByTestId('gallery-button-loading')).toBeDisabled();
     await expect(page.getByTestId('gallery-button-loading')).toHaveAttribute('aria-busy', 'true');
@@ -81,6 +97,22 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
         await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
       } else {
         await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
+        if (route === '/dashboard') {
+          const card = page.getByTestId(`scene-card-${scene.id}`);
+          await card.hover();
+          await expect(card).toHaveCSS('border-top-color', 'rgb(27, 29, 31)');
+        }
+        if (route === '/apps') {
+          const action = page.getByRole('button', { name: 'Integration unavailable', exact: true });
+          await expect(action).toBeDisabled();
+          const card = await page.getByTestId('featured-integration').boundingBox();
+          const button = await action.boundingBox();
+          expect(button!.y).toBeGreaterThanOrEqual(card!.y);
+          expect(button!.y + button!.height).toBeLessThanOrEqual(card!.y + card!.height);
+          await page.getByRole('button', { name: 'Images', exact: true }).click();
+          await expect(page.getByRole('button', { name: 'Images', exact: true })).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'false');
+        }
       }
       await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(7, 9, 11)');
       await expect(page.locator('body')).toHaveCSS('font-family', /JetBrains Mono/);
@@ -91,6 +123,9 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
     await page.getByRole('button', { name: 'Export', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByTestId('pack-stage').click();
+    await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('exact', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Built in', { exact: true }).first()).toBeVisible();
     await testInfo.attach(`${viewport.name}-export`, { body: await page.screenshot(), contentType: 'image/png' });
     await page.getByRole('tab', { name: 'Live link', exact: true }).click();
     await testInfo.attach(`${viewport.name}-integrations`, { body: await page.screenshot(), contentType: 'image/png' });
