@@ -104,6 +104,16 @@ root. Each fixture has `FixtureID`, `FixtureIDNumeric` and `UnitNumber`;
 matrices are in mm, Z up; `Address` is the absolute DMX address with
 `break="0"`.
 
+Orientation: a matrix's `{u}{v}{w}` are where the fixture's own X, Y and Z
+point, and a GDTF beam leaves along the fixture's -Z.
+- A profile, fresnel or wash is aimed by turning its body. Its -Z points at
+  its focus point, and its X stays along the bar as far as the aim allows.
+- A moving head hangs straight down and takes the bar's turn about the
+  vertical. It reaches its focus by pan and tilt: the `FocusPoint` holds the
+  target, and `UserData > Aim` records the pan and tilt in degrees (tilt 0 is
+  straight down).
+- A fixture without a bar uses its own turn about the vertical.
+
 The MVR was checked with independent readers, not only with this code:
 [pymvr](https://pypi.org/project/pymvr/) 1.0.7 reads a generated file as MVR
 1.6 with every fixture, and its fixture IDs, modes, universes and addresses
