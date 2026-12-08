@@ -425,6 +425,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
         {seat && <Button size="sm" variant="ghost" onClick={() => setSeat(null)}>Leave seat view</Button>}
       </div>
       <NumberField
+        quantity="length"
         label="Target height (m)"
         value={settings.targetHeight}
         step={0.1}
@@ -541,7 +542,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
       </label>
       <div className="grid grid-cols-3 gap-2">
         {(["x", "y", "z"] as const).map((k) => (
-          <NumberField key={k} label={`Focus ${k}`} value={p.focus[k]} disabled={disabled} onCommit={(v) => set({ focus: { ...p.focus, [k]: v } })} />
+          <NumberField key={k} quantity="length" label={`Focus ${k}`} value={p.focus[k]} disabled={disabled} onCommit={(v) => set({ focus: { ...p.focus, [k]: v } })} />
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground" data-testid="pool-size">

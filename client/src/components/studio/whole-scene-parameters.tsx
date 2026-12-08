@@ -37,6 +37,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LengthInput } from "@/components/ui/length-input";
+import { useDisplayUnits } from "@/lib/units";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -329,6 +331,7 @@ export function WholeSceneParameters({
     outputOpen,
     setOutputOpen,
   } = value;
+  const units = useDisplayUnits();
   return (
     <ScrollArea className="max-h-[60vh] pr-4">
       <div className="space-y-6 py-4">
@@ -493,36 +496,18 @@ export function WholeSceneParameters({
           <Label>Spatial Constraints (optional)</Label>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <Label className="text-xs text-muted-foreground">Width (m)</Label>
-              <Input
-                type="number"
-                placeholder="0"
-                value={spatialConstraints.width || ""}
-                onChange={(e) => handleSpatialChange("width", e.target.value)}
-                data-testid="input-width"
-              />
+              <Label className="text-xs text-muted-foreground">Width ({units === "imperial" ? "ft & in" : "m"})</Label>
+              <LengthInput aria-label="Spatial width" value={spatialConstraints.width} min={0.01} onCommit={v => handleSpatialChange("width", String(v))} onEmpty={() => handleSpatialChange("width", "")} data-testid="input-width" />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground">Depth (m)</Label>
-              <Input
-                type="number"
-                placeholder="0"
-                value={spatialConstraints.depth || ""}
-                onChange={(e) => handleSpatialChange("depth", e.target.value)}
-                data-testid="input-depth"
-              />
+              <Label className="text-xs text-muted-foreground">Depth ({units === "imperial" ? "ft & in" : "m"})</Label>
+              <LengthInput aria-label="Spatial depth" value={spatialConstraints.depth} min={0.01} onCommit={v => handleSpatialChange("depth", String(v))} onEmpty={() => handleSpatialChange("depth", "")} data-testid="input-depth" />
             </div>
             <div>
               <Label className="text-xs text-muted-foreground">
-                Height (m)
+                Height ({units === "imperial" ? "ft & in" : "m"})
               </Label>
-              <Input
-                type="number"
-                placeholder="0"
-                value={spatialConstraints.height || ""}
-                onChange={(e) => handleSpatialChange("height", e.target.value)}
-                data-testid="input-height"
-              />
+              <LengthInput aria-label="Spatial height" value={spatialConstraints.height} min={0.01} onCommit={v => handleSpatialChange("height", String(v))} onEmpty={() => handleSpatialChange("height", "")} data-testid="input-height" />
             </div>
             <div>
               <Label className="text-xs text-muted-foreground">Capacity</Label>

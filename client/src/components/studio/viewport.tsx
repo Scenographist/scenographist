@@ -1060,7 +1060,7 @@ export function Viewport({
         <p>
           {plan
             ? "Plan · 1 m grid, 5 m majors"
-            : "Y up · metre grid · scale figure 1.75 m"}
+            : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
         </p>
         {plan && bar > 0 && (
           // In the left stack so it cannot collide with the caption when the

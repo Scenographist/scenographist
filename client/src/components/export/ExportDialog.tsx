@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { displayUnitsFor, formatLengthIn, formatVolume } from "@shared/units";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { apiRequest } from "@/lib/queryClient";
@@ -91,9 +92,10 @@ export function ExportDialog({
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>
-            {scene.title} · revision {scene.revision}
+            {scene.title} · revision {scene.revision} · {formatLengthIn(scene.bounds.width, displayUnitsFor(scene))} × {formatLengthIn(scene.bounds.depth, displayUnitsFor(scene))} × {formatLengthIn(scene.bounds.height, displayUnitsFor(scene))} · box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, displayUnitsFor(scene))}
           </DialogDescription>
         </DialogHeader>
+        <p className="text-xs text-muted-foreground">Drawing labels follow display units. Exchange geometry keeps its declared units: MVR/STEP mm, USD cm, GLB/IFC/DXF metres; CSV column headers state their units.</p>
         <Tabs defaultValue="packages">
           <TabsList>
             <TabsTrigger value="packages">Packages</TabsTrigger>

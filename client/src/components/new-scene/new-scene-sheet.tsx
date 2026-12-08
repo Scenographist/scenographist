@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
 import { CostLine } from "@/components/ui/cost-line";
 import {
@@ -24,7 +25,7 @@ import {
 } from "@/components/studio/whole-scene-parameters";
 import { useDebouncedCallback } from "@/hooks/use-debounce";
 import { useShortcut } from "@/lib/shortcuts";
-import { formatLength } from "@/lib/units";
+import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest } from "@/lib/queryClient";
 import {
   breakdownSummary,
@@ -115,6 +116,7 @@ function BreakdownFlow({
   initial: NewSceneInput;
   onClose: () => void;
 }) {
+  const units = useDisplayUnits();
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
   const { message: brief, setMessage: setBrief } = parameters;
@@ -500,19 +502,8 @@ function BreakdownFlow({
             <div className="grid grid-cols-3 gap-3">
               {(["width", "depth", "height"] as const).map((axis) => (
                 <label key={axis}>
-                  {axis} (m)
-                  <Input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={dimensions[axis]}
-                    onChange={(e) =>
-                      setDimensions({
-                        ...dimensions,
-                        [axis]: e.target.valueAsNumber,
-                      })
-                    }
-                  />
+                  {axis} ({units === 'imperial' ? 'ft & in' : 'm'})
+                  <LengthInput aria-label={`Scene ${axis}`} min={0.1} value={dimensions[axis]} onCommit={v => setDimensions({ ...dimensions, [axis]:v })} />
                 </label>
               ))}
             </div>
@@ -642,7 +633,7 @@ function BreakdownFlow({
                           "Element",
                           "Type",
                           "Qty",
-                          "Size (metres)",
+                          units === "imperial" ? "Size (ft & in)" : "Size (metres)",
                           "Material",
                           "Source",
                         ].map((h) => (
@@ -708,21 +699,7 @@ function BreakdownFlow({
                                   className="inline-flex items-center"
                                 >
                                   <span className="sr-only">{axis}</span>
-                                  <Input
-                                    aria-label={`${axis} ${i + 1}`}
-                                    type="number"
-                                    className="w-20"
-                                    step="0.1"
-                                    value={row.size[axis]}
-                                    onChange={(e) =>
-                                      editRow(i, {
-                                        size: {
-                                          ...row.size,
-                                          [axis]: e.target.valueAsNumber,
-                                        },
-                                      })
-                                    }
-                                  />
+                                  <LengthInput aria-label={`${axis} ${i + 1}`} className="w-32" min={0.01} value={row.size[axis]} onCommit={v => editRow(i, {size:{...row.size,[axis]:v}})} />
                                   <span className="text-muted-foreground mr-1 whitespace-nowrap">
                                     {formatLength(row.size[axis])}
                                   </span>
