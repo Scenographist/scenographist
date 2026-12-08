@@ -8,7 +8,9 @@
 //   providerVersion; Scene > Layers > Layer > ChildList > Fixture.
 // - A Fixture needs FixtureID, FixtureIDNumeric and UnitNumber; GDTFMode is
 //   mandatory when GDTFSpec is given.
-// - Matrix is {u}{v}{w}{origin}, right handed, Z up, millimetres.
+// - Matrix is {u}{v}{w}{origin}, right handed, Z up, millimetres. u, v and w
+//   are where the object's own X, Y and Z axes point.
+// - GDTF: a fixture's beam leaves along its own -Z (hanging, pointing down).
 // - Address is the absolute 1-based DMX address with break="0".
 // - .gdtf is a ZIP with description.xml at its root; FixtureType needs
 //   AttributeDefinitions, Geometries and DMXModes in the spec's order.
@@ -26,10 +28,49 @@ const esc = (s: string) =>
 const n = (v: number) => (Math.round(v * 1000) / 1000).toFixed(3);
 /** Scene metres, Y up → MVR millimetres, Z up. */
 const mvrPoint = (p: { x: number; y: number; z: number }) => [p.x * 1000, -p.z * 1000, p.y * 1000];
-const matrix = (p: { x: number; y: number; z: number }) => {
+type V3 = [number, number, number];
+const IDENTITY: [V3, V3, V3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const f6 = (v: number) => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
+const matrix = (p: { x: number; y: number; z: number }, basis: [V3, V3, V3] = IDENTITY) => {
   const [x, y, z] = mvrPoint(p);
-  return `{1.000000,0.000000,0.000000}{0.000000,1.000000,0.000000}{0.000000,0.000000,1.000000}{${n(x)},${n(y)},${n(z)}}`;
+  return `${basis.map((a) => `{${a.map(f6).join(",")}}`).join("")}{${n(x)},${n(y)},${n(z)}}`;
 };
+const norm = (v: V3): V3 => {
+  const l = Math.hypot(...v);
+  return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0];
+};
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** Hanging orientation: the bar's turn about the vertical (scene Y = MVR Z). */
+export function hangBasis(yawDegrees: number): [V3, V3, V3] {
+  const t = (yawDegrees * Math.PI) / 180;
+  return [[Math.cos(t), Math.sin(t), 0], [-Math.sin(t), Math.cos(t), 0], [0, 0, 1]];
+}
+/**
+ * A fixed unit aimed at its focus: its -Z (the beam) points at the focus and
+ * its X stays along the bar as far as the aim allows. Scene points in metres.
+ */
+export function aimBasis(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, yawDegrees: number): [V3, V3, V3] {
+  const a = mvrPoint(from) as V3,
+    b = mvrPoint(to) as V3;
+  const beam = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+  if (!Math.hypot(...beam)) return hangBasis(yawDegrees);
+  const w: V3 = [-beam[0], -beam[1], -beam[2]];
+  const along = hangBasis(yawDegrees)[0];
+  let u = norm([along[0] - dot(along, w) * w[0], along[1] - dot(along, w) * w[1], along[2] - dot(along, w) * w[2]]);
+  if (!Math.hypot(...u)) u = norm(cross([0, 1, 0], w));
+  return [u, cross(w, u), w];
+}
+/** Pan and tilt (degrees) that point a hanging head at its focus, for the record. */
+export function panTilt(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, yawDegrees: number) {
+  const [u, v, w] = hangBasis(yawDegrees);
+  const a = mvrPoint(from) as V3,
+    b = mvrPoint(to) as V3;
+  const d = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+  const local: V3 = [dot(d, u), dot(d, v), dot(d, w)];
+  const r = (x: number) => Math.round(x * 10) / 10 + 0;
+  return { pan: r((Math.atan2(local[1], local[0]) * 180) / Math.PI), tilt: r((Math.acos(Math.max(-1, Math.min(1, -local[2]))) * 180) / Math.PI) };
+}
 /** sRGB hex → CIE 1931 xyY with Y in 0–100, the MVR colour form "x,y,Y". */
 export function hexToCie(hex: string) {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -123,11 +164,17 @@ export function generalSceneDescription(scene: Scene, uuid: () => string) {
     const p = f.params as FixtureParams;
     const bar = p.positionId ? bars.get(p.positionId) : undefined;
     const at = bar ? fixtureOnBar(bar, p.offset) : f.position;
+    const yaw = bar ? bar.rotation.y : f.rotation.y;
+    // A conventional unit is focused by turning its body, so its matrix aims
+    // it; a moving head hangs straight and reaches its focus by pan and tilt.
+    const moving = typeInfo[p.type].moving;
+    const basis = moving ? hangBasis(yaw) : aimBasis(at, p.focus, yaw);
+    const aim = moving ? panTilt(at, p.focus, yaw) : null;
     const focus = uuid();
     return {
       focus: `        <FocusPoint name="${esc(f.name)} focus" uuid="${focus}"><Matrix>${matrix(p.focus)}</Matrix></FocusPoint>`,
       fixture: `        <Fixture name="${esc(f.name)}" uuid="${uuid()}">
-          <Matrix>${matrix(at)}</Matrix>
+          <Matrix>${matrix(at, basis)}</Matrix>
           <GDTFSpec>${gdtfFileName(p.type)}</GDTFSpec>
           <GDTFMode>${esc(p.mode)}</GDTFMode>
           <Focus>${focus}</Focus>${bar ? `\n          <Position>${positionIds.get(bar.id)}</Position>` : ""}
@@ -139,7 +186,8 @@ export function generalSceneDescription(scene: Scene, uuid: () => string) {
             <Address break="0">${absoluteAddress(p)}</Address>
           </Addresses>
           <Color>${hexToCie(p.colour)}</Color>
-          <CustomId>0</CustomId>
+          <CustomId>0</CustomId>${aim ? `
+          <UserData><Data provider="Scenographist" ver="1.0"><Aim pan="${aim.pan}" tilt="${aim.tilt}"/></Data></UserData>` : ""}
         </Fixture>`,
     };
   };
@@ -180,6 +228,11 @@ export function rigMvr(scene: Scene, options: MvrOptions = {}) {
   }
   return zipSync(files, { level: 6 });
 }
+/** "{u}{v}{w}{o}" → four triples, or null. */
+export function parseMatrix(text: string) {
+  const groups = Array.from(text.matchAll(/\{([^}]*)\}/g)).map((g) => g[1].split(",").map(Number));
+  return groups.length === 4 && groups.every((g) => g.length === 3 && g.every(Number.isFinite)) ? (groups as V3[]) : null;
+}
 /** Read an MVR back: fixture count, channels and addresses, and GDTF files. */
 export function readMvr(data: Uint8Array) {
   const files = unzipSync(data);
@@ -190,6 +243,7 @@ export function readMvr(data: Uint8Array) {
     address: Number(/<Address break="0">(\d+)</.exec(m[0])?.[1]),
     gdtf: /<GDTFSpec>([^<]+)</.exec(m[0])?.[1] ?? "",
     mode: /<GDTFMode>([^<]+)</.exec(m[0])?.[1] ?? "",
+    matrix: parseMatrix(/<Matrix>([^<]+)</.exec(m[0])?.[1] ?? ""),
   }));
   return { xml, fixtures, files: Object.keys(files) };
 }

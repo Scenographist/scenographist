@@ -1,0 +1,98 @@
+import { expect, test } from '@playwright/test';
+
+const viewports = [
+  { name: 'desktop', width: 1440, height: 900 },
+  { name: 'tablet', width: 834, height: 1112 },
+  { name: 'phone', width: 390, height: 844 },
+];
+for (const viewport of viewports) {
+  test(`approved gallery tokens, fonts, states and layout at ${viewport.name}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/auth/user', (route) => route.fulfill({ status: 401, body: '{}' }));
+    const galleryPort = Number(new URL(testInfo.project.use.baseURL!).port) + 1;
+    await page.goto(`http://127.0.0.1:${galleryPort}/dev/gallery`);
+    await expect(page.getByRole('heading', { name: 'Component gallery', exact: true })).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.load('12.5px "JetBrains Mono"'); await document.fonts.load('22px "Instrument Serif"'); });
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(7, 9, 11)');
+    await expect(page.locator('body')).toHaveCSS('color', 'rgb(230, 233, 236)');
+    await expect(page.locator('body')).toHaveCSS('font-size', '12.5px');
+    await expect(page.locator('body')).toHaveCSS('font-family', /JetBrains Mono/);
+    await expect(page.getByRole('heading', { name: 'Component gallery', exact: true })).toHaveCSS('font-family', /Instrument Serif/);
+    expect(await page.evaluate(() => document.fonts.check('12.5px "JetBrains Mono"') && document.fonts.check('22px "Instrument Serif"'))).toBe(true);
+    const button = page.getByTestId('gallery-button-default');
+    await expect(button).toHaveCSS('background-color', 'rgb(83, 247, 204)');
+    await expect(button).toHaveCSS('color', 'rgb(7, 9, 11)');
+    for (const control of [button, page.getByTestId('gallery-card-default'), page.getByLabel('Width in metres, default preview')])
+      await expect(control).toHaveCSS('border-radius', '4px');
+    await expect(page.getByTestId('gallery-button-disabled')).toBeDisabled();
+    await expect(page.getByTestId('gallery-button-loading')).toBeDisabled();
+    await expect(page.getByTestId('gallery-button-loading')).toHaveAttribute('aria-busy', 'true');
+    await expect(page.getByLabel('Width in metres, empty preview')).toBeEmpty();
+    await expect(page.getByLabel('Width in metres, error preview')).toHaveAttribute('aria-invalid', 'true');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const contrast = await page.evaluate(() => {
+      const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const luminance = (color: string) => rgb(color).map((c) => c / 255).map((c) => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+      const ratio = (a: string, b: string) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+      const body = getComputedStyle(document.body), button = getComputedStyle(document.querySelector('[data-testid="gallery-button-default"]')!);
+      const muted = getComputedStyle(document.querySelector('.text-muted-foreground')!);
+      return { body: ratio(body.color, body.backgroundColor), muted: ratio(muted.color, body.backgroundColor), error: ratio(getComputedStyle(document.querySelector('[aria-invalid="true"]')!).borderTopColor, body.backgroundColor), button: ratio(button.color, button.backgroundColor) };
+    });
+    for (const ratio of Object.values(contrast)) expect(ratio).toBeGreaterThanOrEqual(4.5);
+    await testInfo.attach(`gallery-${viewport.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    await testInfo.attach(`contrast-${viewport.name}`, { body: JSON.stringify(contrast), contentType: 'application/json' });
+  });
+}
+
+test('keyboard focus, Projects recovery and established interfaces remain usable at supported sizes', async ({ page, context }, testInfo) => {
+  test.setTimeout(120_000);
+  expect((await context.request.post('/api/auth/register', { data: { email: `design-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
+  const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds: { width: 24, depth: 18, height: 12 } } })).json();
+  let failProjects = true;
+  await page.route('**/api/projects', (route) => failProjects ? route.fulfill({ status: 503, body: JSON.stringify({ error: 'Project store unavailable' }) }) : route.continue());
+  await page.goto('/projects');
+  await expect(page.getByRole('heading', { name: 'Projects unavailable' })).toBeVisible();
+  failProjects = false;
+  await page.getByRole('button', { name: 'Retry loading projects' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open commands', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toBeVisible();
+  await expect(page.getByPlaceholder('Find a command')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toHaveCount(0);
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const route of ['/dashboard', '/projects', '/queue', '/settings', '/apps', `/studio/${scene.id}`]) {
+      await page.goto(route);
+      if (route.startsWith('/studio/')) {
+        await expect(page.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+        await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+        if (viewport.width < 1024) await expect(page.getByRole('button', { name: 'Outliner', exact: true })).toBeVisible();
+      } else if (route === '/settings') {
+        const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+        await expect(settings).toBeVisible();
+        await expect(settings.getByRole('button', { name: 'Close settings' })).toBeVisible();
+        await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+        await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
+      } else {
+        await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
+      }
+      await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(7, 9, 11)');
+      await expect(page.locator('body')).toHaveCSS('font-family', /JetBrains Mono/);
+      await expect(page.getByLabel('Workspace status')).toHaveCount(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await testInfo.attach(`${viewport.name}-${route.split('/')[1]}`, { body: await page.screenshot(), contentType: 'image/png' });
+    }
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await testInfo.attach(`${viewport.name}-export`, { body: await page.screenshot(), contentType: 'image/png' });
+    await page.getByRole('tab', { name: 'Live link', exact: true }).click();
+    await testInfo.attach(`${viewport.name}-integrations`, { body: await page.screenshot(), contentType: 'image/png' });
+    await page.keyboard.press('Escape');
+  }
+});
