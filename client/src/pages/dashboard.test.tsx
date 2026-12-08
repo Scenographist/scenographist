@@ -96,10 +96,20 @@ it("counts filtered scenes and clears filters with the button, the no-match mess
   fireEvent.change(screen.getByLabelText("Filter by stage"), { target: { value: "brief" } });
   fireEvent.change(screen.getByLabelText("Handoff formats"), { target: { value: "IFC4" } });
   expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  // X is ignored while typing in the brief, even with a filter active.
+  key("x", screen.getByTestId("input-brief"));
+  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
   key("x");
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
   expect((screen.getByLabelText("Filter by stage") as HTMLSelectElement).value).toBe("all");
   expect((screen.getByLabelText("Handoff formats") as HTMLSelectElement).value).toBe("all");
+});
+
+it("counts a single scene in the singular", async () => {
+  serve([fourScenes[0]]);
+  renderDashboard();
+  await screen.findByTestId("scene-card-a");
+  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 1 scene");
 });
 
 it("lists the five stages in order on first run and keeps New scene", async () => {
@@ -189,7 +199,7 @@ it("registers N, X and R with labels and opens the New scene sheet without a dup
       "n|Dashboard: write a brief",
       "x|Dashboard: clear filters",
       "r|Dashboard: retry loading scenes",
-      "|Dashboard: start breakdown from the brief",
+      "|Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
     ]),
   );
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "A bare black-box stage for a two-hander with one table and two chairs." } });

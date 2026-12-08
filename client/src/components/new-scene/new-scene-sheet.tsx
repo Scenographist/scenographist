@@ -559,7 +559,7 @@ function BreakdownFlow({
               <p className="text-muted-foreground">Nothing was generated and no credits were used.</p>
             </div>
           )}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
             <span className="flex gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => { setBrief(SAMPLE_BRIEF); setPrecheck(null); }}>

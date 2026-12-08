@@ -112,7 +112,7 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
   // registry's mod+enter while it is open, and a key can be registered once.
   useShortcut({
     id: "dashboard-start-breakdown",
-    label: "Dashboard: start breakdown from the brief",
+    label: "Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
     key: "",
     run: useCallback(() => void startRef.current(), []),
     enabled: useCallback(() => canStartRef.current, []),
@@ -352,7 +352,7 @@ export default function Dashboard() {
               </select>
               {scenes.data && (
                 <span className="ml-auto text-xs font-mono text-muted-foreground" data-testid="scene-count" aria-live="polite">
-                  {visible.length} of {scenes.data.length} scenes
+                  {visible.length} of {scenes.data.length} {scenes.data.length === 1 ? "scene" : "scenes"}
                 </span>
               )}
               {filtersOn && (
