@@ -42,10 +42,26 @@ moves to Handed off without waiting for its next edit.
   one scene is affected, and failed jobs across several scenes to the queue
   filtered to failed. Up to four affected scenes are listed under each count,
   each a link to its scene.
+- Under the counts, an itemised list (#163), newest first, with a relative
+  time and one action per item: failed jobs "Open queue" (the queue filtered
+  to failed), live review links awaiting a decision and unresolved comments
+  "Open review", and decisions waiting on you "Open review" (changes
+  requested) or "Open in Studio" (approved). A fourth tile counts those
+  decisions: a scene's latest decision while it is on the scene's latest take,
+  dropping an approved scene once it is handed off. With no items the list
+  reads "Nothing waiting on you." Eight items show; "Show all n" lists the
+  rest. Counts always equal the item totals by kind.
 - Filters by discipline, stage and handoff format with an "N of M scenes"
   count and Clear (`X`), and a card per scene with its footprint, object
   count, latest take, latest review decision, a five-step stage bar and the
-  handoff formats written ("Handed off · —" when none). A failed scene list
+  handoff formats written ("Handed off · —" when none). When the server
+  reports review status (#163) the card also reads "In review" (a live link
+  with no decision), the latest decision, or "No review link", with open and
+  out-of-date pin counts and the decider, decision time and note. "Open review"
+  opens Studio's share sheet focused on its Review section (decisions and open
+  pins from `GET /api/scenes/:id/review`, `?review=1`); "Share a take" opens
+  the share sheet (`?share=1`). The title is then the Studio link, since links
+  cannot nest; without review status the whole card stays the link. A failed scene list
   retries with `R`. With no scenes, the five stages are listed in order.
 - Usage by scene, in credits, once #9's job columns exist.
 
@@ -53,8 +69,8 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene. |
-| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments }`; `null` where the feature is not deployed. |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items }`; `null` where the feature is not deployed. `items` (#163): `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
 
 ## Render queue (#14)

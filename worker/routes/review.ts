@@ -125,7 +125,7 @@ interface ViewpointRow {
   fov: number | null;
   sort_order: number;
 }
-interface CommentRow {
+export interface CommentRow {
   id: string;
   link_id: string;
   object_id: string | null;

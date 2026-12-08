@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/sheet";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
+import { ReviewSummary } from "./review-summary";
 
 export interface ReviewLinkSummary {
   id: string;
@@ -53,11 +54,17 @@ export function ShareSheet({
   onOpenChange,
   projectId,
   sceneId,
+  showReview = false,
+  focusReview = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId?: string;
   sceneId?: string;
+  /** Show the owner's decisions and open pins for sceneId (#163). */
+  showReview?: boolean;
+  /** Move focus to that section on open: the dashboard's "Open review". */
+  focusReview?: boolean;
 }) {
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
@@ -338,6 +345,11 @@ export function ShareSheet({
             ))}
           </ul>
         </div>
+        {showReview && sceneId && open && (
+          <div className="pt-4">
+            <ReviewSummary sceneId={sceneId} focus={focusReview} />
+          </div>
+        )}
       </SheetContent>
     </Sheet>
   );

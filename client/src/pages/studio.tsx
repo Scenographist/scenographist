@@ -105,7 +105,15 @@ export default function Studio() {
   });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   // A copied take link opens the scene with that take selected (#10).
-  const linkedTake = new URLSearchParams(useSearch()).get("take");
+  const searchParams = new URLSearchParams(useSearch());
+  const linkedTake = searchParams.get("take");
+  // The dashboard's "Open review" (?review=1) and "Share a take" (?share=1)
+  // open the share sheet; review also focuses its Review section (#163).
+  const linkedReview = searchParams.get("review") === "1",
+    linkedShare = searchParams.get("share") === "1";
+  useEffect(() => {
+    if (id && (linkedReview || linkedShare)) setShareOpen(true);
+  }, [id, linkedReview, linkedShare]);
   const [takesOpen, setTakesOpen] = useState(!!linkedTake),
     [railTake, setRailTake] = useState<string | null>(null);
   const { setHeaderActions } = useAppContext();
@@ -825,6 +833,8 @@ export default function Studio() {
         onOpenChange={setShareOpen}
         projectId={scene.projectId}
         sceneId={scene.id}
+        showReview
+        focusReview={linkedReview}
       />
       <ExportDialog
         scene={scene}

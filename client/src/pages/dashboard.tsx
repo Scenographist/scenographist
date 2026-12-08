@@ -13,12 +13,14 @@ import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-sc
 import { useToast } from "@/hooks/use-toast";
 import { useShortcut } from "@/lib/shortcuts";
 import { apiRequest } from "@/lib/queryClient";
+import { relativeTime } from "@/lib/relative-time";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
   sceneStages,
   stageLabels,
   type DashboardScene,
   type NeedsYou,
+  type NeedsYouItem,
   type Project,
   type SceneStage,
   type UsageResponse,
@@ -224,8 +226,58 @@ export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error |
         {entry("Review links awaiting a decision", data ? data.reviews?.count ?? null : undefined, data?.reviews?.scenes, null)}
         {entry("Comments unresolved", data ? data.comments?.count ?? null : undefined, data?.comments?.scenes, null)}
         {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.scenes, data && data.failedJobs.scenes.length > 1 ? "/queue?status=failed" : null)}
+        {data && data.decisions !== undefined &&
+          entry("Decisions to act on", data.decisions?.count ?? null, data.decisions?.scenes, null)}
       </div>
+      {data?.items && <NeedsYouList items={data.items} />}
     </section>
+  );
+}
+
+const actionLabel: Record<NeedsYouItem["target"], string> = {
+  review: "Open review",
+  studio: "Open in Studio",
+  queue: "Open queue",
+};
+const kindLabel: Record<NeedsYouItem["kind"], string> = {
+  failed_job: "Failed job",
+  review: "Awaiting decision",
+  comment: "Comment",
+  decision: "Decision",
+};
+const LIST_LIMIT = 8;
+/** The itemised Needs you list (#163), newest first. */
+export function NeedsYouList({ items, now }: { items: NeedsYouItem[]; now?: number }) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return <p className="text-sm text-muted-foreground" data-testid="needs-empty">Nothing waiting on you.</p>;
+  const shown = all ? items : items.slice(0, LIST_LIMIT);
+  return (
+    <div className="space-y-2">
+      <ul className="divide-y border rounded-md" aria-label="Waiting on you">
+        {shown.map((item) => (
+          <li key={item.id} className="p-3 flex flex-wrap items-start justify-between gap-2 text-sm" data-testid="needs-item">
+            <div className="min-w-0 space-y-0.5">
+              <p className="break-words">{item.text}</p>
+              <p className="text-xs font-mono text-muted-foreground">
+                {kindLabel[item.kind]}
+                {item.sceneTitle ? ` · ${item.sceneTitle}` : ""} ·{" "}
+                <time dateTime={item.at} title={new Date(item.at).toLocaleString()}>
+                  {relativeTime(item.at, now)}
+                </time>
+              </p>
+            </div>
+            <Link href={item.href} className="text-xs underline underline-offset-4 shrink-0">
+              {actionLabel[item.target]}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {items.length > LIST_LIMIT && (
+        <Button variant="outline" size="sm" onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : `Show all ${items.length}`}
+        </Button>
+      )}
+    </div>
   );
 }
 
