@@ -44,9 +44,13 @@ async function switchScene(page: Page, scene: Scene) {
 }
 
 for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 and Studio and releases resources on scene switch`, async ({ page, context }, info) => {
-  // The 574k-triangle combined fixture needs ~82s initial shader/texture work
-  // plus ~30s per reload on CI SwiftShader. Keep all three lifecycle cycles.
-  test.setTimeout(sample.file === 'draco-etc1s.glb' ? 240_000 : 120_000);
+  // A Beautiful Game draws ~3M triangles per frame (1.5M across 49 nodes,
+  // twice for its transmission pass), so on CI's software WebGL each frame
+  // takes seconds and every frame-bound wait (input, screenshot, re-render)
+  // is slow: measured 1.9-4.2 min on CI against 40-60 s locally. Each step
+  // keeps its own limit below; this cap only has to exceed their sum. Keep
+  // all three lifecycle cycles.
+  test.setTimeout(sample.file === 'draco-etc1s.glb' ? 360_000 : 120_000);
   const renderWait = sample.file === 'draco-etc1s.glb' ? 90_000 : 15_000;
   const started = performance.now(), timings: { stage: string; elapsedMs: number }[] = [];
   // Stages go to the CI log as they finish, so a timeout still shows where the
@@ -108,9 +112,9 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
   stage('initial asset rendered');
-  await page.getByLabel('Scene viewport').locator('canvas').hover();
-  await page.mouse.wheel(0, -650);
-  stage('zoomed');
+  // The inspected render. A hover plus mouse-wheel zoom used to precede it:
+  // the wheel lands on the transform gizmo and never changed the framing, yet
+  // the hover's frame-stability wait cost ~40 s per CI run on this model.
   await info.attach(`${sample.file}-render`, { body: await page.screenshot(), contentType: 'image/png' });
   stage('screenshot taken');
   for (let cycle = 0; cycle < 3; cycle++) {
