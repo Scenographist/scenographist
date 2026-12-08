@@ -80,7 +80,15 @@ export async function writeDiagnostics(input, output) {
     else {
       const report = JSON.parse(await readFile(input, "utf8"));
       summary =
-        report && typeof report === "object" && !Array.isArray(report)
+        report &&
+        Array.isArray(report.suites) &&
+        report.stats &&
+        ["expected", "unexpected", "flaky", "skipped"].every(
+          (key) =>
+            Number.isSafeInteger(report.stats[key]) &&
+            report.stats[key] >= 0 &&
+            report.stats[key] <= 1_000_000_000,
+        )
           ? publicDiagnostics(report)
           : { version: 1, available: false, reason: "invalid-report" };
     }

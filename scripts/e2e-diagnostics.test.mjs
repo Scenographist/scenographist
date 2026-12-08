@@ -5,6 +5,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publicDiagnostics, writeDiagnostics } from "./e2e-diagnostics.mjs";
 
+test("incomplete report metadata cannot masquerade as a zero-failure run", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
+  try {
+    const input = join(dir, "report.json"),
+      output = join(dir, "summary.json");
+    for (const report of [
+      {},
+      { suites: [], stats: {} },
+      {
+        suites: [],
+        stats: { expected: -1, unexpected: 0, flaky: 0, skipped: 0 },
+      },
+    ]) {
+      await writeFile(input, JSON.stringify(report));
+      assert.deepEqual(await writeDiagnostics(input, output), {
+        version: 1,
+        available: false,
+        reason: "invalid-report",
+      });
+    }
+    await writeFile(
+      input,
+      JSON.stringify({
+        suites: [],
+        stats: { expected: 0, unexpected: 0, flaky: 0, skipped: 0 },
+      }),
+    );
+    assert.equal((await writeDiagnostics(input, output)).available, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("public diagnostics retain failure locations but exclude all private evidence", () => {
   const privateData = "PRIVATE_IMAGE_URL_AND_BASE64";
   const result = publicDiagnostics({
