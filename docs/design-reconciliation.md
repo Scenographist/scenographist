@@ -19,8 +19,8 @@ performance. Prompt 18 must follow all required prompts 1–17.
 | 4 Dress | Five private pages (mixed, empty, batch ready, batch working/failure, object failure); actual editor frames corrected to 1440 × 900; failure PNG inspected | Candidate images and progress are explicitly simulated; quotes unavailable |
 | 8 Parts | Eight private parts/palette states saved; actual editor frames corrected to 1440 × 900 | Isolated part PNG inspected; keyboard highlighting reconciled; confidence and generation remain simulated/gated |
 | 13 Review | 14 desktop and 7 phone pages saved; actual editor frames corrected to 1440 × 900 and 390 × 844; phone failed-write PNG inspected | Prototype presence/pins are sample data; no real provider/account evidence |
-| 14 Handoff | Fifteen private package/live-link pages; actual editor frames corrected to 1440 × 900; failed-state PNG inspected | Sample curl and badge contract corrections requested; mock file sizes and write progress are not service evidence |
-| 17 Build sheet | Original prompt read; exact drawing and STEP link opened locally | New artboards and comparison pending |
+| 14 Handoff | Fifteen private package/live-link pages; actual editor frames corrected to 1440 × 900; failed-state PNG inspected | Badge and curl contracts reconciled; mock file sizes and write progress are not service evidence |
+| 17 Build sheet | Twelve private exact/blocked/rebuild/check/copy/export pages; actual frames corrected to 1440 × 900; completed-sheet PNG inspected; exact drawing and STEP opened locally | Prototype title labels truncate; estimates are illustrative; custom CAD remains #41 |
 | 18 Component sheet | Shared development gallery expanded under #4 | Final design sheet deferred until prerequisites |
 
 ## Implementation contracts to preserve
@@ -74,3 +74,22 @@ reopening still checks the server. Failed phone writes remain visible in the
 header; reply text stays available for retry. The anonymous workflow pins an
 explicitly saved edited take before checking its geometry, rather than treating
 unsaved live edits as a review snapshot.
+
+The Handoff prototype separates Package, Target, Format and Deliver into four
+steps; production keeps its existing three steps and offers the engine target
+inside Files. Both use the same package/target contract, actual server file plan,
+provenance and supported-format labels. The illustrative curl now follows
+`POST /api/scenes/{sceneId}/exports` with `{kind, options}`. Unsupported USDZ,
+native DWG/FBX and unavailable connectors are not enabled by the design.
+
+The Build Sheet prototype uses an A1 workshop composition and source/check/export
+tabs. Production retains the responsive dialog, independently scaled PDF pages
+and existing exact template forms, including exploded drawings and CSV. Its
+layout chooses a standard sheet/scale that fits instead of claiming a screen is
+physically 1:20. Imported meshes use the same blocked provenance as generated
+meshes (PR #63); only rebuilding with authored dimensions restores exact geometry.
+
+Handoff PDF planning and writing now omit automatic wall-clock metadata. The
+visible drawing date remains, while repeated writes on the same date produce
+identical bytes and match the planned size. A deterministic two-time regression
+reproduced the prior mismatch; 71 film/stage/export/build-sheet tests pass.

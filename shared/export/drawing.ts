@@ -114,7 +114,9 @@ function scaleBar(page: PDFPage, font: PDFFont, scale: number, at: Point) {
   text(page, font, { x: at.x + 5 * metre + 2, y: at.y - 1 }, "m", 7);
 }
 export async function drawingPdf(d: Drawing): Promise<Uint8Array> {
-  const doc = await PDFDocument.create();
+  // Wall-clock metadata changes compressed bytes between package planning and writing.
+  // The visible title block already records the drawing date.
+  const doc = await PDFDocument.create({ updateMetadata: false });
   doc.setTitle(d.title);
   doc.setSubject(markText(d.mark));
   doc.setKeywords([`provenance:${d.mark}`, `scale:1:${d.scale}`]);
@@ -151,7 +153,9 @@ export interface Table {
   images?: (Uint8Array | null)[];
 }
 export async function tablePdf(t: Table): Promise<Uint8Array> {
-  const doc = await PDFDocument.create();
+  // Wall-clock metadata changes compressed bytes between package planning and writing.
+  // The visible title block already records the drawing date.
+  const doc = await PDFDocument.create({ updateMetadata: false });
   doc.setTitle(t.title);
   doc.setSubject(markText(t.mark));
   doc.setKeywords([`provenance:${t.mark}`]);
