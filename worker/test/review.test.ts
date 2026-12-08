@@ -328,6 +328,59 @@ describe("comments and decisions", () => {
     expect((await requestAs(other, `/api/scenes/${scene.id}/review`)).status).toBe(404);
   });
 
+  it("reopens a resolved thread through a comment link; resolve again stamps a fresh time", async () => {
+    await addObjects([object("a")]);
+    const { token } = await link();
+    const { id } = (await (await request(`/api/review/${token}/comments`, pin())).json()) as { id: string };
+    const owned = async () => ((await (await requestAs(owner, `/api/scenes/${scene.id}/review`)).json()) as any).threads;
+    const resolve = () => request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
+    const reopen = () => request(`/api/review/${token}/comments/${id}/reopen`, { method: "POST" });
+    expect((await resolve()).status).toBe(200);
+    const first = (await owned())[0].resolvedAt as string;
+    expect(first).toBeTruthy();
+    const reopened = await reopen();
+    expect(reopened.status).toBe(200);
+    const body = (await reopened.json()) as any;
+    expect(body.threads.find((t: any) => t.id === id).resolvedAt).toBeNull();
+    expect((await owned())[0].resolvedAt).toBeNull();
+    expect(((await (await requestAs(owner, "/api/dashboard/needs-you")).json()) as any).comments).toMatchObject({ count: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await resolve()).status).toBe(200);
+    const threads = await owned();
+    expect(threads).toHaveLength(1);
+    expect(threads[0].id).toBe(id);
+    expect(Date.parse(threads[0].resolvedAt)).toBeGreaterThan(Date.parse(first));
+    // Replies are not threads: reopen on a reply id is a 404.
+    const reply = (await (
+      await request(`/api/review/${token}/comments`, json("POST", { authorName: "Bo", body: "Agreed", parentId: id }))
+    ).json()) as { id: string };
+    expect((await request(`/api/review/${token}/comments/${reply.id}/reopen`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("refuses reopen on a view link and leaves the thread resolved", async () => {
+    await addObjects([object("a")]);
+    const { token } = await link();
+    const view = await link({ access: "view" });
+    const { id } = (await (await request(`/api/review/${token}/comments`, pin())).json()) as { id: string };
+    await request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
+    expect((await request(`/api/review/${view.token}/comments/${id}/reopen`, { method: "POST" })).status).toBe(403);
+    const owned = (await (await requestAs(owner, `/api/scenes/${scene.id}/review`)).json()) as any;
+    expect(owned.threads.find((t: any) => t.id === id).resolvedAt).toBeTruthy();
+  });
+
+  it("returns 404 for reopen with an unknown token or another link's thread", async () => {
+    await addObjects([object("a")]);
+    const { token } = await link();
+    const second = await link();
+    const { id } = (await (await request(`/api/review/${token}/comments`, pin())).json()) as { id: string };
+    await request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
+    expect((await request(`/api/review/not-a-token/comments/${id}/reopen`, { method: "POST" })).status).toBe(404);
+    expect((await request(`/api/review/${second.token}/comments/${id}/reopen`, { method: "POST" })).status).toBe(404);
+    expect((await request(`/api/review/${token}/comments/cmt_missing/reopen`, { method: "POST" })).status).toBe(404);
+    const owned = (await (await requestAs(owner, `/api/scenes/${scene.id}/review`)).json()) as any;
+    expect(owned.threads.find((t: any) => t.id === id).resolvedAt).toBeTruthy();
+  });
+
   it("requires a note to request changes and reports decisions to the dashboard", async () => {
     await addObjects([object("a")]);
     const needsYou = async () => (await (await requestAs(owner, "/api/dashboard/needs-you")).json()) as any;
@@ -454,6 +507,19 @@ describe("reviewer sockets", () => {
     bo.ws.close(1000);
     expect(await ada.next()).toMatchObject({ type: "leave", sid: boState.self });
     ada.ws.close(1000);
+  });
+
+  it("broadcasts a reopen to a second viewer", async () => {
+    await addObjects([object("a")]);
+    const { token } = await link();
+    const { id } = (await (await request(`/api/review/${token}/comments`, pin2())).json()) as { id: string };
+    await request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
+    const ada = await connect(token, "Ada");
+    expect(await ada.next()).toMatchObject({ type: "presence-state" });
+    try {
+      expect((await request(`/api/review/${token}/comments/${id}/reopen`, { method: "POST" })).status).toBe(200);
+      expect(await ada.next()).toMatchObject({ type: "comments", threads: [expect.objectContaining({ id, resolvedAt: null })] });
+    } finally { ada.ws.close(1000); }
   });
 
   it("refuses presence over an already-open expired review link", async () => {

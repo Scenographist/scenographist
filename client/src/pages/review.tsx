@@ -210,7 +210,7 @@ function ReviewView({
   const [error, setError] = useState("");
   // The thread whose last write failed, so it can show the failure inline and
   // relabel its action "Retry"; decision failures stay in the header only.
-  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "pin"; message: string } | null>(null);
+  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "reopen" | "pin"; message: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
@@ -325,7 +325,7 @@ function ReviewView({
   ];
 
   const needName = !name.trim();
-  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "pin" }) {
+  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }) {
     setError("");
     setFailedWrite(null);
     try {
@@ -467,7 +467,7 @@ function ReviewView({
             ))}
             {failed && (
               <p className="text-xs text-destructive" data-testid="thread-write-error">
-                {failed.kind === "reply" ? "Reply not saved" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
+                {failed.kind === "reply" ? "Reply not saved" : failed.kind === "reopen" ? "Not reopened" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
                 {failed.kind === "reply" && " Your text is kept below."}
               </p>
             )}
@@ -479,6 +479,12 @@ function ReviewView({
                   setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" })).threads)
                 }
                 onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`, undefined, { threadId: t.id, kind: "resolve" })).threads)}
+              />
+            )}
+            {canComment && t.resolvedAt && (
+              <ReopenButton
+                failed={failed?.kind === "reopen"}
+                onReopen={async () => setThreads((await post(`/comments/${t.id}/reopen`, undefined, { threadId: t.id, kind: "reopen" })).threads)}
               />
             )}
           </article>
@@ -651,6 +657,22 @@ function ReplyBox({
         Resolve
       </Button>
     </form>
+  );
+}
+
+/** Reopen on a resolved thread; relabels "Retry" after a failed write, like Reply. */
+function ReopenButton({ failed, onReopen }: { failed: boolean; onReopen: () => Promise<void> }) {
+  const [working, setWorking] = useState(false);
+  return (
+    <div className="flex gap-1">
+      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} aria-busy={working} onClick={async () => {
+        if (working) return;
+        setWorking(true);
+        try { await onReopen(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
+      }}>
+        {working ? "Reopening…" : failed ? "Retry" : "Reopen"}
+      </Button>
+    </div>
   );
 }
 

@@ -369,3 +369,46 @@ it("labels a resolved pin resolved even when it is also out of date", async () =
   expect(marker.getAttribute("data-tone")).toBe("resolved");
   expect(marker.getAttribute("aria-label")).toBe("Pin 1 · resolved");
 });
+
+it("reopens a resolved thread from the thread list", async () => {
+  const resolved = pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z" });
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push(url);
+      return respond(200, { threads: [{ ...resolved, resolvedAt: null }] });
+    }
+    if (url.endsWith("/comments")) return respond(200, { threads: [resolved], decisions: [] });
+    return respond(200, { link: link("comment"), scene, viewpoints: stops, ar: {} });
+  }));
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByRole("heading", { name: "Comments · 0 open" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show resolved" }));
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  expect(await screen.findByRole("heading", { name: "Comments · 1 open" })).toBeTruthy();
+  expect(posts).toEqual(["/api/review/t/comments/c/reopen"]);
+  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+});
+
+it("relabels a failed Reopen Retry and explains the failure on that thread", async () => {
+  serve("comment", [pin("a", 1), pin("c", 2, { resolvedAt: "2026-12-05T10:00:00Z" })], () => respond(503, { error: "Review store unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  const inline = await screen.findByTestId("thread-write-error");
+  expect(inline.textContent).toBe("Not reopened · Review store unavailable.");
+  expect(inline.closest("article")!.textContent).toContain("Note 2");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect((retry as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+});
+
+it("offers no Reopen on a view-only link", async () => {
+  serve("view", [pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z" })]);
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  expect(screen.getByText("Note 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+});
