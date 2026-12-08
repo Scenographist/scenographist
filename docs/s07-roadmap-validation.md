@@ -5,6 +5,51 @@ authored recordings, actual browser/file checks and external acceptance are
 distinct evidence. The roadmap remains open. No paid generation, infrastructure
 provisioning, gated-model acceptance or private design publication was performed.
 
+## Renewed consolidation snapshot
+
+The renewed audit reviewed the original criteria in #3–#24 and #34, including
+closed issues, against current code, regression tests and issue comments. A
+closed first deliverable does not establish the live-provider acceptance tracked
+by #5/#6/#12/#31/#32/#41/#47. #4 and #34 retain their verified closed states;
+#2 remains open. Subsequent exact-head/main results are recorded in the
+[consolidated issue report](https://github.com/Scenographist/scenographist/issues/2#issuecomment-7514521429).
+
+The starting main `c655128` passed all nine checks. #107/#110/#114 add inherited
+material handoffs, source-scene/opaque-ID validation and Studio-consistent hidden
+part analysis without changing discipline values or registering a planning lens.
+The planning corpus now has 53 authored files and six rejected negative controls.
+#119 then corrected the actual expired-reviewer-socket gap described below. Its
+verified integration head `9e384cf` includes main `728fe97`, preserving #104's
+landing work, #108's queue and the exact #109 MVR carry-forward. #105's component
+work subsequently joined the main into which #119 merged. These are integration
+records, not a claim that every pending frontend PR is merged.
+
+| Renewed check | Observed result and boundary |
+| --- | --- |
+| #119 exact-head CI | [CI48071150505](https://github.com/Scenographist/scenographist/actions/runs/48071150505) and [geometry48071150497](https://github.com/Scenographist/scenographist/actions/runs/48071150497): all nine checks; 802 Worker / 222 client / 37 SAM CPU / three security / 70 deployment tests; four TypeScript targets, production build, zero dependency findings; 42 Chromium passed / three intentional skips (7.7 min). |
+| Local complete workflows | 801 Worker / 200 client before concurrent queue/landing/MVR integration, with all five recorded brief-to-handoff cases. Full actual Chromium: 42 passed / three skips (6.4 min), including timed anonymous review expiry and real local storage/sockets. Counts are dated results, not interchangeable heads. |
+| Native handoff readers | Pinned MVR/GDTF, DXF, IFC/EXPRESS, OpenUSD, GLB, PDF and JSON/CSV readers pass, including 35 extended cases and corrupt controls. OpenCascade reads eight custom and four template STEP references with analytic bounds/volume checks. Current #109 rig fixtures and orientation/unit/empty-container controls pass. |
+| Local environment correction | The old local IFC parser environment initially lacked the already-pinned pytest dependency. Installing the repository requirements resolved it; the initial failure is not reported as an exporter success. |
+| Concurrency control | A local run overlapping heavy suites recorded four existing five-second timeouts and an obsolete direct-reviewer fixture. The fixture now authenticates a real review link. The complete rerun uses two local Workers slots; every original timeout/assertion remains unchanged. |
+
+The three browser skips are two optional original-provider assets and an opt-in
+hardware observation. They are not successes or physical-phone GPU evidence.
+The initial audit also recorded one phone-export color-contrast failure (40
+passed, one failed, three skipped). Targeted/repeated audits and the complete
+rerun did not reproduce it. No CSS root cause or contrast fix is claimed. Audits
+now assert outgoing dialog teardown before the next phase and preserve uniquely
+named failed-node JSON in the opt-in private directory, so subsequent runs cannot
+overwrite that evidence. `SCENOGRAPHIST_PRIVATE_AUDIT_SCREENSHOTS=0` retains JSON
+without adding screenshot timing. CI still disables private captures and public
+failures contain rule/counts only; no rule, state or timeout is removed.
+
+The stale-branch review retains all worktrees. Patch-equivalent brief evaluation
+and squashed reconciliation/import-provenance changes were checked against main,
+including stable PDF metadata and conservative asset/descendant provenance. A
+branch head missing from main's ancestry is not alone a lost implementation;
+no unmerged work or private artifact was deleted. Design-publication/provider permissions and future deployment decisions are not
+inferred from branch labels or parser success.
+
 ## Delivered work and integration
 
 The original assigned PRs #43, #45, #46, #48 and #50 are merged. Unique World and
@@ -50,7 +95,7 @@ existing protocol's requirement, not new 2026/OAuth/native-client conformance.
 | Film #15 / stage #16 | Camera optics/frusta/LED coverage, shots/moves, seating/sightlines/fixtures/patch, drawings; preserved MVR mounting plus Beam alignment, identities/profiles and nested transforms | Receiving-application imports and manufacturer profile/photometric calibration are not established by parser success |
 | Games #17 | Metrics/collision/walk/overlays/kit, per-object budgets and measured LOD readouts | Counts remain actual measurements; minimum topology may prevent strict halving. Working platform defaults are not platform-holder or phone hardware certification |
 | Architecture/interior #18 | Plan/area/clearance/section/daylight previews, shared imperial boundaries, full-row catalogue preview/material/history and schedules | IFC furniture/generated geometry remains explicitly bounded proxy geometry, not generated BIM or compliance checking |
-| Review #19 | Pinned take access, comments/decisions, owner isolation, reviewer sockets, mobile recovery and immediate revocation | AR requires an actual compatible USDZ asset |
+| Review #19 | Pinned take access, comments/decisions, owner isolation, reviewer sockets, authenticated lease expiry through hibernation, mobile recovery and immediate revocation | AR requires an actual compatible USDZ asset |
 | Handoff #20 | Plans match queued files; private R2 downloads, honest target availability, no generation charges; independent format readers | Native unavailable formats and professional application imports remain unavailable/unverified. Worker peak-memory/long-duration hardware evidence is not invented |
 | MCP #21 | Static-token configured-header clients, tools/schema consistency, scene operations/conflicts, costs, token revocation/rate isolation; truthful activity labels and fresh/polled link state; primary client documentation and supported 2025 server revisions recorded | OAuth discovery/current 2026 protocol and native remote connectors remain a separate engineering/integration follow-up. Token existence is not proof that a professional application is installed or connected |
 | Image layout #22 / SAM #31 | Separate editable visual-only objects; host/adapter/GPU worker, masks/GLB/PLY/poses, signed job-scoped uploads, cancellation/timeouts, pinned dependencies and diagnostics; 37 CPU tests | Gated model permission, real GPU build/lock, reconstruction quality/VRAM/latency/utilization, owner-approved host deployment and price require the actual environment |
@@ -100,6 +145,9 @@ The disposable Worker omits its AI binding and uses no provider secrets. Fresh
 migrations are applied by the harness on every run, including segmentation's
 active-claim index. Historical duplicate numeric prefixes are retained because
 D1 records full migration filenames; renaming applied files could reapply them.
+
+The following rows retain historical runs; the renewed snapshot above identifies
+later heads and counts.
 
 | Check | Recorded result |
 | --- | --- |
