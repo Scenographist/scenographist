@@ -1,8 +1,8 @@
 # Operations console
 
-The read-only console at `/admin` (issue #129). It shows what `/api/admin/*`
-returns (#126 grant, #127 telemetry, #128 overview API) and nothing else.
-Remediation actions, including granting and revoking operators, are issue #130.
+The console at `/admin` (issue #129). It shows what `/api/admin/*` returns
+(#126 grant, #127 telemetry, #128 overview API). Its only state-changing
+actions are granting and revoking operator access on the grants view (#130).
 
 ## Access
 
@@ -23,7 +23,18 @@ Remediation actions, including granting and revoking operators, are issue #130.
 | `/admin` | `GET /api/admin/overview` | One card per section: API, Queue, Providers, Usage, Storage, Exports, Sign-in, Connectors |
 | `/admin/incidents/:correlationId` | `GET /api/admin/incidents/:id` | One API error with its linked job or export |
 | `/admin/audit` | `GET /api/admin/audit` | Audit entries; filters for actor user id, action, from and to; "Load more" follows `nextCursor` |
-| `/admin/grants` | `GET /api/admin/grants` | Operator grants by user id, read-only |
+| `/admin/grants` | `GET /api/admin/grants`, `POST /api/admin/grants`, `POST /api/admin/grants/:userId/revoke` | Operator grants by user id; a form to grant access by user id and a Revoke action per active grant, each with a required reason |
+
+## Granting and revoking
+
+- Both requests are same-origin `fetch` calls with a JSON body
+  (`Content-Type: application/json`). The server refuses a state change with a
+  missing or foreign `Origin` (403) or any other body type (415).
+- A refusal is shown with the server's message and correlation id, for example
+  "The user must exist and have a linked Google identity" (400), "This user
+  already has an active grant" (409) or "The last usable grant cannot be
+  revoked" (409). A 401 shows the access-denied state.
+- After a change the grants list and the audit history are fetched again.
 
 ## Reading a card
 

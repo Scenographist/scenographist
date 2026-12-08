@@ -230,3 +230,42 @@ export function formatAge(ms: number): string {
 
 export const STALE_AFTER_MS = 5 * 60_000;
 export const REFRESH_EVERY_MS = 60_000;
+
+/** A refused or failed state change, with the server's own message when it sent one. */
+export class AdminActionError extends Error {
+  constructor(
+    readonly status: number | null,
+    message: string,
+    readonly correlationId: string | null,
+  ) {
+    super(message);
+    this.name = "AdminActionError";
+  }
+}
+
+/**
+ * The one state-changing request the console makes (#130). A same-origin
+ * fetch with a JSON body: the browser sends Origin itself, and the server
+ * refuses anything else (403 cross-origin, 415 not JSON).
+ */
+export async function adminPost<T>(url: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new AdminActionError(null, "The request did not reach the server.", null);
+  }
+  const parsed = (await res.json().catch(() => null)) as { error?: unknown; correlationId?: unknown } | null;
+  if (!res.ok) {
+    const message = typeof parsed?.error === "string" && parsed.error ? safeText(parsed.error) : `HTTP ${res.status}`;
+    const correlationId =
+      res.headers.get("x-correlation-id") ?? (typeof parsed?.correlationId === "string" ? parsed.correlationId : null);
+    throw new AdminActionError(res.status, message, correlationId);
+  }
+  return parsed as T;
+}

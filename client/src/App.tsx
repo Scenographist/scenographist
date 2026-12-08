@@ -207,6 +207,8 @@ function AuthenticatedApp() {
                     variant="outline"
                     size="default"
                     className="gap-2 rounded-md h-9 w-9 sm:w-auto sm:px-3"
+                    // Below sm only the icon shows; the name must not depend on it.
+                    aria-label="New scene"
                     data-testid="button-new-scene-header"
                   >
                     <PenLine className="h-4 w-4 shrink-0" />

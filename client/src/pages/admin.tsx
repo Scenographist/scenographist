@@ -1,4 +1,4 @@
-// Operations console (#129). Read-only: the server decides who may see it
+// Operations console (#129). The server decides who may see it
 // (#126); this page shows what /api/admin/* returns, or that access was denied.
 import { useCallback, useState } from "react";
 import { Link, useLocation } from "wouter";

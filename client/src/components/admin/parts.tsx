@@ -139,7 +139,10 @@ export function ScrollRegion({ label, children }: { label: string; children: Rea
       role="region"
       aria-label={label}
       tabIndex={0}
-      className="max-w-full overflow-x-auto rounded-sm border focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+      // The region is the one scroller: the Table's own overflow wrapper is
+      // made visible, or it would scroll instead and leave keyboard users a
+      // scrollable area they cannot focus (axe scrollable-region-focusable).
+      className="max-w-full overflow-x-auto rounded-sm border focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring [&>div]:overflow-visible"
     >
       {children}
     </div>

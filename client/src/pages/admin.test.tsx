@@ -70,18 +70,21 @@ const overview = (over: Partial<Record<keyof Sections, unknown>> = {}) =>
 const unavailable = (reason: string) => ({ status: "unavailable", asOf: ago(), reason });
 
 let adminCalls: string[] = [];
-type Handler = (url: URL, call: number) => Response | Promise<Response>;
+let adminInits: (RequestInit | undefined)[] = [];
+type Handler = (url: URL, call: number, init?: RequestInit) => Response | Promise<Response>;
 function serve(admin: Handler, user: object | null = me(true)) {
   adminCalls = [];
+  adminInits = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://console.test");
       if (url.pathname === "/api/auth/user")
         return user ? Response.json(user) : Response.json({ message: "Not authenticated" }, { status: 401 });
       if (url.pathname.startsWith("/api/admin/")) {
-        adminCalls.push(url.pathname + url.search);
-        return admin(url, adminCalls.length);
+        adminCalls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`.replace(/^GET /, ""));
+        adminInits.push(init);
+        return admin(url, adminCalls.length, init);
       }
       return Response.json([]);
     }),
@@ -593,7 +596,7 @@ describe("audit history", () => {
 });
 
 describe("grants", () => {
-  it("lists grants by user id, read-only", async () => {
+  it("lists grants by user id with a revoke action on active grants", async () => {
     serve(() =>
       Response.json({
         grants: [
@@ -604,14 +607,14 @@ describe("grants", () => {
     );
     open("/admin/grants");
     const table = await screen.findByRole("table", { name: "Operator grants" });
-    expect(within(table).getAllByRole("columnheader").map(text)).toEqual(["User id", "State", "Granted at", "Granted by", "Revoked at", "Revoked by", "Reason"]);
+    expect(within(table).getAllByRole("columnheader").map(text)).toEqual(["User id", "State", "Granted at", "Granted by", "Revoked at", "Revoked by", "Reason", "Action"]);
     expect(screen.getAllByTestId("admin-grant-row").map(text)).toEqual([
-      "user-operator-1active2026-12-01 08:00:00 UTCnonenonenoneFirst operator",
-      "user-operator-2revoked2026-12-02 08:00:00 UTCuser-operator-12026-12-05 08:00:00 UTCuser-operator-1Cover ended",
+      "user-operator-1active2026-12-01 08:00:00 UTCnonenonenoneFirst operatorRevoke",
+      "user-operator-2revoked2026-12-02 08:00:00 UTCuser-operator-12026-12-05 08:00:00 UTCuser-operator-1Cover endednone",
     ]);
-    expect(text(screen.getByTestId("admin-grants-note"))).toContain("issue #130");
+    expect(text(screen.getByTestId("admin-grants-note"))).toContain("need a reason");
     const page = screen.getByTestId("admin-page");
-    expect(within(page).queryAllByRole("button")).toEqual([]);
+    expect(within(table).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Revoke access for user-operator-1"]);
     expect(text(page)).not.toContain("@");
     expect(adminCalls).toEqual(["/api/admin/grants"]);
     const result = await axe.run(page, { rules: { "color-contrast": { enabled: false } } });
@@ -623,5 +626,78 @@ describe("grants", () => {
     open("/admin/grants");
     fireEvent.click(within(await screen.findByTestId("admin-failed")).getByRole("button", { name: "Retry" }));
     expect(text(await screen.findByTestId("admin-grants-empty"))).toBe("No operator grants are recorded.");
+  });
+
+  it("grants access with a same-origin JSON POST, then refreshes the list", async () => {
+    let granted = false;
+    serve((url, _call, init) => {
+      if (init?.method === "POST") {
+        granted = true;
+        return Response.json({ grant: { userId: "user-target-2" } }, { status: 201 });
+      }
+      return Response.json({
+        grants: granted
+          ? [{ userId: "user-target-2", grantedAt: "2026-12-08T08:00:00.000Z", grantedBy: "user-operator-1", revokedAt: null, revokedBy: null, reason: "On call cover" }]
+          : [],
+      });
+    });
+    open("/admin/grants");
+    await screen.findByTestId("admin-grants-empty");
+    const form = screen.getByTestId("admin-grant-form");
+    const submit = within(form).getByRole("button", { name: "Grant access" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(within(form).getByLabelText("User id"), { target: { value: " user-target-2 " } });
+    fireEvent.change(within(form).getByLabelText("Reason"), { target: { value: "On call cover" } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    expect(text(await screen.findByTestId("admin-grant-done"))).toBe("Access granted to user-target-2.");
+    expect(text((await screen.findAllByTestId("admin-grant-row"))[0])).toContain("user-target-2active");
+    const post = adminInits[adminCalls.indexOf("POST /api/admin/grants")];
+    expect(post?.method).toBe("POST");
+    expect(new Headers(post?.headers).get("Content-Type")).toBe("application/json");
+    expect(JSON.parse(String(post?.body))).toEqual({ userId: "user-target-2", reason: "On call cover" });
+    expect(adminCalls).toEqual(["/api/admin/grants", "POST /api/admin/grants", "/api/admin/grants"]);
+  });
+
+  it("shows the server's refusal with its correlation id", async () => {
+    serve((_url, _call, init) =>
+      init?.method === "POST"
+        ? Response.json(
+            { error: "The user must exist and have a linked Google identity", correlationId: "corr-refused-1" },
+            { status: 400, headers: { "x-correlation-id": "corr-refused-1" } },
+          )
+        : Response.json({ grants: [] }),
+    );
+    open("/admin/grants");
+    await screen.findByTestId("admin-grants-empty");
+    const form = screen.getByTestId("admin-grant-form");
+    fireEvent.change(within(form).getByLabelText("User id"), { target: { value: "user-unknown" } });
+    fireEvent.change(within(form).getByLabelText("Reason"), { target: { value: "Cover" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Grant access" }));
+    const error = text(await screen.findByTestId("admin-grant-error"));
+    expect(error).toContain("The user must exist and have a linked Google identity (HTTP 400)");
+    expect(error).toContain("corr-refused-1");
+    expect(screen.queryByTestId("admin-denied")).toBeNull();
+  });
+
+  it("revokes with a reason and shows a 409 refusal", async () => {
+    serve((url, _call, init) =>
+      init?.method === "POST"
+        ? Response.json({ error: "The last usable grant cannot be revoked" }, { status: 409 })
+        : Response.json({
+            grants: [{ userId: "user-operator-1", grantedAt: "2026-12-01T08:00:00.000Z", grantedBy: null, revokedAt: null, revokedBy: null, reason: "First operator" }],
+          }),
+    );
+    open("/admin/grants");
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke access for user-operator-1" }));
+    const confirm = screen.getByRole("button", { name: "Confirm revoke" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Reason for revoking user-operator-1"), { target: { value: "Rotation ended" } });
+    fireEvent.click(confirm);
+    expect(text(await screen.findByTestId("admin-revoke-error"))).toContain("The last usable grant cannot be revoked (HTTP 409)");
+    const i = adminCalls.indexOf("POST /api/admin/grants/user-operator-1/revoke");
+    expect(i).toBeGreaterThan(-1);
+    expect(JSON.parse(String(adminInits[i]?.body))).toEqual({ reason: "Rotation ended" });
+    expect(new Headers(adminInits[i]?.headers).get("Content-Type")).toBe("application/json");
   });
 });
