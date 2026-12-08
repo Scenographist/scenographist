@@ -14,7 +14,7 @@ import {
   type SceneObject,
   type SceneOp,
 } from "@shared/scene";
-import { formatLength } from "@/lib/units";
+import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
@@ -138,6 +138,7 @@ export function Viewport({
   onDoubleSelect,
   worldLayout,
 }: Props) {
+  useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),

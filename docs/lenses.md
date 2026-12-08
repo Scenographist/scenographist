@@ -169,7 +169,12 @@ free space per furniture role and the stored sun setting.
   their areas, and a dimension string per wall. Lengths switch between metres
   and feet and inches to the nearest 1/8 inch; areas stay in m² and add ft²
   in imperial. Rooms are #7 volumes, or any object whose role starts with
-  "room".
+  "room". The switch applies to the whole scene: every length Studio shows
+  follows it. That covers the header, Inspector readouts, viewport dimensions,
+  scale bar and measurements, the Dress, Takes and From image panels, and the
+  stage, film and games lenses. It comes from one store in
+  `client/src/lib/units.ts`, set from `lens-arch` by the studio page. Number
+  fields still take metres, which is the stored unit.
 - **Clearances.** Each furniture object needs free space on its front (its
   local +Z side). An object in that space is a conflict. Each straight route
   between two doors is sampled for its narrowest width, and a route narrower

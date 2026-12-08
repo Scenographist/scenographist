@@ -160,9 +160,9 @@ function tintExtras(diff: TakeDifference[]): ViewportExtras {
 
 function differenceValue(d: TakeDifference) {
   if (d.kind === "moved")
-    return `Δ ${formatLength(d.distance!)} (x ${d.delta!.x.toFixed(1)} m, y ${d.delta!.y.toFixed(1)} m, z ${d.delta!.z.toFixed(1)} m)${d.rotation ? `, turned ${d.rotation.y.toFixed(1)}°` : ""}`;
+    return `Δ ${formatLength(d.distance!)} (x ${formatLength(d.delta!.x)}, y ${formatLength(d.delta!.y)}, z ${formatLength(d.delta!.z)})${d.rotation ? `, turned ${d.rotation.y.toFixed(1)}°` : ""}`;
   if (d.kind === "resized")
-    return `${d.before!.width.toFixed(1)} × ${d.before!.depth.toFixed(1)} × ${formatLength(d.before!.height)} → ${d.after!.width.toFixed(1)} × ${d.after!.depth.toFixed(1)} × ${formatLength(d.after!.height)}`;
+    return `${formatLength(d.before!.width)} × ${formatLength(d.before!.depth)} × ${formatLength(d.before!.height)} → ${formatLength(d.after!.width)} × ${formatLength(d.after!.depth)} × ${formatLength(d.after!.height)}`;
   return "";
 }
 
