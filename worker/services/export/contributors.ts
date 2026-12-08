@@ -8,6 +8,7 @@ import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
+import { fileStem } from "./paths";
 import {
   assetObjects,
   cameraObjects,
@@ -214,7 +215,7 @@ const worldSplats = async (scene: Scene) =>
       const p = o.params as Partial<WorldParams>;
       const ext = (p.splatFormat ?? p.splatKey?.split(".").pop() ?? "").toLowerCase();
       return p.splatKey && WORLD_SPLAT_FORMATS.includes(ext)
-        ? [{ path: `previs/world/${o.id}.${ext}`, key: p.splatKey, label: `world splat for ${o.name}` }]
+        ? [{ path: `previs/world/${fileStem(o.id)}.${ext}`, key: p.splatKey, label: `world splat for ${o.name}` }]
         : [];
     });
 copies("world-splat", ["previs"], worldSplats);
@@ -286,7 +287,7 @@ pure("engine-collision", ["engine"], [
   },
 ]);
 /** LOD1..3 keys persisted by the Games lens (#17); LOD0 is the object's own mesh. */
-const lodPath = (id: string, level: number) => `engine/lods/${id}_lod${level}.glb`;
+const lodPath = (id: string, level: number) => `engine/lods/${fileStem(id)}_lod${level}.glb`;
 copies("engine-lods", ["engine"], async (scene) => {
   const lods = gamesSettings(scene);
   return drawnObjects(scene).flatMap((o) =>
@@ -343,8 +344,8 @@ pure(
                 position_m: o.position,
                 size_m: o.size,
                 rotation_deg: o.rotation,
-                mesh: o.asset ? `models/${o.id}.glb` : null,
-                fbx: variants?.[o.id]?.includes("fbx") ? `models/${o.id}.fbx` : null,
+                mesh: o.asset ? `models/${fileStem(o.id)}.glb` : null,
+                fbx: variants?.[o.id]?.includes("fbx") ? `models/${fileStem(o.id)}.fbx` : null,
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 collision: c
                   ? { node: colliderName(c), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
@@ -400,7 +401,7 @@ const variant = (format: "fbx" | "usdz") => async (scene: Scene, ctx: ExportCont
   const out: { path: string; key: string; label: string }[] = [];
   for (const o of drawnObjects(scene).filter((x) => x.asset)) {
     const key = (await variantKeys(ctx, o)).find((k) => extOf(k) === format);
-    if (key) out.push({ path: `models/${o.id}.${format}`, key, label: `${format.toUpperCase()} for ${o.name}` });
+    if (key) out.push({ path: `models/${fileStem(o.id)}.${format}`, key, label: `${format.toUpperCase()} for ${o.name}` });
   }
   return out;
 };
@@ -430,7 +431,7 @@ registerFileContributor({
     return assetObjects(scene)
       .filter((o) => sizes?.[o.id] !== undefined)
       .map((o) => ({
-        path: `models/${o.id}.glb`,
+        path: `models/${fileStem(o.id)}.glb`,
         writer: "models",
         estimatedBytes: sizes![o.id],
         fidelity: "visual_only" as const,
@@ -438,7 +439,7 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     const id = path.replace(/^models\//, "").replace(/\.glb$/, "");
-    const o = scene.objects.find((x) => x.id === id);
+    const o = scene.objects.find((x) => fileStem(x.id) === id);
     if (!o?.asset || !owned(ctx, o.asset)) throw new Error(`No stored mesh for ${id}`);
     const object = await ctx.env.BUCKET.get(o.asset);
     if (!object) throw new Error(`The stored mesh for ${o.name} is missing`);

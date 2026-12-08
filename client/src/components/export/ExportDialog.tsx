@@ -38,6 +38,18 @@ export function progressLine(status: PackageStatus) {
   return `Writing ${written} of ${total} files`;
 }
 
+/** The server's `{ error }` message, else the response text. */
+async function errorText(res: Response) {
+  const text = await res.text().catch(() => "");
+  try {
+    const body = JSON.parse(text) as { error?: string };
+    if (body.error) return body.error;
+  } catch {
+    /* not JSON */
+  }
+  return text.trim() || `HTTP ${res.status}`;
+}
+
 const STATUS_INTENT = { "Built in": "neutral", "Add-on": "neutral", Soon: "warning", "Desktop only": "neutral" } as const;
 
 /**
@@ -112,6 +124,25 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const failed = status.data?.status === "failed";
   const cancelled = status.data?.status === "cancelled";
   const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
+  // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
+  const packageError = cancelled ? null : status.data?.error;
+  const zip = useMutation({
+    // Ask for the archive first so a refusal (too large, a file no longer stored)
+    // shows here with a retry; once it is accepted, the browser streams the
+    // download itself rather than holding a package of up to 4 GiB in memory.
+    mutationFn: async () => {
+      const url = `/api/exports/${packageId}/archive`;
+      const res = await fetch(url, { credentials: "include" });
+      if (!res.ok) throw new Error(await errorText(res));
+      await res.body?.cancel().catch(() => undefined);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    },
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -300,9 +331,9 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     {progressLine(status.data)}
                   </p>
                 )}
-                {(status.data?.error || (failed && failedFiles.length > 0)) && (
+                {(packageError || (failed && failedFiles.length > 0)) && (
                   <div className="text-sm text-destructive" role="alert">
-                    {status.data?.error && <p>{status.data.error}</p>}
+                    {packageError && <p>{packageError}</p>}
                     {failed && failedFiles.map((f) => (
                       <p key={f.path}>
                         Failed file: <span className="font-mono">{f.path}</span>
@@ -335,6 +366,11 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     this pack and its options.
                   </p>
                 )}
+                {zip.isError && (
+                  <p role="alert" className="text-sm text-destructive" data-testid="export-zip-error">
+                    Could not download the ZIP: {(zip.error as Error).message}
+                  </p>
+                )}
                 {cancel.isError && (
                   <p role="alert" className="text-sm text-destructive">Could not cancel: {(cancel.error as Error).message}</p>
                 )}
@@ -346,10 +382,8 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     </Button>
                   )}
                   {status.data?.status === "succeeded" && status.data.files.length > 0 && (
-                    <Button asChild>
-                      <a href={`/api/exports/${packageId}/archive`} download data-testid="export-zip">
-                        Download ZIP
-                      </a>
+                    <Button disabled={zip.isPending} onClick={() => zip.mutate()} data-testid="export-zip">
+                      {zip.isPending ? "Preparing ZIP…" : zip.isError ? "Retry ZIP" : "Download ZIP"}
                     </Button>
                   )}
                   {cancelled && (

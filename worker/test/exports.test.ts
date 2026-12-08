@@ -16,7 +16,8 @@ import { SCHEDULE_HEADER } from "../services/export/contributors";
 import { EXPORT_TARGETS } from "../services/export/targets";
 import { writeSchedule } from "../services/export/contributors";
 import { exportScene, drawingOptions } from "../services/export/options";
-import { crc32, zipSize, zipStream } from "../lib/zip";
+import { crc32, zipSize, zipStream, ZipEntryNameError } from "../lib/zip";
+import { fileStem } from "../services/export/paths";
 import { unzipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import { stagePlanPdf, stagePlanShapes } from "../../shared/export/plans";
@@ -613,6 +614,55 @@ describe("Download ZIP", () => {
     const empty = new Uint8Array(await new Response(zipStream([])).arrayBuffer());
     expect(empty.byteLength).toBe(zipSize([]));
     expect(unzipSync(empty)).toEqual({});
+  });
+});
+
+describe("ZIP entry names", () => {
+  it("never lets an object id escape the folder the ZIP is unpacked into", async () => {
+    const evil = "../../../../tmp/evil";
+    const key = `users/${user.id}/models/job-evil.glb`;
+    await env.BUCKET.put(key, new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+    const res = await writeScene(
+      env,
+      user.id,
+      scene.id,
+      { baseRevision: scene.revision, ops: [{ type: "add", object: object(evil, 8, { group: "props", asset: key }) }] },
+      "test",
+      "generated asset",
+    );
+    expect(res.status).toBe(200);
+    scene = await current();
+    const id = await createPackage("engine");
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const s = (await (await status(id)).json()) as { status: string; files: { path: string; url: string }[] };
+    expect(s.status).toBe("succeeded");
+    const stem = fileStem(evil);
+    expect(stem).not.toContain("/");
+    expect(s.files.map((f) => f.path)).toContain(`models/${stem}.glb`);
+    // The renamed mesh is still the object's own bytes, and the manifest points at it.
+    const mesh = s.files.find((f) => f.path === `models/${stem}.glb`)!;
+    expect(new Uint8Array(await (await requestAs(user, mesh.url)).arrayBuffer())).toEqual(
+      new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]),
+    );
+    const archive = await requestAs(user, `/api/exports/${id}/archive`);
+    expect(archive.status).toBe(200);
+    const names = centralDirectory(new Uint8Array(await archive.arrayBuffer())).map((r) => r.name);
+    for (const name of names) expect(name.split("/")).not.toContain("..");
+    expect(names).toContain(`models/${stem}.glb`);
+  });
+
+  it("keeps ordinary ids unchanged and distinct unsafe ids apart", () => {
+    expect(fileStem("chair")).toBe("chair");
+    expect(fileStem("3f2a-9c.b_1")).toBe("3f2a-9c.b_1");
+    expect(fileStem("a/b")).not.toBe(fileStem("a\\b"));
+    expect(fileStem("a/b")).not.toBe("a_b");
+    for (const id of ["..", "a\\b", "x%2Fy", "c:d", "q?#"]) expect(fileStem(id)).not.toMatch(/[\/\\%?#:]|^\.\.?$/);
+  });
+
+  it("refuses an unsafe entry name instead of writing a bad archive", () => {
+    for (const name of ["../x", "a/../b", "/abs", "a\\b", "C:/x", "a//b", "./a", "a/", "nul\0"])
+      expect(() => zipSize([{ name, size: 1 }]), name).toThrow(ZipEntryNameError);
+    expect(zipSize([{ name: "models/chair.glb", size: 1 }])).toBeGreaterThan(0);
   });
 });
 

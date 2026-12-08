@@ -17,7 +17,7 @@ Workers AI model, creates a generation job, or spends credits.
 | `GET /api/exports/:id` | Status (queued, running, succeeded, failed, cancelled), error, and each file with its status and download URL. |
 | `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. |
 | `POST /api/exports/:id/cancel` | Cancels a queued or running package (#160). Owner only (404 otherwise); 409 once it has succeeded or failed; repeating it is harmless. |
-| `GET /api/exports/:id/archive` | One store-only ZIP of a succeeded package's written files, paths unchanged, streamed from R2 one file at a time with a Content-Length (#160). Owner only (404 otherwise); 409 before the package succeeds. Per-file delivery stays. |
+| `GET /api/exports/:id/archive` | One store-only ZIP of a succeeded package's written files, paths unchanged, streamed from R2 one file at a time with a Content-Length (#160). Owner only (404 otherwise); 409 before the package succeeds; 413 past ZIP32 limits; 422 for an entry name that could escape the unzip folder (`..`, `\`, absolute). Per-file delivery stays. |
 
 `kind` is `previs`, `stage`, `engine` or `bim`; `options.target` (`ue5`,
 `unity6`, `godot4`) applies to the Engine pack. `options.takeId` exports a
@@ -56,7 +56,20 @@ every message of a cancelled package, refuses to start a file once the package
 is cancelled, and deletes an object whose write finished after the cancel.
 Files written earlier stay downloadable. A cancelled package does not move the
 scene to Handed off. In step 3 the dialog offers Cancel export while the
-package runs, then Back (same pack and options) or Export again.
+package runs, then Back (same pack and options) or Export again. The cancel
+is announced once, as a status note, not as an error alert.
+
+### File names and Download ZIP (#160)
+
+Copied-mesh paths (`models/`, `engine/lods/`, `previs/world/`) are built from
+object ids through `fileStem` (`worker/services/export/paths.ts`). An ordinary
+id is used unchanged; an id holding `/`, `\`, a control character or one of
+`<>:"|?*%#` (or that is `.`/`..`) has those characters replaced with `_` and an
+8-hex hash of the full id appended, so no path can climb out of the folder a
+ZIP is unpacked into. The ZIP writer also refuses any unsafe entry name.
+Download ZIP is a button: it requests the archive first and shows a refusal
+(413, 404 for a file no longer stored, 422) as an alert with Retry ZIP; once
+accepted it hands the URL to the browser so the download streams.
 
 ## Queue
 

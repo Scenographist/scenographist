@@ -251,6 +251,9 @@ it("cancels a running package from step 3 and keeps the pack and its options", a
   expect(screen.getByTestId("export-progress").textContent).toBe("1 of 2 files written · cancelled");
   expect(screen.queryByRole("button", { name: "Cancel export" })).toBeNull();
   expect(screen.queryByTestId("export-zip")).toBeNull();
+  // The cancel is announced once, as status, not as an error alert.
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("export-status").textContent).not.toContain("Cancelled by its owner.");
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   await screen.findByTestId("export-file-tree");
   expect((screen.getByLabelText("Paper") as HTMLSelectElement).value).toBe("A3");
@@ -258,16 +261,60 @@ it("cancels a running package from step 3 and keeps the pack and its options", a
 });
 
 it("offers one Download ZIP for a succeeded package beside the per-file links", async () => {
+  const calls: string[] = [];
+  setup((url) => {
+    calls.push(url);
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    if (url.endsWith("/archive")) return new Response(new Uint8Array([0x50, 0x4b]), { headers: { "Content-Type": "application/zip" } });
+    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+  });
+  const clicked: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.getAttribute("href")!);
+  });
+  try {
+    fireEvent.click(screen.getByTestId("pack-stage"));
+    await screen.findByTestId("export-file-tree");
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    const zip = await screen.findByRole("button", { name: "Download ZIP" });
+    expect(screen.getByRole("link", { name: "stage/a.dxf" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel export" })).toBeNull();
+    fireEvent.click(zip);
+    await waitFor(() => expect(clicked).toEqual(["/api/exports/package-1/archive"]));
+    expect(calls).toContain("/api/exports/package-1/archive");
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    click.mockRestore();
+  }
+});
+
+it("shows a refused ZIP with the server's message and retries it", async () => {
+  let archiveReads = 0;
   setup((url) => {
     if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
     if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
-    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+    if (url.endsWith("/archive")) {
+      archiveReads++;
+      return Response.json({ error: "The package is too large for one ZIP; download the files one by one." }, { status: 413 });
+    }
+    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded")] });
   });
-  fireEvent.click(screen.getByTestId("pack-stage"));
-  await screen.findByTestId("export-file-tree");
-  fireEvent.click(screen.getByRole("button", { name: "Export" }));
-  const zip = await screen.findByRole("link", { name: "Download ZIP" });
-  expect(zip.getAttribute("href")).toBe("/api/exports/package-1/archive");
-  expect(screen.getByRole("link", { name: "stage/a.dxf" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Cancel export" })).toBeNull();
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByTestId("pack-stage"));
+    await screen.findByTestId("export-file-tree");
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+    const alert = await screen.findByTestId("export-zip-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("The package is too large for one ZIP; download the files one by one.");
+    expect(click).not.toHaveBeenCalled();
+    const retry = screen.getByRole("button", { name: "Retry ZIP" });
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(retry);
+    await waitFor(() => expect(archiveReads).toBe(2));
+  } finally {
+    click.mockRestore();
+  }
 });

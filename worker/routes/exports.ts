@@ -23,7 +23,7 @@ import { contentType } from "../services/export/handler";
 import type { QueueBody } from "../queue";
 import { ownedTake } from "../services/takes";
 import { exportScene, optionWarnings, packOptionFields } from "../services/export/options";
-import { zipSize, zipStream, ZipTooLargeError, type ZipEntry } from "../lib/zip";
+import { zipSize, zipStream, ZipTooLargeError, ZipEntryNameError, type ZipEntry } from "../lib/zip";
 import { CANCELLED_FILE, CANCELLED_PACKAGE } from "../services/export/handler";
 
 export const exportRequestSchema = z
@@ -196,6 +196,7 @@ exportsApp.get("/api/exports/:id/archive", async (c) => {
     length = zipSize(entries);
   } catch (error) {
     if (error instanceof ZipTooLargeError) throw new ApiError(413, `${error.message}; download the files one by one.`);
+    if (error instanceof ZipEntryNameError) throw new ApiError(422, `${error.message}; download the files one by one.`);
     throw error;
   }
   const headers = new Headers();

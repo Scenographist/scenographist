@@ -5,7 +5,8 @@
  * end a central directory with the same values. Sizes are declared up front
  * so the response can carry a Content-Length; an entry whose stream yields a
  * different number of bytes fails the stream rather than write a bad archive.
- * No ZIP64: a package over 4 GiB or 65,535 files is refused by zipSize.
+ * No ZIP64: a package over 4 GiB or 65,535 files is refused by zipSize, as
+ * is any entry name that could escape the extraction folder.
  */
 
 const TABLE = (() => {
@@ -41,12 +42,29 @@ const FLAGS = 0x0808; // bit 3: sizes in the data descriptor; bit 11: UTF-8 name
 const MAX = 0xffffffff;
 
 export class ZipTooLargeError extends Error {}
+export class ZipEntryNameError extends Error {}
+
+/**
+ * Refuse a name an extractor could write outside its folder (zip-slip): an
+ * absolute or drive path, a backslash, a NUL or control character, or an
+ * empty, `.` or `..` segment.
+ */
+export function assertSafeEntryName(name: string): void {
+  const bad =
+    name.length === 0 ||
+    name.startsWith("/") ||
+    /[\\\x00-\x1f\x7f]/.test(name) ||
+    /^[A-Za-z]:/.test(name) ||
+    name.split("/").some((s) => s === "" || s === "." || s === "..");
+  if (bad) throw new ZipEntryNameError(`Unsafe file name in the package: ${JSON.stringify(name)}`);
+}
 
 /** Total archive length for these entries. Throws ZipTooLargeError past ZIP32 limits. */
 export function zipSize(entries: Pick<ZipEntry, "name" | "size">[]): number {
   if (entries.length > 0xffff) throw new ZipTooLargeError("Too many files for one ZIP");
   let total = END;
   for (const e of entries) {
+    assertSafeEntryName(e.name);
     const n = new TextEncoder().encode(e.name).length;
     if (e.size > MAX) throw new ZipTooLargeError(`${e.name} is too large for a ZIP`);
     total += LOCAL + n + e.size + DESCRIPTOR + CENTRAL + n;
