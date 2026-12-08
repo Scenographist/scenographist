@@ -19,6 +19,8 @@ export default defineConfig({
         ]
       : []),
   ],
+  // Portable lens modules load outside the app scan; avoid a late optimizer reload.
+  optimizeDeps: { include: ["polygon-clipping"] },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
