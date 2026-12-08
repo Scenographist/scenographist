@@ -261,15 +261,9 @@ export class SceneGraph implements DurableObject {
           target.asset.includes("..")
         )
           throw new ApiError(400, "Asset must belong to the scene owner");
-        if (op.type === "set asset" || op.type === "add") {
-          const generated = await this.env.DB.prepare(
-            "SELECT id FROM generation_jobs WHERE user_id=? AND (r2_key=? OR instr(output_keys, ?) > 0) LIMIT 1",
-          )
-            .bind(identity.userId, target.asset, JSON.stringify(target.asset))
-            .first();
-          if (generated || origin !== "drawn")
-            target.provenance = "visual only";
-        }
+        // An uploaded/external mesh has no verified dimensional provenance.
+        // A measured envelope does not certify the mesh placed inside it.
+        target.provenance = "visual only";
       }
       if (target.kind === "world") {
         // A world is never metre-true, whoever wrote it (#12).
@@ -287,6 +281,14 @@ export class SceneGraph implements DurableObject {
     // A part is a region of its parent's mesh (#23), so it can never be more
     // exact than the parent: parts of a generated object are visual only,
     // however they were drawn, and follow the parent when it is regenerated.
+    // Repair older asset-backed "exact" labels on the next committed revision,
+    // including untouched parents before deriving their mesh parts' labels.
+    for (const object of next.objects) {
+      if (object.asset && object.provenance !== "visual only") {
+        object.provenance = "visual only";
+        provenance[object.id] = "visual only";
+      }
+    }
     const objectsById = new Map(next.objects.map((object) => [object.id, object]));
     for (const part of next.objects) {
       if (part.kind !== "part" || part.provenance === "visual only") continue;

@@ -230,8 +230,9 @@ describe("apply and undo", () => {
     expect(entry.ops.map((o) => o.type)).toEqual(["move", "set material"]);
   });
 
-  it("tags an added primitive exact, keeps tags on moves and ignores client provenance", async () => {
+  it("keeps authored primitives exact and imported meshes visual only across command moves", async () => {
     await edit(user, scene.id, [{ type: "set asset", id: "platform-a", asset: `users/${user.id}/models/a.glb` }]);
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "platform-a")!.provenance).toBe("visual only");
     const res = await apply([
       { tool: "add", input: { id: "col", kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } } },
       { tool: "move", input: { id: "platform-a", position: { x: -7, y: 0.5, z: 4 } } },
@@ -239,7 +240,7 @@ describe("apply and undo", () => {
     expect(res.status).toBe(201);
     const after = await getScene(user, scene.id);
     expect(after.objects.find((o) => o.id === "col")!.provenance).toBe("exact");
-    expect(after.objects.find((o) => o.id === "platform-a")!.provenance).toBe("exact");
+    expect(after.objects.find((o) => o.id === "platform-a")!.provenance).toBe("visual only");
     expect((await apply([{ tool: "move", input: { id: "truss", position: { x: 0, y: 8, z: 0 }, provenance: "exact" } }])).status).toBe(400);
   });
 
