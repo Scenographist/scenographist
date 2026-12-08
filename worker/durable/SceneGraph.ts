@@ -301,6 +301,15 @@ export class SceneGraph implements DurableObject {
           if (typeof key === "string" && (!key.startsWith(`users/${identity.userId}/`) || key.includes("..")))
             throw new ApiError(400, "World files must belong to the scene owner");
         }
+        // The provider's ground offset is the generation pipeline's to write
+        // (#162): a user's params edit keeps the stored value, so "Align
+        // ground" can always restore it.
+        const before = scene.objects.find((o) => o.id === target.id);
+        if (op.type === "set params" && before?.kind === "world" && (source === "http" || source === "socket")) {
+          const stored = (before.params as Record<string, unknown>).providerGroundOffset;
+          if (stored === undefined) delete params.providerGroundOffset;
+          else params.providerGroundOffset = stored;
+        }
       }
       // Editing a generated mesh's size never silently certifies its geometry.
       provenance[target.id] = target.provenance;

@@ -10,7 +10,7 @@ import { createScene, getScene } from "./scene-fixtures";
 import { overrideProvider } from "../services/providers";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { plyPointCount, splatPointCount, spzPointCount, storedPointCount } from "../services/splatHeader";
-import { defaultWorldParams, newWorldObject, worldFrame } from "../../shared/world";
+import { defaultWorldParams, newWorldObject, worldFrame, worldParamsSchema } from "../../shared/world";
 import type { Scene, SceneObject } from "../../shared/scene";
 import type { GenerationJob } from "../../shared/dress";
 
@@ -126,9 +126,10 @@ it("stores the World API's metric scale and ground offset, and the file's point 
     pointCount: 1_234_567,
     metricScale: 1.8,
     groundOffset: -0.6,
+    providerGroundOffset: -0.6,
     flipY: true,
   });
-  expect(worldFrame(node.params)).toEqual({ scale: 1.8, groundOffset: -0.6, flipX: Math.PI });
+  expect(worldFrame(node.params)).toEqual({ scale: 1.8, groundOffset: -0.6, flipX: Math.PI, yaw: 0 });
   const accountingKey = `users/${user.id}/worlds/${node.id}/${job.id}/accounting.json`;
   const accounting = await env.BUCKET.get(accountingKey);
   expect(await accounting!.json()).toMatchObject({ providerCredits: 1580, unit: "World API credits" });
@@ -143,7 +144,8 @@ it("ignores missing or absurd semantics instead of guessing", async () => {
   const { node } = await generateFinal();
   expect(node.params.metricScale).toBeNull();
   expect(node.params.groundOffset).toBeNull();
-  expect(worldFrame(node.params)).toEqual({ scale: 1, groundOffset: 0, flipX: Math.PI });
+  expect(node.params.providerGroundOffset).toBeNull();
+  expect(worldFrame(node.params)).toEqual({ scale: 1, groundOffset: 0, flipX: Math.PI, yaw: 0 });
 });
 
 it("counts a scan's points from its header over the client's number, and keeps flipY off when asked", async () => {
@@ -168,5 +170,51 @@ it("accepts a world stored before the placement fields, and the Outliner's added
   const node = ((await res.json()) as Scene).objects.find((o) => o.id === "world-old")!;
   expect(node.provenance).toBe("visual only");
   expect(node.params).not.toHaveProperty("metricScale");
-  expect(worldFrame(node.params as never)).toEqual({ scale: 1, groundOffset: 0, flipX: Math.PI });
+  expect(worldFrame(node.params as never)).toEqual({ scale: 1, groundOffset: 0, flipX: Math.PI, yaw: 0 });
+});
+
+it("loads a world saved before yaw with yaw 0 and its offset unchanged, and validates yaw (#162)", async () => {
+  // Stored before #162: a ground offset, no yaw, no providerGroundOffset.
+  const legacyParams = defaultWorldParams({ state: "succeeded", groundOffset: -0.42, metricScale: 1.5 });
+  expect(worldParamsSchema.parse(legacyParams)).toEqual(legacyParams);
+  const legacy = newWorldObject("world-legacy", scene.bounds, "Legacy", legacyParams);
+  const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [{ type: "add", object: legacy }] }));
+  expect(res.status).toBe(200);
+  const node = (await getScene(user, scene.id)).objects.find((o) => o.id === "world-legacy")!;
+  expect(node.params).not.toHaveProperty("yaw");
+  expect(node.params).not.toHaveProperty("providerGroundOffset");
+  expect(worldFrame(node.params as never)).toEqual({ scale: 1.5, groundOffset: -0.42, flipX: Math.PI, yaw: 0 });
+  const revision = (await getScene(user, scene.id)).revision;
+  for (const yaw of [400, -361, "90"]) {
+    const bad = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: revision, ops: [{ type: "set params", id: node.id, params: { ...node.params, yaw } }] }));
+    expect(bad.status).toBe(400);
+  }
+  const ok = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: revision, ops: [{ type: "set params", id: node.id, params: { ...node.params, yaw: 90 } }] }));
+  expect(ok.status).toBe(200);
+  expect(worldFrame((await getScene(user, scene.id)).objects.find((o) => o.id === node.id)!.params as never).yaw).toBeCloseTo(Math.PI / 2);
+});
+
+it("keeps the provider's ground offset through user edits, so Align ground restores it (#162)", async () => {
+  semantics = { metric_scale_factor: 1, ground_plane_offset: -0.42 };
+  const { node } = await generateFinal();
+  expect(node.params).toMatchObject({ groundOffset: -0.42, providerGroundOffset: -0.42 });
+  const edit = async (change: Record<string, unknown>) => {
+    const current = await getScene(user, scene.id);
+    const target = current.objects.find((o) => o.id === node.id)!;
+    const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", {
+      baseRevision: current.revision,
+      ops: [{ type: "set params", id: node.id, params: { ...target.params, ...change } }],
+    }));
+    expect(res.status).toBe(200);
+    return (await getScene(user, scene.id)).objects.find((o) => o.id === node.id)!.params as typeof node.params;
+  };
+  // The user edits the ground offset and also tries to overwrite the provider value.
+  let params = await edit({ groundOffset: 0.3, providerGroundOffset: 5, yaw: 90 });
+  expect(params).toMatchObject({ groundOffset: 0.3, providerGroundOffset: -0.42, yaw: 90 });
+  params = await edit({ providerGroundOffset: null });
+  expect(params.providerGroundOffset).toBe(-0.42);
+  // Align ground: the client writes the stored provider value back.
+  params = await edit({ groundOffset: params.providerGroundOffset });
+  expect(params.groundOffset).toBe(-0.42);
+  expect(worldFrame(params)).toEqual({ scale: 1, groundOffset: -0.42, flipX: Math.PI, yaw: Math.PI / 2 });
 });
