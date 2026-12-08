@@ -37,21 +37,24 @@ metre-true. The adapter now stores `metricScale` and `groundOffset` from
 `assets.splats.semantics_metadata`. Out-of-range values are dropped rather than
 guessed. `flipY: true` is also stored.
 
-`worldFrameGroup` builds one group for each world. It sets the floor at the scene
-floor plus the ground offset, applies uniform scale by the metric scale, and
-rotates 180° about X when `flipY` is set. The splat and the collider are both
-children of this group, so the collider wireframe lines up with the splat.
+`worldFrameGroup` applies uniform metric scale, subtracts the ground offset in
+raw coordinates and then rotates 180° about X when `flipY` is set. This makes the
+translation positive with the flip on and negative with it off. The splat and
+collider share this transform; actual provider collider alignment remains an
+external acceptance check.
 
 These fields are optional in the params schema, so worlds stored earlier stay
 valid; they read as scale 1, offset 0 and flip on.
 
-**Source of the convention.** The World API reference could not be read, because
-docs.worldlabs.ai is blocked from the build container. The convention comes from
-two public integrations: image-blaster's `SplatRenderer`/`WorldCollider`
-(three.js and Spark: group `position=[0, ground_plane_offset, 0]`,
-`rotation=[π,0,0]`, `scale=metric_scale_factor`) and Mixar's Blender importer
-(180° about X for Marble SPZ). Check it against a real World API world when the
-key is set.
+**Primary convention verified on 2026-12-08.** The [official third-party rendering
+guide](https://docs.worldlabs.ai/api/rendering-spz) specifies centre × metric scale,
+then y minus ground offset, then renderer-axis conversion; linear Gaussian sizes
+receive scale only. Spark handles decoded linear sizes before the shared group
+transform. Earlier integrations informed the original implementation while the
+primary page was inaccessible; this audit supersedes that source limitation.
+A new regression reproduced a 0.6 m ground error with flip off, scale 2 and offset
+0.3 m. Both flip settings now match the documented formula. No live provider
+output is substituted by this analytic test.
 
 ## Clip box
 

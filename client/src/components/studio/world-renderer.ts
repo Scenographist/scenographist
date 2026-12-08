@@ -76,14 +76,16 @@ export function layoutFor(width: number): WorldLayout {
 
 /**
  * The group that places a world's splat and collider in scene metres: floor at
- * the scene floor plus the World API's ground offset, scaled by its metric
- * scale, and turned upright (180° about X) for y-down files. The splat and the
+ * the scene floor after metric scale and raw ground alignment, then turned
+ * upright (180° about X) for y-down files. The splat and the
  * collider share it, so the collider wireframe lines up with the splat.
  */
 export function worldFrameGroup(object: Pick<SceneObject, "size" | "params">) {
   const frame = worldFrame(object.params as WorldParams);
   const group = new THREE.Group();
-  group.position.y = -object.size.height / 2 + frame.groundOffset;
+  // Subtract the raw-frame ground offset before the optional X flip.
+  const groundY = frame.flipX === 0 ? -frame.groundOffset : frame.groundOffset;
+  group.position.y = -object.size.height / 2 + groundY;
   group.rotation.x = frame.flipX;
   group.scale.setScalar(frame.scale);
   group.userData.worldFrame = true;

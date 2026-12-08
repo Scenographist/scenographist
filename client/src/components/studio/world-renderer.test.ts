@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { SceneObject } from "@shared/scene";
 import { newWorldObject } from "@shared/world";
-import { mountWorld } from "./world-renderer";
+import { mountWorld, worldFrameGroup } from "./world-renderer";
 
 const spark = vi.hoisted(() => ({
   renderers: [] as Array<{ dispose: ReturnType<typeof vi.fn>; lodSplatCount: number }>,
@@ -227,4 +227,21 @@ it("skips LOD builds within budget and reports LOD readiness without a false zer
   await vi.waitFor(() => expect(c.options.note).toHaveBeenCalledWith("large: splats loaded · LOD ready (1,000,000 source points)"));
   expect(c.options.note).not.toHaveBeenCalledWith(expect.stringContaining("0 splats loaded"));
   release();
+});
+
+it("applies the documented metric ground alignment before optional renderer-axis conversion", () => {
+  // Official raw→metric: centre*scale, then y-=ground_plane_offset;
+  // Three.js axis conversion is applied only afterwards.
+  for (const flipY of [false, true]) {
+    const o = object("metric-ground");
+    o.params = { ...o.params, metricScale: 2, groundOffset: .3, flipY };
+    const root = new THREE.Group(); root.position.y = o.size.height / 2;
+    const frame = worldFrameGroup(o); root.add(frame); root.updateMatrixWorld(true);
+    for (const y of [.15, 1]) {
+      const expected = new THREE.Vector3(2, y * 2 - .3, -4);
+      if (flipY) expected.applyAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+      const actual = new THREE.Vector3(1, y, -2).applyMatrix4(frame.matrixWorld);
+      expect(actual.distanceTo(expected)).toBeLessThan(1e-8);
+    }
+  }
 });
