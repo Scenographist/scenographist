@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
@@ -80,4 +80,37 @@ it("shows the price before the call, then a failed state that retries the stored
   fireEvent.click(screen.getByTestId("button-retry-breakdown"));
   await waitFor(() => expect(calls).toContain(`POST /api/breakdowns/${failed.id}/retry`));
   expect(await screen.findByText(/extracting scene elements/)).toBeTruthy();
+});
+
+it("rejects unsupported and oversized reference batches before uploading any file", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input); calls.push(path);
+    return new Response(JSON.stringify(path.includes("/price") ? price : []), {headers:{"Content-Type":"application/json"}});
+  }));
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({projectId:"upload-fixture"}));
+  const field = screen.getByLabelText(/Reference images/);
+  expect(field.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
+  fireEvent.change(field,{target:{files:[new File(["png"],"good.png",{type:"image/png"}),new File(["GIF89a"],"bad.gif",{type:"image/gif"})]}});
+  expect((await screen.findByRole("alert")).textContent).toContain("PNG, JPEG or WebP");
+  fireEvent.change(field,{target:{files:[new File([new Uint8Array(5*1024*1024+1)],"large.png",{type:"image/png"})]}});
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("at most 5 MB"));
+  expect(calls.some(path => path.includes("/api/assets"))).toBe(false);
+});
+it("keeps source attribution highlighted for keyboard focus and clears it on leaving the row", async () => {
+  const phrase="circular stage", start=failed.brief.indexOf(phrase);
+  const draft={...failed,id:"source-fixture",status:"draft",rows:[{element:"Stage",type:"set",quantity:1,size:{width:3,depth:2,height:1},material:"wood",sourcePhrase:phrase,source:{start,end:start+phrase.length},assumed:false}]};
+  vi.stubGlobal("fetch",vi.fn(async (input:RequestInfo|URL) => new Response(JSON.stringify(String(input).includes("/price") ? price : String(input).endsWith("/api/breakdowns") ? draft : []),{headers:{"Content-Type":"application/json"}})));
+  const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({projectId:"source-fixture",brief:failed.brief,startBreakdown:true}));
+  const element=await screen.findByLabelText("Element 1"), row=element.closest("tr")!;
+  fireEvent.focus(element);
+  expect(within(screen.getByRole("region",{name:"Brief source"})).getByText(phrase).tagName).toBe("MARK");
+  act(() => element.focus()); fireEvent.mouseLeave(row);
+  expect(screen.getByRole("region",{name:"Brief source"}).querySelector("mark")?.textContent).toBe(phrase);
+  fireEvent.blur(element,{relatedTarget:screen.getByLabelText("Performers")});
+  expect(screen.getByRole("region",{name:"Brief source"}).querySelector("mark")).toBeNull();
 });
