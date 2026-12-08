@@ -30,7 +30,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
-import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView } from "./common";
+import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
 
 const fixtureDefaults: Record<FixtureParams["type"], { beamAngle: number; colour: string; mode: string }> = {
   profile: { beamAngle: 26, colour: "#fff1d6", mode: "1ch" },
@@ -208,7 +208,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           return (
             <g key={b.id} onDragOver={(e) => e.preventDefault()} onDrop={(e) => dropOnBar(b, e)} onClick={(e) => (e.stopPropagation(), onSelect(b.id, e.shiftKey))}>
               <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke="transparent" strokeWidth={0.6} />
-              <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke={selected.includes(b.id) ? "#6ee7b7" : "currentColor"} strokeWidth={0.08} />
+              <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke="currentColor" style={selected.includes(b.id) ? selectedStroke : undefined} strokeWidth={0.08} />
               <text x={a.x - 0.2} y={a.z - 0.2} fontSize={0.4} fill="currentColor" textAnchor="end">{(b.params as LightingPositionParams).label}</text>
             </g>
           );
@@ -217,7 +217,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           const p = f.params as FixtureParams;
           return (
             <g key={f.id} onClick={(e) => (e.stopPropagation(), onSelect(f.id, e.shiftKey))}>
-              <circle cx={f.position.x} cy={f.position.z} r={0.2} fill={p.colour} stroke={selected.includes(f.id) ? "#6ee7b7" : "#000"} strokeWidth={0.05} />
+              <circle cx={f.position.x} cy={f.position.z} r={0.2} fill={p.colour} stroke="#000" style={selected.includes(f.id) ? selectedStroke : undefined} strokeWidth={0.05} />
               <text x={f.position.x} y={f.position.z + 0.55} fontSize={0.32} textAnchor="middle" fill="currentColor">{p.channel}</text>
             </g>
           );
@@ -238,7 +238,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
                 const set = (patchParams: Partial<FixtureParams>) => onEdit([{ type: "set params", id: f.id, params: { ...fp, ...patchParams } }]);
                 const cell = "w-full bg-transparent border-b border-transparent focus:border-border px-0.5";
                 return (
-                  <tr key={r.id} className={selected.includes(r.id) ? "text-primary" : ""} onClick={() => onSelect(r.id, false)}>
+                  <tr key={r.id} className={selected.includes(r.id) ? "bg-primary/10 text-primary" : ""} onClick={() => onSelect(r.id, false)}>
                     <td>
                       <input key={r.channel} aria-label={`Channel of ${r.fixture}`} className={`${cell} w-10`} defaultValue={r.channel} disabled={disabled}
                         onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v > 0 && v !== fp.channel) set({ channel: v }); }} />
