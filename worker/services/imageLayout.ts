@@ -58,7 +58,6 @@ export function parseLayoutResult(raw: unknown):
   };
 }
 
-const round = (v: number) => Math.round(v * 1000) / 1000;
 
 export function layoutObjectId(jobId: string, sourceId: string) {
   return `img-${jobId.replace(/[^A-Za-z0-9]/g, "").slice(-8)}-${sourceId}`.slice(0, 100);
@@ -81,14 +80,14 @@ export function layoutAddOp(
       kind: "box",
       params: {},
       position: {
-        x: round(o.centre.x * scale),
-        y: round(o.centre.y * scale),
-        z: round(o.centre.z * scale),
+        x: o.centre.x * scale,
+        y: o.centre.y * scale,
+        z: o.centre.z * scale,
       },
       size: {
-        width: round(o.size.width * scale),
-        depth: round(o.size.depth * scale),
-        height: round(o.size.height * scale),
+        width: o.size.width * scale,
+        depth: o.size.depth * scale,
+        height: o.size.height * scale,
       },
       rotation: { ...o.rotation },
       // #31: a reconstructed object carries its own mesh, as a draft.

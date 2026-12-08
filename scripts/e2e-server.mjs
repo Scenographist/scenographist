@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -11,6 +11,12 @@ if (!Number.isInteger(port) || port < 1024 || port > 65534) throw new Error('SCE
 const temporary = await mkdtemp(join(tmpdir(), 'scenographist-e2e-'));
 const configPath = join(temporary, 'wrangler.toml');
 const statePath = join(temporary, 'state');
+// Allows opt-in >25 MB original-provider fixtures to be staged with Wrangler's
+// LOCAL R2 command, matching the generation result storage path. This is never
+// a production route and does not relax the generic upload limit.
+await mkdir(join(root, '.wrangler'), { recursive: true });
+const runtimePath = join(root, '.wrangler/e2e-runtime.json');
+await writeFile(runtimePath, JSON.stringify({ configPath, statePath }));
 let config = await readFile(join(root, 'wrangler.toml'), 'utf8');
 config = config
   .replace(/\[ai\]\s*\nbinding = "AI"\s*\n/, '')
@@ -28,4 +34,5 @@ const server = spawn(process.execPath, [wrangler, 'dev', '--local', '--config', 
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));
 const code = await new Promise((resolve) => server.once('exit', resolve));
 await rm(temporary, { recursive: true, force: true });
+await rm(runtimePath, { force: true });
 process.exit(code ?? 0);

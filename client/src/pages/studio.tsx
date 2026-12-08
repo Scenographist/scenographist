@@ -26,7 +26,8 @@ import { newWorldObject } from "@shared/world";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
-import { formatLength } from "@/lib/units";
+import { formatLength, setDisplayUnits, useDisplayUnits } from "@/lib/units";
+import { archSettings } from "@shared/lens/arch/schema";
 import { registerFromImagePanel } from "@/components/studio/from-image";
 import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
@@ -160,6 +161,14 @@ export default function Studio() {
     enabled: dockOpen && dock === "Outputs",
   });
   const scene = query.data;
+  // #18: the scene's display units (set in the architecture lens) reach every
+  // length shown in Studio: header, Inspector, viewport readouts and panels.
+  const sceneUnits = scene ? archSettings(scene).units : "metric";
+  useDisplayUnits();
+  useEffect(() => {
+    setDisplayUnits(sceneUnits);
+  }, [sceneUnits]);
+  useEffect(() => () => setDisplayUnits("metric"), []);
   useEffect(() => {
     setSelected([]);
     setIsolated(null);

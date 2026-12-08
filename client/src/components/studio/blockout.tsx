@@ -28,7 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { registerShortcut } from "@/lib/shortcuts";
-import { formatLength } from "@/lib/units";
+import { formatArea, formatLength } from "@/lib/units";
 import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 
 const toolKeys: Record<BlockoutKind, string> = {
@@ -208,7 +208,7 @@ export function BlockoutFooter({
     >
       <span>
         Footprint{" "}
-        <strong>{footprintArea(scene.objects).toFixed(1)} m²</strong>
+        <strong>{formatArea(footprintArea(scene.objects))}</strong>
       </span>
       <span>
         Tallest <strong>{formatLength(tallestPoint(scene.objects))}</strong>
