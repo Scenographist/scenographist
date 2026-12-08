@@ -32,11 +32,14 @@ import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
+import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazy(() => import("@/pages/studio"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 const ReviewPage = lazy(() => import("@/pages/review"));
+// Operations console (#129): loaded only when /admin is opened.
+const AdminPage = lazy(() => import("@/pages/admin"));
 
 interface HeaderActions {
   title?: string;
@@ -113,6 +116,17 @@ function Router() {
         <Route path="/tasks" component={TasksPage} />
         <Route path="/voice" component={VoicePage} />
         <Route path="/draw" component={DrawPage} />
+        <Route path="/admin/*?">
+          <Suspense
+            fallback={
+              <div role="status" className="p-8">
+                Loading Operations…
+              </div>
+            }
+          >
+            <AdminPage />
+          </Suspense>
+        </Route>
         <Route component={NotFound} />
       </Switch>
     </ErrorBoundary>
@@ -131,6 +145,19 @@ function AuthenticatedApp() {
       }),
     [navigate],
   );
+  // Palette-only, and only for operators; the server still decides access.
+  const { user } = useAuth();
+  const operator = isSuperAdmin(user);
+  useEffect(() => {
+    if (!operator) return;
+    return registerShortcut({
+      id: "admin-open",
+      label: "Open Operations",
+      key: "",
+      run: () => navigate("/admin"),
+      group: "Operations",
+    });
+  }, [operator, navigate]);
   const sidebarStyle = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",

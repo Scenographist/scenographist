@@ -1,0 +1,232 @@
+// Operations console (#129): the response shapes of /api/admin/* and the one
+// fetch helper every console view uses. The server decides access; this file
+// only classifies its answers.
+
+export type SectionStatus = "ok" | "degraded" | "unavailable";
+
+export interface SectionEnvelope<T> {
+  status: SectionStatus;
+  asOf: string;
+  reason: string | null;
+  /** Omitted when the section is unavailable. */
+  data?: T;
+}
+
+export interface ApiData {
+  windowMinutes: number;
+  requests: number;
+  errors5xx: number;
+  errors4xx: number;
+  p50Ms: number | null;
+  maxMs: number | null;
+  byRoute: { route: string; requests: number; errors5xx: number; avgMs: number }[];
+  recentErrors: { correlationId: string; route: string; status: number; at: string }[];
+}
+export interface QueueData {
+  workloads: {
+    workload: string;
+    queued: number;
+    running: number;
+    oldestQueuedSeconds: number | null;
+    failedLast24h: number;
+    succeededLast24h: number;
+  }[];
+}
+export interface ProvidersData {
+  providers: { id: string; configured: boolean; reason: string | null; failedLast24h: number; succeededLast24h: number }[];
+}
+export interface UsageData {
+  users: number;
+  newUsers7d: number;
+  scenes: number;
+  jobsLast24h: number;
+  creditsLast24h: number;
+  creditsLast30d: number;
+  tiers: { concept: number; studio: number; production: number };
+}
+export interface StorageProbe {
+  ok: boolean;
+  latencyMs: number | null;
+}
+export interface StorageData {
+  d1: StorageProbe;
+  r2: StorageProbe;
+}
+export interface ExportsData {
+  failedLast24h: number;
+  succeededLast24h: number;
+  queued: number;
+  oldestQueuedSeconds: number | null;
+  recentFailures: { packageId: string; kind: string; at: string }[];
+}
+export interface AuthData {
+  signInsLast24h: number;
+  failedSignInsLast24h: number;
+  rateLimitedLast24h: number;
+  activeSessions: number;
+}
+export interface ConnectorsData {
+  activeTokens: number;
+  revokedTokens: number;
+  tokensUsedLast24h: number;
+  mcpErrorsLast24h: number | null;
+}
+
+export interface Overview {
+  generatedAt: string;
+  sections: {
+    api?: SectionEnvelope<ApiData>;
+    queue?: SectionEnvelope<QueueData>;
+    providers?: SectionEnvelope<ProvidersData>;
+    usage?: SectionEnvelope<UsageData>;
+    storage?: SectionEnvelope<StorageData>;
+    exports?: SectionEnvelope<ExportsData>;
+    auth?: SectionEnvelope<AuthData>;
+    connectors?: SectionEnvelope<ConnectorsData>;
+  };
+}
+export type SectionKey = keyof Overview["sections"];
+export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors"];
+
+export interface IncidentRef {
+  id: string;
+  kind: string;
+  status: string;
+}
+export interface Incident {
+  correlationId: string;
+  route: string;
+  status: number;
+  at: string;
+  durationMs: number | null;
+  job: IncidentRef | null;
+  export: IncidentRef | null;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  actorUserId: string | null;
+  action: string;
+  target: string | null;
+  reason: string | null;
+  outcome: string;
+  correlationId: string | null;
+}
+export interface AuditPage {
+  entries: AuditEntry[];
+  nextCursor: string | null;
+}
+
+export interface Grant {
+  userId: string;
+  grantedAt: string;
+  grantedBy: string | null;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  reason: string | null;
+}
+export interface GrantList {
+  grants: Grant[];
+}
+
+/**
+ * Why a console request did not produce data.
+ * - denied: the server refused this session (401/403), or the admin routes do
+ *   not exist for it (404 on a collection). Never retried.
+ * - not-found: a single record is missing (incident lookup).
+ * - failed: network error, 5xx or an unreadable body. Offered a Retry.
+ */
+export class AdminRequestError extends Error {
+  constructor(
+    readonly kind: "denied" | "not-found" | "failed",
+    readonly status: number | null,
+    readonly correlationId: string | null,
+  ) {
+    super(`admin request ${kind}${status === null ? "" : ` (${status})`}`);
+    this.name = "AdminRequestError";
+  }
+}
+
+export async function adminGet<T>(
+  url: string,
+  { signal, missing = "denied" }: { signal?: AbortSignal; missing?: "denied" | "not-found" } = {},
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { credentials: "include", signal });
+  } catch {
+    throw new AdminRequestError("failed", null, null);
+  }
+  const correlationId = res.headers.get("x-correlation-id");
+  if (res.status === 401 || res.status === 403) throw new AdminRequestError("denied", res.status, correlationId);
+  if (res.status === 404) throw new AdminRequestError(missing, 404, correlationId);
+  if (!res.ok) {
+    // Error bodies repeat the correlation id; only that field is read.
+    const body = (await res.json().catch(() => null)) as { correlationId?: unknown } | null;
+    const fromBody = typeof body?.correlationId === "string" ? body.correlationId : null;
+    throw new AdminRequestError("failed", res.status, correlationId ?? fromBody);
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new AdminRequestError("failed", res.status, correlationId);
+  }
+}
+
+export const isDenied = (error: unknown) => error instanceof AdminRequestError && error.kind === "denied";
+
+/** The sidebar link and palette command follow this flag; access is still the server's decision. */
+export function isSuperAdmin(user: unknown): boolean {
+  return !!user && typeof user === "object" && (user as { isSuperAdmin?: unknown }).isSuperAdmin === true;
+}
+
+const EMAIL = /[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+/g;
+/**
+ * Server text as the console may show it. The contract carries user ids, never
+ * addresses; anything shaped like an address is withheld all the same.
+ */
+export function safeText(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value !== "string") return "";
+  return value.replace(EMAIL, "[withheld]");
+}
+
+/** A count with thousands separators, or null when the server sent no finite number. */
+export function formatCount(value: unknown): string | null {
+  return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : null;
+}
+
+/** 42 s · 3 min 5 s · 2 h 4 min. */
+export function formatSeconds(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 60)} min`;
+  const minutes = Math.floor((s % 3600) / 60);
+  return minutes ? `${Math.floor(s / 3600)} h ${minutes} min` : `${Math.floor(s / 3600)} h`;
+}
+
+/** Milliseconds since epoch, or null for a missing or unparseable timestamp. */
+export function parseTime(iso: unknown): number | null {
+  if (typeof iso !== "string" || !iso) return null;
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? null : t;
+}
+
+/** 2026-12-08 10:15:00 UTC — one unambiguous form for every operator. */
+export function formatAbsolute(iso: unknown): string | null {
+  const t = parseTime(iso);
+  return t === null ? null : `${new Date(t).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+export function formatAge(ms: number): string {
+  if (ms < 5_000) return "just now";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86_400)} d ago`;
+}
+
+export const STALE_AFTER_MS = 5 * 60_000;
+export const REFRESH_EVERY_MS = 60_000;
