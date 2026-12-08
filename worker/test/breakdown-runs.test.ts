@@ -4,7 +4,7 @@
  * confirmation. The model is injected; Workers AI is not used.
  */
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp } from "../index";
 import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./helpers";
 import type { Breakdown } from "../../shared/breakdown";
@@ -34,6 +34,7 @@ const fixture = {
   missing: [],
 };
 let user: TestUser, projectId: string;
+const pngBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQkAAAAASUVORK5CYII="), c => c.charCodeAt(0));
 const runs: BreakdownRun[] = [];
 let failNext = 0;
 const app = createApp(async (_env, _b, run) => {
@@ -88,7 +89,7 @@ it("prices a breakdown from the price table before any model call", async () => 
 
 it("records the quoted credits and the text model when references are stored only", async () => {
   const key = `users/${user.id}/ref.png`;
-  await env.BUCKET.put(key, new Uint8Array([137, 80, 78, 71]), { httpMetadata: { contentType: "image/png" } });
+  await env.BUCKET.put(key, pngBytes, { httpMetadata: { contentType: "image/png" } });
   const res = await call("/api/breakdowns", json("POST", input([key])));
   expect(res.status).toBe(201);
   const b = (await res.json()) as Breakdown & { price: any };
@@ -102,15 +103,17 @@ it("sends readable reference images to the vision model once its row is confirme
   restore.push(overrideProvider("workersai-vision", { termsStatus: "confirmed", checkedOn: "2026-12-07", doc: "vision" }));
   const png = `users/${user.id}/ref.png`,
     gif = `users/${user.id}/anim.gif`;
-  await env.BUCKET.put(png, new Uint8Array([137, 80, 78, 71]), { httpMetadata: { contentType: "image/png" } });
+  await env.BUCKET.put(png, pngBytes, { httpMetadata: { contentType: "image/png" } });
   await env.BUCKET.put(gif, new Uint8Array([71, 73, 70]), { httpMetadata: { contentType: "image/gif" } });
-  const b = (await (await call("/api/breakdowns", json("POST", input([png, gif])))).json()) as Breakdown;
+  const b = (await (await call("/api/breakdowns", json("POST", input([png])))).json()) as Breakdown;
   expect(b.status).toBe("draft");
   expect(b.modelId).toBe(BREAKDOWN_VISION_MODEL);
   expect(b.quotedCredits).toBe(2);
   expect(runs[0].model).toBe(BREAKDOWN_VISION_MODEL);
-  // The GIF is not a type the model is sent; the PNG goes as a data URI.
-  expect(runs[0].images).toEqual(["data:image/png;base64,iVBORw=="]);
+  // Unsupported GIFs are refused before any run, rather than silently skipped.
+  expect((await call("/api/breakdowns", json("POST", input([gif])))).status).toBe(400);
+  expect(runs).toHaveLength(1);
+  expect(runs[0].images).toEqual([`data:image/png;base64,${btoa(String.fromCharCode(...pngBytes))}`]);
   // Rows from images still carry the assumed tag unless the brief has the phrase.
   expect(b.rows[0].assumed).toBe(false);
 });
@@ -199,4 +202,23 @@ it("finishes an interrupted confirmation whose objects were written", async () =
   const again = (await (await call(`/api/breakdowns/${b.id}/confirm`, json("POST", {}))).json()) as Scene;
   expect(again.id).toBe(scene.id);
   expect(again.objects).toHaveLength(2);
+});
+
+it.each([false, true])("does not let an interrupted model overwrite a recovered retry (failure: %s)", async (staleFailure) => {
+  let finish!: (value: unknown) => void;
+  const delayed = createApp(() => new Promise((resolve, reject) => { finish = value => staleFailure ? reject(new Error("late provider failure")) : resolve(value); }));
+  const pending = delayed.fetch(new Request("https://example.com/api/breakdowns", {
+    ...json("POST", input()), headers: { "Content-Type": "application/json", Cookie: user.cookie },
+  }), env);
+  await vi.waitFor(async () => expect(await env.DB.prepare("SELECT id FROM breakdowns WHERE status='working'").first()).not.toBeNull());
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  const record = await env.DB.prepare("SELECT id FROM breakdowns LIMIT 1").first<{id:string}>();
+  await env.DB.prepare("UPDATE breakdowns SET updated_at=? WHERE id=?").bind(old(), record!.id).run();
+  expect(((await (await call(`/api/breakdowns/${record!.id}`)).json()) as Breakdown).status).toBe("failed");
+  expect((await call(`/api/breakdowns/${record!.id}/retry`, json("POST", {}))).status).toBe(200);
+  finish({ ...fixture, header: { ...fixture.header, mood: "stale result" } });
+  expect((await pending).status).toBe(staleFailure ? 503 : 409);
+  const current = await (await call(`/api/breakdowns/${record!.id}`)).json() as Breakdown;
+  expect(current.status).toBe("draft");
+  expect(current.header.mood).toBe("night");
 });

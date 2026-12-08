@@ -99,8 +99,10 @@ export function pointBudget(layout: WorldLayout, quality: "draft" | "final") {
 /** Full detail, reduced level of detail, or not loaded at all. */
 export function worldLoad(pointCount: number | null, layout: WorldLayout, quality: "draft" | "final") {
   const budget = pointBudget(layout, quality);
-  if (pointCount === null || pointCount <= budget) return { mode: "full" as const, lodScale: 1, budget };
-  // Spark's LOD keeps roughly lodScale × the points; below a quarter, do not load.
+  if (pointCount === null) return { mode: layout === "phone" ? "not-loaded" as const : "full" as const, lodScale: 1, budget };
+  if (pointCount <= budget) return { mode: "full" as const, lodScale: 1, budget };
+  // Conservative admission policy, not a claim that lodScale caps memory or points.
+  // SparkRenderer's shared lodSplatCount sets the actual LOD target.
   const lodScale = budget / pointCount;
   return lodScale >= 0.25 ? { mode: "reduced" as const, lodScale, budget } : { mode: "not-loaded" as const, lodScale: 0, budget };
 }

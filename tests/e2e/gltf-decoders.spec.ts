@@ -45,6 +45,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   // The 574k-triangle combined fixture needs ~82s initial shader/texture work
   // plus ~30s per reload on CI SwiftShader. Keep all three lifecycle cycles.
   test.setTimeout(sample.file === 'draco-etc1s.glb' ? 240_000 : 120_000);
+  const renderWait = sample.file === 'draco-etc1s.glb' ? 90_000 : 15_000;
   const started = performance.now(), timings: { stage: string; elapsedMs: number }[] = [];
   const fixtures = await setup(context), filled = await fixtures.scene(sample.name, true), empty = await fixtures.scene('Empty switch target');
   const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
@@ -84,7 +85,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     return scene.objects[0].asset;
   }).toBe(asset);
   const stats = page.getByLabel('Scene viewport').getByText(/fps/).first();
-  if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
+  if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: renderWait }).toBeGreaterThanOrEqual(triangles);
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
   timings.push({ stage: 'initial asset rendered', elapsedMs: performance.now() - started });
@@ -99,7 +100,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     await switchScene(page, filled);
     await expect(stats).toBeVisible();
     if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(completed);
-    if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
+    if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: renderWait }).toBeGreaterThanOrEqual(triangles);
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
     timings.push({ stage: `reload ${cycle + 1} rendered`, elapsedMs: performance.now() - started });
   }

@@ -158,7 +158,7 @@ Note that these use **fixed** windows, not sliding ones — a burst straddling a
 
 - Message content: 10,000 characters (enforced server-side)
 - Attachments per message: 10
-- Reference images per breakdown: 6, uploaded image keys owned by the caller
+- Reference images per breakdown: 6, owned uploaded PNG/JPEG/WebP keys; non-empty, at most 5 MB each and 15 MB total, with matching signatures. GIF is refused for breakdown references.
 - Scene: 500 objects / 1,000,000 UTF-8 bytes; lengths in metres
 - Upload size: 25 MB
 - Splat upload (`PUT /api/worlds/scans/upload`): 100 MB, one streamed PUT with Content-Length (411 without, 413 above)
@@ -197,6 +197,10 @@ three minutes by an interrupted process is recovered on the next read: a model
 run becomes `failed`, a confirmation is finished (objects written) or rolled back
 to `draft` (scene removed). Reference images are read by the vision model only
 once its provider-register row is confirmed; until then they are stored only.
+Reference type/size/header failures are refused before a model call; files are
+never silently skipped. Late model success or failure cannot overwrite a
+recovered/retried run. Malformed model JSON is 502; transport failures are 503.
+Offline authored evaluation cases and commands are in `docs/breakdown-evaluation.md`.
 
 Operations: add, remove, move, resize, rotate, rename, reparent, set params,
 set status, set role, set asset, set material, set notes, set visible, set locked,

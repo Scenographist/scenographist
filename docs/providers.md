@@ -106,16 +106,17 @@ registries (npm, PyPI) and `raw.githubusercontent.com`. The provider websites
 | Field | Value |
 |---|---|
 | Use in product | Environments (Gaussian-splat worlds, collider meshes). Issue #12 |
-| Primary sources | https://docs.worldlabs.ai/api/pricing, https://docs.worldlabs.ai/terms-of-service, https://worldlabs.ai/terms-of-service, https://docs.worldlabs.ai/api/reference/worlds/generate (**not fetchable**). API shape read verbatim from the OpenAPI-generated client in npm `@tanstack/ai-worldlabs` 1.0.0 (`src/generated/*.gen.ts`). That is third party, but generated from World Labs' spec |
-| Date read | 2026-12-04 |
-| Plan / tier | API (Service Credits bought on platform.worldlabs.ai; separate from Marble app credits) |
-| Deliver to users, commercial use | **Unanswered. Search excerpts conflict.** The docs.worldlabs.ai ToS version reportedly lets API users "use, reproduce, modify, adapt, create derivative works from, distribute, and sublicense the Output for Commercial Purposes". The worldlabs.ai version reportedly limits grants to "personal, Non-Commercial Use" for free accounts, and end-user licences must be "consistent with their Commercial Purpose activities". Not verified |
-| Store in R2 and serve again | Unanswered. The splat (SPZ) and collider GLB URLs would need copying to R2. No clause read |
-| Attribution | *Search excerpt*: on World Labs' reasonable request, identify World Labs as service provider when distributing or commercialising output |
-| Price | *Search excerpt*: "$1.00 USD per 1,250 credits". `marble-1.0` / `marble-1.1`: 1,500 credits (= $1.20). `marble-1.0-draft`: 150 credits (= $0.12). `marble-1.1-plus`: 1,500 credits base plus variable (third parties say +300 per extra cube, up to 3,000 = $2.40). HQ mesh export reportedly 3,500 credits ($2.80, third party). **Differences from the brief:** the brief's 1,500 base and $1/1,250 match. Its mean $1.71 (about 2,137 credits) and max $2.48 (3,100 credits) were **not found**. Use the operation's `cost.total_credits` as the billed truth |
-| Status | **confirmed** by the product owner on 2026-12-04: commercial use of output for subscribers is allowed. The terms were not read at source from the build container; keep the owner's confirmation on file |
+| Primary sources | [Pricing](https://docs.worldlabs.ai/api/pricing), [terms](https://docs.worldlabs.ai/terms-of-service), [generation](https://docs.worldlabs.ai/api/reference/worlds/generate), [operations](https://docs.worldlabs.ai/api/reference/operations/get), [retirement](https://docs.worldlabs.ai/discontinuation) |
+| Date read | 2026-12-08; primary pages now accessible |
+| Plan / tier | Existing World API accounts; credit purchases/autorefill end2026-12-08 |
+| Commercial use | Terms§3.3(b,d) permit paid/API commercial output use and downstream licensing, subject to API restrictions, attribution, order forms and service terms. Free-account outputs retain noncommercial restrictions. This source verification does not accept terms for the owner |
+| R2 storage | API§2.10 requires observing documented/order-form retention restrictions; verify the owner's applicable agreement. Download legitimate assets before provider CDN retirement; no perpetual hosting entitlement is inferred |
+| Attribution | Follow applicable API attribution requirements and order form |
+| Provider billing | $1/1250providercredits. Text/non-pano: Draft230($0.184), Standard1580($1.264). Pano:150/1500($0.12/$1.20). Multi-image/video:250/1600. Plus is dynamic1500–3000; it is not the selected Standard model. Settled operation.cost.total_credits is recorded separately from product quotes |
+| Product quote | Existing13Draft/124Final Scenographist credits remain unchanged. These are product prices, not exact provider charges. Owner pricing policy is separate |
+| Status | Existing owner confirmation2026-12-04 preserved; no paid jobs run during this audit. Marble/World API ends2027-01-08; CDN assets remain only through2027-02-28. Atlas is a separate product/account/key/API, requiring an owner migration decision |
 
-### World API reference (from the generated client)
+### World API reference (primary docs rechecked2026-12-08)
 
 - Base URL `https://api.worldlabs.ai`. Auth header `WLT-Api-Key: <key>`.
 - `POST /marble/v1/worlds:generate` with body `{world_prompt, model?, display_name?, seed?, tags?, permission?}`.
@@ -209,12 +210,13 @@ remains unconfirmed, and actual GPU build/inference is still outstanding.
 
 | Field | Value |
 |---|---|
-| Use in product | Reads up to six reference images with the brief breakdown. Issue #6. Register id `workersai-vision` |
-| Primary sources | Cloudflare docs source on GitHub, `src/content/workers-ai-models/mistral-small-3.1-24b-instruct.json` (read verbatim): messages with `image_url` data URIs, `guided_json`, 128,000-token context, "$0.351 per M input tokens / $0.555 per M output tokens". The model card at huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503 and the Cloudflare model page **could not be fetched** (DNS blocked in session) |
-| Date read | 2026-12-07 |
-| Licence | **Not read at source.** The model JSON names no terms link. Mistral's model card is reported to be Apache 2.0, but that was not read here |
-| Price | One breakdown with images is priced at 2 credits ($0.04) in `pricing.ts`; actual cost is well under that at the rates above |
-| Status | **unconfirmed**. The vision path stays off (`assertProvider`), and reference images are stored only, until the licence is read at source or the owner confirms the row. Llama 3.2 Vision and Llama 4 Scout were not chosen: their licences withhold multimodal rights from EU-domiciled licensees |
+| Use in product | Up to six owned PNG/JPEG/WebP references with the brief; 5 MiB each / 15 MiB total. Register id `workersai-vision` |
+| Primary sources | [Official model card](https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503), [Mistral release](https://mistral.ai/news/mistral-small-3-1/), [Apache2.0](https://www.apache.org/licenses/LICENSE-2.0), [Cloudflare model page](https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/), [official request schema](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/workers-ai-models/mistral-small-3.1-24b-instruct.json), [Workers AI service terms](https://www.cloudflare.com/service-specific-terms-developer-platform/). Read on2026-12-08 |
+| Licence / commercial use | Model card and Mistral release identify Apache2.0; the model card explicitly permits commercial use. Retain required licence/notices when redistributing model code/weights; no trademark grant or warranty. No gated terms accepted here |
+| Service / output | Cloudflare treats inputs/outputs as Customer Content and retains customer rights; model terms, input rights, end-user support and third-party Gateway terms still apply. Reading terms is not an account permission or live-provider check |
+| Request | Existing `@cf/mistralai/mistral-small-3.1-24b-instruct`, `guided_json`, messages containing inline image data URIs; remote image URLs not accepted. 128,000-token documented context |
+| Price | Published rates $0.351/M input tokens and $0.555/M output tokens. Existing product quote stays2credits ($0.04); actual billed usage has not been measured and is not guaranteed below the quote |
+| Status | Register remains **unconfirmed**; licence verified at source, but no account permission, live vision execution or provider performance claimed. Reference images remain stored-only until the existing gate is cleared. See `docs/breakdown-evaluation.md` for exact remaining preview checks |
 
 ## Spark
 

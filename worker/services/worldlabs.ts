@@ -11,7 +11,7 @@ import { ApiError } from "../lib/errors";
 import type { Quality } from "../../shared/dress";
 
 const WORLD_API = "https://api.worldlabs.ai";
-/** Draft is the draft model (150 provider credits); Final is marble-1.1 (1,500). */
+/** Provider billing depends on source: text/non-pano Draft230, Final1580 credits. */
 export const WORLD_MODELS: Record<Quality, string> = {
   draft: "marble-1.0-draft",
   final: "marble-1.1",
@@ -39,6 +39,7 @@ export interface WorldOperation {
   done: boolean;
   error?: { code?: string | number; message?: string } | null;
   metadata?: { progress?: { status?: string; percent?: number } | number } | null;
+  cost?: { total_credits?: number; line_items?: unknown[] };
   response?: { world_id: string; display_name?: string; assets?: WorldAssets } | null;
 }
 
@@ -73,6 +74,7 @@ export function generateWorld(
 ) {
   return worldRequest<WorldOperation>(key, "/marble/v1/worlds:generate", {
     world_prompt: input.prompt,
+    permission: { public: false },
     model: WORLD_MODELS[input.quality],
     ...(input.name ? { display_name: input.name.slice(0, 64) } : {}),
     ...(input.seed !== undefined ? { seed: input.seed } : {}),
