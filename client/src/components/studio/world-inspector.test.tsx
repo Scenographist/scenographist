@@ -147,6 +147,7 @@ it("does not allow generation when the price request fails", async () => {
 });
 
 function fakeUpload(responseText: string) {
+  const sent = vi.fn();
   class FakeXhr {
     status = 201;
     responseText = responseText;
@@ -157,11 +158,13 @@ function fakeUpload(responseText: string) {
     open() {}
     setRequestHeader() {}
     send() {
+      sent();
       this.upload.onprogress?.({ lengthComputable: true, loaded: 32, total: 32 });
       queueMicrotask(() => this.onload?.());
     }
   }
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  return sent;
 }
 
 it("uploads a scan through named stages and preserves capture metadata in the result", async () => {
@@ -187,4 +190,41 @@ it("reports malformed upload responses instead of leaving registration pending",
   fireEvent.change(screen.getByLabelText("Splat file"), { target: { files: [new File([new Uint8Array(32)], "broken.splat")] } });
   expect((await screen.findByRole("alert")).textContent).toContain("not JSON");
   expect((screen.getByLabelText("Splat file") as HTMLInputElement).disabled).toBe(false);
+});
+
+it("cancels an in-flight upload, ignores its late completion and retries without registering stale data", async () => {
+  mount(world({source:"scan"}));
+  const uploads: Array<{onload?:()=>void; onabort?:()=>void; abort:ReturnType<typeof vi.fn>}> = [];
+  class HeldXhr {
+    status=201;responseText=JSON.stringify({key:"users/u/worlds/scans/new.splat"});upload={};
+    onload?:()=>void;onabort?:()=>void;onerror?:()=>void;
+    abort=vi.fn(()=>this.onabort?.());
+    open(){} setRequestHeader(){} send(){uploads.push(this);}
+  }
+  vi.stubGlobal("XMLHttpRequest",HeldXhr);
+  fireEvent.change(screen.getByLabelText("Location"),{target:{value:"Test roof"}});
+  fireEvent.change(screen.getByLabelText("Splat file"),{target:{files:[new File([new Uint8Array(32)],"roof.splat")]}});
+  fireEvent.click(await screen.findByRole("button",{name:"Cancel upload"}));
+  await screen.findByText("Upload cancelled. The world was not registered.");
+  expect(uploads[0].abort).toHaveBeenCalledOnce();
+  uploads[0].onload?.();
+  expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).endsWith("/worlds/scans"))).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"Retry upload"}));
+  await waitFor(()=>expect(uploads).toHaveLength(2));
+  cleanup();
+  expect(uploads[1].abort).toHaveBeenCalledOnce();
+});
+
+it("retries failed registration using the stored file instead of uploading it twice", async () => {
+  mount(world({source:"scan"}));
+  const sent = fakeUpload(JSON.stringify({key:"users/u/worlds/scans/roof.splat"}));
+  let registrations = 0;
+  vi.mocked(fetch).mockImplementation(async url => String(url).endsWith("/worlds/scans")
+    ? ++registrations === 1 ? Response.json({error:"Scene store unavailable"},{status:503}) : Response.json(world({source:"scan",splatKey:"users/u/worlds/scans/roof.splat",pointCount:1,byteSize:32}))
+    : Response.json(estimate));
+  fireEvent.change(screen.getByLabelText("Splat file"),{target:{files:[new File([new Uint8Array(32)],"roof.splat")]}});
+  expect((await screen.findByRole("alert")).textContent).toContain("Scene store unavailable");
+  fireEvent.click(screen.getByRole("button",{name:"Retry upload"}));
+  await screen.findByLabelText("Scan result");
+  expect(registrations).toBe(2);expect(sent).toHaveBeenCalledOnce();
 });
