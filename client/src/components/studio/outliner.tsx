@@ -170,9 +170,10 @@ export function Outliner({
                     <span className="truncate">
                       {o.kind === "part" ? partParams(o).name : o.name}
                     </span>
-                    {stateLabel && (
+                    {/* A failed dot already carries visible "failed" text (#105). */}
+                    {stateLabel && state?.kind !== "failed" && (
                       <span
-                        className={`shrink-0 text-[10px] ${state?.kind === "failed" ? "text-destructive" : "text-primary"}`}
+                        className="shrink-0 text-[10px] text-primary"
                       >
                         {state?.kind === "generating" ? `${state.progress}%` : stateLabel}
                       </span>
@@ -215,7 +216,7 @@ export function Outliner({
           <li><StatusDot status="blockout" /> grey · not dressed</li>
           <li><StatusDot status="draft" /> draft · <StatusDot status="final" /> final</li>
           <li><StatusDot status="generating" /> generating · <span className="text-primary">candidates ready</span></li>
-          <li><StatusDot status="failed" /> failed · grey primitive unchanged</li>
+          <li><StatusDot status="failed" /> · grey primitive unchanged</li>
         </ul>
       )}
     </nav>

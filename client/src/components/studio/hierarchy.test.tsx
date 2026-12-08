@@ -95,7 +95,7 @@ it("shows Dress generation states in the outliner with a legend only in Dress mo
     <Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Dress" jobs={jobs} />,
   );
   expect(screen.getByRole("button", { name: "Bar counter · generating 40%" }).textContent).toContain("40%");
-  expect(screen.getByRole("button", { name: "Table · failed" }).querySelector('[aria-label="failed"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Table · failed" }).querySelector('[data-status="failed"]')).toBeTruthy();
   expect(screen.getByRole("button", { name: "Lamp · candidates ready" })).toBeTruthy();
   expect(within(screen.getByRole("button", { name: "Stool" })).getByText("visual only")).toBeTruthy();
   expect(within(screen.getByRole("button", { name: "Table · failed" })).getByText("exact")).toBeTruthy();

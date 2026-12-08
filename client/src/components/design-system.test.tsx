@@ -113,8 +113,9 @@ it("renders the Dress generating and failed dots", () => {
       <StatusDot status="failed" />
     </>,
   );
-  expect(screen.getByLabelText("generating").className).toContain("bg-primary");
-  expect(screen.getByLabelText("failed").className).toContain("bg-destructive");
+  expect(screen.getByLabelText("generating").className).toContain("animate-pulse");
+  // Failed is never colour alone: the ring carries visible text.
+  expect(screen.getByText("failed").closest("[data-status=failed]")).toBeTruthy();
 });
 
 it("renders the cost line in its known, estimating and unavailable states", () => {
