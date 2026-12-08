@@ -9,11 +9,12 @@ import { createStudioGLTFLoader } from "./gltf-loader";
 import {
   combinedBox,
   distance,
-  paletteOf,
+  meshPartsOf,
   type Scene,
   type SceneObject,
   type SceneOp,
 } from "@shared/scene";
+import { surfaceMaterial } from "@shared/materials";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
@@ -314,7 +315,7 @@ export function Viewport({
         target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
       });
     });
-    const palette = paletteOf(scene);
+    const isolatedParts = new Set(isolatedId ? meshPartsOf(scene.objects, isolatedId).map(p=>p.id) : []);
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
       : undefined;
@@ -330,7 +331,7 @@ export function Viewport({
       if (
         isolatedId &&
         object.id !== isolatedId &&
-        !(part && object.parentId === isolatedId)
+        !isolatedParts.has(object.id)
       )
         continue;
       if (part?.hidden) continue;
@@ -358,9 +359,7 @@ export function Viewport({
             object.position.z - isolatedParent.position.z,
           ).multiplyScalar(explode),
         );
-      const partMaterial = part?.materialId
-        ? palette?.materials.find((m) => m.id === part.materialId)
-        : undefined;
+      const partMaterial = surfaceMaterial(scene, object);
       const shape = part
         ? new THREE.Mesh(
             new THREE.BoxGeometry(object.size.width, object.size.height, object.size.depth),
@@ -374,6 +373,15 @@ export function Viewport({
           ? // A world is drawn by its splat (mountWorld), never as its footprint box.
             undefined
           : (objectRenderers.get(object.kind) ?? objectRenderers.get("box"))?.(object);
+      // Only newly created layout shapes are recoloured. Cached provider meshes
+      // keep their baked PBR materials and resource ownership.
+      if (partMaterial && !part) shape?.traverse(node=>{
+        if (!(node as THREE.Mesh).isMesh) return;
+        const material=(node as THREE.Mesh).material;
+        for(const m of Array.isArray(material)?material:[material]) if(m instanceof THREE.MeshStandardMaterial) {
+          m.color.set(partMaterial.color);m.roughness=partMaterial.roughness;m.metalness=partMaterial.metalness;
+        }
+      });
       if (object.id === hoveredId)
         shape?.traverse((node) => {
           const m = (node as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;

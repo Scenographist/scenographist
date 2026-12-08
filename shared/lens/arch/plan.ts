@@ -186,7 +186,7 @@ export function sectionCut(objects: SceneObject[], a: Vec2, b: Vec2) {
 // --- Clearances ------------------------------------------------------------
 const structural = new Set([
   "wall", "opening", "volume", "platform", "stair", "ramp", "column", "figure",
-  "camera", "fixture", "lighting_position", "seating_block", "masking", "led_wall",
+  "camera", "fixture", "lighting_position", "seating_block", "masking", "led_wall", "part",
 ]);
 export const isFurniture = (o: SceneObject) =>
   !structural.has(o.kind) && !isWall(o) && !isRoom(o) && ["props", "set", "lights"].includes(o.group);

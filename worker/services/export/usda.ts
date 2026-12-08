@@ -7,6 +7,7 @@
  * shared cameras.usda. Each layer states its own provenance mark in
  * customLayerData; the manifest's fidelity for the file is the same mark.
  */
+import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { usdaStage, camerasUsda, type UsdPrim } from "../../../shared/export/usd";
 import { provenanceMark, type Mark } from "../../../shared/export/drawing";
@@ -101,6 +102,8 @@ export function writeLayoutUsda(scene: Scene): string {
       name: primName(o),
       attributes: [
         ...ids(o),
+        { decl: "string scenographist:materialId", value: surfaceMaterial(scene,o)?.id ?? "" },
+        { decl: "string scenographist:materialName", value: surfaceMaterial(scene,o)?.name ?? "" },
         { decl: "double size", value: 1 },
         translate(o),
         rotate(o),
@@ -108,7 +111,7 @@ export function writeLayoutUsda(scene: Scene): string {
         { decl: "uniform token[] xformOpOrder", value: { raw: '["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]' } },
         {
           decl: "color3f[] primvars:displayColor",
-          value: { raw: o.provenance === "exact" ? "[(0.44, 0.47, 0.46)]" : "[(0.6, 0.6, 0.6)]" },
+          value: { raw: surfaceMaterial(scene,o) ? `[(${linearColor(surfaceMaterial(scene,o)!.color).join(", ")})]` : o.provenance === "exact" ? "[(0.44, 0.47, 0.46)]" : "[(0.6, 0.6, 0.6)]" },
         },
       ],
     })),

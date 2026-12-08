@@ -3,6 +3,8 @@
  * contributors' loaded extras to the exact file tree, with fidelity per file
  * and inline warnings. Nothing is written here.
  */
+import { effectiveMaterialKey } from "../../../shared/scene";
+import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
 import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } from "./registry";
@@ -46,6 +48,7 @@ export function planPackage(
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const warnings: string[] = [];
+  if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const blockout = blockoutWarning(scene);
   if (blockout) warnings.push(blockout);
   const generated = drawnObjects(scene).filter((o) => o.asset);

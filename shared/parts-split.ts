@@ -4,13 +4,13 @@
  *
  * - The segmented GLB becomes the object's asset; each part's meshRef is its
  *   mesh index in that GLB.
- * - A part whose name matches an existing part (case-insensitive) updates that
- *   node, keeping its id, name, hidden state and material; new names add nodes.
+ * - Unique source identities, then same-file node indices, then unambiguous
+ *   names match existing parts, retaining owner labels, overrides and hierarchy.
  *   Existing parts that match nothing are kept (their meshRef stays null).
  * - Part boxes are placed the way the viewport fits a GLB into its object box:
  *   uniform scale, centred, resting on the base, then the object's rotation.
  */
-import type { SceneObject, SceneObjectInput, SceneOp } from "./scene";
+import { meshPartsOf, type SceneObject, type SceneObjectInput, type SceneOp } from "./scene";
 import { modelBounds, type GlbPart } from "./glb-parts";
 
 const MIN_SIZE = 0.001;
@@ -65,6 +65,8 @@ interface PartParams {
   confidence: number | null;
   hidden: boolean;
   materialId: string | null;
+  sourcePath?: string;
+  sourceNodeIndex?: number;
 }
 
 /** The one batch that applies a segmentation to an object. */
@@ -77,31 +79,63 @@ export function splitOps(
 ): SceneOp[] {
   if (!parts.length) throw new Error("The segmentation returned no parts");
   if (parts.length > MAX_PARTS) throw new Error(`The segmentation returned more than ${MAX_PARTS} parts`);
-  const existing = objects.filter((o) => o.kind === "part" && o.parentId === object.id);
-  const byName = new Map(existing.map((p) => [String((p.params as unknown as PartParams).name).toLowerCase(), p]));
+  const existing = meshPartsOf(objects, object.id);
+  const unique = <T>(items:T[], key:(item:T)=>string|undefined) => {
+    const values=new Map<string,T[]>();
+    for(const item of items) { const k=key(item); if(k) values.set(k,[...(values.get(k)??[]),item]); }
+    return new Map(Array.from(values).filter(([,v])=>v.length===1).map(([k,v])=>[k,v[0]]));
+  };
+  const byPath=unique(existing,p=>(p.params as unknown as PartParams).sourcePath);
+  const byName=unique(existing,p=>String(p.params.name).toLowerCase());
+  const paths=unique(parts,p=>p.sourcePath), names=unique(parts,p=>p.name.toLowerCase());
+  const byNode=unique(existing,p=>typeof p.params.sourceNodeIndex==='number'?String(p.params.sourceNodeIndex):undefined);
+  const used = new Set<string>(), allocated = new Set(objects.map(o=>o.id));
+  const placed=placeParts(object,parts).map((placement,index)=>{
+    const p=placement.part;
+    const match=(p.sourcePath && paths.has(p.sourcePath) ? byPath.get(p.sourcePath) : undefined)
+      ?? (object.asset===assetKey && p.nodeIndex!==undefined ? byNode.get(String(p.nodeIndex)) : undefined)
+      ?? (names.has(p.name.toLowerCase()) ? byName.get(p.name.toLowerCase()) : undefined);
+    if(match && !used.has(match.id)) { used.add(match.id); return {...placement,id:match.id,match}; }
+    const id=newId(index);
+    if(allocated.has(id)) throw new Error(`Part identifier already exists: ${id}`);
+    allocated.add(id); return {...placement,id,match:undefined};
+  });
+  const nodeIds=new Map(placed.filter(p=>p.part.nodeIndex!==undefined).map(p=>[p.part.nodeIndex!,p.id]));
+  const parents=new Map(objects.map(o=>[o.id,o.parentId]));
+  placed.filter(p=>!p.match).forEach(p=>parents.set(p.id,object.id));
+  const canParent=(id:string,parent:string)=>{const seen=new Set([id]);let next:string|null|undefined=parent;while(next){if(seen.has(next))return false;seen.add(next);next=parents.get(next);}return true;};
   const ops: SceneOp[] = [];
   if (object.asset !== assetKey) ops.push({ type: "set asset", id: object.id, asset: assetKey });
-  const used = new Set<string>();
-  placeParts(object, parts).forEach(({ part, position, size }, index) => {
-    const match = byName.get(part.name.toLowerCase());
-    if (match && !used.has(match.id)) {
-      used.add(match.id);
-      const params = match.params as unknown as PartParams;
+  placed.forEach(({ part, position, size, id, match }) => {
+    const sourceParent=part.parentNodeIndex==null?undefined:nodeIds.get(part.parentNodeIndex);
+    const namedParent=part.parentName?byName.get(part.parentName.toLowerCase())?.id:undefined;
+    let parentId=match?.parentId ?? sourceParent ?? namedParent ?? object.id;
+    // Migrate legacy flattened parts when the source has an unambiguous mesh
+    // ancestor, while retaining user-created nested organization and avoiding
+    // cycles if the provider hierarchy changed.
+    if(match?.parentId===object.id && sourceParent && canParent(id,sourceParent)) parentId=sourceParent;
+    if(!parentId || !canParent(id,parentId)) parentId=match?.parentId ?? object.id;
+    parents.set(id,parentId);
+    const identity={...(part.sourcePath?{sourcePath:part.sourcePath}:{}),...(part.nodeIndex===undefined?{}:{sourceNodeIndex:part.nodeIndex})};
+    if (match) {
+      const {sourcePath,sourceNodeIndex,...params} = match.params as unknown as PartParams;
       ops.push(
-        { type: "set params", id: match.id, params: { ...params, meshRef: part.meshIndex, source: "automatic" } as never },
-        { type: "move", id: match.id, position },
-        { type: "resize", id: match.id, size },
+        { type: "set params", id, params: { ...params, ...identity, meshRef: part.meshIndex, source: "automatic" } as never },
+        { type: "move", id, position },
+        { type: "resize", id, size },
       );
+      if(JSON.stringify(match.rotation)!==JSON.stringify(object.rotation)) ops.push({type:'rotate',id,rotation:{...object.rotation}});
+      if(parentId!==match.parentId) ops.push({type:'reparent',id,parentId});
       return;
     }
     const node: SceneObjectInput = {
-      id: newId(index),
-      parentId: object.id,
+      id,
+      parentId,
       name: part.name,
       group: object.group,
       role: part.parentName ?? part.name,
       kind: "part",
-      params: { name: part.name, meshRef: part.meshIndex, source: "automatic", confidence: null, hidden: false, materialId: null },
+      params: { name: part.name, ...identity, meshRef: part.meshIndex, source: "automatic", confidence: null, hidden: false, materialId: null },
       position,
       size,
       rotation: { ...object.rotation },

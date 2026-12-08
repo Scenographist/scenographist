@@ -1,12 +1,14 @@
 // Architecture and interiors lens (#18): plan, clearances, daylight and schedule.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { archSettings, northAngle, type ArchSettings } from "@shared/lens/arch/schema";
 import { areaTable, clearances, dimensionStrings, planOpenings, planRooms, planWalls, sectionCut, isFurniture } from "@shared/lens/arch/plan";
 import { cities, sunDirection, sunPath, sunPosition } from "@shared/lens/arch/sun";
-import { catalogue, catalogueReplaceOps, finishesBoard, scheduleCsv, scheduleRows, selectedRows } from "@shared/lens/arch/schedule";
+import { catalogue, finishesBoard, scheduleCsv, scheduleRows, selectedRows, type CatalogueReplacementPreview, type CatalogueReplacementRequest } from "@shared/lens/arch/schedule";
 import { formatArea } from "@shared/units";
 import type { Vec2 } from "@shared/lens/geometry";
-import type { SceneOp } from "@shared/scene";
+import { materialName, type SceneOp } from "@shared/scene";
+import { apiRequest } from "@/lib/queryClient";
+import { useMaterialHistory } from "@/components/studio/material-history";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { formatLength } from "@/lib/units";
@@ -329,21 +331,41 @@ export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
 export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
   const { a } = useArch(scene, onEdit);
   const rows = scheduleRows(scene.objects);
-  const finishes = finishesBoard(scene.objects);
+  const finishes = finishesBoard(scene.objects, scene);
   // #18: a catalogue swap replaces every object in the selected schedule rows.
   const targets = selectedRows(scene.objects, selected);
   const count = targets.reduce((n, r) => n + r.quantity, 0);
-  const replace = (id: string) => {
-    const item = catalogue.find((c) => c.id === id);
-    if (!item || !targets.length) return;
-    onEdit(catalogueReplaceOps(scene.objects, targets, item));
+  const history=useMaterialHistory(scene);
+  const [candidate,setCandidate]=useState(''), [overrideFinish,setOverrideFinish]=useState(false);
+  const [preview,setPreview]=useState<(CatalogueReplacementPreview & {request:CatalogueReplacementRequest})|null>(null), [error,setError]=useState(''), [working,setWorking]=useState(false);
+  const ticket=useRef(0), owner=useRef(scene.id); owner.current=scene.id;
+  const selectionKey=JSON.stringify(selected);
+  useEffect(()=>{ticket.current++;setPreview(null);setError('');setWorking(false);},[scene.id,scene.revision,selectionKey,candidate,overrideFinish]);
+  const run=async(action:()=>Promise<void>)=>{
+    const request=++ticket.current, sceneId=scene.id;
+    setWorking(true);setError('');
+    try {await action();} catch(e) {if(ticket.current===request&&owner.current===sceneId)setError(e instanceof Error?e.message:'Replacement failed');}
+    finally {if(ticket.current===request&&owner.current===sceneId)setWorking(false);}
   };
+  const inspect=()=>run(async()=>{
+    const request=ticket.current, sceneId=scene.id;
+    const body={baseRevision:scene.revision,objectIds:[...selected],itemId:candidate,overrideFinish};
+    const result=await (await apiRequest('POST',`/api/scenes/${scene.id}/catalogue/replace`,{...body,dryRun:true})).json();
+    if(ticket.current===request&&owner.current===sceneId)setPreview({...result,request:body});
+  });
+  const apply=()=>run(async()=>{
+    if(!preview) return;
+    const before=scene;
+    const result=await (await apiRequest('POST',`/api/scenes/${scene.id}/catalogue/replace`,{...preview.request,baseRevision:preview.revision})).json();
+    history.record(before,result.scene,'catalogue replacement');
+    setPreview(null);
+  });
   return (
     <div className="space-y-2 text-foreground" data-testid="arch-schedule-panel">
       <Section
         title={`Schedule · ${rows.length} items`}
         action={
-          <Button size="sm" variant="ghost" disabled={!rows.length} onClick={() => download(scheduleCsv(rows), `${slug(scene)}-schedule.csv`, "text/csv")}>
+          <Button size="sm" variant="ghost" disabled={!rows.length} onClick={() => download(scheduleCsv(rows, scene), `${slug(scene)}-schedule.csv`, "text/csv")}>
             CSV
           </Button>
         }
@@ -361,7 +383,7 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
                   <td>{r.item}</td>
                   <td>{r.quantity}</td>
                   <td>{[r.width, r.depth, r.height].map((v) => formatLength(v, a.units)).join(" × ")}</td>
-                  <td>{r.finish ?? "—"}</td>
+                  <td>{materialName(scene,r.finish) ?? "—"}</td>
                   <td><ProvenanceTag value={r.provenance.includes("visual only") ? "visual only" : "exact"} /></td>
                 </tr>
               ))}
@@ -373,9 +395,9 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
       </Section>
       <Section title="Replace from catalogue">
         {targets.length ? (
-          <label className="text-xs block">
+          <div className="space-y-2"><label className="text-xs block">
             Replace {targets.map((r) => `${r.item} ×${r.quantity}`).join(", ")} ({count} item{count === 1 ? "" : "s"}) with
-            <select aria-label="Catalogue item" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value="" disabled={disabled} onChange={(e) => replace(e.target.value)}>
+            <select aria-label="Catalogue item" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={candidate} disabled={disabled || working} onChange={(e) => setCandidate(e.target.value)}>
               <option value="" disabled>Choose an item…</option>
               {catalogue.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -384,15 +406,34 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
               ))}
             </select>
           </label>
+            <label className="flex gap-2 items-center"><input type="checkbox" aria-label="Use catalogue finish" checked={overrideFinish} disabled={disabled||working} onChange={e=>setOverrideFinish(e.target.checked)} />Use catalogue finish instead of existing assignments</label>
+            <Button size="sm" variant="outline" disabled={disabled||working||!candidate} onClick={inspect}>Preview replacement</Button>
+            {preview && <div role="dialog" aria-label="Catalogue replacement preview" className="border p-2 space-y-2">
+              <p>{preview.changed} objects will change; {preview.skipped.length} locked objects skipped.</p>
+              <ul aria-label="Catalogue affected objects" className="max-h-40 overflow-auto">{preview.affected.map(o=><li key={o.id}>{o.name} · {o.id} · {o.from??'no finish'} → {o.to??'no finish'}{o.assetRemoved?' · generated asset detached':''}</li>)}</ul>
+              {preview.skipped.map(o=><p key={o.id}>{o.name} · {o.reason}</p>)}
+              {preview.createdMaterial && <p>Add scene material: {preview.createdMaterial.name}</p>}
+              {preview.parts.length>0 && <p>{preview.parts.length} existing part mesh references will become unmatched; names, IDs and assignments remain.</p>}
+              {preview.warnings.map((message:string)=><p key={message} className="text-xs text-muted-foreground">{message}</p>)}
+              {preview.violations.map((v,i)=><p role="alert" key={i}>{v.message}</p>)}
+              <Button size="sm" disabled={disabled||working||!preview.changed||!!preview.violations.length||preview.revision!==scene.revision} onClick={apply}>Apply catalogue replacement</Button>
+              <Button size="sm" variant="outline" onClick={()=>{ticket.current++;setPreview(null);setWorking(false);}}>Cancel preview</Button>
+            </div>}
+          </div>
         ) : (
           <p className="text-xs text-muted-foreground">Select a furniture object, or click a schedule row, to swap the whole row for a generic catalogue item at its nominal size.</p>
         )}
       </Section>
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" disabled={disabled||working||!history.canUndo} onClick={()=>run(history.undo)}>Undo material change</Button>
+        <Button size="sm" variant="outline" disabled={disabled||working||!history.canRedo} onClick={()=>run(history.redo)}>Redo material change</Button>
+      </div>
       <Section title="Finishes">
         {finishes.length ? (
           <ul className="grid grid-cols-2 gap-1" aria-label="Finishes board">
             {finishes.map((f) => (
-              <li key={f.name} className="border rounded-sm p-1 text-xs">
+              <li key={f.key} className="border rounded-sm p-1 text-xs">
                 <p className="font-semibold flex items-center gap-1">
                   <span aria-hidden className="inline-block h-4 w-4 rounded-sm border" style={{ background: f.swatch }} data-testid="finish-swatch" />
                   {f.name}

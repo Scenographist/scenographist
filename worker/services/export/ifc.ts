@@ -5,6 +5,7 @@
  * named with "(visual only)" and carrying Pset_ScenographistProvenance; its
  * mesh is never written into the file.
  */
+import { surfaceMaterial } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import { apply, drawnObjects, num, rotationMatrix, toZUp, type Vec3 } from "./geometry";
 
@@ -112,7 +113,9 @@ export function writeIfc(scene: Scene, timestamp = new Date().toISOString()): st
     const element = add(
       `IFCBUILDINGELEMENTPROXY(${guid(`object:${o.id}`)},${owner},${str(visual ? `${o.name} (visual only)` : o.name)},${str(o.role || o.kind)},${str(o.kind)},${placement},${definition},${str(o.id)},.NOTDEFINED.)`,
     );
+    const material=surfaceMaterial(scene,o);
     const props = [
+      ...(material ? [add(`IFCPROPERTYSINGLEVALUE('MaterialId',$,IFCIDENTIFIER(${str(material.id)}),$)`),add(`IFCPROPERTYSINGLEVALUE('MaterialName',$,IFCLABEL(${str(material.name)}),$)`)] : []),
       add(`IFCPROPERTYSINGLEVALUE('Provenance',$,IFCLABEL(${str(o.provenance)}),$)`),
       add(`IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL(${str(o.status)}),$)`),
       add(`IFCPROPERTYSINGLEVALUE('Group',$,IFCLABEL(${str(o.group)}),$)`),

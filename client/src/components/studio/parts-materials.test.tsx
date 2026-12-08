@@ -55,7 +55,7 @@ it("shows the replace count before applying", async () => {
   vi.stubGlobal("fetch", fetchMock);
   wrap(<MaterialPalette scene={scene} onEdit={vi.fn()} onSelect={vi.fn()} disabled={false} />);
   fireEvent.click(screen.getAllByText("Replace")[0]);
-  await screen.findByText("2 surfaces will change.");
+  await screen.findByText("2 explicit assignments will change; 2 objects/parts affected.");
   expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).dryRun).toBe(true);
 });
 
@@ -135,7 +135,7 @@ it("does not reopen a cancelled count dialog or overwrite a changed replacement"
   fireEvent.click(screen.getAllByText("Replace")[0]);
   fireEvent.change(screen.getByLabelText("Replacement material"), { target: { value: "" } });
   resolve(new Response(JSON.stringify({ changed: 2 })));
-  await screen.findByText("2 surfaces will change.");
+  await screen.findByText("2 explicit assignments will change; 2 objects/parts affected.");
   expect((screen.getByLabelText("Replacement material") as HTMLSelectElement).value).toBe("");
   fireEvent.click(screen.getByText("Cancel"));
   fireEvent.click(screen.getAllByText("Replace")[0]);

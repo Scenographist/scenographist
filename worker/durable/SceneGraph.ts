@@ -6,6 +6,7 @@ import {
   batchSchema,
   bytes,
   MAX_SCENE_BYTES,
+  MAX_SCENE_OBJECTS,
   MAX_SCENE_LOG,
   MAX_SCENE_LOG_BYTES,
   sceneSchema,
@@ -231,7 +232,10 @@ export class SceneGraph implements DurableObject {
     source: string,
     metadata?: Partial<Pick<Scene,"title"|"discipline"|"bounds"|"settings">>,
   ): Promise<Response> {
-    const schema=metadata ? batchSchema.extend({ops:z.array(operationSchema).max(1000)}) : batchSchema;
+    // A bounded snapshot can change every mutable field of all 500 objects.
+    // Keep ordinary client batches capped separately; replacements are also
+    // constrained by scene count/byte limits and committed atomically.
+    const schema=metadata ? batchSchema.extend({ops:z.array(operationSchema).max(MAX_SCENE_OBJECTS * 16)}) : batchSchema;
     const batch = schema.parse(raw);
     if (batch.baseRevision !== scene.revision)
       throw new ApiError(409, "Scene revision changed; reload and retry", {
@@ -239,7 +243,10 @@ export class SceneGraph implements DurableObject {
       });
     let next: Scene;
     try {
-      next = applyOps(scene, batch.ops);
+      // Snapshot replacements restore their palette and references together.
+      // Validating new references against the live palette rejects legitimate
+      // take restores; no intermediate state is persisted or broadcast.
+      next = applyOps(metadata?.settings ? { ...scene, settings: metadata.settings } : scene, batch.ops);
     } catch (e) {
       if (e instanceof SceneValidationError) throw e;
       throw new ApiError(

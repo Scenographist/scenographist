@@ -48,8 +48,12 @@ Hunyuan3D-Part stays **blocked** (territory). The segmentation provider is Tripo
 - **Blocked on the owner: the price.** Tripo's segmentation price is not published where we could read it. `pricing.ts` has no `segmentation` row, so the estimate shows "unavailable" and the start route answers **503 "no price recorded"** without writing a row or calling Tripo. To enable it, the owner adds `{kind: "segmentation", provider: "tripo", quality: "draft", credits, minutes}` once the price is known (for example from `credits_consumed` on one test task), with `TRIPO_API_KEY` set.
 
 ## Not done here
-The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. The design artboards (prompt 8) were not produced.
+The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. Studio design artboards remain private and are outside this public validation record.
 
 ### Request recovery
 
 A failed replacement-count request displays the server refusal and leaves Apply disabled. Closing the dialog invalidates pending counts; a late response cannot reopen it or replace a changed target. Apply/init requests disable duplicate submissions while pending.
+
+## S08 material and catalogue integration
+
+See [the integration validation record](s08-material-integrations.md) for nested inheritance, revision-bound previews, session bulk undo/redo, palette-safe catalogue replacement, conservative segmented-part identity matching and export fidelity limits. `dryRun` now returns explicit-assignment count, captured revision and affected object/part IDs/names (including inherited effects). Direct part IDs in `set material` update `params.materialId`, just like the parent/part form. Asset changes invalidate nested part references and per-file node indices.

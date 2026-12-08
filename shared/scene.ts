@@ -181,6 +181,10 @@ export const partParamsSchema = z
     confidence: z.number().min(0).max(1).nullable(),
     hidden: z.boolean(),
     materialId: z.string().max(100).nullable(),
+    /** Stable named GLB node path when the source supplies an unambiguous one. */
+    sourcePath: z.string().max(2000).optional(),
+    /** Node index identifies distinct instances within the current source file. */
+    sourceNodeIndex: z.number().int().nonnegative().optional(),
   })
   .strict();
 registerKind("part", { params: partParamsSchema, overlap: false, bounds: false });
@@ -189,7 +193,7 @@ registerKind("part", { params: partParamsSchema, overlap: false, bounds: false }
 export const materialSchema = z
   .object({
     id: z.string().min(1).max(100),
-    name: z.string().min(1).max(200),
+    name: z.string().min(1).max(2000),
     color: z.string().regex(/^#[0-9a-f]{6}$/i),
     roughness: z.number().min(0).max(1),
     metalness: z.number().min(0).max(1),
@@ -202,7 +206,8 @@ export const partsMaterialsSchema = z
     materials: z.array(materialSchema).max(500),
     locked: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine(p => new Set(p.materials.map(m => m.id)).size === p.materials.length, 'Duplicate material identifiers');
 export type PartsMaterials = z.infer<typeof partsMaterialsSchema>;
 registerSceneSetting(PARTS_MATERIALS_KEY, partsMaterialsSchema);
 const text = z.string().max(2000);
@@ -519,14 +524,14 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
             objectIds: [op.partId ?? op.id],
           },
         ]);
-      if (op.partId !== undefined) {
-        const part = next.objects.find((o) => o.id === op.partId);
-        if (!part || part.kind !== "part" || part.parentId !== op.id)
+      if (op.partId !== undefined || target.kind === "part") {
+        const part = op.partId === undefined ? target : next.objects.find((o) => o.id === op.partId);
+        if (!part || part.kind !== "part" || (op.partId !== undefined && part.parentId !== op.id))
           throw new SceneValidationError([
             {
               code: "foreign-part",
               message: `Part ${op.partId} does not belong to ${op.id}`,
-              objectIds: [op.partId, op.id],
+              objectIds: [op.partId ?? op.id, op.id],
             },
           ]);
         part.params = { ...part.params, materialId: op.material };
@@ -553,9 +558,10 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
     // mesh references point at the old GLB. Parts stay, with their names and
     // materials, but meshRef is cleared until the object is split again.
     if (op.type === "set asset" && op.asset !== target.asset)
-      for (const part of next.objects)
-        if (part.kind === "part" && part.parentId === target.id)
-          part.params = { ...part.params, meshRef: null };
+      for (const part of meshPartsOf(next.objects, target.id)) {
+        const { sourceNodeIndex, ...params } = part.params;
+        part.params = { ...params, meshRef: null };
+      }
     Object.assign(target, { [field]: (op as Record<string, unknown>)[field] });
     checkParams(target);
   }
@@ -634,10 +640,52 @@ export function paletteOf(scene: Pick<Scene, "settings">): PartsMaterials | null
   return parsed.success ? parsed.data : null;
 }
 
+/** Mesh-region descendants only; independent authored children are boundaries. */
+export function meshPartsOf<T extends Pick<SceneObject,'id'|'kind'|'parentId'>>(objects: T[], rootId: string): T[] {
+  const byId = new Map(objects.map(o => [o.id, o]));
+  return objects.filter(o => {
+    if (o.kind !== 'part' || o.id === rootId) return false;
+    let parent = byId.get(o.parentId ?? '');
+    const seen = new Set([o.id]);
+    while (parent && !seen.has(parent.id)) {
+      if (parent.id === rootId) return true;
+      if (parent.kind !== 'part') return false;
+      seen.add(parent.id); parent = byId.get(parent.parentId ?? '');
+    }
+    return false;
+  });
+}
+/** A null part assignment inherits through mesh-region parents. An ordinary
+ * authored child never inherits merely because it has an organizational parent. */
+export function effectiveMaterialKey(scene: Pick<Scene, 'objects'>, object: SceneObject): string | null {
+  const byId = new Map(scene.objects.map(o => [o.id, o]));
+  const seen = new Set<string>();
+  let current: SceneObject | undefined = object;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    if (current.kind !== 'part') return current.material;
+    const key = current.params.materialId as string | null;
+    if (key !== null) return key;
+    current = byId.get(current.parentId ?? '');
+  }
+  return null;
+}
+export function materialName(scene: Pick<Scene, 'settings'>, key: string | null): string | null {
+  return key === null ? null : paletteOf(scene)?.materials.find(m => m.id === key)?.name ?? key;
+}
+/** Content accepted by the existing atomic snapshot replacement route. */
+export function sceneContent(scene: Pick<Scene, 'objects'|'settings'>) {
+  return structuredClone({
+    objects: scene.objects.map(({ provenance, ...object }) => object),
+    settings: scene.settings,
+  });
+}
+
 export interface MaterialSurface {
   objectId: string;
   partId: string | null;
   name: string;
+  inherited?: boolean;
 }
 /**
  * Where each material is used, derived from the document (never stored).
@@ -646,6 +694,7 @@ export interface MaterialSurface {
  */
 export function materialUsage(
   scene: Pick<Scene, "objects">,
+  includeInherited = false,
 ): Map<string, { count: number; surfaces: MaterialSurface[] }> {
   const usage = new Map<string, { count: number; surfaces: MaterialSurface[] }>();
   const push = (key: string | null | undefined, surface: MaterialSurface) => {
@@ -657,10 +706,11 @@ export function materialUsage(
   };
   for (const o of scene.objects) {
     if (o.kind === "part")
-      push(o.params.materialId as string | null, {
+      push(includeInherited ? effectiveMaterialKey(scene, o) : o.params.materialId as string | null, {
         objectId: o.parentId ?? o.id,
         partId: o.id,
         name: String(o.params.name ?? o.name),
+        ...(includeInherited ? { inherited: o.params.materialId === null } : {}),
       });
     else push(o.material, { objectId: o.id, partId: null, name: o.name });
   }
@@ -697,6 +747,8 @@ export function replacementOps(
       { code: "duplicate-id", message: "Duplicate object ids in replacement" },
     ]);
   const live = new Map(current.map((o) => [o.id, o]));
+  const assetChanges = objects.filter(o => live.has(o.id) && live.get(o.id)!.asset !== o.asset).map(o => o.id);
+  const reboundParts = new Set(assetChanges.flatMap(id => meshPartsOf(objects,id).map(o=>o.id)));
   const same = (a: unknown, b: unknown) =>
     JSON.stringify(a) === JSON.stringify(b);
   for (const o of current)
@@ -710,9 +762,9 @@ export function replacementOps(
       continue;
     }
     const id = o.id;
-    if (!same(before.params, o.params) || !same(before.size, o.size)) {
+    if (!same(before.params, o.params) || !same(before.size, o.size) || reboundParts.has(id)) {
       // Params and size are validated together; set both atomically.
-      if (!same(before.params, o.params))
+      if (!same(before.params, o.params) || reboundParts.has(id))
         ops.push({ type: "set params", id, params: o.params });
       if (!same(before.size, o.size))
         ops.push({ type: "resize", id, size: o.size });
@@ -739,7 +791,9 @@ export function replacementOps(
     if (before.locked !== o.locked)
       tail.push({ type: "set locked", id, locked: o.locked });
   }
-  return [...ops, ...tail];
+  // A snapshot's part bindings belong to its assets. Invalidate old bindings
+  // first, then restore the explicit part params, independent of node order.
+  return [...ops.filter(o=>o.type==='add'||o.type==='remove'), ...ops.filter(o=>o.type==='set asset'), ...ops.filter(o=>o.type!=='add'&&o.type!=='remove'&&o.type!=='set asset'), ...tail];
 }
 export function validateScene(scene: Scene): SceneViolation[] {
   const errors: SceneViolation[] = [];

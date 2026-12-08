@@ -1,6 +1,6 @@
 // Furniture, fixtures and equipment schedule and finishes board (#18).
 // handoff-packages (#20) calls scheduleRows for the schedule CSV.
-import type { SceneObject, SceneOp } from "../../scene";
+import { materialName, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "../../scene";
 import { isFurniture } from "./plan";
 
 export interface ScheduleRow {
@@ -15,14 +15,30 @@ export interface ScheduleRow {
   objectIds: string[];
   provenance: SceneObject["provenance"][];
 }
-/** Group by asset reference, else by name and size to the centimetre. */
+export interface CatalogueReplacementPreview {
+  revision:number;
+  changed:number;
+  rows:{key:string;item:string;objectIds:string[]}[];
+  affected:{id:string;name:string;from:string|null;to:string|null;assetRemoved:boolean}[];
+  skipped:{id:string;name:string;reason:string}[];
+  parts:{id:string;name:string;ownerId:string}[];
+  createdMaterial:{id:string;name:string}|null;
+  violations:SceneViolation[];
+  warnings:string[];
+}
+export interface CatalogueReplacementRequest {
+  baseRevision:number;
+  objectIds:string[];
+  itemId:string;
+  overrideFinish:boolean;
+}
+/** Group by asset (else normalized name), exact nominal dimensions and finish. */
 export function scheduleRows(objects: SceneObject[]): ScheduleRow[] {
   const rows = new Map<string, ScheduleRow>();
   for (const o of objects.filter(isFurniture)) {
-    const cm = (v: number) => Math.round(v * 100);
-    const key = o.asset
-      ? `asset:${o.asset}`
-      : `${o.name.trim().toLowerCase()}:${cm(o.size.width)}x${cm(o.size.depth)}x${cm(o.size.height)}:${o.material ?? ""}`;
+    // Independent sizes and finish assignments are distinct line items even
+    // when instances share one mesh. Never widen a replacement via rounding.
+    const key = JSON.stringify([o.asset ?? o.name.trim().toLowerCase(), o.size.width, o.size.depth, o.size.height, o.material]);
     const row = rows.get(key) ?? {
       key,
       item: o.name,
@@ -43,13 +59,13 @@ export function scheduleRows(objects: SceneObject[]): ScheduleRow[] {
   }
   return Array.from(rows.values()).sort((a, b) => a.item.localeCompare(b.item));
 }
-export function scheduleCsv(rows: ScheduleRow[]) {
+export function scheduleCsv(rows: ScheduleRow[], scene?: Pick<Scene,'settings'>) {
   const cell = (v: string | number | null) => {
     const s = v === null ? "" : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return [
-    ["Item", "Quantity", "Width (m)", "Depth (m)", "Height (m)", "Finish", "Notes", "Provenance"].join(","),
+    ["Item", "Quantity", "Width (m)", "Depth (m)", "Height (m)", "Finish", "Notes", "Provenance", "Finish ID"].join(","),
     ...rows.map((r) =>
       [
         r.item,
@@ -57,9 +73,10 @@ export function scheduleCsv(rows: ScheduleRow[]) {
         r.width.toFixed(3),
         r.depth.toFixed(3),
         r.height.toFixed(3),
-        r.finish,
+        scene ? materialName(scene,r.finish) : r.finish,
         r.notes,
         r.provenance.every((p) => p === "exact") ? "exact" : "visual only",
+        scene && paletteOf(scene)?.materials.some(m=>m.id===r.finish) ? r.finish : '',
       ]
         .map(cell)
         .join(","),
@@ -67,6 +84,7 @@ export function scheduleCsv(rows: ScheduleRow[]) {
   ].join("\n");
 }
 export interface Finish {
+  key: string;
   name: string;
   /** A CSS colour for the board's swatch. */
   swatch: string;
@@ -101,11 +119,12 @@ export function finishSwatch(name: string): string {
   for (const c of trimmed.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360;
   return `hsl(${h} 25% 55%)`;
 }
-export function finishesBoard(objects: SceneObject[]): Finish[] {
+export function finishesBoard(objects: SceneObject[], scene?: Pick<Scene,'settings'>): Finish[] {
   const map = new Map<string, Finish>();
   for (const o of objects) {
     if (!o.material) continue;
-    const f = map.get(o.material) ?? { name: o.material, swatch: finishSwatch(o.material), objects: [] };
+    const name = scene ? materialName(scene,o.material)! : o.material;
+    const f = map.get(o.material) ?? { key:o.material, name, swatch: scene ? paletteOf(scene)?.materials.find(m=>m.id===o.material)?.color ?? finishSwatch(name) : finishSwatch(name), objects: [] };
     f.objects.push({ id: o.id, name: o.name });
     map.set(o.material, f);
   }
@@ -143,19 +162,22 @@ export function selectedRows(objects: SceneObject[], selected: string[]) {
 }
 
 /** Operations that swap every object of the given rows for a catalogue item, each resting where it stood. */
-export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[], item: CatalogueItem): SceneOp[] {
+export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[], item: CatalogueItem, options: { material?: string; overrideFinish?: boolean } = {}): SceneOp[] {
   const byId = new Map(objects.map((o) => [o.id, o]));
   return rows.flatMap((r) =>
     r.objectIds.flatMap((id): SceneOp[] => {
       const target = byId.get(id);
       if (!target || target.locked) return [];
       const bottom = target.position.y - target.size.height / 2;
+      const note = `Catalogue: ${item.id}`;
+      const notes = target.notes?.split('\n').includes(note) ? target.notes : [target.notes, note].filter(Boolean).join('\n');
       return [
+        ...(target.asset ? [{type:'set asset' as const,id,asset:null}] : []),
         { type: "rename", id, name: item.name },
         { type: "resize", id, size: { width: item.width, depth: item.depth, height: item.height } },
         { type: "move", id, position: { ...target.position, y: bottom + item.height / 2 } },
-        { type: "set material", id, material: item.finish },
-        { type: "set notes", id, notes: `Catalogue: ${item.id}` },
+        { type: "set material", id, material: options.overrideFinish ? options.material ?? item.finish : target.material ?? options.material ?? item.finish },
+        { type: "set notes", id, notes },
       ];
     }),
   );
