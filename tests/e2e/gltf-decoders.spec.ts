@@ -44,15 +44,26 @@ async function switchScene(page: Page, scene: Scene) {
 }
 
 for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 and Studio and releases resources on scene switch`, async ({ page, context }, info) => {
-  // The 574k-triangle combined fixture needs ~82s initial shader/texture work
-  // plus ~30s per reload on CI SwiftShader. Keep all three lifecycle cycles.
-  test.setTimeout(sample.file === 'draco-etc1s.glb' ? 240_000 : 120_000);
+  // A Beautiful Game draws ~3M triangles per frame (1.5M across 49 nodes,
+  // twice for its transmission pass), so on CI's software WebGL each frame
+  // takes seconds and every frame-bound wait (input, screenshot, re-render)
+  // is slow: measured 1.9-4.2 min on CI against 40-60 s locally. Each step
+  // keeps its own limit below; this cap only has to exceed their sum. Keep
+  // all three lifecycle cycles.
+  test.setTimeout(sample.file === 'draco-etc1s.glb' ? 360_000 : 120_000);
   const renderWait = sample.file === 'draco-etc1s.glb' ? 90_000 : 15_000;
   const started = performance.now(), timings: { stage: string; elapsedMs: number }[] = [];
+  // Stages go to the CI log as they finish, so a timeout still shows where the
+  // time went (the findings attachment is only written at the end).
+  const stage = (name: string) => {
+    timings.push({ stage: name, elapsedMs: performance.now() - started });
+    console.log(`decoder stage ${sample.file}: ${name} at ${Math.round(performance.now() - started)} ms`);
+  };
   const fixtures = await setup(context), filled = await fixtures.scene(sample.name, true), empty = await fixtures.scene('Empty switch target');
   const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
   expect(hash(data)).toBe(sample.sha256);
   const asset = await upload(context, data);
+  stage('uploaded');
   const errors: string[] = [], external: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
@@ -80,6 +91,10 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   // actual active renderer before submitting the heavy texture/mesh workload;
   // keep all decoded-triangle and three reload/disposal assertions below.
   const renderer = await rendererInfo(page);
+  const compressed = await page.getByLabel('Scene viewport').locator('canvas').first().evaluate((canvas) =>
+    ((canvas as HTMLCanvasElement).getContext('webgl2')?.getSupportedExtensions() ?? []).filter((e) => /compressed_texture/.test(e)));
+  console.log(`decoder renderer ${sample.file}: ${JSON.stringify({ ...renderer, compressed })}`);
+  stage('studio open');
   await assign(context, filled.id, asset);
   // The actual rendered asset has more triangles than the 12-triangle fallback.
   const doc = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
@@ -93,23 +108,30 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   }).toBe(asset);
   const stats = page.getByLabel('Scene viewport').getByText(/fps/).first();
   if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: renderWait }).toBeGreaterThanOrEqual(triangles);
+  stage('initial triangles counted');
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
-  timings.push({ stage: 'initial asset rendered', elapsedMs: performance.now() - started });
-  await page.getByLabel('Scene viewport').locator('canvas').hover();
-  await page.mouse.wheel(0, -650);
+  stage('initial asset rendered');
+  // The inspected render. A hover plus mouse-wheel zoom used to precede it:
+  // the wheel lands on the transform gizmo and never changed the framing, yet
+  // the hover's frame-stability wait cost ~40 s per CI run on this model.
   await info.attach(`${sample.file}-render`, { body: await page.screenshot(), contentType: 'image/png' });
+  stage('screenshot taken');
   for (let cycle = 0; cycle < 3; cycle++) {
     const completed = await page.evaluate(() => (window as any).decoderProbe.completed);
     await switchScene(page, empty);
+    stage(`reload ${cycle + 1} switched to empty`);
     await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.workers)).toBe(0);
+    stage(`reload ${cycle + 1} workers stopped`);
     await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.images)).toBe(0);
+    stage(`reload ${cycle + 1} released`);
     await switchScene(page, filled);
     await expect(stats).toBeVisible();
     if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(completed);
+    stage(`reload ${cycle + 1} decoded`);
     if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: renderWait }).toBeGreaterThanOrEqual(triangles);
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
-    timings.push({ stage: `reload ${cycle + 1} rendered`, elapsedMs: performance.now() - started });
+    stage(`reload ${cycle + 1} rendered`);
   }
   await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer, rendererObservedAt: 'before asset assignment', timings, errors, external }), contentType: 'application/json' });
   expect(errors).toEqual([]); expect(external).toEqual([]);
