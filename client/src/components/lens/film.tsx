@@ -1,3 +1,4 @@
+import { formatLength } from "@/lib/units";
 // Film lens (#15): Shoot mode with cameras, a shot list and an LED wall check.
 import { useMemo, useState } from "react";
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
@@ -370,7 +371,7 @@ function ShotRow({
       )}
       <div className="space-y-1 min-w-0">
         <p className="text-xs">
-          <strong>{shot.number}</strong> · {shot.size} · {shot.lens} mm · {shot.cameraHeight.toFixed(2)} m · {camera?.name ?? "missing camera"}
+          <strong>{shot.number}</strong> · {shot.size} · {shot.lens} mm · {formatLength(shot.cameraHeight, undefined, 2)} · {camera?.name ?? "missing camera"}
           {camera && <ProvenanceTag value={camera.provenance} />}
         </p>
         <div className="flex flex-wrap gap-1">

@@ -1,3 +1,4 @@
+import { formatLength } from "@/lib/units";
 // Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -103,7 +104,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
         g.add(boxEdges(o, CORAL, 0.06));
         if (isDoorObject(o)) {
           const size = openingSize(o);
-          const label = textSprite(`${size.width.toFixed(2)} × ${size.height.toFixed(2)} m`);
+          const label = textSprite(`${formatLength(size.width, undefined, 2)} × ${formatLength(size.height, undefined, 2)}`);
           label.position.set(o.position.x, o.position.y + o.size.height / 2 + 0.3, o.position.z);
           label.name = `door-size-${o.id}`;
           g.add(label);
@@ -203,7 +204,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
           </PlanSvg>
           {los && (
             <p className={los.clear ? "text-xs text-emerald-300" : "text-xs text-[#f0806a]"} data-testid="los-result">
-              {los.clear ? "Clear" : `Blocked by ${los.blockers.map((id) => names.get(id) ?? id).join(", ")}`} · {Math.hypot(los.to.x - los.from.x, los.to.z - los.from.z).toFixed(2)} m
+              {los.clear ? "Clear" : `Blocked by ${los.blockers.map((id) => names.get(id) ?? id).join(", ")}`} · {formatLength(Math.hypot(los.to.x - los.from.x, los.to.z - los.from.z), undefined, 2)}
             </p>
           )}
         </div>
@@ -391,7 +392,7 @@ function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }
             />
           </PlanSvg>
           <p className="text-xs" data-testid="path-trace">
-            Path {t.length.toFixed(1)} m · {t.seconds.toFixed(1)} s at {m.runSpeed} m/s
+            Path {formatLength(t.length)} · {t.seconds.toFixed(1)} s at {m.runSpeed} m/s
             <Button size="sm" variant="ghost" onClick={() => setTrace(trace.slice(-1))}>Reset trace</Button>
           </p>
         </>
