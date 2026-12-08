@@ -147,6 +147,10 @@ export function findAdapter(kind: string, provider: string) {
 export function adaptersForKind(kind: string) {
   return Array.from(adapters.values()).filter((a) => a.kind === kind);
 }
+/** Every registered adapter (the operations overview reports configuration per provider). */
+export function allAdapters() {
+  return Array.from(adapters.values());
+}
 /** What is missing for an adapter to run on this deployment, or null. */
 export function adapterProblem(env: Env, adapter: ProviderAdapter): string | null {
   const missing = [adapter.secret, adapter.endpoint, adapter.hostAccess ? "PUBLIC_ORIGIN" : undefined, adapter.hostAccess ? "SESSION_SECRET" : undefined].filter(

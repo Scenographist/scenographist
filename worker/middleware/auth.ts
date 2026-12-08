@@ -13,7 +13,7 @@ import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
 import { bearerAuth } from "../auth/bearer";
 import { reviewLinkAuth } from "../review/auth";
-import { getSessionUser } from "../auth/session";
+import { getSession } from "../auth/session";
 import { unauthorized, forbidden } from "../lib/errors";
 
 /** Paths reachable without a session. Everything else under /api requires one. */
@@ -72,13 +72,14 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   const special = authenticatorFor(pathname);
   if (special) return special.authenticate(c, next);
 
-  const user = await getSessionUser(c);
-  if (!user) {
+  const session = await getSession(c);
+  if (!session) {
     throw unauthorized();
   }
 
-  c.set("user", user);
-  c.set("userId", user.id);
+  c.set("user", session.user);
+  c.set("userId", session.user.id);
+  c.set("sessionAuth", session.auth);
   await next();
 });
 

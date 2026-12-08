@@ -2,12 +2,14 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
-import { createSession, destroySession, getSessionUser } from "../auth/session";
+import { createSession, destroySession, getSession } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
+import { recordAuthEvent } from "../middleware/telemetry";
+import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 
 const auth = new Hono<AppEnv>();
 
@@ -72,7 +74,8 @@ auth.post("/api/auth/register", async (c) => {
 
   if (!row) throw new ApiError(500, "Registration failed");
 
-  await createSession(c, row.id);
+  await createSession(c, row.id, "password");
+  recordAuthEvent(c, "signin.success.password");
   return c.json(toSessionUser(row), 201);
 });
 
@@ -90,6 +93,10 @@ auth.post("/api/auth/login", async (c) => {
   // Same message whether the account is missing or the password is wrong, so
   // the endpoint cannot be used to enumerate registered emails.
   const invalid = unauthorized("Invalid email or password");
+  const failed = (error: ApiError) => {
+    recordAuthEvent(c, "signin.failure.password");
+    return error;
+  };
 
   if (!row) {
     // Compare against a real hash so a missing account doesn't return
@@ -97,18 +104,19 @@ auth.post("/api/auth/login", async (c) => {
     // bcrypt rejects a malformed hash in ~1ms instead of the ~80ms a genuine
     // comparison takes, which would leak exactly the signal this hides.
     await verifyPassword(password, DUMMY_HASH);
-    throw invalid;
+    throw failed(invalid);
   }
 
   if (!row.password_hash) {
-    throw unauthorized("Please sign in with your social account");
+    throw failed(unauthorized("Please sign in with your social account"));
   }
 
   if (!(await verifyPassword(password, row.password_hash))) {
-    throw invalid;
+    throw failed(invalid);
   }
 
-  await createSession(c, row.id);
+  await createSession(c, row.id, "password");
+  recordAuthEvent(c, "signin.success.password");
   return c.json(toSessionUser(row));
 });
 
@@ -117,9 +125,11 @@ auth.post("/api/auth/login", async (c) => {
  * can treat "not logged in" as an ordinary state.
  */
 auth.get("/api/auth/user", async (c) => {
-  const user = await getSessionUser(c);
-  if (!user) return c.json({ message: "Not authenticated" }, 401);
-  return c.json(user);
+  const session = await getSession(c);
+  if (!session) return c.json({ message: "Not authenticated" }, 401);
+  // True only for this session, not for the account: see services/admin/grants.ts.
+  const isSuperAdmin = await isSuperAdminSession(c.env, session.user.id, session.auth);
+  return c.json({ ...session.user, isSuperAdmin });
 });
 
 auth.post("/api/logout", async (c) => {
@@ -175,9 +185,12 @@ auth.get("/api/auth/google/callback", async (c) => {
   const code = c.req.query("code");
   const { ok } = takeOAuthState(c, c.req.query("state"));
 
-  if (!code || !ok) {
+  const failed = () => {
+    recordAuthEvent(c, "signin.failure.google");
     return c.redirect("/login?error=google_failed");
-  }
+  };
+
+  if (!code || !ok) return failed();
 
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -193,18 +206,19 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   if (!tokenRes.ok) {
     console.error("Google token exchange failed:", tokenRes.status);
-    return c.redirect("/login?error=google_failed");
+    return failed();
   }
 
   const { access_token } = (await tokenRes.json()) as { access_token?: string };
-  if (!access_token) return c.redirect("/login?error=google_failed");
+  if (!access_token) return failed();
 
   const profileRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
     headers: { Authorization: `Bearer ${access_token}` },
   });
-  if (!profileRes.ok) return c.redirect("/login?error=google_failed");
+  if (!profileRes.ok) return failed();
 
   const profile = (await profileRes.json()) as GoogleUserInfo;
+  if (!profile.sub) return failed();
   // Only link by email when Google says it verified it; otherwise an
   // unverified address could be used to claim an existing account.
   const email = profile.email_verified ? profile.email?.toLowerCase() ?? null : null;
@@ -246,9 +260,26 @@ auth.get("/api/auth/google/callback", async (c) => {
       .first<UserRow>();
   }
 
-  if (!user) return c.redirect("/login?error=google_failed");
+  if (!user) return failed();
 
-  await createSession(c, user.id);
+  // First-operator bootstrap (#126): this callback is the only place it can
+  // happen, and only for an address Google reports as verified. A failure
+  // here must not block the sign-in, and nothing about the address is logged.
+  if (profile.email_verified === true && profile.email) {
+    try {
+      await bootstrapSuperAdmin(c.env, {
+        userId: user.id,
+        googleSub: profile.sub,
+        verifiedEmail: profile.email,
+        correlationId: c.get("correlationId"),
+      });
+    } catch {
+      console.error("Super admin bootstrap check failed");
+    }
+  }
+
+  await createSession(c, user.id, "google", profile.sub);
+  recordAuthEvent(c, "signin.success.google");
   return c.redirect("/projects");
 });
 
@@ -296,9 +327,12 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   const code = c.req.query("code");
   const { ok, verifier } = takeOAuthState(c, c.req.query("state"));
-  if (!code || !ok || !verifier) {
+  const failed = () => {
+    recordAuthEvent(c, "signin.failure.twitter");
     return c.redirect("/login?error=twitter_failed");
-  }
+  };
+
+  if (!code || !ok || !verifier) return failed();
 
   const tokenRes = await fetch("https://api.twitter.com/2/oauth2/token", {
     method: "POST",
@@ -318,22 +352,22 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   if (!tokenRes.ok) {
     console.error("X token exchange failed:", tokenRes.status);
-    return c.redirect("/login?error=twitter_failed");
+    return failed();
   }
 
   const { access_token } = (await tokenRes.json()) as { access_token?: string };
-  if (!access_token) return c.redirect("/login?error=twitter_failed");
+  if (!access_token) return failed();
 
   const profileRes = await fetch(
     "https://api.twitter.com/2/users/me?user.fields=profile_image_url,name",
     { headers: { Authorization: `Bearer ${access_token}` } },
   );
-  if (!profileRes.ok) return c.redirect("/login?error=twitter_failed");
+  if (!profileRes.ok) return failed();
 
   const profile = (await profileRes.json()) as {
     data?: { id: string; name?: string; profile_image_url?: string };
   };
-  if (!profile.data?.id) return c.redirect("/login?error=twitter_failed");
+  if (!profile.data?.id) return failed();
 
   const twitterId = profile.data.id;
 
@@ -365,9 +399,10 @@ auth.get("/api/auth/twitter/callback", async (c) => {
       .first<UserRow>();
   }
 
-  if (!user) return c.redirect("/login?error=twitter_failed");
+  if (!user) return failed();
 
-  await createSession(c, user.id);
+  await createSession(c, user.id, "twitter", twitterId);
+  recordAuthEvent(c, "signin.success.twitter");
   return c.redirect("/projects");
 });
 

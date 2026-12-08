@@ -34,13 +34,16 @@ export const serviceUnavailable = (message: string) => new ApiError(503, message
  * everything else becomes an opaque 500.
  */
 export function onError(err: Error, c: Context): Response {
+  // Set by the telemetry middleware (#127); absent on apps that do not mount it.
+  const correlationId = c.get("correlationId") as string | undefined;
+  const trace = correlationId ? { correlationId } : {};
   if (err instanceof ApiError) {
     return c.json(
-      { error: err.message, ...(err.details ? { details: err.details } : {}) },
+      { error: err.message, ...(err.details ? { details: err.details } : {}), ...trace },
       err.status,
     );
   }
 
-  console.error("Unhandled error:", err.stack || err.message);
-  return c.json({ error: "Internal server error" }, 500);
+  console.error("Unhandled error:", correlationId ?? "-", err.stack || err.message);
+  return c.json({ error: "Internal server error", ...trace }, 500);
 }

@@ -21,6 +21,9 @@ import buildSheetRoutes from "./routes/buildsheet";
 import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
+import adminRoutes from "./routes/admin";
+import { requireSuperAdmin } from "./middleware/admin";
+import { telemetry } from "./middleware/telemetry";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
@@ -69,6 +72,12 @@ export function createApp(
   });
 
   /**
+   * Correlation id and request rollups (#127). First on /api/* so it sees
+   * every outcome, including the 401s and 429s of the gates below.
+   */
+  app.use("/api/*", telemetry);
+
+  /**
    * Auth gate across the whole API surface, ahead of every route.
    *
    * This is deliberately deny-by-default: routes that should be reachable
@@ -77,6 +86,14 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+
+  /**
+   * Super admin gate (#126) for the whole /api/admin prefix, so an admin
+   * route is refused by default. None of the authenticator prefixes or public
+   * paths in middleware/auth.ts overlaps /api/admin, so only a session cookie
+   * can get this far.
+   */
+  app.use("/api/admin/*", requireSuperAdmin);
 
   /**
    * Baseline throttle; auth and generation routes add their own tighter limits.
@@ -101,6 +118,7 @@ export function createApp(
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
+  app.route("/", adminRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);

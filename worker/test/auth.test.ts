@@ -90,7 +90,13 @@ describe("registration and login", () => {
     }));
 
     expect(unknownEmail.status).toBe(wrongPassword.status);
-    expect(await unknownEmail.json()).toEqual(await wrongPassword.json());
+    // Each response carries its own correlation id (#127); everything else
+    // in the two bodies must be identical.
+    const strip = ({ correlationId, ...rest }: Record<string, unknown>) => {
+      expect(correlationId).toEqual(expect.any(String));
+      return rest;
+    };
+    expect(strip(await unknownEmail.json())).toEqual(strip(await wrongPassword.json()));
   });
 
   it("is case-insensitive on email", async () => {
