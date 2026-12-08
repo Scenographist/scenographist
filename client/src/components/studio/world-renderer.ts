@@ -8,7 +8,51 @@ import * as THREE from "three";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { SceneObject } from "@shared/scene";
 import { worldFrame, worldLoad, type WorldLayout, type WorldParams } from "@shared/world";
-import { disposeObject } from "./model-cache";
+import { disposeObject, disposeTextures } from "./model-cache";
+
+/** Spark's stream bridge expects EOF, not a rejected nextChunk callback. Close
+ * on transport failure/cancellation, retain the failure separately, and cancel
+ * the source reader so a removed world does not keep downloading in a worker. */
+function splatStream(body: ReadableStream<Uint8Array>, signal: AbortSignal, failed: (error: unknown) => void) {
+  const reader = body.getReader();
+  let ended = false;
+  let output: ReadableStreamDefaultController<Uint8Array>;
+  const detach = () => signal.removeEventListener("abort", abort);
+  const abort = () => {
+    if (ended) return;
+    ended = true;
+    detach();
+    output.close();
+    void reader.cancel().catch(() => undefined).then(() => reader.releaseLock());
+  };
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      output = controller;
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+    },
+    async pull(controller) {
+      try {
+        const part = await reader.read();
+        if (ended) return;
+        if (part.done) {
+          ended = true;
+          detach();
+          reader.releaseLock();
+          controller.close();
+        } else controller.enqueue(part.value);
+      } catch (error) {
+        if (!ended) { failed(error); abort(); }
+      }
+    },
+    async cancel(reason) {
+      if (ended) return;
+      ended = true;
+      detach();
+      try { await reader.cancel(reason); } finally { reader.releaseLock(); }
+    },
+  });
+}
 
 export interface WorldContext {
   world: THREE.Scene;
@@ -61,16 +105,20 @@ const sparkRenderers = new WeakMap<THREE.Scene, {
 export function mountWorld(root: THREE.Group, object: SceneObject, context: WorldContext): () => void {
   const params = object.params as WorldParams;
   const disposers: (() => void)[] = [];
+  const transfer = new AbortController();
   let disposed = false;
   const active = () => !disposed && !context.signal.aborted;
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    context.signal.removeEventListener("abort", cleanup);
+    transfer.abort();
     disposers.splice(0).reverse().forEach((dispose) => dispose());
   };
   // Hidden layers release their renderer budget/assets and contribute no load
   // messages. An invisible parent group alone would still download the splat.
-  if (!object.visible) return cleanup;
+  if (!object.visible || context.signal.aborted) return cleanup;
+  context.signal.addEventListener("abort", cleanup, { once: true });
   // The clip box, always drawn so a designer can see what is kept.
   if (params.clip) {
     const { centre, size } = params.clip;
@@ -78,10 +126,10 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
       new THREE.EdgesGeometry(new THREE.BoxGeometry(size.width, size.height, size.depth)),
       new THREE.LineBasicMaterial({ color: 0xf5d90a }),
     );
-    outline.position.set(centre.x - object.position.x, centre.y - object.position.y, centre.z - object.position.z);
+    outline.position.set(centre.x, centre.y, centre.z);
     outline.userData.worldClip = object.id;
-    root.add(outline);
-    disposers.push(() => { root.remove(outline); disposeObject(outline); });
+    context.world.add(outline);
+    disposers.push(() => { context.world.remove(outline); disposeObject(outline); });
   }
   if (params.state !== "succeeded" || !params.splatKey) return cleanup;
   const frame = worldFrameGroup(object);
@@ -99,8 +147,14 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
     context.note(`${object.name}: reduced detail · ${params.pointCount?.toLocaleString()} points over the ${load.budget.toLocaleString()} budget`);
 
   void import("@sparkjsdev/spark")
-    .then(({ SparkRenderer, SplatMesh, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode }) => {
+    .then(async ({ SparkRenderer, SplatMesh, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode }) => {
       if (!active()) return;
+      const response = await fetch(context.assetUrl(params.splatKey!), { credentials: "include", signal: transfer.signal });
+      if (!active()) { await response.body?.cancel(); return; }
+      if (!response.ok || !response.body) throw new Error(`Splat HTTP ${response.status}: no readable asset`);
+      let transportError: unknown = null;
+      const stream = splatStream(response.body, transfer.signal, error => { transportError = error; });
+      const length = Number(response.headers.get("Content-Length"));
       let shared = sparkRenderers.get(context.world);
       if (!shared) {
         const spark = new SparkRenderer({ renderer: context.renderer, lodSplatCount: load.budget });
@@ -122,11 +176,12 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
         }
       });
       const splat = new SplatMesh({
-        url: context.assetUrl(params.splatKey!),
-        withCredentials: true,
+        stream,
+        streamLength: Number.isSafeInteger(length) && length > 0 ? length : params.byteSize ?? undefined,
+        fileName: params.splatKey!,
         // Small files stay unchanged; larger layers share the renderer target.
         // A target controls LOD selection, not download/decoder memory.
-        lod: true, lodAbove: load.budget,
+        lod: params.pointCount === null || params.pointCount > load.budget, lodAbove: load.budget,
       });
       splat.recolor = splatColour(params);
       splat.userData.worldSplat = object.id;
@@ -135,23 +190,42 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
       // failed assets produce a visible note instead of an unhandled rejection.
       // Defer final disposal until it settles: late decoded data is also freed.
       void splat.initialized.then(() => {
-        if (active()) context.note(`${object.name}: ${splat.numSplats.toLocaleString()} splats loaded`);
+        if (active()) {
+          if (transportError) {
+            context.note(`${object.name}: splat failed to load (${String(transportError)})`);
+            cleanup();
+          } else {
+            // Spark discards the base array for LOD-only output. Zero base
+            // splats therefore does not mean an empty decoded environment.
+            const lod = splat.packedSplats?.lodSplats ?? splat.extSplats?.lodSplats;
+            if (splat.numSplats > 0) context.note(`${object.name}: ${splat.numSplats.toLocaleString()} splats loaded`);
+            else if (lod && lod.getNumSplats() > 0)
+              context.note(`${object.name}: splats loaded · LOD ready (${params.pointCount?.toLocaleString() ?? "unknown"} source points)`);
+            else {
+              context.note(`${object.name}: splat failed to load (empty decoded data)`);
+              cleanup();
+            }
+          }
+        }
       }, (error: unknown) => {
-        if (active()) context.note(`${object.name}: splat failed to load (${error instanceof Error ? error.message : String(error)})`);
+        if (active()) {
+          context.note(`${object.name}: splat failed to load (${error instanceof Error ? error.message : String(error)})`);
+          cleanup();
+        }
       });
       if (params.clip) {
         const { centre, size } = params.clip;
         const edit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0.02 });
         // Opacity 0 outside the box: invert applies the edit outside the SDF.
         const box = new SplatEditSdf({ type: SplatEditSdfType.BOX, opacity: 0, invert: true });
-        // The box is in scene metres (root space); attach keeps that placement
+        // The box is in scene metres; attach keeps that placement
         // inside the splat's scaled, flipped frame. The edit stays a child of
         // the splat so it clips this world only.
         box.scale.set(size.width / 2, size.height / 2, size.depth / 2);
-        box.position.set(centre.x - object.position.x, centre.y - object.position.y, centre.z - object.position.z);
+        box.position.set(centre.x, centre.y, centre.z);
         edit.add(box);
-        root.add(edit);
-        root.updateMatrixWorld(true);
+        context.world.add(edit);
+        context.world.updateMatrixWorld(true);
         splat.attach(edit);
         edit.userData.worldClipEdit = object.id;
       }
@@ -160,12 +234,18 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
         void splat.initialized.then(() => splat.dispose(), () => splat.dispose());
       });
     })
-    .catch((e: Error) => { if (active()) context.note(`${object.name}: splat failed to load (${e.message})`); });
+    .catch((error: unknown) => {
+      if (active()) {
+        context.note(`${object.name}: splat failed to load (${error instanceof Error ? error.message : String(error)})`);
+        cleanup();
+      }
+    });
 
   if (params.showCollider && params.colliderKey)
-    fetch(context.assetUrl(params.colliderKey), { credentials: "include", signal: context.signal })
+    fetch(context.assetUrl(params.colliderKey), { credentials: "include", signal: transfer.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!active()) { await response.body?.cancel(); return; }
         const gltf = await context.loader.parseAsync(await response.arrayBuffer(), "");
         if (!active()) { disposeObject(gltf.scene); return; }
         const materials = new Set<THREE.Material>();
@@ -182,7 +262,7 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
           }
         });
         materials.forEach((material) => material.dispose());
-        textures.forEach((texture) => texture.dispose());
+        disposeTextures(textures);
         gltf.scene.userData.worldCollider = object.id;
         frame.add(gltf.scene);
         disposers.push(() => { frame.remove(gltf.scene); disposeObject(gltf.scene); });

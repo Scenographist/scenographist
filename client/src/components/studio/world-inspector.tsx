@@ -59,6 +59,7 @@ export function scanFileProblem(file: { name: string; size: number }): string | 
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (!(SPLAT_EXTENSIONS as readonly string[]).includes(ext))
     return `Use a splat file: ${SPLAT_EXTENSIONS.join(", ")}`;
+  if (!file.size) return "Choose a non-empty splat file";
   if (file.size > MAX_SPLAT_BYTES)
     return `${file.name} is ${formatBytes(file.size)}. Splat files can be at most ${LIMIT_MB} MB`;
   return null;
@@ -83,7 +84,7 @@ export function WorldInspector({
   const [referenceKey, setReferenceKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const estimate = useQuery<Estimate>({ queryKey: [`/api/scenes/${scene.id}/worlds/estimate`] });
+  const estimate = useQuery<Estimate>({ queryKey: [`/api/scenes/${scene.id}/worlds/estimate`], staleTime: 0 });
   const jobs = useQuery<GenerationJob[]>({
     queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`],
     enabled: params.state === "failed",
@@ -92,8 +93,10 @@ export function WorldInspector({
     onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
   const working = params.state === "queued" || params.state === "running";
   const price = estimate.data?.[quality];
+  const priceReady = !!price && !estimate.isError && !estimate.isFetching;
 
   async function generate() {
+    if (!priceReady) return;
     setBusy(true);
     setMessage("");
     try {
@@ -112,6 +115,7 @@ export function WorldInspector({
     }
   }
   async function retry(jobId: string) {
+    if (!priceReady) return;
     setBusy(true);
     setMessage("");
     try {
@@ -125,20 +129,23 @@ export function WorldInspector({
   }
   async function uploadImage(file: File) {
     setMessage("");
-    const res = await fetch("/api/assets", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": file.type },
-      body: file,
-    });
-    if (!res.ok) {
-      setMessage(`Upload failed (${res.status})`);
-      return;
+    setReferenceKey(null);
+    try {
+      const res = await fetch("/api/assets", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": file.type }, body: file,
+      });
+      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      const body = await res.json() as { key?: unknown };
+      if (typeof body.key !== "string" || !body.key) throw new Error("Upload returned no asset key; retry the image");
+      setReferenceKey(body.key);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Image upload failed; retry the image");
     }
-    setReferenceKey(((await res.json()) as { key: string }).key);
   }
 
   const latestFailed = jobs.data?.find((j) => j.status === "failed" && !j.supersededBy);
+  const retryPrice = estimate.data?.[latestFailed?.quality === "final" ? "final" : "draft"];
   return (
     <section aria-label="World" className="space-y-4" data-testid="world-inspector">
       <div className="flex justify-between items-center">
@@ -216,16 +223,23 @@ export function WorldInspector({
               </button>
             ))}
           </div>
-          {price ? (
+          <p role="note" className="text-xs text-muted-foreground">
+            World API retirement: 8 January 2027. Keep copies of provider assets.{" "}
+            <a className="underline" href="https://docs.worldlabs.ai/discontinuation" target="_blank" rel="noreferrer">Provider notice</a>
+          </p>
+          {estimate.isError && <p role="alert" className="text-xs text-destructive">
+            World estimate unavailable. <Button variant="outline" size="sm" disabled={estimate.isFetching} onClick={() => void estimate.refetch()}>Retry estimate</Button>
+          </p>}
+          {price && !estimate.isError ? (
             <CostLine state="known" amount={price.credits} unit={estimate.data!.unit} />
           ) : (
-            <CostLine state={estimate.isError ? "unavailable" : "estimating"} />
+            <CostLine state={estimate.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
             className="w-full"
             disabled={
               disabled ||
-              !price ||
+              !priceReady ||
               busy ||
               working ||
               (source === "text" && !prompt.trim()) ||
@@ -247,8 +261,8 @@ export function WorldInspector({
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
           <p>Generation failed: {params.error ?? "no reason given"}</p>
           {latestFailed && (
-            <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => void retry(latestFailed.id)}>
-              Retry{latestFailed.costCredits ? ` · ${latestFailed.costCredits} credits` : ""}
+            <Button size="sm" variant="outline" disabled={disabled || busy || !priceReady} onClick={() => void retry(latestFailed.id)}>
+              Retry{retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
             </Button>
           )}
         </div>

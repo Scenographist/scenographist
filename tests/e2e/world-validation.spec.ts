@@ -104,3 +104,34 @@ test('loads all five real splat formats through authenticated local R2 and Studi
   expect(errors).toEqual([]);
   });
 });
+
+test('stops an in-flight splat transfer when its world is hidden', async ({ page, context }) => {
+  await fixtureOwner(context, 'world-transfer-lifecycle');
+  const api = context.request;
+  const project = await (await api.post('/api/projects', { data: { title: 'World transfer cancellation', category: 'stage-design', chatType: 'concept' } })).json();
+  const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'World transfer cancellation' } })).json();
+  const bytes = await readFile('tests/fixtures/world/sample.spz');
+  const upload = await api.put('/api/worlds/scans/upload?filename=cancel-load.spz', { data: bytes });
+  expect(upload.status()).toBe(201);
+  const { key } = await upload.json();
+  const world = await (await api.post(`/api/scenes/${scene.id}/worlds/scans`, { data: { key } })).json();
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  let held = false, cancelled = false, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await context.route(`**/api/assets/${key}`, async route => {
+    held = true;
+    await gate;
+    await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: bytes }).catch(() => {});
+  });
+  page.on('requestfailed', request => { if (request.url().includes(key)) cancelled = true; });
+  try {
+    await page.goto(`/studio/${scene.id}`);
+    await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+    await expect.poll(() => held).toBe(true);
+    const current = await (await api.get(`/api/scenes/${scene.id}`)).json();
+    expect((await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: current.revision, ops: [{ type: 'set visible', id: world.id, visible: false }] } })).status()).toBe(200);
+    await expect.poll(() => cancelled, { timeout: 2500 }).toBe(true);
+    await expect(page.getByLabel('Viewport legend').getByText(/splats loaded/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { release(); }
+});
