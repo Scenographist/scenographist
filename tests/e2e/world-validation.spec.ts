@@ -25,3 +25,29 @@ test('cancels a scan transfer then retries and renders an existing CC0 SPZ besid
   expect(registrations).toBe(1);
   await testInfo.attach('world-spz-retry',{body:await page.screenshot(),contentType:'image/png'});
 });
+
+test('loads all five real splat formats through authenticated local R2 and Studio',async({page,context},info)=>{
+  test.setTimeout(90_000);
+  const {readFile}=await import('node:fs/promises');
+  expect((await context.request.post('/api/auth/register',{data:{email:`format-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  // One owner, independent projects/scenes. Avoid exhausting the production
+  // registration rate limit when this runs after the full browser suite.
+  for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(fixture.file,async()=>{
+  const project=await(await context.request.post('/api/projects',{data:{title:fixture.file,category:'stage-design',chatType:'concept'}})).json();
+  const scene=await(await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:fixture.file}})).json();
+  const bytes=await readFile(`tests/fixtures/world/${fixture.file}`), started=performance.now();
+  const uploaded=await context.request.put(`/api/worlds/scans/upload?filename=${fixture.file}`,{data:bytes,headers:{'Content-Type':'application/octet-stream','Content-Length':String(bytes.length)}});
+  expect(uploaded.status()).toBe(201);const {key}=await uploaded.json();
+  const registered=await context.request.post(`/api/scenes/${scene.id}/worlds/scans`,{data:{key,pointCount:1,name:fixture.file}});
+  expect(registered.status()).toBe(201);expect((await registered.json()).params.pointCount).toBe(fixture.points);
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(`/studio/${scene.id}`);
+  await page.getByRole("button",{name:"Dress 2",exact:true}).click();
+  await expect(page.getByLabel('Viewport legend')).toContainText(`${fixture.points.toLocaleString('en-US')} splats loaded`,{timeout:30000});
+  await expect(page.getByLabel('Scene viewport').getByText(/fps/).last()).toContainText('tris');
+  await page.getByLabel('Scene viewport').locator('canvas').hover();await page.mouse.wheel(0,-650);
+  await info.attach('world-format-result',{body:JSON.stringify({file:fixture.file,points:fixture.points,bytes:bytes.length,uploadAndRenderMs:performance.now()-started,stats:await page.getByLabel('Scene viewport').getByText(/fps/).last().textContent(),renderer:'Chromium desktop; not a physical phone benchmark'}),contentType:'application/json'});
+  await info.attach('world-format',{body:await page.screenshot(),contentType:'image/png'});
+  expect(errors).toEqual([]);
+  });
+});

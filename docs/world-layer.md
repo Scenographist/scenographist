@@ -65,18 +65,25 @@ that world.
 
 ## Point counts
 
-`worker/services/splatHeader.ts` reads only the first 64 KB of a stored splat
-from R2:
+`worker/services/splatHeader.ts` validates bounded container metadata before scan
+registration. It never trusts a browser-supplied point count. Gaussian PLY requires
+a complete header and Gaussian attributes (standard or packed); ordinary XYZ/mesh
+PLY is refused. SPZ v1–3 checks the16-byte NGSP header, with only16decompressed
+bytes retained. SPLAT requires a positive multiple of32bytes. KSPLAT v0.1 checks
+section/allocation counts and minimum size. SOG v2 reads only a bounded ZIP
+central directory and≤64KiB metadata entry, never inflating texture entries in
+the Worker. Unsupported/malformed headers return400 without adding a World.
+These checks do not validate every point or texture; decoder failures still
+appear as viewport notes. SOG v3 uses another quaternion encoding and is not
+accepted by this Spark2.4 integration.
 
-- PLY: the `element vertex N` line.
-- SPZ: gunzips the 16-byte header (magic `NGSP`, version, numPoints). An uncompressed header is accepted too.
-- `.splat`: 32 bytes per point.
-- KSPLAT and SOG: left null.
-
-Scan registration uses the file's count in preference to the client's. For a
-Final world, the World API's `full_res` tier states no count, so the adapter
-reads it from the stored file. Without a count, the budget could not apply to a
-full-resolution world.
+Unknown counts are refused on the provisional phone layout. Reduced worlds now
+set the shared SparkRenderer `lodSplatCount` target; `lodScale` alone was not a
+point cap. Multiple layers share the lowest active target, restored on removal.
+Small non-LOD layers and decoder buffers still consume memory; the target is
+not a total resident-memory bound. LOD requires decoding/building the source,
+so the100MiB upload limit and conservative admission rule remain relevant.
+Physical phone GPU and production large-world measurements remain outstanding.
 
 ## Fixed: a world drawn as a grey box
 
@@ -161,3 +168,27 @@ product with separate keys/contracts. Local scan import and rendering remain
 independent of this provider. Do not infer replacement compatibility or live
 provider acceptance from local tests; selecting a future provider is an owner
 decision. No paid jobs or new infrastructure were used for these checks.
+
+## Additional real-file compatibility evidence (2026-12-08)
+
+`tests/fixtures/world/README.md` records pinned CC0 sources, hashes and conversion
+commands. Unchanged ten-point PLY/SPZ and105128-point SPZ, plus derived ten-point
+SPLAT/KSPLATv0.1/SOGv2, decode through authenticated local R2 and the installed
+Spark renderer. These are reusable test samples, not World Labs outputs.
+The automated path includes real upload/registration, server-derived counts,
+3D viewport load notes, visible render statistics and page-error checks.
+Local frame statistics are observations during this run, not a sustained GPU
+benchmark or proof of a physical phone budget. No paid generation was used.
+
+Range tests cover bounded/open-ended/suffix reads. An out-of-range request
+previously returned206; it now returns416 and `Content-Range: bytes */size`.
+Malformed/multipart ranges receive the full file; mismatched If-Range also gets
+a full response. Bodies remain streamed from R2 with private caching.
+
+Primary World API generation/operation schemas now confirm private permissions,
+settled `cost.total_credits` and semantics metadata. Requests explicitly set
+`permission.public=false`; accounting records provider credits separately from
+product pricing. See [provider register](providers.md#world-labs) for current
+pricing, commercial terms and the announced service retirement. The source's
+metric fields are verified; actual World Labs output alignment remains a live
+acceptance dependency. No provider replacement is silently selected.

@@ -238,22 +238,22 @@ describe("scan upload", () => {
     requestAs(user, `/api/worlds/scans/upload?filename=${filename}`, { method: "PUT", body, headers });
 
   it("streams a splat to R2, registers it with capture date and location, and serves ranges", async () => {
-    const bytes = new Uint8Array(1000).map((_, i) => i % 256);
-    const res = await put("lounge.spz", bytes, { "Content-Length": "1000" });
+    const bytes = new Uint8Array(1024).map((_, i) => i % 256);
+    const res = await put("lounge.splat", bytes, { "Content-Length": "1024" });
     expect(res.status).toBe(201);
     const { key, size } = (await res.json()) as { key: string; size: number };
-    expect(key).toMatch(new RegExp(`^users/${user.id}/worlds/scans/.+\\.spz$`));
-    expect(size).toBe(1000);
+    expect(key).toMatch(new RegExp(`^users/${user.id}/worlds/scans/.+\\.splat$`));
+    expect(size).toBe(1024);
     const scan = await requestAs(user, `/api/scenes/${scene.id}/worlds/scans`, json("POST", { key, name: "Terrace scan", capturedAt: "2026-11-30", location: "Rooftop, Lisbon" }));
     expect(scan.status).toBe(201);
     const node = (await scan.json()) as SceneObject;
     expect(node).toMatchObject({ name: "Terrace scan", provenance: "visual only" });
-    expect(node.params).toMatchObject({ source: "scan", state: "succeeded", splatKey: key, byteSize: 1000, capturedAt: "2026-11-30", location: "Rooftop, Lisbon" });
+    expect(node.params).toMatchObject({ source: "scan", state: "succeeded", splatKey: key, byteSize: 1024, capturedAt: "2026-11-30", location: "Rooftop, Lisbon" });
     expect(await jobRows()).toHaveLength(0);
 
     const ranged = await requestAs(user, `/api/assets/${key}`, { headers: { Range: "bytes=10-19" } });
     expect(ranged.status).toBe(206);
-    expect(ranged.headers.get("Content-Range")).toBe("bytes 10-19/1000");
+    expect(ranged.headers.get("Content-Range")).toBe("bytes 10-19/1024");
     expect([...new Uint8Array(await ranged.arrayBuffer())]).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     expect((await requestAs(other, `/api/assets/${key}`)).status).toBe(403);
     expect((await requestAs(user, `/api/scenes/${scene.id}/worlds/scans`, json("POST", { key: `users/${user.id}/models/x.spz` }))).status).toBe(400);

@@ -463,6 +463,9 @@ export const worldlabsWorld: ProviderAdapter = {
       outputs.push({ url: assets.mesh.collider_mesh_url, format: "glb", role: "collider" });
     const mesh = assets?.mesh?.hq_mesh_url ?? assets?.mesh?.full_res_mesh_url;
     if (mesh) outputs.push({ url: mesh, format: "glb", role: "mesh" });
+    const providerCredits = op.cost?.total_credits;
+    if (typeof providerCredits === "number" && Number.isFinite(providerCredits) && providerCredits >= 0)
+      outputs.push({ url: "", role: "accounting", format: "json", body: JSON.stringify({ provider: "worldlabs", operationId: op.operation_id, providerCredits, unit: "World API credits", source: "operation.cost.total_credits" }) });
     return {
       status: "succeeded",
       progress: 100,
@@ -472,6 +475,8 @@ export const worldlabsWorld: ProviderAdapter = {
         pointCount: splat.pointCount,
         tier: splat.tier,
         worldId: op.response?.world_id,
+        // Settled provider accounting, separate from Scenographist credit quotes.
+        providerCredits: typeof providerCredits === "number" && Number.isFinite(providerCredits) && providerCredits >= 0 ? providerCredits : null,
         // Placement in metres (World API semantics_metadata).
         metricScale: assets?.splats?.semantics_metadata?.metric_scale_factor ?? null,
         groundOffset: assets?.splats?.semantics_metadata?.ground_plane_offset ?? null,

@@ -49,7 +49,8 @@ export function worldFrameGroup(object: Pick<SceneObject, "size" | "params">) {
 // Each viewport owns a scene; multiple world layers share its Spark renderer.
 // A second viewport must never replace the first one's renderer reference.
 const sparkRenderers = new WeakMap<THREE.Scene, {
-  object: THREE.Object3D & { dispose(): void };
+  object: THREE.Object3D & { dispose(): void; lodSplatCount?: number };
+  budgets: Map<string, number>;
   users: number;
 }>();
 
@@ -87,7 +88,7 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
   const load = worldLoad(params.pointCount, context.layout, params.quality);
   if (load.mode === "not-loaded") {
     context.note(
-      `${object.name}: not loaded on this layout · ${params.pointCount?.toLocaleString()} points (budget ${load.budget.toLocaleString()})`,
+      `${object.name}: not loaded on this layout · ${params.pointCount === null ? "unknown" : params.pointCount.toLocaleString()} points (budget ${load.budget.toLocaleString()})`,
     );
     return cleanup;
   }
@@ -99,14 +100,18 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
       if (!active()) return;
       let shared = sparkRenderers.get(context.world);
       if (!shared) {
-        const spark = new SparkRenderer({ renderer: context.renderer });
+        const spark = new SparkRenderer({ renderer: context.renderer, lodSplatCount: load.budget });
         context.world.add(spark);
-        shared = { object: spark, users: 0 };
+        shared = { object: spark, users: 0, budgets: new Map() };
         sparkRenderers.set(context.world, shared);
       }
       const owned = shared;
       owned.users++;
+      owned.budgets.set(object.id, load.budget);
+      owned.object.lodSplatCount = Math.min(...Array.from(owned.budgets.values()));
       disposers.push(() => {
+        owned.budgets.delete(object.id);
+        if (owned.budgets.size) owned.object.lodSplatCount = Math.min(...Array.from(owned.budgets.values()));
         if (--owned.users === 0) {
           context.world.remove(owned.object);
           owned.object.dispose();
@@ -116,7 +121,9 @@ export function mountWorld(root: THREE.Group, object: SceneObject, context: Worl
       const splat = new SplatMesh({
         url: context.assetUrl(params.splatKey!),
         withCredentials: true,
-        ...(load.mode === "reduced" ? { lod: true, lodScale: load.lodScale } : {}),
+        // Small files stay unchanged; larger layers share the renderer target.
+        // A target controls LOD selection, not download/decoder memory.
+        lod: true, lodAbove: load.budget,
       });
       splat.recolor = splatColour(params);
       splat.userData.worldSplat = object.id;
