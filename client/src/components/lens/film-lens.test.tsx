@@ -87,7 +87,7 @@ it("film: Cameras USD runs as a reported export", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Cameras USD failed: Blob storage is full");
 });
 
-it("film: [ and ] step prime lenses, A cycles aspect and arrows change camera, but not while typing", () => {
+it("film: [ and ] step prime lenses, Shift+A cycles aspect and arrows change camera, but not while typing", () => {
   const scene = base("film", [camera("a", "Camera A", -2), camera("b", "Camera B", 2)]);
   const m = mount(scene, "Shoot", ["a"]);
   fireEvent.keyDown(document.body, { key: "]" });
@@ -95,7 +95,11 @@ it("film: [ and ] step prime lenses, A cycles aspect and arrows change camera, b
   fireEvent.keyDown(document.body, { key: "[" });
   expect(m.edits.at(-1)![0]).toMatchObject({ params: { focalLength: 25 } });
   accept(scene, m.edits.at(-1)!);
+  const before = m.edits.length;
+  // A plain A is a focused Take's approve key, not Film's.
   fireEvent.keyDown(document.body, { key: "a" });
+  expect(m.edits).toHaveLength(before);
+  fireEvent.keyDown(document.body, { key: "A", shiftKey: true });
   expect(m.edits.at(-1)![0]).toMatchObject({ params: { aspect: "1.85:1" } });
   fireEvent.keyDown(document.body, { key: "ArrowRight" });
   expect(m.selections).toEqual(["b"]);
@@ -104,7 +108,7 @@ it("film: [ and ] step prime lenses, A cycles aspect and arrows change camera, b
   const edits = m.edits.length;
   const field = document.body.appendChild(document.createElement("input"));
   fireEvent.keyDown(field, { key: "]" });
-  fireEvent.keyDown(field, { key: "a" });
+  fireEvent.keyDown(field, { key: "A", shiftKey: true });
   field.remove();
   expect(m.edits).toHaveLength(edits);
   // Arrow keys on a focused slider or a shot's drag handle stay with that widget.
@@ -127,7 +131,7 @@ it("film: the Shoot keys appear in the shortcut list while the panel is open", (
   }
   render(<Spy />);
   mount(base("film"), "Shoot");
-  expect(list.filter((c) => c.id.startsWith("film-")).map((c) => c.key)).toEqual(["[", "]", "a", "arrowleft", "arrowright"]);
+  expect(list.filter((c) => c.id.startsWith("film-")).map((c) => c.key)).toEqual(["[", "]", "shift+a", "arrowleft", "arrowright"]);
   cleanup();
   render(<Spy />);
   expect(list.some((c) => c.id.startsWith("film-"))).toBe(false);

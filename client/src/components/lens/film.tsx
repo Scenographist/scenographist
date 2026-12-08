@@ -258,7 +258,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
     const off = [
       registerShortcut({ id: "film-lens-shorter", label: "Film: shorter prime lens", key: "[", run: lens(-1), enabled: editable }),
       registerShortcut({ id: "film-lens-longer", label: "Film: longer prime lens", key: "]", run: lens(1), enabled: editable }),
-      registerShortcut({ id: "film-aspect", label: "Film: cycle aspect ratio", key: "a", run: cycleAspect, enabled: editable }),
+      registerShortcut({ id: "film-aspect", label: "Film: cycle aspect ratio", key: "shift+a", run: cycleAspect, enabled: editable }),
       registerShortcut({ id: "film-camera-previous", label: "Film: previous camera", key: "arrowleft", run: step(-1), enabled: () => keys.current.cameras.length > 0 }),
       registerShortcut({ id: "film-camera-next", label: "Film: next camera", key: "arrowright", run: step(1), enabled: () => keys.current.cameras.length > 0 }),
     ];

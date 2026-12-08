@@ -261,9 +261,10 @@ panels and only the missing states were added. Deliberate differences kept:
 
 - Games engine export and its failure/retry live in the Handoff dialog, not a
   Games tab. Overlay number keys are not bound: 1–4 are the Studio modes.
-- Film Shoot keys are `[` `]` (prime lenses), `A` (aspect) and `←` `→`
+- Film Shoot keys are `[` `]` (prime lenses), `Shift+A` (aspect) and `←` `→`
   (cameras), registered through `lib/shortcuts` while the panel is open. The
-  design's `C` and `W` keys are not bound because the Studio already uses them.
+  design's `C` and `W` keys are not bound because the Studio already uses them,
+  and aspect is on `Shift+A` because a focused Take's approve key is `A`.
   Shots reorder with Alt+↑/↓ or the row's arrow buttons.
 - Walk mode's `R` drops a route waypoint inside the existing walk-mode key
   capture, because the Studio's `R` tool key is global. Walk speed is half the
