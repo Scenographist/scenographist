@@ -400,8 +400,12 @@ it("relabels a failed Reopen Retry and explains the failure on that thread", asy
   const inline = await screen.findByTestId("thread-write-error");
   expect(inline.textContent).toBe("Not reopened · Review store unavailable.");
   expect(inline.closest("article")!.textContent).toContain("Note 2");
+  // The resolved thread's content is faded, but the error and Retry are not.
+  expect(inline.closest("article")!.querySelector(".opacity-60")!.textContent).toContain("Note 2");
+  expect(inline.closest(".opacity-60")).toBeNull();
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect((retry as HTMLButtonElement).disabled).toBe(false);
+  expect(retry.closest(".opacity-60")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
 });
 

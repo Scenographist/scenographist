@@ -92,7 +92,7 @@ at a frozen take.
 header with scene name, take name and date, the reviewer-name field and the names
 of others present; the read-only viewport (labelled camera markers for others,
 numbered pins); guided stops along the bottom (arrow keys via the shortcut
-registry); a thread list with reply and resolve, and Reopen on resolved threads (shown with "Show resolved"; a failed reopen is explained on the thread and the button reads Retry); the decision bar on comment
+registry); a thread list with reply and resolve, and Reopen on resolved threads (shown with "Show resolved"; a failed reopen is explained on the thread and the button reads Retry; only the thread text of a resolved thread is faded, so that error and the button stay at full contrast); the decision bar on comment
 links; objects with their exact / visual only tag and size. Below 768 px the
 viewport is full screen, stops are a swipe row and comments open in a bottom
 sheet. "View in your space" appears only when dress (#9) stored a `.usdz` key in

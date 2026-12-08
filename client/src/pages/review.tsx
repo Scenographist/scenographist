@@ -445,26 +445,29 @@ function ReviewView({
         const object = t.objectId ? objects.get(t.objectId) : undefined;
         const failed = failedWrite?.threadId === t.id ? failedWrite : null;
         return (
-          <article key={t.id} className={`rounded border p-2 text-sm space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
-            <header className="flex items-center gap-2 flex-wrap">
-              <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
-                {t.pinNumber}
-              </span>
-              <span className="font-medium">{object?.name ?? t.objectId}</span>
-              {object && <ProvenanceTag value={object.provenance} />}
-              {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
-              {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}
-            </header>
-            <p>
-              <span className="text-muted-foreground">{t.authorName}: </span>
-              {t.body}
-            </p>
-            {t.replies.map((r) => (
-              <p key={r.id} className="pl-3 border-l">
-                <span className="text-muted-foreground">{r.authorName}: </span>
-                {r.body}
+          <article key={t.id} className="rounded border p-2 text-sm space-y-1">
+            {/* Only the thread content fades when resolved; the error line and actions stay full contrast. */}
+            <div className={`space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
+              <header className="flex items-center gap-2 flex-wrap">
+                <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
+                  {t.pinNumber}
+                </span>
+                <span className="font-medium">{object?.name ?? t.objectId}</span>
+                {object && <ProvenanceTag value={object.provenance} />}
+                {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
+                {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}
+              </header>
+              <p>
+                <span className="text-muted-foreground">{t.authorName}: </span>
+                {t.body}
               </p>
-            ))}
+              {t.replies.map((r) => (
+                <p key={r.id} className="pl-3 border-l">
+                  <span className="text-muted-foreground">{r.authorName}: </span>
+                  {r.body}
+                </p>
+              ))}
+            </div>
             {failed && (
               <p className="text-xs text-destructive" data-testid="thread-write-error">
                 {failed.kind === "reply" ? "Reply not saved" : failed.kind === "reopen" ? "Not reopened" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
