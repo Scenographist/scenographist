@@ -89,6 +89,14 @@ beforeEach(async () => {
 });
 
 describe("build sheet templates", () => {
+  it("exports a deck-only platform without a degenerate frame solid", () => {
+    const p = TEMPLATES.platform({ kind: "platform", size: { width: .5, depth: .25, height: .018 },
+      params: { deckThickness: .018 }, material: null });
+    expect(p.primitives.map(part => part.name)).toEqual(["Deck"]);
+    expect(p.parts.map(part => part.name)).toEqual(["Deck"]);
+    const text = stepFile({ name: "Deck only", primitives: p.primitives, timestamp: "2026-12-08T00:00:00Z" });
+    expect(text.match(/MANIFOLD_SOLID_BREP/g)).toHaveLength(1);
+  });
   it("stepped platform yields fixed parts, sizes and totals", () => {
     const r = TEMPLATES.stepped_platform({
       kind: "stepped_platform",

@@ -1,0 +1,24 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Independent STEP readback acceptance contract, including future custom text-to-CAD",
+  "type":"object","additionalProperties":false,
+  "required":["contractVersion","fileUnits","axes","source","cases"],
+  "properties":{
+    "contractVersion":{"const":1},"fileUnits":{"const":"mm"},
+    "axes":{"type":"string","minLength":1},
+    "source":{"type":"object","additionalProperties":false,"required":["kind","dimensionReview","structuralCertification"],
+      "properties":{"kind":{"enum":["authored-template","authored-custom","provider-custom"]},"dimensionReview":{"enum":["unreviewed","reviewed"]},"structuralCertification":{"const":false}}},
+    "cases":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,
+      "required":["file","name","expected"],"properties":{
+        "file":{"type":"string","pattern":"^[A-Za-z0-9_-]+\\.step$"},"name":{"type":"string","minLength":1},
+        "expected":{"type":"object","additionalProperties":false,"required":["volumeM3","dimensionsMm"],
+          "properties":{"volumeM3":{"type":"number","exclusiveMinimum":0},"dimensionsMm":{"$ref":"#/$defs/positive3"},
+            "minMm":{"$ref":"#/$defs/vector3"},"maxMm":{"$ref":"#/$defs/vector3"},
+            "solids":{"type":"integer","minimum":1},"faces":{"type":"integer","minimum":1}}}
+      }}}
+  },
+  "$defs":{
+    "vector3":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+    "positive3":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number","exclusiveMinimum":0}}
+  }
+}

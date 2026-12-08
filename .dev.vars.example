@@ -1,0 +1,4 @@
+# For direct owner-controlled Wrangler use only. npm run dev creates a private,
+# temporary session secret and excludes AI/third-party credentials by default.
+# Never commit populated files or paste secrets into shell arguments/chat.
+SESSION_SECRET=
