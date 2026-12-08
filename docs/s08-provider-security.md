@@ -68,3 +68,11 @@ Follow-up local checks: 666 Worker tests / 52 files, 146 client tests / 24 files
 Distinct user create requests remain separate runs. Replay protection here covers queue deliveries for the same job, the existing active segmentation slot and concurrent retry continuations. This does not establish a stable client-supplied HTTP idempotency-key contract for arbitrary create requests or automatically collapse intentionally separate generations.
 
 Final paced follow-up Chromium run: 31 passed, 2 existing optional external-asset skips, 2.7 minutes. All five measurement disciplines and all four World browser cases passed with normal rate limits. No production UI component or timeout/assertion was changed.
+
+## Concurrent World request correlation
+
+A current tagged request must be allowed to publish even when an older request inserts its D1 row later. Result application now reads the source job's own tag and compares it with the current scene tag. Database insertion order is used only for historical untagged requests; those cannot replace a tagged node. A tag supplied with a creation-failure patch is a precondition, preventing an older failed creation from reverting the new request. SceneGraph revision checks repeat these guards after a concurrent scene edit.
+
+Two deterministic regressions failed before the fix: reordered D1 insertion suppressed the current valid result, and an older failure patch reverted the newer tag/state. Both pass afterward; a third test preserves the historical latest-job fallback. The reordered-insertion fixture models the separate scene/D1 commit order and uses mocked provider output, not a live concurrent-provider experiment.
+
+World correlation follow-up local validation: all three TypeScript targets passed; full Worker suite 669 passed / 52 files; all four affected World Chromium workflows passed (35.1 seconds). Base recovery branch's full Chromium run remains 31 passed / 2 optional skips. Native invalid-stream diagnostics remain as documented above.
