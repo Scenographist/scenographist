@@ -22,7 +22,7 @@ import { qualitySchema } from "../../shared/dress";
 import {
   defaultWorldParams,
   newWorldObject,
-  SPLAT_EXTENSIONS,
+  SPLAT_EXTENSIONS, MAX_SPLAT_BYTES,
   type WorldParams,
 } from "../../shared/world";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
@@ -178,8 +178,9 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
   if (!(SPLAT_EXTENSIONS as readonly string[]).includes(format)) throw badRequest("Not a splat file");
   const head = await c.env.BUCKET.head(input.key);
   if (!head) throw badRequest("Upload not found; upload the file first");
-  // The file's own header wins over a count the client sends.
+  // Validate stored bytes, never trust a count supplied by the browser.
   const counted = await storedPointCount(c.env, input.key).catch(() => null);
+  if (counted === null || head.size > MAX_SPLAT_BYTES) throw badRequest("Invalid or unsupported splat header. Use Gaussian PLY, SPZ v1–3, SPLAT, KSPLAT v0.1 or SOG v2.");
   const scene = await readScene(c.env, userId, c.req.param("id"));
   const node = await putWorld(c.env, userId, scene, input.worldId, input.name ?? "Scan", {
     source: "scan",
@@ -188,7 +189,7 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
     splatKey: input.key,
     splatFormat: format,
     byteSize: head.size,
-    pointCount: counted ?? input.pointCount ?? null,
+    pointCount: counted,
     flipY: input.flipY ?? true,
     capturedAt: input.capturedAt ?? null,
     location: input.location ?? null,
