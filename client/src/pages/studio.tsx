@@ -368,14 +368,14 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
-  // Build sheets are per piece; parts belong to their parent's sheet.
-  const buildSheetPieces = scene.objects.filter((o) => o.kind !== "part");
-  const buildSheetCandidate = selected.length === 1 && selectedObject && selectedObject.kind !== "part" ? selectedObject.id : null;
   const addWorld = () => {
     const worldId = `world-${crypto.randomUUID()}`;
     edit([{ type: "add", object: newWorldObject(worldId, scene.bounds) }]);
     setSelected([worldId]);
   };
+  // Build sheets are per piece; parts belong to their parent's sheet.
+  const buildSheetPieces = scene.objects.filter((o) => o.kind !== "part");
+  const buildSheetCandidate = selected.length === 1 && selectedObject && selectedObject.kind !== "part" ? selectedObject.id : null;
   const dressProgress = mode === "Dress" ? progress : undefined;
   const extras: ViewportExtras | undefined =
     dressProgress && ghosts
