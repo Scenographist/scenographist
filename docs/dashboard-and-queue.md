@@ -29,6 +29,12 @@ moves to Handed off without waiting for its next edit.
   reference images (uploaded through `POST /api/assets`), the cost line, and
   "Start breakdown". That opens the New scene sheet with the brief filled in
   and starts the breakdown. A project is created only if the user has none.
+  `N` focuses the brief; `⌘/Ctrl+Enter` in the brief starts it. That key is
+  handled in the field rather than the shortcut registry, because the New
+  scene sheet registers `mod+enter` (Draft blockout) while it is open. Before
+  any priced call the sheet prechecks the brief: under 12 words it shows a
+  checklist (length, place, something physical, scale) and sends nothing;
+  only length blocks, the other items are keyword hints.
 - A "Needs you" strip: failed jobs (superseded jobs excluded), live review
   links with no decision yet (not revoked or expired), and unresolved
   top-level review comments. Until #19's tables exist the last two read "Not
@@ -36,9 +42,11 @@ moves to Handed off without waiting for its next edit.
   one scene is affected, and failed jobs across several scenes to the queue
   filtered to failed. Up to four affected scenes are listed under each count,
   each a link to its scene.
-- Filters by discipline, stage and handoff format, and a card per scene with
-  its footprint, object count, latest take, latest review decision and a
-  five-step stage bar.
+- Filters by discipline, stage and handoff format with an "N of M scenes"
+  count and Clear (`X`), and a card per scene with its footprint, object
+  count, latest take, latest review decision, a five-step stage bar and the
+  handoff formats written ("Handed off · —" when none). A failed scene list
+  retries with `R`. With no scenes, the five stages are listed in order.
 - Usage by scene, in credits, once #9's job columns exist.
 
 Endpoints:

@@ -43,6 +43,9 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
           {scene.objectCount} {scene.objectCount === 1 ? "object" : "objects"} · take {scene.latestTake ?? "—"}
         </p>
         <StageBar stage={scene.stage} />
+        <p className="text-xs font-mono text-muted-foreground" data-testid="handoff-formats">
+          Handed off · {scene.handoffFormats.length ? scene.handoffFormats.join(" · ") : "—"}
+        </p>
       </article>
     </Link>
   );
