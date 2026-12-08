@@ -1,0 +1,3 @@
+# New document/JSON parsers; separate from the existing shared geometry pins.
+pypdf==7.3.0
+jsonschema==4.26.0

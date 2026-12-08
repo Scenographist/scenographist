@@ -1,0 +1,27 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://scenographist.invalid/tests/scene-snapshot-v1",
+  "title":"Independent test contract for the existing Scene JSON snapshot representation",
+  "type":"object","additionalProperties":false,
+  "required":["id","projectId","title","discipline","bounds","revision","settings","objects"],
+  "properties":{
+    "id":{"type":"string","minLength":1},"projectId":{"type":"string","minLength":1},
+    "title":{"type":"string","minLength":1},"discipline":{"type":"string"},
+    "revision":{"type":"integer","minimum":0},"settings":{"type":"object"},
+    "bounds":{"$ref":"#/$defs/size"},
+    "objects":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["id","parentId","name","group","role","kind","params","position","size","rotation","status","provenance","asset","material","notes","visible","locked"],
+      "properties":{
+        "id":{"type":"string","minLength":1},"parentId":{"type":["string","null"]},
+        "name":{"type":"string","minLength":1},"group":{"type":"string"},"role":{"type":"string"},"kind":{"type":"string"},
+        "params":{"type":"object"},"position":{"$ref":"#/$defs/vector"},"rotation":{"$ref":"#/$defs/vector"},"size":{"$ref":"#/$defs/size"},
+        "status":{"type":"string"},"provenance":{"enum":["exact","visual only"]},
+        "asset":{"type":["string","null"]},"material":{"type":["string","null"]},"notes":{"type":["string","null"]},
+        "visible":{"type":"boolean"},"locked":{"type":"boolean"}
+      }}}
+  },
+  "$defs":{
+    "vector":{"type":"object","additionalProperties":false,"required":["x","y","z"],"properties":{"x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"}}},
+    "size":{"type":"object","additionalProperties":false,"required":["width","depth","height"],"properties":{"width":{"type":"number","exclusiveMinimum":0},"depth":{"type":"number","exclusiveMinimum":0},"height":{"type":"number","exclusiveMinimum":0}}}
+  }
+}

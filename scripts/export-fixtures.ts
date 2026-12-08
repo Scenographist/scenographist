@@ -1,5 +1,5 @@
 /**
- * Writes one of every export format from a fixed sample scene, for the
+ * Writes representative native exports from fixed sample scenes, for the
  * independent parsers in scripts/validate_exports.py (CI job
  * "export-parsers"). Usage: npx tsx scripts/export-fixtures.ts <out dir>
  *
@@ -16,6 +16,7 @@ import { fixtureOnBar } from "../shared/lens/stage/sightlines";
 import { writeIfc } from "../worker/services/export/ifc";
 import { writeDxf } from "../worker/services/export/dxf";
 import { writeLayoutGlb } from "../worker/services/export/glb";
+import { writeValidationFixtures } from "./export-validation/fixtures";
 import {
   previsLayers,
   writeAssetsUsda,
@@ -118,3 +119,4 @@ writeFileSync(
 );
 writeIfcGeometryFixtures(join(out,"ifc-parametric"));
 console.log(`Wrote exports to ${out}`);
+await writeValidationFixtures(sampleScene, out);

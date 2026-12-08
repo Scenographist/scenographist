@@ -38,7 +38,15 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs
+      - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
+      - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: khronos-validation
+          path: test-results/export-validation/*report.json
+          retention-days: 7
   studio-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -60,6 +68,7 @@ jobs:
 
   cad-readback:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,12 +79,20 @@ jobs:
         with:
           python-version: '3.11'
       - run: npm ci
-      - run: python -m pip install cadquery-ocp==7.9.3.1.1
-      - run: node --import tsx script/evaluate-cad-parts.ts /tmp/scenographist-cad
-      - run: python scripts/check-cad-step.py /tmp/scenographist-cad
+      - run: python -m pip install -r scripts/cad-validate-requirements.txt
+      - run: node --import tsx script/evaluate-cad-parts.ts test-results/cad/custom
+      - run: node --import tsx scripts/export-validation/templates.ts test-results/cad/templates
+      - run: python scripts/check-cad-step.py test-results/cad/custom --self-test --report test-results/cad/custom/readback.json
+      - run: python scripts/check-cad-step.py test-results/cad/templates --self-test --report test-results/cad/templates/readback.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cad-readback
+          path: test-results/cad/
+          retention-days: 7
 
-  # Every export format opened by an independent parser (pymvr, pygdtf, ezdxf,
-  # ifcopenshell, usd-core, pygltflib), not by our own reader.
+  # Native geometry/document writers and copied USDZ fixtures. OBJ and standalone
+  # glTF are not exporters; see docs/s08-export-validation.md for exact coverage.
   export-parsers:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -90,10 +107,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install -r scripts/export-validate-requirements.txt
+      - run: python -m pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
       - run: python scripts/validate_exports.py export-fixtures
+      - run: python scripts/export-validation/validate.py export-fixtures
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: export-fixtures
           path: export-fixtures/
