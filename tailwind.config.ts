@@ -87,6 +87,8 @@ export default {
           blockout: "hsl(210 9% 55%)",
           draft: "hsl(38 92% 55%)",
           final: "hsl(var(--primary))",
+          generating: "hsl(196 72% 69%)",
+          failed: "hsl(var(--destructive))",
           online: "rgb(34 197 94)",
           away: "rgb(245 158 11)",
           busy: "rgb(239 68 68)",

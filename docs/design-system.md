@@ -31,7 +31,7 @@ implementation reference; the private design sheet remains a separate artifact.
   - "Mirror pavilion": architecture concept
   - "Skyline terrace lounge": interior
 - **Units.** Every length is in metres with one decimal and the unit next to the number, for example `24.0 m`. Use `formatLength` from `client/src/lib/units.ts`. Workshop drawings use `formatMillimetres` from the same file. Do not write another formatter.
-- **Shortcuts.** Every new control has a keyboard shortcut and appears in the command palette. Register it with `registerShortcut` or `useShortcut` from `client/src/lib/shortcuts.ts`. Do not add a key handler, palette or overlay of your own. Registering two commands on the same key throws.
+- **Shortcuts.** Every new control has a keyboard shortcut and appears in the command palette. Register it with `registerShortcut` or `useShortcut` from `client/src/lib/shortcuts.ts`. Do not add a key handler, palette or overlay of your own. Registering two commands on the same key throws. The `?` overlay groups keyed shortcuts by screen, from the optional `group` field or the id prefix (`studio-…` → Studio); palette-only commands (empty key) appear only in `⌘K`.
 - **Four states.** Every screen has an empty, working, done and failed state.
 - **Provenance.** Anything produced by a generative model carries a "visual only" tag. Anything dimension-true carries an "exact" tag. Use `ProvenanceTag` from `client/src/components/ui/provenance-tag.tsx`. That file is the only place the label strings are defined. The server derives provenance; the client only displays it. Never describe a generated mesh as to scale or fabrication-ready unless the scene placed it in a measured box.
 - **Cost before spend.** Show the cost before any action that spends credits. Use `CostLine` from `client/src/components/ui/cost-line.tsx`, in its known, estimating or unavailable state. Amounts come from `worker/services/pricing.ts`; the component computes nothing.
@@ -115,7 +115,13 @@ every-artboard certification.
 | Status dot | `client/src/components/ui/status-dot.tsx` |
 | Workflow status labels | `client/src/components/ui/status-label.tsx` |
 | Cost line | `client/src/components/ui/cost-line.tsx` |
-| Shortcut registry, key formatting | `client/src/lib/shortcuts.ts` |
+| Stage bar (scene cards) | `client/src/components/ui/stage-bar.tsx` |
+| Outliner row, tool-strip button, dimension label + snap, gizmo axis colours | `client/src/components/ui/outliner-row.tsx`, `tool-button.tsx`, `dimension-label.tsx`, `gizmo.tsx` |
+| Candidate tile, take card, command-rail operation row, comment pin, shot card | `client/src/components/ui/candidate-tile.tsx`, `take-card.tsx`, `operation-row.tsx`, `comment-pin.tsx`, `shot-card.tsx` |
+| Fixture symbol, seat-heatmap legend, budget bar | `client/src/components/ui/fixture-symbol.tsx`, `seat-legend.tsx`, `budget-bar.tsx` |
+| Package file row and badges (Built in / Add-on / Soon / Desktop only) | `client/src/components/ui/package-file-row.tsx` |
+| Job status chips and status-bar toasts (18 px above the status bar) | `client/src/components/ui/job-status.tsx` |
+| Shortcut registry, key formatting, overlay groups | `client/src/lib/shortcuts.ts` |
 | Command palette and shortcuts overlay (`⌘K`, `?`) | `client/src/components/command-palette.tsx`, mounted in `client/src/App.tsx` |
 | Length formatting | `client/src/lib/units.ts`, which wraps `shared/units.ts` |
 | Component gallery (development builds only) | `client/src/pages/gallery.tsx` at `/dev/gallery` |
@@ -132,6 +138,8 @@ every-artboard certification.
   - the three status dots
   - the three cost-line states
   - every gallery row in seven states, plus keyboard typing/IME/modal guards
+  - the ? overlay: visible heading and esc hint, Global group, per-screen groups, palette-only commands left out, inert rows, "No shortcut matches."
+  - each component-sheet component in the states the sheet shows
 
 
 ## S07 implementation verification

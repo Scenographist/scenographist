@@ -1,29 +1,9 @@
 import { Link } from "wouter";
-import { sceneStages, stageLabels, type DashboardScene, type SceneStage } from "@shared/schema";
+import type { DashboardScene } from "@shared/schema";
 import { formatLength } from "@/lib/units";
 import { StatusLabel } from "@/components/ui/status-label";
-import { cn } from "@/lib/utils";
+import { StageBar } from "@/components/ui/stage-bar";
 
-export function StageBar({ stage }: { stage: SceneStage }) {
-  return (
-    <ol className="grid grid-cols-5 gap-1" aria-label={`Stage: ${stageLabels[stage]}`}>
-      {sceneStages.map((s) => (
-        <li key={s} className="space-y-1" aria-current={s === stage ? "step" : undefined}>
-          <span
-            className={cn(
-              "block h-1.5 rounded-sm",
-              s === stage ? "bg-primary" : sceneStages.indexOf(s) < sceneStages.indexOf(stage) ? "bg-muted-foreground/50" : "bg-muted",
-            )}
-            data-current={s === stage}
-          />
-          <span className={cn("block text-xs font-mono break-words", s === stage ? "text-foreground" : "text-muted-foreground")}>
-            {stageLabels[s]}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
 const decisionLabel = { approved: "Approved", changes_requested: "Changes requested" } as const;
 export function SceneCard({ scene }: { scene: DashboardScene }) {
   const decision = scene.latestReview && scene.latestReview !== "none" ? scene.latestReview : null;

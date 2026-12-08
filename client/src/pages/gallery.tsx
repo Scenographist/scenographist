@@ -9,6 +9,21 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { StatusLabel } from "@/components/ui/status-label";
+import { StageBar } from "@/components/ui/stage-bar";
+import { OutlinerRow, OutlinerEmpty } from "@/components/ui/outliner-row";
+import { ToolButton } from "@/components/ui/tool-button";
+import { DimensionLabel } from "@/components/ui/dimension-label";
+import { GizmoGlyph } from "@/components/ui/gizmo";
+import { CandidateTile, CandidateEmpty } from "@/components/ui/candidate-tile";
+import { TakeCard, TakeEmpty } from "@/components/ui/take-card";
+import { OperationRow } from "@/components/ui/operation-row";
+import { CommentPin } from "@/components/ui/comment-pin";
+import { ShotCard, ShotEmpty } from "@/components/ui/shot-card";
+import { FixtureSymbol } from "@/components/ui/fixture-symbol";
+import { SeatLegend } from "@/components/ui/seat-legend";
+import { BudgetBar } from "@/components/ui/budget-bar";
+import { PackageFileRow, PackageBadge, PACKAGE_BADGES } from "@/components/ui/package-file-row";
+import { JobStatusChip, StatusToast } from "@/components/ui/job-status";
 import { CommandPalette } from "@/components/command-palette";
 import {
   Command,
@@ -36,6 +51,25 @@ export const GALLERY_STATES = [
   "error",
 ] as const;
 type State = (typeof GALLERY_STATES)[number];
+
+/** Component-sheet rows added for the shared components; each shows all seven states. */
+export const SHEET_ROWS = [
+  "stage-bar",
+  "outliner-row",
+  "tool-button",
+  "dimension-label",
+  "gizmo",
+  "candidate-tile",
+  "take-card",
+  "operation-row",
+  "comment-pin",
+  "shot-card",
+  "fixture-symbol",
+  "seat-legend",
+  "budget-bar",
+  "package-file-row",
+  "job-status",
+] as const;
 
 const stateClass: Record<State, string> = {
   default: "",
@@ -96,6 +130,8 @@ export default function Gallery() {
             <StatusDot status="blockout" /> blockout
             <StatusDot status="draft" /> draft
             <StatusDot status="final" /> final
+            <StatusDot status="generating" /> generating
+            <StatusDot status="failed" />
           </>
         )}
       />
@@ -106,6 +142,9 @@ export default function Gallery() {
             <span className="truncate">{s === "error" ? "lift-01" : "rake-platform"}</span>
             <ProvenanceTag value="exact" />
             <ProvenanceTag value="visual only" />
+            <ProvenanceTag value="exact" variant="sheet" />
+            <ProvenanceTag value="visual only" variant="sheet" />
+            <ProvenanceTag value="mixed" variant="sheet" />
           </>
         )}
       />
@@ -127,6 +166,9 @@ export default function Gallery() {
           <CostLine state="known" amount={30} unit="credits" />
           <CostLine state="estimating" />
           <CostLine />
+          <CostLine state="free" />
+          <CostLine state="failed" />
+          <CostLine unavailableReason="no verified quote · run disabled" />
         </div>
       </section>
       <Row name="workflow-status" render={(s) => (
@@ -178,6 +220,145 @@ export default function Gallery() {
           </>}
         </div>
       )} />
+      <Row name="stage-bar" render={(s) => (
+        <div className="w-full min-w-0">
+          <StageBar
+            stage="dressed"
+            state={s === "loading" ? "loading" : s === "empty" ? "empty" : s === "disabled" ? "disabled" : "default"}
+            failed={s === "error" ? "Dress job failed" : undefined}
+          />
+        </div>
+      )} />
+      <Row name="outliner-row" render={(s) =>
+        s === "empty" ? <OutlinerEmpty /> : (
+          <OutlinerRow
+            name={s === "disabled" ? "Stage deck" : s === "error" ? "Lectern" : s === "loading" ? "Ring truss" : "Stepped platform A"}
+            status="draft"
+            provenance={s === "error" || s === "loading" ? "visual only" : "exact"}
+            state={s === "selected" ? "selected" : s === "disabled" ? "locked" : s === "error" ? "failed" : s === "loading" ? "generating" : "default"}
+            hidden={s === "hover"}
+          />
+        )
+      } />
+      <Row name="tool-button" render={(s) => (
+        <ToolButton
+          label={s === "error" ? "Ramp" : "Wall"}
+          shortcut={s === "error" ? "r" : "w"}
+          selected={s === "selected"}
+          disabled={s === "disabled" || s === "loading"}
+          error={s === "error" ? "Draw rejected: ramp over 15°" : undefined}
+        />
+      )} />
+      <Row name="dimension-label" render={(s) => (
+        <DimensionLabel
+          metres={s === "empty" ? undefined : 6}
+          snap={s === "empty" || s === "disabled" ? undefined : "edge · 0.5 m"}
+          state={s === "selected" ? "editing" : s === "disabled" ? "locked" : s === "error" ? "error" : "default"}
+          error={s === "error" ? "Below 0.1 m minimum" : undefined}
+        />
+      )} />
+      <Row name="gizmo" render={(s) => (
+        <GizmoGlyph state={s === "hover" || s === "selected" || s === "disabled" || s === "error" ? s : "default"} />
+      )} />
+      <Row name="candidate-tile" render={(s) =>
+        s === "empty" ? <CandidateEmpty /> : (
+          <CandidateTile
+            letter={s === "disabled" ? "D" : s === "selected" ? "C" : "B"}
+            state={s === "selected" ? "chosen" : s === "disabled" ? "gated" : s === "error" ? "failed" : s === "loading" ? "generating" : "default"}
+          />
+        )
+      } />
+      <Row name="take-card" render={(s) =>
+        s === "empty" ? <TakeEmpty /> : (
+          <TakeCard
+            number={4}
+            note="Lowered ring truss"
+            state={s === "selected" ? "selected" : s === "disabled" ? "current" : s === "error" ? "failed" : s === "loading" ? "restoring" : s === "hover" ? "approved" : "default"}
+            error={s === "error" ? "Approve failed · retry" : undefined}
+          />
+        )
+      } />
+      <Row name="operation-row" render={(s) =>
+        s === "empty" ? <span className="font-mono text-xs text-muted-foreground">No proposal yet</span> : (
+          <OperationRow
+            summary={s === "error" ? "Regenerate lectern" : `Ring truss · Y ${formatLength(7.3)} → ${formatLength(5.8)}`}
+            cost={s === "error" ? "unpriced" : "free"}
+            state={s === "loading" ? "loading" : s === "disabled" ? "blocked" : "default"}
+            reason={s === "error" ? "Blocked: no verified quote" : s === "disabled" ? "Locked structure" : undefined}
+            selected={s === "selected"}
+          />
+        )
+      } />
+      <Row name="comment-pin" render={(s) =>
+        s === "empty" ? <span className="font-mono text-xs text-muted-foreground">No comments yet</span> : (
+          <CommentPin
+            number={3}
+            state={s === "selected" ? "selected" : s === "disabled" ? "resolved" : s === "error" ? "failed" : s === "hover" ? "off-stop" : "open"}
+          />
+        )
+      } />
+      <Row name="shot-card" render={(s) =>
+        s === "empty" ? <ShotEmpty /> : (
+          <ShotCard
+            index={2}
+            title="Platform A push"
+            camera="Cam A"
+            focalMm={s === "disabled" || s === "loading" ? undefined : 35}
+            heightM={1.8}
+            move="dolly"
+            selected={s === "selected"}
+            disabled={s === "disabled"}
+            error={s === "error" ? "Tilt 120° out of range" : undefined}
+          />
+        )
+      } />
+      <Row name="fixture-symbol" render={(s) => (
+        <>
+          <FixtureSymbol type="profile" state={s === "selected" ? "selected" : s === "disabled" ? "disabled" : s === "error" ? "no-profile" : s === "loading" ? "preview" : "default"} />
+          <FixtureSymbol type="moving" state={s === "error" ? "no-profile" : s === "loading" ? "preview" : "default"} />
+        </>
+      )} />
+      <Row name="seat-legend" render={(s) => (
+        <SeatLegend
+          state={s === "selected" ? "selected" : s === "disabled" ? "disabled" : s === "error" ? "error" : s === "loading" ? "loading" : "default"}
+          seat="D14"
+          blockedBy="platform B"
+        />
+      )} />
+      <Row name="budget-bar" render={(s) => (
+        <BudgetBar
+          label={s === "disabled" || s === "empty" ? "Draw calls" : "Triangles"}
+          measured={s === "disabled" || s === "empty" || s === "loading" ? undefined : s === "error" ? 3_400_000 : 180}
+          budget={s === "hover" ? undefined : 3_000_000}
+          selected={s === "selected"}
+          disabled={s === "disabled"}
+        />
+      )} />
+      <Row name="package-file-row" render={(s) =>
+        s === "empty" ? (
+          <div className="flex flex-wrap gap-1">{PACKAGE_BADGES.map((b) => <PackageBadge key={b} value={b} />)}<span className="font-mono text-xs text-muted-foreground">unavailable</span></div>
+        ) : s === "loading" ? (
+          <JobStatusChip status="running" mock />
+        ) : (
+          <PackageFileRow
+            name={s === "disabled" ? "model.dwg" : s === "error" ? "model.usdz" : "cutlist.csv"}
+            format={s === "disabled" ? "DWG" : s === "error" ? "USDZ" : "CSV"}
+            badge={s === "disabled" ? "Desktop only" : s === "error" ? undefined : "Built in"}
+            provenance={s === "error" ? "visual only" : "exact"}
+            selected={s === "selected"}
+          />
+        )
+      } />
+      <Row name="job-status" render={(s) =>
+        s === "empty" ? <span className="font-mono text-xs text-muted-foreground">No jobs yet</span> : (
+          <div className="w-full min-w-0 space-y-1">
+            <JobStatusChip status={s === "error" ? "failed" : s === "loading" ? "running" : s === "disabled" ? "blocked" : s === "selected" ? "simulated" : s === "hover" ? "queued" : "done"} mock={s === "default"} />
+            <StatusToast inline tone={s === "error" ? "error" : s === "loading" ? "working" : "default"}>
+              {s === "error" ? "Clipboard denied · text is selectable" : s === "loading" ? "Saving…" : s === "disabled" ? "Nothing to undo" : "curl copied"}
+            </StatusToast>
+          </div>
+        )
+      } />
       <section className="space-y-2" data-testid="gallery-shortcuts">
         <h2 className="font-serif text-base">palette and shortcuts overlay</h2>
         <p className="text-xs text-muted-foreground">Component examples use fixture values. They do not quote or start generation.</p>
