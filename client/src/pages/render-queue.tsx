@@ -1,5 +1,5 @@
 // #14: jobs grouped by scene, with per-object children, retries and cost.
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
@@ -8,6 +8,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Progress } from "@/components/ui/progress";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,12 +26,13 @@ import { StudioConsole } from "@/components/studio/console";
 import { StudioOutputs } from "@/components/studio/outputs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
 
 const statuses = ["queued", "running", "succeeded", "failed"] as const;
-function JobStatus({ status }: { status: JobChild["status"] }) {
+function JobStatus({ status }: { status: string }) {
   return <StatusLabel intent={status === "failed" ? "error" : status === "running" ? "working" : "neutral"}>{status}</StatusLabel>;
 }
 export function formatDuration(ms: number | null) {
@@ -43,47 +45,78 @@ interface FlatRow {
   id: string;
   mode: string | null;
   status: string;
+  error?: string | null;
   createdAt: string;
   sceneId: string | null;
   sceneTitle: string | null;
 }
 type Confirm = { title: string; cost: number | null; run: () => Promise<void> } | null;
+type Filters = { scene: string; status: string; provider: string; kind: string };
+const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
+/** What the API retries: a failed job that no newer job has replaced. */
+const retryable = (j: JobChild) => j.status === "failed" && !j.superseded;
+const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
+/** Sum of retry estimates, or null when any job has no estimate. */
+const sumCosts = (jobs: JobChild[]) =>
+  jobs.every((j) => j.retryCost !== null) ? jobs.reduce<number>((s, j) => s + (j.retryCost ?? 0), 0) : null;
+type RetryFailedBody = { retried: string[]; skipped?: { id: string; reason: string }[] };
+type Tab = "request" | "logs" | "outputs";
+const selectedRow = "bg-primary/10 outline outline-1 outline-primary";
+/** Roving focus: the selected row is the one tab stop among queue rows. */
+const rowProps = (key: string, selected: string | null) => ({
+  "data-queue-item": key,
+  "aria-selected": selected === key,
+  tabIndex: selected === key ? 0 : -1,
+});
 
-function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: (id: string) => void; onConfirm: (c: Confirm) => void }) {
-  const failed = group.jobs.filter((j) => j.status === "failed" && !j.superseded);
-  const retryCosts = failed.map((j) => j.retryCost);
-  const total = retryCosts.every((c) => c !== null) ? retryCosts.reduce<number>((s, c) => s + (c ?? 0), 0) : null;
-  const client = useQueryClient();
+function SceneRow({
+  group,
+  open,
+  onOpenChange,
+  supersededOpen,
+  onSupersededChange,
+  selected,
+  onSelect,
+  onOpen,
+  onRetry,
+  onRetryScene,
+}: {
+  group: JobSceneGroup;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  supersededOpen: boolean;
+  onSupersededChange: (open: boolean) => void;
+  selected: string | null;
+  onSelect: (key: string) => void;
+  onOpen: (id: string) => void;
+  onRetry: (job: JobChild) => void;
+  onRetryScene: (group: JobSceneGroup) => void;
+}) {
+  const key = sceneKey(group);
+  const failed = group.jobs.filter(retryable);
+  const current = group.jobs.filter((j) => !j.superseded);
+  const superseded = group.jobs.filter((j) => j.superseded);
+  const openJob = (id: string) => {
+    onSelect(`job:${id}`);
+    onOpen(id);
+  };
   return (
-    <Collapsible defaultOpen={failed.length > 0} className="border rounded-md">
+    <Collapsible open={open} onOpenChange={onOpenChange} className="border rounded-md">
       <div className="flex items-center gap-3 p-3">
-        <CollapsibleTrigger className="flex items-center gap-2 text-left flex-1 group" aria-label={`Toggle ${group.title}`}>
+        <CollapsibleTrigger
+          className={cn("flex items-center gap-2 text-left flex-1 group rounded-sm", selected === `scene:${key}` && "ring-1 ring-primary")}
+          aria-label={`Toggle ${group.title}`}
+          {...rowProps(`scene:${key}`, selected)}
+          onFocus={() => onSelect(`scene:${key}`)}
+        >
           <ChevronRight className="h-4 w-4 transition-transform group-data-[state=open]:rotate-90" />
           <span className="font-serif text-lg">{group.title}</span>
         </CollapsibleTrigger>
         <span className="text-xs font-mono text-muted-foreground" data-testid="scene-summary">
-          {group.summary.objectsDone}/{group.summary.objectsTotal} objects · {credits(group.summary.credits)} credits · {formatDuration(group.summary.elapsedMs)}
+          {group.summary.objectsDone}/{group.summary.objectsTotal} objects · {credits(group.summary.credits)} credits est. · {formatDuration(group.summary.elapsedMs)}
         </span>
         {group.sceneId && failed.length > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              onConfirm({
-                title: `Retry ${failed.length} failed ${failed.length === 1 ? "job" : "jobs"} in ${group.title}`,
-                cost: total,
-                run: async () => {
-                  const res = await apiRequest("POST", `/api/scenes/${group.sceneId}/jobs/retry-failed`);
-                  const body = (await res.json()) as { retried: string[]; skipped?: { id: string; reason: string }[] };
-                  await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
-                  if (body.skipped?.length)
-                    throw new Error(
-                      `Retried ${body.retried.length}; skipped ${body.skipped.length}: ${body.skipped.map((s) => s.reason).join("; ")}`,
-                    );
-                },
-              })
-            }
-          >
+          <Button size="sm" variant="outline" onClick={() => onRetryScene(group)}>
             Retry all failed
           </Button>
         )}
@@ -100,57 +133,73 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
               <TableHead>Quality</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Duration</TableHead>
-              <TableHead>Cost</TableHead>
+              <TableHead>Credits est.</TableHead>
+              <TableHead>Settled</TableHead>
               <TableHead>Triangles</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {group.jobs.map((j) =>
-              j.superseded ? (
-                <TableRow key={j.id} className="text-muted-foreground line-through text-xs cursor-pointer" onClick={() => onOpen(j.id)} data-testid="superseded-row">
-                  <TableCell colSpan={10} className="py-1 font-mono">
+            {current.map((j) => (
+              <TableRow
+                key={j.id}
+                className={cn("font-mono text-xs cursor-pointer", selected === `job:${j.id}` && selectedRow)}
+                onClick={() => openJob(j.id)}
+                {...rowProps(`job:${j.id}`, selected)}
+              >
+                <TableCell>{j.id.slice(0, 8)}</TableCell>
+                <TableCell>{j.kind}</TableCell>
+                <TableCell>{j.objectName ?? j.objectId ?? "—"}</TableCell>
+                <TableCell>{j.provider ?? "—"}</TableCell>
+                <TableCell>{j.quality ?? "—"}</TableCell>
+                <TableCell>
+                  <JobStatus status={j.status} />
+                  {j.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{j.error ?? "The provider gave no reason."}</p>}
+                </TableCell>
+                <TableCell>{formatDuration(j.durationMs)}</TableCell>
+                <TableCell>{credits(j.cost)}</TableCell>
+                <TableCell className="text-muted-foreground">unavailable</TableCell>
+                <TableCell>{j.triangleCount !== null ? j.triangleCount.toLocaleString() : j.status === "succeeded" ? "not yet measured" : "—"}</TableCell>
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  {retryable(j) && (
+                    <Button size="sm" variant="outline" onClick={() => onRetry(j)}>
+                      Retry
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+            {superseded.length > 0 && (
+              <TableRow className="text-muted-foreground text-xs">
+                <TableCell colSpan={11} className="py-1 font-mono">
+                  <button
+                    type="button"
+                    aria-expanded={supersededOpen}
+                    className={cn("flex items-center gap-1 rounded-sm", selected === `sup:${key}` && "ring-1 ring-primary")}
+                    onClick={() => onSupersededChange(!supersededOpen)}
+                    onFocus={() => onSelect(`sup:${key}`)}
+                    {...rowProps(`sup:${key}`, selected)}
+                  >
+                    <ChevronRight className={cn("h-3 w-3 transition-transform", supersededOpen && "rotate-90")} aria-hidden />
+                    {superseded.length} superseded {superseded.length === 1 ? "job" : "jobs"} · replaced by a newer job
+                  </button>
+                </TableCell>
+              </TableRow>
+            )}
+            {supersededOpen &&
+              superseded.map((j) => (
+                <TableRow
+                  key={j.id}
+                  className={cn("text-muted-foreground line-through text-xs cursor-pointer", selected === `job:${j.id}` && selectedRow)}
+                  onClick={() => openJob(j.id)}
+                  data-testid="superseded-row"
+                  {...rowProps(`job:${j.id}`, selected)}
+                >
+                  <TableCell colSpan={11} className="py-1 font-mono">
                     {j.id.slice(0, 8)} · {j.objectName ?? j.kind} · replaced by {j.supersededBy?.slice(0, 8)}
                   </TableCell>
                 </TableRow>
-              ) : (
-                <TableRow key={j.id} className="font-mono text-xs cursor-pointer" onClick={() => onOpen(j.id)}>
-                  <TableCell>{j.id.slice(0, 8)}</TableCell>
-                  <TableCell>{j.kind}</TableCell>
-                  <TableCell>{j.objectName ?? j.objectId ?? "—"}</TableCell>
-                  <TableCell>{j.provider ?? "—"}</TableCell>
-                  <TableCell>{j.quality ?? "—"}</TableCell>
-                  <TableCell>
-                    <JobStatus status={j.status} />
-                    {j.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{j.error ?? "The provider gave no reason."}</p>}
-                  </TableCell>
-                  <TableCell>{formatDuration(j.durationMs)}</TableCell>
-                  <TableCell>{credits(j.cost)}</TableCell>
-                  <TableCell>{j.triangleCount !== null ? j.triangleCount.toLocaleString() : j.status === "succeeded" ? "not yet measured" : "—"}</TableCell>
-                  <TableCell onClick={(e) => e.stopPropagation()}>
-                    {j.status === "failed" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          onConfirm({
-                            title: `Retry ${j.objectName ?? j.id.slice(0, 8)}`,
-                            cost: j.retryCost,
-                            run: async () => {
-                              // #9's single-job retry route.
-                              await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
-                              await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
-                            },
-                          })
-                        }
-                      >
-                        Retry
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ),
-            )}
+              ))}
           </TableBody>
         </Table>
       </CollapsibleContent>
@@ -158,65 +207,175 @@ function SceneRow({ group, onOpen, onConfirm }: { group: JobSceneGroup; onOpen: 
   );
 }
 
-function JobPanel({ id, onClose }: { id: string | null; onClose: () => void }) {
+/** What the queue already knows about a job before its detail loads. */
+interface JobSummary {
+  status: string;
+  error: string | null;
+  job: JobChild | null;
+  createdAt: string | null;
+}
+
+function JobPanel({
+  id,
+  known,
+  onClose,
+  onRetry,
+}: {
+  id: string | null;
+  known: JobSummary | null;
+  onClose: () => void;
+  onRetry: (job: JobChild) => void;
+}) {
   const detail = useQuery<JobDetail>({ queryKey: [`/api/generate/jobs/${id}/detail`], enabled: !!id, staleTime: 0 });
   const d = detail.data;
+  const [tab, setTab] = useState<Tab>("request");
+  const [copy, setCopy] = useState<"idle" | "copied" | "denied">("idle");
+  useEffect(() => {
+    setTab("request");
+    setCopy("idle");
+  }, [id]);
+  const isOpen = useRef(false);
+  isOpen.current = !!id;
+  const enabled = useCallback(() => isOpen.current, []);
+  const showRequest = useCallback(() => setTab("request"), []);
+  const showLogs = useCallback(() => setTab("logs"), []);
+  const showOutputs = useCallback(() => setTab("outputs"), []);
+  useShortcut({ id: "queue-tab-request", label: "Queue: job request JSON", key: "1", run: showRequest, enabled });
+  useShortcut({ id: "queue-tab-logs", label: "Queue: job logs", key: "2", run: showLogs, enabled });
+  useShortcut({ id: "queue-tab-outputs", label: "Queue: job outputs", key: "3", run: showOutputs, enabled });
+  const job = known?.job ?? null;
+  const status = job?.status ?? (known?.status || null);
+  const reason = job ? job.error : (known?.error ?? null);
+  const json = d ? (JSON.stringify(d.request, null, 2) ?? "null") : "";
+  const copyJson = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("No clipboard");
+      await navigator.clipboard.writeText(json);
+      setCopy("copied");
+    } catch {
+      setCopy("denied");
+    }
+  };
+  const facts: [string, string][] = [
+    ["Provider", job ? (job.provider ?? "—") : "unavailable"],
+    ["Quality", job ? (job.quality ?? "—") : "unavailable"],
+    ["Created", known?.createdAt ? new Date(known.createdAt).toLocaleString() : "unavailable"],
+    ["Duration", job ? formatDuration(job.durationMs) : "unavailable"],
+    ["Credits est.", job && job.cost !== null ? `${job.cost}` : "unavailable"],
+    ["Retry est.", job && retryable(job) ? (job.retryCost !== null ? `${job.retryCost} credits` : "price unavailable") : "—"],
+    ["Provider USD", "unavailable"],
+    ["Settled", "unavailable"],
+  ];
   return (
     <Sheet open={!!id} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full sm:max-w-xl overflow-y-auto font-mono">
         <SheetHeader>
-          <SheetTitle>Job {id?.slice(0, 8)}</SheetTitle>
-          <SheetDescription>Request, timeline and output files.</SheetDescription>
+          <SheetTitle className="flex items-center gap-2">
+            Job {id?.slice(0, 8)} {status && <JobStatus status={status} />}
+          </SheetTitle>
+          <SheetDescription>Request JSON, logs and output files.</SheetDescription>
         </SheetHeader>
+        {status === "failed" && (
+          <p className="mt-2 text-xs text-destructive" data-testid="job-reason">
+            {reason ?? "The provider gave no reason."}
+          </p>
+        )}
+        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" aria-label="Job facts">
+          {facts.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-1 text-[11px] text-muted-foreground">Credits are platform estimates. Provider USD cost and settled billing are unavailable.</p>
+        <div className="mt-3 flex items-center gap-2">
+          {job && retryable(job) ? (
+            <Button size="sm" variant="outline" onClick={() => onRetry(job)} aria-keyshortcuts="R">
+              Retry <kbd className="ml-2 text-[10px] text-muted-foreground">R</kbd>
+            </Button>
+          ) : status === "failed" ? (
+            <p className="text-xs text-muted-foreground">
+              {job?.superseded ? "Already replaced by a newer job." : "Retry from the tree view, where the queue knows whether this job is retryable."}
+            </p>
+          ) : null}
+        </div>
         {detail.isLoading ? (
           <Skeleton className="h-40 w-full mt-4" />
         ) : detail.error ? (
           <p role="alert" className="mt-4">{detail.error.message}</p>
         ) : d ? (
-          <div className="space-y-4 mt-4 text-xs">
-            <section>
-              <h3 className="uppercase tracking-wider text-muted-foreground mb-1">Request</h3>
-              <pre className="border rounded p-2 overflow-auto max-h-48">{JSON.stringify(d.request, null, 2) ?? "null"}</pre>
-            </section>
-            <section>
-              <h3 className="uppercase tracking-wider text-muted-foreground mb-1">Timeline</h3>
+          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="mt-4 text-xs">
+            <TabsList>
+              <TabsTrigger value="request" aria-keyshortcuts="1">Request JSON</TabsTrigger>
+              <TabsTrigger value="logs" aria-keyshortcuts="2">Logs</TabsTrigger>
+              <TabsTrigger value="outputs" aria-keyshortcuts="3">Outputs</TabsTrigger>
+            </TabsList>
+            <TabsContent value="request" className="space-y-2">
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => void copyJson()}>Copy JSON</Button>
+                <span role="status" className="text-muted-foreground">
+                  {copy === "copied" ? "Copied" : copy === "denied" ? "Clipboard denied · the JSON is selectable" : ""}
+                </span>
+              </div>
+              <pre className="border rounded p-2 overflow-auto max-h-72 select-text" data-testid="job-json">{json}</pre>
+            </TabsContent>
+            <TabsContent value="logs">
               <StudioConsole
                 rows={d.timeline
                   .filter((t) => t.at)
                   .map((t) => ({ time: t.at!, message: `${t.label}${t.detail ? ` · ${t.detail}` : ""}`, failed: t.label === "Failed" }))}
               />
-            </section>
-            <section>
-              <h3 className="uppercase tracking-wider text-muted-foreground mb-1">Outputs</h3>
-              <StudioOutputs rows={d.outputs.map((o) => ({ id: o.key, status: o.key.split("/").pop() ?? o.key, mode: o.key.split(".").pop()?.toUpperCase() ?? "", url: o.url }))} />
-              <ul className="px-3 space-y-1">
-                {d.outputs.map((o) => (
-                  <li key={o.key} className="flex items-center gap-2">
-                    <ProvenanceTag value={o.provenance} /> {o.key.split("/").pop()}
-                  </li>
-                ))}
-              </ul>
+            </TabsContent>
+            <TabsContent value="outputs">
+              {d.outputs.length === 0 ? (
+                <p className="px-3 text-muted-foreground">No outputs for this job.</p>
+              ) : (
+                <>
+                  <StudioOutputs rows={d.outputs.map((o) => ({ id: o.key, status: o.key.split("/").pop() ?? o.key, mode: o.key.split(".").pop()?.toUpperCase() ?? "", url: o.url }))} />
+                  <ul className="px-3 space-y-1">
+                    {d.outputs.map((o) => (
+                      <li key={o.key} className="flex items-center gap-2">
+                        <ProvenanceTag value={o.provenance} /> {o.key.split("/").pop()}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               <p className="px-3 mt-2">Triangles · {d.triangles ?? "not yet measured"}</p>
               <p className="px-3">
                 Bounding box ·{" "}
                 {d.boundingBox ? `${d.boundingBox.width.toFixed(2)} × ${d.boundingBox.depth.toFixed(2)} × ${d.boundingBox.height.toFixed(2)} m` : "not yet measured"}
               </p>
-            </section>
-          </div>
+            </TabsContent>
+          </Tabs>
         ) : null}
       </SheetContent>
     </Sheet>
   );
 }
 
+function focusItem(key: string) {
+  requestAnimationFrame(() => {
+    const el = Array.from(document.querySelectorAll<HTMLElement>("[data-queue-item]")).find((e) => e.dataset.queueItem === key);
+    el?.focus();
+    el?.scrollIntoView?.({ block: "nearest" });
+  });
+}
+
 export default function RenderQueue() {
   const search = new URLSearchParams(useSearch());
   const { toast } = useToast();
+  const client = useQueryClient();
   const [view, setView] = useState<"tree" | "flat">("tree");
-  const [filters, setFilters] = useState({ scene: "", status: search.get("status") ?? "", provider: "", kind: "" });
+  const [filters, setFilters] = useState<Filters>({ ...noFilters, status: search.get("status") ?? "" });
   const [cursor, setCursor] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [sceneOpen, setSceneOpen] = useState<Record<string, boolean>>({});
+  const [supersededOpen, setSupersededOpen] = useState<Record<string, boolean>>({});
+  const filtersOn = Object.values(filters).some(Boolean);
   const query = new URLSearchParams(Object.entries({ ...filters, ...(cursor ? { cursor } : {}) }).filter(([, v]) => v)).toString();
   const tree = useQuery<JobTree>({
     queryKey: [`/api/jobs/tree${query ? `?${query}` : ""}`],
@@ -225,20 +384,225 @@ export default function RenderQueue() {
     refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
     enabled: view === "tree",
   });
+  // The unfiltered first page gives the "of <total>" count while filters are set.
+  const all = useQuery<JobTree>({ queryKey: ["/api/jobs/tree"], staleTime: 0, enabled: view === "tree" && filtersOn });
   const flat = useQuery<FlatRow[]>({ queryKey: ["/api/generate/jobs"], enabled: view === "flat", staleTime: 0 });
   const options = useMemo(() => {
     const jobs = tree.data?.scenes.flatMap((s) => s.jobs) ?? [];
+    const scenes = new Map<string, string>();
+    for (const s of tree.data?.scenes ?? []) if (s.sceneId) scenes.set(s.sceneId, s.title);
+    for (const r of flat.data ?? []) if (r.sceneId && !scenes.has(r.sceneId)) scenes.set(r.sceneId, r.sceneTitle ?? r.sceneId.slice(0, 8));
     return {
-      scenes: tree.data?.scenes.filter((s) => s.sceneId).map((s) => ({ id: s.sceneId!, title: s.title })) ?? [],
+      scenes: Array.from(scenes, ([id, title]) => ({ id, title })),
       providers: Array.from(new Set(jobs.map((j) => j.provider).filter((p): p is string => !!p))),
       kinds: Array.from(new Set(jobs.map((j) => j.kind))),
     };
-  }, [tree.data]);
-  const select = (key: keyof typeof filters, label: string, values: { value: string; label: string }[]) => (
+  }, [tree.data, flat.data]);
+  // Flat rows carry scene and status only; provider and kind stay tree filters.
+  const flatRows = useMemo(
+    () => (flat.data ?? []).filter((r) => (!filters.scene || r.sceneId === filters.scene) && (!filters.status || r.status === filters.status)),
+    [flat.data, filters.scene, filters.status],
+  );
+  const scenes = useMemo(() => tree.data?.scenes ?? [], [tree.data]);
+  const jobsById = useMemo(() => {
+    const map = new Map<string, JobChild>();
+    for (const t of [all.data, tree.data]) for (const s of t?.scenes ?? []) for (const j of s.jobs) map.set(j.id, j);
+    return map;
+  }, [all.data, tree.data]);
+  const eligibleScenes = view === "tree" ? scenes.filter((g) => g.sceneId && g.jobs.some(retryable)) : [];
+  const eligible = eligibleScenes.flatMap((g) => g.jobs.filter(retryable));
+  const isSceneOpen = useCallback((g: JobSceneGroup) => sceneOpen[sceneKey(g)] ?? g.jobs.some(retryable), [sceneOpen]);
+
+  let countLine: string | null = null;
+  if (view === "tree" && tree.data?.available) {
+    const shown = scenes.reduce((n, s) => n + s.jobs.length, 0);
+    const total = filtersOn ? all.data?.scenes.reduce((n, s) => n + s.jobs.length, 0) : shown;
+    const more = tree.data.nextCursor || (filtersOn && all.data?.nextCursor) ? " · more scenes on later pages" : "";
+    countLine = `${shown} of ${total ?? "unavailable"} jobs${more}`;
+  } else if (view === "flat" && flat.data) countLine = `${flatRows.length} of ${flat.data.length} jobs`;
+
+  const retryJob = useCallback(
+    (j: JobChild) =>
+      setConfirm({
+        title: `Retry ${j.objectName ?? j.id.slice(0, 8)}`,
+        cost: j.retryCost,
+        run: async () => {
+          // #9's single-job retry route.
+          await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
+          await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+        },
+      }),
+    [client],
+  );
+  const retryScenes = useCallback(
+    (groups: JobSceneGroup[], title: string) => {
+      setConfirm({
+        title,
+        cost: sumCosts(groups.flatMap((g) => g.jobs.filter(retryable))),
+        run: async () => {
+          const bodies: RetryFailedBody[] = [];
+          try {
+            for (const g of groups) {
+              const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`);
+              bodies.push((await res.json()) as RetryFailedBody);
+            }
+          } finally {
+            await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+          }
+          const skipped = bodies.flatMap((b) => b.skipped ?? []);
+          if (skipped.length)
+            throw new Error(
+              `Retried ${bodies.reduce((n, b) => n + b.retried.length, 0)}; skipped ${skipped.length}: ${skipped.map((s) => s.reason).join("; ")}`,
+            );
+        },
+      });
+    },
+    [client],
+  );
+  const retryScene = useCallback(
+    (g: JobSceneGroup) => {
+      const n = g.jobs.filter(retryable).length;
+      retryScenes([g], `Retry ${n} failed ${n === 1 ? "job" : "jobs"} in ${g.title}`);
+    },
+    [retryScenes],
+  );
+  const retryAll = () => {
+    if (!eligible.length) return;
+    const n = eligible.length,
+      m = eligibleScenes.length;
+    retryScenes(eligibleScenes, `Retry all eligible · ${n} ${n === 1 ? "job" : "jobs"} in ${m} ${m === 1 ? "scene" : "scenes"}`);
+  };
+  const clearFilters = () => {
+    setCursor(null);
+    setFilters(noFilters);
+  };
+  const reload = () => void (view === "tree" ? tree.refetch() : flat.refetch());
+  const loadError = view === "tree" ? tree.error : flat.error;
+
+  // Keyboard navigation over what is visible: scenes, superseded toggles, jobs.
+  const items = useMemo(() => {
+    if (view === "flat") return flatRows.map((r) => `job:${r.id}`);
+    const list: string[] = [];
+    for (const g of scenes) {
+      const k = sceneKey(g);
+      list.push(`scene:${k}`);
+      if (!isSceneOpen(g)) continue;
+      for (const j of g.jobs) if (!j.superseded) list.push(`job:${j.id}`);
+      if (g.jobs.some((j) => j.superseded)) {
+        list.push(`sup:${k}`);
+        if (supersededOpen[k]) for (const j of g.jobs) if (j.superseded) list.push(`job:${j.id}`);
+      }
+    }
+    return list;
+  }, [view, flatRows, scenes, isSceneOpen, supersededOpen]);
+
+  // Shortcuts read the latest render through one ref, so they register once.
+  const state = { items, selected, open, confirm, filtersOn, eligible, loadError, retryAll, clearFilters, reload, retryJob, jobsById, scenes, isSceneOpen };
+  const latest = useRef(state);
+  latest.current = state;
+  const select = useCallback((key: string) => {
+    setSelected(key);
+    focusItem(key);
+  }, []);
+  const free = useCallback(() => !latest.current.confirm, []);
+  // Arrow keys and Enter belong to the queue only while focus is on the page or a row.
+  const onRows = useCallback(() => {
+    const s = latest.current;
+    if (s.confirm || s.open) return false;
+    const active = document.activeElement;
+    return !active || active === document.body || !!active.closest("[data-queue-item]");
+  }, []);
+  const toggleView = useCallback(() => {
+    setSelected(null);
+    setView((v) => (v === "tree" ? "flat" : "tree"));
+  }, []);
+  const clearShortcut = useCallback(() => latest.current.clearFilters(), []);
+  const clearEnabled = useCallback(() => !latest.current.confirm && latest.current.filtersOn, []);
+  /** R retries the open or selected job when the API would, or reloads after a load error. */
+  const retryTarget = useCallback(() => {
+    const s = latest.current;
+    if (s.confirm) return null;
+    const id = s.open ?? (s.selected?.startsWith("job:") ? s.selected.slice(4) : null);
+    const job = id ? s.jobsById.get(id) : undefined;
+    if (job && retryable(job)) return () => s.retryJob(job);
+    return !s.open && s.loadError ? s.reload : null;
+  }, []);
+  const retryOne = useCallback(() => retryTarget()?.(), [retryTarget]);
+  const retryOneEnabled = useCallback(() => !!retryTarget(), [retryTarget]);
+  const retryAllShortcut = useCallback(() => latest.current.retryAll(), []);
+  const retryAllEnabled = useCallback(() => !latest.current.confirm && latest.current.eligible.length > 0, []);
+  const step = useCallback(
+    (by: 1 | -1) => {
+      const { items, selected } = latest.current;
+      if (!items.length) return;
+      const i = selected ? items.indexOf(selected) : -1;
+      select(items[i < 0 ? (by === 1 ? 0 : items.length - 1) : Math.min(items.length - 1, Math.max(0, i + by))]);
+    },
+    [select],
+  );
+  const down = useCallback(() => step(1), [step]);
+  const up = useCallback(() => step(-1), [step]);
+  const setExpanded = useCallback(
+    (value: boolean) => {
+      const s = latest.current;
+      if (!s.selected) return;
+      const [kind, id] = [s.selected.slice(0, s.selected.indexOf(":")), s.selected.slice(s.selected.indexOf(":") + 1)];
+      if (kind === "scene") setSceneOpen((o) => ({ ...o, [id]: value }));
+      else if (kind === "sup") setSupersededOpen((o) => ({ ...o, [id]: value }));
+      else if (!value) {
+        const g = s.scenes.find((x) => x.jobs.some((j) => j.id === id));
+        if (g) {
+          setSceneOpen((o) => ({ ...o, [sceneKey(g)]: false }));
+          select(`scene:${sceneKey(g)}`);
+        }
+      }
+    },
+    [select],
+  );
+  const right = useCallback(() => setExpanded(true), [setExpanded]);
+  const left = useCallback(() => setExpanded(false), [setExpanded]);
+  const enter = useCallback(() => {
+    const s = latest.current;
+    if (!s.selected) return;
+    const id = s.selected.slice(s.selected.indexOf(":") + 1);
+    if (s.selected.startsWith("job:")) setOpen(id);
+    else if (s.selected.startsWith("sup:")) setSupersededOpen((o) => ({ ...o, [id]: !o[id] }));
+    else {
+      const g = s.scenes.find((x) => sceneKey(x) === id);
+      if (g) setSceneOpen((o) => ({ ...o, [id]: !s.isSceneOpen(g) }));
+    }
+  }, []);
+  const enterEnabled = useCallback(() => onRows() && !!latest.current.selected, [onRows]);
+  useShortcut({ id: "queue-view", label: "Queue: tree / flat", key: "t", run: toggleView, enabled: free });
+  useShortcut({ id: "queue-clear-filters", label: "Queue: clear filters", key: "x", run: clearShortcut, enabled: clearEnabled });
+  useShortcut({ id: "queue-retry", label: "Queue: retry selected job, or reload after a load error", key: "r", run: retryOne, enabled: retryOneEnabled });
+  useShortcut({ id: "queue-retry-all", label: "Queue: retry all eligible", key: "shift+r", run: retryAllShortcut, enabled: retryAllEnabled });
+  useShortcut({ id: "queue-next", label: "Queue: next row", key: "arrowdown", run: down, enabled: onRows });
+  useShortcut({ id: "queue-prev", label: "Queue: previous row", key: "arrowup", run: up, enabled: onRows });
+  useShortcut({ id: "queue-expand", label: "Queue: expand scene or superseded jobs", key: "arrowright", run: right, enabled: onRows });
+  useShortcut({ id: "queue-collapse", label: "Queue: collapse scene or superseded jobs", key: "arrowleft", run: left, enabled: onRows });
+  useShortcut({ id: "queue-open", label: "Queue: open job or toggle group", key: "enter", run: enter, enabled: enterEnabled });
+
+  const known: JobSummary | null = useMemo(() => {
+    if (!open) return null;
+    const job = jobsById.get(open) ?? null;
+    const row = flat.data?.find((r) => r.id === open);
+    return {
+      job,
+      status: job?.status ?? row?.status ?? "",
+      error: job?.error ?? row?.error ?? null,
+      createdAt: job?.createdAt ?? row?.createdAt ?? null,
+    };
+  }, [open, jobsById, flat.data]);
+
+  const flatView = view === "flat";
+  const selectFilter = (key: keyof Filters, label: string, values: { value: string; label: string }[], disabled = false) => (
     <select
       aria-label={`Filter by ${label}`}
-      className="border bg-background rounded p-2 text-sm"
+      className="border bg-background rounded p-2 text-sm disabled:opacity-50"
       value={filters[key]}
+      disabled={disabled}
+      title={disabled ? `The flat table has no ${label}; switch to Tree to filter by ${label}.` : undefined}
       onChange={(e) => {
         setCursor(null);
         setFilters((f) => ({ ...f, [key]: e.target.value }));
@@ -249,39 +613,98 @@ export default function RenderQueue() {
       {filters[key] && !values.some((v) => v.value === filters[key]) && <option value={filters[key]}>{filters[key]}</option>}
     </select>
   );
+  const emptyState = (
+    <div className="border rounded-md p-6 text-sm text-muted-foreground space-y-2">
+      <p>No jobs yet. Dress a blockout in the Studio to queue one job per object.</p>
+      <Link href="/dashboard" className="underline">Go to the dashboard</Link>
+    </div>
+  );
+  const filteredEmpty = (
+    <div className="border rounded-md p-6 text-sm text-muted-foreground space-y-2" data-testid="filtered-empty">
+      <p>No jobs match these filters.</p>
+      <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
+    </div>
+  );
+  const loading = (
+    <div className="space-y-3" role="status" aria-label="Loading jobs">
+      <p className="text-xs font-mono text-muted-foreground">Loading queue · filters kept</p>
+      {[0, 1].map((i) => <Skeleton key={i} className="h-20 w-full" />)}
+    </div>
+  );
+  const failure = (message: string) => (
+    <div role="alert" className="border rounded-md p-6 space-y-2">
+      <p>The queue could not be loaded: {message}</p>
+      {filtersOn && <p className="text-xs text-muted-foreground">Your filters are kept.</p>}
+      <Button variant="outline" onClick={reload} aria-keyshortcuts="R">
+        Retry <kbd className="ml-2 text-[10px] text-muted-foreground">R</kbd>
+      </Button>
+    </div>
+  );
   return (
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-4">
         <header className="flex items-center justify-between">
           <h1 className="font-serif text-3xl">Render queue</h1>
-          <div className="flex gap-1" role="group" aria-label="View">
-            <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} onClick={() => setView("tree")}>Tree</Button>
-            <Button size="sm" variant={view === "flat" ? "secondary" : "ghost"} onClick={() => setView("flat")}>Flat table</Button>
+          <div className="flex gap-1 items-center" role="group" aria-label="View">
+            <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} aria-pressed={view === "tree"} onClick={() => setView("tree")}>Tree</Button>
+            <Button size="sm" variant={view === "flat" ? "secondary" : "ghost"} aria-pressed={view === "flat"} onClick={() => setView("flat")}>Flat table</Button>
+            <kbd className="text-[10px] text-muted-foreground ml-1" aria-hidden>T</kbd>
           </div>
         </header>
-        {view === "tree" && (
-          <div className="flex flex-wrap gap-2">
-            {select("scene", "scene", options.scenes.map((s) => ({ value: s.id, label: s.title })))}
-            {select("status", "status", statuses.map((s) => ({ value: s, label: s })))}
-            {select("provider", "provider", options.providers.map((p) => ({ value: p, label: p })))}
-            {select("kind", "kind", options.kinds.map((k) => ({ value: k, label: k })))}
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectFilter("scene", "scene", options.scenes.map((s) => ({ value: s.id, label: s.title })))}
+          {selectFilter("status", "status", statuses.map((s) => ({ value: s, label: s })))}
+          {selectFilter("provider", "provider", options.providers.map((p) => ({ value: p, label: p })), flatView)}
+          {selectFilter("kind", "kind", options.kinds.map((k) => ({ value: k, label: k })), flatView)}
+          {countLine && <span className="text-xs font-mono text-muted-foreground" data-testid="count-line">{countLine}</span>}
+          {filtersOn && (
+            <Button variant="ghost" size="sm" onClick={clearFilters} aria-keyshortcuts="X">
+              Clear filters <kbd className="ml-2 text-[10px] text-muted-foreground">X</kbd>
+            </Button>
+          )}
+          {view === "tree" && (
+            <span className="ml-auto flex items-center gap-2">
+              <Button variant="outline" size="sm" disabled={!eligible.length} onClick={retryAll} aria-keyshortcuts="Shift+R" aria-describedby="retry-all-why">
+                Retry all eligible · {eligible.length} <kbd className="ml-2 text-[10px] text-muted-foreground">⇧R</kbd>
+              </Button>
+              <span id="retry-all-why" className="text-[11px] text-muted-foreground">
+                {eligible.length ? "Failed jobs not yet replaced by a newer job" : "No failed jobs to retry"}
+              </span>
+            </span>
+          )}
+        </div>
+        {flatView && (
+          <p className="text-[11px] text-muted-foreground">The flat table filters by scene and status; provider and kind filter the tree.</p>
         )}
+        <p className="text-[11px] font-mono text-muted-foreground" data-testid="provider-gates">
+          Provider gates · unavailable · the API reports no verified provider quotes. Credits are platform estimates; provider USD cost and settled billing are unavailable.
+        </p>
         {view === "tree" ? (
           tree.isLoading ? (
-            <div className="space-y-3" role="status" aria-label="Loading jobs">{[0, 1].map((i) => <Skeleton key={i} className="h-20 w-full" />)}</div>
+            loading
           ) : tree.error ? (
-            <div role="alert" className="border rounded-md p-6 space-y-2">
-              <p>The queue could not be loaded: {tree.error.message}</p>
-              <Button variant="outline" onClick={() => void tree.refetch()}>Retry</Button>
-            </div>
+            failure(tree.error.message)
           ) : !tree.data?.available ? (
             <p className="border rounded-md p-6 text-sm text-muted-foreground">Jobs group by scene once per-object generation (Dress mode, #9) is deployed. The flat table lists every job meanwhile.</p>
-          ) : tree.data.scenes.length === 0 ? (
-            <p className="border rounded-md p-6 text-sm text-muted-foreground">No jobs yet. Dress a blockout in the Studio to queue one job per object.</p>
+          ) : scenes.length === 0 ? (
+            filtersOn ? filteredEmpty : emptyState
           ) : (
             <div className="space-y-3">
-              {tree.data.scenes.map((g) => <SceneRow key={g.sceneId ?? "none"} group={g} onOpen={setOpen} onConfirm={setConfirm} />)}
+              {scenes.map((g) => (
+                <SceneRow
+                  key={sceneKey(g)}
+                  group={g}
+                  open={isSceneOpen(g)}
+                  onOpenChange={(o) => setSceneOpen((s) => ({ ...s, [sceneKey(g)]: o }))}
+                  supersededOpen={!!supersededOpen[sceneKey(g)]}
+                  onSupersededChange={(o) => setSupersededOpen((s) => ({ ...s, [sceneKey(g)]: o }))}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onOpen={setOpen}
+                  onRetry={retryJob}
+                  onRetryScene={retryScene}
+                />
+              ))}
               <div className="flex gap-2">
                 {cursor && <Button variant="outline" size="sm" onClick={() => setCursor(null)}>First page</Button>}
                 {tree.data.nextCursor && <Button variant="outline" size="sm" onClick={() => setCursor(tree.data!.nextCursor)}>More scenes</Button>}
@@ -289,23 +712,36 @@ export default function RenderQueue() {
             </div>
           )
         ) : flat.isLoading ? (
-          <Skeleton className="h-40 w-full" />
+          loading
         ) : flat.error ? (
-          <p role="alert">{flat.error.message}</p>
+          failure(flat.error.message)
         ) : !flat.data?.length ? (
-          <p className="border rounded-md p-6 text-sm text-muted-foreground">No jobs yet. Dress a blockout in the Studio to queue one job per object.</p>
+          emptyState
+        ) : !flatRows.length ? (
+          filteredEmpty
         ) : (
           <Table>
             <TableHeader>
               <TableRow><TableHead>ID</TableHead><TableHead>Scene</TableHead><TableHead>Mode</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead></TableRow>
             </TableHeader>
             <TableBody>
-              {(flat.data ?? []).map((r) => (
-                <TableRow key={r.id} className="font-mono text-xs cursor-pointer" onClick={() => setOpen(r.id)}>
+              {flatRows.map((r) => (
+                <TableRow
+                  key={r.id}
+                  className={cn("font-mono text-xs cursor-pointer", selected === `job:${r.id}` && selectedRow)}
+                  onClick={() => {
+                    setSelected(`job:${r.id}`);
+                    setOpen(r.id);
+                  }}
+                  {...rowProps(`job:${r.id}`, selected)}
+                >
                   <TableCell>{r.id.slice(0, 8)}</TableCell>
                   <TableCell>{r.sceneId ? <Link href={`/studio/${r.sceneId}`}>{r.sceneTitle ?? r.sceneId.slice(0, 8)}</Link> : "—"}</TableCell>
                   <TableCell>{r.mode ?? "—"}</TableCell>
-                  <TableCell>{r.status}</TableCell>
+                  <TableCell>
+                    <JobStatus status={r.status} />
+                    {r.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{r.error ?? "The provider gave no reason."}</p>}
+                  </TableCell>
                   <TableCell>{new Date(r.createdAt).toLocaleString()}</TableCell>
                 </TableRow>
               ))}
@@ -313,7 +749,7 @@ export default function RenderQueue() {
           </Table>
         )}
       </div>
-      <JobPanel id={open} onClose={() => setOpen(null)} />
+      <JobPanel id={open} known={known} onClose={() => setOpen(null)} onRetry={retryJob} />
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
