@@ -69,6 +69,8 @@ it("requires Gaussian fields to belong to the PLY vertex element", () => {
   expect(plyPointCount(strToU8(valid))).toBe(10);
   expect(plyPointCount(strToU8(valid.replace('element vertex 10', 'element vertex 10  ')))).toBe(10);
   expect(plyPointCount(strToU8(valid.replace('property float opacity', 'element unrelated 10\nproperty float opacity')))).toBeNull();
+  expect(plyPointCount(strToU8(valid.replace('property float opacity', 'element  unrelated\t10\nproperty float opacity')))).toBeNull();
+  expect(plyPointCount(strToU8(valid.replace('property float opacity', 'element unrelated nope\nproperty float opacity')))).toBeNull();
   expect(plyPointCount(strToU8(valid.replace('element vertex 10', 'comment end_header is below\nelement vertex 10')))).toBe(10);
 });
 

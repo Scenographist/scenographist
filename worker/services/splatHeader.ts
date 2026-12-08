@@ -25,18 +25,19 @@ export function plyPointCount(head: Uint8Array): number | null {
   let count = 0, vertex = false, seenVertex = false;
   const fields = new Set<string>();
   for (const line of header.split(/\r?\n/)) {
-    const element = /^element (\w+) (\d+)\s*$/.exec(line);
-    if (element) {
-      vertex = element[1] === "vertex";
+    const tokens = line.trim().split(/[ \t]+/);
+    if (tokens[0] === "element") {
+      if (tokens.length !== 3 || !/^\d+$/.test(tokens[2])) return null;
+      vertex = tokens[1] === "vertex";
       if (vertex) {
         if (seenVertex) return null; // Ambiguous even when the first count is zero.
         seenVertex = true;
-        count = Number(element[2]);
+        count = Number(tokens[2]);
       }
       continue;
     }
-    const property = /^property \w+ (\w+)$/.exec(line);
-    if (vertex && property) fields.add(property[1]);
+    if (vertex && tokens[0] === "property" && tokens.length === 3
+      && /^\w+$/.test(tokens[1]) && /^\w+$/.test(tokens[2])) fields.add(tokens[2]);
   }
   // Only vertex properties describe splats; other elements cannot supply them.
   const unpacked = ["x", "y", "z", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "f_dc_0", "f_dc_1", "f_dc_2"];
