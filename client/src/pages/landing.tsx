@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import logoUrl from "@assets/logo-light@2x_1768752514901.webp";
+import { formatStripeUnitAmount } from '@/lib/stripe-amount';
 import {
   DOCS_URL,
   FOOTER_LINKS,
@@ -24,7 +25,7 @@ interface StripeProduct {
     id: string;
     unit_amount: number | null;
     currency: string;
-    recurring: { interval?: string; interval_count?: number } | null;
+    recurring: { interval?: string; interval_count?: number; usage_type?: 'licensed' | 'metered' } | null;
     active: boolean;
     lookup_key: string | null;
   }>;
@@ -52,20 +53,10 @@ export function plansFromProducts(products: StripeProduct[]): PlanCard[] {
         p.active &&
         typeof p.unit_amount === "number" &&
         p.recurring?.interval === "month" &&
+        (p.recurring.usage_type === undefined || p.recurring.usage_type === 'licensed') &&
         (p.recurring.interval_count ?? 1) === 1,
     );
-    let price: string | null = null;
-    if (monthly && typeof monthly.unit_amount === "number") {
-      try {
-        price = new Intl.NumberFormat("en-US", {
-          style: "currency",
-          currency: monthly.currency.toUpperCase(),
-          minimumFractionDigits: monthly.unit_amount % 100 === 0 ? 0 : 2,
-        }).format(monthly.unit_amount / 100);
-      } catch {
-        price = null;
-      }
-    }
+    const price = monthly ? formatStripeUnitAmount(monthly.unit_amount, monthly.currency) : null;
     return { tier, name, highlighted, price, description: product?.description ?? null };
   });
 }

@@ -45,6 +45,40 @@ const products = (overrides: Partial<Record<"concept" | "studio" | "production",
     .filter((p) => overrides[p.metadata.tier] !== null),
 });
 
+// Authored contract fixtures, not live plan prices or a currency availability claim.
+it.each([
+  ['jpy', 1200, '¥1,200'],
+  ['krw', 9900, '₩9,900'],
+  ['mga', 1234, 'MGA\u00a01,234'],
+  ['isk', 500, 'ISK\u00a05'],
+  ['ugx', 500, 'UGX\u00a05'],
+  ['huf', 1045, 'HUF\u00a010.45'],
+  ['twd', 80045, 'NT$800.45'],
+  ['usd', 1950, '$19.50'],
+  ['usd', 0, '$0'],
+  ['usd', Number.MAX_SAFE_INTEGER, '$90,071,992,547,409.91'],
+] as const)('displays the supplied %s minor-unit amount %s exactly', (currency, unit_amount, expected) => {
+  const fixture = products({ concept: { prices: [{ ...products().data[0].prices[1], currency, unit_amount }] } }).data;
+  const before = structuredClone(fixture);
+  expect(plansFromProducts(fixture)[0].price).toBe(expected);
+  expect(fixture).toEqual(before);
+});
+
+it.each([NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('refuses malformed unit_amount %s as a plan quote', unit_amount => {
+  const fixture = products({ concept: { prices: [{ ...products().data[0].prices[1], unit_amount }] } }).data;
+  expect(plansFromProducts(fixture)[0].price).toBeNull();
+});
+
+it.each(['ZZZ', 'not-a-currency', ' USD '])('refuses unrecognized currency %s', currency => {
+  const fixture = products({ concept: { prices: [{ ...products().data[0].prices[1], currency }] } }).data;
+  expect(plansFromProducts(fixture)[0].price).toBeNull();
+});
+
+it('does not present an explicitly metered unit rate as a fixed monthly quote', () => {
+  const fixture = products({ concept: { prices: [{ ...products().data[0].prices[1], recurring: { interval: 'month', usage_type: 'metered' } }] } }).data;
+  expect(plansFromProducts(fixture)[0].price).toBeNull();
+});
+
 function serve(routes: Record<string, { status: number; body?: unknown } | (() => Promise<Response>)>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
