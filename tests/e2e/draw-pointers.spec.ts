@@ -1,6 +1,14 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 test.use({ hasTouch: true, deviceScaleFactor: 2, screenshot: "off", trace: "off" });
+test.afterEach(async ({ page }, info) => {
+  if (info.status !== info.expectedStatus && !page.isClosed()) {
+    // Only authored control IDs and native event scalars: no DOM, URLs or images.
+    console.log("Draw input diagnostics", await page.evaluate(() => ({
+      controls: (window as any).drawControlEvents, pointers: (window as any).drawEvents,
+    })));
+  }
+});
 type Input = "touch" | "pen" | "mouse";
 type Point = [number, number];
 const path: Point[] = [[.15, .2], [.23, .3], [.31, .4], [.4, .35], [.48, .5], [.56, .6], [.64, .55], [.72, .65], [.8, .75]];
@@ -19,6 +27,12 @@ async function openDraw(page: Page, width: number) {
   await page.evaluate(() => {
     const canvas = document.querySelector("canvas")!;
     (window as any).drawEvents = [];
+    (window as any).drawControlEvents = [];
+    for (const type of ["pointerdown", "pointerup", "click"]) document.addEventListener(type, event => {
+      const e = event as PointerEvent, target = (event.target as Element).closest("button");
+      if (target?.dataset.testid) (window as any).drawControlEvents.push({ type, target: target.dataset.testid,
+        pointerType: e.pointerType, id: e.pointerId, trusted: e.isTrusted });
+    }, true);
     // Observe native commands without replacing rendering. Resizes may change
     // raster antialiasing, but must never change the document's vector geometry.
     const ctx = canvas.getContext("2d")!;

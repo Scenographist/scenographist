@@ -43,7 +43,16 @@ not fit at 320 px, and touch left Generate Vector disabled at 390 px. Final loca
 verification: **15 browser cases passed (30.0 s)**, **434 client tests passed**, all
 four TypeScript configurations, production build, four diagnostic-privacy tests
 and three security smoke tests passed. Node 22.23.4 matches CI's Node 22 major.
-Exact-head CI results are recorded in the PR and issue.
+The first exact-head CI run used Chrome 159.0.8154.6: 57 browser cases passed,
+five new Draw cases failed after touch Undo taps, and three existing cases were
+skipped. All existing browser cases and eight other CI checks passed, including
+825 Worker / 434 client tests. That run is not green. The same three affected
+flows passed locally in bundled Chrome 159 (29.8 s); no Linux-only cause is
+inferred from that result. The follow-up removes redundant pointer-down default
+cancellation, since canvas-local touch-action already controls direct gestures,
+and retains every touch/history assertion. Authored scalar native-control
+failure diagnostics distinguish pointer delivery from activation. Final
+exact-head CI results are recorded in the PR and issue.
 
 Rotation compares native command/coordinate/style equality and independently
 checks rendered ink bounds within two buffer pixels. Whole-bitmap byte hashes

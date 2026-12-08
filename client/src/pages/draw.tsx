@@ -167,7 +167,6 @@ export default function DrawPage() {
     // A palm/second contact or another device cannot take over a live stroke.
     if (!e.isPrimary || e.button !== 0 || activeStroke.current || tool === "select") return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    e.preventDefault();
     const start = pointerPosition(e);
     activeStroke.current = { pointerId: e.pointerId, action: {
       type: tool === "pen" || tool === "eraser" ? "path" : tool,
