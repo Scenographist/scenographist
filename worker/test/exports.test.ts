@@ -116,15 +116,24 @@ async function status(id: string, as = user) {
 }
 
 describe("export plan", () => {
+  it('refuses dimensions below the IFC resolution before queuing, without changing the scene',async()=>{
+    const added=await requestAs(user,`/api/scenes/${scene.id}/ops`,json('POST',{baseRevision:scene.revision,ops:[{type:'add',object:object('tiny',8,{size:{width:1e-9,depth:1,height:1}})}]}));
+    expect(added.status).toBe(200);const before=await current();
+    for(const path of ['exports/plan','exports']) {
+      const response=await requestAs(user,`/api/scenes/${scene.id}/${path}`,json('POST',{kind:'bim'}));
+      expect(response.status).toBe(400);expect(await response.text()).toContain('one micrometre');
+    }
+    expect(sent).toHaveLength(0);expect(await current()).toEqual(before);
+  });
   it("returns the file tree with fidelity per file and writes nothing", async () => {
     const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim" }));
     expect(res.status).toBe(200);
     const plan = (await res.json()) as { files: { path: string; fidelity: string; estimatedBytes: number }[]; warnings: string[]; targets: { status: string }[] };
-    expect(plan.files.map((f) => f.path)).toEqual(["bim/scene.dxf", "bim/scene.ifc", "bim/schedule.csv"]);
+    expect(plan.files.map((f) => f.path)).toEqual(["bim/scene.dxf", "bim/scene.ifc", "bim/schedule-map.json", "bim/schedule.csv"]);
     // A generated object is drawn in every BIM file, so none is exact.
     expect(plan.files.every((f) => f.fidelity === "visual_only")).toBe(true);
     expect(plan.files.every((f) => f.estimatedBytes > 0)).toBe(true);
-    expect(plan.warnings).toContain("1 object is still blockout and will export as grey boxes");
+    expect(plan.warnings).toContain("1 object is still blockout; IFC uses supported authored parametric bodies or labelled bounding-box proxies.");
     expect(sent).toHaveLength(0);
     const { results } = await env.DB.prepare("SELECT id FROM export_packages").all();
     expect(results).toHaveLength(0);

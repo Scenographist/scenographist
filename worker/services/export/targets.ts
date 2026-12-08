@@ -35,10 +35,10 @@ export const EXPORT_TARGETS: ExportTarget[] = [
   { id: "engine-collision", pack: "engine", label: "Collision meshes (GLB)", status: "Built in", writers: ["engine-collision"], reason: "From the Games lens collider module (#17)." },
   { id: "engine-lod", pack: "engine", label: "LODs", status: "Built in", writers: ["engine-lods"], reason: "The LOD keys the Games lens (#17) persists per object, copied as stored." },
   { id: "engine-textures", pack: "engine", label: "Separate texture files", status: "Soon", reason: "Textures stay embedded in each generated GLB until a GLB reader is added." },
-  { id: "bim-ifc", pack: "bim", label: "IFC4", status: "Built in", writers: ["ifc"] },
+  { id: "bim-ifc", pack: "bim", label: "IFC4", status: "Built in", writers: ["ifc"], reason: "Metres, Z up. Supported authored boxes/ramp/stair profiles; other geometry remains labelled proxies. Generic BIM classes, without engineering certification." },
   { id: "bim-dxf", pack: "bim", label: "DXF (interim for DWG)", status: "Built in", writers: ["dxf-bim"] },
   { id: "bim-dwg", pack: "bim", label: "DWG", status: "Desktop only", reason: "DWG is a proprietary binary format; writers (ODA, RealDWG) are desktop SDKs. Open the DXF in any DWG tool and save as DWG." },
-  { id: "bim-schedule", pack: "bim", label: "Schedule (CSV)", status: "Built in", writers: ["schedule"], reason: "Grouped by the Architecture lens (#18): by asset, else by name, size and finish." },
+  { id: "bim-schedule", pack: "bim", label: "Schedule (CSV)", status: "Built in", writers: ["schedule"], reason: "Grouped by the Architecture lens (#18): by asset/name, size and finish. Includes schedule-map.json linking CSV records to source and IFC identifiers." },
   { id: "bim-usdz", pack: "bim", label: "USDZ for AR", status: "Built in", writers: ["models-usdz"], reason: "Copied when the provider returned a USDZ for the generated object (Meshy does; Tripo does not). No USDZ is converted." },
 ];
 

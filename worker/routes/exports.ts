@@ -14,6 +14,7 @@ import { ownedScene, sceneRequest } from "../services/scene";
 import { id, now } from "../lib/ids";
 import { badRequest, notFound } from "../lib/errors";
 import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
+import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
 import { markHandedOff } from "../services/export/handler";
 import { PACK_KINDS, type PackKind } from "../services/export/registry";
@@ -56,6 +57,9 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
       if (error instanceof MvrValidationError) throw badRequest(error.message);
       throw error;
     }
+  }
+  if(body.kind==='bim') {
+    try {inspectIfc(scene);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
   }
   const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene }, body.kind);
   return { scene, plan: planPackage(scene, body.kind, extras) };

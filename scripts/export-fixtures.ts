@@ -10,6 +10,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Scene, SceneObject } from "../shared/scene";
+import { writeIfcGeometryFixtures } from "./ifc-fixtures";
 import { rigMvr } from "../shared/export/mvr";
 import { fixtureOnBar } from "../shared/lens/stage/sightlines";
 import { writeIfc } from "../worker/services/export/ifc";
@@ -115,4 +116,5 @@ writeFileSync(
     2,
   ),
 );
+writeIfcGeometryFixtures(join(out,"ifc-parametric"));
 console.log(`Wrote exports to ${out}`);
