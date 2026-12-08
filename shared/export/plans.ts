@@ -8,7 +8,7 @@ import { filmSettings, type CameraParams } from "../lens/film/schema";
 import type { FixtureParams, LightingPositionParams } from "../lens/stage/schema";
 import { dimensionStrings, planOpenings, planRooms, planWalls, sectionCut } from "../lens/arch/plan";
 import { formatArea } from "../units";
-import { drawingPdf, extent, provenanceMark, tablePdf, type Shape } from "./drawing";
+import { drawingPdf, extent, provenanceMark, tablePdf, type PaperSize, type Shape } from "./drawing";
 
 const GREY: [number, number, number] = [0.25, 0.25, 0.25];
 const ACCENT: [number, number, number] = [0.1, 0.55, 0.4];
@@ -68,8 +68,9 @@ export function filmPlanShapes(scene: Scene, selectedCamera?: string): Shape[] {
   }
   return shapes;
 }
-export function filmPlanPdf(scene: Scene, selectedCamera?: string, scale = 100) {
+export function filmPlanPdf(scene: Scene, selectedCamera?: string, scale = 100, paper?: PaperSize) {
   return drawingPdf({
+    ...(paper ? { paper } : {}),
     title: `${scene.title} — camera plan`,
     subtitle: `Frustums drawn to scale at each camera's focus distance (max ${formatLengthIn(30, displayUnitsFor(scene))})`,
     scale,
@@ -136,11 +137,14 @@ export function stagePlanShapes(scene: Scene): Shape[] {
     shapes.push({ type: "text", at: { x: bar.position.x + (bar.params as LightingPositionParams).length / 2 + 0.2, y: -bar.position.z }, text: (bar.params as LightingPositionParams).label, size: 7 });
   return shapes;
 }
-export function stagePlanPdf(scene: Scene) {
+/** Plan scale and paper overrides from a package's options (#160). */
+export interface SheetOptions { scale?: number; paper?: PaperSize }
+export function stagePlanPdf(scene: Scene, sheet: SheetOptions = {}) {
   return drawingPdf({
     title: `${scene.title} — ground plan`,
     subtitle: "Ground plan with centre line (CL) and setting line (SL)",
-    scale: 50,
+    scale: sheet.scale ?? 50,
+    ...(sheet.paper ? { paper: sheet.paper } : {}),
     units: displayUnitsFor(scene),
     shapes: stagePlanShapes(scene),
     mark: provenanceMark(drawn(scene)),
@@ -171,14 +175,15 @@ export function stageSectionShapes(scene: Scene): Shape[] {
     shapes.push({ type: "text", at: { x: cut.length + 0.3, y: level }, text: `${level >= 0 ? "+" : ""}${formatLengthIn(level, displayUnitsFor(scene), 2)}`, size: 6 });
   return shapes;
 }
-export function stageSectionPdf(scene: Scene) {
+export function stageSectionPdf(scene: Scene, sheet: SheetOptions = {}) {
   const cl = centreLine(scene);
   const cut = sectionCut(scene.objects, { x: cl, z: -1e4 }, { x: cl, z: 1e4 });
   const cutObjects = scene.objects.filter((o) => cut.pieces.some((p) => p.id === o.id));
   return drawingPdf({
     title: `${scene.title} — centre-line section`,
     subtitle: "Section on CL, looking stage left; upstage at left",
-    scale: 50,
+    scale: sheet.scale ?? 50,
+    ...(sheet.paper ? { paper: sheet.paper } : {}),
     units: displayUnitsFor(scene),
     shapes: stageSectionShapes(scene),
     mark: provenanceMark(cutObjects),

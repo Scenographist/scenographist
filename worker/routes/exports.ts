@@ -12,7 +12,7 @@ import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene, sceneRequest } from "../services/scene";
 import { id, now } from "../lib/ids";
-import { badRequest, notFound } from "../lib/errors";
+import { ApiError, badRequest, notFound } from "../lib/errors";
 import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
 import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
@@ -22,6 +22,9 @@ import { ENGINE_TARGETS } from "../services/export/contributors";
 import { contentType } from "../services/export/handler";
 import type { QueueBody } from "../queue";
 import { ownedTake } from "../services/takes";
+import { exportScene, optionWarnings, packOptionFields } from "../services/export/options";
+import { zipSize, zipStream, ZipTooLargeError, type ZipEntry } from "../lib/zip";
+import { CANCELLED_FILE, CANCELLED_PACKAGE } from "../services/export/handler";
 
 export const exportRequestSchema = z
   .object({
@@ -31,6 +34,8 @@ export const exportRequestSchema = z
         target: z.enum(ENGINE_TARGETS).optional(),
         /** Export a take's snapshot (#10) instead of the live scene. */
         takeId: z.string().min(1).max(100).optional(),
+        /** Per-pack options (#160); each absent option keeps today's package. */
+        ...packOptionFields,
       })
       .strict()
       .prefault({}),
@@ -51,18 +56,23 @@ async function snapshot(env: Env, userId: string, sceneId: string, takeId?: stri
 async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typeof exportRequestSchema>) {
   await ownedScene(env.DB, sceneId, userId);
   const scene = await snapshot(env, userId, sceneId, body.options.takeId);
+  // The snapshot is stored as read; options are applied again at write time.
+  const exported = exportScene(scene, body.options);
   if (body.kind === "stage") {
-    try { inspectRig(scene); }
+    try { inspectRig(exported); }
     catch (error) {
       if (error instanceof MvrValidationError) throw badRequest(error.message);
       throw error;
     }
   }
   if(body.kind==='bim') {
-    try {inspectIfc(scene);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
+    try {inspectIfc(exported);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
   }
-  const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene }, body.kind);
-  return { scene, plan: planPackage(scene, body.kind, extras) };
+  const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene: exported }, body.kind);
+  const result = planPackage(exported, body.kind, extras, body.options);
+  const extra = optionWarnings(body.kind, body.options, scene, exported);
+  if (extra.length) result.warnings.push(...extra);
+  return { scene, plan: result };
 }
 
 const exportsApp = new Hono<AppEnv>();
@@ -119,10 +129,88 @@ async function ownedPackage(db: D1Database, packageId: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM export_packages WHERE id = ? AND user_id = ?")
     .bind(packageId, userId)
-    .first<{ id: string; scene_id: string; kind: string; options: string; status: string; error: string | null; created_at: string; updated_at: string }>();
+    .first<{ id: string; scene_id: string; kind: string; options: string; status: string; error: string | null; cancelled_at?: string | null; created_at: string; updated_at: string }>();
   if (!row) throw notFound("Package not found");
   return row;
 }
+
+/** The status the API reports: a cancelled package reads 'cancelled' (#160). */
+const packageStatus = (pkg: { status: string; cancelled_at?: string | null }) =>
+  pkg.cancelled_at ? "cancelled" : pkg.status;
+
+/**
+ * Cancel a queued or running package (#160). Files not yet written are marked
+ * cancelled and the queue consumer skips them; written files stay available.
+ * Owner only (404 otherwise); a finished package cannot be cancelled (409).
+ */
+exportsApp.post("/api/exports/:id/cancel", async (c) => {
+  const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));
+  if (pkg.cancelled_at) return c.json({ id: pkg.id, status: "cancelled" });
+  if (pkg.status !== "queued" && pkg.status !== "running")
+    throw new ApiError(409, `The package has already ${pkg.status}`);
+  const time = now();
+  const [updated] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      "UPDATE export_packages SET status = 'failed', error = ?, cancelled_at = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running') AND cancelled_at IS NULL",
+    ).bind(CANCELLED_PACKAGE, time, time, pkg.id),
+    c.env.DB.prepare(
+      "UPDATE export_files SET status = 'failed', error = ? WHERE package_id = ? AND status IN ('queued','running') AND EXISTS (SELECT 1 FROM export_packages WHERE id = ? AND cancelled_at = ?)",
+    ).bind(CANCELLED_FILE, pkg.id, pkg.id, time),
+  ]);
+  // The package settled between the read and the update.
+  if (!updated.meta.changes) {
+    const again = await ownedPackage(c.env.DB, pkg.id, c.get("userId"));
+    if (!again.cancelled_at) throw new ApiError(409, `The package has already ${again.status}`);
+  }
+  return c.json({ id: pkg.id, status: "cancelled" });
+});
+
+/**
+ * Every written file of a succeeded package as one store-only ZIP, streamed
+ * from R2 one file at a time with the package paths unchanged (#160).
+ */
+exportsApp.get("/api/exports/:id/archive", async (c) => {
+  const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));
+  if (packageStatus(pkg) !== "succeeded") throw new ApiError(409, "Only a succeeded package can be downloaded as a ZIP");
+  const { results } = await c.env.DB.prepare(
+    "SELECT path, r2_key FROM export_files WHERE package_id = ? AND status = 'succeeded' ORDER BY path",
+  )
+    .bind(pkg.id)
+    .all<{ path: string; r2_key: string }>();
+  const entries: ZipEntry[] = [];
+  for (const f of results) {
+    const head = await c.env.BUCKET.head(f.r2_key);
+    if (!head) throw notFound(`${f.path} is no longer stored`);
+    entries.push({
+      name: f.path,
+      size: head.size,
+      open: async () => {
+        const object = await c.env.BUCKET.get(f.r2_key);
+        if (!object) throw new Error(`${f.path} is no longer stored`);
+        return object.body;
+      },
+    });
+  }
+  let length: number;
+  try {
+    length = zipSize(entries);
+  } catch (error) {
+    if (error instanceof ZipTooLargeError) throw new ApiError(413, `${error.message}; download the files one by one.`);
+    throw error;
+  }
+  const headers = new Headers();
+  headers.set("Content-Type", "application/zip");
+  headers.set("Content-Length", String(length));
+  headers.set("Content-Disposition", `attachment; filename="scenographist-${pkg.kind}-${pkg.id}.zip"`);
+  headers.set("Cache-Control", "private, max-age=0");
+  const modified = new Date(pkg.updated_at);
+  // A fixed-length stream keeps Content-Length on the streamed response.
+  const { readable, writable } = new FixedLengthStream(length);
+  zipStream(entries, isNaN(modified.getTime()) ? new Date(0) : modified)
+    .pipeTo(writable)
+    .catch((error) => console.error(`Export ${pkg.id} ZIP failed:`, error));
+  return new Response(readable, { headers });
+});
 
 exportsApp.get("/api/exports/:id", async (c) => {
   const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));
@@ -136,7 +224,7 @@ exportsApp.get("/api/exports/:id", async (c) => {
     sceneId: pkg.scene_id,
     kind: pkg.kind,
     options: JSON.parse(pkg.options),
-    status: pkg.status,
+    status: packageStatus(pkg),
     error: pkg.error,
     createdAt: pkg.created_at,
     updatedAt: pkg.updated_at,
@@ -145,7 +233,7 @@ exportsApp.get("/api/exports/:id", async (c) => {
       writer: f.writer,
       sizeBytes: f.size_bytes,
       fidelity: f.fidelity,
-      status: f.status,
+      status: pkg.cancelled_at && f.status === "failed" && f.error === CANCELLED_FILE ? "cancelled" : f.status,
       error: f.error,
       url: f.status === "succeeded" ? `/api/exports/${pkg.id}/files/${f.path}` : null,
     })),

@@ -14,14 +14,49 @@ Workers AI model, creates a generation job, or spends credits.
 | --- | --- |
 | `POST /api/scenes/:id/exports/plan` `{kind, options}` | The exact file tree, sizes, fidelity, warnings and target badges. Writes nothing. |
 | `POST /api/scenes/:id/exports` | 202 `{id}`. Inserts the package and one `export_files` row per planned file, sends one queue message per file and a final message. `RL_GENERATION`. |
-| `GET /api/exports/:id` | Status (queued, running, succeeded, failed), error, and each file with its status and download URL. |
+| `GET /api/exports/:id` | Status (queued, running, succeeded, failed, cancelled), error, and each file with its status and download URL. |
 | `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. |
+| `POST /api/exports/:id/cancel` | Cancels a queued or running package (#160). Owner only (404 otherwise); 409 once it has succeeded or failed; repeating it is harmless. |
+| `GET /api/exports/:id/archive` | One store-only ZIP of a succeeded package's written files, paths unchanged, streamed from R2 one file at a time with a Content-Length (#160). Owner only (404 otherwise); 409 before the package succeeds. Per-file delivery stays. |
 
 `kind` is `previs`, `stage`, `engine` or `bim`; `options.target` (`ue5`,
 `unity6`, `godot4`) applies to the Engine pack. `options.takeId` exports a
 take's stored snapshot (#10) instead of the live scene; a take of another
 scene or another account is 404. Each dialog shows a
-"Copy as curl" command for the create request.
+"Copy as curl" command for the create request, options included.
+
+### Per-pack options (#160)
+
+Every option is optional; leaving it out keeps the package exactly as before
+(same files, same bytes, stored `options` unchanged). The dialog re-plans when
+one changes and sends only the options that are set.
+
+| Option | Packs | Values | Effect |
+| --- | --- | --- | --- |
+| `blockout` | all | `boxes` (default), `omit` | `omit` leaves blockout objects (and their children) out of every file, the manifest and the warnings. |
+| `visualOnly` | all | `proxies` (default), `omit` | `proxies` is today's behaviour: measured boxes plus copied meshes, all visual only. `omit` leaves out every visual-only or generated object. |
+| `textureSize` | engine | `512`, `1024`, `2048`, `4096` | Recorded as `textureMaxPx` in `engine/manifest.json` for the importer, with a plan warning: textures stay embedded at source size (no texture writer runs in a Worker). |
+| `lods` | engine | `lod0`, `lod0-2` (default every saved LOD) | `lod0` writes no LOD files; `lod0-2` writes LOD1 and LOD2. The manifest lists what is written. |
+| `collision` | engine | `false` (default written) | Leaves `engine/collision.glb` out; the manifest's `collision` entries are null. |
+| `planScale` | stage, previs | `20`, `25`, `50`, `100`, `200` | Scale of the ground plan and section (default 1:50) or camera plan (default 1:100). |
+| `paper` | stage, previs | `A4` to `A0` | Smallest sheet for those drawings; a drawing that does not fit is drawn on the next sheet that does, with a plan warning naming it. |
+
+Options are applied to the frozen snapshot both when planning and when each
+file is written (`worker/services/export/options.ts`). They can only remove
+objects, so no file becomes more exact; copied meshes (`models`, FBX, USDZ,
+LODs) are always visual only whatever a writer reports.
+
+### Cancelled (#160)
+
+Cancelling records `cancelled_at` (migration `0015_export_cancel.sql`; apply
+it before deploying this build) and keeps `status` as `failed`, so the status
+CHECK is unchanged; the API reports `cancelled`. Unwritten files are marked
+`Cancelled before it was written.` and read `cancelled`. The consumer skips
+every message of a cancelled package, refuses to start a file once the package
+is cancelled, and deletes an object whose write finished after the cancel.
+Files written earlier stay downloadable. A cancelled package does not move the
+scene to Handed off. In step 3 the dialog offers Cancel export while the
+package runs, then Back (same pack and options) or Export again.
 
 ## Queue
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
 import {
   Dialog,
@@ -20,6 +20,9 @@ import {
   PACKS,
   curlFor,
   formatBytes,
+  optionKeysFor,
+  optionsFor,
+  type PackOptions,
   type PackKind,
   type PackagePlan,
   type PackageStatus,
@@ -31,6 +34,7 @@ export function progressLine(status: PackageStatus) {
   const written = status.files.filter((f) => f.status === "succeeded").length;
   if (status.status === "succeeded") return `${written} of ${total} files written`;
   if (status.status === "failed") return `${written} of ${total} files written · package failed`;
+  if (status.status === "cancelled") return `${written} of ${total} files written · cancelled`;
   return `Writing ${written} of ${total} files`;
 }
 
@@ -58,12 +62,15 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [kind, setKind] = useState<PackKind | null>(null);
   const [target, setTarget] = useState<(typeof ENGINES)[number]["value"]>("godot4");
+  const [packOptions, setPackOptions] = useState<PackOptions>({});
   const [packageId, setPackageId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [failedCommand, setFailedCommand] = useState<string | null>(null);
   const body = useMemo(
-    () => (kind ? { kind, options: kind === "engine" ? { target } : {} } : null),
-    [kind, target],
+    // Options join the plan's query key, so changing one re-plans (#160).
+    () => (kind ? { kind, options: { ...(kind === "engine" ? { target } : {}), ...optionsFor(kind, packOptions) } } : null),
+    [kind, target, packOptions],
   );
   const plan = useQuery<PackagePlan>({
     queryKey: ["export-plan", scene.id, scene.revision, body],
@@ -84,13 +91,26 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
     enabled: open && !!packageId,
     refetchInterval: (q) => {
       const s = q.state.data?.status;
-      return s === "succeeded" || s === "failed" ? false : 1500;
+      return s === "succeeded" || s === "failed" || s === "cancelled" ? false : 1500;
     },
   });
+  const cancel = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/exports/${packageId}/cancel`, {})).json(),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/exports", packageId] }),
+  });
+  const running = !!packageId && (!status.data || status.data.status === "queued" || status.data.status === "running");
+  const setOption = <K extends keyof PackOptions>(key: K, value: PackOptions[K] | undefined) =>
+    setPackOptions((o) => {
+      const next = { ...o };
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+      return next;
+    });
   const curl = body ? curlFor(location.origin, scene.id, body) : "";
   const copied = copiedCommand === curl;
   const copyError = failedCommand === curl;
   const failed = status.data?.status === "failed";
+  const cancelled = status.data?.status === "cancelled";
   const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
 
   return (
@@ -158,6 +178,13 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     </select>
                   </label>
                 )}
+                <PackOptionsFields
+                  keys={optionKeysFor(kind)}
+                  kind={kind}
+                  value={packOptions}
+                  disabled={create.isPending}
+                  onChange={setOption}
+                />
                 {plan.isLoading && <p className="text-sm text-muted-foreground">Planning files…</p>}
                 {plan.isError && (
                   <p className="text-sm text-destructive" role="alert">
@@ -302,8 +329,34 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     </li>
                   ))}
                 </ul>
-                <div className="flex gap-2">
+                {cancelled && (
+                  <p role="status" className="text-sm text-muted-foreground" data-testid="export-cancelled">
+                    Cancelled. No further files are written; files written before cancelling stay available. Back keeps
+                    this pack and its options.
+                  </p>
+                )}
+                {cancel.isError && (
+                  <p role="alert" className="text-sm text-destructive">Could not cancel: {(cancel.error as Error).message}</p>
+                )}
+                <div className="flex flex-wrap gap-2">
                   <Button variant="ghost" disabled={create.isPending} onClick={() => setStep(2)}>Back</Button>
+                  {running && (
+                    <Button variant="outline" disabled={cancel.isPending || !packageId} onClick={() => cancel.mutate()}>
+                      {cancel.isPending ? "Cancelling…" : "Cancel export"}
+                    </Button>
+                  )}
+                  {status.data?.status === "succeeded" && status.data.files.length > 0 && (
+                    <Button asChild>
+                      <a href={`/api/exports/${packageId}/archive`} download data-testid="export-zip">
+                        Download ZIP
+                      </a>
+                    </Button>
+                  )}
+                  {cancelled && (
+                    <Button disabled={create.isPending} onClick={() => create.mutate()}>
+                      {create.isPending ? "Starting…" : "Export again"}
+                    </Button>
+                  )}
                   {status.data?.status === "failed" && (
                     <Button disabled={create.isPending} onClick={() => create.mutate()}>
                       {create.isPending ? "Starting…" : "Retry export"}
@@ -322,5 +375,67 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
         </Tabs>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const OPTION_LABELS = {
+  blockout: { label: "Blockout objects", choices: [["", "Grey boxes"], ["omit", "Leave out"]] },
+  visualOnly: { label: "Visual-only objects", choices: [["", "Measured proxies"], ["omit", "Leave out"]] },
+  textureSize: { label: "Texture limit", choices: [["", "Source size"], ["512", "512 px"], ["1024", "1024 px"], ["2048", "2048 px"], ["4096", "4096 px"]] },
+  lods: { label: "LODs", choices: [["", "Every saved LOD"], ["lod0", "LOD0 only"], ["lod0-2", "LOD0 to LOD2"]] },
+  planScale: { label: "Plan scale", choices: [["", "Pack default"], ["20", "1:20"], ["25", "1:25"], ["50", "1:50"], ["100", "1:100"], ["200", "1:200"]] },
+  paper: { label: "Paper", choices: [["", "Smallest that fits"], ["A4", "A4"], ["A3", "A3"], ["A2", "A2"], ["A1", "A1"], ["A0", "A0"]] },
+} as const;
+const NUMERIC = new Set(["textureSize", "planScale"]);
+
+/** Per-pack options (#160). Every default is the package as it was before. */
+function PackOptionsFields({
+  keys,
+  kind,
+  value,
+  disabled,
+  onChange,
+}: {
+  keys: (keyof PackOptions)[];
+  kind: PackKind;
+  value: PackOptions;
+  disabled: boolean;
+  onChange: <K extends keyof PackOptions>(key: K, value: PackOptions[K] | undefined) => void;
+}) {
+  return (
+    <fieldset className="flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Package options" data-testid="export-options">
+      {keys.map((key) =>
+        key === "collision" ? (
+          <label key={key} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={value.collision !== false}
+              disabled={disabled}
+              onChange={(e) => onChange("collision", e.target.checked ? undefined : false)}
+            />
+            Collision meshes
+          </label>
+        ) : (
+          <label key={key} className="flex items-center gap-2">
+            {OPTION_LABELS[key].label}
+            <select
+              className="rounded border bg-background px-2 py-1"
+              value={value[key] === undefined ? "" : String(value[key])}
+              disabled={disabled}
+              onChange={(e) => {
+                const v = e.target.value;
+                onChange(key, (v === "" ? undefined : NUMERIC.has(key) ? Number(v) : v) as never);
+              }}
+            >
+              {OPTION_LABELS[key].choices.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {key === "planScale" && v === "" ? `Pack default (${kind === "previs" ? "1:100" : "1:50"})` : label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ),
+      )}
+    </fieldset>
   );
 }

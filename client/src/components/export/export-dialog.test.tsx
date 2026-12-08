@@ -195,3 +195,79 @@ it("opens over Blockout, whose Shift+P/S/C tool keys stay registered, and adds n
     offs.forEach((off) => off());
   }
 });
+
+// ---- #160: per-pack options, Cancel and Download ZIP ----
+
+it("re-plans when an option changes and puts the options in the curl body", async () => {
+  const plans: unknown[] = [];
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) {
+      plans.push(JSON.parse(init!.body as string));
+      return Response.json(stagePlan);
+    }
+    return new Response("{}", { status: 404 });
+  });
+  fireEvent.click(screen.getByTestId("pack-engine"));
+  await screen.findByTestId("export-file-tree");
+  expect(plans).toEqual([{ kind: "engine", options: { target: "godot4" } }]);
+  fireEvent.change(screen.getByLabelText("Blockout objects"), { target: { value: "omit" } });
+  await waitFor(() => expect(plans).toHaveLength(2));
+  fireEvent.change(screen.getByLabelText("LODs"), { target: { value: "lod0-2" } });
+  fireEvent.change(screen.getByLabelText("Texture limit"), { target: { value: "2048" } });
+  fireEvent.click(screen.getByLabelText("Collision meshes"));
+  const last = { kind: "engine", options: { target: "godot4", blockout: "omit", textureSize: 2048, lods: "lod0-2", collision: false } };
+  await waitFor(() => expect(plans.at(-1)).toEqual(last));
+  const curl = (screen.getByLabelText("Export curl command") as HTMLTextAreaElement).value;
+  expect(curl).toContain(`-d '${JSON.stringify(last)}'`);
+  // Back to the default removes the option again.
+  fireEvent.change(screen.getByLabelText("Blockout objects"), { target: { value: "" } });
+  await waitFor(() => expect((plans.at(-1) as { options: object }).options).not.toHaveProperty("blockout"));
+  // Plan scale and paper belong to the drawing packs, not the engine pack.
+  expect(screen.queryByLabelText("Paper")).toBeNull();
+});
+
+it("cancels a running package from step 3 and keeps the pack and its options", async () => {
+  let cancelled = false;
+  const calls: string[] = [];
+  setup((url, init) => {
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    if (url.endsWith("/cancel")) { cancelled = true; return Response.json({ id: "package-1", status: "cancelled" }); }
+    return Response.json(cancelled
+      ? { id: "package-1", status: "cancelled", error: "Cancelled by its owner.", files: [file("stage/a.dxf", "succeeded"), { ...file("stage/b.csv", "cancelled"), error: "Cancelled before it was written." }] }
+      : { id: "package-1", status: "running", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "queued")] });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.change(screen.getByLabelText("Paper"), { target: { value: "A3" } });
+  await waitFor(() => expect(calls.filter((c) => c.endsWith("/exports/plan"))).toHaveLength(2));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  const cancel = await screen.findByRole("button", { name: "Cancel export" });
+  fireEvent.click(cancel);
+  expect((await screen.findByTestId("export-cancelled")).textContent).toContain("Cancelled");
+  expect(calls).toContain("POST /api/exports/package-1/cancel");
+  expect(screen.getByTestId("export-progress").textContent).toBe("1 of 2 files written · cancelled");
+  expect(screen.queryByRole("button", { name: "Cancel export" })).toBeNull();
+  expect(screen.queryByTestId("export-zip")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await screen.findByTestId("export-file-tree");
+  expect((screen.getByLabelText("Paper") as HTMLSelectElement).value).toBe("A3");
+  expect((screen.getByLabelText("Export curl command") as HTMLTextAreaElement).value).toContain(`"options":{"paper":"A3"}`);
+});
+
+it("offers one Download ZIP for a succeeded package beside the per-file links", async () => {
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  const zip = await screen.findByRole("link", { name: "Download ZIP" });
+  expect(zip.getAttribute("href")).toBe("/api/exports/package-1/archive");
+  expect(screen.getByRole("link", { name: "stage/a.dxf" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Cancel export" })).toBeNull();
+});

@@ -34,6 +34,7 @@ import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schem
 import { scheduleCsv, scheduleRows } from "../../../shared/lens/arch/schedule";
 import type { WorldParams } from "../../../shared/world";
 import "../buildsheet/register";
+import { drawingOptions, packOptions } from "./options";
 
 const size = (body: Uint8Array | string) =>
   typeof body === "string" ? new TextEncoder().encode(body).length : body.byteLength;
@@ -74,7 +75,8 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
 type AsyncSpec = {
   path: string;
   when?: (scene: Scene) => boolean;
-  write: (scene: Scene) => Promise<Uint8Array>;
+  /** options are the package's options (plan scale and paper, #160). */
+  write: (scene: Scene, options?: Record<string, unknown>) => Promise<Uint8Array>;
   fidelity: (scene: Scene) => Fidelity;
 };
 /**
@@ -90,7 +92,7 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
       const sizes: Record<string, number> = {};
       if (!ctx.scene) return { sizes };
       for (const f of files)
-        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene)).byteLength;
+        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene, ctx.options)).byteLength;
       return { sizes };
     },
     plan: (scene, extra) =>
@@ -102,10 +104,10 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
           estimatedBytes: (extra as { sizes?: Record<string, number> } | undefined)?.sizes?.[f.path] ?? estimate,
           fidelity: f.fidelity(scene),
         })),
-    write: async (path, scene) => {
+    write: async (path, scene, _extra, ctx) => {
       const file = files.find((f) => f.path === path);
       if (!file) throw new Error(`${id} does not write ${path}`);
-      return file.write(scene);
+      return file.write(scene, ctx.options);
     },
   });
 }
@@ -193,7 +195,14 @@ pureAsync("film-shotlist", ["previs"], [
   },
 ]);
 pureAsync("film-plan", ["previs"], [
-  { path: "previs/plan.pdf", write: (s) => filmPlanPdf(s), fidelity: visibleMark },
+  {
+    path: "previs/plan.pdf",
+    write: (s, o) => {
+      const sheet = drawingOptions(o);
+      return filmPlanPdf(s, undefined, sheet.scale, sheet.paper);
+    },
+    fidelity: visibleMark,
+  },
 ]);
 
 /** The world object's stored splat, PLY or SPZ only; never converted to glTF. */
@@ -216,10 +225,10 @@ const centreLine = (s: Scene) => {
   return typeof v === "number" ? v : 0;
 };
 pureAsync("stage-drawings", ["stage"], [
-  { path: "stage/ground-plan.pdf", write: stagePlanPdf, fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
+  { path: "stage/ground-plan.pdf", write: (s, o) => stagePlanPdf(s, drawingOptions(o)), fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
   {
     path: "stage/section.pdf",
-    write: stageSectionPdf,
+    write: (s, o) => stageSectionPdf(s, drawingOptions(o)),
     // stageSectionPdf states the mark of the objects the centre line cuts.
     fidelity: (s) => {
       const cl = centreLine(s);
@@ -299,10 +308,16 @@ pure(
     {
       path: "engine/manifest.json",
       write: (scene, extra) => {
-        const { target, variants } = extra as { target: EngineTarget; variants?: Record<string, string[]> };
+        const { target, variants, collision, textureSize } = extra as {
+          target: EngineTarget;
+          variants?: Record<string, string[]>;
+          collision?: boolean;
+          textureSize?: number;
+        };
         const objects = drawnObjects(scene);
         const lods = gamesSettings(scene);
-        const solid = new Map(colliders(scene.objects).map((c) => [c.objectId, c]));
+        // collision: false (#160) leaves engine/collision.glb out of the package.
+        const solid = new Map(collision === false ? [] : colliders(scene.objects).map((c) => [c.objectId, c]));
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
@@ -312,6 +327,8 @@ pure(
             units: "metres",
             upAxis: "Y",
             handedness: "right",
+            // Recorded for the importer only; textures stay embedded at source size.
+            ...(textureSize ? { textureMaxPx: textureSize } : {}),
             layout: "engine/scene.glb",
             collision: solid.size ? "engine/collision.glb" : null,
             objects: objects.map((o) => {
@@ -346,6 +363,8 @@ pure(
       ? (ctx.options!.target as EngineTarget)
       : "godot4",
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
+    ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
+    ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),
   }),
 );
 

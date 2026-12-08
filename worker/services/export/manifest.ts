@@ -13,6 +13,10 @@ import { drawnObjects } from "./geometry";
 import { ifcWarnings } from "./ifc-geometry";
 import { mvrWarnings } from "../../../shared/export/mvr";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
+import { packOptions } from "./options";
+
+/** Writers that copy generated or provider meshes: always visual only. */
+const MESH_WRITERS = new Set(["models", "models-fbx", "models-usdz", "engine-lods"]);
 
 export interface PackagePlan {
   kind: PackKind;
@@ -40,15 +44,19 @@ export function planPackage(
   scene: Scene,
   kind: PackKind,
   extras: Record<string, unknown>,
+  options?: Record<string, unknown>,
 ): PackagePlan {
   const allowed = builtInWriters(kind);
+  // collision: false (#160) leaves the collision meshes out.
+  if (packOptions(options).collision === false) allowed.delete("engine-collision");
   const files: PlannedFile[] = [];
   for (const c of contributorsFor(kind)) {
     if (!allowed.has(c.id)) continue; // a target that is not Built in writes nothing
     for (const f of c.plan(scene, extras[c.id])) {
       if (files.some((x) => x.path === f.path))
         throw new Error(`Two writers planned ${f.path}`);
-      files.push(f);
+      // A copied or generated mesh is never exact, whatever a writer reports.
+      files.push(MESH_WRITERS.has(f.writer) ? { ...f, fidelity: "visual_only" } : f);
     }
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

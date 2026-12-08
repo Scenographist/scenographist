@@ -14,6 +14,13 @@ import { writeIfc, ifcGuid } from "../services/export/ifc";
 import { writeDxf } from "../services/export/dxf";
 import { SCHEDULE_HEADER } from "../services/export/contributors";
 import { EXPORT_TARGETS } from "../services/export/targets";
+import { writeSchedule } from "../services/export/contributors";
+import { exportScene, drawingOptions } from "../services/export/options";
+import { crc32, zipSize, zipStream } from "../lib/zip";
+import { unzipSync } from "fflate";
+import { PDFDocument } from "pdf-lib";
+import { stagePlanPdf, stagePlanShapes } from "../../shared/export/plans";
+import { layout } from "../../shared/export/drawing";
 
 const object = (id: string, x: number, extra: Partial<SceneObjectInput> = {}): SceneObjectInput => ({
   id,
@@ -449,6 +456,29 @@ describe("lens writers and stored variants in packages", () => {
     expect(manifest.objects.find((o:{id:string})=>o.id==='chair').lods).toEqual([]);
   });
 
+  it("engine options: LOD0 only, no collision, a recorded texture limit; LOD0-2 keeps two LODs", async () => {
+    const options = { lods: "lod0", collision: false, textureSize: 2048 };
+    const changed = exportScene(rich, options);
+    const context = { ...ctx, scene: changed, options };
+    const plan = planPackage(changed, "engine", await loadExtras(context, "engine"), options);
+    expect(plan.files.some((f) => f.writer === "engine-lods" || f.path === "engine/collision.glb")).toBe(false);
+    expect(plan.files.some((f) => f.path === "models/chair.glb")).toBe(true);
+    const writer = contributor("engine-manifest")!;
+    const manifest = JSON.parse((await writer.write("engine/manifest.json", changed, await writer.load!(context), context)) as string);
+    expect(manifest.collision).toBeNull();
+    expect(manifest.textureMaxPx).toBe(2048);
+    expect(manifest.objects.find((o: { id: string }) => o.id === "chair")).toMatchObject({ lods: [], collision: null, fidelity: "visual_only" });
+    const keys = [1, 2, 3].map((n) => `users/${user.id}/models/job-1-lod${n}.glb`);
+    for (const k of keys) await env.BUCKET.put(k, new Uint8Array(10));
+    const three = { ...rich, settings: { ...rich.settings, "lens-games": { ...(rich.settings["lens-games"] as object), lods: { chair: keys } } } } as Scene;
+    const two = exportScene(three, { lods: "lod0-2" });
+    const twoPlan = planPackage(two, "engine", await loadExtras({ ...ctx, scene: two }, "engine"), { lods: "lod0-2" });
+    expect(twoPlan.files.filter((f) => f.writer === "engine-lods").map((f) => f.path)).toEqual(["engine/lods/chair_lod1.glb", "engine/lods/chair_lod2.glb"]);
+    expect(twoPlan.files.filter((f) => f.writer === "engine-lods").every((f) => f.fidelity === "visual_only")).toBe(true);
+    const all = planPackage(three, "engine", await loadExtras({ ...ctx, scene: three }, "engine"));
+    expect(all.files.filter((f) => f.writer === "engine-lods")).toHaveLength(3);
+  });
+
   it("never copies another user's stored keys", async () => {
     const foreign = {
       ...rich,
@@ -459,5 +489,216 @@ describe("lens writers and stored variants in packages", () => {
     const c = { ...ctx, scene: foreign };
     const plan = planPackage(foreign, "previs", await loadExtras(c, "previs"));
     expect(plan.files.some((f) => f.path.startsWith("previs/world/"))).toBe(false);
+  });
+});
+
+// ---- #160: Cancelled, Download ZIP and per-pack options ----
+
+describe("cancelling a package", () => {
+  it("writes nothing after cancelling mid-run and reads Cancelled; owner only", async () => {
+    const id = await createPackage("stage");
+    const fileMessages = sent.slice(0, -1).map((m) => m.body);
+    expect(fileMessages.length).toBeGreaterThan(2);
+    await handleQueueBatch(batch([fileMessages[0]]), env);
+    expect((await requestAs(other, `/api/exports/${id}/cancel`, json("POST", {}))).status).toBe(404);
+    expect((await request(`/api/exports/${id}/cancel`, json("POST", {}))).status).toBe(401);
+    const res = await requestAs(user, `/api/exports/${id}/cancel`, json("POST", {}));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id, status: "cancelled" });
+    const before = (await env.BUCKET.list({ prefix: `users/${user.id}/exports/${id}/` })).objects.length;
+    expect(before).toBe(1);
+    const rest = batch([...fileMessages.slice(1), sent.at(-1)!.body]);
+    await handleQueueBatch(rest, env);
+    expect(rest.messages.every((m) => m.acked)).toBe(true);
+    expect((await env.BUCKET.list({ prefix: `users/${user.id}/exports/${id}/` })).objects.length).toBe(1);
+    const s = (await (await status(id)).json()) as { status: string; error: string; files: { status: string; url: string | null }[] };
+    expect(s.status).toBe("cancelled");
+    expect(s.error).toMatch(/Cancelled/);
+    expect(s.files.filter((f) => f.status === "succeeded")).toHaveLength(1);
+    expect(s.files.filter((f) => f.status === "cancelled")).toHaveLength(s.files.length - 1);
+    expect(s.files.filter((f) => f.url)).toHaveLength(1);
+    expect(await env.DB.prepare("SELECT stage FROM scenes WHERE id = ?").bind(scene.id).first("stage")).not.toBe("handed_off");
+    // Idempotent; and a finished package cannot be cancelled.
+    expect((await requestAs(user, `/api/exports/${id}/cancel`, json("POST", {}))).status).toBe(200);
+    const done = await createPackage("bim");
+    await handleQueueBatch(batch(sent.filter((m) => (m.body as { packageId?: string }).packageId === done).map((m) => m.body)), env);
+    expect((await requestAs(user, `/api/exports/${done}/cancel`, json("POST", {}))).status).toBe(409);
+  });
+
+  it("takes back a file whose write finished after the cancel", async () => {
+    const id = await createPackage("stage");
+    const dxf = contributor("dxf-stage")!;
+    const write = dxf.write.bind(dxf);
+    vi.spyOn(dxf, "write").mockImplementation(async (...args) => {
+      const out = await write(...args);
+      expect((await requestAs(user, `/api/exports/${id}/cancel`, json("POST", {}))).status).toBe(200);
+      return out;
+    });
+    const files = await env.DB.prepare("SELECT id, path FROM export_files WHERE package_id = ?").bind(id).all<{ id: string; path: string }>();
+    const layout = files.results.find((f) => f.path === "stage/layout.dxf")!;
+    await handleQueueBatch(batch([{ kind: "export", packageId: id, fileId: layout.id }]), env);
+    expect((await env.BUCKET.list({ prefix: `users/${user.id}/exports/${id}/` })).objects).toHaveLength(0);
+    const s = (await (await status(id)).json()) as { status: string; files: { path: string; status: string }[] };
+    expect(s.status).toBe("cancelled");
+    expect(s.files.find((f) => f.path === "stage/layout.dxf")!.status).toBe("cancelled");
+  });
+});
+
+/** Central directory records of a ZIP, read independently of the writer. */
+function centralDirectory(zip: Uint8Array) {
+  const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const end = zip.byteLength - 22;
+  expect(v.getUint32(end, true)).toBe(0x06054b50);
+  const count = v.getUint16(end + 10, true);
+  let at = v.getUint32(end + 16, true);
+  const out: { name: string; crc: number; size: number; offset: number; method: number }[] = [];
+  for (let i = 0; i < count; i++) {
+    expect(v.getUint32(at, true)).toBe(0x02014b50);
+    const n = v.getUint16(at + 28, true);
+    out.push({
+      method: v.getUint16(at + 10, true),
+      crc: v.getUint32(at + 16, true),
+      size: v.getUint32(at + 24, true),
+      offset: v.getUint32(at + 42, true),
+      name: new TextDecoder().decode(zip.slice(at + 46, at + 46 + n)),
+    });
+    at += 46 + n + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+  }
+  return out;
+}
+/** Reference bitwise CRC-32, separate from worker/lib/zip.ts's table. */
+function referenceCrc(bytes: Uint8Array) {
+  let c = 0xffffffff;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+describe("Download ZIP", () => {
+  it("holds exactly the package's files with identical bytes; another user gets 404", async () => {
+    const id = await createPackage("engine", { target: "ue5" });
+    expect((await requestAs(user, `/api/exports/${id}/archive`)).status).toBe(409);
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const s = (await (await status(id)).json()) as { status: string; files: { path: string; url: string }[] };
+    expect(s.status).toBe("succeeded");
+    expect((await requestAs(other, `/api/exports/${id}/archive`)).status).toBe(404);
+    const res = await requestAs(user, `/api/exports/${id}/archive`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/zip");
+    expect(res.headers.get("Content-Disposition")).toContain(".zip");
+    const zip = new Uint8Array(await res.arrayBuffer());
+    expect(Number(res.headers.get("Content-Length"))).toBe(zip.byteLength);
+    const unzipped = unzipSync(zip);
+    expect(Object.keys(unzipped).sort()).toEqual(s.files.map((f) => f.path).sort());
+    const records = centralDirectory(zip);
+    for (const f of s.files) {
+      const one = new Uint8Array(await (await requestAs(user, f.url)).arrayBuffer());
+      expect(unzipped[f.path]).toEqual(one);
+      const record = records.find((r) => r.name === f.path)!;
+      expect(record).toMatchObject({ method: 0, size: one.byteLength, crc: referenceCrc(one) });
+      // Stored bytes sit right after the local header.
+      const local = new DataView(zip.buffer, zip.byteOffset + record.offset);
+      expect(local.getUint32(0, true)).toBe(0x04034b50);
+      const start = record.offset + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+      expect(zip.slice(start, start + one.byteLength)).toEqual(one);
+    }
+  });
+
+  it("computes the standard CRC-32 and refuses a stream of the wrong length", async () => {
+    expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
+    const bad = zipStream([{ name: "a.txt", size: 5, open: async () => new Uint8Array(3) }]);
+    await expect(new Response(bad).arrayBuffer()).rejects.toThrow();
+    const empty = new Uint8Array(await new Response(zipStream([])).arrayBuffer());
+    expect(empty.byteLength).toBe(zipSize([]));
+    expect(unzipSync(empty)).toEqual({});
+  });
+});
+
+describe("per-pack options", () => {
+  type Plan = { files: { path: string; writer: string; fidelity: string }[]; warnings: string[] };
+  const planned = async (kind: string, options: object) => {
+    const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind, options }));
+    expect(res.status).toBe(200);
+    return (await res.json()) as Plan;
+  };
+
+  it("omitting blockout removes it from the plan and the manifest", async () => {
+    const plan = await planned("engine", { blockout: "omit" });
+    expect(plan.warnings.join(" ")).not.toContain("still blockout");
+    expect(plan.warnings).toContain("1 object is left out by the package options");
+    const id = await createPackage("engine", { blockout: "omit" });
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const manifest = (await (await requestAs(user, `/api/exports/${id}/files/engine/manifest.json`)).json()) as { objects: { id: string }[] };
+    expect(manifest.objects.map((o) => o.id).sort()).toEqual(["chair", "wall"]);
+    const gltf = readGlbJson(new Uint8Array(await (await requestAs(user, `/api/exports/${id}/files/engine/scene.glb`)).arrayBuffer()));
+    expect(gltf.nodes.map((n: { extras: { id: string } }) => n.extras.id)).not.toContain("riser");
+    const bim = await planned("bim", { blockout: "omit" });
+    const csv = parseCsv(writeSchedule(exportScene(scene, { blockout: "omit" })));
+    expect(csv.slice(1).map((r) => r[0])).not.toContain("Object riser");
+    expect(bim.files.map((f) => f.path)).toContain("bim/schedule.csv");
+  });
+
+  it("proxies never mark a generated mesh exact; omitting visual-only objects drops them", async () => {
+    const proxies = await planned("previs", { visualOnly: "proxies" });
+    expect(proxies.files.find((f) => f.path === "models/chair.glb")!.fidelity).toBe("visual_only");
+    // Even a generated object wrongly stored as exact copies a visual-only mesh.
+    const wrong = { ...scene, objects: scene.objects.map((o) => (o.id === "chair" ? { ...o, provenance: "exact" as const } : o)) };
+    const plan = planPackage(wrong, "engine", { models: { sizes: { chair: 12 } }, "engine-manifest": { target: "godot4" } }, { visualOnly: "proxies" });
+    expect(plan.files.find((f) => f.path === "models/chair.glb")!.fidelity).toBe("visual_only");
+    const omitted = await planned("previs", { visualOnly: "omit" });
+    expect(omitted.files.some((f) => f.path.startsWith("models/"))).toBe(false);
+    expect(omitted.files.some((f) => f.path === "previs/assets.usda")).toBe(false);
+    // The two exact boxes remain, so the layout is exact.
+    expect(omitted.files.find((f) => f.path === "previs/layout.usda")!.fidelity).toBe("exact");
+  });
+
+  it("a request without options writes the same bytes as before and as explicit defaults", async () => {
+    expect(exportScene(scene, {})).toBe(scene);
+    expect(exportScene(scene, { target: "ue5" })).toBe(scene);
+    const read = async (id: string) => {
+      const s = (await (await status(id)).json()) as { files: { path: string; url: string }[] };
+      return Object.fromEntries(await Promise.all(s.files.map(async (f) => [f.path, new Uint8Array(await (await requestAs(user, f.url)).arrayBuffer())])));
+    };
+    for (const kind of ["engine", "stage"] as const) {
+      sent = [];
+      const plain = await createPackage(kind);
+      const plainOptions = await env.DB.prepare("SELECT options FROM export_packages WHERE id = ?").bind(plain).first("options");
+      expect(plainOptions).toBe("{}");
+      const explicit = await createPackage(kind, { blockout: "boxes", visualOnly: "proxies", collision: true });
+      await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+      const a = await read(plain), b = await read(explicit);
+      expect(Object.keys(a).length).toBeGreaterThan(0);
+      expect(a).toEqual(b);
+      // And the same bytes the writers produce without any options at all.
+      const ctx: ExportContext = { env, userId: user.id, sceneId: scene.id, scene };
+      for (const path of ["engine/scene.glb", "stage/layout.dxf"].filter((p) => p in a)) {
+        const f = (await (await status(plain)).json() as { files: { path: string; writer: string }[] }).files.find((x) => x.path === path)!;
+        const w = contributor(f.writer)!;
+        const out = await w.write(path, scene, w.load ? await w.load(ctx) : undefined, ctx);
+        expect(a[path]).toEqual(typeof out === "string" ? new TextEncoder().encode(out) : out);
+      }
+    }
+  });
+
+  it("refuses unknown option values", async () => {
+    for (const options of [{ textureSize: 999 }, { lods: "lod5" }, { planScale: 33 }, { paper: "Letter" }, { blockout: "hide" }]) {
+      const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "stage", options }));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("plan scale and paper reach the drawings; a sheet the drawing outgrows is named", async () => {
+    const pdf = await PDFDocument.load(await stagePlanPdf(scene, drawingOptions({ planScale: 200, paper: "A2" })));
+    expect(pdf.getKeywords()).toContain("scale:1:200");
+    // At 1:200 the plan fits A4; A2 is the smallest sheet asked for: 594 mm wide.
+    expect(pdf.getPage(0).getWidth()).toBeCloseTo((594 * 72) / 25.4, 1);
+    const shapes = stagePlanShapes(scene);
+    expect(layout(shapes, 50).sheet.name).not.toBe("A0");
+    expect(layout(shapes, 50, "A0").sheet.name).toBe("A0");
+    const plan = await planned("stage", { planScale: 20, paper: "A4" });
+    expect(plan.warnings.some((w) => /ground plan does not fit A4 at 1:20; it is drawn on A\d|custom/.test(w))).toBe(true);
+    expect(plan.files.map((f) => f.path)).toEqual(expect.arrayContaining(["stage/ground-plan.pdf", "stage/section.pdf"]));
   });
 });
