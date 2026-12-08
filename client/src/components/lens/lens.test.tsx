@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { catalogue, catalogueReplaceOps, selectedRows } from '@shared/lens/arch/schedule';
 import { getQueryFn } from "@/lib/queryClient";
 import { applyOps, validateScene, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { modePanels, inspectorSection } from "@/components/studio/mode-panels";
@@ -170,10 +171,26 @@ it("architecture: switches units, shows areas and replaces furniture from the ca
   cleanup();
   const b = mount(scene, "Dress", ["ch"]);
   fireEvent.change(screen.getByLabelText("Catalogue item"), { target: { value: "desk" } });
-  scene = accept(scene, b.edits[0]);
+  expect(b.edits).toHaveLength(0); // Selecting a candidate only stages a preview.
+  scene = accept(scene, catalogueReplaceOps(scene.objects, selectedRows(scene.objects,['ch']), catalogue.find(c=>c.id==='desk')!));
   const desk = scene.objects.find((o) => o.id === "ch")!;
   expect(desk).toMatchObject({ name: "Desk", material: "Laminate", size: { width: 1.6, depth: 0.8, height: 0.74 } });
   expect(desk.position.y).toBeCloseTo(0.37);
+});
+
+it("architecture: a catalogue swap replaces the whole schedule row, not just the selected object", () => {
+  const chair = (id: string, x: number) =>
+    obj({ id, kind: "box", name: "Chair", role: "chair", group: "props", size: { width: 0.5, depth: 0.5, height: 0.9 }, position: { x, y: 0.45, z: 1 } });
+  const stool = obj({ id: "st", kind: "box", name: "Stool", role: "chair", group: "props", size: { width: 0.4, depth: 0.4, height: 0.7 }, position: { x: 4.5, y: 0.35, z: 1 } });
+  let scene = base("architecture", [chair("c1", -4), chair("c2", -1), chair("c3", 2), stool]);
+  const m = mount(scene, "Dress", ["c2"]);
+  expect(screen.getByText(/Replace Chair ×3 \(3 items\) with/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Catalogue item"), { target: { value: "desk" } });
+  expect(m.edits).toHaveLength(0);
+  scene = accept(scene, catalogueReplaceOps(scene.objects, selectedRows(scene.objects,['c2']), catalogue.find(c=>c.id==='desk')!));
+  for (const id of ["c1", "c2", "c3"]) expect(scene.objects.find((o) => o.id === id)).toMatchObject({ name: "Desk", material: "Laminate" });
+  expect(scene.objects.find((o) => o.id === "st")!.name).toBe("Stool");
+  expect(scene.objects.find((o) => o.id === "c3")!.position.x).toBe(2);
 });
 
 it("architecture: daylight previews the sun and saves the setting", () => {

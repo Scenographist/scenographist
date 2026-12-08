@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
 
 test('cancels a scan transfer then retries and renders an existing CC0 SPZ beside mesh geometry', async ({ page, context }, testInfo) => {
-  expect((await context.request.post('/api/auth/register',{data:{email:`world-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  await fixtureOwner(context,'world');
   const project=await (await context.request.post('/api/projects',{data:{title:'World validation',category:'stage-design',chatType:'concept'}})).json();
   const scene=await (await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:'Existing splat'}})).json();
   expect((await context.request.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:scene.revision,ops:[{type:'add',object:{id:'deck',parentId:null,name:'Editable deck',group:'set',role:'deck',kind:'box',params:{},position:{x:4,y:.5,z:0},size:{width:1,height:1,depth:1},rotation:{x:0,y:0,z:0},status:'blockout',asset:null,material:null,notes:null,visible:true,locked:false}}]}})).ok()).toBe(true);
@@ -29,7 +30,7 @@ test('cancels a scan transfer then retries and renders an existing CC0 SPZ besid
 test('loads all five real splat formats through authenticated local R2 and Studio',async({page,context},info)=>{
   test.setTimeout(90_000);
   const {readFile}=await import('node:fs/promises');
-  expect((await context.request.post('/api/auth/register',{data:{email:`format-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  await fixtureOwner(context,'world');
   // One owner, independent projects/scenes. Avoid exhausting the production
   // registration rate limit when this runs after the full browser suite.
   for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(fixture.file,async()=>{

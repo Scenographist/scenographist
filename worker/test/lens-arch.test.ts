@@ -103,7 +103,7 @@ describe("schedule and finishes", () => {
     const rows = scheduleRows([chair("a", 0), chair("b", 1), obj("t", { name: "Table", group: "props", size: { width: 1.8, depth: 0.9, height: 0.75 }, material: "Walnut" }), obj("w", { kind: "wall" })]);
     expect(rows.map((r) => [r.item, r.quantity])).toEqual([["Dining chair", 2], ["Table", 1]]);
     expect(rows[0]).toMatchObject({ width: 0.45, depth: 0.5, height: 0.85, finish: "Oak", notes: "Stackable", objectIds: ["a", "b"] });
-    expect(scheduleCsv(rows).split("\n")[1]).toBe("Dining chair,2,0.450,0.500,0.850,Oak,Stackable,exact");
+    expect(scheduleCsv(rows).split("\n")[1]).toBe("Dining chair,2,0.450,0.500,0.850,Oak,Stackable,exact,");
   });
   it("one swatch per material with the objects that use it", () => {
     const board = finishesBoard([chair("a", 0), chair("b", 1), obj("t", { name: "Table", material: "Walnut" })]);

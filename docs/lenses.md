@@ -198,8 +198,10 @@ free space per furniture role and the stored sun setting.
   panel reads "Preview, not a compliance calculation".
 - **Dress: schedule.** Furniture is grouped by asset, or by name and size to
   the centimetre. The schedule exports as CSV. "Replace from catalogue" swaps
-  the selected item for a generic catalogue item at its nominal size: rename,
-  resize keeping its base on the floor, finish and a note. The finishes board
+  every object in the selected schedule rows for a generic catalogue item at
+  its nominal size: rename, resize keeping its base on the floor, finish and a
+  note. A row is the line item, so one swap never splits it. Locked objects
+  are skipped. The finishes board
   groups objects by material, each with a colour swatch: a material written
   as a hex colour shows that colour, common finish words (oak, walnut, steel,
   stone, fabric and so on) a fixed colour, anything else a muted colour

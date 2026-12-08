@@ -48,7 +48,7 @@ Hunyuan3D-Part stays **blocked** (territory). The segmentation provider is Tripo
 - **Blocked on the owner: the price.** Tripo's current primary global API list price is verified at $0.40 (40 provider credits), read2026-12-08. The Scenographist product quote remains an owner decision. `pricing.ts` has no `segmentation` row, so the estimate shows "unavailable" and the start route answers **503 "no price recorded"** without writing a row or calling Tripo. To enable it, the owner adds `{kind: "segmentation", provider: "tripo", quality: "draft", credits, minutes}` after the product price is approved; settled provider billing is separately recorded from `credits_consumed`, with `TRIPO_API_KEY` set.
 
 ## Not done here
-The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. Prompt8 reference artboards were produced privately; see the anonymized comparison in design-reconciliation.md. Private links/images are not published.
+The segmentation price row (above). Part completion (`/v3/mesh/complete`, which fills hidden faces of each part) is not wired. Regenerating one part is shown disabled with the reason. Studio design artboards remain private and are outside this public validation record.
 
 ### Request recovery
 
@@ -65,9 +65,9 @@ A failed replacement-count request displays the server refusal and leaves Apply 
 - New mesh references use `node:N`, preserving separate instances of the same
   mesh. Numeric mesh indices remain compatible. Mesh-parent hierarchy becomes
   nested part parents; group-only ancestry remains represented by names/notes.
-  Repeated names match existing parts by deterministic occurrence, preserving
-  each ID/material/hidden state. This is not a semantic identity guarantee if a
-  provider arbitrarily reorders equally named parts.
+  Unique source hints preserve repeated-name IDs/materials/hidden state. Ambiguous
+  legacy names remain unmatched rather than assigning overrides by occurrence.
+  Provider reordering without a unique source hint has no semantic identity guarantee.
 - Regenerating an owning asset clears references through nested part chains,
   stopping at independent object/asset boundaries. Unmatched old parts remain
   editable but their stale mesh reference is cleared, including repeated apply.
@@ -106,3 +106,7 @@ visual-only state, with existing material/review workflows retained. The reusabl
 parents, repeated names/instances, multiple materials, mirrored and rotated
 transforms, millimetre coordinates and invalid documents; see
 `tests/fixtures/parts/README.md`.
+
+## S08 material and catalogue integration
+
+See [the integration validation record](s08-material-integrations.md) for nested inheritance, revision-bound previews, session bulk undo/redo, palette-safe catalogue replacement, conservative segmented-part identity matching and export fidelity limits. `dryRun` now returns explicit-assignment count, captured revision and affected object/part IDs/names (including inherited effects). Direct part IDs in `set material` update `params.materialId`, just like the parent/part form. Asset changes invalidate nested part references and per-file node indices.

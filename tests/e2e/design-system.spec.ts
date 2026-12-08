@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
 
 const viewports = [
   { name: 'desktop', width: 1440, height: 900 },
@@ -47,7 +48,7 @@ for (const viewport of viewports) {
 
 test('keyboard focus, Projects recovery and established interfaces remain usable at supported sizes', async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
-  expect((await context.request.post('/api/auth/register', { data: { email: `design-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  await fixtureOwner(context,'workspace-ui');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds: { width: 24, depth: 18, height: 12 } } })).json();
   let failProjects = true;

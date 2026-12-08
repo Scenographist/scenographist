@@ -11,6 +11,8 @@ export interface GlbPart {
   /** Distinguishes repeated instances of the same mesh; legacy parts may omit it. */
   nodeIndex?: number;
   parentNodeIndex?: number;
+  /** Unique declared application ID or unambiguous named source path. */
+  sourcePath?: string;
   /** Index into the GLB's meshes array: the part's meshRef. */
   meshIndex: number;
   /** Node name, else mesh name, else "Part n". */
@@ -173,12 +175,18 @@ export function glbParts(json: GltfJson): GlbPart[] {
     throw new Error("GLB hierarchy has no roots");
   const parts: GlbPart[] = [];
   const seen = new Set<number>();
+  const sourceId=(n:typeof nodes[number])=>{const extras=n.extras;return extras && typeof extras==='object' && !Array.isArray(extras) && 'id' in extras && typeof extras.id==='string' ? extras.id : '';};
+  const label=(i:number)=>nodes[i]?.name || json.meshes?.[nodes[i]?.mesh ?? -1]?.name || '';
+  const counts=(values:string[])=>{const map=new Map<string,number>();values.forEach(v=>map.set(v,(map.get(v)??0)+1));return map;};
+  const declared=counts(nodes.map(sourceId));
   const visit = (
     index: number,
     parent: Mat,
     parentName: string | null,
     depth: number,
     parentMesh: number | null = null,
+    path:string|null = "",
+    siblings=counts(roots.map(i=>label(i).toLowerCase())),
   ) => {
     const node = nodes[index];
     if (!node || depth > 64 || seen.has(index))
@@ -203,6 +211,9 @@ export function glbParts(json: GltfJson): GlbPart[] {
         ? node.matrix
         : trs(node.translation, node.rotation, node.scale);
     const world = multiply(parent, local);
+    const name=label(index).toLowerCase(), id=sourceId(node);
+    const namedPath=path!==null && name && siblings.get(name)===1 ? `${path}/${encodeURIComponent(name)}` : null;
+    const identity=id && declared.get(id)===1 ? `id:${encodeURIComponent(id)}` : namedPath;
     if (node.mesh !== undefined) {
       const mesh = json.meshes?.[node.mesh];
       if (!mesh?.primitives?.length)
@@ -231,6 +242,7 @@ export function glbParts(json: GltfJson): GlbPart[] {
       if (Number.isFinite(min[0]))
         parts.push({
           meshIndex: node.mesh,
+          ...(identity && identity.length<=2000 ? {sourcePath:identity} : {}),
           nodeIndex: index,
           ...(parentMesh === null ? {} : { parentNodeIndex: parentMesh }),
           name: (node.name || mesh?.name || `Part ${parts.length + 1}`).slice(
@@ -249,6 +261,8 @@ export function glbParts(json: GltfJson): GlbPart[] {
         node.name || parentName,
         depth + 1,
         node.mesh === undefined ? parentMesh : index,
+        identity ?? namedPath,
+        counts((node.children??[]).map(i=>label(i).toLowerCase())),
       );
   };
   for (const root of roots) visit(root, IDENTITY, null, 0);

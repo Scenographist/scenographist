@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
 
 test('brief references and keyboard attribution remain usable at desktop, tablet and phone sizes', async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
-  expect((await context.request.post('/api/auth/register',{data:{email:`brief-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  await fixtureOwner(context,'workspace-ui');
   const project=await (await context.request.post('/api/projects',{data:{title:'Brief evaluation',category:'stage-design',chatType:'concept'}})).json();
   const scene=await (await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:'Brief evaluation'}})).json();
   const fixture=cases[0];

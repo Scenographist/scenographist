@@ -86,7 +86,10 @@ describe("routes", () => {
     const oak = pal.materials.find((m) => m.name === "Oak veneer")!.id;
     const brass = pal.materials.find((m) => m.name === "Brass")!.id;
     const preview = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: r(2), from: oak, to: brass, dryRun: true });
-    expect(await preview.json()).toEqual({ changed: 2 });
+    const impact:any=await preview.json();
+    expect(impact).toMatchObject({ changed: 2, revision:r(2) });
+    expect(impact.affected.map((o:any)=>o.id).sort()).toEqual(['counter','counter-top','stool']);
+    expect(impact.surfaces.map((o:any)=>o.objectId).sort()).toEqual(['counter','stool']);
     expect((await snap()).revision).toBe(r(2));
     const res = await post(`/api/scenes/${scene.id}/materials/replace`, { baseRevision: r(2), from: oak, to: brass });
     const body = (await res.json()) as { scene: Scene; changed: number };

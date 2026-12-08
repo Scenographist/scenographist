@@ -17,6 +17,7 @@ export interface ExportTarget {
 }
 
 export const EXPORT_TARGETS: ExportTarget[] = [
+  ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-materials`,pack,label:"Scene material assignments (JSON)",status:"Built in" as const,writers:["scene-materials"],reason:"Palette IDs, owner names and inherited part assignments. Provider texture files are unchanged."})),
   { id: "previs-usd", pack: "previs", label: "USD scene (layout and asset layers)", status: "Built in", writers: ["usd-previs"], reason: "Written with the shared USD writer (#15): centimetres, Y up." },
   { id: "previs-models", pack: "previs", label: "Generated meshes (GLB)", status: "Built in", writers: ["models"] },
   { id: "previs-cameras", pack: "previs", label: "Cameras and lights as USD layers", status: "Built in", writers: ["usd-cameras-lights"], reason: "Film lens cameras (#15) and Stage lens fixtures (#16); each layer is written only when the scene has them." },
