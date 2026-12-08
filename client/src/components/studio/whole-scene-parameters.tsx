@@ -350,7 +350,8 @@ export function WholeSceneParameters({
               <Button
                 key={mode}
                 variant={generationModes.includes(mode) ? "default" : "outline"}
-                className="justify-start gap-2 rounded-full"
+                aria-pressed={generationModes.includes(mode)}
+                className="justify-start gap-2 rounded-md"
                 onClick={() => toggleGenerationMode(mode)}
                 data-testid={`sidebar-mode-${mode}`}
               >
@@ -379,7 +380,8 @@ export function WholeSceneParameters({
                 <Button
                   key={key}
                   variant={category === key ? "default" : "outline"}
-                  className="justify-start gap-2 rounded-full text-xs"
+                  aria-pressed={category === key}
+                  className="justify-start gap-2 rounded-md text-xs"
                   onClick={() => handleCategorySelect(key)}
                   data-testid={`button-category-${key}`}
                 >

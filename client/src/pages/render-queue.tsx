@@ -26,22 +26,12 @@ import { StudioOutputs } from "@/components/studio/outputs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
+import { StatusLabel } from "@/components/ui/status-label";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
 
 const statuses = ["queued", "running", "succeeded", "failed"] as const;
-const statusColour: Record<JobChild["status"], string> = {
-  queued: "bg-gray-400",
-  running: "bg-sky-400 animate-pulse",
-  succeeded: "bg-emerald-300",
-  failed: "bg-red-400",
-};
 function JobStatus({ status }: { status: JobChild["status"] }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className={cn("inline-block h-1.5 w-1.5 rounded-full", statusColour[status])} aria-hidden />
-      {status}
-    </span>
-  );
+  return <StatusLabel intent={status === "failed" ? "error" : status === "running" ? "working" : "neutral"}>{status}</StatusLabel>;
 }
 export function formatDuration(ms: number | null) {
   if (ms === null) return "—";

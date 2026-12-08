@@ -108,13 +108,13 @@ it("renders the cost line in its known, estimating and unavailable states", () =
   expect(screen.getByText("Estimate unavailable · no price configured")).toBeTruthy();
 });
 
-it("shows every gallery row in all five states", () => {
+it("shows every shared gallery row in all seven states", () => {
   const off = registerShortcut({ id: "gallery-cmd", label: "Toggle grid", key: "shift+g", run: () => {} });
   try {
     act(() => {
       render(<Gallery />);
     });
-    for (const row of ["status-dot", "provenance-tag", "cost-line", "controls"]) {
+    for (const row of ["status-dot", "provenance-tag", "cost-line", "controls", "card", "workflow-status", "form-fields"]) {
       const section = screen.getByTestId(`gallery-${row}`);
       for (const s of GALLERY_STATES) expect(section.querySelector(`[data-state="${s}"]`)).toBeTruthy();
     }
@@ -148,4 +148,25 @@ it("keeps workspace commands behind the palette from firing during composition o
     fireEvent.keyDown(window, { key: "g" });
     expect(invoked).toBe(0);
   } finally { off(); }
+});
+
+it("does not present invalid prices as known estimates and preserves free estimates", () => {
+  for (const amount of [NaN, Infinity, -1]) {
+    const view = render(<CostLine state="known" amount={amount} unit="credits" />);
+    expect(screen.getByText("Estimate unavailable · no price configured")).toBeTruthy();
+    view.unmount();
+  }
+  render(<CostLine state="known" amount={0} unit="credits" />);
+  expect(screen.getByText("Estimate · 0 credits")).toBeTruthy();
+});
+
+it("opens the gallery's real palette and executes only its local preview", () => {
+  render(<Gallery />);
+  fireEvent.click(screen.getByRole("button", { name: "Open commands" }));
+  const dialog = screen.getByRole("dialog", { name: "Commands" });
+  fireEvent.click(within(dialog).getByText("Preview selection"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: /Preview selection/ }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(window, { key: "?" });
+  expect(within(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).getByText("Preview selection")).toBeTruthy();
 });

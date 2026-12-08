@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import { sceneStages, stageLabels, type DashboardScene, type SceneStage } from "@shared/schema";
 import { formatLength } from "@/lib/units";
+import { StatusLabel } from "@/components/ui/status-label";
 import { cn } from "@/lib/utils";
 
 export function StageBar({ stage }: { stage: SceneStage }) {
@@ -11,11 +12,11 @@ export function StageBar({ stage }: { stage: SceneStage }) {
           <span
             className={cn(
               "block h-1.5 rounded-sm",
-              s === stage ? "bg-emerald-300" : sceneStages.indexOf(s) < sceneStages.indexOf(stage) ? "bg-muted-foreground/50" : "bg-muted",
+              s === stage ? "bg-primary" : sceneStages.indexOf(s) < sceneStages.indexOf(stage) ? "bg-muted-foreground/50" : "bg-muted",
             )}
             data-current={s === stage}
           />
-          <span className={cn("block text-[10px] font-mono", s === stage ? "text-foreground" : "text-muted-foreground")}>
+          <span className={cn("block text-xs font-mono break-words", s === stage ? "text-foreground" : "text-muted-foreground")}>
             {stageLabels[s]}
           </span>
         </li>
@@ -32,15 +33,9 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
         <div className="flex items-start justify-between gap-2">
           <h2 className="font-serif text-lg leading-tight">{scene.title}</h2>
           {decision && (
-            <span
-              className={cn(
-                "shrink-0 rounded-sm border px-1.5 py-0.5 text-[11px] font-mono",
-                decision === "approved" ? "text-emerald-400" : "text-amber-500",
-              )}
-              data-testid="review-chip"
-            >
+            <StatusLabel intent={decision === "approved" ? "neutral" : "warning"} className="shrink-0" data-testid="review-chip">
               {decisionLabel[decision]}
-            </span>
+            </StatusLabel>
           )}
         </div>
         <p className="text-xs font-mono text-muted-foreground">

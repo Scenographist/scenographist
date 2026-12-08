@@ -22,7 +22,7 @@ export default function AppsPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <h1 className="font-serif text-3xl">Apps</h1>
-              <Badge variant="outline" className="text-[10px] uppercase tracking-wider h-5 rounded-md">Beta</Badge>
+              <Badge variant="outline" className="text-[11px] uppercase tracking-wider h-5 rounded-md">Beta</Badge>
             </div>
             <p className="text-muted-foreground">
               Enhance your scenography workflow with integrated tools
@@ -41,7 +41,7 @@ export default function AppsPage() {
         </div>
 
         {/* Featured Hero */}
-        <div className="relative overflow-hidden rounded-md bg-card border aspect-[21/9] flex items-center p-4 md:p-12 group hover:border-primary/20 transition-colors">
+        <div className="relative overflow-hidden rounded-md bg-card border lg:aspect-[21/9] flex items-center p-4 md:p-12 group hover:border-primary/20 transition-colors" data-testid="featured-integration">
           <div className="relative z-10 max-w-md space-y-4">
             <div className="w-12 h-12 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-xl shadow-lg">
               Ps
@@ -67,9 +67,10 @@ export default function AppsPage() {
               return (
                 <Button
                   key={category.id}
-                  variant={activeCategory === category.id ? "secondary" : "ghost"}
+                  variant="outline"
+                  aria-pressed={activeCategory === category.id}
                   className={`rounded-md gap-2 px-6 h-10 ${
-                    activeCategory === category.id ? "bg-muted" : "text-muted-foreground"
+                    activeCategory === category.id ? "border-primary bg-primary/10 text-primary" : "border-transparent text-muted-foreground"
                   }`}
                   onClick={() => setActiveCategory(category.id)}
                 >
