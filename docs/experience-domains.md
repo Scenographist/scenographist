@@ -59,6 +59,13 @@ not create a second graph, renderer, object registry or design system.
   speed assumption. Unknown remains
   null; no crowd capacity, behavior prediction or occupancy certification.
 
+All planning analyses, including the handoff path, first reuse the shared
+source-scene validator: finite supported poses/dimensions and bounds, unique
+object IDs and at most 1,000 objects, including hidden ones. Validation runs
+before reference maps, footprints or geometry work, so duplicate IDs cannot
+replace a source material and invalid dimensions cannot become null JSON fields.
+The existing bounded planner pose/size limits also apply to these handoffs.
+
 Analysis has a conservative two-million-comparison work budget and returns at
 most 1,000 conflict details with full count/truncation flags. It rejects more
 complex input with a clear budget error rather than an unbounded UI workload.
