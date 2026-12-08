@@ -11,9 +11,10 @@ import {
   rowLetter,
   sightlines,
   summaryLine,
+  wingsLine,
 } from "../../shared/lens/stage/sightlines";
 import type { FixtureParams, SeatingBlockParams } from "../../shared/lens/stage/schema";
-import { readMvr, rigMvr, panTilt } from "../../shared/export/mvr";
+import { MvrValidationError, patchProblems, readMvr, rigMvr, panTilt } from "../../shared/export/mvr";
 import { fixtureOnBar } from "../../shared/lens/stage/sightlines";
 import { stagePlanPdf, stagePlanShapes, stageSectionPdf } from "../../shared/export/plans";
 import { layout } from "../../shared/export/drawing";
@@ -102,6 +103,19 @@ describe("sightlines", () => {
     expect(r.lost.up).toBe(1);
     expect(summaryLine(r)).toBe("0% of seats see the full acting area. 1 seats lose the upstage left platform.");
   });
+  it("a seat with nothing in the way sees all the wings; a full-height leg on one side hides part of them", () => {
+    const clear = sightlines([seat], settings);
+    expect(clear.seats[0].wings).toBe(1);
+    expect(clear.seeWings).toBe(1);
+    expect(wingsLine(clear)).toBe("1 of 1 seat see into the wings.");
+    const leg = obj("leg", { kind: "masking", params: { type: "leg", width: 1.4, height: 6 }, position: { x: -3.3, y: 3, z: 2.2 }, size: { width: 1.4, depth: 0.05, height: 6 } });
+    const masked = sightlines([seat, leg], settings);
+    expect(masked.seats[0].wings).toBeLessThan(1);
+    expect(masked.seats[0].wings).toBeGreaterThan(0);
+    // The acting-area result and its summary are unchanged by the leg offstage.
+    expect(masked.seats[0].visible).toBe(1);
+    expect(summaryLine(masked)).toBe(summaryLine(clear));
+  });
   it("a target inside a platform the performer stands on is not blocked by it", () => {
     const stage = obj("deck", { position: { x: 0, y: 0.5, z: 0 }, size: { width: 6, depth: 6, height: 1 } });
     const r = sightlines([seat, stage], { ...settings, targetHeight: 1 });
@@ -175,6 +189,44 @@ describe("stage exports", () => {
     expect(description).toContain('<GDTF DataVersion="1.2">');
     expect(description).toContain('<DMXMode Name="Basic"');
     expect(description.match(/<DMXChannel /g)).toHaveLength(3);
+  });
+});
+
+describe("patch problems", () => {
+  const throwsForPatch = (scene: Scene) => {
+    try {
+      rigMvr(scene);
+      return false;
+    } catch (e) {
+      if (!(e instanceof MvrValidationError)) throw e;
+      return /channel|universe|overlapping/.test(e.message);
+    }
+  };
+  it("a clean rig has none and writes", () => {
+    expect(patchProblems(stageScene().objects)).toEqual([]);
+    expect(throwsForPatch(stageScene())).toBe(false);
+  });
+  it("overlapping addresses are reported on both fixtures, naming the other", () => {
+    const scene = stageScene([obj("f4", { kind: "fixture", group: "lights", name: "Profile 4", params: fixture({ channel: 4, address: 10 }) })]);
+    const problems = patchProblems(scene.objects);
+    expect(problems).toEqual([
+      { id: "f2", field: "address", message: "Overlaps Profile 4 at DMX 1.010" },
+      { id: "f4", field: "address", message: "Overlaps Wash 2 at DMX 1.010" },
+    ]);
+    expect(throwsForPatch(scene)).toBe(true);
+  });
+  it("a duplicate channel and a footprint past 512 are flagged", () => {
+    const scene = stageScene([obj("f4", { kind: "fixture", group: "lights", name: "Mover 4", params: fixture({ type: "moving head", mode: "Basic", channel: 1, universe: 3, address: 511 }) })]);
+    const problems = patchProblems(scene.objects);
+    expect(problems).toContainEqual({ id: "f1", field: "channel", message: "Channel 1 is also used by Mover 4" });
+    expect(problems).toContainEqual({ id: "f4", field: "channel", message: "Channel 1 is also used by Profile 1" });
+    expect(problems).toContainEqual({ id: "f4", field: "address", message: "Its 3 channels run past address 512" });
+    expect(throwsForPatch(scene)).toBe(true);
+  });
+  it("hidden fixtures are left out, as rigMvr leaves them out", () => {
+    const scene = stageScene([obj("f4", { kind: "fixture", group: "lights", visible: false, params: fixture() })]);
+    expect(patchProblems(scene.objects)).toEqual([]);
+    expect(throwsForPatch(scene)).toBe(false);
   });
 });
 
