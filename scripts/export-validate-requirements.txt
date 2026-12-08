@@ -6,3 +6,5 @@ pygdtf==1.4.5
 pygltflib==1.16.5
 pymvr==1.0.7
 usd-core==26.11
+pypdf==7.3.0
+jsonschema==4.26.0

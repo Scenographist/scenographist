@@ -157,7 +157,7 @@ function platform(input: Input): TemplateResult {
     ],
     [
       { name: "Deck", center: { x: 0, y: h - deck / 2, z: d / 2 }, size: { width: w, depth: d, height: deck } },
-      { name: "Frame", center: { x: 0, y: frame / 2, z: d / 2 }, size: { width: w, depth: d, height: frame } },
+      ...(frame > 0 ? [{ name: "Frame", center: { x: 0, y: frame / 2, z: d / 2 }, size: { width: w, depth: d, height: frame } }] : []),
     ],
     [
       { name: "Deck", quantity: 1, lengthM: w, widthM: d, thicknessM: deck, notes: "" },
