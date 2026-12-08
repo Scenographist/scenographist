@@ -405,3 +405,20 @@ it("lists the world shortcuts in the palette and keeps L off without a collider"
   press("k");
   expect(ops).toHaveLength(0);
 });
+
+it("keeps keyboard focus on the exposure slider when exposure changes", () => {
+  const object = world({ state: "succeeded", splatKey: "users/u/w.spz", exposure: 0 });
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: async () => estimate, retry: false } } });
+  const view = (o: SceneObject) => (
+    <QueryClientProvider client={client}>
+      <WorldInspector scene={sceneWith([o])} object={o} onEdit={() => {}} disabled={false} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(object));
+  const slider = screen.getByRole("slider", { name: "Exposure" }) as HTMLInputElement;
+  slider.focus();
+  rerender(view({ ...object, params: { ...(object.params as WorldParams), exposure: 0.5 } }));
+  expect(screen.getByRole("slider", { name: "Exposure" })).toBe(slider);
+  expect(document.activeElement).toBe(slider);
+  expect(slider.value).toBe("0.5");
+});

@@ -15,7 +15,7 @@ it("announces each visible generating world by name without a percentage", () =>
       objects={[world("a", "Rooftop", { state: "running" }), world("b", "Harbour", { state: "queued" })]}
     />,
   );
-  const status = screen.getByRole("status");
+  const status = screen.getByRole("status", { name: "World generation" });
   expect(status.textContent).toContain("Generating world · Rooftop");
   expect(status.textContent).toContain("Generating world · Harbour");
   expect(status.textContent).not.toMatch(/%/);
@@ -32,5 +32,15 @@ it("shows nothing for succeeded, failed, empty or hidden worlds", () => {
       ]}
     />,
   );
-  expect(screen.queryByRole("status")).toBeNull();
+  const status = screen.getByRole("status", { name: "World generation" });
+  expect(status.textContent).toBe("");
+  expect(status.className).toBe("sr-only");
+});
+
+it("keeps one live region mounted so a world that starts generating is announced", () => {
+  const { rerender } = render(<WorldGeneratingStatus objects={[world("a", "Rooftop", { state: "empty" })]} />);
+  const status = screen.getByRole("status", { name: "World generation" });
+  rerender(<WorldGeneratingStatus objects={[world("a", "Rooftop", { state: "running" })]} />);
+  expect(screen.getByRole("status", { name: "World generation" })).toBe(status);
+  expect(status.textContent).toBe("Generating world · Rooftop");
 });

@@ -299,7 +299,7 @@ The renderer target is not an exact aggregate point or resident-memory cap.
 Physical-phone, representative production-world and sustained camera-motion
 benchmarks remain outstanding. No GPU memory value is invented (`null`).
 
-## World inspector UI pass (codex/ui-world)
+## World inspector UI pass
 
 - Placement: Scale (unitless, greater than 0, at most 100,000) and Ground offset
   (metres, within ±1000 m) are editable and saved as one `set params` op each.

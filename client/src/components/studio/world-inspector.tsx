@@ -311,6 +311,12 @@ function WorldDisplay({
   // params through a ref so they register once per mounted world.
   const latest = useRef({ params, set, disabled, defaultClip });
   latest.current = { params, set, disabled, defaultClip };
+  // Keep the uncontrolled slider in step with [ and ] without remounting it,
+  // so a keyboard user does not lose focus after each step.
+  const exposureInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (exposureInput.current) exposureInput.current.value = String(params.exposure);
+  }, [params.exposure]);
   useEffect(() => {
     const enabled = () => !latest.current.disabled;
     const exposure = (delta: number) => () => {
@@ -331,7 +337,7 @@ function WorldDisplay({
       }),
       registerShortcut({
         id: "world-collider",
-        label: "World: show collider wireframe",
+        label: "World: show or hide the collider wireframe",
         key: "l",
         enabled: () => enabled() && !!latest.current.params.colliderKey,
         run: () => {
@@ -412,7 +418,7 @@ function WorldDisplay({
         Exposure · {params.exposure > 0 ? "+" : ""}
         {params.exposure.toFixed(1)} stops (splat only) <kbd className="ml-1 text-muted-foreground">[ ]</kbd>
         <input
-          key={params.exposure}
+          ref={exposureInput}
           type="range"
           aria-label="Exposure"
           min={EXPOSURE_MIN}
