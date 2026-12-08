@@ -11,6 +11,7 @@
  *   uniform scale, centred, resting on the base, then the object's rotation.
  */
 import type { SceneObject, SceneObjectInput, SceneOp } from "./scene";
+import { objectParts } from "./part-tree";
 import { modelBounds, type GlbPart } from "./glb-parts";
 
 const MIN_SIZE = 0.001;
@@ -34,21 +35,37 @@ function rotate(v: number[], r: { x: number; y: number; z: number }) {
 }
 
 /** Position and size, in scene metres, of each part inside its object box. */
-export function placeParts(object: Pick<SceneObject, "position" | "size" | "rotation">, parts: GlbPart[]) {
+export function placeParts(
+  object: Pick<SceneObject, "position" | "size" | "rotation">,
+  parts: GlbPart[],
+) {
   const { min, max } = modelBounds(parts);
   const extent = [0, 1, 2].map((a) => max[a] - min[a]);
-  if (extent.some((e) => !(e > 0))) throw new Error("The segmented model has an empty bounding box");
+  if (extent.some((e) => !(e > 0)))
+    throw new Error("The segmented model has an empty bounding box");
   const centre = [0, 1, 2].map((a) => (min[a] + max[a]) / 2);
-  const s = Math.min(object.size.width / extent[0], object.size.height / extent[1], object.size.depth / extent[2]);
+  const s = Math.min(
+    object.size.width / extent[0],
+    object.size.height / extent[1],
+    object.size.depth / extent[2],
+  );
   const lift = -object.size.height / 2 + (extent[1] * s) / 2;
   return parts.map((part) => {
     const pc = [0, 1, 2].map((a) => (part.min[a] + part.max[a]) / 2);
-    const local = [(pc[0] - centre[0]) * s, (pc[1] - centre[1]) * s + lift, (pc[2] - centre[2]) * s];
+    const local = [
+      (pc[0] - centre[0]) * s,
+      (pc[1] - centre[1]) * s + lift,
+      (pc[2] - centre[2]) * s,
+    ];
     const [x, y, z] = rotate(local, object.rotation);
     const round = (v: number) => Math.round(v * 10000) / 10000;
     return {
       part,
-      position: { x: round(object.position.x + x), y: round(object.position.y + y), z: round(object.position.z + z) },
+      position: {
+        x: round(object.position.x + x),
+        y: round(object.position.y + y),
+        z: round(object.position.z + z),
+      },
       size: {
         width: Math.max(MIN_SIZE, round((part.max[0] - part.min[0]) * s)),
         height: Math.max(MIN_SIZE, round((part.max[1] - part.min[1]) * s)),
@@ -76,32 +93,67 @@ export function splitOps(
   newId: (index: number) => string,
 ): SceneOp[] {
   if (!parts.length) throw new Error("The segmentation returned no parts");
-  if (parts.length > MAX_PARTS) throw new Error(`The segmentation returned more than ${MAX_PARTS} parts`);
-  const existing = objects.filter((o) => o.kind === "part" && o.parentId === object.id);
-  const byName = new Map(existing.map((p) => [String((p.params as unknown as PartParams).name).toLowerCase(), p]));
+  if (parts.length > MAX_PARTS)
+    throw new Error(`The segmentation returned more than ${MAX_PARTS} parts`);
+  const existing = objectParts(objects, object.id);
+  const byName = new Map<string, SceneObject[]>();
+  for (const part of existing) {
+    const name = String(
+      (part.params as unknown as PartParams).name,
+    ).toLowerCase();
+    byName.set(name, [...(byName.get(name) ?? []), part]);
+  }
   const ops: SceneOp[] = [];
-  if (object.asset !== assetKey) ops.push({ type: "set asset", id: object.id, asset: assetKey });
+  if (object.asset !== assetKey)
+    ops.push({ type: "set asset", id: object.id, asset: assetKey });
   const used = new Set<string>();
+  const mapped = parts.map((part, index) => {
+    const match = byName
+      .get(part.name.toLowerCase())
+      ?.find((candidate) => !used.has(candidate.id));
+    if (match) used.add(match.id);
+    return { part, match, id: match?.id ?? newId(index) };
+  });
   placeParts(object, parts).forEach(({ part, position, size }, index) => {
-    const match = byName.get(part.name.toLowerCase());
-    if (match && !used.has(match.id)) {
-      used.add(match.id);
+    const { match, id } = mapped[index];
+    const parentId =
+      mapped.find(
+        (entry) =>
+          entry.part.nodeIndex !== undefined &&
+          entry.part.nodeIndex === part.parentNodeIndex,
+      )?.id ?? object.id;
+    const meshRef =
+      part.nodeIndex === undefined ? part.meshIndex : `node:${part.nodeIndex}`;
+    if (match) {
+      if (match.parentId !== parentId)
+        ops.push({ type: "reparent", id: match.id, parentId });
       const params = match.params as unknown as PartParams;
       ops.push(
-        { type: "set params", id: match.id, params: { ...params, meshRef: part.meshIndex, source: "automatic" } as never },
+        {
+          type: "set params",
+          id: match.id,
+          params: { ...params, meshRef, source: "automatic" } as never,
+        },
         { type: "move", id: match.id, position },
         { type: "resize", id: match.id, size },
       );
       return;
     }
     const node: SceneObjectInput = {
-      id: newId(index),
-      parentId: object.id,
+      id,
+      parentId,
       name: part.name,
       group: object.group,
       role: part.parentName ?? part.name,
       kind: "part",
-      params: { name: part.name, meshRef: part.meshIndex, source: "automatic", confidence: null, hidden: false, materialId: null },
+      params: {
+        name: part.name,
+        meshRef,
+        source: "automatic",
+        confidence: null,
+        hidden: false,
+        materialId: null,
+      },
       position,
       size,
       rotation: { ...object.rotation },
@@ -114,5 +166,9 @@ export function splitOps(
     };
     ops.push({ type: "add", object: node });
   });
+  for (const stale of existing) {
+    if (!used.has(stale.id) && stale.params.meshRef !== null)
+      ops.push({ type: "set params", id: stale.id, params: { ...stale.params, meshRef: null } });
+  }
   return ops;
 }

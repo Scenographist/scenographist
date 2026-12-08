@@ -3,7 +3,7 @@
  * run, then the run's progress with Cancel, a failure with Retry, and the
  * visual-only notice. The parts arrive through the scene like any other edit.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SceneObject } from "@shared/scene";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,12 @@ type Granularity = "simple" | "balanced" | "detailed";
 export interface SplitEstimate {
   provider: string;
   unavailable: string | null;
+  providerQuote?: {
+    usd: number;
+    providerCredits: number;
+    checkedOn: string;
+    source: string;
+  };
   price: { credits: number; usd: number; minutes: number } | null;
   unit: string;
   hasModel: boolean;
@@ -38,7 +44,15 @@ async function errorText(res: Response) {
 /** Poll interval while a split runs. */
 export const SPLIT_POLL_MS = 4000;
 
-export function SplitParts({ sceneId, object, disabled }: { sceneId: string; object: SceneObject; disabled: boolean }) {
+export function SplitParts({
+  sceneId,
+  object,
+  disabled,
+}: {
+  sceneId: string;
+  object: SceneObject;
+  disabled: boolean;
+}) {
   const client = useQueryClient();
   const base = `/api/scenes/${sceneId}/objects/${object.id}/split`;
   const [estimate, setEstimate] = useState<SplitEstimate | null>(null);
@@ -46,29 +60,74 @@ export function SplitParts({ sceneId, object, disabled }: { sceneId: string; obj
   const [granularity, setGranularity] = useState<Granularity>("balanced");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const generation = useRef(0),
+    sequence = useRef(0),
+    pending = useRef(false);
 
   const refresh = useCallback(async () => {
-    const res = await fetch(`${base}/jobs`, { credentials: "include" }).catch(() => null);
-    if (!res?.ok) return;
-    const latest = ((await res.json()) as { jobs: SplitJob[] }).jobs[0] ?? null;
-    setJob((previous) => {
-      if (previous && previous.status !== "succeeded" && latest?.id === previous.id && latest.status === "succeeded")
-        void client.invalidateQueries({ queryKey: ["/api/scenes", sceneId] });
-      return latest;
-    });
+    const current = generation.current,
+      request = ++sequence.current;
+    try {
+      const res = await fetch(`${base}/jobs`, { credentials: "include" });
+      if (!res.ok) throw new Error(await errorText(res));
+      const latest =
+        ((await res.json()) as { jobs: SplitJob[] }).jobs[0] ?? null;
+      if (current !== generation.current || request !== sequence.current)
+        return;
+      setJob((previous) => {
+        if (
+          previous &&
+          previous.status !== "succeeded" &&
+          latest?.id === previous.id &&
+          latest.status === "succeeded"
+        )
+          void client.invalidateQueries({ queryKey: ["/api/scenes", sceneId] });
+        return latest;
+      });
+    } catch (e) {
+      if (current === generation.current)
+        setError(e instanceof Error ? e.message : "Could not load split jobs");
+    }
   }, [base, client, sceneId]);
 
+  const loadEstimate = useCallback(
+    async (signal?: AbortSignal) => {
+      const current = generation.current;
+      try {
+        const res = await fetch(`${base}/estimate`, {
+          credentials: "include",
+          signal,
+        });
+        if (!res.ok) throw new Error(await errorText(res));
+        const next = (await res.json()) as SplitEstimate;
+        if (current === generation.current) {
+          setEstimate(next);
+          setError(null);
+        }
+      } catch (e) {
+        if (current === generation.current && !signal?.aborted)
+          setError(
+            e instanceof Error ? e.message : "Could not load split estimate",
+          );
+      }
+    },
+    [base],
+  );
   useEffect(() => {
-    let live = true;
-    fetch(`${base}/estimate`, { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((e) => live && setEstimate(e as SplitEstimate | null))
-      .catch(() => undefined);
+    generation.current++;
+    pending.current = false;
+    setEstimate(null);
+    setJob(null);
+    setError(null);
+    setBusy(false);
+    const abort = new AbortController();
+    void loadEstimate(abort.signal);
     void refresh();
     return () => {
-      live = false;
+      generation.current++;
+      abort.abort();
     };
-  }, [base, refresh]);
+  }, [base, refresh, loadEstimate]);
 
   const active = job && (job.status === "queued" || job.status === "running");
   useEffect(() => {
@@ -78,6 +137,9 @@ export function SplitParts({ sceneId, object, disabled }: { sceneId: string; obj
   }, [active, refresh]);
 
   async function call(url: string, body?: unknown) {
+    if (pending.current) return;
+    pending.current = true;
+    const current = generation.current;
     setBusy(true);
     setError(null);
     try {
@@ -87,29 +149,87 @@ export function SplitParts({ sceneId, object, disabled }: { sceneId: string; obj
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body ?? {}),
       });
-      if (!res.ok) setError(await errorText(res));
-      await refresh();
+      if (!res.ok) throw new Error(await errorText(res));
+      if (current === generation.current) await refresh();
+    } catch (e) {
+      if (current === generation.current)
+        setError(
+          e instanceof Error
+            ? e.message
+            : "Split request failed; retry when connected",
+        );
     } finally {
-      setBusy(false);
+      if (current === generation.current) {
+        pending.current = false;
+        setBusy(false);
+      }
     }
   }
 
-  if (!estimate) return null;
-  const blocked = estimate.unavailable ?? (estimate.hasModel ? null : "Dress this object with a model before splitting it.");
+  if (!estimate)
+    return (
+      <section
+        aria-label="Split into parts"
+        className="mt-4 space-y-2 font-mono text-xs border-t pt-3"
+      >
+        {error ? (
+          <>
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setError(null);
+                void loadEstimate();
+                void refresh();
+              }}
+            >
+              Retry split configuration
+            </Button>
+          </>
+        ) : (
+          <p role="status">Loading split configuration…</p>
+        )}
+      </section>
+    );
+  const blocked =
+    estimate.unavailable ??
+    (estimate.hasModel
+      ? null
+      : "Dress this object with a model before splitting it.");
   return (
-    <section aria-label="Split into parts" className="mt-4 space-y-2 font-mono text-xs border-t pt-3">
+    <section
+      aria-label="Split into parts"
+      className="mt-4 space-y-2 font-mono text-xs border-t pt-3"
+    >
       <div className="flex items-center justify-between">
-        <h4 className="uppercase tracking-wider text-muted-foreground">Split into parts</h4>
+        <h4 className="uppercase tracking-wider text-muted-foreground">
+          Split into parts
+        </h4>
         <ProvenanceTag value="visual only" />
       </div>
       {estimate.price ? (
-        <CostLine state="known" amount={estimate.price.credits} unit={estimate.unit} />
+        <CostLine
+          state="known"
+          amount={estimate.price.credits}
+          unit={estimate.unit}
+        />
       ) : (
         <CostLine state="unavailable" />
+      )}
+      {estimate.providerQuote && (
+        <p className="text-muted-foreground">
+          Tripo API · ${estimate.providerQuote.usd.toFixed(2)} ·{" "}
+          {estimate.providerQuote.providerCredits} provider credits. Product
+          quote shown separately.
+        </p>
       )}
       <label className="flex items-center gap-2">
         Detail
         <select
+          disabled={disabled || busy || !!active}
           aria-label="Split detail"
           value={granularity}
           onChange={(e) => setGranularity(e.target.value as Granularity)}
@@ -125,7 +245,12 @@ export function SplitParts({ sceneId, object, disabled }: { sceneId: string; obj
       {active ? (
         <div data-testid="split-running" className="space-y-1">
           <p role="status">Splitting · {job.progress}%</p>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void call(`${base}/${job.id}/cancel`)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void call(`${base}/${job.id}/cancel`)}
+          >
             Cancel split
           </Button>
         </div>
@@ -146,16 +271,29 @@ export function SplitParts({ sceneId, object, disabled }: { sceneId: string; obj
       )}
       {job?.status === "failed" && (
         <div data-testid="split-failed" className="space-y-1">
-          <p className="text-destructive">Split failed: {job.error ?? "unknown error"}</p>
+          <p role="alert" className="text-destructive">
+            Split failed: {job.error ?? "unknown error"}
+          </p>
           {job.error !== "Cancelled" && (
-            <Button size="sm" variant="outline" disabled={busy || !!blocked} onClick={() => void call(`/api/jobs/${job.id}/retry`)}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || !!blocked}
+              onClick={() => void call(`/api/jobs/${job.id}/retry`)}
+            >
               Retry split
             </Button>
           )}
         </div>
       )}
-      {job?.status === "succeeded" && <p data-testid="split-done">Parts updated from the last split.</p>}
-      {error && <p className="text-destructive">{error}</p>}
+      {job?.status === "succeeded" && (
+        <p data-testid="split-done">Parts updated from the last split.</p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
       <p className="text-muted-foreground">{estimate.notice}</p>
     </section>
   );

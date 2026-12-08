@@ -12,6 +12,9 @@ export interface TripoTask {
   task_id: string;
   status: "queued" | "running" | "success" | "failed" | "cancelled" | "banned" | "expired" | "unknown";
   progress?: number;
+  credits_consumed?: number;
+  cost_amount?: string;
+  currency?: string;
   error_msg?: string;
   output?: { model_url?: string; rendered_image_url?: string };
 }
@@ -28,7 +31,7 @@ async function tripoRequest<T>(key: string, path: string, body?: unknown): Promi
     message?: string;
   } | null;
   if (!response.ok || !payload || payload.code !== 0 || !payload.data) {
-    console.error(`Tripo ${path} failed: ${response.status} ${payload?.message ?? ""}`);
+    console.error(`Tripo ${path} failed: ${response.status}`);
     const retryable = response.status === 429 || response.status >= 500;
     throw new ApiError(
       retryable ? 503 : 502,
@@ -63,6 +66,8 @@ export function getTripoTask(key: string, id: string) {
 /* ---- Split into parts (#32): upload → import → segment ---- */
 
 /** Segmentation model named in Tripo's SDK for POST /v3/mesh/segment. */
+/** Public global API list price, checked at primary pricing/billing pages. */
+export const SEGMENTATION_PROVIDER_QUOTE = { usd: 0.40, providerCredits: 40, checkedOn: "2026-12-08", source: "https://developers.tripo3d.ai/en/pricing" } as const;
 export const SEGMENT_MODEL = "v2.0-20260430";
 export type SegmentGranularity = "simple" | "balanced" | "detailed";
 /** POST /v3/files takes files up to 50 MB; larger ones need a presigned PUT. */
@@ -85,7 +90,7 @@ export async function uploadTripoFile(key: string, file: Blob, name: string): Pr
   } | null;
   const token = payload?.data?.file_token;
   if (!response.ok || payload?.code !== 0 || !token) {
-    console.error(`Tripo /v3/files failed: ${response.status} ${payload?.message ?? ""}`);
+    console.error(`Tripo /v3/files failed: ${response.status}`);
     const retryable = response.status === 429 || response.status >= 500;
     throw new ApiError(retryable ? 503 : 502, retryable ? "3D processing is busy. The job will be retried." : "3D processing rejected the model.");
   }

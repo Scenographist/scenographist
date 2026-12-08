@@ -3,6 +3,7 @@
  * controls and the exploded-view slider. Parts are scene objects of kind
  * "part" whose parentId is the object they belong to.
  */
+import { objectParts } from "@shared/part-tree";
 import { Trash2, Eye, EyeOff } from "lucide-react";
 import {
   paletteOf,
@@ -29,7 +30,7 @@ export interface PartParams {
 }
 export const partParams = (o: SceneObject) => o.params as unknown as PartParams;
 export function partsOf(scene: Scene, objectId: string) {
-  return scene.objects.filter((o) => o.kind === "part" && o.parentId === objectId);
+  return objectParts(scene.objects, objectId);
 }
 
 /**
@@ -146,6 +147,7 @@ export function PartList({
         return (
           <div
             key={p.id}
+            style={{ marginLeft: p.parentId === object.id ? 0 : 12 }}
             data-testid={`part-row-${p.id}`}
             onMouseEnter={() => onHover?.(p.id)}
             onMouseLeave={(event) => {
