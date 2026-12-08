@@ -3,6 +3,7 @@ import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { updateWorldNode } from "../services/adapters";
 import { overrideProvider } from "../services/providers";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { priceFor } from "../services/pricing";
@@ -305,4 +306,118 @@ it("does not submit a queued world after a newer request replaced it",async()=>{
   await run(sent[0]);expect(worldApi).toHaveLength(0);
   expect((await jobRows()).find(row=>row.id===first.job.id)).toMatchObject({status:"failed",error:expect.stringMatching(/superseded/)});
   expect(worldOf(await getScene(user,scene.id)).params).toMatchObject({state:"queued",error:null,prompt:"Only submit the current request"});
+});
+
+it("applies the current tagged world when concurrent inserts commit in the opposite order", async () => {
+  configure();
+  const old = (await (await create({})).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const current = (await (
+    await create({ worldId: old.world.id, prompt: "Current scene request" })
+  ).json()) as { job: GenerationJob; world: SceneObject };
+  // Model a creation that committed its scene tag first but inserted its D1
+  // row last. Request identity, rather than row insertion order, is decisive.
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET rowid = 1000000 WHERE id = ?",
+  )
+    .bind(old.job.id)
+    .run();
+  await run(sent[1]);
+  await complete(current.job.id);
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "succeeded",
+    error: null,
+    generationTag: current.world.params.generationTag,
+    prompt: "Current scene request",
+  });
+  await run(sent[0]);
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "succeeded",
+    error: null,
+    generationTag: current.world.params.generationTag,
+  });
+});
+it("ignores an earlier creation failure after the scene acquired a newer generation tag", async () => {
+  configure();
+  const old = (await (await create({})).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const current = (await (
+    await create({ worldId: old.world.id, prompt: "Keep the new request" })
+  ).json()) as { job: GenerationJob; world: SceneObject };
+  await updateWorldNode(env, user.id, scene.id, old.world.id, {
+    generationTag: old.world.params.generationTag as string,
+    state: "failed",
+    error: "Earlier creation failed",
+  });
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "queued",
+    error: null,
+    generationTag: current.world.params.generationTag,
+    prompt: "Keep the new request",
+  });
+});
+it("retains the latest-job fallback for historical worlds without generation tags", async () => {
+  configure();
+  const old = (await (await create({})).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const current = (await (await create({ worldId: old.world.id })).json()) as {
+    job: GenerationJob;
+    world: SceneObject;
+  };
+  const node = worldOf(await getScene(user, scene.id));
+  await edit(user, scene.id, [
+    {
+      type: "set params",
+      id: node.id,
+      params: { ...node.params, generationTag: null },
+    },
+  ]);
+  for (const job of [old.job, current.job]) {
+    const row = await env.DB.prepare(
+      "SELECT request_json FROM generation_jobs WHERE id = ?",
+    )
+      .bind(job.id)
+      .first<{ request_json: string }>();
+    const stored = JSON.parse(row!.request_json);
+    delete stored.request.generationTag;
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET request_json = ? WHERE id = ?",
+    )
+      .bind(JSON.stringify(stored), job.id)
+      .run();
+  }
+  await updateWorldNode(
+    env,
+    user.id,
+    scene.id,
+    node.id,
+    { state: "failed", error: "Obsolete" },
+    undefined,
+    old.job.id,
+  );
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "queued",
+    error: null,
+    generationTag: null,
+  });
+  await updateWorldNode(
+    env,
+    user.id,
+    scene.id,
+    node.id,
+    { state: "failed", error: "Current" },
+    undefined,
+    current.job.id,
+  );
+  expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+    state: "failed",
+    error: "Current",
+    generationTag: null,
+  });
 });

@@ -416,24 +416,45 @@ export async function updateWorldNode(
       (o) => o.id === objectId && o.kind === "world",
     );
     if (!node) return;
+    // A supplied tag identifies the request being patched, not a new tag to
+    // install. Creation failures must not revert a later scene request.
+    if (
+      change.generationTag !== undefined &&
+      node.params.generationTag !== change.generationTag
+    )
+      return;
     if (sourceJobId) {
-      const latest = await env.DB.prepare(
-        "SELECT id,request_json FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world' ORDER BY rowid DESC LIMIT 1",
+      const source = await env.DB.prepare(
+        "SELECT request_json FROM generation_jobs WHERE id = ? AND user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world'",
       )
-        .bind(userId, sceneId, objectId)
-        .first<{ id: string; request_json: string | null }>();
-      if (latest?.id !== sourceJobId) return;
-      const tag = (
-        JSON.parse(latest.request_json ?? "{}") as {
-          request?: { generationTag?: string };
-        }
-      ).request?.generationTag;
-      if (
-        tag
-          ? (node.params as WorldParams).generationTag !== tag
-          : (node.params as WorldParams).generationTag
-      )
+        .bind(sourceJobId, userId, sceneId, objectId)
+        .first<{ request_json: string | null }>();
+      if (!source) return;
+      let tag: string | undefined;
+      try {
+        tag = (
+          JSON.parse(source.request_json ?? "{}") as {
+            request?: { generationTag?: string };
+          }
+        ).request?.generationTag;
+      } catch {
         return;
+      }
+      if (tag) {
+        // The scene commit and D1 insert are separate operations. A current
+        // tag takes precedence even if an older request inserted its row last.
+        if (node.params.generationTag !== tag) return;
+      } else {
+        // Historical untagged requests retain the conservative latest-job
+        // fallback and can never replace a node with a modern request tag.
+        if (node.params.generationTag) return;
+        const latest = await env.DB.prepare(
+          "SELECT id FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world' ORDER BY rowid DESC LIMIT 1",
+        )
+          .bind(userId, sceneId, objectId)
+          .first<{ id: string }>();
+        if (latest?.id !== sourceJobId) return;
+      }
     }
     const response = await writeScene(
       env,
