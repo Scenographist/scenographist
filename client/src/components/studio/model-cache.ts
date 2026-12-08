@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GLTFLoader, GLTF } from "three/addons/loaders/GLTFLoader.js";
+import { tagPartReferences } from "./part-mesh";
 import { validateGlb } from "./glb-validation";
 
 /** Dispose resources owned by this tree, once each, including GPU textures. */
@@ -62,6 +63,7 @@ export function createModelCache(pipeline: { loader: Pick<GLTFLoader, "parseAsyn
             validateGlb(data);
             if (entry.retired) throw new Error("Viewport closed");
             const gltf = await loader.parseAsync(data, "");
+            tagPartReferences(gltf);
             entry.gltf = gltf;
             if (entry.retired) {
               release(entry);
