@@ -18,14 +18,26 @@ const HEAD_BYTES = 64 * 1024;
 export function plyPointCount(head: Uint8Array): number | null {
   const text = new TextDecoder("latin1").decode(head);
   if (!/^ply\r?\n/.test(text)) return null;
-  const end = text.indexOf("end_header");
-  if (end < 0) return null;
-  const header = text.slice(0, end);
+  const end = /^end_header\r?$/m.exec(text);
+  if (!end) return null;
+  const header = text.slice(0, end.index);
   if (!/^format (ascii|binary_little_endian|binary_big_endian) 1\.0\r?$/m.test(header)) return null;
-  const match = /^element vertex (\d+)\s*$/m.exec(header);
-  const count = match ? Number(match[1]) : 0;
-  // A mesh or ordinary XYZ point cloud is not a Gaussian-splat PLY.
-  const fields = new Set([...header.matchAll(/^property \w+ (\w+)\r?$/gm)].map((m) => m[1]));
+  let count = 0, vertex = false;
+  const fields = new Set<string>();
+  for (const line of header.split(/\r?\n/)) {
+    const element = /^element (\w+) (\d+)$/.exec(line);
+    if (element) {
+      vertex = element[1] === "vertex";
+      if (vertex) {
+        if (count) return null; // Ambiguous duplicate vertex element.
+        count = Number(element[2]);
+      }
+      continue;
+    }
+    const property = /^property \w+ (\w+)$/.exec(line);
+    if (vertex && property) fields.add(property[1]);
+  }
+  // Only vertex properties describe splats; other elements cannot supply them.
   const unpacked = ["x", "y", "z", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "f_dc_0", "f_dc_1", "f_dc_2"];
   const packed = ["packed_position", "packed_rotation", "packed_scale", "packed_color"];
   return Number.isSafeInteger(count) && count > 0 && (unpacked.every((f) => fields.has(f)) || packed.every((f) => fields.has(f))) ? count : null;

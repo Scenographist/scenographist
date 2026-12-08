@@ -132,7 +132,7 @@ Primary sources read 2026-12-08 (no longer inaccessible):
 | Commercial use | Terms§3.3(b,d) permit paid/API commercial output use and downstream licensing, subject to API restrictions, attribution, order forms and service terms. Free-account outputs retain noncommercial restrictions. This source verification does not accept terms for the owner |
 | R2 storage | API§2.10 requires observing documented/order-form retention restrictions; verify the owner's applicable agreement. Download legitimate assets before provider CDN retirement; no perpetual hosting entitlement is inferred |
 | Attribution | Follow applicable API attribution requirements and order form |
-| Provider billing | $1/1250providercredits. Text/non-pano: Draft230($0.184), Standard1580($1.264). Pano:150/1500($0.12/$1.20). Multi-image/video:250/1600. Plus is dynamic1500–3000; it is not the selected Standard model. Settled operation.cost.total_credits is recorded separately from product quotes |
+| Provider billing | $1/1250providercredits. Text/non-pano: Draft230($0.184), Standard1580($1.264). Pano:150/1500($0.12/$1.20). Multi-image/video:250/1600. Plus world generation is dynamic1500–3000 before any pano charge (text total1580–3080); it is not the selected Standard model. Settled operation.cost.total_credits is recorded separately from product quotes |
 | Product quote | Existing13Draft/124Final Scenographist credits remain unchanged. These are product prices, not exact provider charges. Owner pricing policy is separate |
 | Status | Existing owner confirmation2026-12-04 preserved; no paid jobs run during this audit. Marble/World API ends2027-01-08; CDN assets remain only through2027-02-28. Atlas is a separate product/account/key/API, requiring an owner migration decision |
 

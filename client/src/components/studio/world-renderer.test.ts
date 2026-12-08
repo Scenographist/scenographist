@@ -1,14 +1,16 @@
 import * as THREE from "three";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { SceneObject } from "@shared/scene";
 import { newWorldObject } from "@shared/world";
-import { mountWorld } from "./world-renderer";
+import { mountWorld, worldFrameGroup } from "./world-renderer";
 
 const spark = vi.hoisted(() => ({
   renderers: [] as Array<{ dispose: ReturnType<typeof vi.fn>; lodSplatCount: number }>,
   splats: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
-  initialize: () => Promise.resolve(),
+  numSplats: 121,
+  options: [] as Array<{ lod?: boolean }>,
+  initialize: (_options?: { stream: ReadableStream<Uint8Array> }) => Promise.resolve(),
 }));
 const MockGroup = await vi.hoisted(async () => (await import("three")).Group);
 vi.mock("@sparkjsdev/spark", () => {
@@ -25,13 +27,15 @@ vi.mock("@sparkjsdev/spark", () => {
     },
     SplatMesh: class extends Group {
       initialized: Promise<this>;
-      numSplats = 121;
+      numSplats = spark.numSplats;
+      packedSplats = spark.numSplats === 0 ? { lodSplats: { getNumSplats: () => 1_500_000 } } : undefined;
       dispose = vi.fn();
-      constructor() { super(); this.initialized = spark.initialize().then(() => this); spark.splats.push(this); }
+      constructor(options: { stream: ReadableStream<Uint8Array>; lod?: boolean }) { super(); spark.options.push(options); this.initialized = spark.initialize(options).then(() => this); spark.splats.push(this); }
     },
   };
 });
-afterEach(() => { vi.unstubAllGlobals(); spark.renderers = []; spark.splats = []; spark.initialize = () => Promise.resolve(); });
+beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => new Response(new ArrayBuffer(32)))); });
+afterEach(() => { vi.unstubAllGlobals(); spark.renderers = []; spark.splats = []; spark.options = []; spark.numSplats = 121; spark.initialize = () => Promise.resolve(); });
 const object = (id: string): SceneObject => ({
   ...newWorldObject(id, { width: 24, height: 12, depth: 18 }, id, { state: "succeeded", splatKey: `users/u/${id}.splat`, pointCount: 121 }),
   provenance: "visual only",
@@ -130,4 +134,114 @@ it("does not create a renderer for unknown-count phone worlds", async () => {
   const dispose = mountWorld(c.root, unknown, { ...c.options, layout: "phone" });
   expect(c.options.note).toHaveBeenCalledWith(expect.stringContaining("unknown points"));
   expect(spark.splats).toHaveLength(0); dispose();
+});
+
+
+it("keeps clip outlines and SDFs in scene metres when the world root rotates", async () => {
+  const c = context();
+  const o = object("rotated");
+  o.rotation.y = 90;
+  o.params = { ...o.params, metricScale: 2, groundOffset: .3, clip: { centre: { x: 5, y: 2, z: 3 }, size: { width: 4, height: 2, depth: 6 } } };
+  c.root.position.set(o.position.x, o.position.y, o.position.z);
+  c.root.rotation.set(0, Math.PI / 2, 0);
+  const dispose = mountWorld(c.root, o, c.options);
+  try {
+    await vi.waitFor(() => expect(spark.splats).toHaveLength(1));
+    c.options.world.updateMatrixWorld(true);
+    const outline = c.options.world.getObjectByProperty("type", "LineSegments")!;
+    const bounds = new THREE.Box3().setFromObject(outline);
+    expect(bounds.getCenter(new THREE.Vector3()).toArray()).toEqual([5, 2, 3]);
+    expect(bounds.getSize(new THREE.Vector3()).toArray()).toEqual([4, 2, 6]);
+    let sdf: THREE.Object3D | undefined;
+    c.root.traverse(node => { if (node.userData.worldClipEdit === o.id) sdf = node.children[0]; });
+    expect(sdf).toBeDefined();
+    expect(sdf!.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(5, 2, 3))).toBeLessThan(1e-8);
+    expect(sdf!.getWorldScale(new THREE.Vector3()).distanceTo(new THREE.Vector3(2, 1, 3))).toBeLessThan(1e-8);
+    expect(sdf!.getWorldQuaternion(new THREE.Quaternion()).angleTo(new THREE.Quaternion())).toBeLessThan(1e-8);
+    const frame = c.root.children.find(node => node.userData.worldFrame)!;
+    expect(new THREE.Vector3(0, -1, 0).applyMatrix4(frame.matrixWorld).y).toBeCloseTo(2.3);
+  } finally { dispose(); }
+});
+
+it("closes native collider image bitmaps when replacing textured materials with wireframe", async () => {
+  class Bitmap { close = vi.fn(); }
+  vi.stubGlobal("ImageBitmap", Bitmap);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new ArrayBuffer(12))));
+  const image = new Bitmap(), texture = new THREE.Texture(image as unknown as TexImageSource);
+  const material = new THREE.MeshStandardMaterial({ map: texture });
+  const geometry = new THREE.BoxGeometry(), collider = new THREE.Group();
+  collider.add(new THREE.Mesh(geometry, material));
+  const c = context(); c.options.loader = { parseAsync: vi.fn(async () => ({ scene: collider })) } as unknown as GLTFLoader;
+  const o = object("textured"); o.params = { ...o.params, showCollider: true, colliderKey: "users/u/collider.glb" };
+  const dispose = mountWorld(c.root, o, c.options);
+  try {
+    await vi.waitFor(() => expect(collider.parent).not.toBeNull());
+    expect(image.close).toHaveBeenCalledOnce();
+  } finally { dispose(); }
+});
+
+
+async function consume(options?: { stream: ReadableStream<Uint8Array> }) {
+  const reader = options!.stream.getReader();
+  try { while (!(await reader.read()).done) { /* emulate the chunk bridge */ } }
+  finally { reader.releaseLock(); }
+}
+
+it("ends a cancelled stream, cancels the source and releases late decoder data", async () => {
+  const cancel = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ cancel }))));
+  spark.initialize = consume;
+  const c = context(), dispose = mountWorld(c.root, object("stream-cancel"), c.options);
+  await vi.waitFor(() => expect(spark.splats).toHaveLength(1));
+  dispose();
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(spark.splats[0].dispose).toHaveBeenCalledOnce());
+  expect(c.options.signal.aborted).toBe(false);
+  expect(c.options.note).not.toHaveBeenCalled();
+});
+
+it("reports an interrupted response body without accepting a partial load", async () => {
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }))));
+  spark.initialize = consume;
+  const c = context(), dispose = mountWorld(c.root, object("stream-error"), c.options);
+  await vi.waitFor(() => expect(spark.splats).toHaveLength(1));
+  source.error(new Error("Interrupted body"));
+  await vi.waitFor(() => expect(c.options.note).toHaveBeenCalledWith(expect.stringContaining("splat failed to load (Error: Interrupted body)")));
+  expect(c.root.children).toHaveLength(0);
+  expect(c.options.note).not.toHaveBeenCalledWith(expect.stringContaining("splats loaded"));
+  await vi.waitFor(() => expect(spark.splats[0].dispose).toHaveBeenCalledOnce());
+  dispose();
+});
+
+it("skips LOD builds within budget and reports LOD readiness without a false zero source count", async () => {
+  const c = context(), dispose = mountWorld(c.root, object("small"), c.options);
+  await vi.waitFor(() => expect(spark.options).toHaveLength(1));
+  expect(spark.options[0].lod).toBe(false);
+  dispose();
+  spark.numSplats = 0; // Spark LOD-only output has no base-array splats.
+  const large = object("large"); large.params = { ...large.params, pointCount: 1_000_000 };
+  const release = mountWorld(c.root, large, c.options);
+  await vi.waitFor(() => expect(spark.options).toHaveLength(2));
+  expect(spark.options[1].lod).toBe(true);
+  await vi.waitFor(() => expect(c.options.note).toHaveBeenCalledWith("large: splats loaded · LOD ready (1,000,000 source points)"));
+  expect(c.options.note).not.toHaveBeenCalledWith(expect.stringContaining("0 splats loaded"));
+  release();
+});
+
+it("applies the documented metric ground alignment before optional renderer-axis conversion", () => {
+  // Official raw→metric: centre*scale, then y-=ground_plane_offset;
+  // Three.js axis conversion is applied only afterwards.
+  for (const flipY of [false, true]) {
+    const o = object("metric-ground");
+    o.params = { ...o.params, metricScale: 2, groundOffset: .3, flipY };
+    const root = new THREE.Group(); root.position.y = o.size.height / 2;
+    const frame = worldFrameGroup(o); root.add(frame); root.updateMatrixWorld(true);
+    for (const y of [.15, 1]) {
+      const expected = new THREE.Vector3(2, y * 2 - .3, -4);
+      if (flipY) expected.applyAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+      const actual = new THREE.Vector3(1, y, -2).applyMatrix4(frame.matrixWorld);
+      expect(actual.distanceTo(expected)).toBeLessThan(1e-8);
+    }
+  }
 });

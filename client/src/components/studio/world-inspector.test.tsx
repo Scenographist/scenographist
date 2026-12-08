@@ -105,6 +105,7 @@ it("refuses a scan above the limit with the limit in the message", () => {
   expect(scanFileProblem({ name: "big.spz", size: 101 * 1024 * 1024 })).toBe("big.spz is 101.0 MB. Splat files can be at most 100 MB");
   expect(scanFileProblem({ name: "photo.jpg", size: 10 })).toMatch(/Use a splat file/);
   expect(scanFileProblem({ name: "ok.ply", size: 10 })).toBeNull();
+  expect(scanFileProblem({ name: "empty.spz", size: 0 })).toContain("non-empty");
   mount(world({ source: "scan" }));
   fireEvent.click(screen.getByRole("radio", { name: "Scan upload" }));
   const input = screen.getByLabelText("Splat file") as HTMLInputElement;
@@ -142,7 +143,7 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
 it("does not allow generation when the price request fails", async () => {
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
-  await screen.findByText("Estimate unavailable · no price configured");
+  await screen.findByText("Estimate unavailable · price could not be read");
   expect((screen.getByRole("button", { name: /^Generate$/ }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -227,4 +228,36 @@ it("retries failed registration using the stored file instead of uploading it tw
   fireEvent.click(screen.getByRole("button",{name:"Retry upload"}));
   await screen.findByLabelText("Scan result");
   expect(registrations).toBe(2);expect(sent).toHaveBeenCalledOnce();
+});
+
+
+it("refuses generation from a cached estimate when its refresh fails", async () => {
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") posts.push(url);
+    return Response.json({ error: "Estimate unavailable" }, { status: 503 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  client.setQueryData(["/api/scenes/s1/worlds/estimate"], estimate);
+  render(<QueryClientProvider client={client}><WorldInspector scene={sceneWith([world({})])} object={world({})} onEdit={() => {}} disabled={false} /></QueryClientProvider>);
+  await waitFor(() => expect(client.getQueryState(["/api/scenes/s1/worlds/estimate"])?.status).toBe("error"));
+  fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
+  const generate = screen.getByRole("button", { name: /^Generate/ });
+  expect(generate).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Retry estimate" })).toBeTruthy();
+  expect(posts).toEqual([]);
+});
+
+
+it("reports a failed reference upload and keeps generation disabled", async () => {
+  const calls: string[] = [];
+  mount(world({}), calls);
+  fireEvent.click(screen.getByRole("radio", { name: "Image" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/worlds/estimate")) return Response.json(estimate);
+    throw new Error("Image transfer interrupted");
+  }));
+  fireEvent.change(screen.getByLabelText("Reference image"), { target: { files: [new File(["png"], "ref.png", { type: "image/png" })] } });
+  expect((await screen.findByRole("alert")).textContent).toContain("Image transfer interrupted");
+  expect(screen.getByRole("button", { name: /^Generate/ })).toHaveProperty("disabled", true);
 });
