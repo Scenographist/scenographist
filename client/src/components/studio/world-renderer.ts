@@ -8,7 +8,8 @@ import * as THREE from "three";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { SceneObject } from "@shared/scene";
 import { worldFrame, worldLoad, type WorldLayout, type WorldParams } from "@shared/world";
-import { disposeObject, disposeTextures } from "./model-cache";
+import { disposeObject } from "./model-cache";
+import { disposeTextures } from "./owned-textures";
 
 /** Spark's stream bridge expects EOF, not a rejected nextChunk callback. Close
  * on transport failure/cancellation, retain the failure separately, and cancel

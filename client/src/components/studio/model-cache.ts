@@ -3,23 +3,12 @@ import type { GLTFLoader, GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { tagPartReferences } from "./part-mesh";
 import { validateGlb } from "./glb-validation";
 
-/** Release owned textures and their native image storage, deduplicating images. */
-export function disposeTextures(textures: Iterable<THREE.Texture>) {
-  const bitmaps = new Set<ImageBitmap>();
-  for (const texture of Array.from(new Set(textures))) {
-    texture.dispose();
-    const images = Array.isArray(texture.source.data) ? texture.source.data : [texture.source.data];
-    for (const image of images)
-      if (typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap) bitmaps.add(image);
-  }
-  bitmaps.forEach(bitmap => bitmap.close());
-}
-
 /** Dispose resources owned by this tree, once each, including GPU textures. */
 export function disposeObject(root: THREE.Object3D | THREE.Object3D[], skipCachedAssets = false) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
+  const bitmaps = new Set<ImageBitmap>();
   for (const tree of Array.isArray(root) ? root : [root]) tree.traverse((object) => {
     if (skipCachedAssets && object.userData.cachedAsset) return;
     const mesh = object as THREE.Mesh;
@@ -33,7 +22,13 @@ export function disposeObject(root: THREE.Object3D | THREE.Object3D[], skipCache
   });
   geometries.forEach((g) => g.dispose());
   materials.forEach((m) => m.dispose());
-  disposeTextures(textures);
+  textures.forEach((t) => {
+    t.dispose();
+    const images = Array.isArray(t.source.data) ? t.source.data : [t.source.data];
+    for (const image of images)
+      if (typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap) bitmaps.add(image);
+  });
+  bitmaps.forEach((bitmap) => bitmap.close());
 }
 
 /**
