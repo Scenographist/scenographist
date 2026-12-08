@@ -506,6 +506,9 @@ export default function Studio() {
         />
         </div>
       ) : (
+        // Notes over the viewport are placed from its top, so they stay
+        // below the Dress budget bar however many rows that bar wraps to.
+        <div className="relative flex-1 min-h-0" data-testid="viewport-area">
         <Viewport
           scene={scene}
           selected={selected}
@@ -524,6 +527,21 @@ export default function Studio() {
           explode={explode}
           onDoubleSelect={setIsolated}
         />
+        {/* The rollback alert takes the top of the viewport while it shows. */}
+        {mode === "Dress" && !isolated && !query.refused && (
+          <DressEmptyNote
+            scene={scene}
+            onDressAll={() => setDressAll(true)}
+            onSelect={(objectId) => setSelected([objectId])}
+          />
+        )}
+        {scene.objects.length === 0 && mode !== "Blockout" && (
+          <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
+            Empty scene · switch to Blockout (1) to draw primitives, or use + New
+            scene to break down a brief.
+          </p>
+        )}
+        </div>
       )}
       <CommandRail
         ref={rail}
@@ -538,20 +556,6 @@ export default function Studio() {
           onConsole={openConsole}
           onDismiss={query.dismissRefused}
         />
-      )}
-      {/* The rollback alert takes the top of the viewport while it shows. */}
-      {mode === "Dress" && !isolated && !query.refused && (
-        <DressEmptyNote
-          scene={scene}
-          onDressAll={() => setDressAll(true)}
-          onSelect={(objectId) => setSelected([objectId])}
-        />
-      )}
-      {scene.objects.length === 0 && mode !== "Blockout" && (
-        <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-          Empty scene · switch to Blockout (1) to draw primitives, or use + New
-          scene to break down a brief.
-        </p>
       )}
     </div>
   );

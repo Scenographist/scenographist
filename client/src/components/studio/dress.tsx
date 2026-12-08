@@ -167,7 +167,7 @@ export function BudgetBar({
         <input
           aria-label="Triangle target"
           type="number"
-          className="w-24 bg-transparent border px-1"
+          className="h-6 w-24 bg-transparent border px-1"
           defaultValue={settings.triangleTarget}
           key={settings.triangleTarget}
           disabled={disabled}

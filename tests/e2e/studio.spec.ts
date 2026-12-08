@@ -13,7 +13,10 @@ const object = (id: string, x = 0, parentId: string | null = null): SceneObjectI
 let fixtureGroup=0;
 async function create(context: BrowserContext, objects: SceneObjectInput[], bounds = { width: 24, depth: 18, height: 12 }) {
   const api = context.request;
-  await fixtureOwner(context,`studio-${Math.floor(fixtureGroup++/2)}`);
+  // One owner per case: a Studio case alone makes up to ~100 API calls (two
+  // pages, live reconnects, history and export polling), so two cases sharing
+  // one owner could exhaust the real per-user limit (100 a minute) together.
+  await fixtureOwner(context,`studio-${fixtureGroup++}`);
   const project = await (await api.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
   const response = await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds } });
   expect(response.status()).toBe(201);

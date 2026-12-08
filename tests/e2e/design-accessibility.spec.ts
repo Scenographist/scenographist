@@ -203,6 +203,14 @@ for (const viewport of [
     await expect(
       page.getByLabel("Scene viewport").locator("canvas"),
     ).toBeVisible();
+    // The Dress note sits over the viewport, never over the budget bar,
+    // however many rows that bar wraps to at this width.
+    const budget = await page.getByLabel("Scene budget").boundingBox();
+    const note = await page
+      .getByRole("note", { name: "Nothing dressed yet" })
+      .boundingBox();
+    expect(budget && note).toBeTruthy();
+    expect(note!.y).toBeGreaterThanOrEqual(budget!.y + budget!.height);
     await audit(page, `viewport-${viewport.width}`);
     await page.getByRole("button", { name: "Materials", exact: true }).click();
     const palette = page.getByRole("region", { name: "Material palette" });
