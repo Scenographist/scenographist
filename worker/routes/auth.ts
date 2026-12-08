@@ -249,7 +249,7 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   if (!user) return c.redirect("/login?error=google_failed");
 
-  await bootstrapAdmin(c.env,user.id,profile.sub,email,profile.email_verified === true);
+  await bootstrapAdmin(c.env,user.id,profile.sub,email,profile.email_verified === true,c.res.headers.get("X-Correlation-Id") ?? undefined);
   await createSession(c, user.id,{method:"google",subject:profile.sub,emailVerified:profile.email_verified === true});
   return c.redirect("/projects");
 });

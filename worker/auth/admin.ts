@@ -7,9 +7,11 @@ export interface SuperAdmin {
   userId: string;
   googleSubject: string;
   grantId: string;
+  requestId: string;
   correlationId: string;
 }
 export interface AdminAuditContext {
+  requestId: string;
   correlationId: string;
   action: string;
   target: string | null;
@@ -22,8 +24,8 @@ export async function auditAdmin(c: Context<AppEnv>, outcome: "succeeded" | "ref
   try {
     await c.env.DB.prepare(`INSERT INTO admin_audit
       (id,actor_user_id,action,target,reason,outcome,correlation_id,created_at)
-      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(correlation_id) DO NOTHING`)
-      .bind(audit.correlationId,c.get("userId") ?? null,audit.action,audit.target,
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
+      .bind(audit.requestId,c.get("userId") ?? null,audit.action,audit.target,
         audit.reason,outcome,audit.correlationId,new Date().toISOString()).run();
   } catch {
     throw new ApiError(503,"Administrator audit is unavailable");
@@ -31,7 +33,7 @@ export async function auditAdmin(c: Context<AppEnv>, outcome: "succeeded" | "ref
 }
 
 /** Only a matching, explicitly verified Google callback can attempt bootstrap. */
-export async function bootstrapAdmin(env: Env, userId: string, subject: string, email: string | null, verified: boolean) {
+export async function bootstrapAdmin(env: Env, userId: string, subject: string, email: string | null, verified: boolean, publicCorrelation?: string) {
   const expected = env.ADMIN_BOOTSTRAP_EMAIL_SHA256;
   if (!expected || !/^[a-fA-F0-9]{64}$/.test(expected) || !verified || !email) return;
   // The secret is a digest, not an address. Compare fixed-size digests without an early exit.
@@ -39,20 +41,20 @@ export async function bootstrapAdmin(env: Env, userId: string, subject: string, 
   let difference = 0;
   for (let i=0;i<64;i++) difference |= actual.charCodeAt(i) ^ expected.toLowerCase().charCodeAt(i);
   if (difference) return;
-  const id=crypto.randomUUID(), correlation=crypto.randomUUID(), time=new Date().toISOString();
+  const id=crypto.randomUUID(), requestId=crypto.randomUUID(), correlation=publicCorrelation ?? requestId, time=new Date().toISOString();
   try {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO admin_grants
-        (id,user_id,google_subject,granted_by,granted_at,reason,grant_correlation_id)
-        SELECT ?,?,?,NULL,?,'verified_google_bootstrap',?
+        (id,user_id,google_subject,granted_by,granted_at,reason,grant_request_id,grant_correlation_id)
+        SELECT ?,?,?,NULL,?,'verified_google_bootstrap',?,?
         WHERE NOT EXISTS(SELECT 1 FROM admin_grants)`)
-        .bind(id,userId,subject,time,correlation),
+        .bind(id,userId,subject,time,requestId,correlation),
       // The insert trigger wrote success; otherwise record exactly one matching refusal.
       env.DB.prepare(`INSERT INTO admin_audit
         (id,actor_user_id,action,target,reason,outcome,correlation_id,created_at)
         SELECT ?,?,'admin.bootstrap',?,'bootstrap_already_used','refused',?,?
-        WHERE NOT EXISTS(SELECT 1 FROM admin_audit WHERE correlation_id=?)`)
-        .bind(correlation,userId,userId,correlation,time,correlation),
+        WHERE NOT EXISTS(SELECT 1 FROM admin_audit WHERE id=?)`)
+        .bind(requestId,userId,userId,correlation,time,requestId),
     ]);
   } catch {
     throw new ApiError(503,"Administrator bootstrap is unavailable");

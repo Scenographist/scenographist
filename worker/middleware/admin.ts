@@ -10,7 +10,8 @@ export function isAdminPath(path: string) {
 
 /** Re-evaluated against D1 on every request, never inferred from users.auth_provider. */
 export const requireSuperAdmin = createMiddleware<AppEnv>(async(c,next) => {
-  c.set("adminAudit",{correlationId:c.res.headers.get("X-Correlation-Id") ?? crypto.randomUUID(),action:"admin.access",target:null,reason:"session_required"});
+  const requestId=crypto.randomUUID();
+  c.set("adminAudit",{requestId,correlationId:c.res.headers.get("X-Correlation-Id") ?? requestId,action:"admin.access",target:null,reason:"session_required"});
   c.header("X-Correlation-Id",c.get("adminAudit").correlationId);
   try {
     const session=await getSessionIdentity(c);
@@ -25,7 +26,7 @@ export const requireSuperAdmin = createMiddleware<AppEnv>(async(c,next) => {
     if (!grant || grant.google_subject !== session.authentication.subject)
       throw new ApiError(403,"Administrator grant required");
     c.set("superAdmin",{userId:session.user.id,googleSubject:grant.google_subject,
-      grantId:grant.id,correlationId:c.get("adminAudit").correlationId});
+      grantId:grant.id,requestId,correlationId:c.get("adminAudit").correlationId});
     c.get("adminAudit").reason="origin_not_allowed";
     const origin=c.req.header("Origin");
     if (!["GET","HEAD","OPTIONS"].includes(c.req.method) && origin && origin !== new URL(c.req.url).origin)

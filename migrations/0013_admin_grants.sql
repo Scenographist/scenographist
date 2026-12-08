@@ -8,11 +8,13 @@ CREATE TABLE admin_grants (
   granted_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
   granted_at TEXT NOT NULL,
   reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500),
-  grant_correlation_id TEXT NOT NULL UNIQUE,
+  grant_request_id TEXT NOT NULL UNIQUE,
+  grant_correlation_id TEXT NOT NULL,
   revoked_at TEXT,
   revoked_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
   revoke_reason TEXT,
-  revoke_correlation_id TEXT UNIQUE
+  revoke_request_id TEXT UNIQUE,
+  revoke_correlation_id TEXT
 );
 CREATE UNIQUE INDEX admin_one_active_grant ON admin_grants(user_id) WHERE revoked_at IS NULL;
 CREATE INDEX admin_grant_history ON admin_grants(user_id, granted_at);
@@ -25,10 +27,11 @@ CREATE TABLE admin_audit (
   target TEXT,
   reason TEXT NOT NULL,
   outcome TEXT NOT NULL CHECK(outcome IN ('succeeded','refused')),
-  correlation_id TEXT NOT NULL UNIQUE,
+  correlation_id TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX admin_audit_time ON admin_audit(created_at, id);
+CREATE INDEX admin_audit_correlation ON admin_audit(correlation_id, created_at, id);
 CREATE TRIGGER admin_audit_no_update BEFORE UPDATE ON admin_audit BEGIN
   SELECT RAISE(ABORT, 'admin_audit_append_only');
 END;
@@ -49,11 +52,12 @@ END;
 CREATE TRIGGER admin_grant_monotonic BEFORE UPDATE ON admin_grants
 WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR NEW.revoked_by IS NULL
   OR NEW.revoke_reason IS NULL OR length(trim(NEW.revoke_reason)) NOT BETWEEN 1 AND 500
-  OR NEW.revoke_correlation_id IS NULL
+  OR NEW.revoke_correlation_id IS NULL OR NEW.revoke_request_id IS NULL
   OR NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id
   OR NEW.google_subject IS NOT OLD.google_subject OR NEW.granted_by IS NOT OLD.granted_by
   OR NEW.granted_at IS NOT OLD.granted_at OR NEW.reason IS NOT OLD.reason
-  OR NEW.grant_correlation_id IS NOT OLD.grant_correlation_id BEGIN
+  OR NEW.grant_correlation_id IS NOT OLD.grant_correlation_id
+  OR NEW.grant_request_id IS NOT OLD.grant_request_id BEGIN
   SELECT RAISE(ABORT, 'admin_grant_immutable');
 END;
 CREATE TRIGGER admin_last_grant BEFORE UPDATE ON admin_grants
@@ -63,14 +67,14 @@ WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
 END;
 CREATE TRIGGER admin_grant_audit AFTER INSERT ON admin_grants BEGIN
   INSERT INTO admin_audit(id,actor_user_id,action,target,reason,outcome,correlation_id,created_at)
-  SELECT NEW.grant_correlation_id,NEW.user_id,'admin.bootstrap',NEW.user_id,NEW.reason,
+  SELECT NEW.grant_request_id,NEW.user_id,'admin.bootstrap',NEW.user_id,NEW.reason,
     'succeeded',NEW.grant_correlation_id,NEW.granted_at WHERE NEW.granted_by IS NULL;
   INSERT INTO admin_audit(id,actor_user_id,action,target,reason,outcome,correlation_id,created_at)
-  SELECT NEW.grant_correlation_id,NEW.granted_by,'admin.grant',NEW.user_id,NEW.reason,
+  SELECT NEW.grant_request_id,NEW.granted_by,'admin.grant',NEW.user_id,NEW.reason,
     'succeeded',NEW.grant_correlation_id,NEW.granted_at WHERE NEW.granted_by IS NOT NULL;
 END;
 CREATE TRIGGER admin_revoke_audit AFTER UPDATE ON admin_grants BEGIN
   INSERT INTO admin_audit(id,actor_user_id,action,target,reason,outcome,correlation_id,created_at)
-  VALUES(NEW.revoke_correlation_id,NEW.revoked_by,'admin.revoke',NEW.id,
+  VALUES(NEW.revoke_request_id,NEW.revoked_by,'admin.revoke',NEW.id,
     NEW.revoke_reason,'succeeded',NEW.revoke_correlation_id,NEW.revoked_at);
 END;

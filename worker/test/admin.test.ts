@@ -282,3 +282,46 @@ it('reuses only an outer server response correlation for the audit boundary',asy
   expect(response.headers.get('X-Correlation-Id')).toBe(id);
   expect(await env.DB.prepare('SELECT count(*) n FROM admin_audit WHERE correlation_id=?').bind(id).first()).toEqual({n:1});
 });
+
+it('keeps every action/refusal when an outer Ray correlation repeats',async()=>{
+  const admin=await first(),b=await signed('synthetic-b@example.invalid','synthetic-b'),c=await signed('synthetic-c@example.invalid','synthetic-c');
+  const ray='230b030023ae2822-SJC',outer=new Hono<AppEnv>();
+  outer.use('*',async(c,next)=>{c.header('X-Correlation-Id',ray);await next();});outer.route('/',createApp());
+  async function call(path:string,status:number,body?:unknown,authenticated=true) {
+    const response=await outer.fetch(new Request(`https://example.com${path}`,{
+      method:body===undefined?'GET':'POST',headers:{...(authenticated?{Cookie:admin.cookie}:{}),'Content-Type':'application/json'},
+      ...(body===undefined?{}:{body:JSON.stringify(body)}),
+    }),env);
+    expect(response.status).toBe(status);expect(response.headers.get('X-Correlation-Id')).toBe(ray);
+    return response;
+  }
+  const before=await count();
+  await call('/api/admin/session',200);await call('/api/admin/session',200);
+  const firstGrant=await (await call('/api/admin/grants',201,{userId:b.id,reason:'Synthetic delegation'})).json() as {id:string};
+  await call('/api/admin/grants',201,{userId:c.id,reason:'Synthetic delegation'});
+  await call(`/api/admin/grants/${firstGrant.id}/revoke`,200,{reason:'Synthetic revoke'});
+  await call(`/api/admin/grants/${firstGrant.id}/revoke`,409,{reason:'Synthetic duplicate'});
+  await call('/api/admin/session',401,undefined,false);
+  expect(await count()).toBe(before+7);
+  const rows=(await env.DB.prepare('SELECT id,outcome FROM admin_audit WHERE correlation_id=?').bind(ray).all()).results;
+  expect(rows).toHaveLength(7);expect(new Set(rows.map(row=>row.id)).size).toBe(7);
+  expect(rows.filter(row=>row.outcome==='succeeded')).toHaveLength(5);
+});
+
+it('audits each matching bootstrap callback separately under a shared outer correlation',async()=>{
+  const ray='230b030023ae2822-SJC',outer=new Hono<AppEnv>();
+  outer.use('*',async(c,next)=>{c.header('X-Correlation-Id',ray);await next();});outer.route('/',createApp());
+  env.ADMIN_BOOTSTRAP_EMAIL_SHA256=await hashToken(seedEmail);
+  profile={sub:seedSubject,email:seedEmail,email_verified:true};
+  for(let i=0;i<2;i++) {
+    const start=await request('/api/auth/google');
+    const state=new URL(start.headers.get('Location')!).searchParams.get('state')!;
+    const cookie=start.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+    const response=await outer.fetch(new Request(`https://example.com/api/auth/google/callback?code=synthetic&state=${encodeURIComponent(state)}`,{headers:{Cookie:cookie}}),env);
+    expect(response.headers.get('Location')).toBe('/projects');
+  }
+  expect(await count('admin_grants')).toBe(1);
+  const rows=(await env.DB.prepare('SELECT id,outcome,correlation_id FROM admin_audit ORDER BY outcome').all()).results;
+  expect(rows).toHaveLength(2);expect(rows.map(row=>row.outcome)).toEqual(['refused','succeeded']);
+  expect(rows.every(row=>row.correlation_id===ray)).toBe(true);expect(rows[0].id).not.toBe(rows[1].id);
+});

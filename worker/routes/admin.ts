@@ -26,13 +26,13 @@ admin.post("/api/admin/grants",async c=>{
   let row;
   try {
     row=await c.env.DB.prepare(`INSERT INTO admin_grants
-      (id,user_id,google_subject,granted_by,granted_at,reason,grant_correlation_id)
-      SELECT ?,u.id,u.google_id,?,?,?,? FROM users u
+      (id,user_id,google_subject,granted_by,granted_at,reason,grant_request_id,grant_correlation_id)
+      SELECT ?,u.id,u.google_id,?,?,?,?,? FROM users u
       WHERE u.id=? AND u.google_id IS NOT NULL
       AND EXISTS(SELECT 1 FROM admin_grants WHERE id=? AND user_id=? AND google_subject=? AND revoked_at IS NULL)
       AND NOT EXISTS(SELECT 1 FROM admin_grants WHERE user_id=u.id AND revoked_at IS NULL)
       RETURNING ${fields}`)
-      .bind(id,actor.userId,time,input.data.reason,actor.correlationId,input.data.userId,
+      .bind(id,actor.userId,time,input.data.reason,actor.requestId,actor.correlationId,input.data.userId,
         actor.grantId,actor.userId,actor.googleSubject).first();
   } catch(error) { mutationError(error); }
   if (!row) throw new ApiError(409,"Active actor and an ungranted Google identity are required");
@@ -47,11 +47,11 @@ admin.post("/api/admin/grants/:id/revoke",async c=>{
   c.get("adminAudit").target=id.data;
   let row;
   try {
-    row=await c.env.DB.prepare(`UPDATE admin_grants SET revoked_at=?,revoked_by=?,revoke_reason=?,revoke_correlation_id=?
+    row=await c.env.DB.prepare(`UPDATE admin_grants SET revoked_at=?,revoked_by=?,revoke_reason=?,revoke_request_id=?,revoke_correlation_id=?
       WHERE id=? AND revoked_at IS NULL
       AND EXISTS(SELECT 1 FROM admin_grants WHERE id=? AND user_id=? AND google_subject=? AND revoked_at IS NULL)
       RETURNING ${fields}`)
-      .bind(new Date().toISOString(),actor.userId,input.data.reason,actor.correlationId,id.data,
+      .bind(new Date().toISOString(),actor.userId,input.data.reason,actor.requestId,actor.correlationId,id.data,
         actor.grantId,actor.userId,actor.googleSubject).first();
   } catch(error) { mutationError(error); }
   if (!row) throw new ApiError(409,"Active actor and active target grant are required");
