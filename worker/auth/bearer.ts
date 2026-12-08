@@ -8,8 +8,8 @@
 import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
 import { unauthorized } from "../lib/errors";
-import { hashToken } from "./session";
-import { toSessionUser, type UserRow } from "../db/rows";
+import { hashToken, publicSessionUser } from "./session";
+import type { UserRow } from "../db/rows";
 
 export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header("Authorization") ?? "";
@@ -34,7 +34,7 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   await c.env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?")
     .bind(new Date().toISOString(), row.token_id)
     .run();
-  const user = toSessionUser(row);
+  const user = await publicSessionUser(c,row);
   c.set("user", user);
   c.set("userId", user.id);
   c.set("apiToken", {

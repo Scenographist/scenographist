@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { bootstrapAdmin } from "../auth/admin";
+import { publicSessionUser } from "../auth/session";
 import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { createSession, destroySession, getSessionUser } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
-import { toSessionUser, type UserRow } from "../db/rows";
+import { type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
@@ -73,7 +75,7 @@ auth.post("/api/auth/register", async (c) => {
   if (!row) throw new ApiError(500, "Registration failed");
 
   await createSession(c, row.id);
-  return c.json(toSessionUser(row), 201);
+  return c.json(await publicSessionUser(c,row), 201);
 });
 
 auth.post("/api/auth/login", async (c) => {
@@ -109,7 +111,7 @@ auth.post("/api/auth/login", async (c) => {
   }
 
   await createSession(c, row.id);
-  return c.json(toSessionUser(row));
+  return c.json(await publicSessionUser(c,row));
 });
 
 /**
@@ -156,14 +158,11 @@ auth.get("/api/auth/google", async (c) => {
   return c.redirect(url.toString());
 });
 
-interface GoogleUserInfo {
-  sub: string;
-  email?: string;
-  email_verified?: boolean;
-  given_name?: string;
-  family_name?: string;
-  picture?: string;
-}
+const googleProfileSchema=z.object({
+  sub:z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/),
+  email:z.string().email().optional(), email_verified:z.boolean().optional(),
+  given_name:z.string().optional(),family_name:z.string().optional(),picture:z.string().optional(),
+});
 
 auth.get("/api/auth/google/callback", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
@@ -204,10 +203,12 @@ auth.get("/api/auth/google/callback", async (c) => {
   });
   if (!profileRes.ok) return c.redirect("/login?error=google_failed");
 
-  const profile = (await profileRes.json()) as GoogleUserInfo;
+  const parsedProfile = googleProfileSchema.safeParse(await profileRes.json().catch(()=>null));
+  if (!parsedProfile.success) return c.redirect("/login?error=google_failed");
+  const profile = parsedProfile.data;
   // Only link by email when Google says it verified it; otherwise an
   // unverified address could be used to claim an existing account.
-  const email = profile.email_verified ? profile.email?.toLowerCase() ?? null : null;
+  const email = profile.email_verified === true ? profile.email?.toLowerCase() ?? null : null;
 
   let user = await c.env.DB.prepare("SELECT * FROM users WHERE google_id = ?")
     .bind(profile.sub)
@@ -248,7 +249,8 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   if (!user) return c.redirect("/login?error=google_failed");
 
-  await createSession(c, user.id);
+  await bootstrapAdmin(c.env,user.id,profile.sub,email,profile.email_verified === true);
+  await createSession(c, user.id,{method:"google",subject:profile.sub,emailVerified:profile.email_verified === true});
   return c.redirect("/projects");
 });
 
@@ -367,7 +369,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   if (!user) return c.redirect("/login?error=twitter_failed");
 
-  await createSession(c, user.id);
+  await createSession(c, user.id,{method:"twitter",subject:twitterId});
   return c.redirect("/projects");
 });
 
