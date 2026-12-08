@@ -1,42 +1,192 @@
-# SAM 3D worker (#31)
+# SAM 3D / RunPod deployment runbook (#31)
 
-This worker serves image to layout: from one photo, it returns one GLB (and
-optionally one PLY splat) per object, plus a box pose. It is a RunPod
-Serverless handler. The Worker drives it through `worker/services/sam3d.ts`.
+This extends PR #50's existing provider/worker. It is **not deployed or GPU
+validated**. Source interfaces and deterministic CPU behavior are verified;
+CUDA build, full GPU lock, checkpoint load and reconstruction quality need an
+owner-controlled Linux/GPU environment. No paid infrastructure or gated model
+access was used for the engineering checks. See [SOURCES.md](SOURCES.md).
 
-Nothing here is deployed or paid for. Before any of it runs, the owner must:
+## 1. Owner permissions and artifacts
 
-1. Accept the SAM licence for `facebook/sam-3d-objects` and `facebook/sam3` on Hugging Face (both checkpoints are gated).
-2. Pick the commits to pin, then build the image (see the Dockerfile header).
-3. Create a RunPod Serverless endpoint with a GPU of at least 32 GB.
-   - A flex worker (min 0) costs nothing while idle.
-   - Search excerpts, not read at source: L40S about $0.00053/s, A100 80 GB about $0.00076/s.
-   - Not Blackwell: the stack is CUDA 12.1 with torch 2.5.1.
-4. Set the Worker secrets and variable:
-   - `SAM3D_ENDPOINT`: `https://api.runpod.ai/v2/<endpoint id>`
-   - `SAM3D_API_KEY`: the RunPod key
-   - `PUBLIC_ORIGIN`: the app's https origin, so that signed file URLs reach the Worker.
-5. Confirm the `sam3d` row in `worker/services/providers.ts` and `docs/providers.md`.
-6. Check the `image_layout` / `sam3d` price row in `worker/services/pricing.ts` against the measured GPU seconds.
+The owner must review/accept both checkpoint gates directly, then obtain access
+for `facebook/sam3` and `facebook/sam-3d-objects`. The provider register remains
+unconfirmed. Do not enable it just because the source code or CPU tests work.
+Keep licences with redistributed code/containers. Do not put Hugging Face or
+RunPod keys in Docker arguments, layers, logs, fixtures or issue comments.
 
-## What the handler does
+On the owner's already-authorized machine, download the exact checkpoint
+revisions from pins.json. These commands do not accept terms; they require
+existing owner-granted access. Configure the owner's HF credentials through
+their normal login/key store, not command arguments or committed files.
 
-1. Downloads the photo from the signed `image_url`.
-2. Finds objects with SAM 3 concept prompts (`SAM3_PROMPTS`, `SAM3_MIN_SCORE`, `SAM3_MIN_AREA`). Overlapping masks are merged, best first, and at most 12 objects are kept.
-3. Runs SAM 3D Objects once per mask. Each call returns a mesh, a Gaussian splat and a pose.
-4. Uploads `<id>.glb` (and `<id>.ply`) by PUT to `{upload_url}/{name}`. The URL is signed, expires after 2 hours, writes only into the job's folder and never overwrites.
-5. Returns contract 1, `{version, frame: "opencv", objects: [{id, label, confidence, glb, ply?, rotation_wxyz, translation, extent}]}`.
-   - `translation` is the box centre in camera space.
-   - `extent` is the box size in the object's own frame. Both are computed in `pose.py`.
-
-The Worker turns the camera frame (x right, y down, z forward) into the scene frame. It then rests the lowest object on the floor and centres the footprint. Every object is applied as **visual only**.
-
-## Tests
-
-CPU only, with the model calls faked:
-
-```bash
-cd gpu/sam3d && python3 -m unittest test_pose test_handler
+```sh
+hf download facebook/sam3 --revision 3c879f39826c281e95690f02c7821c4de09afae7 --local-dir models/sam3
+hf download facebook/sam-3d-objects --revision 2e73555018d2741ccd486e56c24fac41155a1dc6 --local-dir models/sam3d
+python gpu/sam3d/model-manifest.py models
 ```
 
-`find_objects()` and `reconstruct()` follow the SAM 3 and SAM 3D Objects READMEs. They are the only code that has not run. Check them against the pinned commits on the first deploy.
+Expected paths: `models/sam3/sam3.pt` and
+`models/sam3d/checkpoints/pipeline.yaml`. Preserve the whole SAM 3D snapshot,
+not just its top-level YAML. Retain download receipts proving the revision;
+the manifest hashes files but does not authenticate their source. Any external
+backbone assets referenced by the pipeline must also be owner-prepared offline;
+the first model-load diagnostic is the acceptance check for completeness.
+Mount models read-only. The image never downloads gated weights during build.
+
+## 2. Reproducible candidate build
+
+A Docker-capable Linux/amd64 builder is required. Use an authorized NVIDIA host
+if the pinned PyTorch3D/Flash Attention extensions require a live GPU to build.
+The source pins and official base-image manifest digests are in the repository.
+SAM 3D uses its own pinned upstream conda environment plus Torch 2.5.1/cu121;
+SAM 3 uses Python 3.12 and Torch 2.10/cu128 in a separate process. Its
+incompatible timm/ftfy constraints cannot silently upgrade the reconstruction
+stack. Segmentation exits before reconstruction; the previous job's cached
+reconstruction model is released before segmenting the next image.
+
+```sh
+docker build --platform linux/amd64 --progress plain \
+  --build-arg LOCK_MODE=record -t scenographist-sam3d:candidate gpu/sam3d
+container=$(docker create scenographist-sam3d:candidate)
+docker cp "$container:/app/build-records" ./sam3d-build-records
+docker rm "$container"
+```
+
+The candidate build checks installed dependencies and records full freezes,
+constraints, source pins, conda explicit URLs and both SAM licences. Preserve
+build logs privately; do not call this a verified lock/build before it passes.
+After successful build and hardware review, copy the `.constraints` and
+`.freeze` files for both environments into `gpu/sam3d/locks/`, then rebuild:
+
+```sh
+docker build --platform linux/amd64 --build-arg LOCK_MODE=verify \
+  -t scenographist-sam3d:locked gpu/sam3d
+```
+
+Verify mode constrains transitive resolution and compares the actual freeze
+with the approved freeze. Deploy the tested resulting image **digest**, not a
+mutable tag. The checked-in CPU lock already contains all dependency hashes;
+the approved GPU lock remains a real-build artifact, not fabricated evidence.
+System apt packages are recorded by the base/build provenance, not a claim of
+bit-for-bit image reproducibility across future apt repository changes.
+
+## 3. Local tests and diagnostics
+
+```sh
+python3.11 -m venv .venv-sam3d
+.venv-sam3d/bin/pip install --require-hashes -r gpu/sam3d/requirements-cpu.lock
+.venv-sam3d/bin/python -m unittest discover -s gpu/sam3d -v
+```
+
+CPU tests use real authored GLB bytes and synthetic output-shaped fixtures.
+`fixtures/cpu-contract.json` records a CPU fixture; it is not recorded GPU
+inference or a reconstruction-quality benchmark. To recheck upstream source
+interfaces without importing models:
+
+```sh
+python gpu/sam3d/verify-upstream.py --sam3 /path/to/pinned/sam3 --sam3d /path/to/pinned/sam-3d-objects
+```
+
+On an already-authorized GPU host, mount `/models` and run:
+
+```sh
+docker run --rm --gpus all -v "$PWD/models:/models:ro" \
+  scenographist-sam3d:locked python diagnostics.py --gpu --load-models
+```
+
+Checks include model revision/checksum manifests, CUDA availability and VRAM,
+package consistency, and actual construction of both offline model stacks.
+RunPod startup runs these readiness checks before accepting work. A successful
+check means models load; it does not mean reconstruction quality is approved.
+No Docker or GPU was available in this engineering session, so these checks
+remain unrun. The pinned cu121 reconstruction stack excludes Blackwell.
+
+## 4. RunPod endpoint (owner action)
+
+Create a **queue-based** endpoint only after permission and budget approval.
+Use the locked image digest and read-only models volume, minimum workers zero,
+maximum workers one initially, and one job at a time per worker. Choose at
+least 32 GiB VRAM; validate the actual peak before accepting a GPU SKU.
+Startup/model-loading time is billable according to the selected host policy;
+idle/storage/volume charges must be reviewed separately. No rates are assumed.
+
+The host contract is version **2**: correct GLB-local poses, checksummed uploads
+and active-job grants. Upgrade the Worker and GPU image together; old hosts
+fail explicitly rather than silently using the wrong pose convention. Existing
+stored layout JSON remains compatible. Prior ephemeral file grants are revoked
+by the tightened scope; any owner-approved retry must obtain fresh URLs.
+
+The adapter uses `POST /run`, `GET /status/:id`, `POST /cancel/:id`. Each call
+has a 20-second request timeout. Requests carry execution timeout 20 minutes
+and total TTL 30 minutes (queue + execution), inside the existing poll budget
+and two-hour signed-file lifetime. The handler checks a matching cooperative
+deadline between stages; RunPod must enforce the hard bound during CUDA work.
+The endpoint settings must permit those policies. Unknown `/run` outcomes are
+not automatically resubmitted; inspect RunPod jobs before manually retrying.
+A persisted five-minute watchdog settles a submission interrupted before the
+provider id was recorded. Do not use `/retry` on the host with expired grants;
+the app retry creates a fresh job and fresh grants after owner review.
+
+Set Worker secrets `SAM3D_API_KEY`, `SAM3D_ENDPOINT` and the HTTPS origin
+`PUBLIC_ORIGIN` through the existing deployment's secret/config mechanism.
+The GPU host receives signed input/output URLs, never R2 credentials. Grants
+expire at their exact deadline and stop working once their job is terminal.
+Uploads require Content-Length and SHA-256, safe GLB/PLY names, bounded valid
+headers and atomic create-only storage. Retrying an existing file succeeds
+only if its recorded checksum is identical. Cancellation revokes access;
+a late response cannot turn a cancelled job into a success.
+
+The read-only health diagnostic uses environment variables and sends no jobs:
+
+```sh
+python gpu/sam3d/diagnostics.py --host-health
+```
+
+An idle endpoint with zero warm workers is not proof of GPU readiness. Check
+worker startup logs privately and run the explicit owner-approved smoke job.
+Never paste signed URLs or API keys into diagnostics reports.
+
+## 5. Hardware acceptance and pricing
+
+For a permitted image with several distinct objects, record:
+
+- Image/mask hashes and dimensions, source/checkpoint pins, container digest,
+  GPU SKU/driver/VRAM, full installation lock and seed.
+- Cold startup, mask segmentation, each object's reconstruction, uploads,
+  queue delay and end-to-end latency. Sample GPU utilization and memory using
+  `nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv -l 1`.
+- Per-object GLB and optional PLY hashes; render material/colour and geometry
+  in Chromium; inspect mask identity, occlusion and pose alignment.
+- Scale calibration, rotated/off-centre bounds, floor placement, root hierarchy
+  and independent edits. Confirm every applied reconstruction remains visual
+  only, including after reload/export; single-view scale is not measurement.
+- Malformed input and oversized/pixel-bomb images, failed transfers, timeout,
+  cancellation before/during work, host restart, lost response and duplicate
+  delivery. Check partial uploads are not published/applied.
+
+The optional recorder runs real inference on the already-authorized host and
+writes timings, output checksums and sampled GPU utilization without copying
+signed job URLs or exception text into its report:
+
+```sh
+python gpu/sam3d/benchmark.py --job /private/path/signed-job.json --output /private/path/sam3d-evidence
+```
+
+Keep the job input private. Label the evidence with the tested image digest
+and GPU details; quality remains pending until an owner inspects the output.
+This command was not run during the CPU-only engineering session.
+
+There is no production SAM 3D credit row. The UI shows cost unavailable and
+start is refused before a job is inserted until the owner approves measured
+pricing. The offline calculator accepts explicit inputs, not default prices:
+
+```sh
+python gpu/sam3d/cost.py --rate-usd-second "$APPROVED_RATE" \
+  --cold-seconds "$MEASURED_COLD" --object-seconds "$MEASURED_PER_OBJECT" \
+  --objects "$OBJECT_COUNT" --storage-usd "$STORAGE_COST" --egress-usd "$EGRESS_COST"
+```
+
+Account for retries, billed minimums, active/idle worker policy and variable
+cold starts. After the owner approves the evidence and budget, add the measured
+price row and confirm the provider register. Keep #31 open until a real host
+reconstruction has passed; mocks/static checks do not satisfy that dependency.

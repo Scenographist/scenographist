@@ -147,7 +147,7 @@ export async function handleGenerationBatch(
       // Give up after the configured retries rather than looping forever, and
       // record the failure so the client stops waiting on a job nothing is
       // working on.
-      if (message.attempts >= MAX_START_ATTEMPTS) {
+      if (message.attempts >= MAX_START_ATTEMPTS || (error instanceof ApiError && error.status >= 400 && error.status < 500)) {
         const reason =
           error instanceof ApiError ? error.message : "Could not start generation";
         await env.DB.prepare(
@@ -245,14 +245,43 @@ export async function startJob(
   } else if ("referenceKey" in job && job.referenceKey)
     input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
   if ("modelKey" in job && job.modelKey) input.file = await modelFile(env, job.userId, job.modelKey);
-  const task = await adapter.start(key, input, adapterConfig(env, adapter));
+  if (adapter.hostAccess) {
+    // Persist a watchdog before claiming the row. A process interrupted after
+    // /run may have no provider task id; never auto-submit a replacement.
+    await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.jobId)).fetch("https://do/prepare", {
+      method: "POST", body: JSON.stringify({ jobId: job.jobId, userId: job.userId, kind, provider,
+        sceneId: "sceneId" in job ? job.sceneId : null, objectId: "objectId" in job ? job.objectId : null,
+        taskId: "", stage: "submitting", quality: input.quality }),
+    });
+  }
+  // Atomically claim self-hosted submissions before a potentially paid POST.
+  // Duplicate queue deliveries must never create a second GPU job.
+  if (adapter.hostAccess) {
+    const claimed = await env.DB.prepare("UPDATE generation_jobs SET status = 'running' WHERE id = ? AND user_id = ? AND status = 'queued'")
+      .bind(job.jobId, job.userId).run();
+    if (!claimed.meta.changes) return "skipped";
+  }
+  let task: Awaited<ReturnType<typeof adapter.start>>;
+  try {
+    task = await adapter.start(key, input, adapterConfig(env, adapter));
+  } catch (error) {
+    if (adapter.hostAccess) await env.DB.prepare("UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND status = 'running' AND provider_job_id IS NULL")
+      .bind(job.jobId).run();
+    throw error;
+  }
 
   const time = new Date().toISOString();
-  await env.DB.prepare(
-    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ?",
+  const started = await env.DB.prepare(
+    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running')",
   )
     .bind(provider, task.taskId, time, time, job.jobId)
     .run();
+
+  if (!started.meta.changes) {
+    // Cancel may have arrived while /run was in flight.
+    await adapter.cancel?.(key, task, adapterConfig(env, adapter)).catch(() => undefined);
+    return "skipped";
+  }
 
   // One object per job id, so a duplicate delivery cannot start a second poller.
   const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.jobId));

@@ -470,10 +470,10 @@ export function DressControls({
       </section>
       <p className="text-xs font-mono" aria-label="Fit">
         {fit
-          ? `fills ${fit.percent}% of ${object.size.width.toFixed(1)} × ${object.size.depth.toFixed(1)} × ${formatLength(object.size.height)}`
+          ? `fills ${fit.percent}% of ${formatLength(object.size.width)} × ${formatLength(object.size.depth)} × ${formatLength(object.size.height)}`
           : object.asset
             ? "Fit: not yet measured"
-            : `Box ${object.size.width.toFixed(1)} × ${object.size.depth.toFixed(1)} × ${formatLength(object.size.height)}`}
+            : `Box ${formatLength(object.size.width)} × ${formatLength(object.size.depth)} × ${formatLength(object.size.height)}`}
       </p>
     </fieldset>
   );

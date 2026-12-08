@@ -4,13 +4,21 @@ The house rules for every Scenographist screen, the token table, and where the s
 
 ## Status of the source design
 
-The rules below are prompt 0 ("House rules") from #4. The tokens are meant to be read from the "Scenographist — Platform" canvas in Claude Design. **S01 subsequently read the owner-supplied canvas and recorded measured values in `docs/s01-scene-audit.md` and on #4.** The table below still records #40's repository values pending S03's reconciliation, so:
+Prompt 0 was run and reviewed in the owner's existing Claude Design project by
+S01. The reply confirmed Dashboard, Studio, Render queue, Integrations and Export,
+and reuse of the shell, control styles, tabs, selectors, JSON mirror, estimate
+line and shared typography. The owner explicitly chose to keep design links and
+artboards private. Public evidence records the measured values and review;
+private chat URLs and exported artboard images are not published.
 
-- Claude Design's reply to prompt 0 has not been attached to #4.
-- The token values below are the values in the repository (`client/src/index.css`, `tailwind.config.ts`, `client/index.html`). S01 has recorded the differences against the canvas; the repository palette has not yet been reconciled to those measurements. Each row below still marks the provisional values.
-- Prompt 18 (component sheet and audit) has not been run. The gallery at `/dev/gallery` follows the component list in prompt 18 for the components that exist in the client.
+The approved measurements below were read from Platform v3. S07 reuses S03's
+previously unmerged measured-token follow-up rather than replacing its system.
+Instrument Serif was confirmed in the prompt-0 review; JetBrains Mono remains
+the interface face. Prompt 1's seven Studio states are privately saved/reviewed.
+Prompt 18 has not run: its required feature prompts 1–17 are not all complete.
+The development gallery is an implementation reference, not a claimed final
+Claude Design component sheet.
 
-When someone with access to the canvas records the values, replace the "Repository value" column and remove the "not verified" notes.
 
 ## House rules
 
@@ -33,32 +41,63 @@ When someone with access to the canvas records the values, replace the "Reposito
 
 All colours are HSL channel triples used as `hsl(var(--token))`. The dark theme is the default.
 
-| Token | Repository value (dark) | Use | Verified against canvas |
+| Token | Value (dark) | Use | Source |
 | --- | --- | --- | --- |
-| `--background` | `220 15% 8%` | Ground | not verified |
-| `--card`, `--popover` | `220 15% 11%` | Raised surfaces | not verified |
-| `--border` | `220 13% 18%` | Hairline borders | not verified |
-| `--primary` | `174 62% 47%` | Mint: the primary action and the current selection | not verified |
-| `--ring` | `174 62% 47%` | Focus ring, which marks the current selection | not verified |
-| `--accent` | `220 15% 16%` | Neutral hover surface for menus and lists. It is not mint. | n/a (repository decision) |
-| `--destructive` | `0 72% 51%` | Errors and destructive actions | not verified |
-| Radii | `sm` 2 px, `md` 3 px, `lg` and `xl` 4 px | Button and Input use `md`; Card uses `lg` | range from prompt 0 |
-| Interface font | JetBrains Mono (`--font-mono`), set on `body` | All interface text | not verified |
-| Display font | Source Serif 4 (`--font-serif`) | Display lines, via `font-serif` | not verified |
-| Interface sizes | `text-xs` 11 px, `text-sm` 12.5 px (the `body` default) | Interface text | range from prompt 0 |
-| Status dots | blockout `220 9% 55%`, draft `38 92% 55%`, final `hsl(var(--primary))` | `StatusDot` | n/a (repository decision) |
+| `--background` | `#07090b` | Ground | measured |
+| `--card`, `--sidebar` | `#0a0d10` | Panels and rails | measured |
+| `--popover`, `--accent` | `#10141a` | Menus and neutral hover | measured |
+| `--secondary`, `--muted` | `#0c0f12` | Secondary panels | measured |
+| `--foreground` | `#e6e9ec` | Interface text | measured |
+| `--secondary-foreground`, `--sidebar-foreground` | `#a4abb3` | Secondary text | measured |
+| `--muted-foreground` | `#8d959e` | Muted text | measured |
+| `--primary`, `--ring` | `#53f7cc` | Primary action, selection and focus | measured |
+| `--primary-foreground` | `#07090b` | Text on mint | measured |
+| Hairlines | white at 8%; opaque equivalents `#1b1d1f` on ground, `#1e2023` on panels, `#23272c` on menus | Existing HSL token contract retained | measured alpha; per-surface equivalents |
+| Radii | `sm` 3 px; `md`, `lg`, `xl` 4 px | Controls, tags and cards | measured 4 px control / prompt-0 range |
+| Interface | JetBrains Mono; body 12.5 px, captions 11 px | Includes legacy `font-sans` alias | measured |
+| Display | Instrument Serif, normal/italic 400 | Display lines, typically 22–24 px tool titles | confirmed prompt-0 review |
+| Status dots | blockout muted, draft amber, final primary mint | Shared `StatusDot` | explicit #5 semantic rule |
+| Error | `0 72% 58%`, dark foreground | Error text and destructive controls | contrast correction; semantic, not a measured brand colour |
 
-Inter is still loaded in `client/index.html` because older chat screens use `font-sans`. Remove it once those screens have been audited.
+The table uses RGB hex values for review; CSS stores equivalent HSL channel
+triples so existing Tailwind colour/opacity contracts remain compatible. Light
+and System are retained as explicit preferences; dark is the reference/default.
+
+
+Both approved font families are served locally from `client/public/fonts`,
+with their SIL Open Font Licenses and source/hash manifest. No external font
+request is needed. The `font-sans` compatibility alias resolves to JetBrains
+Mono, including older chat interfaces; Inter and Source Serif 4 are not loaded.
+Mobile inputs retain the compact interface size and the viewport allows zoom.
 
 ## Decisions taken on the open questions in #4
 
-These are recorded so they can be reversed. They are not approved by the design owner.
+These decisions preserve the approved reference and existing application behavior:
 
 1. **Theme scope.** Dark is the default (`theme-provider.tsx`) and `<html>` starts with `class="dark"`, so there is no flash of the light theme. The light theme and the System option are still available in Settings and are not part of the house rules.
 2. **Colour overrides.** The colour presets and custom HSL fields were removed from Settings, and stored overrides are cleared. A user can no longer change `--primary` or `--accent`, so mint means only one thing.
 3. **The "final" status dot.** Issue #5 explicitly requires grey blockout, amber draft and mint final. S01 restored `status.final` to the shared primary mint when integrating #40. It is a semantic status colour, alongside the amber draft and error colours; it does not turn hover surfaces mint.
 4. **Accent.** In shadcn, `--accent` is the hover surface for menus, selects and command items. It was mint, which put mint on every hover. It is now a neutral surface. Pages that used `text-accent` as a mint highlight now use `text-foreground` or `text-muted-foreground`.
 5. **Selection in lens drawings.** Selected rows in the stage patch table and the architecture area table use `bg-primary/10 text-primary`, as the outliner does. Selected outlines in lens plans use `SELECTION_COLOUR` from `client/src/components/lens/common.tsx`, set as an inline style so the CSS variable resolves on SVG. The fixed `#6ee7b7` and `emerald-*` values that remain in the lenses are status and coverage overlays (clear line of sight, acting area, LED coverage, routes), not selection.
+
+## Audit of older screens (input to prompt 18)
+
+The implementation reconciliation fixes confirmed differences under issue #4. Prompt 18 remains a separate final artboard audit after its prerequisites. Remaining semantic decisions:
+
+- **Hard-coded mint-like green** (`emerald-300/400/500`) used for things other than the primary action or the selection:
+  - `takes/takes-panel.tsx` (the Approved tag)
+  - `lens/film.tsx` (status line)
+  - `lens/games.tsx` (budget bar)
+  - `export/ExportDialog.tsx` ("Built in" status)
+  - `export/live-link-tab.tsx` (connected dot)
+  - `dashboard/scene-card.tsx` (current stage and approved)
+  - `studio/dress.tsx` (triangle budget bar)
+
+  The rule needs either a separate "ok" status colour or neutral styling.
+- Stage and architecture selection rows now use `primary`, sharing the selection token.
+- Dashboard suggestions and project controls now use 4 px radii. Status dots and avatars retain circular shapes.
+- Legacy `font-sans` classes now resolve to the shared monospace face; they do not load a second interface font.
+- The existing shell now includes a route breadcrumb, browser-local clock and truthful signed-in/scene-unit footer; navigation is preserved.
 
 ## Where things live
 
@@ -83,4 +122,28 @@ These are recorded so they can be reversed. They are not approved by the design 
   - the two provenance strings, and that the label is defined in one file
   - the three status dots
   - the three cost-line states
-  - every gallery row in all five states
+  - every gallery row in seven states, plus keyboard typing/IME/modal guards
+
+
+## S07 implementation verification
+
+Chromium checks at 1440 × 900, 834 × 1112 and 390 × 844 assert the actual
+computed ground, text, mint, font families, locally loaded fonts and 4 px control
+radii. Measured contrast on the reference ground: body 16.37:1, muted 6.58:1,
+error 4.93:1, primary action 14.76:1. This verifies these token pairings, not
+blanket WCAG conformance for every screen or the optional light theme.
+
+The seven-state gallery and Dashboard, Projects, Render queue, Settings, Apps,
+loaded Studio viewport, Export and Live link have screenshot coverage at all
+three sizes. Settings uses stacked navigation on phones; Studio reuses its
+existing tabbed panels below 1024 px. Projects exercises a failed request and
+Retry. The command dialog exercises initial focus and Escape. Apps marks the
+unimplemented integration action unavailable. Existing account/billing demo
+content remains outside this token reconciliation and must not be treated as
+verified provider pricing or billing functionality.
+
+The design detector ran once. Its two font-name warnings matched the approved
+Instrument Serif face; that explicit design requirement takes precedence over
+the generic suggestion to choose a different font. Private artboard screenshots
+are excluded from the public repository. Prompt 18 and feature-artboard
+reconciliation remain open until their prerequisites are completed.

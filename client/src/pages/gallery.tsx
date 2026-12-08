@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/command";
 import { useShortcuts, formatKey } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { Loader2 } from "lucide-react";
 
 /**
  * Development-only component gallery (#4). Every shared component in the
@@ -26,6 +27,8 @@ export const GALLERY_STATES = [
   "hover",
   "selected",
   "disabled",
+  "loading",
+  "empty",
   "error",
 ] as const;
 type State = (typeof GALLERY_STATES)[number];
@@ -35,6 +38,8 @@ const stateClass: Record<State, string> = {
   hover: "bg-accent",
   selected: "bg-primary/10 ring-1 ring-primary",
   disabled: "opacity-50 pointer-events-none",
+  loading: "bg-muted",
+  empty: "border-dashed text-muted-foreground",
   error: "ring-1 ring-destructive",
 };
 
@@ -42,7 +47,7 @@ function Row({ name, render }: { name: string; render: (s: State) => ReactNode }
   return (
     <section className="space-y-2" data-testid={`gallery-${name}`}>
       <h2 className="font-serif text-base">{name}</h2>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
         {GALLERY_STATES.map((s) => (
           <div key={s} className="space-y-1">
             <div className="text-xs text-muted-foreground">{s}</div>
@@ -113,27 +118,34 @@ export default function Gallery() {
         name="controls"
         render={(s) => (
           <>
-            <Button size="sm" disabled={s === "disabled"} data-testid={`gallery-button-${s}`}>
-              Generate
+            <Button size="sm" disabled={s === "disabled" || s === "loading"} aria-busy={s === "loading"} data-testid={`gallery-button-${s}`}>
+              {s === "loading" && <Loader2 className="animate-spin" aria-hidden />}
+              {s === "loading" ? "Generating…" : "Generate"}
             </Button>
             <Badge variant="outline">{formatLength(2.4)}</Badge>
             <Input
+              aria-label={`Width in metres, ${s} preview`}
               aria-invalid={s === "error"}
-              disabled={s === "disabled"}
-              defaultValue="4.0"
+              disabled={s === "disabled" || s === "loading"}
+              defaultValue={s === "empty" ? "" : "4.0"}
+              placeholder="0.0"
               className="h-7 w-16"
             />
+            <span aria-hidden>m</span>
           </>
         )}
       />
-      <section className="space-y-2">
-        <h2 className="font-serif text-base">card</h2>
-        <Card className="p-3 text-sm" data-testid="gallery-card">
-          Derelict freighter, level blockout · {formatLength(62)} × {formatLength(14)}
+      <Row name="card" render={(s) => (
+        <Card className="p-3 text-sm min-w-0" data-testid={`gallery-card-${s}`}>
+          {s === "loading" ? <span role="status">Loading scene…</span>
+            : s === "empty" ? "No scene selected"
+            : s === "error" ? <span role="alert">Scene unavailable. Retry loading.</span>
+            : <>Derelict freighter, level blockout · {formatLength(62)} × {formatLength(14)}</>}
         </Card>
-      </section>
+      )} />
       <section className="space-y-2" data-testid="gallery-shortcuts">
         <h2 className="font-serif text-base">palette and shortcuts overlay</h2>
+        <p className="text-xs text-muted-foreground">Component examples use fixture values. They do not quote or start generation.</p>
         <Command className="rounded-sm border max-w-md">
           <CommandList>
             {commands.length === 0 && (

@@ -4,7 +4,7 @@ import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Input } from "@/components/ui/input";
-import { formatLength } from "@/lib/units";
+import { formatLength, useDisplayUnits } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
@@ -24,6 +24,7 @@ export function Inspector({
   /** Mode-specific section, e.g. Dress mode's Generate controls (#9). */
   generate?: ReactNode;
 }) {
+  useDisplayUnits();
   const history = useQuery<SceneLog[]>({
     queryKey: [`/api/scenes/${scene.id}/ops?since=0&objectId=${object?.id}`],
     enabled: !!object,
@@ -266,6 +267,7 @@ export function BlockoutFields({
   onEdit: (ops: SceneOp[]) => void;
   disabled: boolean;
 }) {
+  useDisplayUnits();
   const structure = blockoutSettings(scene).structureLocked;
   const fixed = structure || object.locked;
   const elevation = object.position.y - object.size.height / 2;

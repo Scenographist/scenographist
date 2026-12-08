@@ -35,7 +35,7 @@
 - The RunPod key is sent only as a header, never in the job input.
 
 ### Result
-The host returns contract 1: per object `{id, label, confidence, glb, ply?, rotation_wxyz, translation, extent}`, in camera space (OpenCV: y down, z forward). `hostToLayout` then:
+The host returns contract 2: per object `{id, label, confidence, glb, ply?, rotation_wxyz, translation, extent}`, in camera space (OpenCV: y down, z forward). `hostToLayout` then:
 1. turns camera space into scene space (a half turn about x);
 2. rests the lowest object on the floor and centres the footprint;
 3. converts rotation to the viewport's ZYX Euler degrees;
@@ -54,7 +54,10 @@ The GenerationJob object stores the layout JSON as `layout.json`. It records the
 `POST /api/scenes/:id/image-layouts/:jobId/cancel` fails the row with "Cancelled", stops the poller and asks the host to cancel. A host job that already started may still be billed by RunPod.
 
 ### Price
-Row `image_layout` / `sam3d` / draft: 16 credits, 5 minutes, the upper bound for 12 objects (see the comment in `pricing.ts`). It is shown before the run, and the job row records it.
+There is no production SAM 3D price row. Cost remains unavailable and start
+returns 503 before inserting a job until measured GPU pricing is approved.
+Use the offline calculator and hardware acceptance record in
+[gpu/sam3d/README.md](../gpu/sam3d/README.md); do not substitute guessed rates.
 
 ### Tests
 - `worker/test/sam3d.test.ts` covers:
@@ -79,3 +82,13 @@ Row `image_layout` / `sam3d` / draft: 16 credits, 5 minutes, the upper bound for
 - Re-price from measured GPU seconds.
 
 Until all of that is done, production answers 503 and spends nothing.
+
+## Engineering hardening follow-up
+
+The handler uses separately pinned SAM 3 and SAM 3D environments, validated
+source interfaces and corrected PyTorch3D/native-GLB/OpenCV/scene transforms.
+Signed grants are active-job scoped; uploads validate bounded headers and
+SHA-256 and use atomic create-only R2 writes. Cancelled jobs cannot be revived
+by late submission/completion responses. Unknown submission outcomes are not
+automatically paid again. See the [deployment runbook](../gpu/sam3d/README.md)
+and [work ledger](sam3d-work-ledger.md). No GPU build/inference is claimed.
