@@ -106,3 +106,26 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(evidence["error_type"], "RuntimeError")
             self.assertNotIn("secret", Path(directory, "timings.json").read_text())
             self.assertEqual(evidence["quality_review"], "pending owner visual review")
+
+    def test_record_hashes_decoded_pixels_and_masks_without_input_urls(self):
+        from benchmark import record
+        import numpy as np
+        from PIL import Image
+
+        image = Image.new("RGB", (4, 3), (20, 40, 60))
+        mask = np.ones((3, 4), dtype=bool)
+        def fixture(job, **kwargs):
+            decoded = kwargs["load"](job["image_url"])
+            self.assertEqual(list(kwargs["find"](decoded, 1))[0][2].shape, (3, 4))
+            return {"objects": [{}]}
+        with tempfile.TemporaryDirectory() as directory, patch("handler.fetch_image", return_value=image), patch("handler.find_objects", return_value=[("private label", .9, mask)]):
+            result = record({"image_url": "secret-url"}, directory, run=fixture)
+            self.assertEqual(result["input"]["decoded_pixel_sha256"], hashlib.sha256(image.tobytes()).hexdigest())
+            self.assertEqual(result["masks"][0]["sha256"], hashlib.sha256(mask.tobytes()).hexdigest())
+            self.assertEqual(result["masks"][0]["selected_pixels"], 12)
+            self.assertIsNone(result["hardware"])
+            self.assertEqual(result["objects"], 1)
+            report = Path(directory, "timings.json").read_text()
+            self.assertNotIn("secret-url", report)
+            self.assertNotIn("private label", report)
+            self.assertEqual(result["quality_review"], "pending owner visual review")

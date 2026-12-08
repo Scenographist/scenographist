@@ -165,7 +165,8 @@ For a permitted image with several distinct objects, record:
   delivery. Check partial uploads are not published/applied.
 
 The optional recorder runs real inference on the already-authorized host and
-writes timings, output checksums and sampled GPU utilization without copying
+writes timings, decoded RGB/mask hashes, runtime/GPU identity, output checksums
+and sampled GPU utilization without copying
 signed job URLs or exception text into its report:
 
 ```sh
@@ -174,7 +175,9 @@ python gpu/sam3d/benchmark.py --job /private/path/signed-job.json --output /priv
 
 Keep the job input private. Label the evidence with the tested image digest
 and GPU details; quality remains pending until an owner inspects the output.
-This command was not run during the CPU-only engineering session.
+This command was not run during the CPU-only engineering session. See
+[performance experiments](PERFORMANCE.md) for caching, preprocessing, batching,
+compression and concurrency decisions and their required hardware evidence.
 
 There is no production SAM 3D credit row. The UI shows cost unavailable and
 start is refused before a job is inserted until the owner approves measured
