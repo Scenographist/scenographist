@@ -150,3 +150,14 @@ describe('planning source-scene validation',()=>{
     expect(()=>experienceHandoff(p,s)).toThrow();
   });
 });
+
+it.each([' graphic ','\tgraphic\n','Écran A','graphic'])('preserves opaque scene object reference %j',id=>{
+  const s=scene(),p=structuredClone(experiential.plan),original=s.objects[0].id;
+  s.objects[0].id=id;
+  for(const z of p.zones)z.objectIds=z.objectIds.map(value=>value===original?id:value);
+  for(const e of p.equipment)if(e.objectId===original)e.objectId=id;
+  for(const point of p.pointsOfInterest)if(point.objectId===original)point.objectId=id;
+  const before=JSON.stringify({s,p}),a=analyzeExperience(p,s);
+  expect(a.equipment[0].objectId).toBe(id);expect(a.equipment[0].material).toBe('plywood');
+  expect(JSON.stringify({s,p})).toBe(before);
+});

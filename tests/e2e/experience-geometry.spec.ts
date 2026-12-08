@@ -36,7 +36,14 @@ test("executes portable experiential geometry in Chromium without a scene-schema
     const materialCase=assembly.materialAssembly(), materialBefore=JSON.stringify(materialCase);
     const materialRows=analysis.analyzeExperience(materialCase.p,materialCase.s).equipment;
     const files=handoff.experienceHandoff(materialCase.p,materialCase.s);
+    const opaqueCase=structuredClone(materialCase),oldId=opaqueCase.s.objects[1].id,opaqueId=` ${oldId} `;
+    opaqueCase.s.objects[1].id=opaqueId;
+    for(const object of opaqueCase.s.objects)if(object.parentId===oldId)object.parentId=opaqueId;
+    for(const item of opaqueCase.p.equipment)if(item.objectId===oldId)item.objectId=opaqueId;
+    const opaqueRows=analysis.analyzeExperience(opaqueCase.p,opaqueCase.s).equipment;
     return {
+      opaqueObjectId:opaqueRows[0].objectId,
+      opaqueInheritedMaterial:opaqueRows[1].material,
       materialKeys:materialRows.map((r:any)=>r.material),
       materialAssignments:materialRows.map((r:any)=>r.materialAssignment),
       handoffFiles:Object.keys(files).length,
@@ -54,6 +61,8 @@ test("executes portable experiential geometry in Chromium without a scene-schema
   }, prefix);
   expect(reloads, "Loading portable modules must not restart the document").toEqual([]);
   expect(result).toEqual({
+    opaqueObjectId:" panel ",
+    opaqueInheritedMaterial:"panel-finish",
     materialKeys:["panel-finish","panel-finish","root-wood",null],
     materialAssignments:["explicit","inherited","inherited","unassigned"],
     handoffFiles:8,

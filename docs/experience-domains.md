@@ -76,6 +76,9 @@ This is not a physical-device performance benchmark.
 `experienceHandoff(plan, scene)` produces graphics, AV, installation-component,
 zone and route CSVs, plus the exhibition layout JSON and limitations README.
 Object IDs, source power, materials and visual-only provenance are retained.
+Scene-object references are opaque keys: leading/trailing whitespace and Unicode
+are preserved exactly as accepted by the source scene, rather than trimmed into
+a different ID. Planning entity IDs keep their existing normalization.
 The additive `material-assignments.csv` has one row per registered equipment
 object, with stable material keys, optional palette labels and explicit/inherited/
 unassigned status. It reuses the existing part material resolver; organizational
