@@ -21,6 +21,8 @@ import { ApiError } from "../lib/errors";
 export const HOST_CONTRACT = 2;
 /** Most objects one image may produce; the host is asked for no more. */
 export const MAX_LAYOUT_OBJECTS = 12;
+/** Reject before a paid host submission; matches the v2 CPU image decoder. */
+export const MAX_LAYOUT_IMAGE_BYTES = 20 * 1024 * 1024;
 
 const num = z.number().finite();
 const glbName = z.string().regex(/^[A-Za-z0-9_-]{1,60}\.glb$/);

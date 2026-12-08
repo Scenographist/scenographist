@@ -758,3 +758,73 @@ describe("SAM 3D deployment boundary regressions", () => {
     });
   });
 });
+
+it("preserves cancellation while a completion is storing files", async () => {
+  const { jobId } = await accessForJob();
+  await run(sent[0]);
+  const input = (runpod[0].body as { input: { upload_url: string } }).input;
+  for (const name of ["chair-1.glb", "chair-1.ply", "table-1.glb"])
+    expect((await upload(input.upload_url, name)).status).toBe(201);
+  const original = env.BUCKET.put.bind(env.BUCKET);
+  vi.spyOn(env.BUCKET, "put").mockImplementation(
+    async (...args: Parameters<typeof env.BUCKET.put>) => {
+      const stored = await original(...args);
+      if (String(args[0]).endsWith("layout.json"))
+        await env.DB.prepare(
+          "UPDATE generation_jobs SET status = 'failed', error = 'Cancelled' WHERE id = ?",
+        )
+          .bind(jobId)
+          .run();
+      return stored;
+    },
+  );
+  await poll(jobId);
+  expect(await row(jobId)).toMatchObject({
+    status: "failed",
+    error: "Cancelled",
+  });
+  expect(
+    await (
+      await requestAs(user, `/api/scenes/${scene.id}/image-layouts/${jobId}`)
+    ).json(),
+  ).toMatchObject({ status: "failed", objects: [] });
+});
+
+it("bounds malformed host payloads and sanitizes network failures", async () => {
+  const input = {
+    jobId: "j",
+    userId: user.id,
+    prompt: "x",
+    quality: "draft" as const,
+    host: {
+      imageUrl: "https://example.com/a",
+      uploadUrl: "https://example.com/b",
+      expiresAt: "2099-01-01",
+    },
+  };
+  vi.mocked(fetch).mockRejectedValue(new Error("secret-key-and-signed-url"));
+  await expect(
+    sam3dLayout.start("test-key", input, { endpoint: ENDPOINT }),
+  ).rejects.toMatchObject({
+    status: 409,
+    message:
+      "Layout submission outcome is unknown; inspect the host before retrying.",
+  });
+  vi.mocked(fetch).mockResolvedValue(new Response("x".repeat(128 * 1024 + 1)));
+  await expect(
+    sam3dLayout.start("test-key", input, { endpoint: ENDPOINT }),
+  ).rejects.toMatchObject({ status: 409 });
+});
+
+it("refuses oversized input before a host submission is queued", async () => {
+  configure();
+  const head = (await env.BUCKET.head(imageKey))!;
+  vi.spyOn(env.BUCKET, "head").mockResolvedValue({
+    ...head,
+    size: 21 * 1024 * 1024,
+    writeHttpMetadata: head.writeHttpMetadata.bind(head),
+  });
+  expect((await start()).status).toBe(413);
+  expect(sent).toHaveLength(0);
+  expect(runpod).toHaveLength(0);
+});

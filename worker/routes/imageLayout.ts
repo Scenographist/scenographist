@@ -30,6 +30,7 @@ import {
 import { insertJob } from "../services/jobs";
 import { adapterProblem, adaptersForKind } from "../services/adapters";
 import { priceTable } from "../services/pricing";
+import { MAX_LAYOUT_IMAGE_BYTES } from "../services/sam3d";
 import type { JobRow } from "../db/rows";
 import type { GenerationRequest, ImageLayoutMessage } from "../queue";
 import {
@@ -129,6 +130,8 @@ export function createImageLayoutRoutes() {
           503,
           "Image layout is not configured: no image-to-layout host is set up for this workspace",
         );
+      if (adapter.provider === "sam3d" && head.size > MAX_LAYOUT_IMAGE_BYTES)
+        throw new ApiError(413, "SAM 3D reference images can be at most 20 MB");
       if (adapter.provider === "sam3d" && !imageLayoutPrice(adapter.provider))
         throw new ApiError(503, "Image layout cost is unavailable until GPU measurements and pricing are approved");
       const scene = await ownedScene(c.env.DB, sceneId, userId);

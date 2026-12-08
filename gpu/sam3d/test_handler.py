@@ -239,10 +239,19 @@ class HandlerTest(unittest.TestCase):
                 self.get_rotation = x
 
             def save_ply(self, path):
+                np.testing.assert_allclose(self.get_xyz, [[0.2, 0.6, -0.4]])
+                np.testing.assert_allclose(self.get_scaling, [[0.2, 0.2, 0.2]])
+                np.testing.assert_allclose(
+                    host.quat_matrix(self.get_rotation[0]), host.GLB_AXES.T, atol=1e-12
+                )
+                self_test.assertAlmostEqual(self.mininum_kernel_size, 0.002)
                 Path(path).write_bytes(PLY)
 
+        self_test = self
+        mesh = trimesh.creation.box()
+        mesh.visual.vertex_colors = np.tile([20, 80, 140, 255], (len(mesh.vertices), 1))
         out = {
-            "glb": trimesh.creation.box(),
+            "glb": mesh,
             "gs": GS(),
             "rotation": np.array([[1.0, 0, 0, 0]]),
             "translation": np.array([[0.0, 0, 2.0]]),
@@ -254,6 +263,9 @@ class HandlerTest(unittest.TestCase):
         host.validate_file(ply(), "ply")
         loaded = trimesh.load(io.BytesIO(glb), file_type="glb", force="mesh")
         np.testing.assert_allclose(loaded.extents, [2, 2, 2])
+        np.testing.assert_array_equal(
+            loaded.visual.vertex_colors, np.tile([20, 80, 140, 255], (len(loaded.vertices), 1))
+        )
         np.testing.assert_allclose(vertices.mean(0), [0, 0, 0])
         np.testing.assert_allclose(out["glb"].extents, [1, 1, 1])
         np.testing.assert_allclose(out["gs"].get_xyz, [[0.1, 0.2, 0.3]])

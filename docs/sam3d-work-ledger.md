@@ -35,11 +35,16 @@ path while adding the host submission guard. It targets main.
 ## Validation so far
 
 - 18 deterministic CPU tests passed locally (Python 3.9.6; model-free).
-- After rebasing on the merged #45/#48/#50/#46 integration, 461 Worker
+- After rebasing on the merged #45/#48/#50/#46 integration, 464 Worker
   tests and 87 client tests passed. Typechecks and client build passed.
 - AST source audit passed at the pins in gpu/sam3d/pins.json.
-- 19 focused SAM 3D Worker tests passed, including transfer integrity,
+- 22 focused SAM 3D Worker tests passed, including transfer integrity,
   cancellation/submission races, revoked grants and geometry calibration.
+- The final full-suite run passed after an existing 60-mesh review test hit a
+  five-second timeout once; that test also passed in an isolated rerun. No
+  unrelated test timeout or implementation was changed.
+- CPU GLB round-tripping retains vertex colours; the PLY exporter receives
+  aligned coordinates, uniform scale, rotation and kernel size.
 - CPU/hash-lock and static Dockerfile BuildKit validation are added to CI.
 - GPU dependency resolution/compilation is not represented by the static check.
 - Five offline Chromium E2Es passed on isolated port 4191. Two optional external
@@ -55,4 +60,13 @@ complete approved GPU lock; authorized GPU reconstruction and benchmark;
 owner-approved rate/price, RunPod endpoint and secrets; provider enablement.
 No fixture is represented as recorded GPU output. See gpu/sam3d/SOURCES.md.
 
-PR and CI results will be recorded after publication.
+PR: https://github.com/Scenographist/scenographist/pull/53 (targets main).
+CI: https://github.com/Scenographist/scenographist/actions/runs/47949799041
+passed all four jobs (validate, CPU/hash-lock, static BuildKit and Studio E2Es) at
+`6243fd753407c8debb7cbdf93b3605b7d97c2e68`. The final regression/ledger update
+is revalidated by the PR's current checks; use that live check status when
+resuming. Static container validation is not a full CUDA build.
+
+Remaining external blocker: owner-controlled checkpoint access and authorized
+Linux/CUDA build/hardware deployment. No other backlog issue is being taken over
+in this side conversation. No source/model permission or runtime price is assumed.
