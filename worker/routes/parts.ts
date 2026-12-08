@@ -4,11 +4,11 @@
  * by the GenerationJob object; the adapter's finish() writes the parts.
  * Retry is POST /api/jobs/:id/retry (dress), like every other job kind.
  *
- * The provider is Tripo (register row confirmed). Tripo publishes no price for
- * segmentation, so no price row exists yet: the start route answers 503 and
- * writes nothing until the owner records one in pricing.ts.
+ * The provider is Tripo (register row confirmed). Its provider price is sourced,
+ * but no approved product-price row exists: the start route answers 503 and
+ * writes nothing until the owner records that separate quote in pricing.ts.
  */
-import { glbJson } from "../../shared/glb-parts";
+import { glbJson, glbParts } from "../../shared/glb-parts";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
@@ -37,7 +37,7 @@ const startSchema = z
   .object({ granularity: z.enum(GRANULARITIES).optional() })
   .strict();
 
-/** The price row for a split, or null while Tripo's price is unknown. */
+/** The approved product quote, separate from Tripo's published provider price. */
 export function splitPrice() {
   const row = priceTable.find(
     (r) =>
@@ -163,7 +163,8 @@ export function createPartRoutes() {
         if (head.size > MAX_MODEL_BYTES)
           throw new ApiError(413, "Models larger than 50 MB cannot be split");
         try {
-          glbJson(new Uint8Array(await head.arrayBuffer()));
+          const parts = glbParts(glbJson(new Uint8Array(await head.arrayBuffer())));
+          if (!parts.length) throw new Error("GLB contains no mesh geometry");
         } catch {
           throw new ApiError(
             400,

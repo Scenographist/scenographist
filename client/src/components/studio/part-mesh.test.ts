@@ -7,6 +7,7 @@ import {
   tagPartReferences,
 } from "./part-mesh";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
+import cases from "../../../../tests/fixtures/parts/cases.json";
 it("distinguishes repeated mesh instances and keeps their world transforms and materials", () => {
   const root = new THREE.Group(),
     group = new THREE.Group();
@@ -49,11 +50,11 @@ it("distinguishes repeated mesh instances and keeps their world transforms and m
   );
 });
 
-it("matches independent Three bounds for the authored nested, mirrored and millimetre fixture corpus", async () => {
+it("matches independent Three bounds and material assignments across the transformed fixture corpus", async () => {
   const { readFile } = await import("node:fs/promises");
   const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
   const { glbJson, glbParts } = await import("@shared/glb-parts");
-  for (let index = 0; index < 4; index++) {
+  for (let index = 0; index < cases.length; index++) {
     const bytes = await readFile(
       `${process.cwd()}/tests/fixtures/parts/case-${index}.glb`,
     );
@@ -64,6 +65,13 @@ it("matches independent Three bounds for the authored nested, mirrored and milli
     for (const part of glbParts(glbJson(bytes))) {
       const clone = parsed.scene.clone(true);
       retainPart(clone, `node:${part.nodeIndex}`);
+      const materials: string[] = [];
+      clone.traverse(node => {
+        if (!(node as THREE.Mesh).isMesh) return;
+        const material = (node as THREE.Mesh).material;
+        for (const value of Array.isArray(material) ? material : [material]) materials.push(value.name);
+      });
+      expect(materials.sort()).toEqual(part.meshIndex === 0 ? ["Red"] : ["Blue", "Red"]);
       const box = new THREE.Box3().setFromObject(clone);
       box.min
         .toArray()
