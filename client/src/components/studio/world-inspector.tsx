@@ -322,11 +322,11 @@ function WorldDisplay({
     centre: { x: 0, y: object.size.height / 2, z: 0 },
     size: { width: object.size.width * 2, depth: object.size.depth * 2, height: object.size.height * 2 },
   });
-  // Shortcuts shown beside the controls (K, L, [ and ]). They read the latest
+  // Shortcuts shown beside the controls (K, Shift+L, , and .). They read the latest
   // params through a ref so they register once per mounted world.
   const latest = useRef({ params, set, disabled, defaultClip });
   latest.current = { params, set, disabled, defaultClip };
-  // Keep the uncontrolled slider in step with [ and ] without remounting it,
+  // Keep the uncontrolled slider in step with , and . without remounting it,
   // so a keyboard user does not lose focus after each step.
   const exposureInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -353,15 +353,17 @@ function WorldDisplay({
       registerShortcut({
         id: "world-collider",
         label: "World: show or hide the collider wireframe",
-        key: "l",
+        // Shift L: plain L is Takes' copy-link while a take is focused.
+        key: "shift+l",
         enabled: () => enabled() && !!latest.current.params.colliderKey,
         run: () => {
           const { params: p, set: apply } = latest.current;
           apply({ showCollider: !p.showCollider });
         },
       }),
-      registerShortcut({ id: "world-exposure-down", label: "World: exposure down", key: "[", enabled, run: exposure(-EXPOSURE_STEP) }),
-      registerShortcut({ id: "world-exposure-up", label: "World: exposure up", key: "]", enabled, run: exposure(EXPOSURE_STEP) }),
+      // , and . rather than [ ]: the Film lens panel steps primes with [ ] while a World is selected.
+      registerShortcut({ id: "world-exposure-down", label: "World: exposure down", key: ",", enabled, run: exposure(-EXPOSURE_STEP) }),
+      registerShortcut({ id: "world-exposure-up", label: "World: exposure up", key: ".", enabled, run: exposure(EXPOSURE_STEP) }),
     ];
     return () => off.forEach((fn) => fn());
   }, []);
@@ -411,7 +413,7 @@ function WorldDisplay({
         </div>
       </fieldset>
       <label className="flex items-center justify-between">
-        <span>Show collider <kbd className="ml-1 text-muted-foreground">L</kbd></span>
+        <span>Show collider <kbd className="ml-1 text-muted-foreground">Shift+L</kbd></span>
         <Switch
           aria-label="Show collider"
           checked={params.showCollider}
@@ -431,7 +433,7 @@ function WorldDisplay({
       </label>
       <label className="block">
         Exposure · {params.exposure > 0 ? "+" : ""}
-        {params.exposure.toFixed(1)} stops (splat only) <kbd className="ml-1 text-muted-foreground">[ ]</kbd>
+        {params.exposure.toFixed(1)} stops (splat only) <kbd className="ml-1 text-muted-foreground">, .</kbd>
         <input
           ref={exposureInput}
           type="range"

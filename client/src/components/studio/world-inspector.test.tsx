@@ -287,8 +287,8 @@ it("reports a failed reference upload and keeps generation disabled", async () =
 });
 
 const lastParams = (ops: SceneOp[][]) => (ops.at(-1)![0] as unknown as { params: WorldParams }).params;
-const press = (key: string, target?: Element) => {
-  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+const press = (key: string, target?: Element, shiftKey = false) => {
+  const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
   if (target) target.addEventListener("keydown", (e) => handleShortcut(e as KeyboardEvent), { once: true });
   if (target) target.dispatchEvent(event);
   else handleShortcut(event);
@@ -398,22 +398,27 @@ it("edits scale and ground offset as set params ops and refuses invalid values",
   expect(screen.getByRole("switch", { name: "Flip upright" })).toBeTruthy();
 });
 
-it("toggles the clip box (K), the collider (L) and exposure ([ ]) through registered shortcuts", () => {
+it("toggles the clip box (K), the collider (Shift L) and exposure (, .) through registered shortcuts", () => {
   const ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", colliderKey: "users/u/c.glb", exposure: 3.5 }));
   press("k");
   expect(lastParams(ops).clip!.size).toEqual({ width: 40, depth: 32, height: 16 });
+  const before = ops.length;
   press("l");
-  expect(lastParams(ops).showCollider).toBe(true);
-  press("]");
-  expect(lastParams(ops).exposure).toBe(4);
   press("[");
+  press("]");
+  expect(ops).toHaveLength(before);
+  press("L", undefined, true);
+  expect(lastParams(ops).showCollider).toBe(true);
+  press(".");
+  expect(lastParams(ops).exposure).toBe(4);
+  press(",");
   expect(lastParams(ops).exposure).toBe(3);
   const count = ops.length;
   press("k", screen.getByLabelText("Scale"));
   expect(ops).toHaveLength(count);
 });
 
-it("lists the world shortcuts in the palette and keeps L off without a collider", () => {
+it("lists the world shortcuts in the palette and keeps Shift L off without a collider", () => {
   let commands: { id: string; key: string }[] = [];
   function Probe() {
     commands = useShortcuts();
@@ -421,8 +426,8 @@ it("lists the world shortcuts in the palette and keeps L off without a collider"
   }
   render(<Probe />);
   const ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", colliderKey: null }));
-  expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual(["[", "]", "k", "l"]);
-  press("l");
+  expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual([",", ".", "k", "shift+l"]);
+  press("L", undefined, true);
   expect(ops).toHaveLength(0);
   cleanup();
   press("k");
