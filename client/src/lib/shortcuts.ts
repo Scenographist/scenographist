@@ -23,6 +23,11 @@ export function registerShortcut(command: Shortcut) {
     (key && snapshot.some((c) => c.key === key))
   )
     throw new Error(`Duplicate shortcut: ${command.key}`);
+  // Punctuation and digits match as typed, without Shift (see shortcutKey),
+  // so a Shift-modified character key could never run.
+  const last = key.split("+").pop() ?? "";
+  if (key.split("+").includes("shift") && last.length === 1 && last.toLowerCase() === last.toUpperCase())
+    throw new Error(`Unreachable shortcut: ${command.key}`);
   registry.set(command.id, { ...command, key });
   publish();
   return () => {
@@ -45,6 +50,34 @@ export function useShortcut(command: Shortcut) {
     [command.id, command.key, command.label, command.run, command.enabled, command.group],
   );
 }
+/**
+ * The registry key for a key event: [mod+][shift+]key.
+ *
+ * A single character that is not a letter (punctuation, digits) is matched as
+ * the character the layout produced. Shift, and AltGr (which Windows reports as
+ * Ctrl+Alt), are how many layouts type it: = is Shift+0 on German keyboards,
+ * . is Shift+; on French AZERTY, digits need Shift on AZERTY and [ ] need AltGr
+ * on German keyboards. Letters keep their modifiers, so Shift+A and ⌘A stay
+ * distinct from A.
+ */
+export function shortcutKey(
+  e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
+    getModifierState?: (key: string) => boolean;
+  },
+) {
+  // A letter has an upper and a lower case; punctuation and digits do not.
+  const character = e.key.length === 1 && e.key.toLowerCase() === e.key.toUpperCase();
+  // Browsers report AltGr through getModifierState; Ctrl+Alt stands in for it
+  // only where that is unavailable, so a real Ctrl+Alt+1 stays mod+1.
+  const altGraph = e.getModifierState
+    ? e.getModifierState("AltGraph")
+    : e.ctrlKey && e.altKey && !e.metaKey;
+  return [
+    ...((e.metaKey || e.ctrlKey) && !(character && altGraph) ? ["mod"] : []),
+    ...(e.shiftKey && !character ? ["shift"] : []),
+    e.key.toLowerCase(),
+  ].join("+");
+}
 export function handleShortcut(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || e.repeat) return;
   // A key event can target window or document, which have no closest().
@@ -59,11 +92,7 @@ export function handleShortcut(e: KeyboardEvent) {
     target?.closest?.(
       "[role=slider],[role=radio],[role=radiogroup],[role=tab],[role=tablist],[role=option],[role=listbox],[role=menuitem],[role=menu],[role=gridcell],[role=grid],[role=treeitem],[role=spinbutton],[aria-roledescription=sortable]",
     );
-  const key = [
-    ...(e.metaKey || e.ctrlKey ? ["mod"] : []),
-    ...(e.shiftKey ? ["shift"] : []),
-    e.key.toLowerCase(),
-  ].join("+");
+  const key = shortcutKey(e);
   const match = snapshot.find(
     (c) =>
       !!c.key &&

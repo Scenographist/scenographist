@@ -1,0 +1,92 @@
+import { afterEach, beforeAll, afterAll, expect, it } from "vitest";
+import { handleShortcut, registerShortcut, shortcutKey } from "./shortcuts";
+
+const ev = (key: string, mods: Partial<Record<"shiftKey" | "ctrlKey" | "altKey" | "metaKey", boolean>> & { altGraph?: boolean } = {}) => {
+  const { altGraph, ...rest } = mods;
+  const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...rest });
+  if (altGraph) Object.defineProperty(e, "getModifierState", { value: (k: string) => k === "AltGraph" });
+  return e;
+};
+
+let off: (() => void)[] = [];
+const ran: string[] = [];
+const add = (id: string, key: string) => off.push(registerShortcut({ id, label: id, key, run: () => void ran.push(id) }));
+beforeAll(() => window.addEventListener("keydown", handleShortcut));
+afterAll(() => window.removeEventListener("keydown", handleShortcut));
+afterEach(() => {
+  off.forEach((fn) => fn());
+  off = [];
+  ran.length = 0;
+});
+
+it("keeps modifiers on letters and named keys", () => {
+  expect(shortcutKey(ev("a"))).toBe("a");
+  expect(shortcutKey(ev("A", { shiftKey: true }))).toBe("shift+a");
+  expect(shortcutKey(ev("a", { metaKey: true }))).toBe("mod+a");
+  expect(shortcutKey(ev("a", { ctrlKey: true }))).toBe("mod+a");
+  expect(shortcutKey(ev("E", { metaKey: true, shiftKey: true }))).toBe("mod+shift+e");
+  expect(shortcutKey(ev("Enter", { metaKey: true }))).toBe("mod+enter");
+  expect(shortcutKey(ev("ArrowDown", { shiftKey: true }))).toBe("shift+arrowdown");
+  // Letters outside A–Z keep Shift too.
+  expect(shortcutKey(ev("É", { shiftKey: true }))).toBe("shift+é");
+});
+
+it("matches punctuation and digits as typed, whatever Shift or AltGr the layout needs", () => {
+  // German QWERTZ: = is Shift+0; [ and ] are AltGr+8 / AltGr+9 (Ctrl+Alt on Windows).
+  expect(shortcutKey(ev("=", { shiftKey: true }))).toBe("=");
+  expect(shortcutKey(ev("[", { ctrlKey: true, altKey: true, altGraph: true }))).toBe("[");
+  // Without a getModifierState, Ctrl+Alt is taken as AltGr.
+  expect(shortcutKey({ key: "[", ctrlKey: true, altKey: true, metaKey: false, shiftKey: false })).toBe("[");
+  expect(shortcutKey(ev("]", { altGraph: true }))).toBe("]");
+  // French AZERTY: . is Shift+; and the digit row needs Shift.
+  expect(shortcutKey(ev(".", { shiftKey: true }))).toBe(".");
+  expect(shortcutKey(ev("2", { shiftKey: true }))).toBe("2");
+  // Ctrl or ⌘ with a digit, without AltGr, is still a mod shortcut.
+  expect(shortcutKey(ev("1", { ctrlKey: true }))).toBe("mod+1");
+  expect(shortcutKey(ev("1", { metaKey: true }))).toBe("mod+1");
+  // A real Ctrl+Alt (no AltGr) keeps mod, so it does not run a bare key.
+  expect(shortcutKey(ev("1", { ctrlKey: true, altKey: true }))).toBe("mod+1");
+});
+
+it("runs the registered command from German and French layout key events", () => {
+  add("explode-less", "-");
+  add("explode-more", "=");
+  add("exposure-down", ",");
+  add("exposure-up", ".");
+  add("lens-shorter", "[");
+  add("lens-longer", "]");
+  add("mode-2", "2");
+  add("aspect", "shift+a");
+  add("approve", "a");
+  window.dispatchEvent(ev("=", { shiftKey: true })); // German Shift+0
+  window.dispatchEvent(ev(".", { shiftKey: true })); // AZERTY Shift+;
+  window.dispatchEvent(ev("[", { ctrlKey: true, altKey: true, altGraph: true })); // German AltGr+8 on Windows
+  window.dispatchEvent(ev("]", { altGraph: true })); // AltGr reported by the browser
+  window.dispatchEvent(ev("2", { shiftKey: true })); // AZERTY Shift+é
+  window.dispatchEvent(ev("-")); // unshifted on US, UK, QWERTZ and AZERTY
+  window.dispatchEvent(ev(","));
+  expect(ran).toEqual(["explode-more", "exposure-up", "lens-shorter", "lens-longer", "mode-2", "explode-less", "exposure-down"]);
+  ran.length = 0;
+  window.dispatchEvent(ev("A", { shiftKey: true }));
+  window.dispatchEvent(ev("a"));
+  expect(ran).toEqual(["aspect", "approve"]);
+});
+
+it("still ignores punctuation typed into a field, but not mod shortcuts", () => {
+  add("exposure-up", ".");
+  add("lens-shorter", "[");
+  add("select-all", "mod+a");
+  const input = document.createElement("input");
+  document.body.append(input);
+  input.dispatchEvent(ev(".", { shiftKey: true }));
+  input.dispatchEvent(ev("[", { ctrlKey: true, altKey: true, altGraph: true }));
+  expect(ran).toEqual([]);
+  input.dispatchEvent(ev("a", { ctrlKey: true }));
+  expect(ran).toEqual(["select-all"]);
+  input.remove();
+});
+
+it("refuses a Shift-modified punctuation or digit key, which could never run", () => {
+  for (const key of ["shift+1", "shift+=", "mod+shift+["]) expect(() => add(key, key)).toThrow(/Unreachable shortcut/);
+  expect(() => add("ok", "shift+a")).not.toThrow();
+});
