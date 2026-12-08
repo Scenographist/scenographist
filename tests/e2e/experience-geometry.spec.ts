@@ -17,12 +17,15 @@ test("executes portable experiential geometry in Chromium without a scene-schema
   const prefix = "/@fs" + fileURLToPath(new URL("../../", import.meta.url));
   const result = await page.evaluate(async (prefix) => {
     const load = (url: string) => import(url);
-    const [exhibition, journeys, av, sceneModule, fixture] = await Promise.all([
+    const [exhibition, journeys, av, sceneModule, fixture, analysis, handoff, assembly] = await Promise.all([
       load(prefix + "shared/lens/experience/exhibition.ts"),
       load(prefix + "shared/lens/experience/journeys.ts"),
       load(prefix + "shared/lens/experience/audiovisual.ts"),
       load(prefix + "shared/scene.ts"),
       load(prefix + "tests/fixtures/experience/exhibition.json"),
+      load(prefix + "shared/lens/experience/analysis.ts"),
+      load(prefix + "shared/lens/experience/handoff.ts"),
+      load(prefix + "tests/fixtures/experience/material-assembly.ts"),
     ]);
     const sample = fixture.default,
       scene = sceneModule.sceneSchema.parse(sample.scene),
@@ -30,7 +33,15 @@ test("executes portable experiential geometry in Chromium without a scene-schema
     const a = exhibition.analyzeExhibition(sample.plan, scene, sample.options),
       j = journeys.analyzeJourneys(sample.plan, scene);
     const p = av.projectionGeometry(sample.av.projection);
+    const materialCase=assembly.materialAssembly(), materialBefore=JSON.stringify(materialCase);
+    const materialRows=analysis.analyzeExperience(materialCase.p,materialCase.s).equipment;
+    const files=handoff.experienceHandoff(materialCase.p,materialCase.s);
     return {
+      materialKeys:materialRows.map((r:any)=>r.material),
+      materialAssignments:materialRows.map((r:any)=>r.materialAssignment),
+      handoffFiles:Object.keys(files).length,
+      materialProvenance:files["material-assignments.csv"].includes("visual only"),
+      materialSourceUnchanged:materialBefore===JSON.stringify(materialCase),
       area: a.utilization.allocatedAreaM2,
       inside: a.stands[0].withinVenue,
       routeInside: a.routes[0].withinVenue,
@@ -43,6 +54,11 @@ test("executes portable experiential geometry in Chromium without a scene-schema
   }, prefix);
   expect(reloads, "Loading portable modules must not restart the document").toEqual([]);
   expect(result).toEqual({
+    materialKeys:["panel-finish","panel-finish","root-wood",null],
+    materialAssignments:["explicit","inherited","inherited","unassigned"],
+    handoffFiles:8,
+    materialProvenance:true,
+    materialSourceUnchanged:true,
     area: 20,
     inside: false,
     routeInside: false,
