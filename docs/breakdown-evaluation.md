@@ -158,3 +158,11 @@ before the responsive fix, then passed within the 390 px viewport. Close-save,
 failed reopening, cached-quote bypass, draft-write conflict and blank attribution
 regressions were reproduced before their fixes. Actual application captures were
 inspected; no private artboard exports are published.
+
+The first full PR browser run passed the brief cases but failed at the final
+WebGL renderer-metadata read in the combined Draco/ETC1S lifecycle test, after its
+render and three reload/disposal checks. The test now records the actual active
+renderer before asset assignment, explicitly labels that observation point, and
+retains every render/reload/error/disposal assertion and the existing timeouts.
+All five decoder cases pass locally (30.3 s). This is a test-diagnostic ordering
+repair, not a production decoder change or a physical-device performance claim.
