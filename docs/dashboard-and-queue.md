@@ -56,12 +56,34 @@ Endpoints:
 - A scene row shows counts by status, combined progress and total cost. It
   expands to one row per job: object, kind, quality, provider, status,
   duration, cost and triangle count ("not yet measured" for a finished job
-  dress has not measured). Superseded jobs are struck through.
-- The flat table has the columns ID, scene, mode, status and created.
-- Empty, loading, error and "not available yet" states are shown as such; a
-  running job shows its status, a failed one its reason and a Retry button.
-- A job opens a side panel with its request, console, outputs and provenance.
-- Retry and "Retry all failed" ask for confirmation with the cost line first.
+  dress has not measured). Superseded jobs fold behind one "<n> superseded
+  jobs" toggle per scene and are struck through when shown.
+- The flat table has the columns ID, scene, mode, status and created. A failed
+  row shows its reason.
+- The filter bar stays in both views. The flat table filters by scene and
+  status on the client; provider and kind are tree filters and are disabled in
+  flat. A count line reads "<shown> of <total> jobs", and "Clear filters" shows
+  while any filter is set.
+- Empty ("Go to the dashboard"), filtered-empty ("No jobs match these
+  filters."), loading ("Loading queue · filters kept"), error (with Retry in
+  both views) and "not available yet" states are shown as such; a running job
+  shows its status, a failed one its reason and a Retry button.
+- A job opens a side panel with its status, reason, facts, and Request JSON /
+  Logs / Outputs tabs (Copy JSON falls back to "Clipboard denied · the JSON is
+  selectable"). Credits are platform estimates; provider USD cost, settled
+  billing and provider gates read "unavailable" because the API does not
+  return them.
+- Retry, "Retry all failed" and the toolbar "Retry all eligible · n" ask for
+  confirmation with the cost line first. Only failed, non-superseded jobs are
+  eligible, matching the API. While a provider or kind filter is set, the
+  group retries post each shown job to `POST /api/jobs/:id/retry` instead of
+  the scene's retry-failed route, which would also retry the hidden jobs the
+  estimate does not cover.
+- Keys while `/queue` is mounted (registered in `client/src/lib/shortcuts.ts`,
+  ignored while typing): T tree/flat, X clear filters, R retry the open or
+  selected job (or reload after a load error), Shift+R retry all eligible,
+  1/2/3 detail tabs, arrow keys move between rows and expand or collapse
+  scenes and superseded groups, Enter opens the selected row.
 - The tree polls only while a job is queued or running.
 
 Endpoints:
