@@ -49,10 +49,17 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   test.setTimeout(sample.file === 'draco-etc1s.glb' ? 240_000 : 120_000);
   const renderWait = sample.file === 'draco-etc1s.glb' ? 90_000 : 15_000;
   const started = performance.now(), timings: { stage: string; elapsedMs: number }[] = [];
+  // Stages go to the CI log as they finish, so a timeout still shows where the
+  // time went (the findings attachment is only written at the end).
+  const stage = (name: string) => {
+    timings.push({ stage: name, elapsedMs: performance.now() - started });
+    console.log(`decoder stage ${sample.file}: ${name} at ${Math.round(performance.now() - started)} ms`);
+  };
   const fixtures = await setup(context), filled = await fixtures.scene(sample.name, true), empty = await fixtures.scene('Empty switch target');
   const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
   expect(hash(data)).toBe(sample.sha256);
   const asset = await upload(context, data);
+  stage('uploaded');
   const errors: string[] = [], external: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (message) => { if (message.type() === 'error' && /THREE.WebGLProgram|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text()); });
@@ -80,6 +87,10 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   // actual active renderer before submitting the heavy texture/mesh workload;
   // keep all decoded-triangle and three reload/disposal assertions below.
   const renderer = await rendererInfo(page);
+  const compressed = await page.getByLabel('Scene viewport').locator('canvas').first().evaluate((canvas) =>
+    ((canvas as HTMLCanvasElement).getContext('webgl2')?.getSupportedExtensions() ?? []).filter((e) => /compressed_texture/.test(e)));
+  console.log(`decoder renderer ${sample.file}: ${JSON.stringify({ ...renderer, compressed })}`);
+  stage('studio open');
   await assign(context, filled.id, asset);
   // The actual rendered asset has more triangles than the 12-triangle fallback.
   const doc = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
@@ -93,9 +104,10 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   }).toBe(asset);
   const stats = page.getByLabel('Scene viewport').getByText(/fps/).first();
   if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: renderWait }).toBeGreaterThanOrEqual(triangles);
+  stage('initial triangles counted');
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
-  timings.push({ stage: 'initial asset rendered', elapsedMs: performance.now() - started });
+  stage('initial asset rendered');
   await page.getByLabel('Scene viewport').locator('canvas').hover();
   await page.mouse.wheel(0, -650);
   await info.attach(`${sample.file}-render`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -104,12 +116,14 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     await switchScene(page, empty);
     await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.workers)).toBe(0);
     await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.images)).toBe(0);
+    stage(`reload ${cycle + 1} released`);
     await switchScene(page, filled);
     await expect(stats).toBeVisible();
     if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(completed);
+    stage(`reload ${cycle + 1} decoded`);
     if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: renderWait }).toBeGreaterThanOrEqual(triangles);
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
-    timings.push({ stage: `reload ${cycle + 1} rendered`, elapsedMs: performance.now() - started });
+    stage(`reload ${cycle + 1} rendered`);
   }
   await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer, rendererObservedAt: 'before asset assignment', timings, errors, external }), contentType: 'application/json' });
   expect(errors).toEqual([]); expect(external).toEqual([]);
