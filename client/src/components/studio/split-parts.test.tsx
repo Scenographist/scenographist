@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SceneObject } from "@shared/scene";
 import { SplitParts, type SplitEstimate, type SplitJob } from "./split-parts";
 
-const object = { id: "chair", name: "Chair", kind: "platform", asset: "users/u/models/a.glb" } as SceneObject;
+const object = {
+  id: "chair",
+  name: "Chair",
+  kind: "platform",
+  asset: "users/u/models/a.glb",
+} as SceneObject;
 const estimate = (over: Partial<SplitEstimate> = {}): SplitEstimate => ({
   provider: "tripo",
   unavailable: null,
@@ -43,34 +54,156 @@ afterEach(() => {
 
 describe("Split into parts", () => {
   it("shows the cost before the run and sends the chosen detail", async () => {
-    const calls = mount(estimate(), [[], [{ id: "j1", status: "running", progress: 10, error: null }]]);
+    const calls = mount(estimate(), [
+      [],
+      [{ id: "j1", status: "running", progress: 10, error: null }],
+    ]);
     expect(await screen.findByText("Estimate · 3 credits")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Split detail"), { target: { value: "detailed" } });
+    fireEvent.change(screen.getByLabelText("Split detail"), {
+      target: { value: "detailed" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Split into parts" }));
-    await waitFor(() => expect(screen.getByTestId("split-running").textContent).toContain("10%"));
-    expect(calls[0]).toEqual({ url: "/api/scenes/s1/objects/chair/split", body: { granularity: "detailed" } });
+    await waitFor(() =>
+      expect(screen.getByTestId("split-running").textContent).toContain("10%"),
+    );
+    expect(calls[0]).toEqual({
+      url: "/api/scenes/s1/objects/chair/split",
+      body: { granularity: "detailed" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Cancel split" }));
-    await waitFor(() => expect(calls[1].url).toBe("/api/scenes/s1/objects/chair/split/j1/cancel"));
+    await waitFor(() =>
+      expect(calls[1].url).toBe("/api/scenes/s1/objects/chair/split/j1/cancel"),
+    );
   });
 
   it("disables the run and says why when no price or no model exists", async () => {
-    mount(estimate({ price: null, unavailable: "Split into parts has no price recorded yet, so it cannot run" }), [[]]);
+    mount(
+      estimate({
+        price: null,
+        unavailable:
+          "Split into parts has no price recorded yet, so it cannot run",
+      }),
+      [[]],
+    );
     expect(await screen.findByText(/no price recorded/)).toBeTruthy();
-    expect(screen.getByText("Estimate unavailable · no price configured")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Split into parts" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      screen.getByText("Estimate unavailable · no price configured"),
+    ).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Split into parts",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
     cleanup();
     mount(estimate({ hasModel: false }), [[]]);
     expect(await screen.findByText(/Dress this object/)).toBeTruthy();
   });
 
   it("offers Retry after a provider failure but not after a cancel", async () => {
-    const calls = mount(estimate(), [[{ id: "j1", status: "failed", progress: 0, error: "Tripo task failed" }]]);
-    expect((await screen.findByTestId("split-failed")).textContent).toContain("Tripo task failed");
+    const calls = mount(estimate(), [
+      [{ id: "j1", status: "failed", progress: 0, error: "Tripo task failed" }],
+    ]);
+    expect((await screen.findByTestId("split-failed")).textContent).toContain(
+      "Tripo task failed",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Retry split" }));
     await waitFor(() => expect(calls[0].url).toBe("/api/jobs/j1/retry"));
     cleanup();
-    mount(estimate(), [[{ id: "j2", status: "failed", progress: 0, error: "Cancelled" }]]);
+    mount(estimate(), [
+      [{ id: "j2", status: "failed", progress: 0, error: "Cancelled" }],
+    ]);
     await screen.findByTestId("split-failed");
     expect(screen.queryByRole("button", { name: "Retry split" })).toBeNull();
   });
+});
+
+it("shows failed configuration and retries without hiding the workflow", async () => {
+  let failed = true;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+    String(input).endsWith("/estimate")
+      ? failed
+        ? Response.json({ error: "Quote service unavailable" }, { status: 503 })
+        : Response.json(estimate())
+      : Response.json({ jobs: [] }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SplitParts sceneId="s1" object={object} disabled={false} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveProperty(
+    "textContent",
+    "Quote service unavailable",
+  );
+  failed = false;
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry split configuration" }),
+  );
+  expect(await screen.findByText("Estimate · 3 credits")).toBeTruthy();
+});
+it("retains detail and recovers from a rejected network request", async () => {
+  let fail = true;
+  const bodies: unknown[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "POST") {
+      bodies.push(JSON.parse(String(init.body)));
+      if (fail) throw new Error("Connection interrupted");
+      return Response.json({}, { status: 202 });
+    }
+    return Response.json(
+      String(input).endsWith("/estimate") ? estimate() : { jobs: [] },
+    );
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SplitParts sceneId="s1" object={object} disabled={false} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText("Estimate · 3 credits");
+  fireEvent.change(screen.getByLabelText("Split detail"), {
+    target: { value: "detailed" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Split into parts" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Connection interrupted",
+  );
+  expect(
+    (screen.getByLabelText("Split detail") as HTMLSelectElement).value,
+  ).toBe("detailed");
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Split into parts" }));
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies).toEqual([
+    { granularity: "detailed" },
+    { granularity: "detailed" },
+  ]);
+});
+it("ignores an old object estimate after selection changes", async () => {
+  let resolve!: (response: Response) => void;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.includes("/chair/split/estimate"))
+      return new Promise<Response>((r) => {
+        resolve = r;
+      });
+    return Response.json(url.endsWith("/estimate") ? estimate() : { jobs: [] });
+  });
+  const client = new QueryClient(),
+    ui = (target: SceneObject) => (
+      <QueryClientProvider client={client}>
+        <SplitParts sceneId="s1" object={target} disabled={false} />
+      </QueryClientProvider>
+    );
+  const mounted = render(ui(object));
+  await waitFor(() => expect(resolve).toBeTypeOf("function"));
+  mounted.rerender(ui({ ...object, id: "table" }));
+  await screen.findByText("Estimate · 3 credits");
+  resolve(
+    Response.json(estimate({ price: { credits: 99, usd: 1.98, minutes: 2 } })),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Estimate · 99 credits")).toBeNull(),
+  );
 });
