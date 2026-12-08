@@ -28,6 +28,7 @@ import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
+import LandingPage from "@/pages/landing";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -72,6 +73,10 @@ function Router() {
     <ErrorBoundary>
       <Switch>
         <Route path="/">
+          <Redirect to="/dashboard" />
+        </Route>
+        {/* Signed in, the public landing and login routes go to the dashboard. */}
+        <Route path="/login">
           <Redirect to="/dashboard" />
         </Route>
         <Route path="/dashboard" component={Dashboard} />
@@ -239,6 +244,10 @@ function AppContent() {
   }
 
   if (!isAuthenticated) {
+    // Signed-out visitors see the public landing at "/" (Landing v3). "/login"
+    // and every other path keep the existing sign-in form, so deep links still
+    // land on login as before.
+    if (location === "/") return <LandingPage />;
     return <LoginPage />;
   }
 
