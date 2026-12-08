@@ -155,6 +155,9 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
   if (old.status === "queued" || old.status === "running")
     throw new ApiError(409, "Job is still running");
+  // #159: only an interrupted job is retried among the stopped statuses.
+  if (old.status === "blocked" || old.status === "cancelled")
+    throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
   const next = await insertJob(env, {
@@ -175,6 +178,48 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     .bind(next.id, now(), old.id, userId)
     .run();
   return next;
+}
+
+export const DEFAULT_CANCEL_REASON = "Cancelled by the owner";
+
+/**
+ * #159: owner-only cancel of a queued or running job. Idempotent: a cancelled
+ * job answers with its current state. A finished job answers 409. The queue
+ * consumer and the job's Durable Object only act on queued or running rows,
+ * so a cancelled row is skipped from then on. A job no provider accepted
+ * (no provider_job_id) never started: its recorded quote is released
+ * (cost_credits = NULL), so usage never counts work that did not run.
+ */
+export async function cancelJob(
+  env: Env,
+  userId: string,
+  jobId: string,
+  reason: string = DEFAULT_CANCEL_REASON,
+) {
+  const row = await jobRow(env, userId, jobId);
+  if (row.status === "cancelled") return toJob(row);
+  if (row.status !== "queued" && row.status !== "running")
+    throw new ApiError(409, `A ${row.status} job cannot be cancelled`);
+  const time = now();
+  const result = await env.DB.prepare(
+    `UPDATE generation_jobs SET status = 'cancelled', status_reason = ?, finished_at = ?, updated_at = ?,
+       cost_credits = CASE WHEN provider_job_id IS NULL THEN NULL ELSE cost_credits END
+     WHERE id = ? AND user_id = ? AND status IN ('queued','running')`,
+  )
+    .bind(reason, time, time, jobId, userId)
+    .run();
+  if (!result.meta.changes) {
+    // The job finished, or another cancel won, between the read and the write.
+    const current = await jobRow(env, userId, jobId);
+    if (current.status === "cancelled") return toJob(current);
+    throw new ApiError(409, `A ${current.status} job cannot be cancelled`);
+  }
+  // Stop the poller, the enqueue recovery and the provider task, best effort;
+  // the row is already cancelled, so nothing can run or settle it again.
+  await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId))
+    .fetch("https://do/cancel", { method: "POST" })
+    .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+  return getJob(env, userId, jobId);
 }
 
 /** Candidates strip size: the latest four results per object. */

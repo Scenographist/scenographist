@@ -31,10 +31,16 @@ import { cn } from "@/lib/utils";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
 
-const statuses = ["queued", "running", "succeeded", "failed"] as const;
+const statuses = ["queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"] as const;
+/** #159: statuses that stop a job with a reason rather than an error. */
+const stopped = new Set(["blocked", "interrupted", "cancelled"]);
+const intent = (status: string) =>
+  status === "failed" ? "error" : status === "running" ? "working" : status === "blocked" || status === "interrupted" ? "warning" : "neutral";
 function JobStatus({ status }: { status: string }) {
-  return <StatusLabel intent={status === "failed" ? "error" : status === "running" ? "working" : "neutral"}>{status}</StatusLabel>;
+  return <StatusLabel intent={intent(status)}>{status}</StatusLabel>;
 }
+/** The API cancels a queued or running job only. */
+const cancellable = (status: string | null) => status === "queued" || status === "running";
 export function formatDuration(ms: number | null) {
   if (ms === null) return "—";
   const s = Math.round(ms / 1000);
@@ -46,15 +52,19 @@ interface FlatRow {
   mode: string | null;
   status: string;
   error?: string | null;
+  reason?: string | null;
   createdAt: string;
   sceneId: string | null;
   sceneTitle: string | null;
 }
-type Confirm = { title: string; cost: number | null; run: () => Promise<void> } | null;
+type Confirm =
+  | { action: "retry"; title: string; cost: number | null; run: () => Promise<void> }
+  | { action: "cancel"; title: string; run: () => Promise<void> }
+  | null;
 type Filters = { scene: string; status: string; provider: string; kind: string };
 const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
-/** What the API retries: a failed job that no newer job has replaced. */
-const retryable = (j: JobChild) => j.status === "failed" && !j.superseded;
+/** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
+const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !j.superseded;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
@@ -155,6 +165,7 @@ function SceneRow({
                 <TableCell>
                   <JobStatus status={j.status} />
                   {j.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{j.error ?? "The provider gave no reason."}</p>}
+                  {stopped.has(j.status) && <p className="text-muted-foreground whitespace-normal font-sans">{j.reason ?? "No reason recorded."}</p>}
                 </TableCell>
                 <TableCell>{formatDuration(j.durationMs)}</TableCell>
                 <TableCell>{credits(j.cost)}</TableCell>
@@ -211,6 +222,7 @@ function SceneRow({
 interface JobSummary {
   status: string;
   error: string | null;
+  reason?: string | null;
   job: JobChild | null;
   createdAt: string | null;
 }
@@ -220,11 +232,13 @@ function JobPanel({
   known,
   onClose,
   onRetry,
+  onCancel,
 }: {
   id: string | null;
   known: JobSummary | null;
   onClose: () => void;
   onRetry: (job: JobChild) => void;
+  onCancel: (id: string, label: string) => void;
 }) {
   const detail = useQuery<JobDetail>({ queryKey: [`/api/generate/jobs/${id}/detail`], enabled: !!id, staleTime: 0 });
   const d = detail.data;
@@ -246,6 +260,7 @@ function JobPanel({
   const job = known?.job ?? null;
   const status = job?.status ?? (known?.status || null);
   const reason = job ? job.error : (known?.error ?? null);
+  const stopReason = job ? (job.reason ?? null) : (known?.reason ?? null);
   const json = d ? (JSON.stringify(d.request, null, 2) ?? "null") : "";
   const copyJson = async () => {
     try {
@@ -280,6 +295,11 @@ function JobPanel({
             {reason ?? "The provider gave no reason."}
           </p>
         )}
+        {status && stopped.has(status) && (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="job-reason">
+            {stopReason ?? "No reason recorded."}
+          </p>
+        )}
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" aria-label="Job facts">
           {facts.map(([k, v]) => (
             <div key={k} className="contents">
@@ -294,11 +314,18 @@ function JobPanel({
             <Button size="sm" variant="outline" onClick={() => onRetry(job)} aria-keyshortcuts="R">
               Retry <kbd className="ml-2 text-[10px] text-muted-foreground">R</kbd>
             </Button>
-          ) : status === "failed" ? (
+          ) : status === "failed" || status === "interrupted" ? (
             <p className="text-xs text-muted-foreground">
               {job?.superseded ? "Already replaced by a newer job." : "Retry from the tree view, where the queue knows whether this job is retryable."}
             </p>
+          ) : status === "blocked" || status === "cancelled" ? (
+            <p className="text-xs text-muted-foreground">A {status} job cannot be retried.</p>
           ) : null}
+          {id && cancellable(status) && (
+            <Button size="sm" variant="outline" onClick={() => onCancel(id, job?.objectName ?? id.slice(0, 8))}>
+              Cancel job
+            </Button>
+          )}
         </div>
         {detail.isLoading ? (
           <Skeleton className="h-40 w-full mt-4" />
@@ -424,6 +451,7 @@ export default function RenderQueue() {
   const retryJob = useCallback(
     (j: JobChild) =>
       setConfirm({
+        action: "retry",
         title: `Retry ${j.objectName ?? j.id.slice(0, 8)}`,
         cost: j.retryCost,
         run: async () => {
@@ -442,6 +470,7 @@ export default function RenderQueue() {
     (groups: JobSceneGroup[], title: string) => {
       const jobs = groups.flatMap((g) => g.jobs.filter(retryable));
       setConfirm({
+        action: "retry",
         title,
         cost: sumCosts(jobs),
         run: async () => {
@@ -473,6 +502,23 @@ export default function RenderQueue() {
       });
     },
     [client, partial],
+  );
+  const cancelJob = useCallback(
+    (id: string, label: string) =>
+      setConfirm({
+        action: "cancel",
+        title: `Cancel ${label}?`,
+        run: async () => {
+          try {
+            await apiRequest("POST", `/api/jobs/${id}/cancel`, {});
+          } finally {
+            await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+            await client.invalidateQueries({ queryKey: ["/api/generate/jobs"] });
+            await client.invalidateQueries({ queryKey: [`/api/generate/jobs/${id}/detail`] });
+          }
+        },
+      }),
+    [client],
   );
   const retryScene = useCallback(
     (g: JobSceneGroup) => {
@@ -607,6 +653,7 @@ export default function RenderQueue() {
       job,
       status: job?.status ?? row?.status ?? "",
       error: job?.error ?? row?.error ?? null,
+      reason: job?.reason ?? row?.reason ?? null,
       createdAt: job?.createdAt ?? row?.createdAt ?? null,
     };
   }, [open, jobsById, flat.data]);
@@ -684,7 +731,7 @@ export default function RenderQueue() {
                 Retry all eligible · {eligible.length} <kbd className="ml-2 text-[10px] text-muted-foreground">⇧R</kbd>
               </Button>
               <span id="retry-all-why" className="text-[11px] text-muted-foreground">
-                {eligible.length ? "Failed jobs not yet replaced by a newer job" : "No failed jobs to retry"}
+                {eligible.length ? "Failed or interrupted jobs not yet replaced by a newer job" : "No failed jobs to retry"}
               </span>
             </span>
           )}
@@ -757,6 +804,7 @@ export default function RenderQueue() {
                   <TableCell>
                     <JobStatus status={r.status} />
                     {r.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{r.error ?? "The provider gave no reason."}</p>}
+                    {stopped.has(r.status) && <p className="text-muted-foreground whitespace-normal font-sans">{r.reason ?? "No reason recorded."}</p>}
                   </TableCell>
                   <TableCell>{new Date(r.createdAt).toLocaleString()}</TableCell>
                 </TableRow>
@@ -765,27 +813,34 @@ export default function RenderQueue() {
           </Table>
         )}
       </div>
-      <JobPanel id={open} known={known} onClose={() => setOpen(null)} onRetry={retryJob} />
+      <JobPanel id={open} known={known} onClose={() => setOpen(null)} onRetry={retryJob} onCancel={cancelJob} />
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div>
-                {confirm?.cost === null || confirm?.cost === undefined ? <CostLine /> : <CostLine state="known" amount={confirm.cost} unit="credits" />}
-              </div>
+              {confirm?.action === "cancel" ? (
+                <div>
+                  The job stops and cannot be retried. A job no provider has accepted yet records no credits; a running provider task is stopped where the provider allows it.
+                </div>
+              ) : (
+                <div>
+                  {confirm?.cost === null || confirm?.cost === undefined ? <CostLine /> : <CostLine state="known" amount={confirm.cost} unit="credits" />}
+                </div>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{confirm?.action === "cancel" ? "Keep job" : "Cancel"}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 const c = confirm;
                 setConfirm(null);
-                c?.run().catch((e) => toast({ title: "Retry refused", description: e instanceof Error ? e.message : String(e), variant: "destructive" }));
+                const refused = c?.action === "cancel" ? "Cancel refused" : "Retry refused";
+                c?.run().catch((e) => toast({ title: refused, description: e instanceof Error ? e.message : String(e), variant: "destructive" }));
               }}
             >
-              Retry
+              {confirm?.action === "cancel" ? "Cancel job" : "Retry"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -10,6 +10,8 @@ import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene } from "../services/scene";
 import { tableColumns } from "../lib/schema-probe";
 import { ApiError, notFound } from "../lib/errors";
+import { JOB_STATUSES } from "../../shared/dress";
+import { cancelJob, DEFAULT_CANCEL_REASON } from "../services/jobs";
 
 /** #9's retryJob: new row from request_json, superseded_by on the old row, one queue message. */
 export type RetryJob = (env: Env, userId: string, jobId: string) => Promise<{ id: string }>;
@@ -45,11 +47,17 @@ export interface JobRow {
   bbox_width?: number | null;
   bbox_depth?: number | null;
   bbox_height?: number | null;
+  status_reason?: string | null;
 }
+/** #159: statuses that stop a job with a reason. */
+const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
+/** Retried by the queue: failed, and interrupted (#159); never blocked or cancelled. */
+const RETRYABLE = new Set<string>(["failed", "interrupted"]);
+const cancelSchema = z.object({ reason: z.string().trim().min(1).max(200).optional() }).strict();
 const filterSchema = z
   .object({
     scene: z.string().max(100).optional(),
-    status: z.enum(["queued", "running", "succeeded", "failed"]).optional(),
+    status: z.enum(JOB_STATUSES).optional(),
     provider: z.string().max(100).optional(),
     kind: z.string().max(100).optional(),
     cursor: z.string().regex(/^\d+$/).optional(),
@@ -65,7 +73,7 @@ export function duration(row: Pick<JobRow, "status" | "started_at" | "finished_a
   return Number.isNaN(end) ? null : end - start;
 }
 function childProgress(j: JobChild) {
-  if (j.status === "succeeded" || j.status === "failed") return 1;
+  if (j.status !== "queued" && j.status !== "running") return 1;
   if (j.status === "running") {
     // #9 may store progress as 0–1 or as a percentage.
     const p = j.progress ?? 0;
@@ -109,12 +117,13 @@ export function createJobRoutes(services: JobServices = {}) {
       progress: row.progress ?? null,
       durationMs: duration(row),
       cost: row.cost_credits ?? null,
-      retryCost: row.status === "failed" && services.estimate ? await services.estimate(env, row) : null,
+      retryCost: RETRYABLE.has(row.status) && services.estimate ? await services.estimate(env, row) : null,
       superseded: !!row.superseded_by,
       supersededBy: row.superseded_by ?? null,
       error: row.error,
       createdAt: row.created_at,
       triangleCount: row.triangle_count ?? null,
+      ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
     };
   }
   async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {
@@ -194,7 +203,7 @@ export function createJobRoutes(services: JobServices = {}) {
     if (!services.retry || !(await columns(c.env)).grouped)
       throw new ApiError(503, "Retry is unavailable until per-object jobs (#9) are deployed");
     const { results } = await c.env.DB.prepare(
-      "SELECT id FROM generation_jobs WHERE user_id=? AND scene_id=? AND status='failed' AND superseded_by IS NULL ORDER BY created_at",
+      "SELECT id FROM generation_jobs WHERE user_id=? AND scene_id=? AND status IN ('failed','interrupted') AND superseded_by IS NULL ORDER BY created_at",
     )
       .bind(userId, sceneId)
       .all<{ id: string }>();
@@ -213,6 +222,25 @@ export function createJobRoutes(services: JobServices = {}) {
       }
     }
     return c.json({ retried, jobs: created, skipped });
+  });
+  /**
+   * #159: owner-only, idempotent cancel of a queued or running generation
+   * job. Another user's job is 404; a finished job is 409; a second cancel
+   * answers with the same cancelled state.
+   */
+  jobs.post("/api/jobs/:id/cancel", async (c) => {
+    let body: unknown = {};
+    const text = await c.req.text();
+    if (text.trim()) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        throw new ApiError(400, "Invalid JSON");
+      }
+    }
+    const parsed = cancelSchema.safeParse(body);
+    if (!parsed.success) throw new ApiError(400, "Invalid cancel request", parsed.error.flatten());
+    return c.json(await cancelJob(c.env, c.get("userId"), c.req.param("id"), parsed.data.reason ?? DEFAULT_CANCEL_REASON));
   });
   jobs.get("/api/generate/jobs/:id/detail", async (c) => {
     const row = await c.env.DB.prepare("SELECT * FROM generation_jobs WHERE id=? AND user_id=?")
@@ -247,7 +275,9 @@ export function createJobRoutes(services: JobServices = {}) {
       timeline: [
         { label: "Created", at: row.created_at },
         { label: "Started", at: row.started_at ?? null, detail: row.provider_job_id ? `Provider job ${row.provider_job_id}` : null },
-        { label: row.status === "failed" ? "Failed" : row.status === "succeeded" ? "Finished" : "Status", at: row.finished_at ?? (row.status === "succeeded" || row.status === "failed" ? row.updated_at : null), detail: row.status === "failed" ? row.error : row.status },
+        STOPPED.has(row.status)
+          ? { label: row.status[0].toUpperCase() + row.status.slice(1), at: row.finished_at ?? row.updated_at, detail: row.status_reason ?? null }
+          : { label: row.status === "failed" ? "Failed" : row.status === "succeeded" ? "Finished" : "Status", at: row.finished_at ?? (row.status === "succeeded" || row.status === "failed" ? row.updated_at : null), detail: row.status === "failed" ? row.error : row.status },
       ].sort((a, b) => (a.at ?? "9999").localeCompare(b.at ?? "9999")),
       outputs: keys
         .filter((k) => k.startsWith(`users/${row.user_id}/`))
