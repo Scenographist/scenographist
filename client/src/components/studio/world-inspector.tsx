@@ -11,6 +11,7 @@ import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import type { GenerationJob } from "@shared/dress";
 import {
   BAKED_LIGHTING,
+  formatBytes,
   MAX_SPLAT_BYTES,
   SPLAT_EXTENSIONS,
   worldFrame,
@@ -50,12 +51,6 @@ function errorText(message: string): string {
   } catch {
     return message;
   }
-}
-
-export function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
@@ -229,6 +224,7 @@ export function WorldInspector({
             className="w-full"
             disabled={
               disabled ||
+              !price ||
               busy ||
               working ||
               (source === "text" && !prompt.trim()) ||
@@ -416,9 +412,13 @@ function putScan(file: File, onProgress: (fraction: number) => void) {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `/api/worlds/scans/upload?filename=${encodeURIComponent(file.name)}`);
     xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+      let body: { key?: unknown } = {};
+      try { body = JSON.parse(xhr.responseText); } catch { /* report a readable failure below */ }
+      if (xhr.status >= 200 && xhr.status < 300 && typeof body.key === "string" && body.key.length)
+        resolve({ key: body.key });
       else reject(new Error(errorText(`${xhr.status}: ${xhr.responseText}`)));
     };
     xhr.onerror = () => reject(new Error("The upload was interrupted"));
@@ -472,7 +472,7 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
         </label>
         <label>
           Location
-          <Input aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)} />
+          <Input aria-label="Location" maxLength={200} value={location} onChange={(e) => setLocation(e.target.value)} />
         </label>
       </div>
       <label
@@ -481,7 +481,7 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
         onDrop={(e) => {
           e.preventDefault();
           const file = e.dataTransfer.files[0];
-          if (file && !disabled) void upload(file);
+          if (file && !disabled && stage !== "uploading" && stage !== "registering") void upload(file);
         }}
       >
         Drop a splat file ({SPLAT_EXTENSIONS.join(", ")}), up to {LIMIT_MB} MB
@@ -523,7 +523,7 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
         </p>
       )}
       {result && (
-        <div className="border p-2" data-testid="scan-result">
+        <div className="border p-2" data-testid="scan-result" aria-label="Scan result">
           <p className="font-medium">{object.name}</p>
           <p>Captured {result.capturedAt ?? "—"} · {result.location ?? "location not given"}</p>
           <p>

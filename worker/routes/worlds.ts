@@ -61,7 +61,7 @@ export function worldNode(
   name: string,
   params: WorldParams,
 ): SceneObjectInput {
-  return newWorldObject(scene.bounds, objectId, name, params) as SceneObjectInput;
+  return newWorldObject(objectId, scene.bounds, name, params);
 }
 /** Add a world node, or merge params into an existing one, as one batch. */
 async function putWorld(

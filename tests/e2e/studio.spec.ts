@@ -279,3 +279,60 @@ test('loads the unrigged lizard candidate through local R2 with embedded PBR tex
   await testInfo.attach('lizard-validation', { body: JSON.stringify({ bytes: data.length, sha256: hash(data), extensionsUsed: document.extensionsUsed ?? [], extensionsRequired: document.extensionsRequired ?? [], images: document.images, errors }), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
+
+/** A deterministic y-down SPLAT fixture: floor points and a vertical column. */
+function worldSplat() {
+  const points: number[][] = [];
+  for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) points.push([x / 2, 0, z / 2]);
+  for (let y = 1; y <= 40; y++) points.push([0, -y / 20, 0]);
+  const data = Buffer.alloc(points.length * 32);
+  points.forEach((position, index) => {
+    const offset = index * 32;
+    position.forEach((value, axis) => data.writeFloatLE(value, offset + axis * 4));
+    for (let axis = 0; axis < 3; axis++) data.writeFloatLE(0.08, offset + 12 + axis * 4);
+    data.set([90, 190, 120, 255, 255, 128, 128, 128], offset + 24);
+  });
+  return data;
+}
+
+test('adds and uploads a World beside editable geometry without losing hierarchy or Dress job routing', async ({ page, context }, testInfo) => {
+  const scene = await create(context, [object('Parent', -3), object('Nested child', 3, 'Parent')]);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await studio(page, scene);
+  const dress = await context.request.get(`/api/scenes/${scene.id}/dress/jobs`);
+  expect(dress.ok()).toBe(true);
+  expect(await dress.json()).toMatchObject({ jobs: [], creditsSpent: 0 });
+  await page.getByRole('button', { name: '+ Add world', exact: true }).click();
+  await expect(page.getByTestId('world-inspector')).toBeVisible();
+  await expect(page.getByTestId('baked-lighting')).toContainText('Lights you add affect mesh objects only');
+  await page.getByRole('radio', { name: 'Scan upload', exact: true }).click();
+  await page.getByLabel('Capture date', { exact: true }).fill('2026-11-30');
+  await page.getByLabel('Location', { exact: true }).fill('Recorded fixture stage');
+  await page.getByLabel('Splat file', { exact: true }).setInputFiles({ name: 'fixture.splat', mimeType: 'application/octet-stream', buffer: worldSplat() });
+  await expect(page.getByLabel('Scan result', { exact: true })).toContainText('Recorded fixture stage');
+  await expect(page.getByTestId('world-points')).toHaveText('121');
+  const saved = await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene;
+  const world = saved.objects.find((o) => o.kind === 'world')!;
+  expect(world.provenance).toBe('visual only');
+  expect(world.params).toMatchObject({ pointCount: 121, source: 'scan', state: 'succeeded' });
+  await expect(page.getByLabel('Viewport legend')).toContainText('Splat');
+  await expect(page.getByLabel('Viewport legend')).toContainText('Mesh · 2 objects');
+  await expect(page.getByLabel('Viewport legend')).not.toContainText('not loaded');
+  await expect(page.getByLabel('Viewport legend')).toContainText('121 splats loaded');
+  // Give the renderer frames to finish asynchronous Spark initialization.
+  await expect.poll(() => page.getByLabel('Scene viewport').getByText(/fps/).first().textContent()).toMatch(/\d+ fps/);
+  await page.getByRole('button', { name: 'Collapse Parent', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Nested child', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Expand Parent', exact: true }).click();
+  await page.getByRole('button', { name: 'Nested child', exact: true }).click();
+  await numeric(page, 'position x', '4');
+  await page.reload();
+  await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+  await page.getByRole('button', { name: 'World', exact: true }).click();
+  await expect(page.getByTestId('world-points')).toHaveText('121');
+  await expect(page.getByTestId('baked-lighting')).toBeVisible();
+  await expect(page.getByLabel('Viewport legend')).toContainText('121 splats loaded');
+  await testInfo.attach('world-integration', { body: await page.screenshot(), contentType: 'image/png' });
+  expect(errors).toEqual([]);
+});
