@@ -78,8 +78,31 @@ async function pointer(cdp: CDPSession, input: Input, type: "down" | "move" | "u
 async function stroke(page: Page, cdp: CDPSession, input: Input, points = path) {
   const positions = await coordinates(page, points);
   await pointer(cdp, input, "down", positions[0]);
-  for (const p of positions.slice(1)) await pointer(cdp, input, "move", p);
+  for (const p of positions.slice(1)) {
+    // Deliver authored samples on rendered frames, as coalesced hardware input
+    // would be delivered, rather than an unconstrained high-velocity CDP burst.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    await pointer(cdp, input, "move", p);
+  }
   await pointer(cdp, input, "up", positions.at(-1)!);
+}
+
+async function tapControl(page: Page, cdp: CDPSession, id: string) {
+  const control = page.getByTestId(id);
+  await expect(control).toBeEnabled();
+  await control.scrollIntoViewIfNeeded();
+  const box = (await control.boundingBox())!;
+  const clicks = await page.evaluate(id => (window as any).drawControlEvents.filter((e: any) =>
+    e.target === id && e.type === "click" && e.trusted).length, id);
+  // Use one native touch source for gestures; no DOM click, mouse fallback or retry.
+  await cdp.send("Input.synthesizeTapGesture", { x: box.x + box.width / 2, y: box.y + box.height / 2,
+    gestureSourceType: "touch", duration: 50, tapCount: 1 });
+  await expect.poll(() => page.evaluate(id => (window as any).drawControlEvents.filter((e: any) =>
+    e.target === id && e.type === "click" && e.trusted).length, id)).toBe(clicks + 1);
+  const contacts = await page.evaluate(id => (window as any).drawControlEvents.filter((e: any) =>
+    e.target === id && e.type !== "click").slice(-2), id);
+  expect(contacts.map((e: any) => [e.type, e.pointerType, e.trusted]))
+    .toEqual([["pointerdown", "touch", true], ["pointerup", "touch", true]]);
 }
 
 async function pixels(page: Page) {
@@ -148,10 +171,10 @@ for (const width of [320, 390]) {
       }, path[4])).toBe(true);
       const events = await page.evaluate(() => (window as any).drawEvents);
       expect(events.some((e: any) => e.type === "pointermove" && e.pointerType === input && e.trusted && e.captured)).toBe(true);
-      await page.getByTestId("button-undo").tap();
+      await tapControl(page, cdp, "button-undo");
       await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
       expect((await pixels(page)).ink).toBe(0);
-      await page.getByTestId("button-redo").tap();
+      await tapControl(page, cdp, "button-redo");
       await expect(page.getByTestId("button-generate-vector")).toBeEnabled();
     });
   }
@@ -173,9 +196,9 @@ for (const width of [320, 390]) {
     await expectFits(page);
     await expectSameGeometry(page, before);
     const rotated = await pixels(page);
-    await page.getByTestId("button-undo").tap();
+    await tapControl(page, cdp, "button-undo");
     expect((await pixels(page)).ink).toBeLessThan(rotated.ink);
-    await page.getByTestId("button-redo").tap();
+    await tapControl(page, cdp, "button-redo");
     await expectSameGeometry(page, before);
     expect(await page.getByTestId("canvas-drawing").evaluate(el => getComputedStyle(el).touchAction)).toBe("none");
     expect(await page.getByTestId("button-tool-pen").evaluate(el => getComputedStyle(el).touchAction)).not.toBe("none");
@@ -199,7 +222,7 @@ for (const width of [320, 390]) {
     const result = await pixels(page);
     expect(result.bounds[1]).toBeGreaterThan(100); // No stroke to the secondary contact at 5% height.
     expect(await page.evaluate(() => (window as any).drawEvents.filter((e: any) => e.type === "pointerdown" && e.trusted).length)).toBe(2);
-    await page.getByTestId("button-undo").tap();
+    await tapControl(page, cdp, "button-undo");
     expect((await pixels(page)).ink).toBe(0); // Exactly one committed action.
   });
 
@@ -216,7 +239,7 @@ for (const width of [320, 390]) {
     await expect(page.getByTestId("button-undo")).toBeDisabled();
     await stroke(page, cdp, "pen");
     const completed = await pixels(page);
-    await page.getByTestId("button-undo").tap();
+    await tapControl(page, cdp, "button-undo");
     await pointer(cdp, "mouse", "down", points[0]);
     await pointer(cdp, "mouse", "move", points[4]);
     await page.getByTestId("canvas-drawing").evaluate(el => {
@@ -228,7 +251,7 @@ for (const width of [320, 390]) {
     await pointer(cdp, "mouse", "up", points[5]);
     expect((await pixels(page)).ink).toBe(0);
     await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
-    await page.getByTestId("button-redo").tap();
+    await tapControl(page, cdp, "button-redo");
     expect(await pixels(page)).toEqual(completed);
     // A resize during a live gesture cancels only the draft, never the committed stroke.
     await pointer(cdp, "touch", "down", points[0]);
@@ -244,34 +267,34 @@ test("Draw retains shape and eraser history through display resizing", async ({ 
   await openDraw(page, 390);
   const cdp = await page.context().newCDPSession(page);
   for (const tool of ["line", "rectangle", "circle"]) {
-    await page.getByTestId(`button-tool-${tool}`).tap();
+    await tapControl(page, cdp, `button-tool-${tool}`);
     await stroke(page, cdp, "touch", [[.3, .3], [.55, .55]]);
     const before = await pixels(page);
     expect(before.ink).toBeGreaterThan(100);
     await page.setViewportSize({ width: 844, height: 390 });
     await expectFits(page);
     await expectSameGeometry(page, before);
-    await page.getByTestId("button-undo").tap();
+    await tapControl(page, cdp, "button-undo");
     expect((await pixels(page)).ink).toBe(0);
-    await page.getByTestId("button-redo").tap();
+    await tapControl(page, cdp, "button-redo");
     await expectSameGeometry(page, before);
-    await page.getByTestId("button-clear").tap();
+    await tapControl(page, cdp, "button-clear");
     await page.setViewportSize({ width: 390, height: 844 });
     await expectFits(page);
   }
-  await page.getByTestId("button-tool-pen").tap();
+  await tapControl(page, cdp, "button-tool-pen");
   await stroke(page, cdp, "touch");
   const ink = await pixels(page);
-  await page.getByTestId("button-tool-eraser").tap();
+  await tapControl(page, cdp, "button-tool-eraser");
   await stroke(page, cdp, "touch");
   expect((await pixels(page)).ink).toBe(0);
-  await page.getByTestId("button-undo").tap();
+  await tapControl(page, cdp, "button-undo");
   await expectSameGeometry(page, ink);
-  await page.getByTestId("button-redo").tap();
+  await tapControl(page, cdp, "button-redo");
   expect((await pixels(page)).ink).toBe(0);
-  await page.getByTestId("button-clear").tap();
+  await tapControl(page, cdp, "button-clear");
   await expect(page.getByTestId("button-redo")).toBeDisabled();
-  await page.getByTestId("button-tool-select").tap();
+  await tapControl(page, cdp, "button-tool-select");
   await stroke(page, cdp, "mouse");
   await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
 });

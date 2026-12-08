@@ -39,8 +39,8 @@ scale factor, 320/390 px portrait layouts and 844×320/390 landscape layouts:
 | Additional contacts | A second touch and its release cannot draw a palm path, finish the primary stroke or add a second undo action |
 
 The two original baseline checks failed before implementation: the canvas did
-not fit at 320 px, and touch left Generate Vector disabled at 390 px. Final local
-verification: **15 browser cases passed (30.0 s)**, **434 client tests passed**, all
+not fit at 320 px, and touch left Generate Vector disabled at 390 px. Initial local
+verification at `c4fcce0`: **15 browser cases passed (30.0 s)**, **434 client tests passed**, all
 four TypeScript configurations, production build, four diagnostic-privacy tests
 and three security smoke tests passed. Node 22.23.4 matches CI's Node 22 major.
 The first exact-head CI run used Chrome 159.0.8154.6: 57 browser cases passed,
@@ -53,6 +53,19 @@ cancellation, since canvas-local touch-action already controls direct gestures,
 and retains every touch/history assertion. Authored scalar native-control
 failure diagnostics distinguish pointer delivery from activation. Final
 exact-head CI results are recorded in the PR and issue.
+
+The second Linux run also had 57 passes / five new touch-control failures /
+three skips (8.9 min), so removing default cancellation did not establish a fix
+for that test-input issue. Native diagnostics show trusted touch down/up on the
+correct Undo target with no click emitted, not a lost undo-state update. The
+fixture now delivers stroke samples on rendered frames and uses CDP's native
+50 ms touch-tap gesture for controls. It requires trusted touch down/up, a
+trusted click and the original history/pixel assertions. No DOM click, mouse
+fallback, retry or target-area change is used. This is explicit emulation
+fidelity work, not proof of a particular physical-device cause. The current native-touch
+fixture passes all 15 local cases (28.9 s) under bundled Chrome 159.0.8154.6; all
+four TypeScript configurations pass. The full client suite remains 434 passing
+cases on the unchanged application code.
 
 Rotation compares native command/coordinate/style equality and independently
 checks rendered ink bounds within two buffer pixels. Whole-bitmap byte hashes
