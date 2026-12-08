@@ -136,3 +136,28 @@ price is unavailable and reports malformed upload responses instead of hanging.
 Real World Labs output/placement, a physical phone GPU benchmark and the original
 prompt-5 design deliverables still require the separate acceptance evidence
 listed above. No paid request or production provisioning was used for this check.
+
+## Scan transfer recovery (#12 follow-up)
+
+Cancel upload aborts the active XHR and never starts registration for that
+cancelled transfer. Leaving the inspector also aborts a pending transfer and
+ignores late completions. Retry keeps the selected file and capture fields;
+when upload succeeded but registration failed it reuses the stored key rather
+than transmitting the file again. Registration already in flight is allowed to
+finish; Cancel is offered during transfer, not as a rollback of a committed
+scene operation. A transfer has a ten-minute request timeout with a readable
+retry error. The 100 MiB upload limit is unchanged.
+
+The real-file Chromium regression uses the unchanged ten-point CC0 SPZ fixture
+recorded in `tests/fixtures/world/README.md`. It cancels the first transfer,
+asserts no registration, retries through local R2 and waits for Spark to report
+ten loaded splats beside an editable mesh. DOM tests cover cancellation, late
+completion, unmount cleanup and registration retry without a second upload.
+
+Deployment status changed on2026-12-08: [World Labs' discontinuation notice](https://docs.worldlabs.ai/discontinuation)
+says the World API ends January8,2027, purchases/auto-refill end December8,2026,
+and direct existing asset links remain until February28,2027. Atlas is a separate
+product with separate keys/contracts. Local scan import and rendering remain
+independent of this provider. Do not infer replacement compatibility or live
+provider acceptance from local tests; selecting a future provider is an owner
+decision. No paid jobs or new infrastructure were used for these checks.

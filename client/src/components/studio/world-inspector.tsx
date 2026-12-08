@@ -5,7 +5,7 @@
  * dismissed. Scan upload streams a finished splat file to the Worker and
  * registers it as a world.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import type { GenerationJob } from "@shared/dress";
@@ -399,21 +399,27 @@ function WorldDisplay({
   );
 }
 
-type Stage = "idle" | "checking" | "uploading" | "registering" | "done" | "failed";
-const STAGES: { id: Exclude<Stage, "idle" | "done" | "failed">; label: string }[] = [
+type Stage = "idle" | "checking" | "uploading" | "registering" | "done" | "failed" | "cancelled";
+const STAGES: { id: Exclude<Stage, "idle" | "done" | "failed" | "cancelled">; label: string }[] = [
   { id: "checking", label: "Check file" },
   { id: "uploading", label: "Upload" },
   { id: "registering", label: "Register world" },
 ];
 
 /** PUT the file with progress; resolves with the stored key. */
-function putScan(file: File, onProgress: (fraction: number) => void) {
+function putScan(file: File, onProgress: (fraction: number) => void, signal: AbortSignal) {
   return new Promise<{ key: string }>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `/api/worlds/scans/upload?filename=${encodeURIComponent(file.name)}`);
     xhr.withCredentials = true;
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    xhr.onloadend = () => signal.removeEventListener("abort", abort);
+    xhr.timeout = 600_000;
+    xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
+    xhr.ontimeout = () => reject(new Error("The upload timed out. Retry it."));
     xhr.onload = () => {
       let body: { key?: unknown } = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* report a readable failure below */ }
@@ -422,6 +428,7 @@ function putScan(file: File, onProgress: (fraction: number) => void) {
       else reject(new Error(errorText(`${xhr.status}: ${xhr.responseText}`)));
     };
     xhr.onerror = () => reject(new Error("The upload was interrupted"));
+    if (signal.aborted) { reject(new DOMException("Upload cancelled", "AbortError")); return; }
     xhr.send(file);
   });
 }
@@ -435,31 +442,40 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
   const [location, setLocation] = useState(params.location ?? "");
   const [result, setResult] = useState<WorldParams | null>(params.source === "scan" && params.splatKey ? params : null);
 
+  const active = useRef<AbortController | null>(null);
+  const lastFile = useRef<File | null>(null);
+  const stored = useRef<{ file: File; key: string } | null>(null);
+  useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
   async function upload(file: File) {
-    setError("");
-    setStage("checking");
-    const problem = scanFileProblem(file);
-    if (problem) {
-      setError(problem);
-      setStage("failed");
-      return;
-    }
+    if (active.current) return;
+    const controller = new AbortController(); active.current = controller;
+    lastFile.current = file;
+    setError(""); setProgress(0); setStage("checking");
     try {
-      setStage("uploading");
-      const { key } = await putScan(file, setProgress);
+      const problem = scanFileProblem(file);
+      if (problem) throw new Error(problem);
+      let key = stored.current?.file === file ? stored.current.key : null;
+      if (!key) {
+        setStage("uploading");
+        const uploaded = await putScan(file, setProgress, controller.signal);
+        key = uploaded.key;
+        stored.current = {file, key};
+      }
+      if (controller.signal.aborted || active.current !== controller) return;
       setStage("registering");
       const res = await apiRequest("POST", `/api/scenes/${scene.id}/worlds/scans`, {
-        key,
-        worldId: object.id,
-        name: object.name,
-        capturedAt: capturedAt || null,
-        location: location || null,
+        key, worldId: object.id, name: object.name,
+        capturedAt: capturedAt || null, location: location || null,
       });
+      if (active.current !== controller) return;
       setResult(((await res.json()) as SceneObject).params as WorldParams);
-      setStage("done");
+      setStage("done"); lastFile.current = null; stored.current = null;
     } catch (e) {
-      setError(errorText(e instanceof Error ? e.message : "Upload failed"));
-      setStage("failed");
+      if (active.current !== controller) return;
+      if (controller.signal.aborted) setStage("cancelled");
+      else { setError(errorText(e instanceof Error ? e.message : "Upload failed")); setStage("failed"); }
+    } finally {
+      if (active.current === controller) active.current = null;
     }
   }
   const index = STAGES.findIndex((s) => s.id === stage);
@@ -514,8 +530,13 @@ export function ScanUpload({ scene, object, disabled }: { scene: Scene; object: 
           ))}
         </ol>
       )}
-      {stage === "uploading" && (
+      {stage === "uploading" && <>
         <progress className="w-full" max={1} value={progress} aria-label="Upload progress" />
+        <Button variant="outline" size="sm" onClick={() => active.current?.abort()}>Cancel upload</Button>
+      </>}
+      {stage === "cancelled" && <p role="status">Upload cancelled. The world was not registered.</p>}
+      {(stage === "failed" || stage === "cancelled") && lastFile.current && (
+        <Button variant="outline" size="sm" disabled={disabled} onClick={() => { if (lastFile.current) void upload(lastFile.current); }}>Retry upload</Button>
       )}
       {error && (
         <p role="alert" className="text-destructive" data-testid="scan-error">
