@@ -42,7 +42,10 @@ async function switchScene(page: Page, scene: Scene) {
 }
 
 for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 and Studio and releases resources on scene switch`, async ({ page, context }, info) => {
-  test.setTimeout(120_000);
+  // The 574k-triangle combined fixture needs ~82s initial shader/texture work
+  // plus ~30s per reload on CI SwiftShader. Keep all three lifecycle cycles.
+  test.setTimeout(sample.file === 'draco-etc1s.glb' ? 240_000 : 120_000);
+  const started = performance.now(), timings: { stage: string; elapsedMs: number }[] = [];
   const fixtures = await setup(context), filled = await fixtures.scene(sample.name, true), empty = await fixtures.scene('Empty switch target');
   const data = await readFile(new URL(`../fixtures/gltf/${sample.file}`, import.meta.url));
   expect(hash(data)).toBe(sample.sha256);
@@ -54,7 +57,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   await page.route('https://**/*', (route) => route.abort());
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (['http:', 'https:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:4180' && !['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)) external.push(request.url());
+    if (['http:', 'https:'].includes(url.protocol) && url.origin !== new URL(info.project.use.baseURL!).origin && !['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)) external.push(request.url());
   });
   // Observe native workers/bitmaps, without modifying the production loader.
   await page.addInitScript(() => {
@@ -84,6 +87,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
+  timings.push({ stage: 'initial asset rendered', elapsedMs: performance.now() - started });
   await page.getByLabel('Scene viewport').locator('canvas').hover();
   await page.mouse.wheel(0, -650);
   await info.attach(`${sample.file}-render`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -97,8 +101,9 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(completed);
     if (triangles > 100) await expect.poll(async () => Number((await stats.textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThanOrEqual(triangles);
     await expect(page.getByText(/Box retained/)).toHaveCount(0);
+    timings.push({ stage: `reload ${cycle + 1} rendered`, elapsedMs: performance.now() - started });
   }
-  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer: await rendererInfo(page), errors, external }), contentType: 'application/json' });
+  await info.attach('decoder-findings', { body: JSON.stringify({ file: sample.file, extensionsUsed: doc.extensionsUsed, extensionsRequired: doc.extensionsRequired, triangles, stats: await stats.textContent(), renderer: await rendererInfo(page), timings, errors, external }), contentType: 'application/json' });
   expect(errors).toEqual([]); expect(external).toEqual([]);
 });
 

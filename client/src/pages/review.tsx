@@ -221,7 +221,7 @@ function ReviewView({
     setDecisions(body.decisions);
   }, [call]);
   useEffect(() => {
-    void refresh().catch(() => undefined);
+    void refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load comments"));
   }, [refresh]);
 
   // Presence and live comment rows through the scene's Durable Object.
@@ -331,6 +331,7 @@ function ReviewView({
         maxLength={80}
         onChange={(e) => setName(e.target.value)}
       />
+      {error && <p role="alert" className="w-full text-sm text-destructive">{error}</p>}
     </header>
   );
 
@@ -357,11 +358,6 @@ function ReviewView({
 
   const threadList = (
     <div className="space-y-3 p-3">
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
       {draft && (
         <PinDraft
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
@@ -520,7 +516,7 @@ function PinDraft({
       <p className="text-sm flex items-center gap-2">
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
-      <Textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} placeholder="What should change?" />
+      <Textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} aria-label="Comment on pinned object" placeholder="What should change?" />
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled || !body.trim() || working}>
@@ -544,20 +540,28 @@ function ReplyBox({
   onResolve: () => Promise<void>;
 }) {
   const [body, setBody] = useState("");
+  const [working, setWorking] = useState(false);
   return (
     <form
+      aria-busy={working}
       className="flex gap-1"
       onSubmit={async (e) => {
         e.preventDefault();
-        await onReply(body.trim()).catch(() => undefined);
-        setBody("");
+        if (working || disabled || !body.trim()) return;
+        setWorking(true);
+        try { await onReply(body.trim()); setBody(""); }
+        catch { /* The parent shows the error; preserve the draft for retry. */ }
+        finally { setWorking(false); }
       }}
     >
-      <Input className="h-7 text-xs" placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
-      <Button size="sm" className="h-7" disabled={disabled || !body.trim()}>
+      <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
+      <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
         Reply
       </Button>
-      <Button size="sm" className="h-7" type="button" variant="outline" onClick={() => void onResolve().catch(() => undefined)}>
+      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} onClick={async () => {
+        setWorking(true);
+        try { await onResolve(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
+      }}>
         Resolve
       </Button>
     </form>
@@ -600,6 +604,7 @@ function DecisionBar({
           <Input
             className="h-8 flex-1 min-w-[12rem]"
             autoFocus
+            aria-label="Requested changes"
             placeholder="What needs to change? (required)"
             value={note}
             onChange={(e) => setNote(e.target.value)}

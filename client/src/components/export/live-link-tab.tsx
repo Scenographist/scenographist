@@ -34,19 +34,27 @@ export const NOT_INSTALLED: LiveLinkClient[] = (["blender", "unreal", "unity"] a
 
 /**
  * Live link tab (#20). State comes from GET /api/live-links (#21), scoped to
- * the scene when one is given. Until that answers, every row reads 'not
- * installed' with the buttons disabled. Push and pull need a tool-side
+ * the scene when one is given. A row reads 'not installed' only after a successful response. Loading and failures stay explicit.
+ * Push and pull need a tool-side
  * add-on, which no issue builds yet, so they stay disabled with that reason.
  */
 export function LiveLinkTab({ sceneId }: { sceneId?: string } = {}) {
-  const { data, isError } = useQuery<{ clients: LiveLinkClient[] }>({
+  const { data, isError, isLoading, refetch } = useQuery<{ clients: LiveLinkClient[] }>({
     queryKey: [sceneId ? `/api/live-links?sceneId=${encodeURIComponent(sceneId)}` : "/api/live-links"],
     retry: false,
   });
-  const clients = !isError && data?.clients?.length ? data.clients : NOT_INSTALLED;
+  if (isLoading) return <p role="status" className="text-xs text-muted-foreground">Checking connections…</p>;
+  if (isError && !data) return (
+    <div role="alert" className="space-y-2 text-xs">
+      <p>Connection status unavailable. Try again to check installed tools.</p>
+      <Button variant="outline" size="sm" onClick={() => void refetch()}>Retry connections</Button>
+    </div>
+  );
+  const clients = data?.clients?.length ? data.clients : NOT_INSTALLED;
   const reason = "Push and pull need the tool add-on, which is not available yet.";
   return (
     <div className="space-y-2" data-testid="live-link-tab">
+      {isError && <p role="alert" className="text-xs text-destructive">Could not refresh connections. Showing last known state.</p>}
       {clients.map((c) => (
         <div key={c.kind} className="rounded-md border p-3 space-y-2" data-testid={`live-link-${c.kind}`}>
           <div className="flex items-center gap-2">

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
@@ -20,10 +20,20 @@ function renderTab(response: Response) {
   );
 }
 
-it("reads 'not installed' with disabled buttons when link state is unavailable", async () => {
-  renderTab(new Response("{}", { status: 404 }));
+it("reports unavailable connection state without claiming tools are absent", async () => {
+  renderTab(new Response("{}", { status: 503 }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Connection status unavailable");
+  expect(screen.queryAllByText("not installed")).toHaveLength(0);
+  expect(screen.getByText("Retry connections")).toBeTruthy();
+});
+
+it("recovers a failed connection read on Retry", async () => {
+  renderTab(new Response("{}", { status: 503 }));
+  await screen.findByRole("alert");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ clients: [] })));
+  fireEvent.click(screen.getByText("Retry connections"));
   await waitFor(() => expect(screen.getAllByText("not installed")).toHaveLength(3));
-  for (const name of ["Blender", "Unreal Engine", "Unity"]) expect(screen.getByText(name)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
   for (const b of screen.getAllByRole("button")) expect((b as HTMLButtonElement).disabled).toBe(true);
 });
 

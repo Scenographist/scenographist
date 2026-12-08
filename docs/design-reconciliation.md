@@ -16,7 +16,7 @@ performance. Prompt 18 must follow all required prompts 1–17.
 | --- | --- | --- |
 | 2 Brief | Seven private pages; actual editor frames corrected to 1440 × 900; exported PNGs verified at 2880 × 1800 (2×) | Reference uploads and breakdown are simulated; hover attribution lacks keyboard linking in the prototype |
 | 3 Blockout | Five private pages: stage/game done, architecture empty, drawing working, rejected bounds; actual editor frames corrected to 1440 × 900; failed-state PNG inspected | Fixed prototype camera; openings represented separately; rotated-edge snapping approximate |
-| 4 Dress | Generation in progress | Saved pages and rendered review pending |
+| 4 Dress | Five private pages (mixed, empty, batch ready, batch working/failure, object failure); actual editor frames corrected to 1440 × 900; failure PNG inspected | Candidate images and progress are explicitly simulated; quotes unavailable |
 | 8 Parts | Original prompt read; existing implementation audited | New artboards and comparison pending |
 | 13 Review | Original prompt read; local anonymous reviewer workflow verified | New artboards and comparison pending |
 | 14 Handoff | Original prompt read; existing Export/Live link reviewed | New artboards and comparison pending |
@@ -41,6 +41,7 @@ performance. Prompt 18 must follow all required prompts 1–17.
   after a successful write, with a selectable link as fallback.
 - Build-sheet dimension refusals remain unchecked and show the server reason.
   Clipboard denial leaves keyboard-focusable, selectable parametric source.
+- Live link distinguishes checking, unavailable/Retry and confirmed not-installed states; a failed request does not assert a tool is absent.
 - A delayed reconnect snapshot cannot overwrite a newer WebSocket revision.
   The regression reproduces the exact CI response-order race.
 

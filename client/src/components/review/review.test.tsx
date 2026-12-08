@@ -145,3 +145,33 @@ it("offers View in your space only when the take has a stored USDZ", async () =>
   expect(link.getAttribute("rel")).toBe("ar");
   expect(link.getAttribute("href")).toContain("bar.usdz");
 });
+
+it("preserves a failed reply for retry instead of deleting the reviewer's text", async () => {
+  const thread = { id: "comment", objectId: "gen", anchor: { x: 0, y: 0, z: 0 }, pinNumber: 1, authorName: "Director", body: "Check height", resolvedAt: null, outOfDate: false, replies: [] };
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return respond(503, { error: "Review store unavailable" });
+    if (url.endsWith("/comments")) return respond(200, { threads: [thread], decisions: [] });
+    return respond(200, { link: { access: "comment", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} });
+  }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Designer" } });
+  fireEvent.change(await screen.findByLabelText("Reply to comment"), { target: { value: "Keep this draft after failure" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await waitFor(() => expect(screen.getByText("Review store unavailable").getAttribute("role")).toBe("alert"));
+  expect((screen.getByLabelText("Reply to comment") as HTMLInputElement).value).toBe("Keep this draft after failure");
+});
+
+it("shows a failed phone decision outside the closed comments drawer", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => init?.method === "POST"
+    ? respond(503, { error: "Decision unavailable" })
+    : respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "comment", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Director" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Approve$/ }));
+  const alert = await screen.findByText("Decision unavailable");
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(alert.closest("header")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
