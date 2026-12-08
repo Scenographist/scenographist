@@ -151,7 +151,7 @@ npm ci
 node --import tsx scripts/export-fixtures.ts export-fixtures
 node scripts/export-validation/gltf.mjs export-fixtures
 python -m venv /tmp/scenographist-export-checks
-/tmp/scenographist-export-checks/bin/pip install -r scripts/export-validate-requirements.txt
+/tmp/scenographist-export-checks/bin/pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
 /tmp/scenographist-export-checks/bin/python scripts/validate_exports.py export-fixtures
 /tmp/scenographist-export-checks/bin/python scripts/export-validation/validate.py export-fixtures
 

@@ -107,7 +107,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install -r scripts/export-validate-requirements.txt
+      - run: python -m pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
       - run: python scripts/validate_exports.py export-fixtures
       - run: python scripts/export-validation/validate.py export-fixtures
       - uses: actions/upload-artifact@v4
