@@ -13,6 +13,7 @@
  * run concurrently.
  */
 import type { Env } from "../env";
+import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
 import { assertProvider } from "../services/providers";
 import { priceFor } from "../services/pricing";
@@ -40,6 +41,15 @@ export interface JobState extends TaskState {
 }
 
 const STATE_KEY = "job";
+const ENQUEUE_KEY = "enqueue";
+interface PendingEnqueue {
+  jobId: string;
+  userId: string;
+  attempts: number;
+  missing: number;
+}
+const ENQUEUE_DELAY = 60_000;
+const MAX_ENQUEUE_ATTEMPTS = 240;
 
 /** Backoff schedule in ms. Generation rarely finishes in under ~20s. */
 const POLL_SCHEDULE = [
@@ -68,15 +78,39 @@ export class GenerationJob implements DurableObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === "/enqueue" && request.method === "POST") {
+      const pending = (await request.json()) as Pick<
+        PendingEnqueue,
+        "jobId" | "userId"
+      >;
+      if (!pending.jobId || !pending.userId)
+        return new Response("Invalid identity", { status: 400 });
+      // Only local storage inside the concurrency block. No request body or
+      // credentials are persisted here; the immutable request lives in D1.
+      await this.state.blockConcurrencyWhile(async () => {
+        if (
+          !(await this.state.storage.get(STATE_KEY)) &&
+          !(await this.state.storage.get(ENQUEUE_KEY))
+        ) {
+          await this.state.storage.put(ENQUEUE_KEY, {
+            ...pending,
+            attempts: 0,
+            missing: 0,
+          });
+          await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+        }
+      });
+      return Response.json({ ok: true });
+    }
     if (url.pathname === "/prepare" && request.method === "POST") {
       const job = (await request.json()) as Omit<JobState, "attempts">;
+      const row = await this.env.DB.prepare(
+        "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
+      )
+        .bind(job.jobId, job.userId)
+        .first<{ status: string }>();
       await this.state.blockConcurrencyWhile(async () => {
         const current = await this.state.storage.get<JobState>(STATE_KEY);
-        const row = await this.env.DB.prepare(
-          "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
-        )
-          .bind(job.jobId, job.userId)
-          .first<{ status: string }>();
         if (
           row?.status === "queued" &&
           (!current || current.stage === "submitting")
@@ -93,7 +127,9 @@ export class GenerationJob implements DurableObject {
       const active = async () => {
         const row = await this.env.DB.prepare(
           "SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?",
-        ).bind(job.jobId, job.userId).first<{status:string}>();
+        )
+          .bind(job.jobId, job.userId)
+          .first<{ status: string }>();
         return row?.status === "running";
       };
       if (await active()) {
@@ -105,7 +141,7 @@ export class GenerationJob implements DurableObject {
       await this.stopRemote(job);
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
-      return Response.json({ ok: false }, {status:409});
+      return Response.json({ ok: false }, { status: 409 });
     }
 
     // The row was already marked failed ("Cancelled") by the route.
@@ -117,7 +153,9 @@ export class GenerationJob implements DurableObject {
         if (!job.taskId) {
           const row = await this.env.DB.prepare(
             "SELECT provider_job_id FROM generation_jobs WHERE id = ? AND user_id = ?",
-          ).bind(job.jobId, job.userId).first<{provider_job_id:string|null}>();
+          )
+            .bind(job.jobId, job.userId)
+            .first<{ provider_job_id: string | null }>();
           job.taskId = row?.provider_job_id ?? "";
         }
         await this.stopRemote(job);
@@ -135,21 +173,33 @@ export class GenerationJob implements DurableObject {
 
   async alarm(): Promise<void> {
     const job = await this.state.storage.get<JobState>(STATE_KEY);
-    if (!job) return;
+    if (!job) {
+      const pending = await this.state.storage.get<PendingEnqueue>(ENQUEUE_KEY);
+      if (pending) await this.recoverEnqueue(pending);
+      return;
+    }
 
     const live = await this.env.DB.prepare(
       "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
     )
       .bind(job.jobId, job.userId)
-      .first<{ status: string;cost_credits:number|null }>();
+      .first<{ status: string; cost_credits: number | null }>();
     if (!live || (live.status !== "queued" && live.status !== "running")) {
       await this.stopRemote(job);
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return;
     }
-    try{await assertJobSource(this.env,job);}
-    catch(error){await this.stopRemote(job);await this.fail(job,error instanceof Error?error.message:"The source is unavailable");return;}
+    try {
+      await assertJobSource(this.env, job);
+    } catch (error) {
+      await this.stopRemote(job);
+      await this.fail(
+        job,
+        error instanceof Error ? error.message : "The source is unavailable",
+      );
+      return;
+    }
 
     if (job.stage === "submitting") {
       const row = await this.env.DB.prepare(
@@ -162,10 +212,15 @@ export class GenerationJob implements DurableObject {
           job,
           "Submission interrupted; inspect the provider before retrying",
         );
-      else {
-        await this.state.storage.deleteAlarm();
-        await this.state.storage.deleteAll();
-      }
+      else
+        await this.recoverEnqueue(
+          (await this.state.storage.get<PendingEnqueue>(ENQUEUE_KEY)) ?? {
+            jobId: job.jobId,
+            userId: job.userId,
+            attempts: 0,
+            missing: 0,
+          },
+        );
       return;
     }
     if (job.pollInFlight) {
@@ -177,7 +232,11 @@ export class GenerationJob implements DurableObject {
     }
     try {
       assertProvider(job.provider);
-      if (job.quality && priceFor(job.kind, job.provider, job.quality).credits!==live.cost_credits)
+      if (
+        job.quality &&
+        priceFor(job.kind, job.provider, job.quality).credits !==
+          live.cost_credits
+      )
         throw new Error("Recorded quote changed");
     } catch {
       await this.fail(
@@ -255,8 +314,10 @@ export class GenerationJob implements DurableObject {
         .bind(job.taskId, new Date().toISOString(), job.jobId)
         .run();
     }
-    const progress = typeof result.progress==="number" && Number.isFinite(result.progress)
-      ? Math.max(0, Math.min(99, Math.round(result.progress))) : 0;
+    const progress =
+      typeof result.progress === "number" && Number.isFinite(result.progress)
+        ? Math.max(0, Math.min(99, Math.round(result.progress)))
+        : 0;
     if (progress !== job.progress) {
       job.progress = progress;
       await this.env.DB.prepare(
@@ -267,6 +328,84 @@ export class GenerationJob implements DurableObject {
       await this.notify(job, "running", progress);
     }
     await this.reschedule(job);
+  }
+
+  /** Re-enqueue only work that D1 says has never been submitted. A duplicate
+   * Queue delivery is safe because startJob owns the atomic dispatch claim. */
+  private async recoverEnqueue(pending: PendingEnqueue) {
+    const row = await this.env.DB.prepare(
+      "SELECT status,request_json,kind,provider,scene_id,object_id,quality FROM generation_jobs WHERE id = ? AND user_id = ?",
+    )
+      .bind(pending.jobId, pending.userId)
+      .first<{
+        status: string;
+        request_json: string | null;
+        kind: string;
+        provider: string;
+        scene_id: string | null;
+        object_id: string | null;
+        quality: JobState["quality"];
+      }>();
+    if (!row) {
+      // Registration happens before INSERT. Bound abandoned registrations;
+      // do not mistake the normal insertion window for a deleted job.
+      if (++pending.missing >= 5) {
+        await this.state.storage.deleteAlarm();
+        await this.state.storage.deleteAll();
+        return;
+      }
+      await this.state.storage.put(ENQUEUE_KEY, pending);
+      await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return;
+    }
+    if (row.status !== "queued") {
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      return;
+    }
+    const context: JobState = {
+      ...pending,
+      kind: row.kind,
+      provider: row.provider,
+      sceneId: row.scene_id,
+      objectId: row.object_id,
+      quality: row.quality,
+      taskId: "",
+      stage: "submitting",
+    };
+    if (++pending.attempts > MAX_ENQUEUE_ATTEMPTS) {
+      await this.fail(
+        context,
+        "Job could not be dispatched within the recovery budget",
+      );
+      return;
+    }
+    let message: GenerationMessage;
+    try {
+      const input = JSON.parse(
+        row.request_json ?? "null",
+      ) as GenerationMessage | null;
+      if (
+        !input ||
+        input.userId !== pending.userId ||
+        (input.kind ?? "prompt") !== row.kind ||
+        (input.provider ?? "meshy") !== row.provider
+      )
+        throw new Error();
+      message = { ...input, jobId: pending.jobId };
+    } catch {
+      await this.fail(context, "Stored generation request is invalid");
+      return;
+    }
+    await this.state.storage.put(ENQUEUE_KEY, pending);
+    // Arm before sending: interruption or a lost Queue acknowledgement cannot
+    // strand the row. This never makes a provider request itself.
+    await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+    try {
+      await this.env.GENERATION_QUEUE.send(message);
+    } catch {
+      console.error(`Job ${pending.jobId} enqueue recovery deferred`);
+    }
   }
 
   private async stopRemote(job: Omit<JobState,"attempts">) {
