@@ -17,6 +17,7 @@ import {
   viewingAnalysis,
 } from "../shared/lens/experience/audiovisual";
 import { experienceHandoff } from "../shared/lens/experience/handoff";
+import { materialAssembly } from "../tests/fixtures/experience/material-assembly";
 
 const root = process.argv[2];
 if (!root)
@@ -83,11 +84,18 @@ for (const sample of [museum, immersive, exhibition, festival, retail]) {
     venueAreaM2: stands.utilization.venueAreaM2,
   });
 }
+// A distinct authored hierarchy fixture exercises existing scene material semantics.
+const assembly=materialAssembly(), materialDirectory=path.join(root,assembly.s.id);
+await mkdir(materialDirectory,{recursive:true});
+for(const [name,content] of Object.entries(experienceHandoff(assembly.p,assembly.s))){
+  await writeFile(path.join(materialDirectory,name),content);files++;
+}
 console.log(
   JSON.stringify(
     {
       fixtures: results,
       files,
+      materialFixtures: 1,
       providerCalls: 0,
       sceneSchemaChanges: false,
       complianceCertification: false,
