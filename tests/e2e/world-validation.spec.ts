@@ -26,9 +26,13 @@ test('cancels a scan transfer then retries and renders an existing CC0 SPZ besid
   await testInfo.attach('world-spz-retry',{body:await page.screenshot(),contentType:'image/png'});
 });
 
-for (const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) test(`loads real ${fixture.file} through authenticated local R2 and Studio`,async({page,context},info)=>{
+test('loads all five real splat formats through authenticated local R2 and Studio',async({page,context},info)=>{
+  test.setTimeout(90_000);
   const {readFile}=await import('node:fs/promises');
   expect((await context.request.post('/api/auth/register',{data:{email:`format-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  // One owner, independent projects/scenes. Avoid exhausting the production
+  // registration rate limit when this runs after the full browser suite.
+  for(const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',points:10},{file:'sample.sog',points:10},{file:'sample.splat',points:10},{file:'cat.spz',points:105128}]) await test.step(fixture.file,async()=>{
   const project=await(await context.request.post('/api/projects',{data:{title:fixture.file,category:'stage-design',chatType:'concept'}})).json();
   const scene=await(await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:fixture.file}})).json();
   const bytes=await readFile(`tests/fixtures/world/${fixture.file}`), started=performance.now();
@@ -45,4 +49,5 @@ for (const fixture of [{file:'sample.ply',points:10},{file:'sample.ksplat',point
   await info.attach('world-format-result',{body:JSON.stringify({file:fixture.file,points:fixture.points,bytes:bytes.length,uploadAndRenderMs:performance.now()-started,stats:await page.getByLabel('Scene viewport').getByText(/fps/).last().textContent(),renderer:'Chromium desktop; not a physical phone benchmark'}),contentType:'application/json'});
   await info.attach('world-format',{body:await page.screenshot(),contentType:'image/png'});
   expect(errors).toEqual([]);
+  });
 });
