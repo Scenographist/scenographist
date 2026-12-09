@@ -193,7 +193,18 @@ describe("authorization code flow", () => {
     // The grant is listed in Connect with its client name and expiry.
     const tokens = (await (await requestAs(user, "/api/tokens")).json()) as { label: string; oauth: boolean; expiresAt: string; access: string; projectId: string }[];
     expect(tokens).toEqual([expect.objectContaining({ label: "Synthetic MCP client", oauth: true, access: "read", projectId: projectA })]);
-    expect(Date.parse(tokens[0].expiresAt) - Date.now()).toBeLessThanOrEqual(3600_000);
+    // The listed expiry is the grant's (its refresh token, 30 days), not the
+    // hour-long access token's, so Connect does not show it expired after an hour.
+    const days = (Date.parse(tokens[0].expiresAt) - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(29);
+    expect(days).toBeLessThanOrEqual(30);
+    await env.DB.prepare("UPDATE api_tokens SET expires_at = ?").bind(new Date(Date.now() - 1000).toISOString()).run();
+    const [idle] = (await (await requestAs(user, "/api/tokens")).json()) as { expiresAt: string }[];
+    expect(Date.parse(idle.expiresAt)).toBeGreaterThan(Date.now());
+    // Once the refresh token is spent without a successor, the access expiry is what is left.
+    await env.DB.prepare("UPDATE oauth_refresh_tokens SET used_at = ?").bind(new Date().toISOString()).run();
+    const [ended] = (await (await requestAs(user, "/api/tokens")).json()) as { expiresAt: string }[];
+    expect(Date.parse(ended.expiresAt)).toBeLessThan(Date.now());
   });
 
   it("answers an editing tool with 403 insufficient_scope for a read grant, and allows it with scenes:write", async () => {

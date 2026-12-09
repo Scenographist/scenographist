@@ -63,7 +63,11 @@ const toToken = (r: TokenRow) => ({
   createdAt: r.created_at,
   lastUsedAt: r.last_used_at,
   revokedAt: r.revoked_at,
-  /** #142: when the current OAuth access token lapses; null for app tokens. */
+  /**
+   * #142: when the grant ends, null for app tokens. For an OAuth grant this is
+   * its live refresh token's expiry: the hour-long access token rotates on
+   * refresh, so its own expiry would show a usable connection as expired.
+   */
   expiresAt: r.expires_at ?? null,
   /** #142: true for a grant a client obtained through OAuth. */
   oauth: !!r.oauth_client_id,
@@ -124,7 +128,13 @@ tokens.post("/api/tokens", async (c) => {
 
 tokens.get("/api/tokens", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT id, label, client_kind, scene_id, project_id, access, allow_spending, created_at, last_used_at, revoked_at, expires_at, oauth_client_id FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
+    `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.allow_spending,
+            t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,
+            CASE WHEN t.oauth_client_id IS NULL THEN t.expires_at
+                 ELSE COALESCE((SELECT MAX(r.expires_at) FROM oauth_refresh_tokens r
+                                 WHERE r.token_id = t.id AND r.used_at IS NULL), t.expires_at)
+            END AS expires_at
+       FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
   )
     .bind(c.get("userId"))
     .all<TokenRow>();
