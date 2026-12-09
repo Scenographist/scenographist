@@ -11,7 +11,9 @@ test.afterEach(async ({ page }, info) => {
     // Only authored control IDs and native event scalars: no DOM, URLs or images.
     console.log("Draw input diagnostics", await page.evaluate(() => ({
       controls: (window as any).drawControlEvents, pointers: (window as any).drawEvents,
-      probe: (window as any).probe, globalClicks: (window as any).drawGlobalClicks,
+      probe: (window as any).probe, probeTimes: (window as any).probeTimes, globalClicks: (window as any).drawGlobalClicks,
+      focused: document.hasFocus(), visibility: document.visibilityState,
+      activeTag: document.activeElement?.tagName,
     })));
   }
 });
@@ -44,7 +46,8 @@ async function openDraw(page: Page, width: number) {
     for (const type of ["pointerdown", "pointerup", "click"]) document.addEventListener(type, event => {
       const e = event as PointerEvent, target = (event.target as Element).closest("button");
       if (target?.dataset.testid) (window as any).drawControlEvents.push({ type, target: target.dataset.testid,
-        pointerType: e.pointerType, id: e.pointerId, trusted: e.isTrusted });
+        pointerType: e.pointerType, id: e.pointerId, trusted: e.isTrusted, time: e.timeStamp,
+        x: e.clientX, y: e.clientY, pressure: e.pressure });
     }, true);
     // Observe native commands without replacing rendering. Resizes may change
     // raster antialiasing, but must never change the document's vector geometry.
@@ -63,14 +66,20 @@ async function openDraw(page: Page, width: number) {
       canvas.addEventListener(type, event => {
         const e = event as PointerEvent;
         (window as any).drawEvents.push({ type, pointerType: e.pointerType, trusted: e.isTrusted,
-          id: e.pointerId, captured: canvas.hasPointerCapture(e.pointerId) });
+          id: e.pointerId, captured: canvas.hasPointerCapture(e.pointerId), time: e.timeStamp });
       });
     }
   });
 }
 
 async function coordinates(page: Page, points: Point[]) {
-  const box = (await page.getByTestId("canvas-drawing").boundingBox())!;
+  await page.bringToFront();
+  const canvas = page.getByTestId("canvas-drawing");
+  // Raw CDP bypasses locator actionability. Wait for the actual surface to be
+  // visible/stable before gesture start, when the browser latches touch-action.
+  await expect(canvas).toBeVisible();
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
   return points.map(([x, y]) => ({ x: box.x + x * box.width, y: box.y + y * box.height }));
 }
 
@@ -168,13 +177,16 @@ test("phone input driver activates an independent plain button after a captured 
     const canvas = document.querySelector("canvas")!;
     canvas.addEventListener("pointerdown", e => canvas.setPointerCapture((e as PointerEvent).pointerId));
     (window as any).probe = [];
+    (window as any).probeTimes = [];
     (window as any).drawGlobalClicks = [];
     document.addEventListener("click", e => (window as any).drawGlobalClicks.push({
       tag: (e.target as Element).tagName, target: (e.target as HTMLElement).dataset?.testid,
       trusted: e.isTrusted, pointerType: (e as PointerEvent).pointerType,
     }), true);
-    for (const type of ["pointerdown", "pointerup", "click"]) document.querySelector("button")!.addEventListener(type, e =>
-      (window as any).probe.push([type, (e as PointerEvent).pointerType, e.isTrusted]));
+    for (const type of ["pointerdown", "pointerup", "click"]) document.querySelector("button")!.addEventListener(type, e => {
+      (window as any).probe.push([type, (e as PointerEvent).pointerType, e.isTrusted]);
+      (window as any).probeTimes.push(e.timeStamp);
+    });
   });
   const cdp = await page.context().newCDPSession(page);
   await stroke(page, cdp, "touch");
