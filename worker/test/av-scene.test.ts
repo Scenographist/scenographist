@@ -109,3 +109,42 @@ it('keeps actual Worker-derived generated provenance visual-only after AV setup 
   expect(saved.objects).toEqual(before);
   expect(avEvidenceHandoff(saved)!.inputs.find(i => i.id === 'screenWidthM')).toMatchObject({ state: 'assumed', source: 'generated' });
 });
+it('does not carry measured or optical evidence to a different object rebound by a raw settings write', async () => {
+  await resetDatabase(); const owner = await registerUser('av-rebind@example.invalid');
+  let scene = await createScene(owner, { bounds: { width: 20, depth: 20, height: 8 } });
+  const source = avScene();
+  source.objects.push({ ...structuredClone(source.objects[0]), id: 'twin-screen', name: 'Same-size second screen', position: { x: 6, y: 2, z: 0 } });
+  expect((await edit(owner, scene.id, source.objects.map(({ provenance, ...object }) => ({ type: 'add', object })))).status).toBe(200);
+  scene = await getScene(owner, scene.id);
+  const setup = avSetup(scene);
+  expect(setup.evidenceObjectIds).toEqual({ screen: 'screen', lens: 'lens', viewer: 'viewer' });
+  // An API or MCP writer swaps bindings without bindAvObject and keeps every claim.
+  const raw = { ...structuredClone(setup), lensObjectId: 'unknown-lens', screenObjectId: 'twin-screen' };
+  expect((await edit(owner, scene.id, [avOp(raw)])).status).toBe(200);
+  scene = await getScene(owner, scene.id);
+  expect(avOf(scene)).toEqual(raw); // Stored as written; the resolver decides what it is worth.
+  const report = avEvidenceHandoff(scene)!, input = resolveAvInput(avOf(scene)!, scene);
+  expect(input.lensThrowRatio).toEqual({ state: 'missing' });
+  expect(byId(report).throwDistanceMinM).toMatchObject({ value: null, evidence: 'blocked', missing: ['lensThrowRatio'] });
+  // Same width, different device: the survey of 'screen' does not describe 'twin-screen'.
+  expect(input.screenWidthM).toMatchObject({ value: 4, state: 'assumed', source: 'drawing', reference: expect.stringContaining('not the one measured') });
+  expect(input.screenPlacement).toMatchObject({ state: 'assumed', source: 'drawing' });
+  expect(input.viewerEye).toMatchObject({ state: 'measured' }); // The unchanged viewer binding keeps its claim.
+  expect(report.inputs.filter(i => i.state === 'measured').map(i => i.id)).toEqual(['viewerEye']);
+});
+it('does not trust measured claims whose object record is absent, and leaves recorded ones unchanged', async () => {
+  const scene = avScene(), setup = avSetup(scene);
+  const { evidenceObjectIds, ...legacy } = structuredClone(setup);
+  expect(evidenceObjectIds).toBeDefined();
+  expect(savedAvSchema.parse(legacy)).toEqual(legacy); // Optional for existing writers.
+  const input = resolveAvInput(legacy, scene);
+  expect(input.lensThrowRatio).toEqual({ state: 'missing' });
+  expect((['screenWidthM', 'screenHeightM', 'screenPlacement', 'lensPosition', 'viewerEye'] as const).map(k => input[k].state)).toEqual(Array(5).fill('assumed'));
+  // Rebinding through the helper restores verification for that role only.
+  const rebound = bindAvObject(legacy, scene, 'viewer', 'viewer');
+  expect(rebound.evidenceObjectIds).toEqual({ screen: null, lens: null, viewer: 'viewer' });
+  // A correctly recorded setup is unchanged by the resolver.
+  expect(resolveAvInput(setup, scene)).toEqual(setup.input);
+  for (const bad of [{ screen: 'screen' }, { screen: '', lens: null, viewer: null }, { screen: null, lens: null, viewer: null, extra: 'x' }])
+    expect(savedAvSchema.safeParse({ ...setup, evidenceObjectIds: bad }).success).toBe(false);
+});

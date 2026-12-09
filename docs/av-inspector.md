@@ -104,6 +104,34 @@ Preserve scene revision/source take in #140's package context; this helper repor
 the revision of the scene/snapshot supplied, not a fabricated take ID or timestamp.
 There is no new wattage, circuit sizing, brightness or provider cost estimate.
 
+### Evidence follows the object it was recorded against (S04)
+
+`savedAvSchema` has an optional `evidenceObjectIds: {screen, lens, viewer}`.
+`bindAvObject` and `emptyAv` fill it in. `resolveAvInput` honours a measured
+screen, lens or viewer claim, and any lens throw ratio, only while
+`evidenceObjectIds[role]` names the object bound now. Otherwise the geometric
+input becomes `assumed`/`drawing` with the reference "Bound object is not the
+one measured: …", and `lensThrowRatio` becomes `missing`, which blocks throw.
+
+This closes a reproduced gap. A raw `set scene setting` write (REST ops, MCP or
+another client) could rebind the lens to a device with no optical data and keep
+the old measured ratio, so throw read as measured 6 m. It could also move a
+screen survey to a different screen of the same size. If the record is absent,
+the binding is unknown, so those claims are not trusted. The setting is still
+stored exactly as written. Assumed and missing inputs, ceiling height, zone and
+route are unchanged, and no D1 migration is needed.
+
+`bindAvObject` also clears a lens ratio unless the existing record already
+names that lens. Otherwise, re-binding the same lens would turn an unrecorded
+ratio from an earlier payload into a verified one. If an earlier payload has no
+record, its claims stay unverified until someone enters them again; no
+historical measurement is inferred. Removing a bound object makes its inputs
+`missing`. Re-adding the same object (undo) with unchanged geometry restores the
+recorded claim, while different geometry downgrades it. Take restore returns the
+exact saved payload. `worker/test/av-evidence-identity.test.ts` checks the
+labels and whether `lensWithinThrowRange` can claim a measured fit at each step,
+reading back from D1 every time.
+
 ## Hand calculations and checks
 
 The fixtures are authored synthetic numbers, not actual venue surveys,

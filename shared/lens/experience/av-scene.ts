@@ -9,11 +9,19 @@ export const savedAvSchema = z.object({
   version: z.literal(1), units: z.literal('m'),
   screenObjectId: id, lensObjectId: id, viewerObjectId: id,
   zoneId: id, routeId: id, input: avInspectorInputSchema,
+  /**
+   * The object each role's evidence was recorded against. A measured claim or a
+   * lens ratio counts only while it names the currently bound object, so a raw
+   * settings write (API, MCP, another client) cannot move evidence to a
+   * different device. Absent means unknown: such claims are not trusted.
+   */
+  evidenceObjectIds: z.object({ screen: id, lens: id, viewer: id }).strict().optional(),
 }).strict();
 export type SavedAv = z.infer<typeof savedAvSchema>;
 export type AvRole = 'screen' | 'lens' | 'viewer';
 export function emptyAv(): SavedAv {
   return { version: 1, units: 'm', screenObjectId: null, lensObjectId: null, viewerObjectId: null, zoneId: null, routeId: null,
+    evidenceObjectIds: { screen: null, lens: null, viewer: null },
     input: { screenWidthM: { state: 'missing' }, screenHeightM: { state: 'missing' }, screenPlacement: { state: 'missing' },
       lensThrowRatio: { state: 'missing' }, lensPosition: { state: 'missing' }, viewerEye: { state: 'missing' }, ceilingHeightM: { state: 'missing' } } };
 }
@@ -42,8 +50,10 @@ export function bindAvObject(raw: SavedAv, scene: Pick<Scene, 'objects'>, role: 
   const next = structuredClone(raw), object = scene.objects.find(o => o.id === objectId);
   if (objectId && !object) throw new Error('Selected AV object no longer exists');
   // Optical evidence belongs to the selected device, not the previous position.
-  if (role === 'lens' && next.lensObjectId !== objectId) next.input.lensThrowRatio = { state: 'missing' };
+  // A ratio never recorded against this lens is not adopted by re-binding it.
+  if (role === 'lens' && (next.lensObjectId !== objectId || next.evidenceObjectIds?.lens !== objectId)) next.input.lensThrowRatio = { state: 'missing' };
   next[binding[role]] = objectId;
+  next.evidenceObjectIds = { screen: null, lens: null, viewer: null, ...next.evidenceObjectIds, [role]: objectId };
   const values = object && objectValues(object);
   for (const key of fields[role]) {
     // Correlated heterogeneous input fields are validated by the shared schema below.
@@ -54,15 +64,17 @@ export function bindAvObject(raw: SavedAv, scene: Pick<Scene, 'objects'>, role: 
 /** Resolve against the current scene, never a stale saved dimension or generated measurement. */
 export function resolveAvInput(raw: SavedAv, scene: Pick<Scene, 'objects'>): AvInspectorInput {
   const input = structuredClone(raw.input);
-  if (!scene.objects.some(o => o.id === raw.lensObjectId)) input.lensThrowRatio = { state: 'missing' };
+  const recordedFor = (role: AvRole) => raw[binding[role]] !== null && raw.evidenceObjectIds?.[role] === raw[binding[role]];
+  if (!scene.objects.some(o => o.id === raw.lensObjectId) || !recordedFor('lens')) input.lensThrowRatio = { state: 'missing' };
   for (const role of ['screen', 'lens', 'viewer'] as const) {
     const object = scene.objects.find(o => o.id === raw[binding[role]]);
     for (const key of fields[role]) {
       const previous = input[key];
       const value = object && objectValues(object)[key];
       const changed = previous.state !== 'missing' && JSON.stringify(previous.value) !== JSON.stringify(value);
+      const rebound = !recordedFor(role);
       Reflect.set(input, key, !object || previous.state === 'missing' ? { state: 'missing' } : {
-        ...previous, value, ...(generated(scene, object) ? { state: 'assumed', source: 'generated', reference: `Visual-only source object ${object.id}; assigned box geometry` } : changed && previous.state === 'measured' ? { state: 'assumed', source: 'drawing', reference: `Scene geometry changed since measurement: ${previous.reference}`.slice(0, 1000) } : {}),
+        ...previous, value, ...(generated(scene, object) ? { state: 'assumed', source: 'generated', reference: `Visual-only source object ${object.id}; assigned box geometry` } : rebound && previous.state === 'measured' ? { state: 'assumed', source: 'drawing', reference: `Bound object is not the one measured: ${previous.reference}`.slice(0, 1000) } : changed && previous.state === 'measured' ? { state: 'assumed', source: 'drawing', reference: `Scene geometry changed since measurement: ${previous.reference}`.slice(0, 1000) } : {}),
       });
     }
   }
