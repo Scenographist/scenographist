@@ -22,7 +22,7 @@
  * (worker/test/google-signin-scope.test.ts). Drive access is a separate grant
  * for DRIVE_SCOPE only.
  */
-import { CONNECT_CONTRACT, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
+import { CONNECT_CONTRACT, canExchange, type Connection, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
 import type { Env } from "../env";
 import { projectFilePrefix, putProjectFile } from "./projectFiles";
 
@@ -171,6 +171,11 @@ export interface ImportInput {
   ownerId: string;
   projectId: string;
   connectionId: string;
+  /**
+   * The Drive connection's grant state. Required, so no caller can skip it:
+   * a revoked or ended grant starts no new exchange (connect-contract).
+   */
+  connection: Pick<Connection, "revokedAt" | "expiresAt">;
   exchangeId: string;
   client: DriveClient;
   sink: ProjectFileSink;
@@ -199,6 +204,8 @@ export async function importSelectedFile(
   const { selection, fileId } = input;
   const now = input.now ?? new Date();
   if (selection.ownerId !== input.ownerId || selection.projectId !== input.projectId) return refuse("not_owner", 404);
+  // Before any Drive call; earlier receipts, and so the last successful exchange, stay as they were.
+  if (!canExchange(input.connection, now)) return refuse("connection_revoked", 401);
   if (Date.parse(selection.expiresAt) <= now.getTime()) return refuse("selection_expired", 410);
   if (!selection.fileIds.includes(fileId)) return refuse("not_selected", 404);
 
