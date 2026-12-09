@@ -192,7 +192,7 @@ describe("readiness readback across Stage and Experience packs (#140)", () => {
       else if (path.endsWith(".mvr")) expect(gsd(imperial), key).toBe(gsd(metric));
       else expect(strip(text(imperial)), key).toBe(strip(text(metric)));
     }
-  });
+  }, 20_000); // Writes and reads back whole packages (~2.3 s locally); CI runners have exceeded the 5 s default.
 
   it("keeps the default and flat MVR separate, both in millimetres, with the generated proxy visual only", async () => {
     const nestedId = await exportAndWrite("stage");
