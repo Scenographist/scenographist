@@ -52,6 +52,13 @@ it('reports deleted sources and stale zone/route IDs as missing without fabricat
   expect(report.unresolved.map(q => q.input)).toEqual(expect.arrayContaining(['viewerEye', 'zoneId', 'routeId']));
   expect(() => bindAvObject(setup, scene, 'viewer', 'foreign')).toThrow('no longer exists');
 });
+it('does not reuse a different or deleted lens optical ratio', () => {
+  const scene = avScene(), setup = avSetup(scene);
+  const changed = bindAvObject(setup, scene, 'lens', 'unknown-lens');
+  expect(byId(avEvidenceHandoff(scene, changed)!).throwDistanceMinM).toMatchObject({ value: null, evidence: 'blocked', missing: ['lensThrowRatio'] });
+  scene.objects = scene.objects.filter(o => o.id !== 'lens');
+  expect(byId(avEvidenceHandoff(scene, setup)!).throwDistanceMaxM).toMatchObject({ value: null, evidence: 'blocked', missing: ['lensThrowRatio'] });
+});
 it('leaves absent setup and existing scene JSON unchanged, and validates all saved inputs', () => {
   const scene = avScene(), before = JSON.stringify(scene);
   expect(avOf(scene)).toBeNull(); expect(avEvidenceHandoff(scene)).toBeNull(); expect(JSON.stringify(scene)).toBe(before);

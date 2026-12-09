@@ -58,6 +58,13 @@ test('links AV plan/elevation selection, hand-checked metres and missing lens ev
     await expect(page.getByTestId('av-viewerHorizontalSpanDeg')).toContainText('36.870 degrees');
     await expect(page.getByTestId('av-screenTopCeilingClearanceM')).toContainText('75.00 mm');
     await expect(page.getByTestId('av-screenTopCeilingClearanceM')).toContainText('assumed');
+    // A different lens has no inherited optical specification, even at a known pose.
+    await page.getByLabel('Projector lens object', { exact: true }).selectOption('unknown-lens');
+    await expect(page.getByTestId('av-throwDistanceMinM')).toContainText('Blocked: missing Lens throw ratio');
+    await page.getByLabel('Projector lens object', { exact: true }).selectOption('lens');
+    await expect(page.getByTestId('av-throwDistanceMaxM')).toContainText('Blocked: missing Lens throw ratio');
+    await page.getByLabel('Lens minimum ratio', { exact: true }).fill('1.5');
+    await page.getByLabel('Lens maximum ratio', { exact: true }).fill('2');
     for (const view of ['plan', 'elevation']) {
       const marker = page.getByRole('button', { name: `Select Screen Fixture screen in ${view}`, exact: true });
       await marker.focus(); await page.keyboard.press('Enter'); await expect(marker).toHaveAttribute('aria-pressed', 'true');

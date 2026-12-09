@@ -122,7 +122,11 @@ an assumed ceiling of 3.2 m:
 | Ceiling above screen | 3.2 − 2 − 2.25/2 | 0.075 m, assumed |
 
 Missing lens ratio blocks both throw distances and names `lensThrowRatio`; no
-default ratio is inferred. A rolled 90° screen instead has its **width** vertical:
+default ratio is inferred. Selecting a different lens clears the previous
+device's optical evidence; a deleted/unbound lens blocks throw even if a stale
+ratio remains in the input snapshot. The fixture includes a second lens without
+optical data, and switching back still requires re-entering the specification.
+A rolled 90° screen instead has its **width** vertical:
 top = 2 + 4/2 = 4 m, clearance = **−0.8 m**. The prior core returned +0.075 m
 for this case; the regression failed before the fix. Clearance now uses the
 highest corner from existing `surfaceGeometry`, including pitch/roll, with width
