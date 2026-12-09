@@ -21,14 +21,18 @@ hit-area work remain in #155. No schema, migration or dependency changes.
 `tests/e2e/draw-pointers.spec.ts` uses the production client/local Worker server.
 Read-only authored user/project responses supply the shell; any API write fails
 the fixture. Generate Vector is enabled using the completed stroke but never
-submitted. Screenshots and traces are off.
+submitted. Automatic failure captures and Playwright trace artifacts are off.
+In-memory compositor frame fences are discarded; they are never saved, attached
+or uploaded. The independent probe emits only aggregate native input-event
+name counts, not raw trace data or arguments.
 
 The final fixture uses the supported full Chromium new-headless channel and
 explicitly emulates a phone with touch and 2× device scale.
 It verifies actual CSS viewport widths, excluding a scaled desktop false pass.
 Raw gestures activate the page and wait for locator visibility/stability before
 touch-down, when
-touch-action is latched. Stroke samples arrive on rendered frames; controls use the same raw CDP touch-input session as the stroke. The default
+touch-action is latched. A discarded in-memory raster fence requests surface
+presentation before raw gestures and control taps. Stroke samples arrive on rendered frames; controls use the same raw CDP touch-input session as the stroke. The default
 primary contact remains consistent, with a separate secondary contact for the
 multi-touch case. Control assertions require trusted touch down/up, a trusted
 click and the original history/pixel result. No DOM click, mouse fallback,
@@ -47,7 +51,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 | Additional contacts | A second touch and release cannot draw a palm path, finish the primary stroke or add another undo action |
 | Independent driver | A captured stroke on a plain canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
 
-The current mobile fixture passes **16 local cases (26.6 s)** in bundled Chrome
+The current mobile fixture passes **16 local cases (33.6 s)** in bundled Chrome
 159.0.8154.6 under Node 22.23.4. The unchanged application code passes all
 **434 client tests**. Four TypeScript targets, production build, four privacy
 checks and three security smoke tests passed during implementation; exact final
@@ -67,6 +71,7 @@ but desktop-touch emulation exposed different Linux activation behavior:
 | `f8111a6` | 57 passed / six new failures / three skips, 11.7 min | A plain captured canvas and plain button reproduced missing click delivery without Draw or React |
 | `9e8f6c5` | 57 passed / six new failures / three skips, 11.6 min | Full Chromium also reproduced the independent failure; runtime selection alone did not resolve it |
 | `a4ca833` isolated | 10 passed / six failures, 2.1 min | One raw input session still reproduced missing clicks on the independent control; session consistency alone did not resolve it |
+| `7d77264` isolated | 10 passed / six failures, 2.2 min | Visibility/stability and foreground checks did not resolve it; native event times show ordinary short contacts, visible/focused page, no click |
 
 None of those runs is green. All 47 existing executed browser cases and eight
 other checks passed in each run, including 825 Worker / 434 client tests. The

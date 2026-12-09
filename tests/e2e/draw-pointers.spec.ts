@@ -79,6 +79,9 @@ async function coordinates(page: Page, points: Point[]) {
   // visible/stable before gesture start, when the browser latches touch-action.
   await expect(canvas).toBeVisible();
   await canvas.scrollIntoViewIfNeeded();
+  // Request a presented surface before raw touch as well as DOM layout. Discard this
+  // in-memory frame; never attach/save it or include it in public diagnostics.
+  await canvas.screenshot({ caret: "initial" });
   const box = (await canvas.boundingBox())!;
   return points.map(([x, y]) => ({ x: box.x + x * box.width, y: box.y + y * box.height }));
 }
@@ -113,6 +116,7 @@ async function tapControl(page: Page, cdp: CDPSession, id: string) {
   const control = page.getByTestId(id);
   await expect(control).toBeEnabled();
   await control.scrollIntoViewIfNeeded();
+  await control.screenshot({ caret: "initial" });
   const clicks = await page.evaluate(id => (window as any).drawControlEvents.filter((e: any) =>
     e.target === id && e.type === "click" && e.trusted).length, id);
   // One raw input session for the stroke and later taps, representing one
@@ -189,15 +193,36 @@ test("phone input driver activates an independent plain button after a captured 
     });
   });
   const cdp = await page.context().newCDPSession(page);
-  await stroke(page, cdp, "touch");
-  const box = (await page.getByTestId("probe").boundingBox())!;
-  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  await pointer(cdp, "touch", "down", point);
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-  await pointer(cdp, "touch", "up", point);
-  await expect.poll(() => page.evaluate(() => (window as any).probe)).toEqual([
-    ["pointerdown", "touch", true], ["pointerup", "touch", true], ["click", "touch", true],
-  ]);
+  const records: Record<string, number> = {};
+  cdp.on("Tracing.dataCollected", ({ value }) => {
+    for (const event of value) {
+      const name = event.name as string;
+      if (!/^(EventDispatch|InputLatency|InputRouter|Touch|Gesture|Tap|Fling|SyntheticGesture|InputHandler|WebInputEvent)/.test(name)) continue;
+      if (!/^[A-Za-z0-9_: .<>/()-]{1,140}$/.test(name)) continue;
+      const args = event.args as unknown as { data?: { type?: unknown }; type?: unknown };
+      const type = args?.data?.type ?? args?.type;
+      const key = name + (typeof type === "string" && /^[A-Za-z_:-]{1,60}$/.test(type) ? `:${type}` : "");
+      records[key] = (records[key] ?? 0) + 1;
+    }
+  });
+  await cdp.send("Tracing.start", { categories: "input,latencyInfo,devtools.timeline", transferMode: "ReportEvents" });
+  try {
+    await stroke(page, cdp, "touch");
+    await page.getByTestId("probe").screenshot({ caret: "initial" });
+    const box = (await page.getByTestId("probe").boundingBox())!;
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await pointer(cdp, "touch", "down", point);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    await pointer(cdp, "touch", "up", point);
+    await expect.poll(() => page.evaluate(() => (window as any).probe)).toEqual([
+      ["pointerdown", "touch", true], ["pointerup", "touch", true], ["click", "touch", true],
+    ]);
+  } finally {
+    const complete = new Promise<void>(resolve => cdp.once("Tracing.tracingComplete", () => resolve()));
+    await cdp.send("Tracing.end");
+    await complete;
+    console.log("Draw native input trace record counts", records);
+  }
 });
 
 for (const width of [320, 390]) {
