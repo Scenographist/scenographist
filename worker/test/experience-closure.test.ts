@@ -26,7 +26,7 @@ import { parseCsv } from "../services/export/csv";
 import { experienceOf, experienceOp, reorderExperienceStops } from "../../shared/lens/experience/saved";
 import { GRAPHICS_HEADER, ROUTE_HEADER } from "../../shared/lens/experience/packs";
 import { POWER_AV_HEADER, relevantDevices } from "../../shared/lens/experience/power-av";
-import { avOp, bindAvObject, emptyAv } from "../../shared/lens/experience/av-scene";
+import { avOp, bindAvObject, emptyAv, type SavedAv } from "../../shared/lens/experience/av-scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { powerAvObjectInputs, powerAvPlan } from "../../tests/fixtures/experience/power-av";
 import { primitive } from "./scene-fixtures";
@@ -41,7 +41,7 @@ const FILES = {
 /** A graphic whose name needs CSV quoting: a comma and embedded double quotes. */
 const QUOTED = 'Wall graphic, 2 m "hero"';
 
-let user: TestUser, scene: Scene, sent: { body: QueueBody }[];
+let user: TestUser, scene: Scene, sent: { body: QueueBody }[], measured: SavedAv;
 type Take = { id: string; number: number; name: string };
 
 beforeEach(async () => {
@@ -69,6 +69,7 @@ beforeEach(async () => {
   }
   setup = { ...setup, input: { ...setup.input, lensThrowRatio: { state: "measured", value: { min: 1.2, max: 1.5 }, source: "survey", reference: "Synthetic lens label" } } };
   await setOps([avOp(setup)]);
+  measured = setup;
   sent = [];
   vi.spyOn(env.GENERATION_QUEUE as unknown as Queue<QueueBody>, "sendBatch").mockImplementation(async (messages) => {
     sent.push(...([...messages] as { body: QueueBody }[]));
@@ -230,5 +231,57 @@ describe("Experience deliverables from one frozen take (#47, #140)", () => {
     expect(orphan.files.filter((f) => Object.values(FILES).includes(f.path as never)).every((f) => f.state === "ready")).toBe(true);
     const { text: pdfAfter } = await pdfText((await stored(id)).pdf);
     expect(pdfAfter).toContain(label);
+  });
+
+  /** The stored power/AV schedule of a fresh live export, read from R2. */
+  async function storedAv() {
+    sent = [];
+    const res = await requestAs(user, `/api/scenes/${scene.id}/exports`, json("POST", { kind: "stage", options: {} }));
+    expect(res.status).toBe(202);
+    const { id } = (await res.json()) as { id: string };
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    expect((await readiness(id)).files.find((f) => f.path === FILES.av)).toMatchObject({ state: "ready", units: "metres and watts" });
+    const av = table((await stored(id)).av, POWER_AV_HEADER);
+    const row = (device: string) => {
+      const r = av.rows.find((x) => x[0] === device)!;
+      return (name: string) => r[POWER_AV_HEADER.indexOf(name)];
+    };
+    return { av, row };
+  }
+  // Units survive in the stored header whatever the evidence: metres and watts.
+  const UNIT_COLUMNS = ["X (m)", "Y (m)", "Z (m)", "Rated power (W)", "Throw/range min (m)", "Throw/range max (m)"];
+
+  it("a lens rebound by a direct op, not bindAvObject, loses its measured throw in the stored schedule (#135, S04)", async () => {
+    // Control: the measured set-up reads measured.
+    expect((await storedAv()).row("eq-projector")("Within throw range")).toBe("yes (measured)");
+    // The raw record now names another projector, with the old evidence and evidenceObjectIds left as they were.
+    await setOps([avOp({ ...measured, lensObjectId: "preview-projector" })]);
+    const { av, row } = await storedAv();
+    for (const h of UNIT_COLUMNS) expect(POWER_AV_HEADER).toContain(h);
+    expect(av.col("Throw/range evidence")).not.toContain("measured");
+    expect(av.col("Within throw range").some((v) => v.includes("measured"))).toBe(false);
+    // The previously measured projector is no longer bound: missing, with a bind question.
+    const old = row("eq-projector");
+    expect([old("Throw/range evidence"), old("Throw/range min (m)"), old("Throw/range max (m)")]).toEqual(["missing", "", ""]);
+    expect(old("Unresolved questions")).toMatch(/Bind Main projector/);
+    // The newly bound projector has no ratio measured for it: missing, with a measure question.
+    const rebound = row("eq-preview");
+    expect(rebound("Throw/range evidence")).toBe("missing");
+    expect(rebound("Unresolved questions")).toContain("Lens throw ratio (ratio) is missing");
+    // The screen binding did not change, so its measured width still stands.
+    expect(rebound("Throw/range basis")).toBe("Screen width: measured (survey); Lens throw ratio: missing");
+  });
+
+  it("a legacy set-up without evidenceObjectIds never reads measured in the stored schedule (#135, S04)", async () => {
+    const { evidenceObjectIds: _dropped, ...legacy } = measured;
+    await setOps([avOp(legacy as SavedAv)]);
+    const { av, row } = await storedAv();
+    expect([...av.col("Location evidence"), ...av.col("Power evidence"), ...av.col("Throw/range evidence")]).not.toContain("measured");
+    expect(av.col("Within throw range").some((v) => v.includes("measured"))).toBe(false);
+    const p = row("eq-projector");
+    // No record of which objects were measured: nothing historical is inferred.
+    expect([p("Throw/range evidence"), p("Throw/range basis"), p("Unresolved questions")])
+      .toEqual(["missing", "Screen width: assumed (drawing); Lens throw ratio: missing", "Lens throw ratio (ratio) is missing"]);
+    expect(p("Source")).toBe(`live scene, revision ${scene.revision}`);
   });
 });
