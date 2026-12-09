@@ -127,14 +127,15 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
   const packageError = cancelled ? null : status.data?.error;
   const zip = useMutation({
-    // Ask for the archive first so a refusal (too large, a file no longer stored)
-    // shows here with a retry; once it is accepted, the browser streams the
+    // Check owner/status/manifest limits without starting a discarded download.
+    // The native download streams and validates R2 files on its single GET;
+    // later storage or connection failures belong to the browser download.
+    // Once metadata is accepted, the browser streams the
     // download itself rather than holding a package of up to 4 GiB in memory.
     mutationFn: async () => {
       const url = `/api/exports/${packageId}/archive`;
-      const res = await fetch(url, { credentials: "include" });
+      const res = await fetch(url, { method: "HEAD", credentials: "include" });
       if (!res.ok) throw new Error(await errorText(res));
-      await res.body?.cancel().catch(() => undefined);
       const a = document.createElement("a");
       a.href = url;
       a.download = "";
