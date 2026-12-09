@@ -45,7 +45,7 @@ for(const width of [1440,390])test(`three-stop source comment follows stable ide
   await page.getByLabel('Comment on journey stop',{exact:true}).fill('Stop two needs a clearer arrival cue');
   await page.getByRole('button',{name:'Comment on stop',exact:true}).click();
   await expect(page.locator('article')).toContainText('Stop two needs a clearer arrival cue');
-  const sourceAxe=await new AxeBuilder({page}).analyze();await info.attach(`axe-review-source-${width}`,{body:JSON.stringify(sourceAxe),contentType:'application/json'});expect(sourceAxe.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))).toEqual([]);
+  const sourceAxe=await new AxeBuilder({page}).analyze();await info.attach(`axe-review-source-${width}`,{body:JSON.stringify(sourceAxe),contentType:'application/json'});expect(sourceAxe.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))).toEqual([]);expect(sourceAxe.incomplete.filter(v=>['aria-prohibited-attr','aria-required-children','aria-valid-attr-value'].includes(v.id)).map(v=>v.id)).toEqual([]);
   const before=await(await reviewer.request.get(`/api/review/${f.source.token}/comments`)).json();expect(before.threads[0].stopId).toBe('stop-immersive');
   if(width===390){await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByRole('button',{name:/^Comments \(/})).toBeFocused();}
   await compare(page,f.revised.path,width===390?'synthetic-comparison-password':undefined);await expect(stop(page,'stop-immersive')).toHaveText(`${revisedNumber}. Immersive room / Exit · Selected`);
@@ -62,7 +62,7 @@ for(const width of [1440,390])test(`three-stop source comment follows stable ide
   const after=await(await reviewer.request.get(`/api/review/${f.source.token}/comments`)).json();expect(after.threads).toEqual(before.threads);
   const sourceSnapshot=await(await f.api.get(`/api/takes/${f.sourceTake.id}`)).json();expect(sourceSnapshot.snapshot.settings['lens-experience'].routes[0].stopIds).toEqual(['stop-arrival','stop-immersive','stop-return']);
   await compare(page,f.revised.path,width===390?'synthetic-comparison-password':undefined);
-  const axe=await new AxeBuilder({page}).analyze();await info.attach(`axe-review-comparison-${width}`,{body:JSON.stringify(axe),contentType:'application/json'});expect(axe.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))).toEqual([]);
+  const axe=await new AxeBuilder({page}).analyze();await info.attach(`axe-review-comparison-${width}`,{body:JSON.stringify(axe),contentType:'application/json'});expect(axe.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))).toEqual([]);expect(axe.incomplete.filter(v=>['aria-prohibited-attr','aria-required-children','aria-valid-attr-value'].includes(v.id)).map(v=>v.id)).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await info.attach(`private-review-comparison-${width}`,{body:await page.screenshot(),contentType:'image/png'});
   await info.attach('environment',{body:JSON.stringify({browser:browser.version(),physicalPhone:'NOT RUN',spokenAssistiveTechnology:'NOT RUN'}),contentType:'application/json'});

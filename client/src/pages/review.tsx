@@ -623,7 +623,7 @@ function ReviewView({
               <Button size="sm" variant="outline" className="min-h-11" onClick={() => setSheet(false)}>Close comments</Button>
             </DrawerHeader>
             <DrawerDescription className="sr-only">Comments on this saved take.</DrawerDescription>
-            <div ref={commentPane} tabIndex={0} className="overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Source comment threads">{threadList}</div>
+            <div ref={commentPane} role="region" tabIndex={0} className="overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Source comment threads">{threadList}</div>
           </DrawerContent>
         </Drawer>
       </main>
