@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { formatLength, useDisplayUnits } from '@/lib/units';
 import { registerShortcut } from '@/lib/shortcuts';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import type { JourneySelection } from './journey-selection';
 import type { RefusedEdit } from '@/hooks/use-scene';
 
 const field = 'rounded border bg-background px-2 py-1 text-xs min-w-0 max-w-full';
@@ -50,12 +51,14 @@ function AvDiagram({ scene, setup, selected, onSelect, elevation }: { scene: Sce
   </svg>;
 }
 
-export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refused }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; refused?: RefusedEdit | null }) {
+export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refused, journey, onJourneyZone, requestOpen }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; refused?: RefusedEdit | null; journey?: JourneySelection; onJourneyZone?: (zoneId: string | null, routeId?: string | null) => void; requestOpen?: { key: number; returnFocus: HTMLElement | null } }) {
   const stored = avOf(scene), signature = JSON.stringify(stored), plan = experienceOf(scene);
   const units = useDisplayUnits(), [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<SavedAv>(() => stored ?? emptyAv()), [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const loaded = useRef({ sceneId: scene.id, signature });
+  const returnFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => { if (requestOpen) { returnFocus.current = requestOpen.returnFocus; setOpen(true); } }, [requestOpen]);
   const submission = useRef<{ value: SavedAv; startedAt: number; waited: boolean } | null>(null);
   useEffect(() => {
     if (loaded.current.sceneId !== scene.id) {
@@ -108,9 +111,14 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
   const numeric = (n: number | undefined) => n !== undefined && Number.isFinite(n) ? String(n) : '';
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="ghost" size="sm" className="shrink-0 justify-start border-b text-left h-auto whitespace-normal py-2">AV inspector · evidence and geometry</Button></DialogTrigger>
-    <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto text-xs font-mono" data-testid="av-inspector">
+    <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto text-xs font-mono" data-testid="av-inspector" onCloseAutoFocus={e => { if (returnFocus.current?.isConnected) { e.preventDefault(); returnFocus.current.focus(); } returnFocus.current = null; }}>
     <DialogHeader><DialogTitle>AV inspector</DialogTitle><DialogDescription>Screen, lens and viewer · evidence and geometry</DialogDescription></DialogHeader>
     <div className="space-y-3 pt-2">
+      {journey?.zoneId && <section aria-label="Journey AV context" className="border-b pb-2 space-y-2">
+        <p>Selected journey zone: <strong>{plan.zones.find(z => z.id === journey.zoneId)?.name}</strong>{journey.stopId && ` · Stop ${plan.routes.find(r => r.id === journey.routeId)!.stopIds.indexOf(journey.stopId) + 1}`}.</p>
+        <p>{draft.zoneId === journey.zoneId ? 'AV inputs below are associated with this zone.' : `AV inputs below belong to ${plan.zones.find(z => z.id === draft.zoneId)?.name ?? 'no zone'}. Selecting a stop does not reassign or save AV evidence.`}</p>
+        <Button size="sm" variant="outline" disabled={disabled || saving || (draft.zoneId === journey.zoneId && draft.routeId === journey.routeId)} onClick={() => setDraft({ ...draft, zoneId: journey.zoneId, routeId: journey.routeId })}>Use selected journey zone for AV</Button>
+      </section>}
       <p className="text-muted-foreground">Inputs/projections: canonical metres, Y up, degrees. Result lengths follow scene display units. Assigned dimensions and centres are assumptions until supported by measurement. Viewer eye uses the selected position; no eye-height offset is added. No installation fit is certified.</p>
       <fieldset disabled={disabled || saving} className="space-y-2"><legend>AV source objects</legend>
         {roles.map(role => <div key={role} className="flex flex-wrap items-center gap-2">
@@ -119,8 +127,8 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
           </select></label>
           <Button size="sm" variant="outline" disabled={selected.length !== 1} onClick={() => select(role, selected[0])}>Use selection as {labels[role]}</Button>
         </div>)}
-        <label className="flex flex-wrap gap-2">Zone <select aria-label="AV zone" className={field} value={draft.zoneId ?? ''} onChange={e => setDraft({ ...draft, zoneId: e.target.value || null })}><option value="">None</option>{plan.zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
-        <label className="flex flex-wrap gap-2">Route <select aria-label="AV route" className={field} value={draft.routeId ?? ''} onChange={e => setDraft({ ...draft, routeId: e.target.value || null })}><option value="">None</option>{plan.routes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+        <label className="flex flex-wrap gap-2">Zone <select aria-label="AV zone" className={field} value={draft.zoneId ?? ''} onChange={e => { const id = e.target.value || null; setDraft({ ...draft, zoneId: id }); onJourneyZone?.(id, draft.routeId); }}><option value="">None</option>{plan.zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
+        <label className="flex flex-wrap gap-2">Route <select aria-label="AV route" className={field} value={draft.routeId ?? ''} onChange={e => { const id = e.target.value || null; setDraft({ ...draft, routeId: id }); if (draft.zoneId) onJourneyZone?.(draft.zoneId, id); }}><option value="">None</option>{plan.routes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
         <div className="flex flex-wrap gap-2">
           <label>Lens minimum ratio <input aria-label="Lens minimum ratio" className={`${field} w-24`} type="number" step="any" disabled={!scene.objects.some(o => o.id === draft.lensObjectId)} value={numeric(draft.input.lensThrowRatio.state === 'missing' ? undefined : draft.input.lensThrowRatio.value.min)} onChange={e => number('lensThrowRatio', e.target.value, 'min')} /></label>
           <label>Lens maximum ratio <input aria-label="Lens maximum ratio" className={`${field} w-24`} type="number" step="any" disabled={!scene.objects.some(o => o.id === draft.lensObjectId)} value={numeric(draft.input.lensThrowRatio.state === 'missing' ? undefined : draft.input.lensThrowRatio.value.max)} onChange={e => number('lensThrowRatio', e.target.value, 'max')} /></label>

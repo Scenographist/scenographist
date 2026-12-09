@@ -46,6 +46,8 @@ import {
 import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
+import { experienceOf } from "@shared/lens/experience/saved";
+import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
 import {
   BudgetBar,
   chosenJob,
@@ -85,7 +87,7 @@ export default function Studio() {
     [mode, setMode] = useState<StudioMode>("Blockout"),
     [tool, setTool] = useState<ViewportTool>("select"),
     [dock, setDock] = useState("Scene"),
-    [dockOpen, setDockOpen] = useState(true),
+    [dockOpen, setDockOpen] = usePlanFirstDock(mode === "Blockout" && !!query.data && !!experienceOf(query.data)),
     [projectId, setProjectId] = useState(""),
     [isolated, setIsolated] = useState<string | null>(null),
     [hovered, setHovered] = useState<string | null>(null),

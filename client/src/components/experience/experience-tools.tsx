@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/queryClient';
 import { viewportBridge } from '@/components/studio/viewport-bridge';
 import { serverReason } from '@/hooks/use-scene';
+import { segmentZones } from '@shared/lens/experience/planar';
+import type { JourneySelection } from './journey-selection';
 type Point = {
     x: number;
     z: number;
@@ -27,11 +29,11 @@ const copy = <T,>(value: T): T => structuredClone(value);
 const field = 'rounded border bg-background px-2 py-1 text-xs min-w-0';
 /** Same revision-checked scene operation as other lenses. History restores only
  * this setting and refuses to overwrite an intervening edit/take/socket change. */
-export function useExperienceTools(scene: Scene, disabled: boolean) {
+export function useExperienceTools(scene: Scene, disabled: boolean, selection?: JourneySelection) {
     const client = useQueryClient(), [busy, setBusy] = useState(false), lock = useRef(false);
     const activeId = useRef(scene.id);
     activeId.current = scene.id;
-    const [error, setError] = useState(''), [draft, setDraft] = useState<Draft | null>(null);
+    const [status, setStatus] = useState(''), [error, setError] = useState(''), [draft, setDraft] = useState<Draft | null>(null);
     const [history, setHistory] = useState<History>({ revision: scene.revision, past: [], future: [] });
     const [name, setName] = useState(''), [width, setWidth] = useState('1');
     const [x, setX] = useState('0'), [z, setZ] = useState('0');
@@ -46,6 +48,7 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
         }
         lock.current = true;
         setBusy(true);
+        setStatus('');
         setError('');
         try {
             if (next)
@@ -61,11 +64,14 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
             if (activeId.current === scene.id) {
                 setDraft(null);
                 setName('');
+                setStatus('Planning edit saved');
             }
         }
         catch (e) {
-            if (activeId.current === scene.id)
+            if (activeId.current === scene.id) {
                 setError(e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.');
+                setStatus('Planning edit not saved');
+            }
             await client.invalidateQueries({ queryKey: ['/api/scenes', scene.id] });
         }
         finally {
@@ -123,26 +129,43 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
         }
         viewportBridge.setOverlay('experience', three => {
             const group = new three.Group();
-            const line = (points: Point[], closed: boolean, color: number) => {
+            const line = (points: Point[], closed: boolean, color: number, active = false) => {
                 if (!points.length)
                     return;
                 const vertices = (closed ? [...points, points[0]] : points).map(p => new three.Vector3(p.x, .04, p.z));
                 const geometry = new three.BufferGeometry().setFromPoints(vertices);
-                group.add(new three.Line(geometry, new three.LineBasicMaterial({ color })));
+                const outline = new three.Line(geometry, active ? new three.LineDashedMaterial({ color, dashSize: .18, gapSize: .1, depthTest: false }) : new three.LineBasicMaterial({ color }));
+                outline.computeLineDistances();
+                group.add(outline);
                 // Points remain visible when a draft has only one vertex.
-                group.add(new three.Points(geometry, new three.PointsMaterial({ color, size: 5, sizeAttenuation: false })));
+                group.add(new three.Points(geometry, new three.PointsMaterial({ color, size: active ? 9 : 5, sizeAttenuation: false })));
             };
             if (plan) {
                 line(plan.venue ?? [], true, 0x81938e);
-                plan.zones.forEach(zone => line(zone.outline, true, 0x88e9bd));
-                plan.routes.forEach(route => line(route.points, false, 0xe9c97c));
+                plan.zones.forEach(zone => {
+                    const active = zone.id === selection?.zoneId;
+                    line(zone.outline, true, active ? 0x53f7cc : 0x88e9bd, active);
+                    if (active) {
+                        // Diagonals and dashed edge distinguish selection without colour.
+                        zone.outline.forEach((a, i) => {
+                            const b = zone.outline[(i + 2) % zone.outline.length];
+                            const at = (t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+                            segmentZones(a, b, zone.outline).forEach(({ start, end }) => line([at(start), at(end)], false, 0x53f7cc, true));
+                        });
+                    }
+                });
+                plan.routes.forEach(route => {
+                    line(route.points, false, 0xe9c97c);
+                    const index = route.segmentIds.indexOf(selection?.segmentId ?? '');
+                    if (route.id === selection?.routeId && index >= 0) line(route.points.slice(index, index + 2), false, 0x53f7cc, true);
+                });
             }
             if (draft)
                 line(draft.points, draft.kind !== 'route', 0xffffff);
             return group;
         });
         return () => viewportBridge.setOverlay('experience', null);
-    }, [scene.id, JSON.stringify(plan), JSON.stringify(draft)]);
+    }, [scene.id, JSON.stringify(plan), JSON.stringify(draft), JSON.stringify(selection)]);
     const start = (kind: Draft['kind'], zoneId?: string,routeId?:string) => {
         const target=zoneId?plan?.zones.find(zone=>zone.id===zoneId):routeId?plan?.routes.find(route=>route.id===routeId):kind==='venue'?plan?.venue:undefined;
         setError('');setName('');setWidth(String(plan?.routes.find(r=>r.id===routeId)?.targetWidthM??1));
@@ -200,5 +223,8 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
       {error && <p role="alert">{error}</p>}
     </div>
   </details>;
-    return { panel, active: !!plan, drawing: !!draft, cancelDrawing:()=>setDraft(null), onPlanPoint: draft ? addPoint : undefined };
+    return { panel, plan, save, busy, blocked, error, status,
+        undo: !blocked && historyValid && history.past.length ? () => void save(copy(history.past.at(-1)!), 'undo') : undefined,
+        redo: !blocked && historyValid && history.future.length ? () => void save(copy(history.future.at(-1)!), 'redo') : undefined,
+        active: !!plan, drawing: !!draft, cancelDrawing:()=>setDraft(null), onPlanPoint: draft ? addPoint : undefined };
 }
