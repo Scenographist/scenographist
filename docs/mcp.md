@@ -75,6 +75,9 @@ names and schemas are equal. Six MCP tools sit beside them:
   and the message names the current revision; re-read with `changes_since`
   from `baseRevision` or `get_scene`, then resubmit. A `baseRevision` ahead of
   the scene is refused the same way.
+  A refusal is not an exchange: it records the conflict but leaves the link's
+  last exchange time and revision where the last read or applied write left
+  them, so the Connect directory's "last exchange" stays the last successful one (#141).
 - `apply_proposal` `{ proposalId, rows? }`: the second step of a paid call.
 
 Every call runs through `applyCommand` in `worker/services/sceneCommands.ts`

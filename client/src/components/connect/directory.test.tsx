@@ -101,6 +101,35 @@ describe("Connect directory (#141)", () => {
     await waitFor(() => expect(screen.queryByTestId("connection-a")).toBeNull());
   });
 
+  it("renders read-only, expired, conflicting and unverified-receiver connections as stored", async () => {
+    const exchangedAt = "2026-12-09T00:30:00Z";
+    mount([
+      token({ id: "ro", label: "Reader", access: "read", projectId: "p1", lastExchangeAt: exchangedAt }),
+      token({ id: "exp", label: "Old OAuth", projectId: "p1", lastExchangeAt: exchangedAt, expiresAt: "2026-12-08T00:00:00Z" }),
+      // A refused stale write from a token that never read: a conflict, but no exchange (#141 server fix).
+      token({ id: "cf", label: "Writer", sceneId: "s1", conflictScenes: 1, lastExchangeAt: null }),
+      token({ id: "bl", label: "Blender", clientKind: "blender", lastExchangeAt: exchangedAt }),
+      token({ id: "oth", label: "Claude Code", clientKind: "other", lastExchangeAt: exchangedAt }),
+    ]);
+    const ro = await screen.findByTestId("connection-ro");
+    await waitFor(() => expect(ro.textContent).toContain("Synthetic Venue"));
+    expect(screen.getByTestId("state-ro").textContent).toBe("Read-only connection");
+    expect(ro.textContent).toContain(`last exchange ${new Date(exchangedAt).toLocaleString()}`);
+
+    expect(screen.getByTestId("state-exp").textContent).toBe("Expired: connect again from the tool");
+    expect(screen.getByTestId("connection-exp").textContent).toContain("Synthetic Venue");
+
+    const cf = screen.getByTestId("connection-cf");
+    expect(screen.getByTestId("state-cf").textContent).toContain("Conflicting revision");
+    expect(cf.textContent).toContain("One scene");
+    expect(cf.textContent).toContain("no exchange yet");
+    expect(cf.textContent).not.toContain("last exchange");
+
+    expect(screen.getByTestId("receiver-bl").textContent).toContain("Receiving application not verified");
+    expect(screen.getByTestId("state-bl").textContent).toBe("Connected");
+    expect(screen.queryByTestId("receiver-oth")).toBeNull();
+  });
+
   it("orders states by urgency, including an expired token", () => {
     const now = Date.parse("2026-12-09T12:00:00Z");
     expect(connectionState(token({ revokedAt: "x", conflictScenes: 2 }), now)).toBe("revoked");

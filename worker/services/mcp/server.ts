@@ -269,6 +269,22 @@ async function setConflicts(caller: Caller, sceneId: string, conflicts: { object
     .run();
 }
 
+/**
+ * Record a refused write's conflicts (#141). A refusal is not an exchange:
+ * last_seen_at, which the Connect directory shows as the last successful
+ * exchange, and last_revision stay as the last read or applied write left
+ * them. A token that never read the scene gets a link row with no exchange.
+ */
+async function recordRefusal(caller: Caller, sceneId: string, conflicts: { objectId: string; objectName: string }[]) {
+  await caller.env.DB.prepare(
+    `INSERT INTO scene_links (id, user_id, scene_id, token_id, client_kind, last_seen_at, last_revision, conflicts)
+     VALUES (?, ?, ?, ?, ?, NULL, 0, ?)
+     ON CONFLICT (token_id, scene_id) DO UPDATE SET conflicts = excluded.conflicts`,
+  )
+    .bind(prefixedId("link"), caller.userId, sceneId, caller.token.id, caller.token.clientKind, JSON.stringify(conflicts))
+    .run();
+}
+
 /** Validate calls against the registry; the provenance tag and unknown keys are refused by the strict schemas. */
 function parseCalls(raw: unknown[]): ToolCall[] {
   return raw.map((value, index) => {
@@ -444,8 +460,7 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
             objectName: scene.objects.find((o) => o.id === objectId)?.name ?? objectId,
           });
     if (conflicts.length) {
-      await touchLink(caller, sceneId, baseRevision);
-      await setConflicts(caller, sceneId, conflicts);
+      await recordRefusal(caller, sceneId, conflicts);
       throw new ToolError(
         `Conflict: ${conflicts.map((c) => c.objectName).join(", ")} changed in the scene since revision ${baseRevision}. The scene is at revision ${scene.revision}. Nothing was applied.`,
         { status: 409, conflict: conflicts, baseRevision, currentRevision: scene.revision },

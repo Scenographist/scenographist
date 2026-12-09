@@ -47,6 +47,9 @@ const STATE_TEXT: Record<ConnectionState, string> = {
   "never used": "Never used",
 };
 
+/** Client kinds with no verified bridge inside the application (the dcc-bridges catalogue entry). */
+const UNVERIFIED_RECEIVERS = new Set<TokenConnection["clientKind"]>(["blender", "unreal", "unity"]);
+
 function scopeText(t: TokenConnection, projects: { id: string; title: string }[]) {
   if (t.sceneId) return "One scene";
   if (t.projectId) return projects.find((p) => p.id === t.projectId)?.title ?? "One project";
@@ -149,6 +152,12 @@ export function ConnectDirectory() {
                         <p className="text-xs" data-testid={`state-${t.id}`}>
                           {STATE_TEXT[state]}
                         </p>
+                        {UNVERIFIED_RECEIVERS.has(t.clientKind) && (
+                          <p className="text-xs text-muted-foreground" data-testid={`receiver-${t.id}`}>
+                            Receiving application not verified: {CLIENT_LABELS[t.clientKind]} has no verified bridge, so
+                            this token works only through an MCP client you configure.
+                          </p>
+                        )}
                       </div>
                       <Button
                         variant="outline"

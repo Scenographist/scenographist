@@ -408,6 +408,53 @@ describe("Connect directory data (#141)", () => {
   });
 });
 
+describe("Connect directory readback against the stored link (#141)", () => {
+  it("a refused stale write records the conflict but never moves the last successful exchange", async () => {
+    const project = (await env.DB.prepare("SELECT project_id FROM scenes WHERE id = ?").bind(sceneId).first<{ project_id: string }>())!.project_id;
+    const { id, token: tok } = await makeToken(user, "other", { projectId: project });
+    const listed = async () =>
+      ((await (await requestAs(user, "/api/tokens")).json()) as {
+        id: string; projectId: string | null; lastExchangeAt: string | null; conflictScenes: number;
+      }[]).find((t) => t.id === id)!;
+    const link = () =>
+      env.DB.prepare("SELECT scene_id, last_seen_at, last_revision, conflicts FROM scene_links WHERE token_id = ?")
+        .bind(id)
+        .first<{ scene_id: string; last_seen_at: string; last_revision: number; conflicts: string }>();
+
+    // One successful read; pin its time so a later write would be visible.
+    const base = (await call(tok, "get_scene", { sceneId })).result!.structuredContent.revision as number;
+    const readAt = "2026-12-01T09:00:00.000Z";
+    await env.DB.prepare("UPDATE scene_links SET last_seen_at = ? WHERE token_id = ?").bind(readAt, id).run();
+    expect(await listed()).toMatchObject({ projectId: project, lastExchangeAt: readAt, conflictScenes: 0 });
+    expect(await link()).toMatchObject({ scene_id: sceneId, last_seen_at: readAt, last_revision: base, conflicts: "[]" });
+
+    // The app moves the truss; the tool then writes from the stale revision and is refused.
+    await edit(user, sceneId, [{ type: "move", id: "truss", position: { x: 1, y: 9, z: 0 } }]);
+    const current = (await sceneJson(user)).revision;
+    const refused = await call(tok, "submit_ops", {
+      sceneId, baseRevision: base, calls: [{ tool: "move", input: { id: "truss", position: { x: 2, y: 9, z: 0 } } }],
+    });
+    expect(refused.result!.structuredContent.details).toMatchObject({ status: 409, baseRevision: base, currentRevision: current });
+    expect(await listed()).toMatchObject({ projectId: project, lastExchangeAt: readAt, conflictScenes: 1 });
+    expect(await link()).toMatchObject({ last_seen_at: readAt, last_revision: base });
+
+    // Re-reading is a successful exchange again, at the current revision.
+    await call(tok, "get_scene", { sceneId });
+    const reread = await link();
+    expect(reread!.last_revision).toBe(current);
+    expect(Date.parse(reread!.last_seen_at)).toBeGreaterThan(Date.parse(readAt));
+  });
+
+  it("a first refused write from a token that never read the scene shows no exchange", async () => {
+    const { id, token: tok } = await makeToken(user, "other", { sceneId });
+    const base = (await sceneJson(user)).revision;
+    await edit(user, sceneId, [{ type: "move", id: "truss", position: { x: 1, y: 9, z: 0 } }]);
+    await call(tok, "submit_ops", { sceneId, baseRevision: base, calls: [{ tool: "move", input: { id: "truss", position: { x: 2, y: 9, z: 0 } } }] });
+    const row = ((await (await requestAs(user, "/api/tokens")).json()) as { id: string; lastExchangeAt: string | null; conflictScenes: number }[]).find((t) => t.id === id)!;
+    expect(row).toMatchObject({ lastExchangeAt: null, conflictScenes: 1 });
+  });
+});
+
 describe("paid tools are two-step", () => {
   beforeEach(() => {
     (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
