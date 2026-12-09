@@ -4,6 +4,8 @@ import { localD1, seedOperator } from './admin-fixture';
 import { fixtureOwner } from './fixture-auth';
 import type { Overview } from '../../client/src/components/admin/api';
 
+test.use({ timezoneId: 'UTC' });
+
 const key = async (page: Page, role: 'button'|'link', name: string) => { const target=page.getByRole(role,{name,exact:true});await target.focus();await target.press('Enter'); };
 const q = (s:string) => `'${s.replace(/'/g,"''")}'`;
 async function axe(page:Page,label:string,info:TestInfo) {
@@ -22,7 +24,11 @@ async function command(page:Page,name:string) {
 for(const width of [1440,390]) test(`read-only console uses real #126/#128 data, filters and denial after cached navigation at ${width}px`,async({page,context,browser,baseURL},info)=>{
   test.setTimeout(150_000);await page.setViewportSize({width,height:width===390?844:900});await page.emulateMedia({reducedMotion:'reduce'});
   const {operator}=await seedOperator(context,baseURL!);const suffix=operator.id.slice(-8),correlation=`read-only-${suffix}`;
-  const rows=Array.from({length:52},(_,i)=>`INSERT INTO admin_audit(id,at,actor_user_id,action,target,reason,outcome,correlation_id) VALUES(${q(`readonly-${suffix}-${i}`)},${q(new Date(Date.now()-i*1000).toISOString())},${q(operator.id)},'admin.grant',${q(`fixture-target-${i}`)},'Synthetic console fixture','success',${q(correlation)})`);
+  const start=Math.floor(Date.now()/60_000)*60_000-10*60_000,end=start+60_000;
+  const insert=(id:string,at:number)=>`INSERT INTO admin_audit(id,at,actor_user_id,action,target,reason,outcome,correlation_id) VALUES(${q(`readonly-${suffix}-${id}`)},${q(new Date(at).toISOString())},${q(operator.id)},'admin.grant',${q(`fixture-target-${id}`)},'Synthetic console fixture','success',${q(correlation)})`;
+  const rows=Array.from({length:52},(_,i)=>insert(String(i),start+i*1000));
+  // Independent boundary controls: lower bound inclusive, upper exclusive.
+  rows.push(insert('before',start-1),insert('at-upper',end));
   rows.push(`INSERT INTO request_errors(correlation_id,at,route,status,duration_ms) VALUES(${q(correlation)},${q(new Date().toISOString())},'/api/generation',502,1840)`);
   await localD1(rows.join('; '));
   const responses:{method:string;path:string;status:number}[]=[];
@@ -45,13 +51,12 @@ for(const width of [1440,390]) test(`read-only console uses real #126/#128 data,
   await key(page,'link','Audit history');await expect(page.getByRole('heading',{name:'Audit history',exact:true})).toBeVisible();
   await command(page,'Focus audit filters');await expect(page.getByLabel('Actor user id',{exact:true})).toBeFocused();
   await page.keyboard.type(operator.id);await page.keyboard.press('Tab');await page.keyboard.type('admin.grant');
-  const from='2026-01-01T00:00',to='2027-01-01T00:00';
+  const from=new Date(start).toISOString().slice(0,16),to=new Date(end).toISOString().slice(0,16);
   await page.getByLabel('From (local time)').fill(from);await page.getByLabel('To (local time)').fill(to);
   const filtered=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/admin/audit'&&u.searchParams.get('actor')===operator.id&&!u.searchParams.has('cursor');});
   await key(page,'button','Apply filters');const read=await filtered;expect(read.status()).toBe(200);
   const request=new URL(read.url());expect(request.searchParams.get('action')).toBe('admin.grant');
-  const instants=await page.evaluate(([a,b])=>[new Date(a).toISOString(),new Date(b).toISOString()],[from,to]);
-  expect(request.searchParams.get('from')).toBe(instants[0]);expect(request.searchParams.get('to')).toBe(instants[1]);
+  expect(request.searchParams.get('from')).toBe(new Date(start).toISOString());expect(request.searchParams.get('to')).toBe(new Date(end).toISOString());
   await expect(page.getByTestId('admin-audit-row')).toHaveCount(50);await key(page,'button','Load more');await expect(page.getByTestId('admin-audit-row')).toHaveCount(52);
   await axe(page,`real-filtered-audit-${width}`,info);
   await command(page,'Clear audit filters');await expect(page.getByLabel('Actor user id',{exact:true})).toHaveValue('');await expect(page.getByLabel('Actor user id',{exact:true})).toBeFocused();

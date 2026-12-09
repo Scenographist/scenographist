@@ -80,7 +80,7 @@ The new `admin-readonly.spec.ts` explicitly separates evidence:
 
 | Test path | Source / assertions |
 | --- | --- |
-| Real access and reads, both widths | Existing synthetic Google-bound session/grant seeded only in disposable local D1; real #126 gate and #128 responses; incident details/focus, actor/action/UTC range, 50+2 cursor pages and GET-only browser traffic |
+| Real access and reads, both widths | Existing synthetic Google-bound session/grant seeded only in disposable local D1; real #126 gate and #128 responses; incident details/focus, actor/action/UTC range, 50+2 cursor pages and GET-only browser traffic. UTC fixture time; records just before the lower bound and exactly at the upper bound are excluded, while a record exactly at the lower bound remains. Dates are relative to the run, not a calendar-year expiry. |
 | Cached navigation after a session changes, both widths | Switch to another legitimate ordinary fixture account; hold and then continue the real overview request; no cached records before the real 403, denied state, shell/palette update |
 | State fixtures, both widths | Explicit mocked response envelopes for loading, partial/unavailable, stale report/source, recovered, failed refresh/retry, empty audit, invalid range, missing/failed/retried incident |
 | Unit regressions | Cached read refusal/failure, changed-key isolation, refresh-versus-cursor retry, recovery denial and invalid filter correction |
