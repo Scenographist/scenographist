@@ -255,6 +255,29 @@ describe("authorization code flow", () => {
 });
 
 describe("refused requests", () => {
+  it("allows only the validated callback origin in consent form redirects, retaining the other CSP protections", async () => {
+    const { challenge } = await pkce();
+    for (const redirect of [REDIRECT, "https://receiver.example.test/callback"]) {
+      doc = clientDoc({ redirect_uris: [redirect] });
+      const res = await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge, { redirect_uri: redirect })}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Security-Policy")).toBe(
+        `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(redirect).origin}; frame-ancestors 'none'`,
+      );
+      expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+    }
+    const refused = await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge, { redirect_uri: "https://unregistered.example.test/callback" })}`);
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("Location")).toBeNull();
+    expect(refused.headers.get("Content-Security-Policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+    const malformedOrigin = "https://receiver;invalid.example.test/callback";
+    doc = clientDoc({ redirect_uris: [malformedOrigin] });
+    const malformed = await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge, { redirect_uri: malformedOrigin })}`);
+    expect(malformed.status).toBe(400);
+    expect(malformed.headers.get("Content-Security-Policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+  });
+
   it("shows an error page and never redirects for an untrusted client or redirect URI", async () => {
     const { challenge } = await pkce();
     const unregistered = await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge, { redirect_uri: "https://attacker.example.test/cb" })}`);

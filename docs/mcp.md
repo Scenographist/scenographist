@@ -18,8 +18,9 @@ server negotiation results, not claims about every client's runtime. The
 [2025 transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 allows JSON POST responses and a 405 response where no server-initiated GET
 stream is offered. A stateless Hono route under `/api/` serves this profile.
-Latest-protocol/OAuth conformance and native receiving-application integration
-remain explicitly unimplemented/unverified (see the boundary below).
+This transport profile is separate from the implemented delegated OAuth
+profile below. Latest-transport conformance and native receiving-application
+integration remain unverified (see the boundary below).
 
 Conclusion used for this implementation:
 
@@ -32,10 +33,10 @@ Conclusion used for this implementation:
 - **Authorisation**: a static bearer token (`Authorization: Bearer <token>`),
   created in the app. Clients that accept custom headers (Claude Code) can be configured. A separately implemented script or bridge
   must be verified before claiming it works inside Blender / Unreal / Unity.
-  Clients that require OAuth 2.1 (claude.ai remote connectors) do **not** work
-  yet; adding an OAuth authorisation server is recorded as follow-up work and
-  would add routes (`/.well-known/oauth-protected-resource`, authorise, token)
-  that would have to be added to `run_worker_first`.
+  OAuth-only clients use the implemented delegated profile below, including
+  discovery, consent, token and revocation routes already in `run_worker_first`.
+  A recorded Claude Code model session or a claude.ai receiving-client run
+  is still required before claiming those receiving-client workflows verified.
 - In-tool add-ons that reach this server (the "installed" in "not installed")
   are not built here. The historical API value `not installed` means there is no live token for
   that client kind; the UI displays **No token** and never infers installation.
@@ -274,3 +275,47 @@ tablet and phone widths, then revokes the token and requires both a 401 response
 and a refreshed open dialog. The original test reproduced indefinitely stale
 activity from the global infinite query cache; the scoped freshness/polling fix
 passes. This adds no paid calls, receiving-software installation or OAuth claim.
+
+## S08 acceptance replay (#142)
+
+On main `b312781`, installed Claude Code **2.1.278** repeated the non-model
+connection check against an authorized disposable loopback Worker/D1. Isolated
+CLI configuration was removed afterwards; the synthetic grant was revoked.
+The older 2.1.340 record above is preserved unchanged. The credential-free
+event record is [mcp-s08-local.json](evidence/mcp-s08-local.json).
+
+| Caller | Step | Observed |
+| --- | --- | --- |
+| Claude Code `mcp get` | initialize / initialized / tools list | 200 (negotiated 2025-06-18) / 202 / 200 |
+| Independent HTTP fixture | `list_scenes`, `get_scene` | Only the selected project's scene; returned scene equals the app's scene JSON |
+| Claude Code after app revocation | next discovery / initialize | 401 / 401 |
+| Independent HTTP fixture after revocation | next `get_scene` | 401 |
+
+The independent HTTP read is **not** a model-driven Claude Code tool call.
+The recorded model session remains outstanding in #142. No model/provider
+call or production endpoint was used. Client sign-in alone is not evidence
+that the model consumed the scene.
+
+`tests/e2e/mcp-oauth.spec.ts` adds actual browser consent (keyboard Allow and
+selected project), discovery and authorization-code/PKCE exchange through the
+local Worker. It tests read-only tool exposure/refusal, project isolation,
+admin-route refusal, stale-revision refusal without mutation, an accepted free
+write, access-token rotation, expiry and next-call revocation. It independently
+reads disposable local D1 audit rows to check outcomes and absence of credential
+values. It uses the real 10/minute auth limiter, pacing requests rather than
+replacing a binding or spoofing an address. This is a synthetic OAuth client,
+not Claude Code OAuth consent or a production interoperability claim.
+
+The browser replay reproduced Chromium blocking consent's cross-origin callback
+under `form-action 'self'`; HTTP-only consent tests could not catch it. Consent
+now permits that single already-validated callback origin alongside `self`.
+Untrusted-client/error pages remain self-only, with scripts blocked and framing
+denied. The browser test follows the actual redirect; Worker tests cover both
+loopback and HTTPS callback origins and an unregistered-origin refusal.
+[MDN documents the browser difference for form redirects](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action).
+
+```sh
+npm run check
+npm run test:worker -- worker/test/mcp.test.ts worker/test/mcp-oauth.test.ts worker/test/connect-contract.test.ts --maxWorkers=2
+SCENOGRAPHIST_E2E_PORT=50672 npx playwright test tests/e2e/mcp-oauth.spec.ts tests/e2e/mcp-links.spec.ts --max-failures=1
+```
