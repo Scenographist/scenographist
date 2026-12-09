@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
+
+// The disposable server has no Stripe secret. No network/payment mocks are used.
+test('unconfigured landing and Settings explain payment refusal without checkout', async ({ page, context }) => {
+  const checkout: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/stripe/checkout')) checkout.push(request.method()); });
+  await page.goto('/');
+  await expect(page.getByText(/Payment is unavailable: billing is not set up yet/)).toBeVisible();
+  const plans = page.getByRole('region', { name: 'Choose your creative tier' });
+  for (const name of ['Studio', 'Production']) {
+    const plan = plans.getByTestId(`plan-${name.toLowerCase()}`);
+    await expect(plan.getByRole('link')).toHaveAttribute('href', `/login?next=checkout&tier=${name.toLowerCase()}`);
+    await expect(plan.getByText('Price unavailable', { exact: true })).toBeVisible();
+  }
+  await plans.getByTestId('plan-studio').getByRole('link').click();
+  await expect(page.getByTestId('text-plan-intent')).toContainText('Studio checkout');
+  await fixtureOwner(context, 'billing-unavailable');
+  await page.goto('/dashboard');
+  await expect(page.getByText(/Payment is unavailable: billing is not set up yet/)).toBeVisible();
+  await page.goto('/settings');
+  await expect(page.getByTestId('billing-unavailable')).toContainText('Payment is unavailable');
+  for (const tier of ['studio', 'production']) {
+    const button = page.getByTestId(`button-plan-${tier}`);
+    await expect(button).toBeDisabled();
+    await expect(page.getByTestId(`text-plan-price-${tier}`)).toContainText('Price unavailable');
+  }
+  expect(checkout).toEqual([]);
+  expect((await context.request.get('/api/stripe/products')).status()).toBe(503);
+});
