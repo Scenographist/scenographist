@@ -13,7 +13,7 @@ Status: **not available**. `DRIVE_IMPORT_ENABLED` is `false`, there is no route,
 ## Flow
 
 1. The browser opens the Picker with the `drive.file` token. The Picker response (`{ action: "picked", docs: [{ id, name, mimeType, parentId }] }`) becomes a `Selection` through `selectionFromPicker`: at most 10 file ids, the owner, the project, and an expiry 10 minutes after the pick.
-2. `importSelectedFile` checks owner, project, expiry and membership. It then reads `files.get` (`id, name, mimeType, version, modifiedTime, headRevisionId, size, sha256Checksum`).
+2. `importSelectedFile` checks owner and project, then the Drive connection's grant: a revoked or ended grant (`canExchange` is false) is refused `connection_revoked` (401) before any Drive call, and no receipt is written, so the last successful exchange stays. It then checks selection expiry and membership. It then reads `files.get` (`id, name, mimeType, version, modifiedTime, headRevisionId, size, sha256Checksum`).
 3. The type must be one that project Files already stores:
    - Google Docs and Google Sheets, exported as PDF;
    - PDF, PNG, JPEG or WebP, downloaded.

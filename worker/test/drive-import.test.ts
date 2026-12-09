@@ -81,7 +81,7 @@ const pick = (now = T0) => {
 
 let n = 0;
 const run = (drive: ReturnType<typeof fakeDrive>, sink: ProjectFileSink, fileId: string, previous: ExchangeReceipt[] = [], now = later(60_000), selection = pick()) =>
-  importSelectedFile({ selection, fileId, ownerId, projectId, connectionId: "conn_drive_1", exchangeId: `exc_drive_${++n}`, client: drive.client, sink, previous, now });
+  importSelectedFile({ selection, fileId, ownerId, projectId, connectionId: "conn_drive_1", connection: { revokedAt: null, expiresAt: null }, exchangeId: `exc_drive_${++n}`, client: drive.client, sink, previous, now });
 
 describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
   it("accepts the one explicitly selected file and records its version and import time", async () => {
@@ -203,6 +203,27 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     const again = await run(drive, sink, fixture.files.selected.id, [first.receipt]);
     expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "unchanged" } });
     expect(drive.calls.filter((c) => c.startsWith("export:"))).toHaveLength(1);
+  });
+
+  it("a revoked or ended Drive grant reads nothing, and the last successful exchange stays", async () => {
+    const drive = fakeDrive(folder()), { sink, attached } = fakeSink();
+    const id = fixture.files.selected.id;
+    const first = await run(drive, sink, id);
+    if (!first.ok) throw new Error(first.error);
+    const receipts = [first.receipt];
+    const before = lastSuccessfulExchange(receipts);
+    drive.calls.length = 0;
+    const attempt = (connection: { revokedAt: string | null; expiresAt: string | null }) =>
+      importSelectedFile({ selection: pick(), fileId: id, ownerId, projectId, connectionId: "conn_drive_1", connection, exchangeId: "exc_drive_revoked", client: drive.client, sink, previous: receipts, now: later(120_000) });
+    expect(await attempt({ revokedAt: later(90_000).toISOString(), expiresAt: null })).toEqual({ ok: false, error: "connection_revoked", status: 401 });
+    expect(await attempt({ revokedAt: null, expiresAt: later(100_000).toISOString() })).toEqual({ ok: false, error: "connection_revoked", status: 401 });
+    expect(drive.calls).toEqual([]);
+    expect(attached).toHaveLength(1);
+    // A refusal before any exchange writes no receipt: the directory's last exchange is unchanged.
+    expect(lastSuccessfulExchange(receipts)).toEqual(before);
+    // Another user's selection is still a 404 first, so a revoked grant does not reveal it exists.
+    const other = await importSelectedFile({ selection: { ...pick(), ownerId: "usr_synthetic_other" }, fileId: id, ownerId, projectId, connectionId: "conn_drive_1", connection: { revokedAt: later(90_000).toISOString(), expiresAt: null }, exchangeId: "exc_x", client: drive.client, sink, previous: [], now: later(120_000) });
+    expect(other).toEqual({ ok: false, error: "not_owner", status: 404 });
   });
 
   it("refuses Picker responses that are not an explicit pick", () => {
