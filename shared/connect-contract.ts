@@ -58,6 +58,7 @@ export const exchangeErrorCodes = [
   "unsupported_units", // 422: the source's units cannot be converted to metres
   "preview_stale", // 409: the scene revision moved since the preview; preview again
   "source_unavailable", // 502: the source system refused or failed; nothing was written
+  "unsupported_format", // 415: the receiving side asked for a format this project cannot send; see acceptedFormats
 ] as const;
 export type ExchangeErrorCode = (typeof exchangeErrorCodes)[number];
 
@@ -105,6 +106,11 @@ export const exchangeReceiptSchema = z.object({
   error: z.enum(exchangeErrorCodes).nullable(),
   /** Scene revision after an applied import; null for unchanged/refused/out. */
   revision: z.number().int().nonnegative().nullable(),
+  /** preview_stale: the scene's revision now, so the UI can offer "Re-sync from rev N". */
+  currentRevision: z.number().int().nonnegative().optional(),
+  /** unsupported_format: what was asked for, and what this project can send instead. */
+  requestedFormat: z.string().min(1).max(60).optional(),
+  acceptedFormats: z.array(z.string().min(1).max(60)).max(20).optional(),
   /** For #145: the named receiving application and version, when verified. */
   target: z.object({ application: z.string().min(1).max(60), version: z.string().min(1).max(40) }).nullable(),
   at: iso,

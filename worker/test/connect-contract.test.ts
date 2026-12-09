@@ -26,6 +26,15 @@ describe("fixture connect-v1-synthetic", () => {
     importPreviewSchema.parse(fixture.speckle.preview);
     for (const r of fixture.speckle.receipts) exchangeReceiptSchema.parse(r);
     exchangeReceiptSchema.parse(fixture.frozenTake.receipt);
+    for (const r of fixture.frozenTake.refusals) exchangeReceiptSchema.parse(r);
+  });
+
+  it("carries what the #149 candidate states need: current revision and accepted formats", () => {
+    const [stale, format] = fixture.frozenTake.refusals.map((r) => exchangeReceiptSchema.parse(r));
+    expect(stale).toMatchObject({ error: "preview_stale", currentRevision: 41 });
+    expect(format).toMatchObject({ error: "unsupported_format", requestedFormat: "STEP AP242", acceptedFormats: ["IFC 4", "PDF"] });
+    // Refusals never count as the last successful exchange.
+    expect(lastSuccessfulExchange([exchangeReceiptSchema.parse(fixture.frozenTake.receipt), stale, format])?.exchangeId).toBe("exc_take_1");
   });
 
   it("derives the last successful exchange from receipts, skipping refusals", () => {

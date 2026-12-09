@@ -55,7 +55,22 @@ tokens and should be reconciled with them when they do.
 
 The existing MCP list and revoke behaviour is the baseline. `connectionFromToken` maps a token row onto the same `Connection` shape, and the test confirms that revoking it from the list blocks its next MCP request.
 
-Refusal codes: `not_owner` 404, `connection_revoked` 401, `version_not_selected` 400, `unsupported_units` 422, `preview_stale` 409, `source_unavailable` 502.
+Refusal codes: `not_owner` 404, `connection_revoked` 401, `version_not_selected` 400, `unsupported_units` 422, `preview_stale` 409 (with `currentRevision`), `source_unavailable` 502, `unsupported_format` 415 (with `requestedFormat` and `acceptedFormats`).
+
+### Compared with the #149 Connect candidate (unsigned, 9 Dec)
+
+S03's candidate shows one row per connection: direction, data, last exchange and revoke. It also has expired, stale revision and unsupported receiver states, and a revoke confirmation saying "the next exchange fails; nothing already sent is recalled". The contract covers each of these:
+
+| Candidate | Contract |
+| --- | --- |
+| Direction, Data | `Connection.direction`; the catalogue's `data` |
+| Last exchange | `lastSuccessfulExchange` |
+| Expired: "Reconnect" | `expiresAt` and `canExchange`. The directory label is "Expired: connect again from the tool". |
+| Stale revision: "Re-sync from rev 41" | `preview_stale` with `currentRevision` |
+| Unsupported receiver: "Send IFC 4 or PDF instead" | `unsupported_format` with `requestedFormat` and `acceptedFormats` |
+| Revoke: next exchange fails, nothing recalled | `canExchange` is false after revocation; receipts and the last exchange stay |
+
+The candidate's example rows (DXF survey import, IFC fabricator handoff, OSC cue sync) are illustrations. They are not connectors in this build, and the directory does not list them as available.
 
 Versioning rules: adding an optional field stays in v1. Changing or removing a field's meaning needs `connect/v2`.
 
