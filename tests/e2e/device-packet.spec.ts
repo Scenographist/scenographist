@@ -9,6 +9,7 @@
  *
  * Optional: DEVICE_PACKET_COLD (default 3) and DEVICE_PACKET_WARM (default 5)
  * for the desktop profile; the emulated phone and tablet run 1 + 1.
+ * DEVICE_PACKET_OUT sets where the evidence records go (default test-results/device-packet).
  */
 import { expect, test, devices, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -22,6 +23,8 @@ import { ANNOUNCEMENTS, validate, summary, csv, REPEATS } from '../../scripts/de
 const COLD = Number(process.env.DEVICE_PACKET_COLD ?? REPEATS.cold);
 const WARM = Number(process.env.DEVICE_PACKET_WARM ?? REPEATS.warm);
 const PROXY = 4190, CONTROL = 4191;
+// Playwright empties test-results/ at the start of every run, so keep records elsewhere when they matter.
+const OUT = process.env.DEVICE_PACKET_OUT ?? 'test-results/device-packet';
 const collector = readFile(new URL('../../scripts/device/collector.js', import.meta.url), 'utf8');
 const wire = {
   reset: () => fetch(`http://127.0.0.1:${CONTROL}/reset`, { method: 'POST' }),
@@ -147,9 +150,9 @@ for (const profile of PROFILES) {
     expect(result.errors).toEqual([]);
     expect(result.warnings.filter((w: string) => !/^background .*manual\./.test(w))).toEqual([]);
     expect(validate(record, { draft: false }).errors.every((e: string) => /manual\./.test(e))).toBe(true);
-    await mkdir('test-results/device-packet', { recursive: true });
-    await writeFile(`test-results/device-packet/${profile.name}.json`, JSON.stringify(record, null, 2) + '\n');
-    await writeFile(`test-results/device-packet/${profile.name}.csv`, csv(record));
+    await mkdir(OUT, { recursive: true });
+    await writeFile(join(OUT, `${profile.name}.json`), JSON.stringify(record, null, 2) + '\n');
+    await writeFile(join(OUT, `${profile.name}.csv`), csv(record));
     console.log(`\n${summary(record)}\n`);
   });
 }
