@@ -173,3 +173,69 @@ for (const ending of ['revoked', 'expired'] as const) {
     } finally { await reviewer.close(); }
   });
 }
+
+// #138 (composed with #264's walkthrough): a submission that was refused stays
+// tied to the stop it was written for. Walking to another stop with the
+// walkthrough keys moves the walkthrough, not the unsent comment; the form says
+// where Retry will post. Only the composer's own stop control retargets it.
+test('a refused comment stays on its stop while the walkthrough moves, and Retry posts there', async ({ context, browser, baseURL }) => {
+  const f = await fixture(context, 'stop-submit-pinned');
+  const reviewer = await browser.newContext({ baseURL }), second = await browser.newContext({ baseURL });
+  try {
+    const r = await open(reviewer, f.token);
+    const walkthrough = r.page.getByRole('navigation', { name: 'Journey walkthrough' });
+    await r.stop.selectOption('stop-immersive');
+    await r.text.fill('Written for stop two');
+    await r.page.route(commentsPath(f.token), route => route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic refusal' }) }) : route.fallback(), { times: 1 });
+    await r.submit.click();
+    await expect(r.submit).toHaveText('Retry');
+    const target = r.form.getByRole('status');
+    await expect(target).toHaveText('Not posted · Retry posts to Stop 2 · Immersive room / Exit');
+    // Walk to stop three with the keyboard: the walkthrough moves, the comment does not.
+    await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await r.page.keyboard.press('3');
+    await expect(walkthrough.locator('[aria-current="step"]')).toHaveAttribute('data-review-stop', 'stop-return');
+    await expect(r.stop).toHaveValue('stop-immersive');
+    await expect(r.text).toHaveValue('Written for stop two');
+    await expect(target).toHaveText('Not posted · Retry posts to Stop 2 · Immersive room / Exit');
+    await r.submit.click();
+    await expect(r.page.getByRole('heading', { name: 'Comments · 1 open', exact: true })).toBeVisible();
+    expect((await stored(second, f.token)).map(t => [t.stopId, t.stop?.number, t.body])).toEqual([['stop-immersive', 2, 'Written for stop two']]);
+    await expect(target).toHaveCount(0);
+    // With nothing unsent, the composer follows the walkthrough again.
+    await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await r.page.keyboard.press('1');
+    await expect(r.stop).toHaveValue('stop-arrival');
+  } finally { await reviewer.close(); await second.close(); }
+});
+
+test('while a comment is posting the form shows its own stop, and only the stop control retargets a refused one', async ({ context, browser, baseURL }) => {
+  const f = await fixture(context, 'stop-submit-retarget');
+  const reviewer = await browser.newContext({ baseURL }), second = await browser.newContext({ baseURL });
+  try {
+    const r = await open(reviewer, f.token);
+    await r.stop.selectOption('stop-immersive');
+    await r.text.fill('Moved on purpose');
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await r.page.route(commentsPath(f.token), async route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      await held;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic refusal' }) });
+    }, { times: 1 });
+    await r.submit.click();
+    await expect(r.form.getByRole('status')).toHaveText('Posting to Stop 2 · Immersive room / Exit');
+    await r.page.keyboard.press('3');
+    await r.page.keyboard.press('ArrowRight');
+    await expect(r.stop).toHaveValue('stop-immersive'); // not the walked-to stop
+    release();
+    await expect(r.submit).toHaveText('Retry');
+    // An explicit choice in the composer's own stop control retargets the comment.
+    await r.stop.selectOption('stop-return');
+    await expect(r.form.getByRole('status')).toHaveText('Not posted · Retry posts to Stop 3 · Entry');
+    await r.submit.click();
+    await expect(r.page.getByRole('heading', { name: 'Comments · 1 open', exact: true })).toBeVisible();
+    expect((await stored(second, f.token)).map(t => [t.stopId, t.stop?.number, t.body])).toEqual([['stop-return', 3, 'Moved on purpose']]);
+  } finally { await reviewer.close(); await second.close(); }
+});
