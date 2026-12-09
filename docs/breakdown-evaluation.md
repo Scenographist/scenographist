@@ -299,3 +299,91 @@ No code-level unit loss or double conversion was found:
 Tests: `worker/test/breakdown-units.test.ts`, `breakdown-compatibility.test.ts`
 and `breakdown-oracle.test.ts`. With only the `runBreakdown` check removed, 7
 route tests fail (201 instead of 502); with it, they pass.
+
+## Owner preview check for the live-call criterion, 2026-12-09 (#6)
+
+The remaining #6 criterion needs a live call on a deployed preview. The call must return
+either rows that meet the schema conditions or the 502/503 failure, and never
+invalid rows. No session has run it: it needs an owner-nominated preview with
+the AI binding the owner configured. Each create is **one model call at the quoted price** (1 credit for text).
+The sequence below makes exactly **two**: one structured case and one refusal case.
+It never retries, changes the model or binding, or touches production.
+
+Every field it records already exists on each run:
+- **`modelId`** is set when the run is claimed;
+- **`durationMs`** is set on success and on failure. It is the wall time of the whole run, including validation, not provider latency alone;
+- **`status` and `error`** give the outcome: `draft`, or `failed` with the named reason.
+
+The provider call count is not exposed by the API. The recipe records the
+number of create requests it sends instead.
+
+Run it from the repository root, so the checked-in cases are read rather than retyped. It needs `curl` and `jq`, and an account on the
+preview that the owner chose for this. The password is read without echo and is
+never written to the log. The log holds no brief text, rows or cookies; only the
+fields named here.
+
+```bash
+ORIGIN=https://OWNER_NOMINATED_PREVIEW_ORIGIN   # never the production origin
+WORK=$(mktemp -d); OUT="breakdown-preview-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
+curl -fsS "$ORIGIN/api/health" | jq -c --arg origin "$ORIGIN" '{step:"health",origin:$origin,environment,timestamp}' | tee -a "$OUT"
+read -rp 'Email: ' EMAIL; read -rsp 'Password: ' PASSWORD; echo
+jq -n --arg email "$EMAIL" --arg password "$PASSWORD" '{email:$email,password:$password}' \
+  | curl -fsS -c "$WORK/jar" -H 'Content-Type: application/json' --data @- "$ORIGIN/api/auth/login" >/dev/null
+unset PASSWORD
+curl -fsS -b "$WORK/jar" "$ORIGIN/api/breakdowns/price?references=0" | jq -c '{step:"quote",state,credits,unit,model}' | tee -a "$OUT"
+PROJECT=$(curl -fsS -b "$WORK/jar" -H 'Content-Type: application/json' \
+  -d '{"title":"Breakdown preview check","category":"stage-design","chatType":"concept"}' "$ORIGIN/api/projects" | jq -r .id)
+run() { # label, case file, case id: one create request, so one model call
+  jq -c --arg p "$PROJECT" --arg id "$3" '.[] | select(.id==$id)
+    | {projectId:$p, brief, discipline, fixedDimensions} | with_entries(select(.value!=null))' "$2" > "$WORK/body.json"
+  CODE=$(curl -sS -o "$WORK/created.json" -w '%{http_code}' -b "$WORK/jar" \
+    -H 'Content-Type: application/json' --data @"$WORK/body.json" "$ORIGIN/api/breakdowns")
+  ID=$(jq -r '.id // .details.breakdownId // empty' "$WORK/created.json")
+  if [ -z "$ID" ]; then jq -c --arg l "$1" --arg c "$CODE" '{step:$l,http:($c|tonumber),creates:1,error}' "$WORK/created.json" | tee -a "$OUT"; return; fi
+  curl -fsS -b "$WORK/jar" "$ORIGIN/api/breakdowns/$ID" | jq -c --arg l "$1" --arg c "$CODE" '{
+    step:$l, http:($c|tonumber), creates:1, id, status, modelId, durationMs, error, quotedCredits,
+    rows:(.rows|length),
+    rowsValid:(if .status=="draft" then (.rows|length>0) and all(.rows[];
+      (.element|length>0) and (.type|IN("set","prop","light","people")) and .quantity>=1
+      and .size.width>0 and .size.depth>0 and .size.height>0 and (.material|type=="string")
+      and ((.source!=null and .assumed==false) or (.source==null and .assumed==true))) else null end)}' | tee -a "$OUT"
+}
+run structured evals/breakdown/cases.json theatre
+run refusal evals/breakdown/compatibility.json venue-no-place-or-objects
+rm -rf "$WORK"
+```
+
+Attach the `.jsonl` file to #6. The expected outcomes:
+
+| Step | Accepted (meets the criterion) | Fails the criterion |
+|---|---|---|
+| `health` | `environment` names the nominated preview and `origin` is not production | anything else: stop, nothing was run |
+| `quote` | `state:"known"`, `credits:1` before any create | not known: stop; the sheet would not start either |
+| `structured` (`theatre`: two platforms and four chorus markers, explicit metres) | `http:201`, `status:"draft"`, `rowsValid:true`, `error:null`; or `http:502`/`503` with `status:"failed"` and a named `error` | `http:201` with `rowsValid:false`, or a `draft` with `error` set |
+| `refusal` (`venue-no-place-or-objects`: no place, objects or sizes) | `http:422` `"Brief is missing: …"`, or `502`/`503`, with `status:"failed"` | a `draft` with `rowsValid:false` |
+
+For both runs, `modelId` is the configured model and `durationMs` is a positive
+integer. A `draft` for the refusal case with `rowsValid:true` meets the criterion
+but is a quality finding to record, not a pass of the refusal path. The structured case
+also has an authored label: six objects. A different count is a quality
+observation, not a schema failure.
+
+**Offline evidence vs a live run.** `modelId` cannot tell them apart, because
+recorded runs store the configured id too.
+
+| | Offline (already in CI) | Live (this check) |
+|---|---|---|
+| Where | `npm run test:worker` and the e2e Worker, which has no AI binding. The test setup rejects accidental AI calls | The owner-nominated preview origin, with its own `health.environment` |
+| Response source | Recordings whose `responseOrigin` says "not a live model result" | The deployed binding's model |
+| Without a binding | Local `POST /api/breakdowns` → `503` "Breakdown model is unavailable", `status:"failed"` | Same answer means the preview has no usable binding. That is a gate result, not a pass |
+| `durationMs` | Milliseconds | Typically seconds; supporting evidence only |
+
+**Dry run (no model call).** The block above was run against the local e2e Worker
+(`SCENOGRAPHIST_E2E_PORT=4290 node scripts/e2e-server.mjs`, no AI binding) with a throwaway account. Results:
+- `health`: `environment:"development"`;
+- `quote`: `known`, 1 credit;
+- both runs: `http:503`, `status:"failed"`, the configured `modelId`, a recorded `durationMs`, `error:"Breakdown model is unavailable; retry the brief"`;
+- the `rowsValid` filter, applied to a draft seeded from the recorded `theatre` response: `rows:2`, `rowsValid:true`.
+
+`worker/test/breakdown-preview-recipe.test.ts` replays the same sequence with
+the two recorded responses, and fixes the accepted fields and outcomes above.
