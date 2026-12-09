@@ -111,6 +111,19 @@ The owner approved BlenderDMX as the #144 receiver on 9 December.
 3. **Static fixtures are re-aimed.** For profiles, washes and fresnels, BlenderDMX drives the body with a Track To constraint at the focus target. It drops the mounting rotation the file sends; the beam still reaches the focus. Moving heads keep the mounting rotation exactly, and BlenderDMX aims the head with a Locked Track constraint. This is BlenderDMX's model, not a file defect, but a rotated static fixture's body orientation does not survive.
 4. **Provenance is discarded.** The UserData provenance is discarded, as the file's own warning says receivers may do. In Blender, the fixture objects and collections are renamed from the GDTF (for example `Generic_Profile 0001`). The MVR name is kept as BlenderDMX's fixture name.
 
+**Measurements** (`scripts/receiving/measure_blenderdmx.py`, record [`receiving/2026-12-09-blenderdmx-measurement.json`](receiving/2026-12-09-blenderdmx-measurement.json)). This reads the same MVR files and readbacks as the run above and changes none of its expectations. It compares three stages for each fixture: the scene pose, the MVR file's matrices composed parent by parent (the writer), and BlenderDMX's returned world matrix (the receiver).
+- **Units.** The receiver's setting and the observed distance are recorded separately.
+  - The setting: BlenderDMX's importer multiplies MVR millimetres by `MVR_UNIT_SCALE = 0.001` (`mvr.py`, line 42) with an identity import scale (line 1256), and Blender's `scale_length` is 1.0.
+  - The observation: 17 pairs of fixtures on the same bar and under the same parent, nested and flat. Returned distance over scene distance is 1.000000 in every pair, so one MVR millimetre lands as one returned millimetre.
+  - The bar offsets differ by 2 m or 4 m. The scene distances are 2.0616 m and 4.1231 m because the fixtures also step 0.5 m in depth.
+  - Pairs split across parents are skipped: their distance measures the dropped group transform, not units.
+- **Writer.** The composed file matches the scene for all 30 fixtures, to within 1e-8 m and 1e-4°. No discrepancy starts in the writer.
+- **Nested position, 15/15: the receiver.** The returned position equals the fixture's *local* MVR translation, to within 1 mm, in every case. The cause is in `mvr.py`, lines 518–531: each GroupObject empty's `matrix_world` is set to its own local matrix, then parented with a `matrix_parent_inverse` that cancels the parent. The 4 nested moving heads' orientations also equal their local matrix.
+- **Orientation of static fixtures, 11 nested and 11 flat: the receiver's Track To.** It replaces the mounting rotation by design. On nested files this also stacks on the dropped group transform.
+- **Flat:** position 15/15 and moving-head orientation 4/15 match the file.
+- **To rerun:** after `run_blenderdmx.sh <work>`, run `python scripts/receiving/measure_blenderdmx.py <work>/mvr <work>/readback <out.json> --source <work>/blender-dmx --record docs/receiving/2026-12-09-blenderdmx.json --expect docs/receiving/2026-12-09-blenderdmx-measurement.json`. It exits 1 on a writer error, a unit ratio other than 1, a disagreement with the dated record, or a changed category.
+- **Dated record.** Every position and mounting-orientation error in the dated record above is reproduced here to 1e-5, from the same pinned run.
+
 **For #144:** the files as exported today do **not** place fixtures correctly in BlenderDMX 2.3.2. The same rigs written flat come across correctly in every attribute except a static fixture's mounting rotation. Two options, both for the owner to decide:
 - a flat (unnested) MVR option for receivers like this one;
 - a report to BlenderDMX about nested GroupObject transforms and focus lookup.
