@@ -18,6 +18,7 @@ import {
 } from "../services/mcp/proposals";
 import { ownedScene } from "../services/scene";
 import { liveLinkState } from "../services/mcp/linkState";
+import { audit, revokeGrant } from "../services/oauth";
 
 const createTokenSchema = z
   .object({
@@ -47,6 +48,9 @@ interface TokenRow {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+  /** #142: set for OAuth grants only. */
+  expires_at?: string | null;
+  oauth_client_id?: string | null;
 }
 const toToken = (r: TokenRow) => ({
   id: r.id,
@@ -59,6 +63,10 @@ const toToken = (r: TokenRow) => ({
   createdAt: r.created_at,
   lastUsedAt: r.last_used_at,
   revokedAt: r.revoked_at,
+  /** #142: when the current OAuth access token lapses; null for app tokens. */
+  expiresAt: r.expires_at ?? null,
+  /** #142: true for a grant a client obtained through OAuth. */
+  oauth: !!r.oauth_client_id,
 });
 
 const tokens = new Hono<AppEnv>();
@@ -116,7 +124,7 @@ tokens.post("/api/tokens", async (c) => {
 
 tokens.get("/api/tokens", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT id, label, client_kind, scene_id, project_id, access, allow_spending, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
+    "SELECT id, label, client_kind, scene_id, project_id, access, allow_spending, created_at, last_used_at, revoked_at, expires_at, oauth_client_id FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
   )
     .bind(c.get("userId"))
     .all<TokenRow>();
@@ -130,6 +138,21 @@ tokens.delete("/api/tokens/:id", async (c) => {
     .bind(now(), c.req.param("id"), c.get("userId"))
     .run();
   if (!result.meta.changes) throw notFound("Token not found");
+  // #142: an OAuth grant's refresh tokens end with it.
+  const grant = await c.env.DB.prepare("SELECT oauth_client_id FROM api_tokens WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ oauth_client_id: string | null }>();
+  if (grant?.oauth_client_id) {
+    await revokeGrant(c.env, c.req.param("id"));
+    await audit(c.env, {
+      event: "revoke",
+      outcome: "granted",
+      userId: c.get("userId"),
+      clientId: grant.oauth_client_id,
+      tokenId: c.req.param("id"),
+      reason: "revoked_in_app",
+    });
+  }
   return c.body(null, 204);
 });
 
