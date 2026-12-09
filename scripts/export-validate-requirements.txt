@@ -8,4 +8,4 @@ pymvr==1.0.7
 usd-core==26.11
 
 # IfcOpenShell EXPRESS rule validation uses pytest assertion rewriting.
-pytest==8.4.2
+pytest==9.0.3

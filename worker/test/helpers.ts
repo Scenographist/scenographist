@@ -7,10 +7,50 @@
  */
 import { env } from "cloudflare:test";
 import app from "../index";
+import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
+import { flushTelemetry } from "../middleware/telemetry";
+
+/**
+ * admin_audit is append-only and admin_grants history is permanent in every
+ * environment: migration 0013 installs triggers that abort deleting either. A
+ * test reset is the one legitimate reason to empty them, so the reset drops
+ * the delete triggers, clears both tables and reinstalls the triggers from the
+ * migration's own SQL (read from the TEST_MIGRATIONS binding, so the
+ * definitions are never copied here). Tests therefore always run with the
+ * same triggers production has.
+ */
+export function migrationTrigger(name: string): string {
+  const trigger = (env.TEST_MIGRATIONS ?? [])
+    .flatMap((migration) => migration.queries)
+    .find((query) => new RegExp(`CREATE TRIGGER ${name}\\b`).test(query));
+  if (!trigger) throw new Error(`${name} trigger not found in migrations`);
+  return trigger;
+}
+
+async function resetAdminTables(): Promise<void> {
+  const guards: [table: string, trigger: string][] = [
+    ["admin_audit", "admin_audit_no_delete"],
+    ["admin_grants", "admin_grants_no_delete"],
+  ];
+  await env.DB.batch(
+    guards.flatMap(([table, trigger]) => [
+      env.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`),
+      env.DB.prepare(`DELETE FROM ${table}`),
+      env.DB.prepare(migrationTrigger(trigger)),
+    ]),
+  );
+}
 
 /** Clear all data between tests. Order respects foreign keys. */
 export async function resetDatabase(): Promise<void> {
+  // Telemetry writes run after their response; let them land before clearing.
+  await flushTelemetry();
+  await resetAdminTables();
+  await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
   const tables = [
+    "request_rollups",
+    "request_errors",
+    "auth_events",
     "review_decisions",
     "review_comments",
     "review_viewpoints",
@@ -35,6 +75,7 @@ export async function resetDatabase(): Promise<void> {
     "tasks",
     "sprints",
     "projects",
+    "stripe_events",
     "sessions",
     "users",
   ];
@@ -61,7 +102,10 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   if (!headers.has("cf-connecting-ip")) {
     headers.set("cf-connecting-ip", `203.0.113.${Math.floor(Math.random() * 254) + 1}-${crypto.randomUUID()}`);
   }
-  return app.fetch(new Request(`https://example.com${path}`, { ...init, headers }), env);
+  const res = await app.fetch(new Request(`${TEST_ORIGIN}${path}`, { ...init, headers }), env);
+  // Deterministic for tests that read the rollups; production never waits.
+  await flushTelemetry();
+  return res;
 }
 
 /** Issue a request carrying a user's session cookie. */
@@ -86,11 +130,17 @@ export async function requestWithBearer(
   return request(path, { ...init, headers });
 }
 
-/** JSON body helper for POST/PATCH/PUT. */
+/** The origin `request()` sends every request to. */
+export const TEST_ORIGIN = "https://example.com";
+
+/**
+ * JSON body helper for POST/PATCH/PUT. It sends the same-origin `Origin`
+ * header a browser would, which the admin CSRF guard requires.
+ */
 export function json(method: string, body: unknown): RequestInit {
   return {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN },
     body: JSON.stringify(body),
   };
 }
@@ -120,4 +170,41 @@ export async function setTier(
   await env.DB.prepare("UPDATE users SET subscription_tier = ? WHERE id = ?")
     .bind(tier, userId)
     .run();
+}
+
+/**
+ * Link a Google identity to a user and open a Google-authenticated session
+ * for them without calling Google: the session row is inserted directly, as
+ * the callback would after a successful exchange. Returns the same user with
+ * the new session's cookie; the user's other sessions are untouched.
+ */
+export async function googleSessionFor(user: TestUser, googleSub: string): Promise<TestUser> {
+  await env.DB.prepare("UPDATE users SET google_id = ? WHERE id = ?").bind(googleSub, user.id).run();
+  const token = generateToken();
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, expires_at, auth_method, auth_subject) VALUES (?, ?, ?, 'google', ?)",
+  )
+    .bind(await hashToken(token), user.id, Math.floor(Date.now() / 1000) + 3600, googleSub)
+    .run();
+  return { ...user, cookie: `${SESSION_COOKIE}=${token}` };
+}
+
+/**
+ * Make a user a super admin: links the Google identity, inserts an active
+ * grant bound to it and returns a Google-authenticated session. No audit row
+ * is written. The first fixture stands in for the bootstrap (granted_by
+ * NULL); later ones are issued by an existing usable grant, because the
+ * migration's triggers allow only one bootstrap and only usable issuers.
+ */
+export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise<TestUser> {
+  const session = await googleSessionFor(user, googleSub);
+  await env.DB.prepare(
+    `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+     VALUES (?, ?, ?, (SELECT g.user_id FROM admin_grants g JOIN users u ON u.id = g.user_id
+                        WHERE g.revoked_at IS NULL AND u.google_id = g.google_sub LIMIT 1),
+             ?, 'test fixture')`,
+  )
+    .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
+    .run();
+  return session;
 }

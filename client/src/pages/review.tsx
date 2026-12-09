@@ -210,10 +210,23 @@ function ReviewView({
   const [error, setError] = useState("");
   // The thread whose last write failed, so it can show the failure inline and
   // relabel its action "Retry"; decision failures stay in the header only.
-  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "pin"; message: string } | null>(null);
+  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "reopen" | "pin"; message: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
+  const pinButton = useRef<HTMLButtonElement>(null);
+  // Closing a pin draft returns focus to the pin chooser instead of the page body.
+  const closeDraft = useCallback(() => setDraft(null), []);
+  const hadDraft = useRef(false);
+  useEffect(() => {
+    const closed = hadDraft.current && !draft;
+    hadDraft.current = !!draft;
+    if (!closed) return;
+    // The draft's form has unmounted, so its focus fell to the body.
+    const at = document.activeElement;
+    if (!at || at === document.body) pinButton.current?.focus();
+  }, [draft]);
+  const pinnable = useMemo(() => data.scene.objects.filter((o) => o.visible), [data.scene]);
   // "View in your space" only when dress stored a USDZ for an object in this
   // take: the picked object's own if it has one, otherwise the first.
   const arFile = (draft && data.ar?.[draft.objectId]) || Object.values(data.ar ?? {})[0];
@@ -325,7 +338,7 @@ function ReviewView({
   ];
 
   const needName = !name.trim();
-  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "pin" }) {
+  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }) {
     setError("");
     setFailedWrite(null);
     try {
@@ -421,7 +434,7 @@ function ReviewView({
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
-          onCancel={() => setDraft(null)}
+          onCancel={closeDraft}
           onSubmit={async (body) => {
             const res = await post(
               "/comments",
@@ -429,13 +442,19 @@ function ReviewView({
               { threadId: "draft", kind: "pin" },
             );
             setThreads(res.threads);
-            setDraft(null);
+            closeDraft();
           }}
         />
       )}
+      {canComment && pinnable.length > 0 && (
+        <KeyboardPin objects={pinnable} disabled={!!draft} buttonRef={pinButton} onPin={(objectId) => {
+          // #137: the same draft a canvas pick opens, anchored at the object's origin.
+          setDraft({ objectId, anchor: { x: 0, y: 0, z: 0 } });
+        }} />
+      )}
       {threads.length === 0 && !draft && (
         <p className="text-sm text-muted-foreground">
-          {canComment ? "No comments yet. Click a surface to drop a pin." : "No comments on this take."}
+          {canComment ? "No comments yet. Click a surface or choose an object to drop a pin." : "No comments on this take."}
         </p>
       )}
       {threads.length > 0 && shown.length === 0 && !draft && (
@@ -445,40 +464,51 @@ function ReviewView({
         const object = t.objectId ? objects.get(t.objectId) : undefined;
         const failed = failedWrite?.threadId === t.id ? failedWrite : null;
         return (
-          <article key={t.id} className={`rounded border p-2 text-sm space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
-            <header className="flex items-center gap-2 flex-wrap">
-              <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
-                {t.pinNumber}
-              </span>
-              <span className="font-medium">{object?.name ?? t.objectId}</span>
-              {object && <ProvenanceTag value={object.provenance} />}
-              {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
-              {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}
-            </header>
-            <p>
-              <span className="text-muted-foreground">{t.authorName}: </span>
-              {t.body}
-            </p>
-            {t.replies.map((r) => (
-              <p key={r.id} className="pl-3 border-l">
-                <span className="text-muted-foreground">{r.authorName}: </span>
-                {r.body}
+          <article key={t.id} className="rounded border p-2 text-sm space-y-1">
+            {/* Only the thread content fades when resolved; the error line and actions stay full contrast. */}
+            <div className={`space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
+              <header className="flex items-center gap-2 flex-wrap">
+                <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
+                  {t.pinNumber}
+                </span>
+                <span className="font-medium">{object?.name ?? t.objectId}</span>
+                {object && <ProvenanceTag value={object.provenance} />}
+                {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
+                {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}
+              </header>
+              <p>
+                <span className="text-muted-foreground">{t.authorName}: </span>
+                {t.body}
               </p>
-            ))}
+              {t.replies.map((r) => (
+                <p key={r.id} className="pl-3 border-l">
+                  <span className="text-muted-foreground">{r.authorName}: </span>
+                  {r.body}
+                </p>
+              ))}
+            </div>
             {failed && (
               <p className="text-xs text-destructive" data-testid="thread-write-error">
-                {failed.kind === "reply" ? "Reply not saved" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
+                {failed.kind === "reply" ? "Reply not saved" : failed.kind === "reopen" ? "Not reopened" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
                 {failed.kind === "reply" && " Your text is kept below."}
               </p>
             )}
             {canComment && !t.resolvedAt && (
               <ReplyBox
+                pin={t.pinNumber}
                 disabled={needName}
                 failed={failed?.kind === "reply"}
                 onReply={async (body) =>
                   setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" })).threads)
                 }
                 onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`, undefined, { threadId: t.id, kind: "resolve" })).threads)}
+              />
+            )}
+            {canComment && t.resolvedAt && (
+              <ReopenButton
+                pin={t.pinNumber}
+                failed={failed?.kind === "reopen"}
+                onReopen={async () => setThreads((await post(`/comments/${t.id}/reopen`, undefined, { threadId: t.id, kind: "reopen" })).threads)}
               />
             )}
           </article>
@@ -570,6 +600,31 @@ function ReviewView({
   );
 }
 
+/** #137: a keyboard and screen-reader route to the pin a canvas click opens. */
+function KeyboardPin({ objects, disabled, buttonRef, onPin }: {
+  objects: Scene["objects"];
+  disabled: boolean;
+  buttonRef: React.RefObject<HTMLButtonElement>;
+  onPin: (objectId: string) => void;
+}) {
+  const [choice, setChoice] = useState("");
+  const chosen = objects.some((o) => o.id === choice) ? choice : objects[0].id;
+  return (
+    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); onPin(chosen); }}>
+      <select
+        aria-label="Object to comment on"
+        disabled={disabled}
+        className="h-9 min-w-0 flex-1 border bg-background rounded px-2 text-sm"
+        value={chosen}
+        onChange={(e) => setChoice(e.target.value)}
+      >
+        {objects.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+      <Button ref={buttonRef} size="sm" className="h-9" variant="outline" disabled={disabled}>Pin comment</Button>
+    </form>
+  );
+}
+
 function PinDraft({
   objectName,
   provenance,
@@ -615,11 +670,13 @@ function PinDraft({
 }
 
 function ReplyBox({
+  pin,
   disabled,
   failed,
   onReply,
   onResolve,
 }: {
+  pin: number | null;
   disabled: boolean;
   failed: boolean;
   onReply: (body: string) => Promise<void>;
@@ -644,13 +701,42 @@ function ReplyBox({
       <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
         {failed ? "Retry" : "Reply"}
       </Button>
-      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} onClick={async () => {
+      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} aria-label={`Resolve${threadName(pin)}`} onClick={async () => {
         setWorking(true);
         try { await onResolve(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
       }}>
         Resolve
       </Button>
     </form>
+  );
+}
+
+/** Screen-reader suffix that tells per-thread buttons apart, e.g. " comment 3". */
+function threadName(pin: number | null): string {
+  return pin == null ? " comment" : ` comment ${pin}`;
+}
+
+/** Reopen on a resolved thread; relabels "Retry" after a failed write, like Reply. */
+function ReopenButton({ pin, failed, onReopen }: { pin: number | null; failed: boolean; onReopen: () => Promise<void> }) {
+  const [working, setWorking] = useState(false);
+  return (
+    <div className="flex gap-1">
+      <Button
+        size="sm"
+        className="h-7"
+        type="button"
+        variant="outline"
+        disabled={working}
+        aria-busy={working}
+        aria-label={`${working ? "Reopening" : failed ? "Retry reopening" : "Reopen"}${threadName(pin)}`}
+        onClick={async () => {
+        if (working) return;
+        setWorking(true);
+        try { await onReopen(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
+      }}>
+        {working ? "Reopening…" : failed ? "Retry" : "Reopen"}
+      </Button>
+    </div>
   );
 }
 

@@ -29,6 +29,8 @@ test("local child does not inherit provider or Cloudflare API credentials", () =
   const env = localEnvironment({
     PATH: "/bin",
     SESSION_SECRET: "PRIVATE",
+    // The first-operator bootstrap digest (#126) never reaches a local Worker.
+    SUPER_ADMIN_BOOTSTRAP_SHA256: "PRIVATE",
     MESHY_API_KEY: "PRIVATE",
     TRIPO_API_KEY: "PRIVATE",
     SAM3D_API_KEY: "PRIVATE",

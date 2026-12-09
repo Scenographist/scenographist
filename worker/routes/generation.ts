@@ -155,9 +155,11 @@ generation.get("/api/generate/jobs/:id", async (c) => {
 generation.get("/api/generate/jobs", async (c) => {
   // #14's flat table: scene id and title once #9's scene_id column exists.
   const scoped = await hasColumns(c.env.DB, "generation_jobs", "scene_id");
+  // #159: the reason a blocked, interrupted or cancelled job stopped.
+  const reasons = await hasColumns(c.env.DB, "generation_jobs", "status_reason");
   const { results } = await c.env.DB.prepare(
     scoped
-      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title
+      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title${reasons ? ", j.status_reason" : ""}
          FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id
          WHERE j.user_id = ? ORDER BY j.created_at DESC LIMIT 50`
       : "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
@@ -172,6 +174,7 @@ generation.get("/api/generate/jobs", async (c) => {
       created_at: string;
       scene_id?: string | null;
       scene_title?: string | null;
+      status_reason?: string | null;
     }>();
 
   return c.json(
@@ -184,6 +187,9 @@ generation.get("/api/generate/jobs", async (c) => {
       createdAt: row.created_at,
       sceneId: row.scene_id ?? null,
       sceneTitle: row.scene_title ?? null,
+      ...(row.status === "blocked" || row.status === "interrupted" || row.status === "cancelled"
+        ? { reason: row.status_reason ?? null }
+        : {}),
     })),
   );
 });

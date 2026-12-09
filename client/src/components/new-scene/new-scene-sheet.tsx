@@ -28,7 +28,7 @@ import {
 import { useDebouncedCallback } from "@/hooks/use-debounce";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -88,11 +88,19 @@ export function errorText(message: string): string {
 }
 export interface NewSceneInput {
   projectId?: string;
+  /**
+   * A project to create for the scene when the user has none. It is created
+   * only when the flow first sends something (the breakdown or an empty
+   * scene), so a brief that fails its check or a closed sheet leaves nothing.
+   */
+  newProject?: { title: string; category: string };
   brief?: string;
   discipline?: Discipline;
   referenceKeys?: string[];
   startBreakdown?: boolean;
 }
+/** Select value for the project that newProject describes, before it exists. */
+export const NEW_PROJECT = "new";
 export function openNewScene(input: NewSceneInput = {}) {
   window.dispatchEvent(
     new CustomEvent("scenographist:new-scene", { detail: input }),
@@ -162,7 +170,9 @@ function BreakdownFlow({
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
-  const [projectId, setProjectId] = useState(initial.projectId ?? ""),
+  const [projectId, setProjectId] = useState(
+      initial.projectId ?? (initial.newProject ? NEW_PROJECT : ""),
+    ),
     [discipline, setDiscipline] = useState<Discipline>(
       initial.discipline ?? "stage",
     ),
@@ -194,6 +204,27 @@ function BreakdownFlow({
   const dirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null),
     started = useRef(false);
+  const creating = useRef<Promise<string> | null>(null);
+  /** The real project id, creating the described new project once if chosen. */
+  const ensureProject = useCallback(async (): Promise<string> => {
+    if (projectId !== NEW_PROJECT) return projectId;
+    if (!initial.newProject) return "";
+    creating.current ??= apiRequest("POST", "/api/projects", {
+      ...initial.newProject,
+      chatType: "concept",
+    })
+      .then((r) => r.json())
+      .then((p: Project) => p.id);
+    try {
+      const id = await creating.current;
+      if (mounted.current) setProjectId(id);
+      void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      return id;
+    } catch (e) {
+      creating.current = null;
+      throw e;
+    }
+  }, [projectId, initial.newProject]);
   const storageKey = `breakdown-draft:${projectId}`;
   const saveNow = useCallback(async (): Promise<boolean> => {
     if (savingPromise.current) {
@@ -270,9 +301,18 @@ function BreakdownFlow({
     setBusy(true);
     setError("");
     setStep(1);
+    let id: string;
+    try {
+      id = await ensureProject();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create the project");
+      setStep(0);
+      setBusy(false);
+      return;
+    }
     try {
       const res = await apiRequest("POST", "/api/breakdowns", {
-        projectId,
+        projectId: id,
         brief,
         discipline,
         referenceKeys: references,
@@ -280,14 +320,14 @@ function BreakdownFlow({
       });
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
-      if (isCurrent()) sessionStorage.setItem(`breakdown-draft:${projectId}`, b.id);
+      if (isCurrent()) sessionStorage.setItem(`breakdown-draft:${id}`, b.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
       setError(errorText(message));
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
       if (failedId && isCurrent()) {
-        sessionStorage.setItem(`breakdown-draft:${projectId}`, failedId);
+        sessionStorage.setItem(`breakdown-draft:${id}`, failedId);
         await apiRequest("GET", `/api/breakdowns/${failedId}`)
           .then((r) => r.json())
           .then((b: Breakdown) => setBreakdown(b))
@@ -296,7 +336,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [projectId, brief, discipline, references, fixed, dimensions, priceReady, isCurrent]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent]);
   const retry = useCallback(async () => {
     if (!latest.current || !priceReady) return;
     setBusy(true);
@@ -324,7 +364,7 @@ function BreakdownFlow({
     }
   }, [initial.startBreakdown, start, priceReady, brief]);
   useEffect(() => {
-    if (initial.startBreakdown || !projectId) return;
+    if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
     const id = sessionStorage.getItem(storageKey);
     if (!id) return;
     let active = true;
@@ -392,9 +432,10 @@ function BreakdownFlow({
     setBusy(true);
     setError("");
     try {
+      const id = await ensureProject();
       const res = await apiRequest(
         "POST",
-        `/api/projects/${projectId}/scenes`,
+        `/api/projects/${id}/scenes`,
         {
           title: brief.trim().slice(0, 80) || "Untitled scene",
           ...(fixed ? { bounds: dimensions } : {}),
@@ -418,7 +459,6 @@ function BreakdownFlow({
     setUploading(true);
     setError("");
     try {
-      const keys: string[] = [];
       if (files.reduce((total, file) => total + file.size, 0) > MAX_REFERENCE_TOTAL_BYTES)
         throw new Error("Reference images must total at most 15 MB");
       for (const file of files) {
@@ -435,9 +475,13 @@ function BreakdownFlow({
           body: file,
         });
         if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
-        keys.push((await res.json()).key);
+        const receipt = await res.json();
+        if (typeof receipt?.key !== "string" || !receipt.key.trim())
+          throw new Error("Upload failed: missing asset receipt");
+        // Keep each acknowledged upload if a later file is interrupted, so
+        // retrying that file does not discard or upload its siblings again.
+        setReferences((values) => [...values, receipt.key]);
       }
-      setReferences((values) => [...values, ...keys]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -530,6 +574,9 @@ function BreakdownFlow({
               onChange={(e) => setProjectId(e.target.value)}
             >
               <option value="">Choose a project</option>
+              {initial.newProject && !creating.current && (
+                <option value={NEW_PROJECT}>New project: {initial.newProject.title}</option>
+              )}
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}

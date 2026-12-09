@@ -40,6 +40,8 @@ interface Identity {
  * link so one shared URL cannot use up the scene's socket budget.
  */
 export const MAX_REVIEWERS_PER_LINK = 12;
+/** Write sources that may set a world's providerGroundOffset (#162). */
+const PROVIDER_GROUND_SOURCES = new Set(["worlds", "takes"]);
 const presenceSchema = z
   .object({
     type: z.literal("presence"),
@@ -300,6 +302,18 @@ export class SceneGraph implements DurableObject {
           const key = params[field];
           if (typeof key === "string" && (!key.startsWith(`users/${identity.userId}/`) || key.includes("..")))
             throw new ApiError(400, "World files must belong to the scene owner");
+        }
+        // The provider's ground offset is the generation pipeline's to write
+        // (#162). Only the pipeline ("worlds") and a take restore ("takes")
+        // may set it. Every other write (a params edit, remove + add in one
+        // batch, a scene replacement, a command) keeps the stored value of a
+        // world that already exists, and a new world gets none, so "Align
+        // ground" only ever restores a value the World API supplied.
+        if (!PROVIDER_GROUND_SOURCES.has(source)) {
+          const before = scene.objects.find((o) => o.id === target.id);
+          const stored = before?.kind === "world" ? (before.params as Record<string, unknown>).providerGroundOffset : undefined;
+          if (stored === undefined) delete params.providerGroundOffset;
+          else params.providerGroundOffset = stored;
         }
       }
       // Editing a generated mesh's size never silently certifies its geometry.

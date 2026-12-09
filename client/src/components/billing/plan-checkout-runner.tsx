@@ -3,7 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import {
+  BILLING_UNAVAILABLE_MESSAGE,
   clearCheckoutPending,
+  isBillingUnavailable,
   currentTier,
   isCheckoutPending,
   markCheckoutPending,
@@ -46,10 +48,12 @@ export function PlanCheckoutRunner() {
         }
         toast({ title: `Opening ${name} checkout…` });
         await runPlanAction(action);
-      } catch {
+      } catch (error) {
         toast({
           title: "Checkout could not start",
-          description: `Nothing was charged. Choose ${name} again from Settings → Plans.`,
+          description: isBillingUnavailable(error)
+            ? BILLING_UNAVAILABLE_MESSAGE
+            : `Nothing was charged. Choose ${name} again from Settings → Plans.`,
           variant: "destructive",
         });
       }

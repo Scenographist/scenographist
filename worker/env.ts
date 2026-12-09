@@ -2,7 +2,7 @@
  * Bindings available to every Worker request.
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
- * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY)
+ * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -67,6 +67,16 @@ export interface Env {
    */
   PUBLIC_ORIGIN?: string;
 
+  /**
+   * Lowercase hex SHA-256 of the first operator's lowercased, trimmed address
+   * (#126). Read only by the Google callback, and only until the first admin
+   * grant exists. Unset means nobody can be bootstrapped. See docs/super-admin.md.
+   */
+  SUPER_ADMIN_BOOTSTRAP_SHA256?: string;
+
+  /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
+  TELEMETRY?: string;
+
   /** Optional AI Gateway id; when set, Workers AI calls are routed through it. */
   AI_GATEWAY_ID?: string;
 
@@ -82,6 +92,21 @@ export interface Variables {
   review?: ReviewContext;
   /** Set by the bearer authenticator (#21) alongside user and userId. */
   apiToken?: { id: string; clientKind: string; sceneId: string | null };
+  /**
+   * Set only by the session-cookie branch of requireAuth: how this session
+   * was authenticated. Bearer and review-link requests never carry it, so
+   * they can never pass the super admin check (#126).
+   */
+  sessionAuth?: SessionAuth;
+  /** Set by the telemetry middleware (#127) on every /api request. */
+  correlationId?: string;
+  /** Explicit server-derived incident context only. Never populate from raw path/body values. */
+  incident?: { jobId?: string; exportId?: string };
+}
+
+export interface SessionAuth {
+  method: string | null;
+  subject: string | null;
 }
 
 /** A reviewer reached through a review link; never a signed-in user. */

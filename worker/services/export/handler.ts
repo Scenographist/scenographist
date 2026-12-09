@@ -9,6 +9,7 @@ import type { Scene } from "../../../shared/scene";
 import "./contributors";
 import { contributor } from "./registry";
 import { recomputeStage } from "../stage";
+import { exportScene } from "./options";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -21,6 +22,7 @@ interface PackageRow {
   options: string;
   snapshot: string;
   status: string;
+  cancelled_at?: string | null;
 }
 interface FileRow {
   id: string;
@@ -41,50 +43,74 @@ export async function handleExportMessage(
     .bind(body.packageId)
     .first<PackageRow>();
   if (!pkg) return "done"; // package deleted with its scene
+  if (pkg.cancelled_at) return "done"; // cancelled by its owner (#160): write nothing more
   if ("final" in body) return (await settlePackage(env, pkg.id)) ? "done" : "retry";
 
   const file = await env.DB.prepare("SELECT * FROM export_files WHERE id = ? AND package_id = ?")
     .bind(body.fileId, pkg.id)
     .first<FileRow>();
   if (!file || file.status === "succeeded") return "done"; // duplicate delivery
-  await env.DB.batch([
-    env.DB.prepare("UPDATE export_files SET status = 'running', error = NULL WHERE id = ?").bind(file.id),
+  const [started] = await env.DB.batch([
+    // Not once the package is cancelled, even if that happened since the read above.
     env.DB.prepare(
-      "UPDATE export_packages SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued'",
+      "UPDATE export_files SET status = 'running', error = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM export_packages WHERE id = ? AND cancelled_at IS NOT NULL)",
+    ).bind(file.id, pkg.id),
+    env.DB.prepare(
+      "UPDATE export_packages SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued' AND cancelled_at IS NULL",
     ).bind(now(), pkg.id),
   ]);
+  if (!started.meta.changes) return "done";
   try {
     const writer = contributor(file.writer);
     if (!writer) throw new Error(`No writer is registered for ${file.path}`);
-    const scene = JSON.parse(pkg.snapshot) as Scene;
+    const options = JSON.parse(pkg.options) as Record<string, unknown>;
+    // The package options (#160) apply to the frozen snapshot as they did at plan time.
+    const scene = exportScene(JSON.parse(pkg.snapshot) as Scene, options);
     const ctx = {
       env,
       userId: pkg.user_id,
       sceneId: pkg.scene_id,
-      options: JSON.parse(pkg.options) as Record<string, unknown>,
+      options,
       scene,
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);
     const bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
+    if (await cancelled(env, pkg.id)) return "done";
     await env.BUCKET.put(file.r2_key, bytes, {
       httpMetadata: { contentType: contentType(file.path) },
     });
-    await env.DB.prepare(
-      "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ?",
+    const done = await env.DB.prepare(
+      "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
     )
       .bind(bytes.byteLength, file.id)
       .run();
+    // Cancelled while the object was being stored: take it back out.
+    if (!done.meta.changes) {
+      await env.BUCKET.delete(file.r2_key);
+      return "done";
+    }
   } catch (error) {
     // Writers are deterministic, so a failure is recorded at once, not retried.
     const message = error instanceof Error ? error.message : "The writer failed";
     console.error(`Export ${pkg.id} failed writing ${file.path}:`, error);
-    await env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ?")
+    await env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
       .bind(`Could not write ${file.path}: ${message}`, file.id)
       .run();
   }
   await settlePackage(env, pkg.id);
   return "done";
+}
+
+/** Error text on a cancelled package and on each file it left unwritten (#160). */
+export const CANCELLED_PACKAGE = "Cancelled by its owner. Files written before cancelling are still available.";
+export const CANCELLED_FILE = "Cancelled before it was written.";
+
+async function cancelled(env: Env, packageId: string) {
+  const row = await env.DB.prepare("SELECT cancelled_at FROM export_packages WHERE id = ?")
+    .bind(packageId)
+    .first<{ cancelled_at: string | null }>();
+  return !!row?.cancelled_at;
 }
 
 /** Mark the package succeeded or failed once every file has finished. */
@@ -97,7 +123,7 @@ export async function settlePackage(env: Env, packageId: string): Promise<boolea
   if (results.some((f) => f.status === "queued" || f.status === "running")) return false;
   const failed = results.filter((f) => f.status === "failed");
   await env.DB.prepare(
-    "UPDATE export_packages SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running')",
+    "UPDATE export_packages SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running') AND cancelled_at IS NULL",
   )
     .bind(
       failed.length ? "failed" : "succeeded",

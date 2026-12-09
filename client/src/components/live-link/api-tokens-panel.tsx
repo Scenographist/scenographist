@@ -20,6 +20,10 @@ export interface ApiToken {
   label: string;
   clientKind: "blender" | "unreal" | "unity" | "other";
   sceneId: string | null;
+  /** #142: limited to one project's scenes. */
+  projectId?: string | null;
+  /** #142: "read" lists and reads scenes only. */
+  access?: "read" | "write";
   /** The token may confirm calls that spend credits itself (#21). */
   allowSpending: boolean;
   createdAt: string;
@@ -48,6 +52,15 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
   const [kind, setKind] = useState<ApiToken["clientKind"]>("blender");
   const [secret, setSecret] = useState<string | null>(null);
   const [allowSpending, setAllowSpending] = useState(false);
+  const [access, setAccess] = useState<"read" | "write">("write");
+  const [projectId, setProjectId] = useState<string>("all");
+  // A scene-limited panel already has its scope; otherwise offer projects.
+  const projects = useQuery<{ id: string; title: string }[]>({
+    queryKey: ["/api/projects"],
+    enabled: !sceneId,
+  });
+  const projectTitle = (id: string | null | undefined) =>
+    projects.data?.find((p) => p.id === id)?.title ?? "one project";
   const endpoint = `${location.origin}/api/mcp`;
   const create = useMutation({
     mutationFn: async () =>
@@ -55,14 +68,18 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
         await apiRequest("POST", "/api/tokens", {
           label: label.trim() || CLIENT_LABELS[kind],
           clientKind: kind,
-          allowSpending,
+          access,
+          allowSpending: access === "write" && allowSpending,
           ...(sceneId ? { sceneId } : {}),
+          ...(!sceneId && projectId !== "all" ? { projectId } : {}),
         })
       ).json()) as ApiToken & { token: string },
     onSuccess: (token) => {
       setSecret(token.token);
       setLabel("");
       setAllowSpending(false);
+      setAccess("write");
+      setProjectId("all");
       void client.invalidateQueries({ queryKey: ["/api/tokens"] });
       void client.invalidateQueries({ queryKey: ["/api/live-links"] });
     },
@@ -103,6 +120,36 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
             </SelectContent>
           </Select>
         </div>
+        <div className="space-y-1">
+          <Label htmlFor="token-access">Access</Label>
+          <Select value={access} onValueChange={(v) => setAccess(v as "read" | "write")}>
+            <SelectTrigger id="token-access" className="w-40" data-testid="select-token-access">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="write">Read and edit</SelectItem>
+              <SelectItem value="read">Read only</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {!sceneId && (
+          <div className="space-y-1">
+            <Label htmlFor="token-project">Scenes</Label>
+            <Select value={projectId} onValueChange={setProjectId}>
+              <SelectTrigger id="token-project" className="w-48" data-testid="select-token-project">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All my scenes</SelectItem>
+                {(projects.data ?? []).map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.title}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         <div className="space-y-1 flex-1 min-w-40">
           <Label htmlFor="token-label">Label</Label>
           <Input
@@ -125,7 +172,8 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
       <div className="flex items-start gap-2">
         <Switch
           id="token-allow-spending"
-          checked={allowSpending}
+          checked={access === "write" && allowSpending}
+          disabled={access === "read"}
           onCheckedChange={setAllowSpending}
           data-testid="switch-token-allow-spending"
         />
@@ -180,7 +228,8 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
                   {t.lastUsedAt
                     ? `last used ${new Date(t.lastUsedAt).toLocaleString()}`
                     : "never used"}
-                  {t.sceneId ? " · one scene" : ""}
+                  {t.access === "read" ? " · read only" : ""}
+                  {t.sceneId ? " · one scene" : t.projectId ? ` · ${projectTitle(t.projectId)}` : ""}
                   {t.allowSpending ? " · may spend credits" : ""}
                 </p>
               </div>

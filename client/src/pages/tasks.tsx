@@ -438,7 +438,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="gap-2 rounded-full" data-testid="button-create-task">
+        <Button className="gap-2 rounded-full shrink-0" aria-label="New Task" data-testid="button-create-task">
           <Plus className="h-4 w-4" />
           <span className="hidden sm:inline">New Task</span>
         </Button>
@@ -605,8 +605,10 @@ export default function TasksPage() {
 
   return (
     <div className="flex-1 overflow-hidden flex flex-col">
-      <div className="border-b px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
+      {/* Wraps by the space it actually has, not the viewport: with the sidebar
+          open a 768 px tablet leaves about 480 px for this row (#153). */}
+      <div className="border-b px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
           <h1 className="text-xl font-semibold">Tasks</h1>
           <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")} className="hidden sm:block">
             <TabsList className="h-8">
@@ -621,11 +623,12 @@ export default function TasksPage() {
             </TabsList>
           </Tabs>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 sm:flex-initial sm:w-64">
+        <div className="flex items-center justify-end gap-2 grow basis-[18rem] min-w-0">
+          <div className="relative flex-1 min-w-0 max-w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search tasks..."
+              aria-label="Search tasks"
               className="pl-9 rounded-full"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}

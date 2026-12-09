@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useMutation } from "@tanstack/react-query";
-import { AudioLines, Paperclip, Square, Sparkles, ChevronDown, Check, Users, Send, Loader2 } from "lucide-react";
+import { AudioLines, Square, Sparkles, ChevronDown, Check, Users, Send, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -40,6 +40,14 @@ export default function VoicePage() {
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const recognitionRef = useRef<any>(null);
   const finalTranscriptRef = useRef<string>("");
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // Why speech isn't available, shown inline with the typed path (#155).
+  const [micProblem, setMicProblem] = useState<string | null>(null);
+  const offerTyping = (message: string) => {
+    setMicProblem(message);
+    setIsRecording(false);
+    textRef.current?.focus();
+  };
 
   const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }>> = {
     concept: Sparkles,
@@ -124,8 +132,13 @@ export default function VoicePage() {
       };
 
       recognitionRef.current.onerror = (event: SpeechRecognitionErrorEvent) => {
-        console.error("Speech recognition error:", event.error);
-        setIsRecording(false);
+        if (event.error === "not-allowed" || event.error === "service-not-allowed")
+          offerTyping("Microphone access was refused. Type your brief below instead, or allow the microphone in your browser settings.");
+        else if (event.error === "audio-capture")
+          offerTyping("No microphone was found. Type your brief below instead.");
+        else if (event.error !== "aborted" && event.error !== "no-speech")
+          offerTyping("Speech input stopped. Type your brief below, or try the microphone again.");
+        else setIsRecording(false);
       };
 
       recognitionRef.current.onend = () => {
@@ -144,7 +157,7 @@ export default function VoicePage() {
 
   const toggleRecording = () => {
     if (!recognitionRef.current) {
-      alert("Speech recognition is not supported in your browser.");
+      offerTyping("Speech input isn't available in this browser. Type your brief below instead.");
       return;
     }
 
@@ -154,8 +167,13 @@ export default function VoicePage() {
     } else {
       setTranscript("");
       finalTranscriptRef.current = "";
-      recognitionRef.current.start();
-      setIsRecording(true);
+      setMicProblem(null);
+      try {
+        recognitionRef.current.start();
+        setIsRecording(true);
+      } catch {
+        offerTyping("Speech input could not start. Type your brief below instead.");
+      }
     }
   };
 
@@ -192,22 +210,30 @@ export default function VoicePage() {
 
       <div className="p-4 border-t bg-background">
         <div className="max-w-3xl mx-auto space-y-3">
-          <div className="relative flex items-center gap-2 rounded-full border bg-background p-1.5 min-h-[44px]">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0 rounded-full"
-              data-testid="button-attach-voice"
-            >
-              <Paperclip className="h-4 w-4 text-muted-foreground" />
-            </Button>
-
+          {micProblem && (
+            <p role="status" className="text-sm text-center text-muted-foreground" data-testid="voice-mic-problem">
+              {micProblem}
+            </p>
+          )}
+          {/* On phones the text gets its own full-width row and the controls sit
+              below it, rather than squeezing the brief to a sliver (#155). */}
+          <div className="relative flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 rounded-3xl border bg-background p-1.5 min-h-[44px]">
             <Textarea
-              placeholder="What do you want to know?"
-              className="flex-1 min-h-[32px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-sm bg-transparent"
+              ref={textRef}
+              placeholder="Describe the scene, or tap the microphone"
+              aria-label="Scene brief"
+              className="w-full sm:w-auto sm:flex-1 min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-base sm:text-sm bg-transparent"
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
-              rows={1}
+              onKeyDown={(e) => {
+                // Enter sends from the software keyboard; Shift+Enter adds a line.
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (transcript.trim() && !createProjectMutation.isPending) handleSend();
+                }
+              }}
+              enterKeyHint="send"
+              rows={2}
               data-testid="textarea-voice-transcript"
             />
 
@@ -215,7 +241,7 @@ export default function VoicePage() {
               <PopoverTrigger asChild>
                 <Button 
                   variant="outline" 
-                  className="rounded-full h-8 px-3 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" 
+                  className="rounded-full h-10 px-3 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" 
                   data-testid="button-tier-selector"
                 >
                   <TierIcon className="h-4 w-4 shrink-0" />
@@ -283,7 +309,8 @@ export default function VoicePage() {
 
             <Button
               size="icon"
-              className="shrink-0 rounded-full size-8 bg-primary hover:bg-primary/90"
+              className="shrink-0 rounded-full size-10 bg-primary hover:bg-primary/90"
+              aria-label="Send"
               onClick={handleSend}
               disabled={!transcript.trim() || createProjectMutation.isPending}
               data-testid="button-voice-send"
@@ -297,7 +324,9 @@ export default function VoicePage() {
 
             <Button
               size="icon"
-              className={`shrink-0 rounded-full size-8 ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-muted hover:bg-muted/90"}`}
+              aria-label={isRecording ? "Stop recording" : "Start voice input"}
+              aria-pressed={isRecording}
+              className={`shrink-0 rounded-full size-10 ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-muted hover:bg-muted/90"}`}
               onClick={toggleRecording}
               data-testid="button-voice-record"
             >

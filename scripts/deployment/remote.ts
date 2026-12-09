@@ -429,6 +429,7 @@ export async function verifyRemote(
     "TRIPO_API_KEY",
     "WORLDLABS_API_KEY",
     "SAM3D_API_KEY",
+    "SUPER_ADMIN_BOOTSTRAP_SHA256",
     "GOOGLE_CLIENT_ID",
     "X_CLIENT_ID",
   ]);

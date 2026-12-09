@@ -211,3 +211,55 @@ it("registers N, X and R with labels and opens the New scene sheet without a dup
   key("n");
   expect(document.activeElement).not.toBe(screen.getByTestId("input-brief"));
 });
+
+/** A first-run user with no project: records each call as "METHOD url". */
+function serveNoProject(calls: string[], projects: { id: string; title: string }[] = []) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url}`);
+      if (url === "/api/dashboard/scenes") return Response.json([]);
+      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+      if (url === "/api/projects" && method === "POST") {
+        projects.push({ id: "p-new", title: JSON.parse(String(init!.body)).title });
+        return Response.json({ id: "p-new", title: "New" }, { status: 201 });
+      }
+      if (url === "/api/projects") return Response.json(projects);
+      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+      if (url === "/api/breakdowns" && method === "POST") return Response.json({ error: "Synthetic stop" }, { status: 503 });
+      return new Response("not found", { status: 404 });
+    }),
+  );
+}
+
+it("creates no project when a first-run brief fails its check or the sheet is closed", async () => {
+  const calls: string[] = [];
+  serveNoProject(calls);
+  renderDashboard(<NewSceneSheet />);
+  await screen.findByTestId("input-brief");
+  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
+  fireEvent.click(screen.getByTestId("button-start-breakdown"));
+  expect(await screen.findByTestId("brief-precheck")).toBeTruthy();
+  // The sheet offers the project it would create, without creating it.
+  expect(screen.getByRole("option", { name: "New project: Two chairs." })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+});
+
+it("creates the first project once, just before the breakdown is sent", async () => {
+  const calls: string[] = [];
+  serveNoProject(calls);
+  renderDashboard(<NewSceneSheet />);
+  await screen.findByTestId("input-brief");
+  fireEvent.change(screen.getByTestId("input-brief"), {
+    target: { value: "A bare black-box stage for a two-hander with one table and two chairs." },
+  });
+  fireEvent.click(screen.getByTestId("button-start-breakdown"));
+  await waitFor(() => expect(calls).toContain("POST /api/breakdowns"));
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/projects", "POST /api/breakdowns"]);
+  const sent = (vi.mocked(fetch).mock.calls.find(([u, i]) => u === "/api/breakdowns" && i?.method === "POST")![1]!.body) as string;
+  expect(JSON.parse(sent).projectId).toBe("p-new");
+});
