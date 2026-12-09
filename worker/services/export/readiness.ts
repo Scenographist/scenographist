@@ -40,12 +40,19 @@ const WRITER_UNITS: Record<string, string> = {
   "build-sheet-cut-lists": "millimetres",
   "scene-materials": "no lengths",
   "experience-plan": "metres, X/Z plan (Y up)",
+  "experience-power-av": "metres, watts and degrees",
   models: "as generated (not rescaled)",
   "models-fbx": "as generated (not rescaled)",
   "models-usdz": "as generated (not rescaled)",
   "engine-lods": "as generated (not rescaled)",
   "world-splat": "as captured (not rescaled)",
 };
+/** Writers whose files differ in units (#140 experience packs, #216). */
+const PATH_UNITS: Record<string, string> = {
+  "experience/graphics-schedule.csv": "metres",
+  "experience/visitor-route.csv": "metres and seconds",
+};
+const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf"]);
 const DRAWING_WRITERS = new Set([
   "stage-drawings",
   "film-plan",
@@ -98,10 +105,10 @@ export interface ReadinessInput {
 export function packageReadiness(input: ReadinessInput) {
   const { pkg, scene, files } = input;
   const display = displayUnitsFor(scene);
-  const unitsOf = (writer: string) =>
-    DRAWING_WRITERS.has(writer)
+  const unitsOf = (writer: string, path: string) =>
+    DRAWING_WRITERS.has(writer) || DRAWING_PATHS.has(path)
       ? `${display === "imperial" ? "feet and inches" : "metres"} (scene display units)`
-      : (WRITER_UNITS[writer] ?? "not stated by the writer");
+      : (PATH_UNITS[path] ?? WRITER_UNITS[writer] ?? "not stated by the writer");
   const rows = files.map((f) => {
     const fidelity =
       MESH_WRITERS.has(f.writer) || f.fidelity !== "exact"
@@ -123,7 +130,7 @@ export function packageReadiness(input: ReadinessInput) {
       path: f.path,
       writer: f.writer,
       fidelity,
-      units: unitsOf(f.writer),
+      units: unitsOf(f.writer, f.path),
       state,
       detail,
       sizeBytes: f.size_bytes,
