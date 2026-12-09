@@ -20,7 +20,8 @@ export function validateInventory(input) {
     else nativeIds.add(board.nativeId);
     let url;
     try { url = new URL(board.privateUrl); } catch { /* Never include invalid input in diagnostics. */ }
-    if (!url || url.protocol !== 'https:' || url.hostname !== 'claude.ai' || !url.hash.startsWith('#artboard-') || url.hash.slice(10) !== board.nativeId) problem('invalid-private-link');
+    const nativeLink = url?.hash.match(/^#(?:artboard|play)-(.+)$/);
+    if (!url || url.protocol !== 'https:' || url.hostname !== 'claude.ai' || nativeLink?.[1] !== board.nativeId) problem('invalid-private-link');
     if (board.width !== row.width || board.height !== row.height) problem('wrong-native-frame');
     if (!['editor-properties', 'native-export'].includes(board.frameObservedVia)) problem('unverified-native-frame');
     if (board.visibility !== 'only-you') problem('private-setting-unverified');

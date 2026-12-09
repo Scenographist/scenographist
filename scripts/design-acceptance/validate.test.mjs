@@ -47,6 +47,16 @@ test('each board needs a private native link and its implementation check mappin
   assert.ok(codes.includes('missing-check-mapping'));
 });
 
+test('native Design prototype links retain the artboard identity', () => {
+  const input = fixture();
+  input.boards[0].privateUrl = 'https://claude.ai/chat/synthetic-design#play-' + input.boards[0].nativeId;
+  assert.equal(validateInventory(input).valid, true);
+  input.boards[0].privateUrl = 'https://claude.ai/chat/synthetic-design#play-another-artboard';
+  assert.ok(validateInventory(input).problems.some(p => p.code === 'invalid-private-link'));
+  input.boards[0].privateUrl = 'https://claude.ai/chat/synthetic-design#page-' + input.boards[0].nativeId;
+  assert.ok(validateInventory(input).problems.some(p => p.code === 'invalid-private-link'));
+});
+
 test('phone and tablet boards explicitly separate physical-device evidence', () => {
   const input = fixture();
   const phone = input.boards.find(board => board.key === '158.SV.P320.markup');

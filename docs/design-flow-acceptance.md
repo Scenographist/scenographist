@@ -49,10 +49,14 @@ node scripts/design-acceptance/validate.mjs /absolute/private/inventory.json
 node --test scripts/design-acceptance/*.test.mjs
 ```
 
-Version 1 inventory rows contain key, nativeId (without the artboard- prefix),
+Version 1 inventory rows contain key, nativeId (without the artboard-/play- prefix),
 privateUrl, width, height, frameObservedVia (editor-properties or native-export),
 visibility (only-you), checks (the required public check IDs), and, for mobile
 and tablet rows, physicalEvidence (not-run or recorded-separately).
+
+Native Design links may point to the artboard canvas or its full-screen
+prototype (#artboard-ID or #play-ID). Both must identify the same recorded
+native artboard. A page link alone cannot identify one of several artboards.
 
 The validator emits only fixed public state IDs, diagnostic codes and counts.
 It checks coverage, unique IDs, native-frame records and link/check mappings.
