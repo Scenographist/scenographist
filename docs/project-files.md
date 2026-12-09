@@ -16,6 +16,8 @@ All routes check project ownership before accessing assets. Another user's proje
 or file returns 404. File IDs are lowercase SHA-256 hex, scoped to the owner and
 project. Renaming the same bytes during a retry does not create another asset;
 the original saved metadata remains authoritative.
+Downloads use `Cache-Control: private, no-store` so an account change in the same
+browser cannot reuse an earlier authenticated response and bypass that check.
 
 The project file limit is 25 MiB per asset. The current picker accepts PNG, JPEG,
 WebP, GIF, PDF, STL and GLB. Empty bodies, unsupported declared content types,
@@ -81,6 +83,9 @@ post-commit response loss. Chromium tests use the disposable local Worker/D1/R2
 and synthetic PNG-marked bytes: pre-Worker interruption, post-R2 response loss,
 cancellation, retry, byte identity, reopening and account isolation. Synthetic
 bytes test transport; they are not real photo-decoder or camera evidence.
+An additional Chromium regression warms a file in the browser cache, switches to
+a synthetic second account, and verifies that both browser and fresh API reads
+return 404. It uses no route interception, which would disable browser caching.
 
 This follow-up depends on #173. S08's #190 owns the filter-strip tab/panel
 accessibility changes and composes separately. Physical phone camera/picker,

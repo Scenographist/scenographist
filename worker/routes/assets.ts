@@ -205,7 +205,7 @@ assets.post("/api/projects/:id/files", async (c) => {
   const existing = await c.env.BUCKET.head(key);
   if (existing) return c.json(toProjectFile(projectId, existing), 200);
   const stored = await c.env.BUCKET.put(key, body, {
-    httpMetadata: { contentType, cacheControl: "private, max-age=31536000, immutable" },
+    httpMetadata: { contentType, cacheControl: "private, no-store" },
     customMetadata: { userId, projectId, filename: fileName(c.req.header("x-filename")), createdAt: now() },
   });
   return c.json(toProjectFile(projectId, stored!), 201);
@@ -220,7 +220,9 @@ assets.get("/api/projects/:id/files/:fileId", async (c) => {
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
-  headers.set("Cache-Control", "private, max-age=31536000, immutable");
+  // Account changes and session revocation must reach the ownership gate even
+  // when the same browser previously downloaded these immutable bytes.
+  headers.set("Cache-Control", "private, no-store");
   headers.set("Content-Length", String(object.size));
   headers.set("X-Content-Type-Options", "nosniff");
   const name = (object.customMetadata?.filename ?? fileId).replace(/["\\]/g, "");
