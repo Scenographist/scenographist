@@ -52,6 +52,9 @@ moves to Handed off without waiting for its next edit.
   reads "Nothing waiting on you." Eight items show; "Show all n" lists the
   rest. Counts always equal the item totals by kind: each kind's count and
   items come from one read, so a job failing mid-request cannot split them.
+  `failedJobs` and its `failed_job` items include interrupted jobs (#159),
+  which can be retried, labelled "Job interrupted" and linked to
+  `/queue?status=interrupted`. Blocked and cancelled jobs are not listed.
 - Filters by discipline, stage and handoff format with an "N of M scenes"
   count and Clear (`X`), and a card per scene with its footprint, object
   count, latest take, latest review decision, a five-step stage bar and the

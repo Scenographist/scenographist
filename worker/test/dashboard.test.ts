@@ -190,7 +190,7 @@ describe("dashboard routes", () => {
         if (prop !== "prepare") return Reflect.get(target, prop, target);
         return (sql: string) => {
           const stmt = target.prepare(sql);
-          if (!/FROM generation_jobs j/.test(sql) || !sql.includes("status='failed'")) return stmt;
+          if (!/FROM generation_jobs j/.test(sql) || !sql.includes("status IN ('failed','interrupted')")) return stmt;
           return new Proxy(stmt, {
             get(st, p) {
               if (p !== "bind") return Reflect.get(st, p, st);

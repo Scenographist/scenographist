@@ -82,14 +82,14 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
   const { results } = await db
     .prepare(
       scoped
-        ? `SELECT j.id, j.error, j.updated_at, j.scene_id AS scene_id, s.title AS title FROM generation_jobs j
+        ? `SELECT j.id, j.status, j.error, j.updated_at, j.scene_id AS scene_id, s.title AS title FROM generation_jobs j
            LEFT JOIN scenes s ON s.id=j.scene_id AND s.user_id=j.user_id
-           WHERE j.user_id=? AND j.status='failed'${superseded} ORDER BY j.scene_id`
-        : `SELECT j.id, j.error, j.updated_at, NULL AS scene_id, NULL AS title FROM generation_jobs j
-           WHERE j.user_id=? AND j.status='failed'${superseded}`,
+           WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded} ORDER BY j.scene_id`
+        : `SELECT j.id, j.status, j.error, j.updated_at, NULL AS scene_id, NULL AS title FROM generation_jobs j
+           WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}`,
     )
     .bind(userId)
-    .all<{ id: string; error: string | null; updated_at: string; scene_id: string | null; title: string | null }>();
+    .all<{ id: string; status: string; error: string | null; updated_at: string; scene_id: string | null; title: string | null }>();
   // Grouped by scene (null when the job has none), most failures first; ties
   // keep scene_id order, as the former GROUP BY scene_id query returned them.
   const byScene = new Map<string | null, { sceneId: string | null; title: string | null; count: number }>();
@@ -103,12 +103,12 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
     items: results.map((r) => ({
       id: `job:${r.id}`,
       kind: "failed_job",
-      text: clip(r.error ? `Job failed · ${r.error}` : "Job failed"),
+      text: clip(`${r.status === "interrupted" ? "Job interrupted" : "Job failed"}${r.error ? ` · ${r.error}` : ""}`),
       sceneId: r.scene_id,
       sceneTitle: r.title,
       at: toIso(r.updated_at),
       target: "queue",
-      href: "/queue?status=failed",
+      href: `/queue?status=${r.status === "interrupted" ? "interrupted" : "failed"}`,
     })),
   };
 }
