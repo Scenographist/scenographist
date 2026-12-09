@@ -451,7 +451,7 @@ cold-start or physical-device performance. The committed evidence report is
 ## Operations overview (#128)
 
 `GET /api/admin/overview` returns a `contractVersion` (currently **2**) and
-eight sections. Each has `status`, `asOf`, `sourceAsOf` and `reason`, and is
+nine sections. Each has `status`, `asOf`, `sourceAsOf` and `reason`, and is
 computed independently: a section whose source fails is `unavailable` with a
 reason while the others load. A source that is missing is never shown as
 zero; `unavailable` sections carry no `data`. The full shape is under
@@ -475,6 +475,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
   | `exports` | newest `updated_at` of any export package |
   | `auth` | start of the newest `auth_events` minute |
   | `connectors` | newest creation, use or revocation of an MCP token |
+  | `capabilities` | finish time of the newest provider run read (last 30 minutes); `null` when none, since settings are read live at `checkedAt` |
 
   Timestamps are whole seconds (or whole minutes for rollups), UTC, ISO 8601.
 - **Stale collection is not a measured zero.** When telemetry is on and rollups
@@ -500,6 +501,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
 | `exports` | `export_packages`; `recentFailures` is the newest 10 of the last 7 days | any export failed in the last 24 hours, or the oldest queued export has waited over 10 minutes |
 | `auth` | `auth_events` and unexpired `sessions` | any sign-in attempt was rate limited in the last 24 hours, or at least 10 failed sign-ins outnumber the successful ones |
 | `connectors` | `api_tokens`; MCP errors from `request_rollups` | any 5xx on `/api/mcp` in the last 24 hours |
+| `capabilities` | the #132 inventory (`docs/capabilities.md`): settings and bindings present, provider register, price table, finished `generation_jobs` of the last 30 minutes | any capability is `unconfigured` here or `unavailable` (provider failing), or provider runs could not be read. `disabled` (a product decision) never degrades it |
 
 `unavailable` reasons: `telemetry is switched off`, `no request telemetry
 recorded yet`, `no sign-in telemetry recorded yet`, `source query failed`.
@@ -605,6 +607,14 @@ GET /api/admin/overview -> {
     }>;
     auth: Section<{ signInsLast24h: number; failedSignInsLast24h: number; rateLimitedLast24h: number; activeSessions: number }>;
     connectors: Section<{ activeTokens: number; revokedTokens: number; tokensUsedLast24h: number; mcpErrorsLast24h: number | null }>;
+    // #132, optional: absent from earlier servers, and the console then shows it as not reported.
+    capabilities?: Section<{
+      contract: "scenographist.capabilities/v1"; environment: string; checkedAt: string;
+      counts: Record<"available" | "disabled" | "unconfigured" | "unavailable", number>;
+      providerRunsRead: boolean;  // false: settings states exact, provider failures not shown
+      capabilities: { id: string; area: string; label: string; state: string; reason: string; message: string;
+        since: string | null; provider: string | null; requires: string[]; missing: string[] }[]; // names, never values
+    }>;
   };
 }
 

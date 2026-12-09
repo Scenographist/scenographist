@@ -21,6 +21,7 @@
  */
 import type { Env } from "../../env";
 import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
+import { adminCapabilitySection } from "../capabilities";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
 import { minuteOf, collectionEnabled } from "../../middleware/telemetry";
@@ -655,7 +656,7 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
  * ------------------------------------------------------------------------ */
 
 export async function buildOverview(env: Env, nowMs = Date.now()) {
-  const [api, queue, providersStatus, usage, storage, exportsStatus, auth, connectors] =
+  const [api, queue, providersStatus, usage, storage, exportsStatus, auth, connectors, capabilities] =
     await Promise.all([
       section("api", () => apiSection(env, nowMs)),
       section("queue", () => queueSection(env, nowMs)),
@@ -665,6 +666,8 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       section("exports", () => exportsSection(env, nowMs)),
       section("auth", () => authSection(env, nowMs)),
       section("connectors", () => connectorsSection(env, nowMs)),
+      // #132 environment readiness: docs/capabilities.md.
+      section("capabilities", () => adminCapabilitySection(env, nowMs)),
     ]);
   return {
     contractVersion: ADMIN_CONTRACT_VERSION,
@@ -678,6 +681,7 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       exports: exportsStatus,
       auth,
       connectors,
+      capabilities,
     },
   };
 }
