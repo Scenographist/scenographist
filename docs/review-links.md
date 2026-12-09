@@ -65,6 +65,28 @@ or status differs between the link's take and the scene's latest take (highest
 take number), or the object no longer exists there. Unsaved edits do not mark
 pins out of date until they are saved as a take.
 
+## Journey-stop comments (#138)
+
+Not the camera stops below. A comment can name a journey stop by the stable
+`stopId` of #133's saved experience plan (`settings["lens-experience"]`,
+`routes[].stopIds`) instead of, or as well as, an object pin. The stop must
+exist in the link's take (400 otherwise); replies store none. The column is
+`review_comments.stop_id` (migration 0019; NULL for older comments, so a
+previous Worker ignores it).
+
+Each thread carries `stop: { id, routeId, routeName, number, zoneId,
+zoneName, latestNumber, removed, moved } | null` (`shared/review-stops.ts`).
+`number` and `zoneName` come from the comment's own take and never change, so
+the archived context survives; `latestNumber` is the same id's position in
+the scene's latest take, null with `removed: true` when that take no longer
+has it. Reordering (`reorderExperienceStops`) keeps each revisit's own zone.
+Reviewers pick a stop with the "Journey stop to comment on" list
+(`client/src/components/review/stop-comment.tsx`); the owner's review
+section shows "Stop 2 · Immersive room / Exit · now stop 3".
+
+Still open for #138: moving the reviewer's viewport to a journey stop and
+comparing the revised take there, which waits on the #149 Review artboards.
+
 ## Stops
 
 Stops belong to a take (`review_viewpoints.take_id`) or, with a NULL take, to

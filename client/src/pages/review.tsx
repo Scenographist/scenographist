@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
+import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
+import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,6 +50,8 @@ interface Thread {
   pinNumber: number | null;
   objectId: string | null;
   anchor: Vec3 | null;
+  /** #138: the journey stop the thread is about, carried to the latest take. */
+  stop?: ReviewStopCarry | null;
   authorName: string;
   body: string;
   resolvedAt: string | null;
@@ -227,6 +231,7 @@ function ReviewView({
     if (!at || at === document.body) pinButton.current?.focus();
   }, [draft]);
   const pinnable = useMemo(() => data.scene.objects.filter((o) => o.visible), [data.scene]);
+  const journeyStops = useMemo(() => reviewStops(data.scene), [data.scene]);
   // "View in your space" only when dress stored a USDZ for an object in this
   // take: the picked object's own if it has one, otherwise the first.
   const arFile = (draft && data.ar?.[draft.objectId]) || Object.values(data.ar ?? {})[0];
@@ -452,6 +457,15 @@ function ReviewView({
           setDraft({ objectId, anchor: { x: 0, y: 0, z: 0 } });
         }} />
       )}
+      {canComment && (
+        <StopComment
+          stops={journeyStops}
+          disabled={needName}
+          onPost={async (stopId, body) =>
+            setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" })).threads)
+          }
+        />
+      )}
       {threads.length === 0 && !draft && (
         <p className="text-sm text-muted-foreground">
           {canComment ? "No comments yet. Click a surface or choose an object to drop a pin." : "No comments on this take."}
@@ -471,7 +485,8 @@ function ReviewView({
                 <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
                   {t.pinNumber}
                 </span>
-                <span className="font-medium">{object?.name ?? t.objectId}</span>
+                {t.stop && <StopLabel stop={t.stop} />}
+                {(t.objectId || !t.stop) && <span className="font-medium">{object?.name ?? t.objectId}</span>}
                 {object && <ProvenanceTag value={object.provenance} />}
                 {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
                 {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}

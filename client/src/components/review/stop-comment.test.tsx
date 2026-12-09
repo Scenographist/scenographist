@@ -1,0 +1,113 @@
+// #138: reviewers comment on journey stops; threads show the stop as numbered
+// in their own take and where it is in the latest take. Synthetic plan only.
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import ReviewPage from "@/pages/review";
+import { queryClient } from "@/lib/queryClient";
+import { ReviewSummary } from "./review-summary";
+import type { Scene } from "@shared/scene";
+import { savedPreset } from "../../../../tests/fixtures/experience/saved-preset";
+
+const bounds = { width: 24, depth: 18, height: 12 };
+const scene: Scene = {
+  id: "scene", projectId: "project", title: "Synthetic hall", discipline: "stage", revision: 3,
+  settings: { "lens-experience": savedPreset({ bounds }) }, bounds, objects: [],
+};
+const respond = (status: number, body: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+class FakeSocket {
+  static OPEN = 1;
+  readyState = 0;
+  send() {}
+  close() {}
+}
+beforeEach(() => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("matchMedia", () => ({ addEventListener() {}, removeEventListener() {} }));
+  localStorage.setItem("reviewer-name", "Ada");
+});
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  queryClient.clear();
+});
+
+const carry = (over: Record<string, unknown>) => ({
+  id: "stop-immersive", routeId: "route-journey", routeName: "Visitor journey", number: 2,
+  zoneId: "zone-immersive-exit", zoneName: "Immersive room / Exit", latestNumber: 2, removed: false, moved: false, ...over,
+});
+const thread = (id: string, n: number, stop: unknown) => ({
+  id, objectId: null, anchor: null, pinNumber: n, authorName: "Director", body: `Note ${n}`, stopId: (stop as any)?.id ?? null, stop,
+  resolvedAt: null, createdAt: "2026-12-04T10:00:00Z", outOfDate: false, replies: [],
+});
+function serve(threads: unknown[], posted: unknown[] = []) {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posted.push(JSON.parse(String(init.body)));
+      return respond(201, { threads });
+    }
+    if (url.endsWith("/comments")) return respond(200, { threads, decisions: [] });
+    return respond(200, { link: { access: "comment", takeName: "Take 4", takeDate: "2026-12-04T10:00:00Z", sceneName: "Synthetic hall" }, scene, viewpoints: [], ar: {} });
+  }));
+}
+
+it("lets a reviewer choose a journey stop by keyboard and posts its stable id", async () => {
+  const posted: any[] = [];
+  serve([], posted);
+  render(<ReviewPage token="t" />);
+  const select = (await screen.findByRole("combobox", { name: "Journey stop to comment on" })) as HTMLSelectElement;
+  expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+    "Stop 1 · Entry", "Stop 2 · Immersive room / Exit", "Stop 3 · Entry",
+  ]);
+  fireEvent.change(select, { target: { value: "stop-return" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Comment on journey stop" }), { target: { value: "Exit sign" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment on stop" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0]).toEqual({ authorName: "Ada", body: "Exit sign", stopId: "stop-return" });
+  expect(posted[0].objectId).toBeUndefined();
+});
+
+it("labels stop threads with their own number and the latest take's", async () => {
+  serve([
+    thread("a", 1, carry({ latestNumber: 3, moved: true })),
+    thread("b", 2, carry({ id: "stop-return", number: 3, zoneId: "zone-entry", zoneName: "Entry", latestNumber: null, removed: true })),
+    thread("c", 3, carry({ id: "stop-arrival", number: 1, zoneName: "Entry", latestNumber: 1 })),
+  ]);
+  render(<ReviewPage token="t" />);
+  await screen.findByText("Note 1");
+  const labels = screen.getAllByTestId("stop-label").map((l) => l.textContent);
+  expect(labels).toEqual([
+    "Stop 2 · Immersive room / Exitnow stop 3",
+    "Stop 3 · Entryremoved in latest take",
+    "Stop 1 · Entry",
+  ]);
+});
+
+it("offers no stop chooser when the take has no journey plan", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments")
+    ? { threads: [], decisions: [] }
+    : { link: { access: "comment", takeName: "Take 4", takeDate: "2026-12-04", sceneName: "Synthetic hall" }, scene: { ...scene, settings: {} }, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Comments · 0 open" });
+  expect(screen.queryByRole("combobox", { name: "Journey stop to comment on" })).toBeNull();
+});
+
+it("shows the owner where each stop comment sits in the latest take", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => respond(200, {
+    decisions: [],
+    threads: [
+      { ...thread("a", 1, carry({ latestNumber: 3, moved: true })), takeName: "Take 1" },
+      { ...thread("b", 2, carry({ id: "stop-return", number: 3, zoneName: "Entry", latestNumber: null, removed: true })), takeName: "Take 1" },
+    ],
+  })));
+  render(<QueryClientProvider client={queryClient}><ReviewSummary sceneId="s1" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getAllByTestId("review-thread")).toHaveLength(2));
+  const [a, b] = screen.getAllByTestId("review-thread").map((r) => r.textContent);
+  expect(a).toContain("Pin 1 · Stop 2 · Immersive room / Exit · now stop 3 · ");
+  expect(b).toContain("Pin 2 · Stop 3 · Entry · removed in latest take · ");
+  expect(b).toContain("Take 1");
+});
