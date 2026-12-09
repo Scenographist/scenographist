@@ -229,7 +229,7 @@ export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error |
         {data && data.decisions !== undefined &&
           entry("Decisions to act on", data.decisions?.count ?? null, data.decisions?.scenes, null)}
       </div>
-      {data?.items && <NeedsYouList items={data.items} />}
+      {data?.items && <NeedsYouList items={data.items} truncated={truncatedKinds(data)} />}
     </section>
   );
 }
@@ -245,14 +245,44 @@ const kindLabel: Record<NeedsYouItem["kind"], string> = {
   comment: "Comment",
   decision: "Decision",
 };
+const truncatedLabel: Record<NeedsYouItem["kind"], string> = {
+  failed_job: "failed jobs",
+  review: "review links awaiting a decision",
+  comment: "unresolved comments",
+  decision: "decisions",
+};
+/** A kind whose items the server capped: how many came back of how many. */
+export interface TruncatedKind {
+  kind: NeedsYouItem["kind"];
+  shown: number;
+  count: number;
+}
+/** The kinds the server capped (each kind's count is exact; its items stop at the newest itemLimit). */
+export function truncatedKinds(data: NeedsYou): TruncatedKind[] {
+  const items = data.items ?? [];
+  const kinds: [NeedsYouItem["kind"], { count: number; truncated?: boolean } | null | undefined][] = [
+    ["failed_job", data.failedJobs],
+    ["review", data.reviews],
+    ["comment", data.comments],
+    ["decision", data.decisions],
+  ];
+  return kinds
+    .filter(([, c]) => c?.truncated)
+    .map(([kind, c]) => ({ kind, shown: items.filter((i) => i.kind === kind).length, count: c!.count }));
+}
 const LIST_LIMIT = 8;
 /** The itemised Needs you list (#163), newest first. */
-export function NeedsYouList({ items, now }: { items: NeedsYouItem[]; now?: number }) {
+export function NeedsYouList({ items, now, truncated = [] }: { items: NeedsYouItem[]; now?: number; truncated?: TruncatedKind[] }) {
   const [all, setAll] = useState(false);
   if (!items.length) return <p className="text-sm text-muted-foreground" data-testid="needs-empty">Nothing waiting on you.</p>;
   const shown = all ? items : items.slice(0, LIST_LIMIT);
   return (
     <div className="space-y-2">
+      {truncated.map((t) => (
+        <p key={t.kind} className="text-xs text-muted-foreground" data-testid="needs-truncated">
+          Showing the newest {t.shown} of {t.count} {truncatedLabel[t.kind]}.
+        </p>
+      ))}
       <ul className="divide-y border rounded-md" aria-label="Waiting on you">
         {shown.map((item) => (
           <li key={item.id} className="p-3 flex flex-wrap items-start justify-between gap-2 text-sm" data-testid="needs-item">

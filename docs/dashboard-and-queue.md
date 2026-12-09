@@ -50,8 +50,16 @@ moves to Handed off without waiting for its next edit.
   decisions: a scene's latest decision while it is on the scene's latest take,
   dropping an approved scene once it is handed off. With no items the list
   reads "Nothing waiting on you." Eight items show; "Show all n" lists the
-  rest. Counts always equal the item totals by kind: each kind's count and
-  items come from one read, so a job failing mid-request cannot split them.
+  rest. The server returns at most the newest 50 items of each kind
+  (`itemLimit`); each kind's count, and its per-scene counts, stay exact. A
+  kind with more than 50 has `truncated: true`, and the list says so above
+  the items ("Showing the newest 50 of 73 failed jobs."). Otherwise counts
+  equal the item totals by kind. Each kind's count and items come from one
+  statement (window `COUNT(*) OVER ()` beside `ROW_NUMBER()`, keeping the
+  newest 50 plus one row per scene for the breakdown), so a job failing
+  mid-request cannot split them. Item reads take only the columns the item
+  shows, and comment bodies, decision notes and job errors only up to the
+  140 characters the item text keeps.
   `failedJobs` and its `failed_job` items include interrupted jobs (#159),
   which can be retried, labelled "Job interrupted" and linked to
   `/queue?status=interrupted`. Blocked and cancelled jobs are not listed.
@@ -61,7 +69,11 @@ moves to Handed off without waiting for its next edit.
   handoff formats written ("Handed off · —" when none). When the server
   reports review status (#163) the card also reads "In review" (a live link
   with no decision), the latest decision, or "No review link", with open and
-  out-of-date pin counts and the decider, decision time and note. "Open review"
+  out-of-date pin counts and the decider, decision time and note. Open pins
+  are counted in SQL; out of date reads, per distinct (take, scene, object)
+  of open object pins, only that object from the pin's take and from the
+  scene's latest take (`json_each` over the snapshot in D1), so no comment
+  bodies or whole snapshots are loaded. "Open review"
   opens Studio's share sheet focused on its Review section (decisions and open
   pins from `GET /api/scenes/:id/review`, refetched each time it opens,
   `?review=1`); "Share a take" opens
@@ -75,7 +87,7 @@ Endpoints:
 | Route | Returns |
 | --- | --- |
 | `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
-| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items }`; `null` where the feature is not deployed. `items` (#163): `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
+| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
 
 ## Render queue (#14)

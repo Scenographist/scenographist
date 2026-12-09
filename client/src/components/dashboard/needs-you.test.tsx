@@ -79,6 +79,27 @@ it("caps the list and expands with Show all", () => {
   expect(screen.getAllByTestId("needs-item")).toHaveLength(10);
 });
 
+it("says plainly when the server capped a kind, and Show all still lists every item it sent", () => {
+  const jobs = Array.from({ length: 50 }, (_, i) => ({ ...items[2], id: `job:${i}` }));
+  const data: NeedsYou = {
+    reviews: { count: 1, scenes: [{ sceneId: "s2", title: "Pending review", count: 1 }], truncated: false },
+    comments: { count: 0, scenes: [], truncated: false },
+    failedJobs: { count: 73, scenes: [{ sceneId: "s1", title: "Lobby", count: 73 }], truncated: true },
+    decisions: { count: 0, scenes: [], truncated: false },
+    items: [items[1], ...jobs],
+    itemLimit: 50,
+  };
+  render(<NeedsYouStrip data={data} error={null} />);
+  const notes = screen.getAllByTestId("needs-truncated");
+  expect(notes.map((n) => n.textContent)).toEqual(["Showing the newest 50 of 73 failed jobs."]);
+  expect(within(screen.getByTestId("needs-jobs")).getByRole("link", { name: "73" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 51" }));
+  expect(screen.getAllByTestId("needs-item")).toHaveLength(51);
+  cleanup();
+  render(<NeedsYouStrip data={{ ...data, failedJobs: { count: 50, scenes: [{ sceneId: "s1", title: "Lobby", count: 50 }], truncated: false } }} error={null} />);
+  expect(screen.queryByTestId("needs-truncated")).toBeNull();
+});
+
 const card = (review: SceneReviewStatus | undefined): DashboardScene => ({
   id: "s1", projectId: "p1", title: "Lobby", discipline: "stage", footprint: { width: 10, depth: 8, height: 6 }, objectCount: 1,
   latestTake: "Take 1", stage: "blockout", latestReview: null, handoffFormats: [], updatedAt: "", review,
