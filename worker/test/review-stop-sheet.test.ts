@@ -11,6 +11,9 @@
  * - On the latest take, the row for the same id has the thread's `latestNumber`.
  * - When the latest take removed the stop, the sheet has no row for it and the
  *   thread says `removed`.
+ * - With #223's take references: (sourceTake.id, stopId) is the archived row the
+ *   comment was made against, and (latestTake.id, stopId) is the current row at
+ *   `stopFocusTarget(stop).revised.number`; a removed stop has no current row.
  */
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -21,11 +24,12 @@ import { experienceOp, reorderExperienceStops, type SavedExperiencePlan } from "
 import { ROUTE_HEADER } from "../../shared/lens/experience/packs";
 import { savedPreset } from "../../tests/fixtures/experience/saved-preset";
 import { contributor } from "../services/export/registry";
+import { stopFocusTarget, type ReviewStopCarry } from "../../shared/review-stops";
 import { parseCsv } from "../services/export/csv";
 
 let owner: TestUser, scene: Scene;
 type Take = { id: string; number: number; name: string };
-type Thread = { id: string; stopId: string | null; stop: { id: string; number: number; zoneId: string; latestNumber: number | null; removed: boolean; moved: boolean } | null };
+type Thread = { id: string; stopId: string | null; stop: ReviewStopCarry | null };
 
 beforeEach(async () => {
   await resetDatabase();
@@ -55,7 +59,7 @@ async function threads() {
   return ((await res.json()) as { threads: Thread[] }).threads.filter((t) => t.stopId);
 }
 /** The visitor route sheet as the package writer produces it from a take's frozen snapshot. */
-async function routeSheet(take: Take) {
+async function routeSheet(take: Pick<Take, "id">) {
   const row = await env.DB.prepare("SELECT snapshot FROM takes WHERE id = ?").bind(take.id).first<{ snapshot: string }>();
   const snapshot = JSON.parse(row!.snapshot) as Scene;
   const ctx = { env, userId: owner.id, sceneId: scene.id, scene: snapshot, options: { takeId: take.id } };
@@ -107,5 +111,48 @@ describe("review stop threads join the visitor route sheet by stable stop id (#1
     // The first take's sheet is unchanged by later takes: the archived context survives.
     const again = await routeSheet(first);
     expect([...again.byStop]).toEqual([...own.byStop]);
+  });
+
+  it("joins through the thread's own source and latest take ids and focus state (#223)", async () => {
+    const first = await saveTake(savedPreset(scene), "Walkthrough 1");
+    await commentOn(["stop-immersive", "stop-return", "stop-arrival"]);
+    const byStop = async () => new Map((await threads()).map((t) => [t.stop!.id, t.stop!]));
+
+    // Only the comment's take exists: the source take is the latest, state current.
+    for (const stop of (await byStop()).values()) {
+      expect(stop.sourceTake).toMatchObject({ id: first.id, number: first.number });
+      expect(stopFocusTarget(stop)).toMatchObject({ state: "current", revised: null });
+      const row = (await routeSheet(stop.sourceTake!)).byStop.get(stop.id);
+      expect(row).toMatchObject({ stop: stop.number, zoneId: stop.zoneId });
+    }
+
+    // Reordered: every stop moved, and its latest-take row is at the revised number.
+    const second = await saveTake(reordered(savedPreset(scene)), "Walkthrough 2");
+    for (const stop of (await byStop()).values()) {
+      const focus = stopFocusTarget(stop);
+      expect(focus).toMatchObject({ state: "moved", revised: { take: { id: second.id }, number: stop.latestNumber } });
+      expect((await routeSheet(stop.latestTake!)).byStop.get(stop.id)).toMatchObject({ stop: stop.latestNumber });
+    }
+    // Arrival and immersive return to their original numbers ("same", compared source against latest); return is removed.
+    const third = await saveTake(withoutReturn(reordered(savedPreset(scene))), "Walkthrough 3");
+    const stops = await byStop();
+    const states = Object.fromEntries([...stops].map(([id, stop]) => [id, stopFocusTarget(stop).state]));
+    expect(states).toEqual({ "stop-arrival": "same", "stop-immersive": "same", "stop-return": "removed" });
+    for (const stop of stops.values()) {
+      const focus = stopFocusTarget(stop);
+      // (sourceTake.id, stopId) is the archived row the comment was made against.
+      expect((await routeSheet(stop.sourceTake!)).byStop.get(stop.id)).toMatchObject({ stop: focus.source.number, zoneId: focus.source.zoneId });
+      expect(stop.latestTake).toMatchObject({ id: third.id, number: third.number });
+      const latest = (await routeSheet(stop.latestTake!)).byStop.get(stop.id);
+      if (focus.state === "removed") {
+        expect(focus.revised).toBeNull();
+        expect(latest).toBeUndefined();
+      } else {
+        // (latestTake.id, stopId) is the current row, at the revised number.
+        expect(focus.revised).toMatchObject({ take: { id: third.id }, number: stop.latestNumber });
+        expect(latest).toMatchObject({ stop: focus.revised!.number, zoneId: stop.zoneId });
+        expect(latest!.source).toContain(`take ${third.number} "Walkthrough 3"`);
+      }
+    }
   });
 });
