@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
+import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
+import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,28 +26,6 @@ import {
 } from "@/components/studio/viewport";
 
 type Vec3 = { x: number; y: number; z: number };
-interface Viewpoint {
-  id: string;
-  name: string;
-  position: Vec3;
-  target: Vec3;
-  fov?: number | null;
-  /** A film-lens camera (#15) in the take, offered as a stop. */
-  camera?: boolean;
-}
-interface ReviewData {
-  link: {
-    access: "view" | "comment";
-    takeId?: string;
-    takeName: string;
-    takeDate: string;
-    sceneName: string;
-  };
-  scene: Scene;
-  viewpoints: Viewpoint[];
-  /** objectId -> USDZ key dress (#9) stored for that object; empty or absent hides AR. */
-  ar?: Record<string, string>;
-}
 interface Thread {
   id: string;
   pinNumber: number | null;
@@ -204,6 +184,17 @@ function ReviewView({
   onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
+  const comparison = useReviewComparison(data, token);
+  const displayed = comparison.value?.data ?? data;
+  const [journeyId, setJourneyId] = useState<string | null>(() => reviewStops(data.scene)[0]?.id ?? null);
+  const [focusVersion, setFocusVersion] = useState(0);
+  const selectJourney = useCallback((id: string) => { setJourneyId(id);setStop(-1);setFocusVersion(v => v + 1); }, []);
+  const displayedStops = useMemo(() => reviewStops(displayed.scene), [displayed.scene]);
+  const selectedJourney = displayedStops.find(s => s.id === journeyId);
+  const returnToSource = () => {
+    comparison.clear();setStop(-1);setFocusVersion(v => v + 1);
+    requestAnimationFrame(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-review-stop]')).find(button => button.dataset.reviewStop === journeyId)?.focus());
+  };
   const canComment = data.link.access === "comment";
   const [name, setName] = useState(() => localStorage.getItem("reviewer-name") ?? "");
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -220,6 +211,7 @@ function ReviewView({
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
   const pinButton = useRef<HTMLButtonElement>(null);
+  const commentsButton = useRef<HTMLButtonElement>(null), commentPane = useRef<HTMLDivElement>(null);
   // Closing a pin draft returns focus to the pin chooser instead of the page body.
   const closeDraft = useCallback(() => setDraft(null), []);
   const hadDraft = useRef(false);
@@ -235,11 +227,11 @@ function ReviewView({
   const journeyStops = useMemo(() => reviewStops(data.scene), [data.scene]);
   // "View in your space" only when dress stored a USDZ for an object in this
   // take: the picked object's own if it has one, otherwise the first.
-  const arFile = (draft && data.ar?.[draft.objectId]) || Object.values(data.ar ?? {})[0];
+  const arFile = (!comparison.value && draft && data.ar?.[draft.objectId]) || Object.values(displayed.ar ?? {})[0];
   const assetUrl = useCallback(
     (key: string) =>
-      `/api/review/${encodeURIComponent(token)}/assets/${key}${grant ? `?grant=${encodeURIComponent(grant)}` : ""}`,
-    [token, grant],
+      `/api/review/${encodeURIComponent(comparison.value?.token ?? token)}/assets/${key}${(comparison.value?.grant ?? grant) ? `?grant=${encodeURIComponent(comparison.value?.grant ?? grant)}` : ""}`,
+    [token, grant, comparison.value],
   );
 
   useEffect(() => {
@@ -299,35 +291,40 @@ function ReviewView({
       socket.current.send(JSON.stringify({ type: "presence", camera }));
   }, []);
 
-  const stops = data.viewpoints;
+  const stops = displayed.viewpoints;
   const go = useCallback(
-    (delta: number) => stops.length && setStop((i) => (i < 0 ? 0 : (i + delta + stops.length) % stops.length)),
-    [stops.length],
+    (delta: number) => {
+      if (displayedStops.length) { const i = displayedStops.findIndex(s => s.id === journeyId);selectJourney(displayedStops[i < 0 ? 0 : (i + delta + displayedStops.length) % displayedStops.length].id); }
+      else if (stops.length) setStop(i => i < 0 ? 0 : (i + delta + stops.length) % stops.length);
+    },
+    [stops.length, displayedStops, journeyId, selectJourney],
   );
   const prev = useCallback(() => go(-1), [go]);
   const next = useCallback(() => go(1), [go]);
-  useShortcut({ id: "review-prev-stop", label: "Previous viewpoint", key: "arrowleft", run: prev });
-  useShortcut({ id: "review-next-stop", label: "Next viewpoint", key: "arrowright", run: next });
+  useShortcut({ id: "review-prev-stop", label: displayedStops.length ? "Previous journey stop" : "Previous viewpoint", key: "arrowleft", run: prev });
+  useShortcut({ id: "review-next-stop", label: displayedStops.length ? "Next journey stop" : "Next viewpoint", key: "arrowright", run: next });
   // Number keys jump to the first nine stops. The review route renders outside
   // the app shell, so its own CommandPalette (in the header) dispatches them.
   useEffect(() => {
-    const off = stops.slice(0, 9).map((s, i) =>
-      registerShortcut({ id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => setStop(i) }),
-    );
+    const off = displayedStops.length ? displayedStops.slice(0, 9).map((s, i) =>
+      registerShortcut({id: `review-stop-${i + 1}`, label: `Go to journey stop ${s.number}: ${s.zoneName}`, key: String(i + 1), run: () => selectJourney(s.id)})) : stops.slice(0, 9).map((s, i) =>
+      registerShortcut({id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => setStop(i)}));
     return () => off.forEach((fn) => fn());
-  }, [stops]);
+  }, [stops, displayedStops, selectJourney]);
   const toggleSheet = useCallback(() => setSheet((v) => !v), []);
   useEffect(
     () => (mobile ? registerShortcut({ id: "review-comments", label: "Show or hide comments", key: "c", run: toggleSheet }) : undefined),
     [mobile, toggleSheet],
   );
-  const view = stops[stop] ? { ...stops[stop], key: `${stops[stop].id}:${stop}` } : undefined;
+  const overlay = useMemo(() => journeyOverlay(displayed.scene, journeyId), [displayed.scene, journeyId]);
+  const overview = journeyId && stop < 0 ? journeyOverview(displayed.scene, journeyId) : null;
+  const view = overview ? {...overview, key: `${displayed.link.takeId}:${journeyId}:${focusVersion}`} : stops[stop] ? { ...stops[stop], key: `${displayed.link.takeId}:${stops[stop].id}:${stop}` } : undefined;
 
   const openCount = threads.filter((t) => !t.resolvedAt).length;
   const shown = showResolved ? threads : threads.filter((t) => !t.resolvedAt);
   const markers: ViewportMarker[] = [
     ...shown
-      .filter((t) => t.objectId && t.anchor)
+      .filter((t) => !comparison.value && t.objectId && t.anchor)
       .map((t) => ({
         id: `pin-${t.id}`,
         kind: "pin" as const,
@@ -337,8 +334,8 @@ function ReviewView({
         tone: pinTone(t),
         onClick: () => setSheet(true),
       })),
-    ...(draft ? [{ id: "pin-draft", kind: "pin" as const, label: "new", objectId: draft.objectId, position: draft.anchor }] : []),
-    ...Object.values(peers)
+    ...(!comparison.value && draft ? [{ id: "pin-draft", kind: "pin" as const, label: "new", objectId: draft.objectId, position: draft.anchor }] : []),
+    ...Object.values(comparison.value ? {} : peers)
       .filter((p) => p.camera)
       .map((p) => ({ id: `peer-${p.sid}`, kind: "presence" as const, label: p.name, position: p.camera!.position })),
   ];
@@ -351,6 +348,7 @@ function ReviewView({
       return await call(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
     } catch (e) {
       const message = (e as Failure).message;
+      if ((e as Failure).status === 410) onRefused(e as Failure);
       setError(message);
       if (thread) setFailedWrite({ ...thread, message });
       throw e;
@@ -395,6 +393,16 @@ function ReviewView({
     </header>
   );
 
+  const journeyRow = <>
+    {comparison.value && <div className="shrink-0 border-t px-3 py-2 text-xs font-mono" role="region" aria-label="Take comparison">
+      <p>Source: {data.link.takeName} · revision {data.scene.revision}. Compared: {displayed.link.takeName} · revision {displayed.scene.revision}.</p>
+      <p role="status">{selectedJourney ? `Compared stop ${selectedJourney.number} · ${selectedJourney.zoneName}. Source threads keep their original identity.` : journeyId ? 'This stop is absent from the compared take. Its source comment is preserved; choose another stop or return to source.' : 'Choose a numbered stop to compare.'}</p>
+      <Button size="sm" variant="outline" className="min-h-11 mt-1" onClick={returnToSource}>Return to source take</Button>
+    </div>}
+    <JourneyWalkthrough scene={displayed.scene} selected={journeyId} onSelect={selectJourney} />
+    <ComparisonControls state={{...comparison, clear: returnToSource}} />
+  </>;
+
   const stopsRow = stops.length > 0 && (
     <nav
       aria-label="Guided viewpoints"
@@ -428,6 +436,8 @@ function ReviewView({
   const panelTitle = `Comments · ${openCount} open`;
   const threadList = (
     <div className="space-y-3 p-3">
+      {comparison.value && <p className="text-xs font-mono">Source-take comments · return to source to write or decide. Comparing by stable stop ID, not its number.</p>}
+      <fieldset disabled={!!comparison.value} className="min-w-0 space-y-3 border-0 p-0">
       {!mobile && (
         <div className="flex items-center gap-2">
           <h2 className="flex-1 text-sm font-medium">{panelTitle}</h2>
@@ -461,6 +471,8 @@ function ReviewView({
       {canComment && (
         <StopComment
           stops={journeyStops}
+          selectedId={journeyId}
+          onSelect={selectJourney}
           disabled={needName}
           onPost={async (stopId, body) =>
             setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" })).threads)
@@ -475,7 +487,7 @@ function ReviewView({
       {threads.length > 0 && shown.length === 0 && !draft && (
         <p className="text-sm text-muted-foreground">No open comments. Every thread is resolved.</p>
       )}
-      {shown.map((t) => {
+      {shown.filter(t => !comparison.value || !journeyId || !t.stop || t.stop.id === journeyId).map((t) => {
         const object = t.objectId ? objects.get(t.objectId) : undefined;
         const failed = failedWrite?.threadId === t.id ? failedWrite : null;
         return (
@@ -486,7 +498,7 @@ function ReviewView({
                 <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
                   {t.pinNumber}
                 </span>
-                {t.stop && <StopLabel stop={t.stop} />}
+                {t.stop && <><StopLabel stop={comparison.value ? {...t.stop, moved: false, removed: false} : t.stop} />{comparison.value && <p data-testid="compared-stop-thread" className="w-full text-xs font-mono">{displayedStops.some(s => s.id === t.stop!.id) ? `Compared take: stop ${displayedStops.find(s => s.id === t.stop!.id)!.number} · ${displayedStops.find(s => s.id === t.stop!.id)!.zoneName}` : 'Stop absent from compared take; source comment preserved.'}</p>}</>}
                 {(t.objectId || !t.stop) && <span className="font-medium">{object?.name ?? t.objectId}</span>}
                 {object && <ProvenanceTag value={object.provenance} />}
                 {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
@@ -530,17 +542,20 @@ function ReviewView({
           </article>
         );
       })}
-      <ObjectList scene={data.scene} />
+      <ObjectList scene={displayed.scene} />
+      </fieldset>
     </div>
   );
 
-  const decisionBar = !canComment ? (
+  const decisionBar = comparison.value ? (
+    <div className="shrink-0 border-t p-2 text-xs font-mono text-muted-foreground" role="region" aria-label="Decision">Comparison is read only. Return to the source take to approve or request changes.</div>
+  ) : !canComment ? (
     <div className="border-t p-2 text-right text-xs text-muted-foreground font-mono" role="region" aria-label="Decision">
       View-only link · approving and requesting changes are off
     </div>
   ) : (
     <DecisionBar
-      disabled={needName}
+      disabled={needName || !!comparison.value}
       latest={decisions[0]}
       onDecide={async (decision, note) => {
         const row = await post("/decision", { decision, note: note || undefined, reviewerName: name.trim() });
@@ -551,15 +566,16 @@ function ReviewView({
 
   const viewport = (
     <Viewport
-      scene={data.scene}
+      scene={displayed.scene}
+      extras={overlay}
       assetUrl={assetUrl}
       readOnly
       goTo={view}
       worldLayout={mobile ? "phone" : undefined}
-      onCamera={onCamera}
+      onCamera={comparison.value ? undefined : onCamera}
       markers={markers}
       onPick={
-        canComment
+        canComment && !comparison.value
           ? (hit) => {
               setDraft({ objectId: hit.objectId, anchor: hit.local });
               if (mobile) setSheet(true);
@@ -571,12 +587,12 @@ function ReviewView({
 
   if (mobile)
     return (
-      <div className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
+      <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
         <div className="relative flex-1 min-h-0">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
-            <Button size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
+            <Button ref={commentsButton} size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
               Comments ({openCount})
             </Button>
             {arFile && (
@@ -588,32 +604,35 @@ function ReviewView({
             )}
           </div>
         </div>
+        {journeyRow}
         {stopsRow}
         {decisionBar}
         <Drawer open={sheet} onOpenChange={setSheet}>
-          <DrawerContent className="max-h-[75vh]">
+          <DrawerContent className="max-h-[75vh]" onOpenAutoFocus={event => {event.preventDefault();commentPane.current?.focus();}} onCloseAutoFocus={event => {event.preventDefault();commentsButton.current?.focus();}}>
             <DrawerHeader className="flex flex-row items-center gap-2 text-left">
               <DrawerTitle className="flex-1 text-sm">{panelTitle}</DrawerTitle>
               {filterToggle}
+              <Button size="sm" variant="outline" className="min-h-11" onClick={() => setSheet(false)}>Close comments</Button>
             </DrawerHeader>
             <DrawerDescription className="sr-only">Comments on this saved take.</DrawerDescription>
-            <div className="overflow-y-auto">{threadList}</div>
+            <div ref={commentPane} tabIndex={0} className="overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Source comment threads">{threadList}</div>
           </DrawerContent>
         </Drawer>
-      </div>
+      </main>
     );
   return (
-    <div className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
+    <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
       <div className="flex flex-1 min-h-0">
         <div className="relative flex-1 min-w-0">{viewport}</div>
-        <aside className="w-80 border-l overflow-y-auto" aria-label="Comment threads">
+        <aside tabIndex={0} className="w-80 border-l overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Comment threads">
           {threadList}
         </aside>
       </div>
+      {journeyRow}
       {stopsRow}
       {decisionBar}
-    </div>
+    </main>
   );
 }
 
