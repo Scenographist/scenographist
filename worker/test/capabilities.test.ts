@@ -198,3 +198,51 @@ describe("responses", () => {
     expect(generate.status).toBe(503);
   });
 });
+
+describe("route refusals carry the inventory's capability and reason", () => {
+  const call = (name: EnvName, path: string, init: RequestInit = {}, cookie?: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("cf-connecting-ip", `198.51.100.${Math.floor(Math.random() * 200) + 1}`);
+    if (cookie) headers.set("Cookie", cookie);
+    return app.fetch(new Request(`https://example.com${path}`, { ...init, headers }), envFor(name));
+  };
+  const inventoryReason = (name: EnvName, id: string) =>
+    byId(evaluateCapabilities(envFor(name), [], AT).capabilities)[id];
+
+  it("matches for billing, sign-in and video, keeping the existing message", async () => {
+    await resetDatabase();
+    const user = await registerUser("capability-refusals@example.test");
+    const cases: [EnvName, string, RequestInit, string, string][] = [
+      ["production", "/api/stripe/prices", {}, "billing.checkout", "Billing is not configured"],
+      ["production", "/api/stripe/webhook", { method: "POST", body: "{}" }, "billing.webhook", "Billing is not configured"],
+      ["staging", "/api/auth/google", {}, "sign-in.google", "Google sign-in is not configured"],
+      ["development", "/api/auth/twitter", {}, "sign-in.x", "X sign-in is not configured"],
+      ["staging", "/api/animate", { method: "POST" }, "generation.video", ""],
+      ["staging", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, "generation.prompt.meshy", "3D generation is not configured"],
+    ];
+    for (const [name, path, init, capability, message] of cases) {
+      const res = await call(name, path, init, user.cookie);
+      expect(res.status, path).toBe(503);
+      const body = (await res.json()) as { error: string; details: { capability: string; reason: string } };
+      if (message) expect(body.error, path).toBe(message);
+      const listed = inventoryReason(name, capability);
+      expect(body.details, path).toEqual({ capability, reason: listed.reason });
+      expect(listed.state, path).not.toBe("available");
+      expect(JSON.stringify(body)).not.toContain(MARK);
+    }
+  });
+
+  it("names the job capability when the provider register refuses it", async () => {
+    const restore = overrideProvider("meshy", { termsStatus: "blocked", checkedOn: "2026-12-09", doc: "Meshy" });
+    try {
+      await resetDatabase();
+      const user = await registerUser("capability-terms@example.test");
+      const res = await call("production", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, user.cookie);
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { details: unknown }).details).toEqual({ capability: "generation.prompt.meshy", reason: "terms_blocked" });
+      expect(inventoryReason("production", "generation.prompt.meshy")).toMatchObject({ state: "disabled", reason: "terms_blocked" });
+    } finally {
+      restore();
+    }
+  });
+});

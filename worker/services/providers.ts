@@ -8,7 +8,7 @@
  * register existed; it keeps running while unconfirmed and stops when blocked.
  * Any other provider must be confirmed before a job may start (assertProvider).
  */
-import { serviceUnavailable } from "../lib/errors";
+import { serviceUnavailable, capabilityRefused } from "../lib/errors";
 
 export type TermsStatus = "confirmed" | "unconfirmed" | "blocked";
 
@@ -86,15 +86,22 @@ export function isProviderId(value: string): value is ProviderId {
 export function assertProvider(
   id: string,
   register: Record<string, ProviderEntry> = providers,
+  /** Job kind, to name the capability in the refusal (#132). */
+  kind?: string,
 ): void {
+  const capability = kind ? `generation.${kind}.${id}` : null;
   const entry = (register === providers ? overrides.get(id) : undefined) ?? register[id];
   if (!entry) throw serviceUnavailable(`Provider ${id} is not in the register`);
   if (entry.termsStatus === "blocked")
-    throw serviceUnavailable(
+    throw capabilityRefused(
       `${entry.doc} is blocked by its terms (see docs/providers.md)`,
+      capability,
+      "terms_blocked",
     );
   if (entry.termsStatus !== "confirmed" && !entry.shipped)
-    throw serviceUnavailable(
+    throw capabilityRefused(
       `${entry.doc} is not cleared yet: its terms are ${entry.termsStatus} (see docs/providers.md)`,
+      capability,
+      "terms_unconfirmed",
     );
 }

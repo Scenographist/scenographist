@@ -35,11 +35,22 @@ States are evaluated in this order; the first that applies wins.
 
 Nothing is configured twice. Each state comes from a check that already exists:
 
-- `disabled`: the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout needs a row) and the video route, which is not offered yet.
+- `disabled`: the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout and split into parts need an approved row, and split has none yet) and the video routes, which are not offered yet.
 - `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, and the `AI` binding.
 - `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
 
 Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here.
+
+## Route refusals
+
+The existing 503s for these capabilities keep their status and message, and now
+add `details: { capability, reason }` with the same ids and reason codes, e.g.
+`{"error":"Billing is not configured","details":{"capability":"billing.checkout","reason":"setting_missing"}}`.
+A route reports the check it actually hit; `capability` is null where the route
+cannot name one provider (image layout with no host at all). Covered: Stripe
+prices, products, checkout, portal and webhook; Google and X sign-in; video,
+animate and video iteration; prompt generation; every job refused by the
+provider register or a missing adapter setting; image layout; split into parts.
 
 ## What a response never carries
 

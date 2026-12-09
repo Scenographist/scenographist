@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
-import { ApiError, notFound } from "../lib/errors";
+import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { now } from "../lib/ids";
 import { ownedScene } from "../services/scene";
 import { readScene } from "../services/takes";
@@ -56,11 +56,15 @@ export function splitPrice() {
 
 /** Why a split cannot start for this deployment, or null when it can. */
 export function splitUnavailable(env: Env) {
+  return splitRefusal(env)?.message ?? null;
+}
+/** The same, with the #132 reason code. */
+function splitRefusal(env: Env): { message: string; reason: "setting_missing" | "price_missing" } | null {
   const adapter = findAdapter(SEGMENTATION_KIND, SEGMENTATION_PROVIDER);
   if (!adapter || !env[adapter.secret])
-    return "Split into parts is not configured (TRIPO_API_KEY is not set)";
+    return { message: "Split into parts is not configured (TRIPO_API_KEY is not set)", reason: "setting_missing" };
   if (!splitPrice())
-    return "Split into parts has no price recorded yet, so it cannot run";
+    return { message: "Split into parts has no price recorded yet, so it cannot run", reason: "price_missing" };
   return null;
 }
 
@@ -134,8 +138,13 @@ export function createPartRoutes() {
           409,
           "The object has no GLB model to split; dress it first",
         );
-      const unavailable = splitUnavailable(c.env);
-      if (unavailable) throw new ApiError(503, unavailable);
+      const refusal = splitRefusal(c.env);
+      if (refusal)
+        throw capabilityRefused(
+          refusal.message,
+          `generation.${SEGMENTATION_KIND}.${SEGMENTATION_PROVIDER}`,
+          refusal.reason,
+        );
       // One split at a time per object: a second click returns the running job.
       const running = (
         await segmentationRows(c.env, userId, sceneId, objectId)

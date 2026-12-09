@@ -37,7 +37,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
     provider = request.provider ?? "meshy";
   if (!isProviderId(provider))
     throw new ApiError(400, `Unknown provider ${provider}`);
-  assertProvider(provider);
+  assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
   return {

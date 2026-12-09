@@ -64,9 +64,9 @@
           "id": "generation.segmentation.tripo",
           "area": "generation",
           "label": "Split into parts",
-          "state": "available",
-          "reason": "ok",
-          "message": "Split into parts is available.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Split into parts is not offered yet.",
           "since": null
         },
         {
@@ -188,9 +188,9 @@
           "id": "generation.segmentation.tripo",
           "area": "generation",
           "label": "Split into parts",
-          "state": "unconfigured",
-          "reason": "setting_missing",
-          "message": "Split into parts is not set up here yet.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Split into parts is not offered yet.",
           "since": null
         },
         {
@@ -312,9 +312,9 @@
           "id": "generation.segmentation.tripo",
           "area": "generation",
           "label": "Split into parts",
-          "state": "unconfigured",
-          "reason": "setting_missing",
-          "message": "Split into parts is not set up here yet.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Split into parts is not offered yet.",
           "since": null
         },
         {

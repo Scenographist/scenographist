@@ -2,7 +2,7 @@ import { hasColumns } from "../lib/schema-probe";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, notFound, serviceUnavailable, ApiError } from "../lib/errors";
+import { badRequest, notFound, capabilityRefused, ApiError } from "../lib/errors";
 import { now } from "../lib/ids";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
@@ -63,8 +63,10 @@ generation.post("/api/generate", async (c) => {
   // still, which has no equivalent on Workers. Rather than pretend, this is
   // explicitly unavailable until a video provider is wired up the same way
   // Meshy is for 3D.
-  throw serviceUnavailable(
+  throw capabilityRefused(
     "Video generation is not available yet. Image and 3D modes are supported.",
+    "generation.video",
+    "not_offered",
   );
 });
 
@@ -80,10 +82,12 @@ generation.post("/api/generate", async (c) => {
  * follow-up, alongside Meshy for 3D.
  */
 generation.post("/api/animate", rateLimit("RL_GENERATION"), () => {
-  throw serviceUnavailable(
+  throw capabilityRefused(
     "Animation is not available yet. It previously produced a procedural pan " +
       "over the still image rather than an AI-generated video; a real " +
       "image-to-video provider is planned.",
+    "generation.video",
+    "not_offered",
   );
 });
 
@@ -98,10 +102,10 @@ async function enqueue3D(
   body: z.infer<typeof generateSchema>,
 ) {
   if (!c.env.MESHY_API_KEY) {
-    throw serviceUnavailable("3D generation is not configured");
+    throw capabilityRefused("3D generation is not configured", "generation.prompt.meshy", "setting_missing");
   }
   // Both the 3D and the CAD mode go to Meshy; refuse if its terms are blocked.
-  assertProvider("meshy");
+  assertProvider("meshy", undefined, "prompt");
 
   const userId = c.get("userId");
   const prompt = buildCombinedPrompt(body);
@@ -229,7 +233,7 @@ generation.post("/api/iterate", async (c) => {
   }
 
   if (body.mode !== "Image") {
-    throw serviceUnavailable("Video iteration is not available yet.");
+    throw capabilityRefused("Video iteration is not available yet.", "generation.video", "not_offered");
   }
 
   const result = await generateImage(c, { ...options, colorPalette: "" });

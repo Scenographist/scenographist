@@ -8,7 +8,7 @@ import { createSession, destroySession, getSessionUser } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
-import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
+import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
 
 const auth = new Hono<AppEnv>();
@@ -140,7 +140,7 @@ function googleRedirectUri(c: { req: { url: string } }): string {
 auth.get("/api/auth/google", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId || !c.env.GOOGLE_CLIENT_SECRET) {
-    throw serviceUnavailable("Google sign-in is not configured");
+    throw capabilityRefused("Google sign-in is not configured", "sign-in.google", "setting_missing");
   }
 
   // Random state, echoed back by Google and compared on return: without it an
@@ -168,7 +168,7 @@ auth.get("/api/auth/google/callback", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw serviceUnavailable("Google sign-in is not configured");
+    throw capabilityRefused("Google sign-in is not configured", "sign-in.google", "setting_missing");
   }
 
   const code = c.req.query("code");
@@ -270,7 +270,7 @@ function xRedirectUri(c: { req: { url: string } }): string {
 auth.get("/api/auth/twitter", async (c) => {
   const clientId = c.env.X_CLIENT_ID;
   if (!clientId || !c.env.X_CLIENT_SECRET) {
-    throw serviceUnavailable("X sign-in is not configured");
+    throw capabilityRefused("X sign-in is not configured", "sign-in.x", "setting_missing");
   }
 
   const state = randomToken();
@@ -293,7 +293,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
   const clientId = c.env.X_CLIENT_ID;
   const clientSecret = c.env.X_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw serviceUnavailable("X sign-in is not configured");
+    throw capabilityRefused("X sign-in is not configured", "sign-in.x", "setting_missing");
   }
 
   const code = c.req.query("code");

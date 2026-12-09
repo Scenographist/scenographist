@@ -83,8 +83,8 @@ const KIND_LABEL: Record<string, string> = {
   segmentation: "Split into parts",
   image_layout: "Image to layout",
 };
-/** Kinds the route refuses without an approved price row (imageLayout.ts). */
-const PRICE_REQUIRED = new Set(["image_layout"]);
+/** Kinds the route refuses without an approved price row (imageLayout.ts, parts.ts). */
+const PRICE_REQUIRED = new Set(["image_layout", "segmentation"]);
 
 const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
   ok: (l) => `${l} is available.`,
