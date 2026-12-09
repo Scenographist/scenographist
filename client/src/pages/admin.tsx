@@ -8,6 +8,7 @@ import { GrantsView } from "@/components/admin/grants";
 import { IncidentView } from "@/components/admin/incident";
 import { OverviewView } from "@/components/admin/overview";
 import { cn } from "@/lib/utils";
+import { useQueryClient } from "@tanstack/react-query";
 
 const VIEWS = [
   { href: "/admin", label: "Overview" },
@@ -25,9 +26,15 @@ function decode(value: string) {
 
 export default function AdminPage() {
   const [location] = useLocation();
+  const client = useQueryClient();
   // Once the server refuses, nothing else is requested or rendered.
   const [denied, setDenied] = useState(false);
-  const onDenied = useCallback(() => setDenied(true), []);
+  const onDenied = useCallback(() => {
+    setDenied(true);
+    // The role hint may belong to an expired/revoked session or another tab.
+    // Refresh it after the authoritative refusal so shell links/commands agree.
+    void client.invalidateQueries({ queryKey: ["/api/auth/user"] });
+  }, [client]);
   const path = location.replace(/\/+$/, "") || "/";
   const incident = /^\/admin\/incidents\/([^/]+)$/.exec(path);
   const current = incident ? "/admin" : path;

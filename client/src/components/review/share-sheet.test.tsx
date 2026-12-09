@@ -158,3 +158,92 @@ it("does not let an old request unlock a newer request after closing and reopeni
   expect((await screen.findByRole("alert")).textContent).toContain("Current failure");
   expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false);
 });
+
+const frozen = (id = "screen", visible = true) => ({ ...take(2), snapshot: { objects: [{ id, name: "Frozen screen", visible, provenance: "visual only" }] } });
+const fieldShare = (id = "screen") => <QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" commentObjectId={id} /></QueryClientProvider>;
+
+it("checks the frozen take before explicitly creating a comment link to that object", async () => {
+  const posts: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(2)] });
+    if (url.endsWith("/api/takes/take-2")) return respond(200, frozen("screen / 1"));
+    if (init?.method === "POST") { posts.push(JSON.parse(init.body as string)); return respond(201, { path: "/review/frozen" }); }
+    return respond(200, []);
+  }));
+  render(fieldShare("screen / 1"));
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  expect(screen.getByRole("region", { name: "Comment target" }).textContent).toContain("Take 2 · revision 2 · Frozen screen");
+  expect(screen.getByRole("region", { name: "Comment target" }).textContent).toContain("visual only");
+  expect(posts).toEqual([]);
+  fireEvent.click(screen.getByTestId("share-create"));
+  const link = await screen.findByRole("link", { name: "Open saved-take review" });
+  expect(link.getAttribute("href")).toMatch(/\/review\/frozen\?object=screen%20%2F%201$/);
+  expect(posts).toEqual([{ takeId: "take-2", access: "comment", expiresInHours: 168 }]);
+});
+
+it.each([['missing', frozen("other")], ['hidden', frozen("screen", false)]])("blocks a %s object instead of linking it to an unrelated saved object", async (_state, snapshot) => {
+  const posts = vi.fn();
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(2)] });
+    if (url.endsWith("/api/takes/take-2")) return respond(200, snapshot);
+    if (init?.method === "POST") posts();
+    return respond(200, []);
+  }));
+  render(fieldShare());
+  await waitFor(() => expect(screen.getByRole("region", { name: "Comment target" }).textContent).toContain("not available"));
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByTestId("share-create"));
+  expect(posts).not.toHaveBeenCalled();
+});
+
+it("holds a failed snapshot lookup closed until the explicit retry verifies it", async () => {
+  let failed = true;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(2)] });
+    if (url.endsWith("/api/takes/take-2")) return failed ? respond(503, { error: "Unavailable" }) : respond(200, frozen());
+    return respond(200, []);
+  }));
+  render(fieldShare());
+  await screen.findByRole("button", { name: "Retry take" });
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+  failed = false;fireEvent.click(screen.getByRole("button", { name: "Retry take" }));
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  expect(screen.getByRole("region", { name: "Comment target" }).textContent).toContain("Frozen screen");
+});
+
+it("offers retry when rechecking a previously cached take fails", async () => {
+  let failed = false;
+  vi.stubGlobal("fetch", vi.fn((url: string) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(2)] });
+    if (url.endsWith("/api/takes/take-2")) return failed ? respond(503, { error: "Unavailable" }) : respond(200, frozen());
+    return respond(200, []);
+  }));
+  render(fieldShare());
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  failed = true;
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: ["/api/takes/take-2"] }); });
+  await screen.findByRole("button", { name: "Retry take" });
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+  failed = false;fireEvent.click(screen.getByRole("button", { name: "Retry take" }));
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+});
+
+it("does not expose or copy a late comment link after the selected object changes", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(2)] });
+    if (url.endsWith("/api/takes/take-2")) return respond(200, frozen());
+    return init?.method === "POST" ? pending : respond(200, []);
+  }));
+  const { rerender } = render(fieldShare());
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByTestId("share-create"));
+  rerender(fieldShare("missing"));
+  await act(async () => { finish(new Response(JSON.stringify({ path: "/review/old-object" }))); await pending; });
+  expect(screen.queryByLabelText("Created review link")).toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+});

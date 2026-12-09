@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusDot } from "@/components/ui/status-dot";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import {
   Select,
   SelectContent,
@@ -57,6 +58,7 @@ export function ShareSheet({
   sceneId,
   showReview = false,
   focusReview = false,
+  commentObjectId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -66,6 +68,8 @@ export function ShareSheet({
   showReview?: boolean;
   /** Move focus to that section on open: the dashboard's "Open review". */
   focusReview?: boolean;
+  /** Field mode explicitly creates a comment link to this object in a saved take. */
+  commentObjectId?: string;
 }) {
   const returnFocus = useDialogReturnFocus();
   const client = useQueryClient();
@@ -85,6 +89,12 @@ export function ShareSheet({
   const [takeId, setTakeId] = useState<string | undefined>();
   useEffect(() => setTakeId(undefined), [target]);
   const pickedTake = takeId ?? takeList[0]?.id;
+  const commentTake = useQuery<Take>({
+    queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
+    enabled: open && !!commentObjectId && !!pickedTake,
+  });
+  const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
+  const commentBlocked = !!commentObjectId && (!commentTarget || commentTake.isFetching || !!commentTake.error);
   const links = useQuery<ReviewLinkSummary[]>({
     queryKey: [`/api/scenes/${target}/review-links`],
     enabled: open && !!target,
@@ -114,10 +124,10 @@ export function ShareSheet({
     setError("");
     setCreateFailed(false);
     return () => { scope.current += 1; };
-  }, [open, target]);
+  }, [open, target, commentObjectId, commentObjectId ? pickedTake : undefined]);
 
   async function create() {
-    if (!target || pending.current) return;
+    if (!target || pending.current || commentBlocked) return;
     pending.current = true;
     const requestScope = scope.current;
     setState("working");
@@ -125,7 +135,7 @@ export function ShareSheet({
     setCreateFailed(false);
     try {
       const res = await apiRequest("POST", `/api/scenes/${target}/review-links`, {
-        access,
+        access: commentObjectId ? "comment" : access,
         ...(pickedTake ? { takeId: pickedTake } : {}),
         ...(EXPIRY[expiry] ? { expiresInHours: EXPIRY[expiry] } : {}),
         ...(password ? { password } : {}),
@@ -133,7 +143,7 @@ export function ShareSheet({
       const body = (await res.json()) as { path: string };
       void client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
       if (scope.current !== requestScope) return;
-      const url = `${location.origin}${body.path}`;
+      const url = `${location.origin}${body.path}${commentObjectId ? `?object=${encodeURIComponent(commentObjectId)}` : ""}`;
       setCreated(url);
       setPassword("");
       await copy(url, requestScope);
@@ -194,6 +204,13 @@ export function ShareSheet({
             change what the link shows.
           </SheetDescription>
         </SheetHeader>
+        {commentObjectId && <section aria-label="Comment target" className="mt-3 space-y-2 rounded border p-3 text-xs">
+          <p>Comments belong to a saved take. Create a comment link, then open review to pin your comment.</p>
+          {commentTake.error ? <p role="alert">Could not verify this take. <Button variant="outline" onClick={() => void commentTake.refetch()}>Retry take</Button></p>
+            : commentTarget ? <p>Take {commentTake.data!.number} · revision {commentTake.data!.sceneRevision} · {commentTarget.name} <ProvenanceTag value={commentTarget.provenance} /></p>
+              : pickedTake && commentTake.isFetching ? <p role="status">Checking the saved take…</p>
+                : <p role="status">This object is not available in the selected take. Choose another take, or close this sheet and save a new take with T.</p>}
+        </section>}
         <div className="space-y-4 py-4">
           {!sceneId && (
             <div className="space-y-1">
@@ -233,14 +250,14 @@ export function ShareSheet({
                 </SelectContent>
               </Select>
               {takes.data && takeList.length === 0 && (
-                <p className="text-xs text-muted-foreground">No takes yet. Creating a link saves one from the scene as it is now.</p>
+                <p className="text-xs text-muted-foreground">{commentObjectId ? "No takes yet. Close this sheet and save a take with T before commenting." : "No takes yet. Creating a link saves one from the scene as it is now."}</p>
               )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="share-access">Access</Label>
-              <Select value={access} onValueChange={(v) => setAccess(v as "view" | "comment")} disabled={state === "working"}>
+              <Select value={commentObjectId ? "comment" : access} onValueChange={(v) => setAccess(v as "view" | "comment")} disabled={state === "working" || !!commentObjectId}>
                 <SelectTrigger id="share-access" data-testid="share-access">
                   <SelectValue />
                 </SelectTrigger>
@@ -279,7 +296,7 @@ export function ShareSheet({
           </div>
           <Button
             className="w-full"
-            disabled={!target || takes.isLoading || !!takes.error || state === "working" || (password.length > 0 && password.length < 4)}
+            disabled={!target || takes.isLoading || !!takes.error || commentBlocked || state === "working" || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >
@@ -311,6 +328,7 @@ export function ShareSheet({
                   The browser blocked clipboard access. Click the link to select it, then copy it with ⌘C or Ctrl+C.
                 </p>
               )}
+              {commentObjectId && <Button asChild variant="outline" className="min-h-11"><a href={created}>Open saved-take review</a></Button>}
             </div>
           )}
         </div>

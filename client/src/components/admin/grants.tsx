@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { queryClient } from "@/lib/queryClient";
 import { AdminActionError, adminGet, adminPost, isDenied, safeText, type Grant, type GrantList } from "./api";
 import { cell, head, LoadingState, RequestFailed, ScrollRegion, Timestamp } from "./parts";
+import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 
 const none = <span className="text-muted-foreground">none</span>;
 
@@ -141,11 +142,14 @@ function RevokeCell({ userId, onDenied }: { userId: string; onDenied: () => void
 }
 
 export function GrantsView({ onDenied }: { onDenied: () => void }) {
-  const { data, error, isFetching, refetch } = useQuery<GrantList>({
+  const query = useQuery<GrantList>({
     queryKey: ["/api/admin/grants"],
     queryFn: ({ signal }) => adminGet<GrantList>("/api/admin/grants", { signal }),
     staleTime: 0,
   });
+  const { isFetching, refetch } = query;
+  const error = currentAdminError(query);
+  const data = useVerifiedAdminData(["/api/admin/grants"], query);
   const denied = isDenied(error);
   useEffect(() => {
     if (denied) onDenied();

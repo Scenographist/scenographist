@@ -1,9 +1,10 @@
 // #131 recovery check: the read-only report behind GET /api/admin/recovery.
 // It runs only when asked (it reads R2), and shows ids only, never keys.
-import { useId } from "react";
+import { useEffect, useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { adminGet, formatCount, safeText, type SectionStatus } from "./api";
+import { adminGet, formatCount, isDenied, safeText, type SectionStatus } from "./api";
+import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 import { Figure, Figures, RequestFailed, SectionStatusLabel, TimeAgo, useNow } from "./parts";
 
 export interface RecoveryData {
@@ -25,7 +26,7 @@ const SOURCE_LABEL: Record<string, string> = { generation_jobs: "Generation outp
 const STATUSES: readonly string[] = ["ok", "degraded", "unavailable"];
 const ids = (list: unknown) => (Array.isArray(list) ? list.filter((x) => typeof x === "string").map(safeText) : []);
 
-export function RecoveryCheck() {
+export function RecoveryCheck({ onDenied }: { onDenied: () => void }) {
   const headingId = useId();
   const now = useNow();
   const query = useQuery<RecoveryResponse>({
@@ -34,10 +35,15 @@ export function RecoveryCheck() {
     enabled: false,
     retry: false,
   });
-  const { data, error, isFetching, refetch } = query;
+  const { isFetching, refetch } = query;
+  const error = currentAdminError(query);
+  const data = useVerifiedAdminData(["/api/admin/recovery"], query);
+  const denied = isDenied(error);
+  useEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   const run = () => void refetch();
   const status: SectionStatus | null = data ? (STATUSES.includes(data.status) && data.data ? data.status : "unavailable") : null;
   const report = status && status !== "unavailable" ? data!.data! : null;
+  if (denied) return null;
   return (
     <section aria-labelledby={headingId} className="rounded-md border bg-card p-3" data-testid="admin-recovery" data-status={status ?? "not-run"}>
       <div className="flex flex-wrap items-center gap-2">
@@ -59,6 +65,7 @@ export function RecoveryCheck() {
       {error ? (
         <div className="mt-2">
           <RequestFailed what="The recovery check" error={error} onRetry={run} retrying={isFetching} />
+          {data && <p className="mt-2 text-muted-foreground text-xs">Showing the last successful check.</p>}
         </div>
       ) : null}
       {data && safeText(data.reason) && (
