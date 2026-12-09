@@ -1,0 +1,202 @@
+/**
+ * Recovery measures for #131, read-only, for the operations overview (#128)
+ * to display.
+ *
+ * - Retries: continuation jobs (retry_of) created in the last 24 hours, and
+ *   jobs that failed in that window.
+ * - Dead letters: not observable from the Worker. The dead-letter queue has
+ *   no consumer, so its depth is read in the Cloudflare dashboard. The report
+ *   says so instead of returning 0.
+ * - D1 to R2: rows that name an object R2 no longer holds ("missing"), and
+ *   objects under a job or package prefix whose row is gone ("orphaned").
+ *
+ * Every check is bounded (newest rows, listed objects), and the report says
+ * when a bound cut it short. Samples are opaque row ids or job/package ids:
+ * never a key, prompt, title or user id.
+ */
+import type { Env } from "../../env";
+
+export interface ConsistencyOptions {
+  /** Newest succeeded rows per source whose objects are checked. */
+  rowLimit?: number;
+  /** R2 objects listed under users/ when looking for orphans. */
+  listLimit?: number;
+  /** Sample ids returned per finding. */
+  sampleLimit?: number;
+  nowMs?: number;
+}
+
+export interface MissingSource {
+  source: "generation_jobs" | "export_files";
+  rowsChecked: number;
+  rowsWithMissingObjects: number;
+  sample: string[];
+  truncated: boolean;
+}
+
+export interface RecoveryReport {
+  generatedAt: string;
+  retries: { continuationsLast24h: number; failedLast24h: number };
+  deadLetters: { observable: false; reason: string };
+  missing: MissingSource[];
+  orphans: { objectsListed: number; orphanedObjects: number; orphanedOwners: string[]; truncated: boolean };
+}
+
+export const DEFAULT_ROW_LIMIT = 200;
+export const DEFAULT_LIST_LIMIT = 5000;
+export const DEFAULT_SAMPLE_LIMIT = 10;
+
+/**
+ * Which row owns an object, from its key. Only prefixes that carry a job or
+ * package id are checked; other user uploads (references, scans) are not
+ * owned by a row and are never reported as orphans.
+ */
+export function ownerOfKey(key: string): { table: "generation_jobs" | "export_packages"; id: string } | null {
+  const parts = key.split("/");
+  if (parts[0] !== "users" || parts.length < 4) return null;
+  const [, , area] = parts;
+  if (area === "models") return { table: "generation_jobs", id: parts[3].replace(/\.[^.]*$/, "") };
+  if (area === "layouts") return { table: "generation_jobs", id: parts[3] };
+  if (area === "worlds" && parts.length >= 6 && parts[3] !== "scans") return { table: "generation_jobs", id: parts[4] };
+  if (area === "exports") return { table: "export_packages", id: parts[3] };
+  return null;
+}
+
+function keysOf(value: string | null): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+async function missingFor(
+  env: Env,
+  source: MissingSource["source"],
+  rows: { id: string; keys: string[] }[],
+  rowLimit: number,
+  sampleLimit: number,
+): Promise<MissingSource> {
+  const missing: string[] = [];
+  for (const row of rows.slice(0, rowLimit)) {
+    const heads = await Promise.all(row.keys.map((key) => env.BUCKET.head(key)));
+    if (heads.some((head) => !head)) missing.push(row.id);
+  }
+  return {
+    source,
+    rowsChecked: Math.min(rows.length, rowLimit),
+    rowsWithMissingObjects: missing.length,
+    sample: missing.slice(0, sampleLimit),
+    truncated: rows.length > rowLimit,
+  };
+}
+
+async function exists(env: Env, table: "generation_jobs" | "export_packages", ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  // D1 caps bound parameters per statement; 90 leaves room under the limit.
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM ${table} WHERE id IN (${chunk.map(() => "?").join(",")})`,
+    )
+      .bind(...chunk)
+      .all<{ id: string }>();
+    for (const r of results) found.add(r.id);
+  }
+  return found;
+}
+
+export async function recoveryReport(env: Env, options: ConsistencyOptions = {}): Promise<RecoveryReport> {
+  const rowLimit = options.rowLimit ?? DEFAULT_ROW_LIMIT;
+  const listLimit = options.listLimit ?? DEFAULT_LIST_LIMIT;
+  const sampleLimit = options.sampleLimit ?? DEFAULT_SAMPLE_LIMIT;
+  const nowMs = options.nowMs ?? Date.now();
+  const dayAgo = Math.floor(nowMs / 1000) - 86_400;
+
+  const retries = await env.DB.prepare(
+    `SELECT SUM(retry_of IS NOT NULL AND unixepoch(created_at) >= ?1) AS continuations,
+            SUM(status = 'failed' AND unixepoch(COALESCE(finished_at, updated_at)) >= ?1) AS failed
+       FROM generation_jobs`,
+  )
+    .bind(dayAgo)
+    .first<{ continuations: number | null; failed: number | null }>();
+
+  // One more row than the limit, so a cut-short check is reported.
+  const jobs = await env.DB.prepare(
+    `SELECT id, output_keys, r2_key FROM generation_jobs
+      WHERE status = 'succeeded' ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT ?`,
+  )
+    .bind(rowLimit + 1)
+    .all<{ id: string; output_keys: string | null; r2_key: string | null }>();
+  const files = await env.DB.prepare(
+    `SELECT f.id, f.r2_key FROM export_files f JOIN export_packages p ON p.id = f.package_id
+      WHERE f.status = 'succeeded' ORDER BY p.updated_at DESC, f.id DESC LIMIT ?`,
+  )
+    .bind(rowLimit + 1)
+    .all<{ id: string; r2_key: string }>();
+
+  const missing = [
+    await missingFor(
+      env,
+      "generation_jobs",
+      jobs.results.map((r) => {
+        const keys = keysOf(r.output_keys);
+        return { id: r.id, keys: keys.length ? keys : r.r2_key ? [r.r2_key] : [] };
+      }),
+      rowLimit,
+      sampleLimit,
+    ),
+    await missingFor(env, "export_files", files.results.map((r) => ({ id: r.id, keys: [r.r2_key] })), rowLimit, sampleLimit),
+  ];
+
+  // Orphans: list users/ and keep objects a job or package should own.
+  const owned = new Map<string, { table: "generation_jobs" | "export_packages"; id: string }>();
+  let listed = 0;
+  let cursor: string | undefined;
+  let truncated = false;
+  do {
+    const page = await env.BUCKET.list({ prefix: "users/", cursor, limit: Math.min(1000, listLimit - listed) });
+    for (const object of page.objects) {
+      const owner = ownerOfKey(object.key);
+      if (owner) owned.set(object.key, owner);
+    }
+    listed += page.objects.length;
+    cursor = page.truncated ? page.cursor : undefined;
+    if (cursor && listed >= listLimit) {
+      truncated = true;
+      cursor = undefined;
+    }
+  } while (cursor);
+
+  const byTable = { generation_jobs: new Set<string>(), export_packages: new Set<string>() };
+  for (const owner of owned.values()) byTable[owner.table].add(owner.id);
+  const present = {
+    generation_jobs: await exists(env, "generation_jobs", [...byTable.generation_jobs]),
+    export_packages: await exists(env, "export_packages", [...byTable.export_packages]),
+  };
+  const orphanOwners = new Set<string>();
+  let orphanedObjects = 0;
+  for (const owner of owned.values()) {
+    if (present[owner.table].has(owner.id)) continue;
+    orphanedObjects++;
+    orphanOwners.add(owner.id);
+  }
+
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    retries: { continuationsLast24h: retries?.continuations ?? 0, failedLast24h: retries?.failed ?? 0 },
+    deadLetters: {
+      observable: false,
+      reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard.",
+    },
+    missing,
+    orphans: {
+      objectsListed: listed,
+      orphanedObjects,
+      orphanedOwners: [...orphanOwners].slice(0, sampleLimit),
+      truncated,
+    },
+  };
+}
