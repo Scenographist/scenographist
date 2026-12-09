@@ -211,6 +211,23 @@ it("holds a failed snapshot lookup closed until the explicit retry verifies it",
   expect(screen.getByRole("region", { name: "Comment target" }).textContent).toContain("Frozen screen");
 });
 
+it("offers retry when rechecking a previously cached take fails", async () => {
+  let failed = false;
+  vi.stubGlobal("fetch", vi.fn((url: string) => {
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(2)] });
+    if (url.endsWith("/api/takes/take-2")) return failed ? respond(503, { error: "Unavailable" }) : respond(200, frozen());
+    return respond(200, []);
+  }));
+  render(fieldShare());
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  failed = true;
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: ["/api/takes/take-2"] }); });
+  await screen.findByRole("button", { name: "Retry take" });
+  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+  failed = false;fireEvent.click(screen.getByRole("button", { name: "Retry take" }));
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+});
+
 it("does not expose or copy a late comment link after the selected object changes", async () => {
   let finish!: (response: Response) => void;
   const pending = new Promise<Response>(resolve => { finish = resolve; });

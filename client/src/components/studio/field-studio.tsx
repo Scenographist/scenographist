@@ -29,7 +29,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const [view, setView] = useState<"perspective" | "plan">("perspective");
   const [a, setA] = useState<Point>(origin), [b, setB] = useState<Point>(origin);
   const [measurement, setMeasurement] = useState<number | null>(null);
-  const geometry = JSON.stringify(scene.objects.map(o => [o.id, o.position, o.rotation, o.size, o.asset, o.visible]));
+  const geometry = JSON.stringify(scene.objects.map(o => [o.id, o.parentId, o.kind, o.params, o.position, o.rotation, o.size, o.asset, o.visible]));
   useEffect(() => { setMeasurement(null); }, [geometry]);
   const primary = selected.length === 1 ? scene.objects.find(o => o.id === selected[0]) : undefined;
   const name = primary ? primary.kind === "part" ? partParams(primary).name : primary.name : selected.length ? `${selected.length} objects selected` : "No object selected";

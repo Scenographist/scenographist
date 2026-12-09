@@ -72,6 +72,23 @@ npm run test:worker -- --maxWorkers=2
 SCENOGRAPHIST_E2E_PORT=50500 npm run test:e2e -- tests/e2e/field-studio.spec.ts tests/e2e/studio-a11y.spec.ts tests/e2e/keyboard-brief-to-review.spec.ts tests/e2e/field-mode-prototype.spec.ts
 ```
 
+The local production-build run on 9 December 2026 used Chromium159.0.8154.6,
+WebGL2 / ANGLE SwiftShader. All18 focused cases passed in2.3minutes. The settled
+canvas rectangles (fully on screen, sheets closed) were:
+
+| Emulated screen | Actual canvas | Height / screen height |
+| --- | --- | --- |
+| 390×844 | 390×626 | 74.2% |
+| 844×390, existing sidebar open | 380×265 | 67.9% |
+| 320×568 | 320×350 | 61.6% |
+| 1440×900, existing sidebar open | 1184×682 | 75.8% |
+
+All four primary actions were at least44px in both dimensions, fully on screen,
+with their enabled centres hit-tested. Six field-mode axe scans reported zero
+violations: empty selection, chooser, coordinate measurement, More, saved-take
+handoff and forced context loss. These are measured software results, not a
+claim about native browser chrome or device safe areas.
+
 Chromium touch emulation, DOM accessible names and axe are software evidence.
 VoiceOver, TalkBack, physical touch/reach, native keyboard occlusion and browser
 safe areas require actual device testing under #147. No spoken object-name

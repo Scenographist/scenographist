@@ -206,8 +206,8 @@ export function ShareSheet({
         </SheetHeader>
         {commentObjectId && <section aria-label="Comment target" className="mt-3 space-y-2 rounded border p-3 text-xs">
           <p>Comments belong to a saved take. Create a comment link, then open review to pin your comment.</p>
-          {commentTarget ? <p>Take {commentTake.data!.number} · revision {commentTake.data!.sceneRevision} · {commentTarget.name} <ProvenanceTag value={commentTarget.provenance} /></p>
-            : commentTake.error ? <p role="alert">Could not verify this take. <Button variant="outline" onClick={() => void commentTake.refetch()}>Retry take</Button></p>
+          {commentTake.error ? <p role="alert">Could not verify this take. <Button variant="outline" onClick={() => void commentTake.refetch()}>Retry take</Button></p>
+            : commentTarget ? <p>Take {commentTake.data!.number} · revision {commentTake.data!.sceneRevision} · {commentTarget.name} <ProvenanceTag value={commentTarget.provenance} /></p>
               : pickedTake && commentTake.isFetching ? <p role="status">Checking the saved take…</p>
                 : <p role="status">This object is not available in the selected take. Choose another take, or close this sheet and save a new take with T.</p>}
         </section>}
