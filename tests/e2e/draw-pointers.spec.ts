@@ -39,6 +39,10 @@ async function openDraw(page: Page, width: number) {
     (window as any).drawEvents = [];
     (window as any).drawControlEvents = [];
     (window as any).drawGlobalClicks = [];
+    (window as any).drawTouchStarts = [];
+    document.addEventListener("touchstart", e => (window as any).drawTouchStarts.push({
+      target: (e.target as HTMLElement).dataset?.testid, prevented: e.defaultPrevented, trusted: e.isTrusted,
+    }));
     document.addEventListener("click", e => (window as any).drawGlobalClicks.push({
       tag: (e.target as Element).tagName, target: (e.target as HTMLElement).dataset?.testid,
       trusted: e.isTrusted, pointerType: (e as PointerEvent).pointerType,
@@ -110,6 +114,8 @@ async function stroke(page: Page, cdp: CDPSession, input: Input, points = path) 
     await pointer(cdp, input, "move", p);
   }
   await pointer(cdp, input, "up", positions.at(-1)!);
+  if (input === "touch") expect(await page.evaluate(() => (window as any).drawTouchStarts.filter((e: any) =>
+    e.target === "canvas-drawing").at(-1))).toEqual({ target: "canvas-drawing", prevented: true, trusted: true });
 }
 
 async function tapControl(page: Page, cdp: CDPSession, id: string) {
@@ -128,6 +134,8 @@ async function tapControl(page: Page, cdp: CDPSession, id: string) {
   await pointer(cdp, "touch", "up", point);
   await expect.poll(() => page.evaluate(id => (window as any).drawControlEvents.filter((e: any) =>
     e.target === id && e.type === "click" && e.trusted).length, id)).toBe(clicks + 1);
+  expect(await page.evaluate(id => (window as any).drawTouchStarts.filter((e: any) => e.target === id).at(-1), id))
+    .toEqual({ target: id, prevented: false, trusted: true });
   const contacts = await page.evaluate(id => (window as any).drawControlEvents.filter((e: any) =>
     e.target === id && e.type !== "click").slice(-2), id);
   expect(contacts.map((e: any) => [e.type, e.pointerType, e.trusted]))
@@ -180,9 +188,15 @@ test("phone input driver activates an independent plain button after a captured 
   await page.evaluate(() => {
     const canvas = document.querySelector("canvas")!;
     canvas.addEventListener("pointerdown", e => canvas.setPointerCapture((e as PointerEvent).pointerId));
+    // The same canvas-local native gesture policy, independent of Draw/React.
+    for (const type of ["touchstart", "touchmove"]) canvas.addEventListener(type, e => e.preventDefault(), { passive: false });
     (window as any).probe = [];
     (window as any).probeTimes = [];
     (window as any).drawGlobalClicks = [];
+    (window as any).drawTouchStarts = [];
+    document.addEventListener("touchstart", e => (window as any).drawTouchStarts.push({
+      target: (e.target as HTMLElement).dataset?.testid, prevented: e.defaultPrevented, trusted: e.isTrusted,
+    }));
     document.addEventListener("click", e => (window as any).drawGlobalClicks.push({
       tag: (e.target as Element).tagName, target: (e.target as HTMLElement).dataset?.testid,
       trusted: e.isTrusted, pointerType: (e as PointerEvent).pointerType,
@@ -197,7 +211,7 @@ test("phone input driver activates an independent plain button after a captured 
   cdp.on("Tracing.dataCollected", ({ value }) => {
     for (const event of value) {
       const name = event.name as string;
-      if (!/^(EventDispatch|InputLatency|InputRouter|Touch|Gesture|Tap|Fling|SyntheticGesture|InputHandler|WebInputEvent)/.test(name)) continue;
+      if (!/^(EventDispatch|InputLatency|InputRouter|Touch|Gesture|Tap|Fling|FilterTapSuppression|NoActiveFling|SyntheticGesture|InputHandler|WebInputEvent)/.test(name)) continue;
       if (!/^[A-Za-z0-9_: .<>/()-]{1,140}$/.test(name)) continue;
       const args = event.args as unknown as { data?: { type?: unknown }; type?: unknown };
       const type = args?.data?.type ?? args?.type;

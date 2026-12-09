@@ -12,7 +12,9 @@ The document/PNG buffer is 800 × 600 pixels. ResizeObserver fits its 4:3 CSS
 display to the available content box. Pointer positions map from the actual
 canvas bounds into this buffer; CSS and device pixels are not assumed equal.
 Resizing never changes the buffer or rescales stored actions. Stroke width is
-in document pixels. `touch-action: none` applies only to the canvas. Header
+in document pixels. `touch-action: none` and native non-passive touch-start/move default guards
+apply only to the canvas. Drawing still uses pointer events. Toolbar taps keep
+their normal native defaults. Header
 wrapping and a scrollable rail fit narrow/short layouts; button dimensions and
 hit-area work remain in #155. No schema, migration or dependency changes.
 
@@ -49,9 +51,9 @@ cases at 320/390 portrait and 844×320/390 landscape:
 | Resize/rotation retention | Buffer dimensions and native drawing commands/coordinates/styles stay identical; rendered ink remains; line/rectangle/circle/eraser history replays |
 | Cancellation | Native touchCancel and unexpected lost capture remove draft ink without adding history; redo survives; live resize preserves the committed drawing |
 | Additional contacts | A second touch and release cannot draw a palm path, finish the primary stroke or add another undo action |
-| Independent driver | A captured stroke on a plain canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
+| Independent driver | The same canvas-local gesture policy on a plain captured canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
 
-The current mobile fixture passes **16 local cases (33.6 s)** in bundled Chrome
+The current mobile fixture passes **16 local cases (35.4 s)** in bundled Chrome
 159.0.8154.6 under Node 22.23.4. The unchanged application code passes all
 **434 client tests**. Four TypeScript targets, production build, four privacy
 checks and three security smoke tests passed during implementation; exact final
@@ -60,29 +62,23 @@ head/full-suite CI evidence is recorded in the PR and issue.
 ## Verification history and limits
 
 Two baseline checks failed before implementation: overflow at 320 px and touch
-leaving Generate Vector disabled at 390 px. Local Chrome 158/159 runs passed,
-but desktop-touch emulation exposed different Linux activation behavior:
+leaving Generate Vector disabled at 390 px. Earlier Linux runs failed native
+touch Undo activation, including an independent plain canvas/button. Full
+Chromium, one CDP session, foreground/stability and compositor readiness alone
+did not resolve this. Those runs are not acceptance passes. At `e07ff9e`, the
+isolated job passed ten cases and failed six: native input tracing showed a
+fling after the CSS-only canvas stroke and no delivered button click.
 
-| CI head | Actual Linux browser result | Finding |
-| --- | --- | --- |
-| `c4fcce0` | 57 passed / five new failures / three skips, 9.2 min | Touch Undo did not activate in some flows |
-| `26af0fa` | 57 passed / five new failures / three skips, 8.9 min | Trusted down/up reached Undo; no click emitted. Removing redundant pointer-down default cancellation did not establish a fix for this fixture issue |
-| `9ebacdc` | 49 passed / thirteen new failures / three skips, 13.5 min | The experimental CDP tap gesture did not reliably emit clicks and was removed |
-| `f8111a6` | 57 passed / six new failures / three skips, 11.7 min | A plain captured canvas and plain button reproduced missing click delivery without Draw or React |
-| `9e8f6c5` | 57 passed / six new failures / three skips, 11.6 min | Full Chromium also reproduced the independent failure; runtime selection alone did not resolve it |
-| `a4ca833` isolated | 10 passed / six failures, 2.1 min | One raw input session still reproduced missing clicks on the independent control; session consistency alone did not resolve it |
-| `7d77264` isolated | 10 passed / six failures, 2.2 min | Visibility/stability and foreground checks did not resolve it; native event times show ordinary short contacts, visible/focused page, no click |
-
-None of those runs is green. All 47 existing executed browser cases and eight
-other checks passed in each run, including 825 Worker / 434 client tests. The
-final driver uses full Chromium (`channel: "chromium"`), explicit mobile
-emulation, one raw CDP touch-input session for strokes and taps, and an
-independent activation control, retaining
-all original touch/history checks. Neither runtime failure is reported as an application-history defect or a
-successful acceptance check. One raw CDP session now delivers both strokes and
-control taps; all trusted-event/history assertions remain. This is a driver
-consistency change, not an application undo-handler workaround.
-No particular physical-device cause is inferred from these emulation results.
+A canvas-only native, non-passive touch-start/move listener now prevents the
+browser's default gesture while pointer events retain drawing/capture. The
+independent control uses this same explicit gesture policy; it contains no Draw,
+React or shared controls. The regression asserts trusted touch-start default
+prevention on the real canvas and its absence on toolbar controls, then requires
+trusted touch down/up/click and the actual undo/redo pixel/history result. No
+button workaround, DOM click, mouse fallback, retry or timeout increase is used.
+On local Chromium the guard removes the observed native fling sequence. Linux
+and full-suite evidence is recorded in the PR/issue after each exact-head run;
+no physical-device cause is inferred from these emulation results.
 
 The path-scoped `Draw input` workflow runs the same sixteen cases in isolation
 and uses the GitHub reporter for bounded failure annotations. The original
@@ -117,5 +113,6 @@ are emulated Chromium checks, not physical-device, Safari, palm classification
 or field-performance acceptance; #147/#157 retain that scope.
 
 Primary contracts: [W3C Pointer Events](https://www.w3.org/TR/pointerevents3/)
+[W3C Touch Events](https://www.w3.org/TR/touch-events/#the-touchstart-event),
 [CDP Input](https://chromedevtools.github.io/devtools-protocol/tot/Input/) and
 [Playwright browser/runtime distinctions](https://playwright.dev/docs/browsers#chromium-new-headless-mode).

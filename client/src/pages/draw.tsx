@@ -155,6 +155,24 @@ export default function DrawPage() {
     };
   }, [cancelDrawing, releaseStroke]);
 
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    // Own touch gestures only on the drawing surface. In Chromium, CSS
+    // touch-action can suppress scrolling yet still leave a fling that consumes
+    // the next toolbar tap. Native non-passive listeners prevent that default
+    // gesture; React's delegated touch listeners are passive.
+    const ownTouch = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    canvas.addEventListener("touchstart", ownTouch, { passive: false });
+    canvas.addEventListener("touchmove", ownTouch, { passive: false });
+    return () => {
+      canvas.removeEventListener("touchstart", ownTouch);
+      canvas.removeEventListener("touchmove", ownTouch);
+    };
+  }, []);
+
   const pointerPosition = (e: PointerEvent<HTMLCanvasElement>): Point => {
     const canvas = e.currentTarget, rect = canvas.getBoundingClientRect();
     return {
