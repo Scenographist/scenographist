@@ -2,10 +2,10 @@
 
 This extends S07's merged #73 foundation. The five discipline values, portable
 version-1 planning schema, existing handoff filenames and scene persistence are
-unchanged. The owner decision between dedicated disciplines and optional presets
-in [experience-domains.md](experience-domains.md) remains pending. These modules
-can be called from either architecture; they do not register a setting, render a
-panel, save a plan or activate a workflow.
+unchanged for portable callers. The owner chose optional presets on #47.
+[The saved #133 adapter](experience-presets.md) reuses these functions through
+the existing scene graph, operations and renderer; pure geometry imports do not
+automatically activate a preset.
 
 ## Reusable entrypoints
 
@@ -152,10 +152,8 @@ client cases, TypeScript targets and the 40-file independent readback passed.
 
 ## Integration coordination
 
-S08's claim/evidence is recorded on #47 for S07. Once the owner confirms the
-architecture, a thin adapter can supply the already validated plan/scene and
-explicit optional AV/venue inputs, then display these derived results through the
-existing lens/viewport/export interfaces. Persisted fields, reference checks,
-undo/history, presets, integrated overlays/panels and package selection still need
-the agreed architecture; this PR does not preempt those decisions or claim they
-have shipped. S07's existing schema/analysis/handoff APIs remain intact.
+S08's foundation evidence remains recorded on #47. The approved #133 saved
+adapter supplies validated plans and stable references to the existing analyses,
+with venue input persisted alongside them. Its contract is documented in
+[experience-presets.md](experience-presets.md) for #140's four handoff packs.
+The five discipline values and original pure-module handoffs remain intact.

@@ -1,0 +1,40 @@
+/** Opt-in preset contract (#133). No new discipline, graph or database schema. */
+import type { Scene, SceneOp } from '../../scene';
+import { experiencePlanSchema, validateExperiencePlan, type ExperiencePlan } from './schema';
+import { distance } from './geometry';
+import { PLAN_EPSILON_M, pointLocation, segmentZones } from './planar';
+export const EXPERIENCE_KEY = 'lens-experience';
+export const savedExperienceSchema = experiencePlanSchema.superRefine((plan, ctx) => {
+    if (!plan.venue)
+        ctx.addIssue({ code: 'custom', message: 'A saved preset needs a venue polygon', path: ['venue'] });
+    plan.routes.forEach((route, i) => {
+        if (route.waypointIds?.length !== route.points.length || route.segmentIds?.length !== route.points.length - 1 || !route.zoneIds)
+            ctx.addIssue({ code: 'custom', message: 'Saved routes need waypointIds, segmentIds and ordered zoneIds', path: ['routes', i] });
+    });
+});
+export function experienceOf(scene: Pick<Scene, 'settings'>): ExperiencePlan | null {
+    const value = scene.settings[EXPERIENCE_KEY];
+    return value == null ? null : savedExperienceSchema.parse(value);
+}
+export function newExperience(scene: Pick<Scene, 'bounds'>, profile: ExperiencePlan['profile']): ExperiencePlan {
+    const w = scene.bounds.width / 2, d = scene.bounds.depth / 2;
+    return { version: 1, units: 'm', profile, venue: [{ x: -w, z: -d }, { x: w, z: -d }, { x: w, z: d }, { x: -w, z: d }], grid: { origin: { x: 0, z: 0 }, spacing: 1 }, zones: [], routes: [], pointsOfInterest: [], equipment: [], sequence: [] };
+}
+export function experienceOp(plan: ExperiencePlan | null): SceneOp {
+    return { type: 'set scene setting', key: EXPERIENCE_KEY, value: plan };
+}
+/** Concave containment uses the same interval geometry as exhibition analysis. */
+export function routeVenueViolations(plan: ExperiencePlan) {
+    const venue = plan.venue;
+    if (!venue)
+        return [];
+    return plan.routes.flatMap(route => route.points.slice(1).flatMap((b, index) => {
+        const a = route.points[index], length = distance(a, b);
+        const outside = length === 0 ? pointLocation(a, venue) === 'outside' :
+            length - segmentZones(a, b, venue).reduce((n, s) => n + (s.end - s.start) * length, 0) > PLAN_EPSILON_M;
+        return outside ? [{ routeId: route.id, segmentId: route.segmentIds?.[index] ?? null, segmentIndex: index }] : [];
+    }));
+}
+export function validateSavedExperience(raw: unknown, scene: Pick<Scene, 'objects' | 'bounds'>) {
+    return validateExperiencePlan(savedExperienceSchema.parse(raw), scene);
+}

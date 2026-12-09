@@ -3,6 +3,7 @@
  * issues. Import this module once wherever packages are planned or written.
  */
 import { effectiveMaterialKey } from "../../../shared/scene";
+import {experienceOf} from '../../../shared/lens/experience/saved';
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
@@ -429,3 +430,11 @@ registerFileContributor({
 
 // Scene assignments accompany every pack, including nested/non-rendered parts.
 pure("scene-materials",["previs","stage","bim","engine"],[{path:"materials.json",when:s=>s.objects.some(o=>effectiveMaterialKey(s,o)!==null),write:s=>JSON.stringify(materialManifest(s),null,2),fidelity:s=>fidelityOf(s.objects)}]);
+
+// #133's saved contract, consumed by #140's four professional packs. No file
+// is added for an existing scene without an enabled preset.
+registerFileContributor({
+  id:'experience-plan',packs:['previs','stage','engine','bim'],
+  plan(scene) {const plan=experienceOf(scene);return plan?[{path:'experience/plan.json',writer:'experience-plan',estimatedBytes:new TextEncoder().encode(JSON.stringify(plan,null,2)+'\n').length,fidelity:'exact'}]:[];},
+  write(_path,scene) {const plan=experienceOf(scene);if(!plan)throw new Error('No saved experience preset');return Promise.resolve(JSON.stringify(plan,null,2)+'\n');},
+});

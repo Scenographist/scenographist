@@ -4,6 +4,7 @@
  * and inline warnings. Nothing is written here.
  */
 import { effectiveMaterialKey } from "../../../shared/scene";
+import {experienceOf} from '../../../shared/lens/experience/saved';
 import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
@@ -81,7 +82,7 @@ export function planPackage(
     kind,
     files,
     warnings,
-    targets: EXPORT_TARGETS.filter((t) => t.pack === kind),
+    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)),
     totalBytes: files.reduce((s, f) => s + f.estimatedBytes, 0),
   };
 }
