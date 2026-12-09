@@ -68,7 +68,32 @@ async function recordNetwork(page: Page, profile: NetworkProfile) {
   await cdp.send('Network.enable');
   const { description: _d, ...conditions } = NETWORK_PROFILES[profile];
   await cdp.send('Network.emulateNetworkConditions', { offline: false, ...conditions });
-  return { cdp };
+  // How each response was served: 200 over the network, 304 revalidation, or
+  // the disk/memory cache with no request at all. Reset per load.
+  let responses: Served[] = [];
+  const cached = new Set<string>();
+  cdp.on('Network.requestServedFromCache', (e) => { cached.add(e.requestId); });
+  cdp.on('Network.responseReceived', (e) => {
+    const r = e.response;
+    if (!r.url.startsWith('http')) return;
+    const cacheControl = Object.entries(r.headers).find(([k]) => k.toLowerCase() === 'cache-control')?.[1] ?? null;
+    responses.push({ url: r.url, type: e.type, status: r.status, fromDiskCache: !!r.fromDiskCache, fromMemoryCache: cached.has(e.requestId) && !r.fromDiskCache, cacheControl });
+  });
+  return { cdp, takeResponses: () => { const out = responses; responses = []; return out; } };
+}
+type Served = { url: string; type: string; status: number; fromDiskCache: boolean; fromMemoryCache: boolean; cacheControl: string | null };
+/** Per category: network 200s, 304 revalidations, cache hits, and the Cache-Control values seen. */
+function served(responses: Served[]) {
+  const out: Record<string, { network200: number; revalidated304: number; fromCache: number; other: number; cacheControl: string[] }> = {};
+  for (const r of responses) {
+    const c = (out[category(r.url, r.type === 'Document' ? 'navigation' : '')] ??= { network200: 0, revalidated304: 0, fromCache: 0, other: 0, cacheControl: [] });
+    if (r.fromDiskCache || r.fromMemoryCache) c.fromCache++;
+    else if (r.status === 304) c.revalidated304++;
+    else if (r.status === 200) c.network200++;
+    else c.other++;
+    if (r.cacheControl && !c.cacheControl.includes(r.cacheControl)) c.cacheControl.push(r.cacheControl);
+  }
+  return out;
 }
 /**
  * Wire count independent of the browser: a loopback TCP proxy in front of the
@@ -124,6 +149,15 @@ const editableProbe = (name: string) => {
   requestAnimationFrame(tick);
 };
 
+/** Buffer Long Tasks API entries (main-thread tasks over 50 ms) for the decode window. */
+const longTaskProbe = () => {
+  const w = window as unknown as { __longTasks: { start: number; duration: number }[] };
+  w.__longTasks = [];
+  try {
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) w.__longTasks.push({ start: e.startTime, duration: e.duration }); }).observe({ type: 'longtask', buffered: true });
+  } catch { /* unsupported: decode reports zero tasks */ }
+};
+
 async function newOwnerContext(browser: Browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await fixtureOwner(context, GROUP);
@@ -149,6 +183,7 @@ interface RouteSpec { route: string; label: string; editableName?: string; settl
 
 async function loadOnce(page: Page, spec: RouteSpec, net: Awaited<ReturnType<typeof recordNetwork>>, wire: Awaited<ReturnType<typeof wireCounter>>) {
   wire.reset();
+  net.takeResponses();
   const stopHeap = await heapSampler(net.cdp);
   await page.goto(spec.route, { waitUntil: 'load' });
   let firstEditableMs: number | null = null;
@@ -166,10 +201,21 @@ async function loadOnce(page: Page, spec: RouteSpec, net: Awaited<ReturnType<typ
     return { domContentLoadedMs: nav?.domContentLoadedEventEnd ?? null, loadMs: nav?.loadEventEnd ?? null, firstContentfulPaintMs: fcp?.startTime ?? null };
   });
   const heap = await stopHeap();
+  const responses = served(net.takeResponses());
   const entries = await readEntries(page);
   const settled = transfer(entries), atEditable = transfer(entries, firstEditableMs ?? Infinity);
   const assetRequests = entries.filter((e) => category(e.url, e.initiator) === 'asset').map((e) => ({ transferSize: e.transferSize, encodedBodySize: e.encodedBodySize, deliveryType: e.deliveryType, responseEndMs: Math.round(e.responseEnd) }));
-  return { ...timing, wireBytesAtFirstEditable: wireAtEditable, wireBytesSettled: wire.read(), assetRequests, firstEditableMs, contentVisibleMs: typeof visible === 'number' ? visible : null, bytesAtFirstEditable: spec.editableName ? total(atEditable) : null, bytesSettled: total(settled), transfer: settled, ...heap };
+  // Decode path: from the last asset byte to the triangles being visible, and
+  // the main-thread Long Tasks (Long Tasks API, >50 ms) inside that window.
+  const assetEnd = assetRequests.length ? Math.max(...assetRequests.map((a) => a.responseEndMs)) : null;
+  const longTasks = await page.evaluate(() => (window as unknown as { __longTasks?: { start: number; duration: number }[] }).__longTasks ?? []);
+  const decode = spec.settle && assetEnd !== null && typeof visible === 'number'
+    ? (() => {
+        const inside = longTasks.filter((t) => t.start + t.duration > assetEnd && t.start < visible);
+        return { assetResponseEndMs: assetEnd, contentVisibleMs: Math.round(visible), windowMs: Math.round(visible - assetEnd), longTasks: inside.length, longTaskMs: Math.round(inside.reduce((n, t) => n + t.duration, 0)), longestTaskMs: Math.round(Math.max(0, ...inside.map((t) => t.duration))) };
+      })()
+    : null;
+  return { ...timing, served: responses, decode, wireBytesAtFirstEditable: wireAtEditable, wireBytesSettled: wire.read(), assetRequests, firstEditableMs, contentVisibleMs: typeof visible === 'number' ? visible : null, bytesAtFirstEditable: spec.editableName ? total(atEditable) : null, bytesSettled: total(settled), transfer: settled, ...heap };
 }
 
 /** Orbit by dragging across the viewport; frame deltas come from requestAnimationFrame. */
@@ -269,6 +315,7 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       const page = context.pages()[0] ?? (await context.newPage());
       page.on('pageerror', (e) => errors.push(`${spec.label}: ${e.message}`));
       await page.addInitScript(() => performance.setResourceTimingBufferSize(10000));
+      await page.addInitScript(longTaskProbe);
       if (spec.editableName) await page.addInitScript(editableProbe, spec.editableName);
       const net = await recordNetwork(page, PROFILE);
       cold.push(await loadOnce(page, spec, net, wire));
@@ -306,6 +353,8 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       contentVisibleMs: 'Large-asset route only: performance.now() once the viewport stats report the GLB triangles (polled by Playwright, so an upper bound).',
       firstEditableMs: 'performance.now() at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. Studio routes only.',
       orbit: 'One sample: requestAnimationFrame deltas while dragging across the viewport for 120 moves 25 ms apart, after the settle step.',
+      served: 'Per category from CDP Network.responseReceived: network200 (full body), revalidated304 (conditional request, empty body), fromCache (disk or memory cache, no request), and the Cache-Control values the server sent.',
+      decode: 'Large-asset route only: windowMs from the last /api/assets/ responseEnd to contentVisibleMs, and the Long Tasks API entries (main-thread tasks over 50 ms) overlapping that window.',
       heap: 'Peak CDP Performance.getMetrics JSHeapUsedSize, sampled every 250 ms during each load.',
       backgroundResume: 'One sample: CDP Page.setWebLifecycleState frozen for 5 s while the API renames an object, then active; time to next frame and to the renamed outliner entry.',
     },
