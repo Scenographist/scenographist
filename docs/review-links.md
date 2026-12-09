@@ -71,7 +71,7 @@ Not the camera stops below. A comment can name a journey stop by the stable
 `stopId` of #133's saved experience plan (`settings["lens-experience"]`,
 `routes[].stopIds`) instead of, or as well as, an object pin. The stop must
 exist in the link's take (400 otherwise); replies store none. The column is
-`review_comments.stop_id` (migration 0019; NULL for older comments, so a
+`review_comments.stop_id` (migration 0020; NULL for older comments, so a
 previous Worker ignores it).
 
 Each thread carries `stop: { id, routeId, routeName, number, zoneId,
