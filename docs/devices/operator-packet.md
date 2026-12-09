@@ -330,7 +330,38 @@ DEVICE_PACKET=1 npx playwright test tests/e2e/device-packet.spec.ts --trace off
 node --test scripts/device/*.test.mjs
 ```
 
-DESKTOP_VALIDATION_RESULTS
+**Result, 9 December 2026: 5 of 5 passed in 9.2 min.** Chromium 158.0.8127.88, WebGL through SwiftShader, unthrottled loopback through the wire counter. The app code is main `8e5c8cb`; the record names `21ba3ad`, the packet branch, which adds only the packet. The validator unit tests pass 6 of 6.
+
+The records are in [`../measurements/device-packet-2026-12-09/`](../measurements/device-packet-2026-12-09/), as JSON and CSV per profile. Each validates with `--draft` with 0 errors. The 2 warnings are the operator-only background fields: outcome, edit kept, selection kept.
+
+| Profile | Route | Load | n | Wire bytes (median) | First editable (method) | Large asset visible |
+| --- | --- | --- | --- | --- | --- | --- |
+| Desktop 1440×900 | venue | cold / warm | 3 / 5 | 1,051,868 / 13,508 | 852 / 655 ms (outliner-button) | n/a |
+| Desktop 1440×900 | large asset | cold / warm | 3 / 5 | 18,700,944 / 7,996 | 527 / 314 ms (outliner-button) | 1,847 / 1,556 ms |
+| Pixel 7 (emulated, DPR 2.625) | venue | cold / warm | 1 / 1 | 1,007,025 / 9,143 | 864 / 755 ms (scene-response+canvas) | n/a |
+| Pixel 7 (emulated) | large asset | cold / warm | 1 / 1 | 18,662,704 / 6,709 | 570 / 367 ms (scene-response+canvas) | 2,852 / 2,711 ms |
+| iPhone 15 size (Chromium, DPR 3) | venue | cold / warm | 1 / 1 | 1,007,020 / 9,143 | 818 / 465 ms (scene-response+canvas) | n/a |
+| iPhone 15 size (Chromium) | large asset | cold / warm | 1 / 1 | 18,663,488 / 6,709 | 533 / 373 ms (scene-response+canvas) | 2,946 / 2,510 ms |
+| iPad Pro 11 size (Chromium, DPR 2) | venue | cold / warm | 1 / 1 | 1,007,011 / 9,143 | 693 / 487 ms (scene-response+canvas) | n/a |
+| iPad Pro 11 size (Chromium) | large asset | cold / warm | 1 / 1 | 18,662,693 / 6,709 | 541 / 351 ms (scene-response+canvas) | 2,753 / 2,613 ms |
+
+What the validation established:
+- **Fixture:** the seeded bytes equal the pinned identity (`matchesPinned: true`).
+- **Wire counter:**
+  - The cold large asset costs about 18.7 MB through the counter on every profile, so the GLB crossed the wire once.
+  - Warm loads are under 14 kB.
+  - Its figures agree with the harness's own proxy on the same app: 1.05 MB cold venue and 18.70 MB cold large asset in the fourth #157 record.
+- **First editable:**
+  - Desktop reaches both definitions **in the same frame** in all 16 samples. So `scene-response+canvas` is a faithful stand-in where the outliner is not mounted.
+  - Every phone and tablet layout reached only `scene-response+canvas`: the outliner is behind the Outliner switch.
+- **Revalidation:** every warm JS, CSS and font request on every profile was classified as a revalidation (header bytes, no body). That is 60 of 60 on desktop and 10 of 10 per emulated profile, matching the server's `max-age=0, must-revalidate` (section 14).
+- **Background watcher:**
+  - After a CDP freeze and a forced `WEBGL_lose_context`, it recorded `webglcontextlost`.
+  - It found the "The 3D view stopped after a graphics reset." notice and the Restart 3D view control.
+  - It saw no frame reload.
+- **Announcements:** all 15 names in section 9 exist with the stated role in today's DOM at 412×839 (Pixel 7 emulation). That includes the three seeded Field states and the "Choose an object" dialog. **This is not a spoken result.**
+
+Collector first-editable figures are lower than the harness's: about 0.85 s cold here against 3.3 s in the fourth #157 record. This run is unthrottled loopback; the harness uses `constrained-4g`. **Compare rows only within the same network profile.**
 
 **What desktop software cannot validate.** Headless Chromium never reports a hidden page, and dispatches no `freeze`/`resume` for a CDP freeze. So the collector's visibility capture is untested until a real device runs section 7. Emulated touch on SwiftShader at phone pixel ratios renders at 4–8 fps; those orbit and input-delay figures describe the software renderer, not any phone. Safari behaviour cannot be exercised here at all: this container has Chromium only.
 
