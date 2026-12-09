@@ -172,7 +172,7 @@ async function main() {
 
     const dump = join(base, "d1-export.sql");
     a.run(["d1", "export", names.database, "--output", dump]);
-    record("Export D1", `wrangler d1 export ${names.database} --local --persist-to <source> --output d1-export.sql`, `${readFileSync(dump).length} bytes`);
+    record("Export D1", `wrangler d1 export ${names.database} --local --output d1-export.sql (source config folder)`, `${readFileSync(dump).length} bytes`);
 
     // The R2 manifest: every key D1 references, from scene graphs and job outputs.
     const query = JSON.parse(a.run(["d1", "execute", names.database, "--json", "--command",
