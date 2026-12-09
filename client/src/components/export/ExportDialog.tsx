@@ -419,6 +419,7 @@ const OPTION_LABELS = {
   lods: { label: "LODs", choices: [["", "Every saved LOD"], ["lod0", "LOD0 only"], ["lod0-2", "LOD0 to LOD2"]] },
   planScale: { label: "Plan scale", choices: [["", "Pack default"], ["20", "1:20"], ["25", "1:25"], ["50", "1:50"], ["100", "1:100"], ["200", "1:200"]] },
   paper: { label: "Paper", choices: [["", "Smallest that fits"], ["A4", "A4"], ["A3", "A3"], ["A2", "A2"], ["A1", "A1"], ["A0", "A0"]] },
+  mvrHierarchy: { label: "Rig MVR", choices: [["", "Nested groups"], ["flat", "Flat (for BlenderDMX)"]] },
 } as const;
 const NUMERIC = new Set(["textureSize", "planScale"]);
 

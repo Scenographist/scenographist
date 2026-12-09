@@ -45,10 +45,11 @@ export interface PackOptions {
   collision?: boolean;
   planScale?: 20 | 25 | 50 | 100 | 200;
   paper?: "A4" | "A3" | "A2" | "A1" | "A0";
+  mvrHierarchy?: "nested" | "flat";
 }
 const PACK_OPTION_KEYS: Record<PackKind, (keyof PackOptions)[]> = {
   previs: ["blockout", "visualOnly", "planScale", "paper"],
-  stage: ["blockout", "visualOnly", "planScale", "paper"],
+  stage: ["blockout", "visualOnly", "planScale", "paper", "mvrHierarchy"],
   engine: ["blockout", "visualOnly", "textureSize", "lods", "collision"],
   bim: ["blockout", "visualOnly"],
 };

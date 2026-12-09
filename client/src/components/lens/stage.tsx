@@ -74,7 +74,7 @@ export function hangFixture(bar: SceneObject, offset: number, type: FixtureParam
   });
 }
 
-type StageExport = "ground plan" | "section" | "rig MVR";
+type StageExport = "ground plan" | "section" | "rig MVR" | "flat rig MVR";
 export function StageLightPanel(props: PanelProps) {
   const { scene } = props;
   const { toast } = useToast();
@@ -85,6 +85,8 @@ export function StageLightPanel(props: PanelProps) {
     "ground plan": async () => download(await stagePlanPdf(scene), `${slug(scene)}-ground-plan.pdf`, "application/pdf"),
     section: async () => download(await stageSectionPdf(scene), `${slug(scene)}-section.pdf`, "application/pdf"),
     "rig MVR": () => download(rigMvr(scene), `${slug(scene)}-rig.mvr`, "application/zip"),
+    // Same poses without group nesting, for receivers such as BlenderDMX.
+    "flat rig MVR": () => download(rigMvr(scene, { hierarchy: "flat" }), `${slug(scene)}-rig-flat.mvr`, "application/zip"),
   };
   const run = async (name: StageExport) => {
     if (busy) return;
@@ -118,6 +120,15 @@ export function StageLightPanel(props: PanelProps) {
         </Button>
         <Button size="sm" variant="ghost" disabled={!!busy || !!mvrBlocked} onClick={() => void run("rig MVR")}>
           Rig MVR
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!!busy || !!mvrBlocked}
+          title="Same rig without group nesting, for receivers that do not compose nested groups (BlenderDMX)"
+          onClick={() => void run("flat rig MVR")}
+        >
+          Rig MVR (flat)
         </Button>
       </div>
       {busy && <p role="status" className="text-xs text-muted-foreground">Writing {busy}…</p>}

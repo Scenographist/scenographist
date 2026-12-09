@@ -163,6 +163,26 @@ export function gdtfFile(type: FixtureParams["type"], modes: string[], beamAngle
 }
 export interface MvrOptions {
   uuid?: () => string;
+  /**
+   * "nested" (default): each object sits in its parent's ChildList with a
+   * matrix local to that parent, as MVR intends. "flat": parent links are not
+   * written, so every fixture, position and group sits at the layer root with
+   * its world matrix, and each FocusPoint is a sibling of its fixture. Poses,
+   * UUIDs and patch are the same. For receivers that do not compose nested
+   * GroupObject transforms or resolve FocusPoints across ChildLists, such as
+   * BlenderDMX 2.3.2 (docs/receiving-tools.md).
+   */
+  hierarchy?: MvrHierarchy;
+}
+export const MVR_HIERARCHIES = ["nested", "flat"] as const;
+export type MvrHierarchy = (typeof MVR_HIERARCHIES)[number];
+/**
+ * The scene a flat rig is written from: the same world-space objects with no
+ * parent links. Studio stores world transforms (parentId only organises), so
+ * every pose is unchanged.
+ */
+export function flatRigScene(scene: Scene): Scene {
+  return { ...scene, objects: scene.objects.map((o) => (o.parentId === null ? o : { ...o, parentId: null })) };
 }
 export class MvrValidationError extends Error {}
 
@@ -328,6 +348,12 @@ export function generalSceneDescription(scene: Scene, uuid?: () => string) {
  * silently change another's optical description. Fixture transforms/UUIDs are
  * source identities; GDTF identities describe the generated profile content. */
 export function rigMvr(scene: Scene, options: MvrOptions = {}) {
+  if (options.hierarchy === "flat") {
+    // Reject what a nested export would reject (missing parents, cycles)
+    // before the links are dropped.
+    inspectRig(scene);
+    scene = flatRigScene(scene);
+  }
   const { fixtures } = inspectRig(scene);
   const files: Record<string, Uint8Array> = { "GeneralSceneDescription.xml": strToU8(generalSceneDescription(scene, options.uuid)) };
   for (const f of fixtures) {
