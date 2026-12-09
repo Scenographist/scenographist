@@ -353,7 +353,7 @@ export default function DrawPage() {
       </div>
 
       <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
-        <div className="w-14 border-r flex flex-col items-center py-3 gap-1 shrink-0 overflow-y-auto">
+        <div data-testid="draw-tool-rail" className="w-14 border-r flex flex-col items-center py-3 gap-1 shrink-0 overflow-y-auto [&_button]:shrink-0">
           {tools.map((t) => (
             <Tooltip key={t.id}>
               <TooltipTrigger asChild>
