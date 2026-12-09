@@ -217,3 +217,33 @@ it("keeps outliner row names equal to their visible text and dots free of prohib
   });
   expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" | ")}`)).toEqual([]);
 });
+
+// #139: in jsdom axe-core reports label-content-name-mismatch as "incomplete"
+// (it cannot compute visible text without layout), so the axe assertion above
+// cannot fail here. This compares each row's accessible name with the text it
+// shows directly, for every Dress state and for a part row.
+it("announces every outliner row, part rows included, by the text it shows", () => {
+  const part = {
+    ...object("leg", "stool"), kind: "part", name: "part-1",
+    params: { name: "Front leg", meshRef: 0, source: "manual", confidence: null, hidden: false, materialId: null },
+  } as SceneObject;
+  const jobs = [
+    job("j1", "bar", { status: "running", progress: 40 }),
+    job("j2", "table", { status: "failed", error: "Provider timed out" }),
+    job("j3", "lamp", { assetKey: "users/u/lamp.glb" }),
+  ];
+  render(
+    <Outliner scene={{ ...dressScene, objects: [...dressScene.objects, part] }} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Dress" jobs={jobs} />,
+  );
+  const rows = screen.getAllByRole("treeitem").map((item) => item.querySelector("button[aria-label]:not([aria-label^='Collapse']):not([aria-label^='Expand'])")!);
+  const pairs = rows.map((button) => [
+    button.getAttribute("aria-label"),
+    [...button.querySelectorAll("span")].map((s) => s.textContent?.trim()).filter(Boolean).join(" · "),
+  ]);
+  for (const [name, shown] of pairs) expect(name).toBe(shown);
+  expect(pairs.map(([name]) => name)).toEqual(expect.arrayContaining([
+    "Bar counter · generating 40%", "Table · failed", "Lamp · candidates ready", "Front leg",
+  ]));
+  expect(screen.getByRole("button", { name: "Hide Front leg" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Lock Front leg" })).toBeTruthy();
+});
