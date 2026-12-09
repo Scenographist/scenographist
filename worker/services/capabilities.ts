@@ -272,7 +272,35 @@ export interface AdminCapabilities {
    */
   providerRunsRead: boolean;
   /** Admin detail: setting and binding names only, never values. */
-  capabilities: CapabilityDetail[];
+  capabilities: AdminCapability[];
+  /**
+   * Billing rows only. "available" means the settings are present; whether
+   * Stripe has ever reached this deployment is told apart by `verifiedAt`.
+   * False when the event ledger could not be read (then `verifiedAt` is absent).
+   */
+  billingEvidenceRead: boolean;
+  /** Available capabilities with no verification on record (billing only). */
+  unverified: string[];
+}
+
+/**
+ * A capability with, for billing, the newest evidence that it worked here:
+ * a signed Stripe event this deployment verified and acted on (#199 ledger,
+ * kept STRIPE_EVENT_RETENTION_DAYS). Null: none on record. Absent: not tracked.
+ */
+export type AdminCapability = CapabilityDetail & { verifiedAt?: string | null };
+
+/** Days the Stripe event ledger keeps receipts (routes/billing.ts). */
+export const BILLING_EVIDENCE_DAYS = 30;
+
+/** Newest verified Stripe events: any type (webhook), and completed checkouts. */
+async function billingEvidence(env: Env): Promise<{ webhook: string | null; checkout: string | null }> {
+  const row = await env.DB.prepare(
+    `SELECT MAX(processed_at) AS webhook,
+            MAX(CASE WHEN type = 'checkout.session.completed' THEN processed_at END) AS checkout
+       FROM stripe_events`,
+  ).first<{ webhook: string | null; checkout: string | null }>();
+  return { webhook: row?.webhook ?? null, checkout: row?.checkout ?? null };
 }
 
 /**
@@ -296,6 +324,17 @@ export async function adminCapabilitySection(
     console.error("Capability inventory: provider runs unreadable:", (err as Error)?.message ?? "unknown");
   }
   const inv = evaluateCapabilities(env, runs, at);
+  let evidence: { webhook: string | null; checkout: string | null } | null = null;
+  try {
+    evidence = await billingEvidence(env);
+  } catch (err) {
+    console.error("Capability inventory: billing evidence unreadable:", (err as Error)?.message ?? "unknown");
+  }
+  const capabilities: AdminCapability[] = inv.capabilities.map((c) => {
+    if (!evidence || c.area !== "billing") return c;
+    return { ...c, verifiedAt: c.id === "billing.checkout" ? evidence.checkout : evidence.webhook };
+  });
+  const unverified = capabilities.filter((c) => c.state === "available" && c.verifiedAt === null).map((c) => c.id);
   const counts: Record<CapabilityState, number> = { available: 0, disabled: 0, unconfigured: 0, unavailable: 0 };
   for (const c of inv.capabilities) counts[c.state]++;
   const reasons = [
@@ -305,7 +344,7 @@ export async function adminCapabilitySection(
   ].filter((r): r is string => r !== null);
   const newest = runs.reduce<string | null>((max, r) => (max === null || r.finishedAt > max ? r.finishedAt : max), null);
   return {
-    data: { ...inv, counts, providerRunsRead },
+    data: { ...inv, capabilities, counts, providerRunsRead, billingEvidenceRead: evidence !== null, unverified },
     degraded: reasons.length ? reasons.join("; ") : null,
     sourceAsOf: newest,
   };
