@@ -287,6 +287,9 @@ describe("MCP scene tools", () => {
     });
     expect(body.result!.isError).toBe(true);
     expect(body.result!.structuredContent.details.conflict).toEqual([{ objectId: "truss", objectName: "Ring truss" }]);
+    // #142: the refusal names the current revision to re-read from.
+    expect(body.result!.structuredContent.details).toMatchObject({ baseRevision: base, currentRevision: mid.revision });
+    expect(body.result!.structuredContent.error ?? JSON.stringify(body.result)).toContain(`revision ${mid.revision}`);
     expect(await sceneJson(user)).toEqual(mid);
     const state = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
     const blender = state.clients.find((c: any) => c.kind === "blender");
@@ -302,6 +305,20 @@ describe("MCP scene tools", () => {
     expect(ok.result!.structuredContent.applied).toBe(true);
     const cleared = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
     expect(cleared.clients.find((c: any) => c.kind === "blender").conflicts).toEqual([]);
+  });
+});
+
+describe("stale and future revisions (#142)", () => {
+  it("refuses a baseRevision ahead of the scene with the current revision", async () => {
+    const current = (await sceneJson(user)).revision;
+    const body = await call(token, "submit_ops", {
+      sceneId,
+      baseRevision: current + 5,
+      calls: [{ tool: "set material", input: { id: "riser", material: "black serge" } }],
+    });
+    expect(body.result!.isError).toBe(true);
+    expect(body.result!.structuredContent.details).toMatchObject({ status: 409, baseRevision: current + 5, currentRevision: current });
+    expect((await sceneJson(user)).revision).toBe(current);
   });
 });
 

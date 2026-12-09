@@ -388,7 +388,14 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
     checkSceneScope(caller, sceneId);
     const calls = parseCalls(args.calls);
     const scene = await readScene(caller, sceneId);
-    if (baseRevision > scene.revision) throw new ToolError("baseRevision is ahead of the scene", { status: 409 });
+    // Both refusals carry the scene's current revision (#142), so a client can
+    // re-read changes_since from it instead of guessing.
+    if (baseRevision > scene.revision)
+      throw new ToolError(`baseRevision ${baseRevision} is ahead of the scene, which is at revision ${scene.revision}`, {
+        status: 409,
+        baseRevision,
+        currentRevision: scene.revision,
+      });
     const touched = [...new Set(calls.map((c) => callTarget(c.input)).filter((v): v is string => !!v))];
     const conflicts: { objectId: string; objectName: string }[] = [];
     if (baseRevision < scene.revision)
@@ -402,8 +409,8 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
       await touchLink(caller, sceneId, baseRevision);
       await setConflicts(caller, sceneId, conflicts);
       throw new ToolError(
-        `Conflict: ${conflicts.map((c) => c.objectName).join(", ")} changed in the scene since revision ${baseRevision}. Nothing was applied.`,
-        { status: 409, conflict: conflicts },
+        `Conflict: ${conflicts.map((c) => c.objectName).join(", ")} changed in the scene since revision ${baseRevision}. The scene is at revision ${scene.revision}. Nothing was applied.`,
+        { status: 409, conflict: conflicts, baseRevision, currentRevision: scene.revision },
       );
     }
     // Untouched objects may have changed; the #11 service re-plans against
