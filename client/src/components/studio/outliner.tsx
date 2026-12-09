@@ -177,6 +177,8 @@ export function Outliner({
                     <span className="truncate">
                       {name}
                     </span>
+                    {/* A flex gap separates pixels, but not the label's DOM words. */}
+                    {stateLabel && " "}
                     {stateLabel && (
                       <span
                         className={`shrink-0 text-[10px] ${state?.kind === "failed" ? "text-destructive" : "text-primary"}`}
