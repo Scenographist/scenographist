@@ -37,6 +37,8 @@ import { isSuperAdmin } from "@/components/admin/api";
 const Studio = lazy(() => import("@/pages/studio"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
+// Development-only #156 field-mode prototype; not shipped until #158 is signed off.
+const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
 const ReviewPage = lazy(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazy(() => import("@/pages/admin"));
@@ -257,6 +259,14 @@ function AppContent() {
   }
 
   // The gallery needs no account: it renders only shared components.
+  if (FieldModePrototype && /^\/dev\/field-mode\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <FieldModePrototype />
+      </Suspense>
+    );
+  }
+
   if (GalleryPage && /^\/dev\/gallery\/?$/.test(location)) {
     return (
       <Suspense fallback={null}>

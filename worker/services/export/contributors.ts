@@ -28,7 +28,7 @@ import { writeDxf } from "./dxf";
 import { collisionFidelity, colliderName, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
-import { rigMvr } from "../../../shared/export/mvr";
+import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
 import { sectionCut } from "../../../shared/lens/arch/plan";
 import { colliders } from "../../../shared/lens/games/collision";
@@ -47,7 +47,7 @@ type FileSpec = {
   when?: (scene: Scene) => boolean;
   write: (scene: Scene, extra: unknown) => Uint8Array | string;
   /** Planned size when write is not deterministic (default: write and measure). */
-  size?: (scene: Scene) => number;
+  size?: (scene: Scene, extra: unknown) => number;
   fidelity?: (scene: Scene) => Fidelity;
 };
 
@@ -63,7 +63,7 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
         .map((f) => ({
           path: f.path,
           writer: id,
-          estimatedBytes: f.size ? f.size(scene) : size(f.write(scene, extra)),
+          estimatedBytes: f.size ? f.size(scene, extra) : size(f.write(scene, extra)),
           fidelity: (f.fidelity ?? ((s: Scene) => fidelityOf(drawnObjects(s))))(scene),
         })),
     write: async (path, scene, extra) => {
@@ -243,15 +243,23 @@ pureAsync("stage-drawings", ["stage"], [
 // (same length; deflate may differ by a few bytes).
 let planUuidN = 0;
 const planUuid = () => `00000000-0000-4000-8000-${(planUuidN++).toString(16).toUpperCase().padStart(12, "0")}`;
-pure("stage-mvr", ["stage"], [
-  {
-    path: "stage/rig.mvr",
-    when: (s) => s.objects.some((o) => o.kind === "fixture" && o.visible),
-    write: (s) => rigMvr(s),
-    size: (s) => rigMvr(s, { uuid: planUuid }).byteLength,
-    fidelity: () => "visual_only",
-  },
-]);
+// The rig's structure comes from the package options (#144): load runs with
+// them at plan and at write time.
+const mvrHierarchy = (extra: unknown) => (extra as { hierarchy?: MvrHierarchy } | undefined)?.hierarchy;
+pure(
+  "stage-mvr",
+  ["stage"],
+  [
+    {
+      path: "stage/rig.mvr",
+      when: (s) => s.objects.some((o) => o.kind === "fixture" && o.visible),
+      write: (s, extra) => rigMvr(s, { hierarchy: mvrHierarchy(extra) }),
+      size: (s, extra) => rigMvr(s, { uuid: planUuid, hierarchy: mvrHierarchy(extra) }).byteLength,
+      fidelity: () => "visual_only",
+    },
+  ],
+  async (ctx) => ({ hierarchy: packOptions(ctx.options).mvrHierarchy }),
+);
 pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);
 
 // ---- BIM ----

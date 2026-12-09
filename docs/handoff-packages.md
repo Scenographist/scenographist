@@ -40,6 +40,7 @@ one changes and sends only the options that are set.
 | `collision` | engine | `false` (default written) | Leaves `engine/collision.glb` out; the manifest's `collision` entries are null. |
 | `planScale` | stage, previs | `20`, `25`, `50`, `100`, `200` | Scale of the ground plan and section (default 1:50) or camera plan (default 1:100). |
 | `paper` | stage, previs | `A4` to `A0` | Smallest sheet for those drawings; a drawing that does not fit is drawn on the next sheet that does, with a plan warning naming it. |
+| `mvrHierarchy` | stage | `nested` (default), `flat` | Structure of `stage/rig.mvr`. `flat` writes every fixture, position and group at the layer root with its world matrix, so each FocusPoint is a sibling of its fixture; poses, UUIDs and patch are unchanged. For receivers that do not compose nested group transforms, such as BlenderDMX 2.3.2 (#144, `docs/receiving-tools.md`). The plan warns when it is set. The lighting lens has the same choice as **Rig MVR (flat)**. |
 
 Options are applied to the frozen snapshot both when planning and when each
 file is written (`worker/services/export/options.ts`). They can only remove

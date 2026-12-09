@@ -11,6 +11,7 @@ import type { Scene } from "../../../shared/scene";
 import { gamesSettings } from "../../../shared/lens/games/schema";
 import { layout, type Shape } from "../../../shared/export/drawing";
 import { filmPlanShapes, stagePlanShapes, stageSectionShapes } from "../../../shared/export/plans";
+import { MVR_HIERARCHIES } from "../../../shared/export/mvr";
 
 export const PLAN_SCALES = [20, 25, 50, 100, 200] as const;
 export const PAPER_SIZES = ["A4", "A3", "A2", "A1", "A0"] as const;
@@ -32,6 +33,8 @@ export const packOptionFields = {
   planScale: z.literal(PLAN_SCALES).optional(),
   /** Smallest ISO sheet for the plan PDFs; a larger one is used when the drawing does not fit. */
   paper: z.enum(PAPER_SIZES).optional(),
+  /** Rig MVR structure: nested groups (default) or flat, for receivers that do not compose nested group transforms. */
+  mvrHierarchy: z.enum(MVR_HIERARCHIES).optional(),
 };
 
 const packOptionsSchema = z.object(packOptionFields);
@@ -92,6 +95,10 @@ export function optionWarnings(kind: string, options: Record<string, unknown> | 
   if (kind === "engine" && o.textureSize)
     out.push(
       `Textures stay embedded in each generated GLB at their source size; ${o.textureSize} px is recorded in engine/manifest.json as the import limit, not applied.`,
+    );
+  if (kind === "stage" && o.mvrHierarchy === "flat")
+    out.push(
+      "Rig MVR is flat: every fixture and position is written at the layer root with its world transform, so group nesting is not kept. Poses, UUIDs and patch are unchanged.",
     );
   if (o.paper && (kind === "stage" || kind === "previs")) {
     const drawings: [string, Shape[], number][] =

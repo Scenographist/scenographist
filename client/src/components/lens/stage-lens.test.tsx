@@ -6,6 +6,8 @@ import type { FixtureParams } from "@shared/lens/stage/schema";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { accept, base, mount, obj, stubSvgGeometry } from "./lens-test-utils";
 import { hangFixture } from "./stage";
+import { rigMvr } from "@shared/export/mvr";
+import { strFromU8, unzipSync } from "fflate";
 
 const plans = vi.hoisted(() => ({ plan: null as null | (() => Promise<Uint8Array>) }));
 vi.mock("@shared/export/plans", async (importOriginal) => {
@@ -48,6 +50,7 @@ it("stage: overlapping and duplicate patches are flagged on their rows and block
   expect(screen.getByLabelText("DMX address of Profile 2").getAttribute("aria-invalid")).toBe("true");
   expect(screen.getByTestId("patch-problems").textContent).toMatch(/^4 patch problems/);
   expect((screen.getByText("Rig MVR").closest("button") as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText("Rig MVR (flat)").closest("button") as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByTestId("mvr-blocked").textContent).toContain("4 patch problems on 2 fixtures");
   cleanup();
   mount(rig([{ channel: 1, address: 1 }, { channel: 2, address: 2 }]), "Light");
@@ -55,11 +58,13 @@ it("stage: overlapping and duplicate patches are flagged on their rows and block
   expect(screen.queryByTestId("mvr-blocked")).toBeNull();
   expect(screen.getByLabelText("Channel of Profile 1").getAttribute("aria-invalid")).toBeNull();
   expect((screen.getByText("Rig MVR").closest("button") as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByText("Rig MVR (flat)").closest("button") as HTMLButtonElement).disabled).toBe(false);
 });
 
 it("stage: with no fixtures the reason MVR is unavailable is visible", () => {
   mount(base("stage"), "Light");
   expect((screen.getByText("Rig MVR").closest("button") as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText("Rig MVR (flat)").closest("button") as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByTestId("mvr-blocked").textContent).toMatch(/^No fixtures in the scene/);
 });
 
@@ -69,7 +74,7 @@ it("stage: an export shows its writing status, keeps a failure inline and retrie
   const m = mount(rig([{}]), "Light");
   fireEvent.click(screen.getByText("Ground plan PDF"));
   expect(screen.getByRole("status").textContent).toBe("Writing ground plan…");
-  for (const name of ["Ground plan PDF", "Section PDF", "Rig MVR"]) expect((screen.getByText(name).closest("button") as HTMLButtonElement).disabled).toBe(true);
+  for (const name of ["Ground plan PDF", "Section PDF", "Rig MVR", "Rig MVR (flat)"]) expect((screen.getByText(name).closest("button") as HTMLButtonElement).disabled).toBe(true);
   await act(async () => finish(new Uint8Array([1])));
   expect(screen.queryByRole("status")).toBeNull();
   expect((screen.getByText("Ground plan PDF").closest("button") as HTMLButtonElement).disabled).toBe(false);
@@ -136,4 +141,33 @@ it("stage: the heat map switches between the acting area and the wings", async (
   expect(screen.getByTestId("heat-legend").textContent).toContain("0% of the wings seen");
   expect(screen.getByTestId("wings-summary").textContent).toBe("6 of 6 seats see into the wings.");
   expect(screen.getAllByRole("button", { name: /^A A1/ })[0].getAttribute("aria-label")).toMatch(/sees \d+% of the wings/);
+});
+
+it("stage: Rig MVR (flat) downloads the same rig without group nesting (#144)", async () => {
+  // Parent the fixtures to their bar so the nested file really nests them.
+  const hung = rig([{}, { channel: 2, address: 2 }]);
+  const scene = { ...hung, objects: hung.objects.map((o) => (o.kind === "fixture" ? { ...o, parentId: "lx1" } : o)) };
+  const blobs: Blob[] = [];
+  const names: string[] = [];
+  (URL.createObjectURL as ReturnType<typeof vi.fn>).mockImplementation((b: Blob) => (blobs.push(b), "blob:x"));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    names.push(this.download);
+  });
+  try {
+    mount(scene, "Light");
+    fireEvent.click(screen.getByText("Rig MVR"));
+    await waitFor(() => expect((screen.getByText("Rig MVR (flat)").closest("button") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByText("Rig MVR (flat)"));
+    await waitFor(() => expect(names).toHaveLength(2));
+    expect(names[0]).toMatch(/-rig\.mvr$/);
+    expect(names[1]).toMatch(/-rig-flat\.mvr$/);
+    const xml = async (b: Blob) => strFromU8(unzipSync(new Uint8Array(await b.arrayBuffer()))["GeneralSceneDescription.xml"]);
+    const nested = await xml(blobs[0]), flat = await xml(blobs[1]);
+    const fixtureInGroup = /<GroupObject[^>]*>(?:(?!<\/GroupObject>)[\s\S])*<Fixture /;
+    expect(nested).toMatch(fixtureInGroup);
+    expect(flat).not.toMatch(fixtureInGroup);
+    expect(flat).toBe(strFromU8(unzipSync(rigMvr(scene, { hierarchy: "flat" }))["GeneralSceneDescription.xml"]));
+  } finally {
+    click.mockRestore();
+  }
 });
