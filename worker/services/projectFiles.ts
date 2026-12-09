@@ -4,6 +4,10 @@ import type { Env } from "../env";
 export const projectFilePrefix = (userId: string, projectId: string) =>
   `users/${userId}/projects/${projectId}/files/`;
 
+/** R2 key of a project's brief draft (#134), outside the Files listing. */
+export const briefDraftKey = (userId: string, projectId: string) =>
+  `users/${userId}/projects/${projectId}/brief-draft.json`;
+
 /** Remove every uploaded file of a project, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {
   let cursor: string | undefined;

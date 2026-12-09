@@ -384,6 +384,30 @@ describe("token access and project scope (#142)", () => {
   });
 });
 
+describe("Connect directory data (#141)", () => {
+  it("reports each token's last exchange and conflicts, and a revoke from the list blocks the next call", async () => {
+    const { id, token: tok } = await makeToken(user, "other", { sceneId });
+    const listed = async () =>
+      ((await (await requestAs(user, "/api/tokens")).json()) as { id: string; lastExchangeAt: string | null; conflictScenes: number }[]).find(
+        (t) => t.id === id,
+      )!;
+    expect(await listed()).toMatchObject({ lastExchangeAt: null, conflictScenes: 0 });
+    // One successful read.
+    const base = (await call(tok, "get_scene", { sceneId })).result!.structuredContent.revision;
+    expect((await listed()).lastExchangeAt).not.toBeNull();
+    // A refused stale write leaves a conflict on the scene.
+    await edit(user, sceneId, [{ type: "move", id: "truss", position: { x: 1, y: 9, z: 0 } }]);
+    await call(tok, "submit_ops", { sceneId, baseRevision: base, calls: [{ tool: "move", input: { id: "truss", position: { x: 2, y: 9, z: 0 } } }] });
+    expect((await listed()).conflictScenes).toBe(1);
+    // Another user never sees this token.
+    const theirs = (await (await requestAs(other, "/api/tokens")).json()) as { id: string }[];
+    expect(theirs.some((t) => t.id === id)).toBe(false);
+    // Revoke, as the directory does, then the token's next call fails.
+    expect((await requestAs(user, `/api/tokens/${id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await rpc(tok, "tools/list")).status).toBe(401);
+  });
+});
+
 describe("paid tools are two-step", () => {
   beforeEach(() => {
     (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";

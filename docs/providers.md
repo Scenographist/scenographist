@@ -55,13 +55,13 @@ Primary sources read 2026-12-08 (no longer inaccessible):
 | Field | Value |
 |---|---|
 | Use in product | Second mesh provider candidate. Issue #9 |
-| Primary sources | https://www.tripo3d.ai/terms, https://developers.tripo3d.ai/en/pricing, https://docs.tripo3d.ai/get-started/pricing.html (**not fetchable**). Official SDK read verbatim: PyPI `tripo3d` 1.0.1 (homepage github.com/Tripo-Developer/tripo-python-sdk) |
-| Date read | 2026-12-04 |
+| Primary sources | [Terms](https://www.tripo3d.ai/terms), [API pricing](https://developers.tripo3d.ai/en/pricing), [API billing](https://developers.tripo3d.ai/en/docs/billing), now retrievable. SDK paths below retain the existing implementation |
+| Date read | Owner confirmation 2026-12-04; public terms/pricing rechecked 2026-12-09 |
 | Plan / tier | API (pay-as-you-go credits) |
-| Deliver to users, commercial use | **Unanswered at source.** *Search excerpt* (pricing page): all paid plans include full commercial-use rights; free-plan IP belongs to Tripo. *Search excerpt* (terms): ownership of paid content "belongs to you or the person who lawfully holds the relevant intellectual property rights". No API-specific clause found |
-| Store in R2 and serve again | Unanswered |
-| Attribution | Free plan only (*search excerpt*) |
-| Price | *Search excerpt*, developers.tripo3d.ai: text-to-3D $0.10 untextured / $0.20 textured; image-to-3D $0.20 / $0.30. docs.tripo3d.ai: "$1.00 = 100 credits", text 10/20 credits, image 20/30. The P2 model is listed at $1.00 to $1.30. Not confirmed at source |
+| Deliver to users, commercial use | Current §5.2.2 permits commercial exploitation and redistribution of Paid Content, including paid entitlements, subject to the agreement and third-party rights. §5.2 also covers automated workflows. Verify applicability to the owner's API account/order form; the existing owner confirmation is preserved, not renewed or accepted on their behalf |
+| Store in R2 and serve again | Paid Content rights include copying/distribution under the applicable agreement. Owner must confirm input rights and API account/data policy; free outputs must not be assumed private |
+| Attribution | Current §3.2 requires retaining AI identifiers; §5.2.1 does not add a free-output attribution requirement. Follow the applicable agreement rather than the old search excerpt |
+| Price | Official H3.1 text-to-3D $0.10 untextured / $0.20 standard texture; image-to-3D $0.20 / $0.30. Basic segmentation $0.40. Billing retains 1 provider credit = $0.01. H3.5 is separately priced preview functionality; the existing adapter is not upgraded by this documentation |
 | API shape | See "Second mesh provider: Tripo API v3" below |
 | Status | **confirmed** by the product owner on 2026-12-04: commercial use of output for subscribers is allowed. The terms were not read at source from the build container; keep the owner's confirmation on file |
 
@@ -225,7 +225,7 @@ remains unconfirmed, and actual GPU build/inference is still outstanding.
 
 | Candidate | Licence (read at the repository's licence file) | Usable? |
 |---|---|---|
-| **Tripo `/v3/mesh/segment`** | Tripo terms (owner-confirmed row above) | **Yes, chosen.** Segments any GLB we upload, returns named part meshes. Price unknown (see Tripo) |
+| **Tripo `/v3/mesh/segment`** | Tripo terms (owner-confirmed row above) | **Chosen.** Basic provider charge verified at $0.40/task; product quote and real-task validation still gated (see Tripo) |
 | PartField (NVIDIA) | NVIDIA licence, non-commercial | No |
 | PartPacker (NVIDIA) | NVIDIA licence, non-commercial | No |
 | SAMesh | No licence file | No (no grant) |
@@ -278,6 +278,12 @@ permission, verified account rate/quote or credentials. No live requests.
 Keep Zoo gated until the owner selects the architecture, confirms downstream
 product use and data terms, supplies credentials and establishes a rate plus a
 bounded preflight quote for the complete copilot/engine workflow.
+
+The [9 December decision table](provider-decisions-2026-12-09.md) records a
+pricing retrieval discrepancy: one scrape displayed `$0.0083/s`, but a fresh
+direct HTTP response and another reading displayed no numeric rate. Do not
+promote that value to a verified account quote. It also distinguishes the
+documented CLI KCL-to-STEP path from an unverified engine command payload.
 
 ## Workers AI models
 

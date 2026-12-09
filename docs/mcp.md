@@ -140,6 +140,62 @@ Session-cookie routes only (a bearer token cannot mint another token):
 
 A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.
 
+## Delegated OAuth (#142, migration `0019_mcp_oauth.sql`)
+
+Clients that cannot take a pasted header (claude.ai connectors, Claude Code's
+`/mcp` sign-in) follow the
+[2026-07-28 authorization profile](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
+The supported flow is the minimum the profile requires:
+
+- **Discovery.** An unauthenticated call to `/api/mcp` gets 401 with
+  `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="scenes:read"`
+  (with `error="invalid_token"` when a token was sent). Protected resource
+  metadata (RFC 9728) is served at that path and at the root well-known path;
+  authorization server metadata (RFC 8414) at
+  `/.well-known/oauth-authorization-server`. The Worker is both the resource and
+  the authorization server; the issuer and resource use `PUBLIC_ORIGIN` when
+  it is an https origin, otherwise the request origin. `wrangler.toml` runs the
+  Worker first for these paths.
+- **Clients.** Client ID Metadata Documents: the `client_id` is an https URL
+  with a path; its document is fetched (5 s, no redirects, 16 KB) and must
+  name the same `client_id`, list the redirect URI and be a public client.
+  Dynamic Client Registration (`POST /api/oauth/register`, deprecated in the
+  profile) is accepted for older clients, public clients only. Redirect URIs
+  are https or loopback http; loopback matches on any port.
+- **Authorization code + PKCE S256 only.** `GET /api/oauth/authorize` needs
+  `resource` equal to `<origin>/api/mcp` (RFC 8707), a 43-character S256
+  challenge and a known scope. An untrusted client or redirect gets an error
+  page and is never redirected to; other errors return to the client with
+  `iss` (RFC 9207). A signed-out user signs in and comes back through
+  `/api/oauth/resume` (a cookie holding only the query, redirected only to the
+  authorize path). The consent page names the client and the redirect host,
+  and lets the user pick All my projects or one project, and narrow
+  write to read. The form post must come from the app's own origin.
+- **Scopes.** `scenes:read` maps to a read grant (the four read tools);
+  `scenes:write` to a write grant. An OAuth read token calling an editing tool
+  gets HTTP 403 with `error="insufficient_scope", scope="scenes:read scenes:write"`.
+  `offline_access` is ignored; there is no other scope, and nothing maps to
+  admin or account routes.
+- **Tokens.** `POST /api/oauth/token` (`authorization_code`, `refresh_token`).
+  The access token (`sgo_…`) lives one hour, the refresh token (`sgr_…`) 30
+  days and rotates on every use. A grant is one `api_tokens` row (label = the
+  client's name, `client_kind` other, `allow_spending` 0, `expires_at`, client
+  and resource) whose hash is replaced on refresh, so the previous access
+  token stops working. Bearer checking, project/scene scope, Connect listing,
+  `DELETE /api/tokens/:id` and the rule that a bearer token works on
+  `/api/mcp` only are therefore the same code as for app tokens. OAuth grants
+  never allow spending, so paid tools stay proposals.
+- **Lifecycle.** A replayed authorization code revokes the grant it produced;
+  a reused refresh token revokes its grant; `POST /api/oauth/revoke`
+  (RFC 7009) and revoking in Connect end both tokens at once; an expired or
+  wrong-resource token is a 401 `invalid_token`.
+- **Audit.** `oauth_audit` keeps event (`authorize`, `token`, `refresh`,
+  `revoke`, `access`), outcome (`granted`/`refused`), a reason code, and the
+  user, client and grant ids. It never stores a token, code, verifier or state.
+
+`worker/test/mcp-oauth.test.ts` covers this with synthetic users and a stubbed
+client metadata document.
+
 ## Link state
 
 `GET /api/live-links?sceneId=` (session cookie) returns one row per client kind
@@ -159,20 +215,13 @@ sent that were refused as conflicts.
 `RL_MCP` (120 requests / 60 s per user) applies to `/api/mcp`, which is exempt
 from `RL_DEFAULT`; exhausting it does not affect the browser session's budget.
 
-## Current specification boundary (2026-12-08 audit)
+## Current specification boundary (updated 2026-12-09)
 
-The implementation explicitly negotiates 2025-06-18/2025-03-26. It is not a claim
-of full [2026-07-28 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-or [authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
-conformance. The newer specification revises streaming/cancellation/session
-behavior and requires OAuth protected-resource discovery when its authorization
-profile is implemented. Dynamic client registration is now deprecated in favor
-of client metadata documents; it is not the only current discovery option.
-The current static app-token endpoint remains useful for configured-header
-clients, with tests for owner isolation/revocation/cost-before-apply/conflicts.
-Native remote connectors needing OAuth discovery remain an engineering follow-up
-plus receiving-client verification; no installed Blender/Unreal/Unity/Claude
-connection is claimed from an HTTP fixture test.
+The transport still negotiates 2025-06-18/2025-03-26 and is not a claim of full
+[2026-07-28 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+conformance. Authorization follows the 2026-07-28 profile as described above,
+alongside the static app tokens for configured-header clients. No installed
+Blender/Unreal/Unity or claude.ai connection is claimed from an HTTP fixture test.
 
 ## Claude Code client check (#142, local, 2026-12-09)
 
@@ -201,6 +250,15 @@ Not shown here, and still required by #142's first acceptance item: a
 `get_scene`. That needs a signed-in Claude Code with model access, so it is
 left to the owner (steps in the issue). Nothing here is evidence for
 claude.ai connectors (OAuth), production, Blender, Unreal or Unity.
+
+OAuth discovery, same client, same day (branch `s01/142-oauth`): with no
+header configured (`claude mcp add --transport http scn http://127.0.0.1:8799/api/mcp`,
+isolated config directory), `claude mcp get` sent `POST /api/mcp` (401 with the
+challenge), fetched `/.well-known/oauth-protected-resource/api/mcp` and
+`/.well-known/oauth-authorization-server` (both 200) and reported
+"Needs authentication". Completing the browser consent and a model-driven
+`list_scenes` through the OAuth grant needs an interactive, signed-in Claude
+Code session (`/mcp` → Authenticate), so it is left to the owner.
 
 ## Browser evidence for activity and synchronization
 
