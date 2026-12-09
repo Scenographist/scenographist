@@ -15,7 +15,13 @@ import {
   type ShowcaseItem,
 } from "./landing-content";
 
-import { priceForTier, productForTier, type StripeProduct } from "@/lib/plan-checkout";
+import {
+  BILLING_UNAVAILABLE_MESSAGE,
+  isBillingUnavailable,
+  priceForTier,
+  productForTier,
+  type StripeProduct,
+} from "@/lib/plan-checkout";
 
 export interface PlanCard {
   tier: PlanTier;
@@ -134,7 +140,7 @@ function WorkGrid({ items }: { items: ShowcaseItem[] }) {
 }
 
 function Plans() {
-  const { data, isLoading, isError } = useQuery<{ data: StripeProduct[] }>({
+  const { data, isLoading, isError, error } = useQuery<{ data: StripeProduct[] }>({
     queryKey: ["/api/stripe/products"],
     retry: false,
     staleTime: 5 * 60 * 1000,
@@ -153,7 +159,9 @@ function Plans() {
       </h2>
       {isError && (
         <p className="m-0 text-[12.5px] text-muted-foreground" role="status">
-          Prices could not be loaded. Plans are shown without a price.
+          {isBillingUnavailable(error)
+            ? BILLING_UNAVAILABLE_MESSAGE
+            : "Prices could not be loaded. Plans are shown without a price."}
         </p>
       )}
       <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">

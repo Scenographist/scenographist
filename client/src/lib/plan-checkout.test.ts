@@ -12,6 +12,7 @@ import {
   planIntentFromSearch,
   priceForTier,
   rememberPlanIntent,
+  isBillingUnavailable,
   runPlanAction,
   takePlanIntent,
   type StripeProduct,
@@ -124,7 +125,10 @@ it("posts checkout or portal requests and leaves for the returned Stripe page", 
 
 it("fails instead of leaving when the server refuses or returns no page", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ message: "Stripe is not configured" }, { status: 503 })));
-  await expect(runPlanAction({ kind: "checkout", priceId: "p" }, vi.fn())).rejects.toThrow();
+  const refused = await runPlanAction({ kind: "checkout", priceId: "p" }, vi.fn()).catch((e: unknown) => e);
+  expect(isBillingUnavailable(refused)).toBe(true);
+  expect(isBillingUnavailable(new Error("500: boom"))).toBe(false);
+  expect(isBillingUnavailable("503: not an error")).toBe(false);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
   const go = vi.fn();
   await expect(runPlanAction({ kind: "portal" }, go)).rejects.toThrow(/did not return/);

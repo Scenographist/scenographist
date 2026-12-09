@@ -184,7 +184,15 @@ it("shows Price unavailable when billing is not configured", async () => {
   withClient(<LandingPage />);
   const concept = await screen.findByTestId("plan-concept");
   expect(within(concept).getByText("Price unavailable")).toBeTruthy();
-  expect(screen.getByText(/Prices could not be loaded/)).toBeTruthy();
+  expect(screen.getByText(/Payment is unavailable: billing is not set up yet/)).toBeTruthy();
+  expect(screen.queryByText(/Prices could not be loaded/)).toBeNull();
+});
+
+it("keeps the generic notice when prices fail for another reason", async () => {
+  serve({ "/api/stripe/products": { status: 500, body: { error: "boom" } } });
+  withClient(<LandingPage />);
+  expect(await screen.findByText(/Prices could not be loaded/)).toBeTruthy();
+  expect(screen.queryByText(/Payment is unavailable/)).toBeNull();
 });
 
 it("shows Price unavailable for a tier with no active monthly price", () => {

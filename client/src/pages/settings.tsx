@@ -50,7 +50,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 import {
+  BILLING_UNAVAILABLE_MESSAGE,
   currentTier,
+  isBillingUnavailable,
   planAction,
   planActionMessage,
   priceForTier,
@@ -256,6 +258,11 @@ export default function SettingsPage() {
                 <Shield className="h-5 w-5 text-muted-foreground" />
                 <Label className="text-base font-medium">Subscription Plans</Label>
               </div>
+              {isBillingUnavailable(products.error) && (
+                <p className="text-sm text-muted-foreground" role="status" data-testid="billing-unavailable">
+                  {BILLING_UNAVAILABLE_MESSAGE}
+                </p>
+              )}
               
               <div className="grid gap-4">
                 {plans.map((plan) => {
