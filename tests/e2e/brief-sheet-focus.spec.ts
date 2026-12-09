@@ -39,3 +39,54 @@ for (const width of [1280, 390]) {
     await expect(brief).toHaveValue(`${text} and two benches`);
   });
 }
+
+// #134: Escape while a reference upload is still in flight, then re-entry
+// with a different project. The reopened sheet belongs to the new project
+// only: no stale upload status or reference, and the late upload response
+// does not attach to it. Focus returns to the Brief both times.
+test('Escape during an in-flight upload, then re-entry with another project, shows only the new project', async ({ page, context }) => {
+  await fixtureOwner(context, 'brief-sheet-upload');
+  const project = async (title: string) => (await (await context.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json()).id as string;
+  const first = await project('Synthetic project A'), second = await project('Synthetic project B');
+  await page.goto('/dashboard');
+  const region = page.getByRole('region', { name: 'Brief' });
+  const brief = region.getByRole('textbox', { name: 'Brief' });
+  const dialog = page.getByRole('dialog', { name: 'New scene' });
+  const sheetProject = dialog.getByRole('combobox').first();
+  const inSheet = () => expect.poll(() => dialog.evaluate(d => d.contains(document.activeElement))).toBe(true);
+  await region.getByRole('combobox', { name: 'Project' }).selectOption(first);
+  await brief.focus();
+  await page.keyboard.type('Hall'); // fails the precheck at once: nothing is generated
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(sheetProject).toHaveValue(first);
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let uploads = 0;
+  await page.route('**/api/assets', async route => { uploads++; await held; await route.continue(); });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('synthetic in-flight reference')]);
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: png });
+  await expect(dialog.getByRole('status').filter({ hasText: 'Uploading images…' })).toBeVisible();
+  await inSheet();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(brief).toBeFocused();
+
+  await region.getByRole('combobox', { name: 'Project' }).selectOption(second);
+  await brief.focus();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(sheetProject).toHaveValue(second);
+  await expect(dialog.getByText('Uploading images…')).toHaveCount(0);
+  await expect(dialog.getByText('Reference images · 0/6')).toBeVisible();
+  await expect(dialog.locator('input[type=file]')).toBeEnabled();
+  release();
+  await expect.poll(() => uploads).toBe(1);
+  await page.waitForLoadState('networkidle');
+  await expect(dialog.getByText('Reference images · 0/6')).toBeVisible();
+  await expect(sheetProject).toHaveValue(second);
+  await inSheet();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(brief).toBeFocused();
+  await expect(brief).toHaveValue('Hall');
+});
