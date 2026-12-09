@@ -100,3 +100,56 @@ it('does not acknowledge an optimistic write and retains the draft after refusal
   expect(screen.getByRole('status').textContent).toBe('AV changes are not saved');
   expect(screen.getByRole('button', { name: 'Save AV setup' })).toHaveProperty('disabled', false);
 });
+it('shows a measured fit from independent hand values and removes it when the measurement basis changes', async () => {
+  // Hand values from the fixture coordinates alone (screen 4 x 2.25 m centred at
+  // (0, 2, 0) facing +Z, lens at (0, 2, 7) with ratio 1.5–2, viewer eye at (0, 1.2, 6)).
+  const hand = {
+    throwMin: (4 * 1.5).toFixed(3), throwMax: (4 * 2).toFixed(3), lensToPlane: (7 - 0).toFixed(3),
+    viewer: Math.hypot(6, 2 - 1.2).toFixed(3), span: (2 * Math.atan(2 / 6) * 180 / Math.PI).toFixed(3),
+  };
+  const seed = avScene(); seed.settings = applyOps(seed, [avOp(avSetup(seed))]).settings;
+  const snapshot = structuredClone(seed); // what a frozen take holds
+  let push!: (next: Scene) => void;
+  function Harness() {
+    const [scene, setScene] = useState(seed); push = setScene;
+    return <AvInspector scene={scene} selected={[]} onSelect={vi.fn()} disabled={false} onEdit={ops => setScene(s => ({ ...applyOps(s, ops), revision: s.revision + 1 }))} />;
+  }
+  render(<Harness />); fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  const row = (id: string) => screen.getByTestId(`av-${id}`).textContent!;
+  const measuredFit = () => {
+    expect((screen.getByLabelText('Screen width evidence') as HTMLSelectElement).value).toBe('measured');
+    expect((screen.getByLabelText('Lens throw ratio evidence') as HTMLSelectElement).value).toBe('measured');
+    expect(row('throwDistanceMinM')).toBe(`Throw distance, shortest · measured${hand.throwMin} m`);
+    expect(row('throwDistanceMaxM')).toContain(`· measured${hand.throwMax} m`);
+    expect(row('lensNormalDistanceM')).toContain(`· measured${hand.lensToPlane} m`);
+    expect(row('viewerDistanceM')).toContain(`· measured${hand.viewer} m`);
+    expect(row('viewerHorizontalSpanDeg')).toContain(`· measured${hand.span} degrees`);
+    expect(row('lensWithinThrowRange')).toMatch(/^Lens within throw range · measuredYes yes\/no/);
+    // An estimated ceiling stays assumed beside measured inputs.
+    expect(row('screenTopCeilingClearanceM')).toContain('· assumed');
+  };
+  measuredFit();
+  expect(screen.getByText(/Evidence source: saved/).textContent).toContain('saved');
+
+  // 1. The screen is resized in Studio after it was surveyed.
+  act(() => push({ ...applyOps(seed, [{ type: 'resize', id: 'screen', size: { width: 5, depth: .1, height: 2.25 } }]), revision: 2 }));
+  expect((screen.getByLabelText('Screen width evidence') as HTMLSelectElement).value).toBe('assumed');
+  expect(row('throwDistanceMinM')).toBe(`Throw distance, shortest · assumed${(5 * 1.5).toFixed(3)} m`);
+  expect(row('lensWithinThrowRange')).not.toContain('· measured');
+
+  // 2. Another client rebinds the projector through a raw settings write, keeping every claim.
+  act(() => push({ ...applyOps(seed, [avOp({ ...avOf(seed)!, lensObjectId: 'unknown-lens' })]), revision: 3 }));
+  expect(row('lensWithinThrowRange').startsWith('Lens within throw range · blockedBlocked: missing Lens throw ratio')).toBe(true);
+  expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Lens throw ratio');
+  expect(screen.getByRole('list', { name: 'Unresolved AV questions' }).textContent).toContain('Lens throw ratio (ratio) is missing');
+
+  // 3. A frozen take holding the surveyed state is restored: the measured fit returns unchanged.
+  act(() => push({ ...structuredClone(snapshot), revision: 4 }));
+  measuredFit();
+
+  // 4. An unsaved edit that changes the basis, then the dialog's own revert.
+  fireEvent.change(screen.getByLabelText('Lens minimum ratio'), { target: { value: '1.6' } });
+  expect(row('lensWithinThrowRange')).toContain('· assumed');
+  fireEvent.click(screen.getByRole('button', { name: 'Discard AV changes' }));
+  measuredFit();
+});

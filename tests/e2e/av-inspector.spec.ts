@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { fixtureOwner } from './fixture-auth';
-import { avObjects } from '../fixtures/experience/av';
+import { avObjects, avSetup } from '../fixtures/experience/av';
 import { experienceOp } from '../../shared/lens/experience/saved';
 import { savedPreset } from '../fixtures/experience/saved-preset';
 import { AV_KEY, type SavedAv } from '../../shared/lens/experience/av-scene';
@@ -105,5 +105,50 @@ test('links AV plan/elevation selection, hand-checked metres and missing lens ev
   await page.getByRole('button', { name: 'AV inspector · evidence and geometry', exact: true }).click();
   await expect(page.getByTestId('av-throwDistanceMinM')).toContainText(`19' 8 1/4"`);
   expect((await read()).settings[AV_KEY]).toEqual(canonical);
+  expect(errors).toEqual([]);
+});
+
+test('a measured fit survives reload, is withdrawn after a direct rebind and returns on take restore', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 'av-measured-take');
+  const api = context.request;
+  const project = await (await api.post('/api/projects', { data: { title: 'Synthetic measured AV fixture', category: 'stage-design', chatType: 'concept' } })).json();
+  const initial = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'AV measured take', bounds: { width: 20, depth: 20, height: 8 } } })).json() as Scene;
+  const read = async () => await (await api.get(`/api/scenes/${initial.id}`)).json() as Scene;
+  const ops = async (list: unknown[]) => {
+    const current = await read();
+    const response = await api.post(`/api/scenes/${initial.id}/ops`, { data: { baseRevision: current.revision, ops: list } });
+    expect(response.status()).toBe(200);
+  };
+  await ops([...avObjects().map(({ provenance, ...object }) => ({ type: 'add', object })), experienceOp(savedPreset(initial))]);
+  const measured = avSetup(await read()); // synthetic survey labels, not a real venue
+  await ops([{ type: 'set scene setting', key: AV_KEY, value: measured }]);
+  const take = await (await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Surveyed AV' } })).json() as { id: string };
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  const open = async () => {
+    await page.goto(`/studio/${initial.id}`);
+    await page.getByText('AV inspector · evidence and geometry', { exact: true }).click();
+  };
+  const fit = page.getByTestId('av-lensWithinThrowRange');
+  const expectMeasuredFit = async () => {
+    await expect(page.getByLabel('Screen width evidence', { exact: true })).toHaveValue('measured');
+    await expect(page.getByTestId('av-throwDistanceMinM')).toContainText(`· measured${(4 * 1.5).toFixed(3)} m`);
+    await expect(fit).toContainText('Lens within throw range · measuredYes');
+  };
+  await open(); await expectMeasuredFit();
+  await page.reload(); await page.getByText('AV inspector · evidence and geometry', { exact: true }).click();
+  await expectMeasuredFit();
+
+  // Another client (REST/MCP) rebinds the projector and keeps every claim in the payload.
+  await ops([{ type: 'set scene setting', key: AV_KEY, value: { ...measured, lensObjectId: 'unknown-lens' } }]);
+  await open();
+  await expect(fit).toContainText('Lens within throw range · blockedBlocked: missing Lens throw ratio');
+  await expect(fit).not.toContainText('Yes');
+  await expect(page.getByRole('list', { name: 'Unresolved AV questions', exact: true })).toContainText('Lens throw ratio (ratio) is missing');
+
+  // Restoring the frozen take brings back exactly the surveyed payload and its measured fit.
+  expect((await api.post(`/api/takes/${take.id}/restore`, { data: {} })).status()).toBe(200);
+  expect((await read()).settings[AV_KEY]).toEqual(measured);
+  await open(); await expectMeasuredFit();
   expect(errors).toEqual([]);
 });
