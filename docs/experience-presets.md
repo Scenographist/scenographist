@@ -124,12 +124,19 @@ lens or viewer geometry whose bound object has moved, is generated, or no longer
 exists. A lens that is no longer in the scene loses its throw-ratio evidence.
 Every missing or downgraded value adds a question to "Unresolved questions".
 
-**Not on main yet:** the saved AV scene binding (#201, `lens-av`) is merged
-only into `codex/s03-135-av-integration-base`. Until it reaches main, packages
-pass no AV set-up, so every projector and LED-screen row has throw/range
-`missing` with a question asking to bind the device. When #201 lands, the
-contributor passes `resolveAvInput(avOf(scene), scene)` with its bindings;
-`AvSetup` is the shape #201's `SavedAv` already has.
+**Saved AV set-up.** The package writer reads `avOf(scene)` (#135, `lens-av`) and
+passes `{...saved, input: resolveAvInput(saved, scene)}`. The resolver
+re-derives screen, lens and viewer geometry from the bound objects:
+
+- an unbound or deleted object is `missing`;
+- generated ancestry is `assumed (generated)`;
+- a measured value whose geometry has since changed is `assumed (drawing)`;
+- a deleted lens loses its throw-ratio evidence.
+
+The schedule turns each downgrade into a question ("re-measure on site",
+"measure the real device"). Its own downgrade-only guard stays as a second
+check. A scene with no saved set-up keeps every projector and LED-screen
+throw/range `missing`, each with a question asking to bind the device.
 
 No discipline or professional-application compatibility is invented.
 

@@ -235,10 +235,10 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
       >
         Skip to content
       </a>
-      <header className="sticky top-0 z-20 flex h-[52px] items-center gap-4 whitespace-nowrap border-b border-white/[.06] bg-background/80 px-4 backdrop-blur-[10px] sm:px-10">
+      <header className="sticky top-0 z-20 flex h-[52px] items-center gap-2 sm:gap-4 whitespace-nowrap border-b border-white/[.06] bg-background/80 px-4 backdrop-blur-[10px] sm:px-10">
         <a href="#top" className={`flex items-center gap-2.5 text-foreground ${focusRing}`}>
           <img src={logoUrl} alt="" className="h-[22px] w-[22px]" />
-          <span className="font-semibold">scenographist</span>
+          <span className="font-semibold text-xs min-[360px]:text-sm">scenographist</span>
         </a>
         <nav aria-label="Primary" className="ml-8 hidden gap-7 text-[12.5px] min-[861px]:flex">
           {showcase.length > 0 && (
