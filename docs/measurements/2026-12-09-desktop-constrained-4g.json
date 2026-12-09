@@ -1,0 +1,1446 @@
+{
+  "issue": 157,
+  "recordedAt": "2026-12-09T10:47:37.831Z",
+  "label": "Desktop Chromium (headless) with CDP network emulation. Not a phone or tablet measurement.",
+  "app": {
+    "version": "1.0.0",
+    "commit": "d76bc09d5201896cfaa4a23bcfcec8bbda5e29af",
+    "dirty": false
+  },
+  "browser": {
+    "name": "chromium",
+    "version": "158.0.8127.36",
+    "viewport": "1440×900",
+    "renderer": {
+      "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    }
+  },
+  "network": {
+    "profile": "constrained-4g",
+    "description": "170 ms RTT, 9 Mbit/s down, 1.5 Mbit/s up (CDP emulation)",
+    "latency": 170,
+    "downloadThroughput": 1125000,
+    "uploadThroughput": 187500
+  },
+  "fixtures": {
+    "venue": {
+      "objects": 208,
+      "sha256": "8d4c283cd80aff4d259641850a42ec8a823804b54f7769abaf4354f96c15c2a9"
+    },
+    "largeAsset": {
+      "bytes": 17657396,
+      "triangles": 980000,
+      "sha256": "49d6ae4874c5b90ac305105a1ccbd25bc421573177398f34a91834df2709868b"
+    }
+  },
+  "method": {
+    "samples": 3,
+    "cold": "A new persistent Chromium profile per sample (empty disk cache), same signed-in owner.",
+    "warm": "A second navigation in the same profile immediately after the cold load (disk cache warm).",
+    "wire": "wireBytesSettled / wireBytesAtFirstEditable: every byte the server sent through a loopback TCP proxy during the load (HTTP and WebSocket, headers included); AtFirstEditable is read just after the first editable frame is detected. This is the authoritative transfer figure.",
+    "transfer": "Per-category split from Resource Timing transferSize per entry (headers plus encoded body; 0 from cache, ~300 B for a 304), grouped by resource; a non-cache entry reporting transferSize 0 counts its encodedBodySize and is flagged estimated. bytesAtFirstEditable counts entries whose responseEnd precedes the first editable frame; bytesSettled adds the route settle step and 3 s. WebSocket frames are not counted.",
+    "contentVisibleMs": "Large-asset route only: performance.now() once the viewport stats report the GLB triangles (polled by Playwright, so an upper bound).",
+    "firstEditableMs": "performance.now() at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. Studio routes only.",
+    "orbit": "One sample: requestAnimationFrame deltas while dragging across the viewport for 120 moves 25 ms apart, after the settle step.",
+    "heap": "Peak CDP Performance.getMetrics JSHeapUsedSize, sampled every 250 ms during each load.",
+    "backgroundResume": "One sample: CDP Page.setWebLifecycleState frozen for 5 s while the API renames an object, then active; time to next frame and to the renamed outliner entry."
+  },
+  "unsupported": [
+    "GPU memory and whole-process memory: not exposed to the page or via these CDP domains; only the JS heap is reported.",
+    "Real mobile radio behaviour: CDP throttling shapes loopback traffic only; it does not model packet loss or radio wake-up.",
+    "OS-level backgrounding (tab discard, iOS page suspension): CDP freeze is the closest desktop emulation.",
+    "Frame times reflect the reported renderer; a software renderer (SwiftShader) is not representative of phone GPUs."
+  ],
+  "errors": [],
+  "rows": [
+    {
+      "route": "Landing",
+      "path": "/",
+      "cold": [
+        {
+          "domContentLoadedMs": 775.6999999992549,
+          "loadMs": 775.7999999998137,
+          "firstContentfulPaintMs": 800,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 441161,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 439591,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 287950,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3053,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 7303164,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 759.4000000003725,
+          "loadMs": 759.6000000005588,
+          "firstContentfulPaintMs": 784,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 441136,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 439591,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 287950,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3053,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 7171308,
+          "samples": 15
+        },
+        {
+          "domContentLoadedMs": 770.5999999996275,
+          "loadMs": 770.7999999998137,
+          "firstContentfulPaintMs": 792,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 441140,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 439591,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 287950,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3053,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 7310480,
+          "samples": 15
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 377.90000000037253,
+          "loadMs": 378.09999999962747,
+          "firstContentfulPaintMs": 396,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 5747,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4253,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3053,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 10677964,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 422.8999999994412,
+          "loadMs": 424.79999999981374,
+          "firstContentfulPaintMs": 464,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 5747,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4253,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3053,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 10757444,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 391.40000000037253,
+          "loadMs": 391.5,
+          "firstContentfulPaintMs": 412,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 5747,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4253,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3053,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 10841588,
+          "samples": 14
+        }
+      ],
+      "orbit": null,
+      "backgroundResume": null
+    },
+    {
+      "route": "Projects",
+      "path": "/projects",
+      "cold": [
+        {
+          "domContentLoadedMs": 751.5999999996275,
+          "loadMs": 751.7999999998137,
+          "firstContentfulPaintMs": 772,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 437979,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 437563,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 287950,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1025,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 7306884,
+          "samples": 15
+        },
+        {
+          "domContentLoadedMs": 784.5999999996275,
+          "loadMs": 784.7999999998137,
+          "firstContentfulPaintMs": 816,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 438000,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 437563,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 287950,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1025,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 7317628,
+          "samples": 15
+        },
+        {
+          "domContentLoadedMs": 767,
+          "loadMs": 767.2000000001863,
+          "firstContentfulPaintMs": 788,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 437986,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 437563,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 287950,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1025,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 7313176,
+          "samples": 15
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 387.6000000005588,
+          "loadMs": 389.30000000074506,
+          "firstContentfulPaintMs": 412,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 2598,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2225,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1025,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 11195304,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 377.70000000018626,
+          "loadMs": 378.70000000018626,
+          "firstContentfulPaintMs": 408,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 2598,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2225,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1025,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 11205104,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 374.70000000018626,
+          "loadMs": 376.20000000018626,
+          "firstContentfulPaintMs": 412,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 2598,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2225,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1025,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 11219072,
+          "samples": 14
+        }
+      ],
+      "orbit": null,
+      "backgroundResume": null
+    },
+    {
+      "route": "Studio · venue (208 objects)",
+      "path": "/studio/scen:id",
+      "cold": [
+        {
+          "domContentLoadedMs": 761.0999999996275,
+          "loadMs": 761.1999999992549,
+          "firstContentfulPaintMs": 780,
+          "wireBytesAtFirstEditable": 1023714,
+          "wireBytesSettled": 1023714,
+          "assetRequests": [],
+          "firstEditableMs": 3094.199999999255,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1021660,
+          "bytesSettled": 1021660,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 864163,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 8909,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 35352508,
+          "samples": 25
+        },
+        {
+          "domContentLoadedMs": 779.3999999994412,
+          "loadMs": 779.5,
+          "firstContentfulPaintMs": 800,
+          "wireBytesAtFirstEditable": 1027334,
+          "wireBytesSettled": 1027334,
+          "assetRequests": [],
+          "firstEditableMs": 3355.699999999255,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1024979,
+          "bytesSettled": 1024979,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 864163,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 12228,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 36916868,
+          "samples": 25
+        },
+        {
+          "domContentLoadedMs": 770.0999999996275,
+          "loadMs": 770.2999999998137,
+          "firstContentfulPaintMs": 784,
+          "wireBytesAtFirstEditable": 1023857,
+          "wireBytesSettled": 1023857,
+          "assetRequests": [],
+          "firstEditableMs": 3113.5,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1021795,
+          "bytesSettled": 1021795,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 864163,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 9044,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 35653124,
+          "samples": 25
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 416.40000000037253,
+          "loadMs": 416.5,
+          "firstContentfulPaintMs": 448,
+          "wireBytesAtFirstEditable": 15723,
+          "wireBytesSettled": 15723,
+          "assetRequests": [],
+          "firstEditableMs": 2019.7999999998137,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 13893,
+          "bytesSettled": 13893,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 900,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 12093,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 65815396,
+          "samples": 21
+        },
+        {
+          "domContentLoadedMs": 391.59999999962747,
+          "loadMs": 391.79999999981374,
+          "firstContentfulPaintMs": 424,
+          "wireBytesAtFirstEditable": 12393,
+          "wireBytesSettled": 12393,
+          "assetRequests": [],
+          "firstEditableMs": 2303.7000000001863,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 10844,
+          "bytesSettled": 10844,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 900,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 9044,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 64338876,
+          "samples": 21
+        },
+        {
+          "domContentLoadedMs": 404.09999999962747,
+          "loadMs": 404.20000000018626,
+          "firstContentfulPaintMs": 428,
+          "wireBytesAtFirstEditable": 12393,
+          "wireBytesSettled": 12393,
+          "assetRequests": [],
+          "firstEditableMs": 2210.2999999998137,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 10844,
+          "bytesSettled": 10844,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 900,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 9044,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 65051516,
+          "samples": 21
+        }
+      ],
+      "orbit": {
+        "frames": 427,
+        "p50Ms": 33.29999999999927,
+        "p95Ms": 50,
+        "maxMs": 50.10000000000218,
+        "over50Ms": 8
+      },
+      "backgroundResume": {
+        "frozenForMs": 5000,
+        "nextFrameMs": 44,
+        "editVisibleMs": 95,
+        "recovered": true
+      }
+    },
+    {
+      "route": "Studio · large asset (980,000 tris GLB)",
+      "path": "/studio/scen:id",
+      "cold": [
+        {
+          "domContentLoadedMs": 758.2999999998137,
+          "loadMs": 758.5,
+          "firstContentfulPaintMs": 780,
+          "wireBytesAtFirstEditable": 5018570,
+          "wireBytesSettled": 18676275,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 0,
+              "deliveryType": "",
+              "responseEndMs": 2841
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 0,
+              "deliveryType": "cache",
+              "responseEndMs": 2841
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 18045
+            }
+          ],
+          "firstEditableMs": 2460.5,
+          "contentVisibleMs": 19178.299999999814,
+          "bytesAtFirstEditable": 1016145,
+          "bytesSettled": 1016445,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 864163,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3394,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 3,
+              "bytes": 300,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 22282092,
+          "samples": 85
+        },
+        {
+          "domContentLoadedMs": 760,
+          "loadMs": 760.2000000001863,
+          "firstContentfulPaintMs": 776,
+          "wireBytesAtFirstEditable": 5049356,
+          "wireBytesSettled": 18676341,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 0,
+              "deliveryType": "",
+              "responseEndMs": 2646
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 0,
+              "deliveryType": "cache",
+              "responseEndMs": 2646
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 17929
+            }
+          ],
+          "firstEditableMs": 2316.7999999998137,
+          "contentVisibleMs": 18974.700000000186,
+          "bytesAtFirstEditable": 1016214,
+          "bytesSettled": 1016514,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 864163,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3463,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 3,
+              "bytes": 300,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 22512440,
+          "samples": 86
+        },
+        {
+          "domContentLoadedMs": 754.8999999994412,
+          "loadMs": 755,
+          "firstContentfulPaintMs": 768,
+          "wireBytesAtFirstEditable": 4992065,
+          "wireBytesSettled": 18677365,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 0,
+              "deliveryType": "",
+              "responseEndMs": 2690
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 0,
+              "deliveryType": "cache",
+              "responseEndMs": 2691
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 18046
+            }
+          ],
+          "firstEditableMs": 2332.7999999998137,
+          "contentVisibleMs": 19082.099999999627,
+          "bytesAtFirstEditable": 1016965,
+          "bytesSettled": 1017265,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 853,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 17465,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 864163,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4214,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 3,
+              "bytes": 300,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 22325112,
+          "samples": 86
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 393.09999999962747,
+          "loadMs": 394.70000000018626,
+          "firstContentfulPaintMs": 416,
+          "wireBytesAtFirstEditable": 6743,
+          "wireBytesSettled": 6743,
+          "assetRequests": [
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 1364
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 1489
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 3147
+            }
+          ],
+          "firstEditableMs": 1301.2000000001863,
+          "contentVisibleMs": 4028,
+          "bytesAtFirstEditable": 5194,
+          "bytesSettled": 5194,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 900,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3394,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 3,
+              "bytes": 0,
+              "fromCache": 3,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 25940092,
+          "samples": 25
+        },
+        {
+          "domContentLoadedMs": 406.5,
+          "loadMs": 406.69999999925494,
+          "firstContentfulPaintMs": 432,
+          "wireBytesAtFirstEditable": 6812,
+          "wireBytesSettled": 6812,
+          "assetRequests": [
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 1501
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 1518
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 3803
+            }
+          ],
+          "firstEditableMs": 1409.5999999996275,
+          "contentVisibleMs": 4580.5999999996275,
+          "bytesAtFirstEditable": 5263,
+          "bytesSettled": 5263,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 900,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3463,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 3,
+              "bytes": 0,
+              "fromCache": 3,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 24937536,
+          "samples": 27
+        },
+        {
+          "domContentLoadedMs": 487,
+          "loadMs": 487.29999999981374,
+          "firstContentfulPaintMs": 512,
+          "wireBytesAtFirstEditable": 6812,
+          "wireBytesSettled": 6812,
+          "assetRequests": [
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 1677
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 2065
+            },
+            {
+              "transferSize": 0,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "responseEndMs": 3774
+            }
+          ],
+          "firstEditableMs": 1594.4000000003725,
+          "contentVisibleMs": 4687.100000000559,
+          "bytesAtFirstEditable": 5263,
+          "bytesSettled": 5263,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 3,
+              "bytes": 900,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 6,
+              "bytes": 3463,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 3,
+              "bytes": 0,
+              "fromCache": 3,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 25071556,
+          "samples": 27
+        }
+      ],
+      "orbit": {
+        "frames": 369,
+        "p50Ms": 66.69999999999891,
+        "p95Ms": 99.89999999999964,
+        "maxMs": 116.70000000000073,
+        "over50Ms": 278
+      },
+      "backgroundResume": {
+        "frozenForMs": 5000,
+        "nextFrameMs": 23,
+        "editVisibleMs": 83,
+        "recovered": true
+      }
+    }
+  ]
+}
