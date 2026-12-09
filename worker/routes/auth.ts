@@ -10,6 +10,8 @@ import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/e
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
+import { getCookie } from "hono/cookie";
+import { OAUTH_RESUME_COOKIE } from "../services/oauth";
 
 const auth = new Hono<AppEnv>();
 
@@ -296,7 +298,7 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   await createSession(c, user.id, "google", profile.sub);
   recordAuthEvent(c, "signin.success.google");
-  return c.redirect("/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
 });
 
 /* ---------------------------------------------------------------------------
@@ -419,7 +421,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   await createSession(c, user.id, "twitter", twitterId);
   recordAuthEvent(c, "signin.success.twitter");
-  return c.redirect("/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
 });
 
 export default auth;
