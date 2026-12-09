@@ -54,7 +54,20 @@ export const worldParamsSchema = z
      */
     metricScale: positive.nullable().optional(),
     groundOffset: finite.min(-1000).max(1000).nullable().optional(),
+    /**
+     * The provider's ground_plane_offset as it arrived, kept apart from the
+     * editable groundOffset so "Align ground to floor deck" can restore it.
+     * Written only by the generation pipeline; the Worker carries the stored
+     * value over any user edit. Null or absent: no provider value.
+     */
+    providerGroundOffset: finite.min(-1000).max(1000).nullable().optional(),
     flipY: z.boolean().optional(),
+    /**
+     * Placement rotation in degrees about the scene's +Y (up) axis, applied to
+     * the splat and the collider together. Absent means 0 (worlds stored
+     * before #162).
+     */
+    yaw: finite.min(-360).max(360).optional(),
     /** Scans only: from the designer, not file metadata. */
     capturedAt: z.string().max(40).nullable(),
     location: z.string().max(200).nullable(),
@@ -112,12 +125,20 @@ export function worldLoad(pointCount: number | null, layout: WorldLayout, qualit
 }
 
 /** The transform that places a world's splat and collider in scene metres. */
-export function worldFrame(params: Pick<WorldParams, "metricScale" | "groundOffset" | "flipY">) {
+export function worldFrame(params: Pick<WorldParams, "metricScale" | "groundOffset" | "flipY" | "yaw">) {
   return {
     scale: params.metricScale ?? 1,
     groundOffset: params.groundOffset ?? 0,
     flipX: (params.flipY ?? true) ? Math.PI : 0,
+    /** Radians about scene +Y, applied after the upright flip. */
+    yaw: ((params.yaw ?? 0) * Math.PI) / 180,
   };
+}
+
+/** Wrap degrees into (-180, 180], so repeated quarter turns stay in range. */
+export function normalizeYaw(degrees: number) {
+  const d = ((degrees % 360) + 360) % 360;
+  return d > 180 ? d - 360 : d;
 }
 export const BAKED_LIGHTING = "Lighting in a world is baked. Lights you add affect mesh objects only.";
 
