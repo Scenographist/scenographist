@@ -224,6 +224,27 @@ it("re-plans when an option changes and puts the options in the curl body", asyn
   await waitFor(() => expect((plans.at(-1) as { options: object }).options).not.toHaveProperty("blockout"));
   // Plan scale and paper belong to the drawing packs, not the engine pack.
   expect(screen.queryByLabelText("Paper")).toBeNull();
+  expect(screen.queryByLabelText("Rig MVR")).toBeNull();
+});
+
+it("offers a flat Rig MVR on the stage pack and sends it as an option (#144)", async () => {
+  const plans: unknown[] = [];
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) {
+      plans.push(JSON.parse(init!.body as string));
+      return Response.json(stagePlan);
+    }
+    return new Response("{}", { status: 404 });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  const select = screen.getByLabelText("Rig MVR") as HTMLSelectElement;
+  expect(select.value).toBe("");
+  expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Nested groups", "Flat (for BlenderDMX)"]);
+  expect(plans).toEqual([{ kind: "stage", options: {} }]);
+  fireEvent.change(select, { target: { value: "flat" } });
+  await waitFor(() => expect(plans.at(-1)).toEqual({ kind: "stage", options: { mvrHierarchy: "flat" } }));
+  expect((screen.getByLabelText("Export curl command") as HTMLTextAreaElement).value).toContain(`"options":{"mvrHierarchy":"flat"}`);
 });
 
 it("cancels a running package from step 3 and keeps the pack and its options", async () => {

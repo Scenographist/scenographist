@@ -137,3 +137,105 @@ it('keeps a finite orthonormal beam alignment when focus is parallel to the bar'
  expect(Math.hypot(...alignment.up)).toBeCloseTo(1,9);
  expect(alignment.direction.reduce((sum,v,i)=>sum+v*alignment.up[i],0)).toBeCloseTo(0,9);
 });
+
+describe('flat rig MVR option (#144)', () => {
+  type Node = { tag: string; uuid: string; world: Matrix4; parentTag: string };
+  // Compose a document's matrices per the MVR spec (child local to parent),
+  // in metres, independently of the writer.
+  // The minimal shape of an @xmldom node that this test reads.
+  type El = { tagName?: string; childNodes: ArrayLike<El>; textContent: string | null; getAttribute(name: string): string | null };
+  const kids = (el: El) => Array.from(el.childNodes);
+  function nodes(xml: string) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const out: Node[] = [];
+    const local = (el: El) => {
+      const m = kids(el).find((n) => n.tagName === 'Matrix')!;
+      const [u, v, w, o] = m.textContent!.match(/\{[^}]*\}/g)!.map((t: string) => t.slice(1, -1).split(',').map(Number));
+      return new Matrix4().set(u[0], v[0], w[0], o[0] / 1000, u[1], v[1], w[1], o[1] / 1000, u[2], v[2], w[2], o[2] / 1000, 0, 0, 0, 1);
+    };
+    const walk = (el: El, parent: Matrix4, parentTag: string) => {
+      for (const c of kids(el)) {
+        if (c.tagName === 'Fixture' || c.tagName === 'GroupObject' || c.tagName === 'FocusPoint') {
+          const world = parent.clone().multiply(local(c));
+          out.push({ tag: c.tagName, uuid: c.getAttribute('uuid')!, world, parentTag });
+          const list = kids(c).find((n) => n.tagName === 'ChildList');
+          if (list) walk(list, world, c.tagName);
+        } else if (c.tagName === 'ChildList' || c.tagName === 'Layers' || c.tagName === 'Layer') walk(c, parent, c.tagName === 'ChildList' ? parentTag : c.tagName);
+      }
+    };
+    // The root's own <Scene>, not the UserData <Scene> record.
+    const root = kids(doc.documentElement as unknown as El).find((n) => n.tagName === 'Scene')!;
+    walk(root, new Matrix4(), 'Scene');
+    return out;
+  }
+  const xmlOf = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)['GeneralSceneDescription.xml']);
+
+  it.each(rigs.map((r) => [r.id, r.scene] as const))('%s: flat keeps every world pose, UUID and patch, without nesting', (_id, raw) => {
+    const scene = raw as Scene;
+    const nested = xmlOf(rigMvr(scene)), flat = xmlOf(rigMvr(scene, { hierarchy: 'flat' }));
+    // The default is unchanged, and explicit nested is the default.
+    expect(xmlOf(rigMvr(scene, { hierarchy: 'nested' }))).toBe(nested);
+    expect(flat).not.toBe(nested);
+    const a = nodes(nested), b = nodes(flat);
+    const fixtures = (n: Node[]) => n.filter((x) => x.tag === 'Fixture');
+    // Nested really nests these rigs; flat puts every fixture at the layer root.
+    expect(fixtures(a).some((x) => x.parentTag === 'GroupObject')).toBe(true);
+    expect(fixtures(b).every((x) => x.parentTag === 'Layer')).toBe(true);
+    expect(b.filter((x) => x.tag === 'FocusPoint').every((x) => x.parentTag === 'Layer')).toBe(true);
+    // Same fixtures and focus points, with the same world matrices.
+    for (const tag of ['Fixture', 'FocusPoint']) {
+      const pick = (n: Node[]) => new Map(n.filter((x) => x.tag === tag).map((x) => [x.uuid, x.world]));
+      const wa = pick(a), wb = pick(b);
+      expect([...wb.keys()].sort()).toEqual([...wa.keys()].sort());
+      // The file prints basis vectors to 9 decimals; composition adds ~1e-9.
+      for (const [uuid, m] of wa) wb.get(uuid)!.elements.forEach((v, i) => expect(v).toBeCloseTo(m.elements[i], 7));
+    }
+    // And each fixture's world pose is the scene's, mapped Y-up → Z-up.
+    const doc = new DOMParser().parseFromString(flat, 'application/xml');
+    const ids = new Map(Array.from(doc.getElementsByTagName('SourceObject')).map((e) => [e.getAttribute('uuid'), e.getAttribute('id')]));
+    for (const f of fixtures(b)) {
+      const o = scene.objects.find((x) => x.id === ids.get(f.uuid))!;
+      const expected = c.clone().multiply(matrix(frame(o.position.x, o.position.y, o.position.z, o.rotation.x, o.rotation.y, o.rotation.z))).multiply(c.clone().invert());
+      f.world.elements.forEach((v, i) => expect(v).toBeCloseTo(expected.elements[i], 6));
+    }
+    // Patch, profile references and modes are identical.
+    const patch = (xml: string) => [...xml.matchAll(/<Fixture name="([^"]*)"[\s\S]*?<GDTFSpec>([^<]*)<\/GDTFSpec><GDTFMode>([^<]*)<\/GDTFMode>[\s\S]*?<Address break="0">(\d+)<\/Address>/g)].map((m) => m.slice(1).join('|')).sort();
+    expect(patch(flat)).toEqual(patch(nested));
+  });
+
+  it('writes exactly the files BlenderDMX 2.3.2 was recorded on (parent links removed)', () => {
+    for (const r of rigs) {
+      const scene = r.scene as Scene;
+      const unparented = { ...scene, objects: scene.objects.map((o) => ({ ...o, parentId: null })) } as Scene;
+      expect(xmlOf(rigMvr(scene, { hierarchy: 'flat' }))).toBe(xmlOf(rigMvr(unparented)));
+    }
+  });
+
+  it('still rejects what a nested export rejects', () => {
+    const scene = source();
+    scene.objects = scene.objects.map((o) => (o.kind === 'fixture' ? { ...o, parentId: 'missing-truss' } : o));
+    expect(() => rigMvr(scene)).toThrow(/missing parent/);
+    expect(() => rigMvr(scene, { hierarchy: 'flat' })).toThrow(/missing parent/);
+  });
+
+  it('the stage package writes flat only when asked, and says so in the plan', async () => {
+    const { contributor } = await import('../services/export/registry');
+    await import('../services/export/contributors');
+    const { optionWarnings } = await import('../services/export/options');
+    const w = contributor('stage-mvr')!;
+    const write = async (options?: Record<string, unknown>) => {
+      const ctx = { options } as never;
+      return xmlOf((await w.write('stage/rig.mvr', source(), await w.load!(ctx), ctx)) as Uint8Array);
+    };
+    expect(await write()).toBe(xmlOf(rigMvr(source())));
+    expect(await write({ mvrHierarchy: 'flat' })).toBe(xmlOf(rigMvr(source(), { hierarchy: 'flat' })));
+    expect(optionWarnings('stage', { mvrHierarchy: 'flat' }, source(), source()).join(' ')).toContain('Rig MVR is flat');
+    expect(optionWarnings('stage', {}, source(), source()).join(' ')).not.toContain('Rig MVR is flat');
+    const { resetDatabase, requestAs, json } = await import('./helpers');
+    const { sceneFor } = await import('./lens-helpers');
+    await resetDatabase();
+    const { user, scene } = await sceneFor('mvr-flat-option@example.test', 'stage');
+    const bad = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json('POST', { kind: 'stage', options: { mvrHierarchy: 'tree' } }));
+    expect(bad.status).toBe(400);
+  });
+});
