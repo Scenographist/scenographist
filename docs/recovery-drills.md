@@ -70,6 +70,26 @@ the database can match an affected scene or object to its row and reopen it.
 Objects under `users/` that nothing references (orphans, see the Measures
 table) are counted in `unreferencedObjects` and are not restored.
 
+**Preflight.** Before any restore command writes, `scripts/drills/restore-preflight.ts`
+checks the source and target and refuses (exit 3, `status: "refused"`) unless:
+
+| Check | Refusal code |
+| --- | --- |
+| The target is not production and is a different environment | `target_is_production`, `same_environment` |
+| No binding is missing, shared with the source or reused in the target: Worker, D1 database, R2 bucket, Queue, DLQ | `shared_binding` |
+| The backup manifest is `scenographist.restore-backup/v1`, names this source and was taken with this export (SHA-256) | `unknown_manifest`, `manifest_source_mismatch`, `export_mismatch` |
+| The backup finished: `complete: true` and every counted object present | `backup_incomplete` |
+| The target is empty (no user tables, no objects) | `target_not_empty` |
+| No earlier run into this target is recorded in its `restore-journal.json` | `interrupted_run` (started, never finished: use a new empty target), `repeated_run` (finished: verify instead) |
+
+Objects already missing in the source are a warning (`objects_missing_in_source`);
+the restore goes on and reports them. The local drill fills the endpoints with
+disposable local ids, one per binding; a staging operator fills the same shapes
+from the owner-approved resource map. Every drill ends by running the preflight
+again on its own restored target, which must be refused (`Repeat refused`).
+`--interrupt-after-d1` stops after the D1 import, as a lost session would, and
+shows the rerun refused as `interrupted_run`.
+
 `--skip-r2` is the negative control: restoring D1 alone must end `incomplete`,
 name the known scene's object as `not restored`, and fail the asset check (404).
 

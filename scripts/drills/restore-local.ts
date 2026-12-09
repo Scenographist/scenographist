@@ -31,17 +31,19 @@ import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import { prepareLocal } from "../deployment/local";
 import { startLocalWorker } from "./local-worker";
+import { BACKUP_CONTRACT, JOURNAL_FILE, restorePreflight, type BackupManifest, type RestoreEndpoint, type RestoreJournal, type TargetState } from "./restore-preflight";
 
 export function parseRestoreArgs(args: string[]) {
-  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false;
+  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--record" && !recordPath && args[i + 1] && !args[i + 1].startsWith("--")) recordPath = args[++i];
     else if (args[i] === "--skip-r2" && !skipR2) skipR2 = true;
     else if (args[i] === "--with-faults" && !withFaults) withFaults = true;
+    else if (args[i] === "--interrupt-after-d1" && !interruptAfterD1) interruptAfterD1 = true;
     else if (args[i] === "--help") help = true;
     else throw new Error("Unsupported or incomplete argument. This drill is local-only; remote/staging execution is not implemented.");
   }
-  return { recordPath, skipR2, help, withFaults };
+  return { recordPath, skipR2, help, withFaults, interruptAfterD1 };
 }
 
 interface Step {
@@ -213,9 +215,9 @@ async function main(args: string[]) {
     process.exitCode = 2;
     return;
   }
-  const { recordPath, skipR2, help, withFaults } = options;
+  const { recordPath, skipR2, help, withFaults, interruptAfterD1 } = options;
   if (help) {
-    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check.");
+    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import and shows the rerun refused.");
     return;
   }
   const names = wranglerNames();
@@ -229,13 +231,30 @@ async function main(args: string[]) {
     console.log(`${ok ? "ok" : "FAIL"}  ${step}: ${result}`);
   };
   const started = new Date().toISOString();
-  let passed = false, reopened = false;
+  let passed = false, reopened = false, refused = false;
   let affected: Affected[] = [];
   let unreferencedReport = { source: 0, restored: 0 };
   const faults: { lostKey?: string; orphanKey?: string; userId?: string; interrupted?: string } = {};
   try {
     const a = environment(base, "source");
     const b = environment(base, "restored");
+    // Disposable local ids, one per binding, derived from each state directory.
+    // A staging operator supplies these from the owner-approved resource map.
+    const endpoint = (env: string, state: string): RestoreEndpoint => {
+      const id = (binding: string) => `local-${env}-${binding}-${sha(state).slice(0, 8)}`;
+      return { environment: `local-${env}`, workerName: id("worker"), databaseId: id("d1"), bucketName: id("r2"), queueName: id("queue"), deadLetterQueue: id("dlq") };
+    };
+    const source = endpoint("source", a.state), target = endpoint("restored", b.state);
+    const targetState = (env: typeof b): TargetState => {
+      const tables = JSON.parse(env.run(["d1", "execute", names.database, "--json", "--command",
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'"])) as { results: { n: number }[] }[];
+      const journalPath = join(env.folder, JOURNAL_FILE);
+      return {
+        d1Tables: tables[0].results[0].n,
+        r2Objects: localR2Keys(env.state).length,
+        journal: existsSync(journalPath) ? (JSON.parse(readFileSync(journalPath, "utf8")) as RestoreJournal) : null,
+      };
+    };
 
     a.run(["d1", "migrations", "apply", names.database]);
     record("Prepare source", `wrangler d1 migrations apply ${names.database} --local --persist-to <source>`, "migrations applied");
@@ -334,11 +353,40 @@ async function main(args: string[]) {
     const missingInSource = manifest.filter((m) => m.sha256 === null).length;
     const sourceKeys = localR2Keys(a.state).filter((k) => k.startsWith("users/"));
     const unreferenced = sourceKeys.filter((k) => !refs.has(k));
-    writeFileSync(join(base, "r2-manifest.json"), JSON.stringify(manifest.map(({ file: _f, ...m }) => m), null, 2));
+    // The backup manifest names its source and the export it was taken with,
+    // and is marked complete only once every object has been read.
+    const exportSha256 = sha(readFileSync(dump));
+    const backup: BackupManifest = {
+      contract: BACKUP_CONTRACT,
+      source: { environment: source.environment, databaseId: source.databaseId, bucketName: source.bucketName },
+      exportSha256,
+      createdAt: new Date().toISOString(),
+      complete: true,
+      objectCount: manifest.length,
+      objects: manifest.map(({ key, bytes, sha256 }) => ({ key, bytes, sha256 })),
+    };
+    writeFileSync(join(base, "r2-manifest.json"), JSON.stringify(backup, null, 2));
     record("Write R2 manifest", `wrangler d1 execute ${names.database} --json (referenced keys); wrangler r2 object get ${names.bucket}/<key> --local --persist-to <source>`,
       `${manifest.length} referenced object(s), ${missingInSource} missing in source; ${unreferenced.length} unreferenced object(s) not in the manifest`, missingInSource === 0);
 
+    // Nothing is written to the target until the preflight passes.
+    const preflight = (state: TargetState) => restorePreflight({ source, target, manifest: backup, exportSha256: sha(readFileSync(dump)), targetState: state });
+    const first = preflight(targetState(b));
+    record("Preflight", "restorePreflight(source, target, backup manifest, export, target state)",
+      first.findings.length ? first.findings.map((f) => `${f.level} ${f.code}`).join("; ") : "distinct environments and bindings, manifest matches source and export, complete, target empty", first.ok);
+    if (!first.ok) { refused = true; throw new Error(`Restore refused by preflight: ${first.findings.filter((f) => f.level === "error").map((f) => f.message).join(" ")}`); }
+    const journal: RestoreJournal = { runId: redact(started + exportSha256), phase: "started", startedAt: new Date().toISOString(), exportSha256 };
+    writeFileSync(join(b.folder, JOURNAL_FILE), JSON.stringify(journal));
+    if (interruptAfterD1) record("Journal", `${JOURNAL_FILE} in the target`, `run ${journal.runId} started`);
+
     b.run(["d1", "execute", names.database, "--file", dump, "--yes"]);
+    if (interruptAfterD1) {
+      // Simulate the operator's session ending here: the journal says started.
+      const again = preflight(targetState(b));
+      record("Rerun after interruption", "restorePreflight on the same target", again.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), !again.ok && again.findings.some((f) => f.code === "interrupted_run"));
+      refused = true;
+      throw new Error("Interrupted after Restore D1 (rehearsal); the rerun was refused as shown above.");
+    }
     record("Restore D1", `wrangler d1 execute ${names.database} --local --persist-to <restored> --file d1-export.sql`, "imported into an empty state directory");
     let copied = 0;
     for (const item of skipR2 ? [] : manifest) {
@@ -391,7 +439,12 @@ async function main(args: string[]) {
     } finally {
       await serverB.stop();
     }
-    passed = reopened && affected.length === 0;
+    writeFileSync(join(b.folder, JOURNAL_FILE), JSON.stringify({ ...journal, phase: "finished", finishedAt: new Date().toISOString() }));
+    // The same command again must not restore over this target.
+    const repeat = preflight(targetState(b));
+    const repeatRefused = !repeat.ok && repeat.findings.some((f) => f.code === "repeated_run") && repeat.findings.some((f) => f.code === "target_not_empty");
+    record("Repeat refused", "restorePreflight on the same, now restored target", repeat.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), repeatRefused);
+    passed = reopened && affected.length === 0 && repeatRefused;
   } catch (error) {
     record("Drill aborted", "-", error instanceof Error ? error.message : String(error), false);
   } finally {
@@ -408,7 +461,7 @@ async function main(args: string[]) {
     // complete: the known scene reopened and every referenced object came back
     // byte-identical. incomplete: the restore ran, but something is named in
     // `affected`. failed: the drill could not finish (see the last step).
-    status: passed ? "complete" : steps.some((x) => x.step === "Drill aborted") ? "failed" : "incomplete",
+    status: passed ? "complete" : refused ? "refused" : steps.some((x) => x.step === "Drill aborted") ? "failed" : "incomplete",
     passed,
     knownSceneReopened: reopened,
     affected,
@@ -420,7 +473,8 @@ async function main(args: string[]) {
     writeFileSync(recordPath, `${JSON.stringify(output, null, 2)}\n`);
   }
   console.log(passed ? "RESTORE DRILL PASSED: complete" : `RESTORE DRILL FAILED: ${output.status}${affected.length ? ` (${affected.length} affected: ${affected.map((x) => x.owner).join(", ")})` : ""}`);
-  process.exitCode = passed ? 0 : 1;
+  // 3: refused before restoring (or a rerun refused after an interruption): nothing more was written.
+  process.exitCode = passed ? 0 : refused ? 3 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) void main(process.argv.slice(2));
