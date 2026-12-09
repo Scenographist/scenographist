@@ -41,7 +41,9 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
-import { MAX_PROJECT_FILE_BYTES, type ProjectFile } from "@shared/files";
+import type { ProjectFile } from "@shared/files";
+import { uploadProjectFile, ProjectFileUploadError, PROJECT_FILE_PICKER_ACCEPT } from "@/lib/project-file-upload";
+export { uploadContentType } from "@/lib/project-file-upload";
 
 type FileKind = "image" | "document" | "cad";
 type ViewMode = "grid" | "list";
@@ -52,27 +54,6 @@ const kindIcons: Record<FileKind, React.ComponentType<{ className?: string }>> =
   document: FileText,
   cad: File,
 };
-
-/** The Worker accepts these types; browsers often report "" for .stl and .glb. */
-const TYPES_BY_EXTENSION: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  gif: "image/gif",
-  pdf: "application/pdf",
-  stl: "model/stl",
-  glb: "model/gltf-binary",
-};
-const ACCEPTED = new Set(Object.values(TYPES_BY_EXTENSION));
-const PICKER_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,application/pdf,.stl,.glb";
-
-export function uploadContentType(file: { name: string; type: string }): string | null {
-  if (ACCEPTED.has(file.type)) return file.type;
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-  return TYPES_BY_EXTENSION[extension] ?? null;
-}
-
 function kindOf(contentType: string): FileKind {
   if (contentType.startsWith("image/")) return "image";
   if (contentType === "application/pdf") return "document";
@@ -113,7 +94,8 @@ export default function FilesPage() {
   const [filterType, setFilterType] = useState<FilterType>("all");
   const [chosen, setChosen] = useState<string | null>(initialProject);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
-  const requests = useRef(new Map<string, XMLHttpRequest>());
+  const requests = useRef(new Map<string, AbortController>());
+  const mounted = useRef(true);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -139,7 +121,14 @@ export default function FilesPage() {
     }
   }, [projectId]);
 
-  useEffect(() => () => requests.current.forEach((xhr) => xhr.abort()), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      requests.current.forEach(controller => controller.abort());
+      requests.current.clear();
+    };
+  }, []);
 
   const filesKey = ["/api/projects", projectId ?? "", "files"];
   const filesQuery = useQuery<ProjectFile[]>({ queryKey: filesKey, enabled: !!projectId });
@@ -161,63 +150,40 @@ export default function FilesPage() {
   );
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
 
-  const patch = (key: string, change: Partial<PendingUpload>) =>
-    setUploads((list) => list.map((u) => (u.key === key ? { ...u, ...change } : u)));
-
+  const patch = (key: string, change: Partial<PendingUpload>) => {
+    if (mounted.current) setUploads(list => list.map(u => u.key === key ? { ...u, ...change } : u));
+  };
   const start = (pending: PendingUpload) => {
-    const { file, key } = pending;
-    const contentType = uploadContentType(file);
-    if (!contentType) {
-      patch(key, { status: "failed", error: "This type can't be uploaded. Use PNG, JPEG, WebP, GIF, PDF, STL or GLB." });
-      return;
-    }
-    if (file.size > MAX_PROJECT_FILE_BYTES) {
-      patch(key, { status: "failed", error: `Larger than ${MAX_PROJECT_FILE_BYTES / 1024 / 1024} MB.` });
-      return;
-    }
-    if (file.size === 0) {
-      patch(key, { status: "failed", error: "The file is empty." });
-      return;
-    }
-    const xhr = new XMLHttpRequest();
-    requests.current.set(key, xhr);
-    patch(key, { status: "uploading", loaded: 0, error: undefined });
-    xhr.open("POST", `/api/projects/${pending.projectId}/files`);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader("Content-Type", contentType);
-    xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
-    xhr.upload.onprogress = (e) => patch(key, { loaded: e.loaded });
-    xhr.onload = () => {
-      requests.current.delete(key);
-      if (xhr.status === 200 || xhr.status === 201) {
-        setUploads((list) => list.filter((u) => u.key !== key));
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", pending.projectId, "files"] });
-        if (xhr.status === 200) toast({ title: "Already in this project", description: file.name });
-        return;
-      }
-      let message = `Upload failed (${xhr.status}).`;
-      try {
-        message = (JSON.parse(xhr.responseText) as { message?: string }).message ?? message;
-      } catch {
-        // Keep the status message.
-      }
-      patch(key, { status: "failed", error: message });
-    };
-    xhr.onerror = () => {
-      requests.current.delete(key);
-      patch(key, { status: "failed", error: "Connection lost. Nothing was saved; retry to send it again." });
-    };
-    xhr.onabort = () => {
-      requests.current.delete(key);
-      patch(key, { status: "cancelled", error: "Cancelled. Nothing was saved." });
-    };
-    xhr.send(file);
+    if (!mounted.current || requests.current.has(pending.key)) return;
+    const controller = new AbortController();
+    requests.current.set(pending.key, controller);
+    patch(pending.key, { status: "uploading", loaded: 0, error: undefined });
+    void uploadProjectFile(pending.projectId, pending.file, {
+      signal: controller.signal,
+      onProgress: loaded => patch(pending.key, { loaded }),
+    }).then(receipt => {
+      if (!mounted.current) return;
+      setUploads(list => list.filter(u => u.key !== pending.key));
+      void queryClient.invalidateQueries({ queryKey: ["/api/projects", pending.projectId, "files"] });
+      if (receipt.duplicate) toast({ title: "Already in this project", description: receipt.file.name });
+    }).catch(error => {
+      if (!mounted.current) return;
+      const cancelled = error instanceof ProjectFileUploadError && error.kind === "cancelled";
+      patch(pending.key, {
+        status: cancelled ? "cancelled" : "failed",
+        error: error instanceof Error ? error.message : "Upload failed. Retry is safe.",
+      });
+      if (error instanceof ProjectFileUploadError && error.mayHaveCommitted)
+        void queryClient.invalidateQueries({ queryKey: ["/api/projects", pending.projectId, "files"] });
+    }).finally(() => {
+      if (requests.current.get(pending.key) === controller) requests.current.delete(pending.key);
+    });
   };
 
   const addFiles = (list: FileList | null) => {
     if (!list || !projectId) return;
     const added = Array.from(list).map((file) => ({
-      key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      key: crypto.randomUUID(),
       file,
       projectId,
       loaded: 0,
@@ -317,7 +283,7 @@ export default function FilesPage() {
             ref={fileInput}
             type="file"
             multiple
-            accept={PICKER_ACCEPT}
+            accept={PROJECT_FILE_PICKER_ACCEPT}
             className="sr-only"
             tabIndex={-1}
             aria-hidden="true"

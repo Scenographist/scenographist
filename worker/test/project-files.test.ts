@@ -48,6 +48,7 @@ describe("project files (#152)", () => {
     expect(got.status).toBe(200);
     expect(got.headers.get("content-type")).toBe("image/png");
     expect(got.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(got.headers.get("cache-control")).toBe("private, no-store");
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(png("one"));
     expect((await requestAs(owner, `${file.url}?download=1`)).headers.get("content-disposition")).toMatch(/^attachment; filename\*=UTF-8''Fa%C3%A7adeplan%2001\.png$/);
   });
@@ -113,4 +114,41 @@ describe("project files (#152)", () => {
     expect((await requestAs(owner, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBe(204);
     expect((await env.BUCKET.list({ prefix: `users/${owner.id}/projects/${projectId}/` })).objects).toEqual([]);
   });
+});
+
+it('refuses a cleanly truncated photo before storing a second hash on retry',async()=>{
+  const bytes=png('clean-truncation');
+  const response=await requestAs(owner,`/api/projects/${projectId}/files`,{
+    method:'POST',body:bytes.slice(0,8),headers:{'Content-Type':'image/png','Content-Length':String(bytes.length)},
+  });
+  expect(response.status).toBe(400);
+  expect(await list(owner,projectId)).toEqual([]);
+  expect((await upload(owner,projectId,bytes)).status).toBe(201);
+  expect((await upload(owner,projectId,bytes)).status).toBe(200);
+  expect(await list(owner,projectId)).toHaveLength(1);
+});
+
+it('cancels an unsized stream as soon as the byte cap is exceeded',async()=>{
+  let reads=0,cancelled=false;
+  const chunk=new Uint8Array(1024*1024);
+  const stream=new ReadableStream<Uint8Array>({pull(controller){reads++;controller.enqueue(chunk);if(reads===28)controller.close();},cancel(){cancelled=true;}});
+  const response=await upload(owner,projectId,stream);
+  expect(response.status).toBe(413);expect(cancelled).toBe(true);expect(reads).toBeLessThan(28);
+  expect(await list(owner,projectId)).toEqual([]);
+});
+
+it.each(['-1', '1.5', 'invalid', '9007199254740992'])('refuses invalid declared length %s before storage', async length => {
+  const response = await requestAs(owner, `/api/projects/${projectId}/files`, {
+    method: 'POST', body: png('invalid-length'), headers: { 'Content-Type': 'image/png', 'Content-Length': length },
+  });
+  expect(response.status).toBe(400);
+  expect(await list(owner, projectId)).toEqual([]);
+});
+
+it('refuses a body longer than its declared length before storage', async () => {
+  const response = await requestAs(owner, `/api/projects/${projectId}/files`, {
+    method: 'POST', body: png('extra-bytes'), headers: { 'Content-Type': 'image/png', 'Content-Length': '8' },
+  });
+  expect(response.status).toBe(400);
+  expect(await list(owner, projectId)).toEqual([]);
 });
