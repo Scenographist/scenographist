@@ -4,10 +4,11 @@ Refs #136, #133, #135 and #149. This prepares acceptance; it does not implement
 the plan-first workspace. Two gates are closed:
 
 1. **AV code on main.** #201 (`f808f92`) merged into
-   `codex/s03-135-av-integration-base`, not `main`. `shared/lens/experience/av-scene.ts`
-   and `client/src/components/experience/av-inspector.tsx` are not on main, and no
-   open PR carries that base to main. The owner integrates it; #136 must not
-   re-implement it.
+   `codex/s03-135-av-integration-base`, not `main`. Landing PR #224 (head
+   `68d39a6`) forward-ports its three commits, including
+   `shared/lens/experience/av-scene.ts` and
+   `client/src/components/experience/av-inspector.tsx`. That gate closes when the
+   owner merges #224. #136 must not re-implement it.
 2. **Design sign-off.** The Experience Studio frames `149.ES.{D|P}.{state}` are
    produced (#215) but not signed off by the owner.
 
@@ -34,9 +35,9 @@ properties are already pinned:
 | Keyboard reorder changes the saved order (`149.ES.*.keyboard-selection`) | `experience-tools.test.tsx`: "Move … earlier" button reorders paired `stopIds`/`zoneIds` and keeps waypoint and segment ids; `experience-presets.test.ts`: order survives D1 reload, undo/redo and take restore | Reorder from the numbered journey rail with the signed control (e.g. Alt+↑/↓ or move buttons); an e2e that reorders with the keyboard alone, saves, reopens and undoes |
 | Selecting a stop selects its zone, and the reverse (`149.ES.*.plan`, `keyboard-selection`) | **Nothing.** No selection model links stops and zones | A pure selection model plus UI. Needs decisions D1–D3 below |
 | Selection shown without relying on colour | — | Visible text or shape state on the selected rail row and zone outline; checked with axe plus a forced-colours screenshot |
-| Linked AV inspector | Blocked: the AV UI is not on main (gate 1) | Selecting a zone shows its AV inspector inputs (measured, assumed, missing) |
+| Linked AV inspector | Blocked until #224 merges (gate 1) | Selecting a zone shows its AV inspector inputs (measured, assumed, missing) |
 | Venue exit identifies the segment (`149.ES.*.outside-venue`) | `routeVenueViolations` names `across-notch` | Rail and plan show which segment and why, as text |
-| Missing lens blocks dependent AV results (`149.ES.*.missing-lens`) | `av-inspector` tests on the integration base only | Re-verify once gate 1 closes |
+| Missing lens blocks dependent AV results (`149.ES.*.missing-lens`) | `av-inspector` tests in #224, not yet on main | Re-verify once gate 1 closes |
 | Saving and acknowledgement (`149.ES.*.saving`) | Stale-undo refusal and failed-draft retry in `experience-tools.test.tsx` | Saving state on the rail, without losing the selection |
 | Empty (`149.ES.*.empty`) | `newExperience` gives an empty plan | Empty rail copy and the first action, per the frame |
 | Existing takes, undo and scene ids preserved | `experience-presets.test.ts` | Re-run with the new workspace mounted |
