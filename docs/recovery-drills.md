@@ -158,3 +158,20 @@ Primary references checked 9 December 2026:
 [Queues at-least-once delivery](https://developers.cloudflare.com/queues/reference/delivery-guarantees/),
 [Wrangler R2 local object commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/).
 CLI flags were also checked against installed Wrangler 4.171.1.
+
+## Restore rehearsal with a damaged source (S01, 9 December 2026)
+
+**This is a local rehearsal, not the required staging restore.** It shows what an
+operator will see; the separate staging restore below is still owed.
+
+Records, all at commit `65b67b432083c54497485cd5876dd4457c9311b5`, disposable local state and synthetic data:
+
+| Run | Command | Status, exit | What the operator sees |
+| --- | --- | --- | --- |
+| [Clean source](evidence/recovery-drills/2026-12-09-s01-rehearsal-complete.json) | `restore-local.ts --record …` | `complete`, 0 | Every referenced object restored with matching SHA-256; known scene reopened. |
+| [Damaged source](evidence/recovery-drills/2026-12-09-s01-rehearsal-withfaults.json) | `restore-local.ts --with-faults --record …` | `incomplete`, 1 | `affected` names the scene and the object whose blob is `missing in source`; the known scene still reopens with its asset; 1 orphan counted and not restored; the interrupted upload stored nothing. |
+| [Negative control](evidence/recovery-drills/2026-12-09-s01-rehearsal-skipr2.json) | `restore-local.ts --skip-r2 --record …` | `incomplete`, 1 | The known scene's object is `not restored`; the asset check fails (404). |
+
+Before this change the damaged-source run stopped at the manifest step with
+`Drill aborted: wrangler r2 object failed` and named no scene or object, and a
+restore missing any object other than the known asset still reported PASSED.
