@@ -897,3 +897,10 @@ test("placeholder account ids and disabled public routing remain negative fixtur
   f.save();
   assert(codes(f.options).includes("PUBLIC_ROUTE"));
 });
+
+test("bootstrap digest is accepted as secret metadata by name only", () => {
+  assert.deepEqual(parseSecretNames(["ADMIN_BOOTSTRAP_EMAIL_SHA256"]), ["ADMIN_BOOTSTRAP_EMAIL_SHA256"]);
+  const f = fixture();
+  const report = inspect({...f.options, secretNames:["SESSION_SECRET", "ADMIN_BOOTSTRAP_EMAIL_SHA256"]}).report;
+  assert(!report.findings.some(finding=>finding.code === "SECRET_METADATA"));
+});

@@ -209,6 +209,11 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
       "Invalid or unsupported splat header. Use Gaussian PLY, SPZ v1–3, SPLAT, KSPLAT v0.1 or SOG v2.",
     );
   const scene = await readScene(c.env, userId, c.req.param("id"));
+  // A scan over a generated world drops the World API's ground (#162): it
+  // says nothing about the uploaded file, so "Align ground" must not offer it.
+  const prior = input.worldId ? scene.objects.find((o) => o.id === input.worldId) : undefined;
+  const clearProviderGround =
+    prior?.kind === "world" && (prior.params as Record<string, unknown>).providerGroundOffset !== undefined;
   const node = await putWorld(
     c.env,
     userId,
@@ -225,6 +230,7 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
       byteSize: head.size,
       pointCount: counted,
       flipY: input.flipY ?? true,
+      ...(clearProviderGround ? { providerGroundOffset: null } : {}),
       capturedAt: input.capturedAt ?? null,
       location: input.location ?? null,
     },

@@ -9,6 +9,7 @@ import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
+import { fileStem } from "./paths";
 import {
   assetObjects,
   cameraObjects,
@@ -35,6 +36,7 @@ import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schem
 import { scheduleCsv, scheduleRows } from "../../../shared/lens/arch/schedule";
 import type { WorldParams } from "../../../shared/world";
 import "../buildsheet/register";
+import { drawingOptions, packOptions } from "./options";
 
 const size = (body: Uint8Array | string) =>
   typeof body === "string" ? new TextEncoder().encode(body).length : body.byteLength;
@@ -75,7 +77,8 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
 type AsyncSpec = {
   path: string;
   when?: (scene: Scene) => boolean;
-  write: (scene: Scene) => Promise<Uint8Array>;
+  /** options are the package's options (plan scale and paper, #160). */
+  write: (scene: Scene, options?: Record<string, unknown>) => Promise<Uint8Array>;
   fidelity: (scene: Scene) => Fidelity;
 };
 /**
@@ -91,7 +94,7 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
       const sizes: Record<string, number> = {};
       if (!ctx.scene) return { sizes };
       for (const f of files)
-        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene)).byteLength;
+        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene, ctx.options)).byteLength;
       return { sizes };
     },
     plan: (scene, extra) =>
@@ -103,10 +106,10 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
           estimatedBytes: (extra as { sizes?: Record<string, number> } | undefined)?.sizes?.[f.path] ?? estimate,
           fidelity: f.fidelity(scene),
         })),
-    write: async (path, scene) => {
+    write: async (path, scene, _extra, ctx) => {
       const file = files.find((f) => f.path === path);
       if (!file) throw new Error(`${id} does not write ${path}`);
-      return file.write(scene);
+      return file.write(scene, ctx.options);
     },
   });
 }
@@ -194,7 +197,14 @@ pureAsync("film-shotlist", ["previs"], [
   },
 ]);
 pureAsync("film-plan", ["previs"], [
-  { path: "previs/plan.pdf", write: (s) => filmPlanPdf(s), fidelity: visibleMark },
+  {
+    path: "previs/plan.pdf",
+    write: (s, o) => {
+      const sheet = drawingOptions(o);
+      return filmPlanPdf(s, undefined, sheet.scale, sheet.paper);
+    },
+    fidelity: visibleMark,
+  },
 ]);
 
 /** The world object's stored splat, PLY or SPZ only; never converted to glTF. */
@@ -206,7 +216,7 @@ const worldSplats = async (scene: Scene) =>
       const p = o.params as Partial<WorldParams>;
       const ext = (p.splatFormat ?? p.splatKey?.split(".").pop() ?? "").toLowerCase();
       return p.splatKey && WORLD_SPLAT_FORMATS.includes(ext)
-        ? [{ path: `previs/world/${o.id}.${ext}`, key: p.splatKey, label: `world splat for ${o.name}` }]
+        ? [{ path: `previs/world/${fileStem(o.id)}.${ext}`, key: p.splatKey, label: `world splat for ${o.name}` }]
         : [];
     });
 copies("world-splat", ["previs"], worldSplats);
@@ -217,10 +227,10 @@ const centreLine = (s: Scene) => {
   return typeof v === "number" ? v : 0;
 };
 pureAsync("stage-drawings", ["stage"], [
-  { path: "stage/ground-plan.pdf", write: stagePlanPdf, fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
+  { path: "stage/ground-plan.pdf", write: (s, o) => stagePlanPdf(s, drawingOptions(o)), fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
   {
     path: "stage/section.pdf",
-    write: stageSectionPdf,
+    write: (s, o) => stageSectionPdf(s, drawingOptions(o)),
     // stageSectionPdf states the mark of the objects the centre line cuts.
     fidelity: (s) => {
       const cl = centreLine(s);
@@ -278,7 +288,7 @@ pure("engine-collision", ["engine"], [
   },
 ]);
 /** LOD1..3 keys persisted by the Games lens (#17); LOD0 is the object's own mesh. */
-const lodPath = (id: string, level: number) => `engine/lods/${id}_lod${level}.glb`;
+const lodPath = (id: string, level: number) => `engine/lods/${fileStem(id)}_lod${level}.glb`;
 copies("engine-lods", ["engine"], async (scene) => {
   const lods = gamesSettings(scene);
   return drawnObjects(scene).flatMap((o) =>
@@ -300,10 +310,16 @@ pure(
     {
       path: "engine/manifest.json",
       write: (scene, extra) => {
-        const { target, variants } = extra as { target: EngineTarget; variants?: Record<string, string[]> };
+        const { target, variants, collision, textureSize } = extra as {
+          target: EngineTarget;
+          variants?: Record<string, string[]>;
+          collision?: boolean;
+          textureSize?: number;
+        };
         const objects = drawnObjects(scene);
         const lods = gamesSettings(scene);
-        const solid = new Map(colliders(scene.objects).map((c) => [c.objectId, c]));
+        // collision: false (#160) leaves engine/collision.glb out of the package.
+        const solid = new Map(collision === false ? [] : colliders(scene.objects).map((c) => [c.objectId, c]));
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
@@ -313,6 +329,8 @@ pure(
             units: "metres",
             upAxis: "Y",
             handedness: "right",
+            // Recorded for the importer only; textures stay embedded at source size.
+            ...(textureSize ? { textureMaxPx: textureSize } : {}),
             layout: "engine/scene.glb",
             collision: solid.size ? "engine/collision.glb" : null,
             objects: objects.map((o) => {
@@ -327,8 +345,8 @@ pure(
                 position_m: o.position,
                 size_m: o.size,
                 rotation_deg: o.rotation,
-                mesh: o.asset ? `models/${o.id}.glb` : null,
-                fbx: variants?.[o.id]?.includes("fbx") ? `models/${o.id}.fbx` : null,
+                mesh: o.asset ? `models/${fileStem(o.id)}.glb` : null,
+                fbx: variants?.[o.id]?.includes("fbx") ? `models/${fileStem(o.id)}.fbx` : null,
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 collision: c
                   ? { node: colliderName(c), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
@@ -347,6 +365,8 @@ pure(
       ? (ctx.options!.target as EngineTarget)
       : "godot4",
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
+    ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
+    ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),
   }),
 );
 
@@ -382,7 +402,7 @@ const variant = (format: "fbx" | "usdz") => async (scene: Scene, ctx: ExportCont
   const out: { path: string; key: string; label: string }[] = [];
   for (const o of drawnObjects(scene).filter((x) => x.asset)) {
     const key = (await variantKeys(ctx, o)).find((k) => extOf(k) === format);
-    if (key) out.push({ path: `models/${o.id}.${format}`, key, label: `${format.toUpperCase()} for ${o.name}` });
+    if (key) out.push({ path: `models/${fileStem(o.id)}.${format}`, key, label: `${format.toUpperCase()} for ${o.name}` });
   }
   return out;
 };
@@ -412,7 +432,7 @@ registerFileContributor({
     return assetObjects(scene)
       .filter((o) => sizes?.[o.id] !== undefined)
       .map((o) => ({
-        path: `models/${o.id}.glb`,
+        path: `models/${fileStem(o.id)}.glb`,
         writer: "models",
         estimatedBytes: sizes![o.id],
         fidelity: "visual_only" as const,
@@ -420,7 +440,7 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     const id = path.replace(/^models\//, "").replace(/\.glb$/, "");
-    const o = scene.objects.find((x) => x.id === id);
+    const o = scene.objects.find((x) => fileStem(x.id) === id);
     if (!o?.asset || !owned(ctx, o.asset)) throw new Error(`No stored mesh for ${id}`);
     const object = await ctx.env.BUCKET.get(o.asset);
     if (!object) throw new Error(`The stored mesh for ${o.name} is missing`);

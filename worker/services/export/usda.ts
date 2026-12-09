@@ -15,6 +15,7 @@ import type { FixtureParams } from "../../../shared/lens/stage/schema";
 import { fixtureOnBar } from "../../../shared/lens/stage/sightlines";
 import { drawnObjects } from "./geometry";
 import type { Fidelity } from "./registry";
+import { fileStem } from "./paths";
 
 const CM = 100;
 /** Kinds drawn in their own layer or not as a box. */
@@ -129,7 +130,7 @@ export function writeAssetsUsda(scene: Scene): string {
       name: primName(o),
       attributes: [
         ...ids(o),
-        { decl: "asset scenographist:sourceMesh", value: { raw: `@../models/${o.id}.glb@` } },
+        { decl: "asset scenographist:sourceMesh", value: { raw: `@../models/${fileStem(o.id)}.glb@` } },
         translate(o),
         rotate(o),
         { decl: "uniform token[] xformOpOrder", value: { raw: '["xformOp:translate", "xformOp:rotateXYZ"]' } },

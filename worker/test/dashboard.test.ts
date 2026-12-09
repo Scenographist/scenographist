@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { json, requestAs, resetDatabase } from "./helpers";
+import app from "../index";
 import { input, ops, sceneFor } from "./lens-helpers";
 import { ensureDressColumns, insertJobRow } from "./fixtures/dress-columns";
 import { deriveStage } from "../services/stage";
@@ -81,8 +82,8 @@ describe("dashboard routes", () => {
     await insertJobRow({ id: "j5", userId: b.user.id, sceneId: b.scene.id, status: "failed" });
     const body = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
     // #19's tables always exist now: zero, not "unavailable".
-    expect(body.reviews).toEqual({ count: 0, scenes: [] });
-    expect(body.comments).toEqual({ count: 0, scenes: [] });
+    expect(body.reviews).toEqual({ count: 0, truncated: false, scenes: [] });
+    expect(body.comments).toEqual({ count: 0, truncated: false, scenes: [] });
     expect(body.failedJobs.count).toBe(2);
     expect(body.failedJobs.scenes).toEqual([{ sceneId: a.scene.id, title: "Lens scene", count: 2 }]);
   });
@@ -123,11 +124,210 @@ describe("dashboard routes", () => {
     await insertRow("export_packages", { id: "p2", user_id: a.user.id, scene_id: a.scene.id, kind: "engine", status: "failed", snapshot: "{}", r2_prefix: "exports/p2/" });
 
     const needs = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
-    expect(needs.reviews).toEqual({ count: 1, scenes: [{ sceneId: a.scene.id, title: "Lens scene", count: 1 }] });
-    expect(needs.comments).toEqual({ count: 1, scenes: [{ sceneId: a.scene.id, title: "Lens scene", count: 1 }] });
+    expect(needs.reviews).toEqual({ count: 1, truncated: false, scenes: [{ sceneId: a.scene.id, title: "Lens scene", count: 1 }] });
+    expect(needs.comments).toEqual({ count: 1, truncated: false, scenes: [{ sceneId: a.scene.id, title: "Lens scene", count: 1 }] });
     const cards = await summary(a.user);
     expect(cards.find((s) => s.id === a.scene.id)).toMatchObject({ latestReview: "changes_requested", handoffFormats: ["stage"] });
     expect(cards.find((s) => s.id === second.id)).toMatchObject({ latestReview: "none", handoffFormats: [] });
+  });
+  // #163 fixture: one owner with a failed job, a review awaiting decision and
+  // an approved review; a second owner with their own items.
+  it("itemises needs-you for the caller only, with counts equal to item totals by kind", async () => {
+    const a = await sceneFor("dash-items-a@example.test", "stage");
+    const b = await sceneFor("dash-items-b@example.test", "stage");
+    const newScene = async (title: string) =>
+      (await (await requestAs(a.user, `/api/projects/${a.projectId}/scenes`, json("POST", { title }))).json()) as Scene;
+    const pending = await newScene("Pending review");
+    const approved = await newScene("Approved review");
+    const takeOf = async (scene: string) =>
+      (await env.DB.prepare("SELECT id FROM takes WHERE scene_id = ?").bind(scene).first<{ id: string }>())!.id;
+    const link = async (id: string, scene: string, user: string) =>
+      insertRow("review_links", {
+        id, user_id: user, scene_id: scene, take_id: await takeOf(scene), take_name: "Take 1", scene_revision: "1",
+        token_hash: `hash-${id}`, access: "comment", expires_at: null, revoked_at: null, created_at: "2026-12-03 09:00:00",
+      });
+    await insertJobRow({ id: "fa", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "Provider timed out", createdAt: "2026-12-01T08:00:00.000Z" });
+    await link("la", pending.id, a.user.id);
+    await link("lb", approved.id, a.user.id);
+    await insertRow("review_decisions", { id: "da", link_id: "lb", user_id: a.user.id, scene_id: approved.id, decision: "approved", note: "Ship it", reviewer_name: "Ada", created_at: "2026-12-04 10:00:00" });
+    // The second owner's items.
+    await insertJobRow({ id: "fb", userId: b.user.id, sceneId: b.scene.id, status: "failed", error: "Theirs" });
+    await link("lc", b.scene.id, b.user.id);
+    await insertRow("review_comments", { id: "cb", link_id: "lc", user_id: b.user.id, scene_id: b.scene.id, author_name: "Eve", body: "Theirs", parent_id: null, resolved_at: null });
+
+    const needs = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect(needs.items).toEqual([
+      { id: "decision:da", kind: "decision", text: "Ada approved · Ship it", sceneId: approved.id, sceneTitle: "Approved review", at: "2026-12-04T10:00:00Z", target: "studio", href: `/studio/${approved.id}` },
+      { id: "review:la", kind: "review", text: "Take 1 is awaiting a decision", sceneId: pending.id, sceneTitle: "Pending review", at: "2026-12-03T09:00:00Z", target: "review", href: `/studio/${pending.id}?review=1` },
+      { id: "job:fa", kind: "failed_job", text: "Job failed · Provider timed out", sceneId: a.scene.id, sceneTitle: "Lens scene", at: "2026-12-01T08:00:00.000Z", target: "queue", href: "/queue?status=failed" },
+    ]);
+    const byKind = (kind: string) => needs.items!.filter((i) => i.kind === kind).length;
+    expect(needs.failedJobs.count).toBe(byKind("failed_job"));
+    expect(needs.reviews!.count).toBe(byKind("review"));
+    expect(needs.comments!.count).toBe(byKind("comment"));
+    expect(needs.decisions!.count).toBe(byKind("decision"));
+    expect(needs.decisions).toEqual({ count: 1, truncated: false, scenes: [{ sceneId: approved.id, title: "Approved review", count: 1 }] });
+
+    const theirs = (await (await requestAs(b.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect(theirs.items!.map((i) => i.id).sort()).toEqual(["comment:cb", "job:fb", "review:lc"]);
+    expect(theirs.items!.every((i) => i.sceneId === b.scene.id)).toBe(true);
+
+    const cards = await summary(a.user);
+    expect(cards.find((s) => s.id === pending.id)!.review).toEqual({ state: "in_review", decision: null, decidedBy: null, decidedAt: null, note: null, openPins: 0, outOfDatePins: 0 });
+    expect(cards.find((s) => s.id === approved.id)!.review).toEqual({ state: "decided", decision: "approved", decidedBy: "Ada", decidedAt: "2026-12-04T10:00:00Z", note: "Ship it", openPins: 0, outOfDatePins: 0 });
+    expect(cards.find((s) => s.id === a.scene.id)!.review).toMatchObject({ state: "no_link" });
+    expect(cards.find((s) => s.id === approved.id)!.latestReview).toBe("approved");
+  });
+  it("leaves owner-cancelled legacy jobs (failed, 'Cancelled') out of Needs you", async () => {
+    const a = await sceneFor("dash-cancelled@example.test", "stage");
+    await insertJobRow({ id: "x1", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "Cancelled" });
+    await insertJobRow({ id: "x2", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "Provider timed out" });
+    const needs = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect(needs.failedJobs.count).toBe(1);
+    expect(needs.items!.filter((i) => i.kind === "failed_job").map((i) => i.id)).toEqual(["job:x2"]);
+  });
+  it("keeps the failed-job count equal to its items when a job fails mid-request", async () => {
+    const a = await sceneFor("dash-items-race@example.test", "stage");
+    await insertJobRow({ id: "r1", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "First" });
+    await insertJobRow({ id: "r2", userId: a.user.id, sceneId: a.scene.id, status: "running" });
+    // Stand in for the queue consumer: right after the request first reads the
+    // failed jobs, job r2 is marked failed, before any later read can run.
+    let flipped = false;
+    const DB = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop !== "prepare") return Reflect.get(target, prop, target);
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!/FROM generation_jobs j/.test(sql) || !sql.includes("status IN ('failed','interrupted')")) return stmt;
+          return new Proxy(stmt, {
+            get(st, p) {
+              if (p !== "bind") return Reflect.get(st, p, st);
+              return (...args: unknown[]) => {
+                const bound = st.bind(...args);
+                const read = async <T,>(run: () => Promise<T>) => {
+                  const out = await run();
+                  if (!flipped) {
+                    flipped = true;
+                    await target.prepare("UPDATE generation_jobs SET status='failed' WHERE id='r2'").run();
+                  }
+                  return out;
+                };
+                return new Proxy(bound, {
+                  get(b, q) {
+                    if (q === "all") return () => read(() => b.all());
+                    if (q === "first") return () => read(() => b.first());
+                    return Reflect.get(b, q, b);
+                  },
+                });
+              };
+            },
+          });
+        };
+      },
+    });
+    const res = await app.fetch(
+      new Request("https://example.com/api/dashboard/needs-you", { headers: { Cookie: a.user.cookie, "cf-connecting-ip": "203.0.113.7" } }),
+      { ...env, DB },
+    );
+    const needs = (await res.json()) as NeedsYou;
+    expect(flipped).toBe(true);
+    const items = needs.items!.filter((i) => i.kind === "failed_job");
+    expect(needs.failedJobs.count).toBe(items.length);
+    expect(needs.failedJobs.scenes.reduce((n, s) => n + s.count, 0)).toBe(items.length);
+  });
+  it("caps each kind's items at the newest 50 while its count and per-scene counts stay exact", async () => {
+    const a = await sceneFor("dash-cap-a@example.test", "stage");
+    const other = (await (await requestAs(a.user, `/api/projects/${a.projectId}/scenes`, json("POST", { title: "Older scene" }))).json()) as Scene;
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 0, minute)).toISOString();
+    // 3 oldest jobs on another scene, then 52 newer ones: 55 in all.
+    for (let i = 0; i < 3; i++)
+      await insertJobRow({ id: `old${i}`, userId: a.user.id, sceneId: other.id, status: "failed", createdAt: at(i) });
+    for (let i = 0; i < 52; i++)
+      await insertJobRow({ id: `new${String(i).padStart(2, "0")}`, userId: a.user.id, sceneId: a.scene.id, status: "failed", createdAt: at(10 + i) });
+    // 51 open comments with long bodies: one over the cap.
+    const take = (await env.DB.prepare("SELECT id FROM takes WHERE scene_id = ?").bind(a.scene.id).first<{ id: string }>())!.id;
+    await insertRow("review_links", { id: "cap-l", user_id: a.user.id, scene_id: a.scene.id, take_id: take, take_name: "Take 1", scene_revision: "1", token_hash: "h-cap", access: "comment" });
+    for (let i = 0; i < 51; i++)
+      await insertRow("review_comments", { id: `cc${String(i).padStart(2, "0")}`, link_id: "cap-l", user_id: a.user.id, scene_id: a.scene.id, author_name: "Ada", body: "x".repeat(5000), parent_id: null, resolved_at: null, created_at: at(i) });
+
+    const needs = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect(needs.itemLimit).toBe(50);
+    const jobs = needs.items!.filter((i) => i.kind === "failed_job");
+    expect(needs.failedJobs.count).toBe(55);
+    expect(needs.failedJobs.truncated).toBe(true);
+    expect(jobs).toHaveLength(50);
+    // The newest 50, newest first: none of the three oldest.
+    expect(jobs[0]).toMatchObject({ id: "job:new51", text: "Job failed", href: "/queue?status=failed" });
+    expect(jobs.some((j) => j.id.startsWith("job:old"))).toBe(false);
+    expect(jobs.at(-1)!.id).toBe("job:new02");
+    // A scene whose items all fall past the cap still has its exact count.
+    expect(needs.failedJobs.scenes).toEqual([
+      { sceneId: a.scene.id, title: "Lens scene", count: 52 },
+      { sceneId: other.id, title: "Older scene", count: 3 },
+    ]);
+    const comments = needs.items!.filter((i) => i.kind === "comment");
+    expect(needs.comments).toMatchObject({ count: 51, truncated: true, scenes: [{ sceneId: a.scene.id, count: 51 }] });
+    expect(comments).toHaveLength(50);
+    expect(comments.some((c) => c.id === "comment:cc00")).toBe(false);
+    expect(comments.every((c) => c.text.length === 140 && c.text.endsWith("…"))).toBe(true);
+    expect(needs.reviews).toMatchObject({ count: 1, truncated: false });
+
+    // Exactly 50 of a kind is not truncated, and the count equals the items.
+    await env.DB.prepare("UPDATE review_comments SET resolved_at='2026-12-02 00:00:00' WHERE id='cc00'").run();
+    const at50 = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect(at50.comments).toMatchObject({ count: 50, truncated: false });
+    expect(at50.items!.filter((i) => i.kind === "comment")).toHaveLength(50);
+  });
+  it("drops a decision from needs-you once a newer take answers it, or the approved scene is handed off", async () => {
+    const a = await sceneFor("dash-items-c@example.test", "stage");
+    const take = (await env.DB.prepare("SELECT id FROM takes WHERE scene_id = ?").bind(a.scene.id).first<{ id: string }>())!.id;
+    await insertRow("review_links", { id: "l1", user_id: a.user.id, scene_id: a.scene.id, take_id: take, take_name: "Take 1", scene_revision: "1", token_hash: "h-l1", access: "comment" });
+    await insertRow("review_decisions", { id: "d1", link_id: "l1", user_id: a.user.id, scene_id: a.scene.id, decision: "changes_requested", note: "Lower it", reviewer_name: "Ada" });
+    const needs = async () => (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect((await needs()).items).toMatchObject([{ kind: "decision", text: "Ada requested changes · Lower it", target: "review", href: `/studio/${a.scene.id}?review=1` }]);
+    await insertRow("takes", { id: "t2", scene_id: a.scene.id, user_id: a.user.id, number: "2", name: "Take 2", summary: "", snapshot: JSON.stringify({ objects: [] }), scene_revision: "1", created_at: new Date().toISOString() });
+    expect((await needs()).items).toEqual([]);
+    expect((await needs()).decisions).toEqual({ count: 0, truncated: false, scenes: [] });
+    await insertRow("review_links", { id: "l2", user_id: a.user.id, scene_id: a.scene.id, take_id: "t2", take_name: "Take 2", scene_revision: "1", token_hash: "h-l2", access: "comment" });
+    await insertRow("review_decisions", { id: "d2", link_id: "l2", user_id: a.user.id, scene_id: a.scene.id, decision: "approved", reviewer_name: "Ada", created_at: "2099-01-01 00:00:00" });
+    expect((await needs()).items).toMatchObject([{ id: "decision:d2", target: "studio" }]);
+    await env.DB.prepare("UPDATE scenes SET stage='handed_off' WHERE id=?").bind(a.scene.id).run();
+    expect((await needs()).items).toEqual([]);
+  });
+  it("counts open and out-of-date pins on the scene card", async () => {
+    const a = await sceneFor("dash-items-d@example.test", "stage");
+    const snap = (objects: ReturnType<typeof obj>[]) => JSON.stringify({ ...a.scene, objects });
+    const take = (id: string, n: number, objects: ReturnType<typeof obj>[]) =>
+      insertRow("takes", { id, scene_id: a.scene.id, user_id: a.user.id, number: String(n), name: `Take ${n}`, summary: "", snapshot: snap(objects), scene_revision: "1", created_at: new Date().toISOString() });
+    await take("p2", 2, [obj("a"), obj("b")]);
+    await take("p3", 3, [obj("a", { position: { x: 3, y: 0.5, z: 0 } }), obj("b")]);
+    await insertRow("review_links", { id: "pl", user_id: a.user.id, scene_id: a.scene.id, take_id: "p2", take_name: "Take 2", scene_revision: "1", token_hash: "h-pl", access: "comment" });
+    const pin = (id: string, objectId: string | null, resolved: string | null = null) =>
+      insertRow("review_comments", { id, link_id: "pl", user_id: a.user.id, scene_id: a.scene.id, object_id: objectId, author_name: "Ada", body: "Pin", parent_id: null, resolved_at: resolved });
+    await pin("pa", "a");
+    await pin("pb", "b");
+    await pin("pn", null);
+    await pin("pr", "a", "2026-12-01 00:00:00");
+    const card = (await summary(a.user)).find((s) => s.id === a.scene.id)!;
+    expect(card.review).toMatchObject({ state: "in_review", openPins: 3, outOfDatePins: 1 });
+    // The card status reads no comment bodies and no whole take snapshots.
+    const seen: string[] = [];
+    const DB = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop !== "prepare") return Reflect.get(target, prop, target);
+        return (sql: string) => (seen.push(sql), target.prepare(sql));
+      },
+    });
+    const res = await app.fetch(
+      new Request("https://example.com/api/dashboard/scenes", { headers: { Cookie: a.user.cookie, "cf-connecting-ip": "203.0.113.7" } }),
+      { ...env, DB },
+    );
+    expect(((await res.json()) as DashboardScene[]).find((s) => s.id === a.scene.id)!.review).toMatchObject({ openPins: 3, outOfDatePins: 1 });
+    const comments = seen.filter((s) => s.includes("review_comments c"));
+    expect(comments.length).toBeGreaterThan(0);
+    for (const sql of comments) expect(sql).not.toMatch(/c\.\*|c\.body/);
+    // Snapshots are only walked in SQL for the pinned objects, never returned.
+    for (const sql of seen) expect(sql.replace(/json_each\(t\.snapshot, '\$\.objects'\)/g, "")).not.toMatch(/snapshot/);
   });
   it("usage sums cost_credits per scene, counts objects and worlds, and leaves unpriced scenes empty", async () => {
     const a = await sceneFor("dash-f@example.test", "stage");

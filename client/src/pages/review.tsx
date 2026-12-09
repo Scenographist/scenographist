@@ -210,7 +210,7 @@ function ReviewView({
   const [error, setError] = useState("");
   // The thread whose last write failed, so it can show the failure inline and
   // relabel its action "Retry"; decision failures stay in the header only.
-  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "pin"; message: string } | null>(null);
+  const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "reopen" | "pin"; message: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
@@ -325,7 +325,7 @@ function ReviewView({
   ];
 
   const needName = !name.trim();
-  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "pin" }) {
+  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }) {
     setError("");
     setFailedWrite(null);
     try {
@@ -445,40 +445,51 @@ function ReviewView({
         const object = t.objectId ? objects.get(t.objectId) : undefined;
         const failed = failedWrite?.threadId === t.id ? failedWrite : null;
         return (
-          <article key={t.id} className={`rounded border p-2 text-sm space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
-            <header className="flex items-center gap-2 flex-wrap">
-              <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
-                {t.pinNumber}
-              </span>
-              <span className="font-medium">{object?.name ?? t.objectId}</span>
-              {object && <ProvenanceTag value={object.provenance} />}
-              {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
-              {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}
-            </header>
-            <p>
-              <span className="text-muted-foreground">{t.authorName}: </span>
-              {t.body}
-            </p>
-            {t.replies.map((r) => (
-              <p key={r.id} className="pl-3 border-l">
-                <span className="text-muted-foreground">{r.authorName}: </span>
-                {r.body}
+          <article key={t.id} className="rounded border p-2 text-sm space-y-1">
+            {/* Only the thread content fades when resolved; the error line and actions stay full contrast. */}
+            <div className={`space-y-1 ${t.resolvedAt ? "opacity-60" : ""}`}>
+              <header className="flex items-center gap-2 flex-wrap">
+                <span className={`font-mono text-xs rounded-sm border px-1 ${PIN_TONE[pinTone(t)]}`} data-pin-tone={pinTone(t)}>
+                  {t.pinNumber}
+                </span>
+                <span className="font-medium">{object?.name ?? t.objectId}</span>
+                {object && <ProvenanceTag value={object.provenance} />}
+                {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
+                {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}
+              </header>
+              <p>
+                <span className="text-muted-foreground">{t.authorName}: </span>
+                {t.body}
               </p>
-            ))}
+              {t.replies.map((r) => (
+                <p key={r.id} className="pl-3 border-l">
+                  <span className="text-muted-foreground">{r.authorName}: </span>
+                  {r.body}
+                </p>
+              ))}
+            </div>
             {failed && (
               <p className="text-xs text-destructive" data-testid="thread-write-error">
-                {failed.kind === "reply" ? "Reply not saved" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
+                {failed.kind === "reply" ? "Reply not saved" : failed.kind === "reopen" ? "Not reopened" : "Not resolved"} · {failed.message.replace(/\.$/, "")}.
                 {failed.kind === "reply" && " Your text is kept below."}
               </p>
             )}
             {canComment && !t.resolvedAt && (
               <ReplyBox
+                pin={t.pinNumber}
                 disabled={needName}
                 failed={failed?.kind === "reply"}
                 onReply={async (body) =>
                   setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" })).threads)
                 }
                 onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`, undefined, { threadId: t.id, kind: "resolve" })).threads)}
+              />
+            )}
+            {canComment && t.resolvedAt && (
+              <ReopenButton
+                pin={t.pinNumber}
+                failed={failed?.kind === "reopen"}
+                onReopen={async () => setThreads((await post(`/comments/${t.id}/reopen`, undefined, { threadId: t.id, kind: "reopen" })).threads)}
               />
             )}
           </article>
@@ -615,11 +626,13 @@ function PinDraft({
 }
 
 function ReplyBox({
+  pin,
   disabled,
   failed,
   onReply,
   onResolve,
 }: {
+  pin: number | null;
   disabled: boolean;
   failed: boolean;
   onReply: (body: string) => Promise<void>;
@@ -644,13 +657,42 @@ function ReplyBox({
       <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
         {failed ? "Retry" : "Reply"}
       </Button>
-      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} onClick={async () => {
+      <Button size="sm" className="h-7" type="button" variant="outline" disabled={working} aria-label={`Resolve${threadName(pin)}`} onClick={async () => {
         setWorking(true);
         try { await onResolve(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
       }}>
         Resolve
       </Button>
     </form>
+  );
+}
+
+/** Screen-reader suffix that tells per-thread buttons apart, e.g. " comment 3". */
+function threadName(pin: number | null): string {
+  return pin == null ? " comment" : ` comment ${pin}`;
+}
+
+/** Reopen on a resolved thread; relabels "Retry" after a failed write, like Reply. */
+function ReopenButton({ pin, failed, onReopen }: { pin: number | null; failed: boolean; onReopen: () => Promise<void> }) {
+  const [working, setWorking] = useState(false);
+  return (
+    <div className="flex gap-1">
+      <Button
+        size="sm"
+        className="h-7"
+        type="button"
+        variant="outline"
+        disabled={working}
+        aria-busy={working}
+        aria-label={`${working ? "Reopening" : failed ? "Retry reopening" : "Reopen"}${threadName(pin)}`}
+        onClick={async () => {
+        if (working) return;
+        setWorking(true);
+        try { await onReopen(); } catch { /* Parent shows error. */ } finally { setWorking(false); }
+      }}>
+        {working ? "Reopening…" : failed ? "Retry" : "Reopen"}
+      </Button>
+    </div>
   );
 }
 
