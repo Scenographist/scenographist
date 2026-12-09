@@ -100,6 +100,56 @@ it("rejects unsupported and oversized reference batches before uploading any fil
   await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("at most 5 MB"));
   expect(calls.some(path => path.includes("/api/assets"))).toBe(false);
 });
+it("retains successful reference receipts when a later upload fails and retries only the missing image", async () => {
+  const uploaded: string[] = [], submitted: unknown[] = [];
+  let interrupted = true;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.includes("/price")) return Response.json(price);
+    if (path === "/api/assets") {
+      const name = (init?.body as File).name;
+      uploaded.push(name);
+      if (name === "second.png" && interrupted) {
+        interrupted = false;
+        throw new TypeError("Recorded interrupted upload");
+      }
+      return Response.json({ key: `users/fixture/assets/${name}` });
+    }
+    if (path === "/api/breakdowns" && init?.method === "POST") {
+      submitted.push(JSON.parse(init.body as string));
+      return Response.json({ ...failed, status: "draft" });
+    }
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "p1", brief: failed.brief }));
+  const first = new File(["png"], "first.png", { type: "image/png" });
+  const second = new File(["png"], "second.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [first, second] } });
+  expect((await screen.findByRole("alert")).textContent).toContain("Recorded interrupted upload");
+  expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("1/6");
+  fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [second] } });
+  await waitFor(() => expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("2/6"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  await waitFor(() => expect(submitted).toHaveLength(1));
+  expect(submitted[0]).toMatchObject({ referenceKeys: ["users/fixture/assets/first.png", "users/fixture/assets/second.png"] });
+  expect(uploaded).toEqual(["first.png", "second.png", "second.png"]);
+});
+
+it.each([{}, { key: "" }, { key: 42 }])("refuses a malformed reference receipt %j", async (receipt) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => Response.json(
+    String(input).includes("/price") ? price : String(input) === "/api/assets" ? receipt : [],
+  )));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "receipt-fixture" }));
+  fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [new File(["png"], "first.png", { type: "image/png" })] } });
+  expect((await screen.findByRole("alert")).textContent).toContain("missing asset receipt");
+  expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("0/6");
+});
+
 it("keeps source attribution highlighted for keyboard focus and clears it on leaving the row", async () => {
   const phrase="circular stage", start=failed.brief.indexOf(phrase);
   const draft={...failed,id:"source-fixture",status:"draft",rows:[{element:"Stage",type:"set",quantity:1,size:{width:3,depth:2,height:1},material:"wood",sourcePhrase:phrase,source:{start,end:start+phrase.length},assumed:false}]};
