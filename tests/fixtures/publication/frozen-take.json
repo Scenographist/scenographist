@@ -1,0 +1,70 @@
+{
+  "name": "take-publication-v1-synthetic",
+  "note": "Synthetic. No real project, take, user, token or editor. Ids are made up. The live scene moved on after the take was frozen; a publication must carry the take, never the live scene.",
+  "ownerId": "usr_synthetic_owner",
+  "otherProjectId": "prj_synthetic_other",
+  "take": {
+    "id": "take_synthetic_rotated_scaled",
+    "sceneId": "scn_synthetic_stage",
+    "number": 3,
+    "name": "Take 3, rotated and scaled chair, two materials",
+    "sceneRevision": 9,
+    "createdAt": "2026-12-09T11:30:00.000Z"
+  },
+  "snapshot": {
+    "id": "scn_synthetic_stage",
+    "projectId": "prj_synthetic_venue",
+    "title": "Synthetic stage",
+    "discipline": "stage",
+    "bounds": { "width": 20, "depth": 15, "height": 8 },
+    "revision": 9,
+    "settings": {
+      "parts-materials": {
+        "locked": false,
+        "materials": [
+          { "id": "mat_oak", "name": "Oak veneer", "color": "#a0703c", "roughness": 0.6, "metalness": 0 },
+          { "id": "mat_steel", "name": "Brushed steel", "color": "#9aa0a6", "roughness": 0.35, "metalness": 1 }
+        ]
+      }
+    },
+    "objects": [
+      {
+        "id": "obj_chair", "parentId": null, "name": "Chair", "group": "props", "role": "", "kind": "box", "params": {},
+        "position": { "x": 1.5, "y": 0.45, "z": -2 },
+        "size": { "width": 0.9, "depth": 1.2, "height": 0.9 },
+        "rotation": { "x": 0, "y": 30, "z": 10 },
+        "status": "draft", "provenance": "exact", "asset": null, "material": "mat_oak", "notes": null, "visible": true, "locked": false
+      },
+      {
+        "id": "obj_plinth", "parentId": null, "name": "Plinth", "group": "set", "role": "", "kind": "box", "params": {},
+        "position": { "x": -3, "y": 0.25, "z": 1 },
+        "size": { "width": 2, "depth": 1, "height": 0.5 },
+        "rotation": { "x": 0, "y": 0, "z": 0 },
+        "status": "final", "provenance": "exact", "asset": null, "material": "mat_steel", "notes": null, "visible": true, "locked": false
+      },
+      {
+        "id": "obj_statue", "parentId": null, "name": "Generated statue", "group": "props", "role": "", "kind": "box", "params": {},
+        "position": { "x": -3, "y": 1.4, "z": 1 },
+        "size": { "width": 0.6, "depth": 0.6, "height": 1.8 },
+        "rotation": { "x": 0, "y": -45, "z": 0 },
+        "status": "draft", "provenance": "visual only", "asset": "assets/synthetic/statue.glb", "material": "mat_steel", "notes": null, "visible": true, "locked": false
+      },
+      {
+        "id": "obj_hidden", "parentId": null, "name": "Hidden work light", "group": "set", "role": "", "kind": "box", "params": {},
+        "position": { "x": 0, "y": 3, "z": 0 },
+        "size": { "width": 0.2, "depth": 0.2, "height": 0.2 },
+        "rotation": { "x": 0, "y": 0, "z": 0 },
+        "status": "blockout", "provenance": "exact", "asset": null, "material": null, "notes": null, "visible": false, "locked": false
+      }
+    ]
+  },
+  "liveAfterFreeze": {
+    "revision": 12,
+    "changes": "Chair moved 2 m and resized, plinth material swapped to oak, a new riser added.",
+    "objectPatches": {
+      "obj_chair": { "position": { "x": 3.5, "y": 0.45, "z": -2 }, "size": { "width": 1.1, "depth": 1.2, "height": 0.9 } },
+      "obj_plinth": { "material": "mat_oak" }
+    },
+    "addedObjectId": "obj_riser"
+  }
+}
