@@ -9,7 +9,9 @@
  *   <out>/handoff-y-up.json  the same, Y up
  * Check it independently with scripts/receiving/check_publication.py.
  * Nothing is sent anywhere.
- * Usage: npx tsx scripts/receiving/publication-fixture.ts <out dir> [fixture.json]
+ * Usage: npx tsx scripts/receiving/publication-fixture.ts <out dir> [fixture.json] [--stored <dir>]
+ * With --stored, the delivered files are the bytes in <dir> (engine/scene.glb and
+ * materials.json, as a stored package returned them), sealed and never re-rendered.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,12 +20,18 @@ import { sceneSchema } from "../../shared/scene";
 import { publicationExchangeReceipt, receivePublication, type ReceiverFrame } from "../../shared/export/take-publication";
 import { publishFrozenTake } from "../../worker/services/export/take-publication";
 
-const out = process.argv[2];
-if (!out) throw new Error("usage: publication-fixture.ts <out dir> [fixture.json]");
-const fixturePath = process.argv[3] ?? new URL("../../tests/fixtures/publication/frozen-take.json", import.meta.url).pathname;
+const args = process.argv.slice(2);
+const storedAt = args.indexOf("--stored");
+const storedDir = storedAt >= 0 ? args.splice(storedAt, 2)[1] : null;
+const out = args[0];
+if (!out) throw new Error("usage: publication-fixture.ts <out dir> [fixture.json] [--stored <dir>]");
+const fixturePath = args[1] ?? new URL("../../tests/fixtures/publication/frozen-take.json", import.meta.url).pathname;
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
 const snapshot = sceneSchema.parse(fixture.snapshot);
-const { publication, files } = await publishFrozenTake(fixture.take, snapshot);
+const stored = storedDir
+  ? Object.fromEntries(["engine/scene.glb", "materials.json"].map((p) => [p, new Uint8Array(readFileSync(join(storedDir, p)))]))
+  : undefined;
+const { publication, files } = await publishFrozenTake(fixture.take, snapshot, stored);
 mkdirSync(out, { recursive: true });
 for (const [path, bytes] of Object.entries(files)) {
   mkdirSync(dirname(join(out, "files", path)), { recursive: true });
@@ -31,7 +39,12 @@ for (const [path, bytes] of Object.entries(files)) {
 }
 const json = (name: string, value: unknown) => writeFileSync(join(out, name), JSON.stringify(value, null, 2) + "\n");
 json("publication.json", publication);
-json("runtime.json", { renderedBy: "node", version: process.versions.node, fixture: fixture.name });
+json(
+  "runtime.json",
+  storedDir
+    ? { renderedBy: "workerd", retrievedVia: "GET /api/exports/:id/archive", sealedBy: "node", version: process.versions.node, fixture: fixture.name }
+    : { renderedBy: "node", version: process.versions.node, fixture: fixture.name },
+);
 json(
   "receipt.json",
   publicationExchangeReceipt(publication, { exchangeId: "exc_local_drop", connectionId: "conn_local_drop", ownerId: fixture.ownerId, at: fixture.take.createdAt }),

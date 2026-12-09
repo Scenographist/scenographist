@@ -63,7 +63,7 @@ oauth.use("/api/oauth/*", rateLimit("RL_AUTH"));
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
-function page(title: string, body: string, status: 200 | 400 = 200) {
+function page(title: string, body: string, status: 200 | 400 = 200, callbackOrigin?: string) {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
       `<title>${escapeHtml(title)} · Scenographist</title>` +
@@ -77,7 +77,10 @@ function page(title: string, body: string, status: 200 | 400 = 200) {
         "Cache-Control": "no-store",
         // The consent page must never be framed (clickjacking).
         "X-Frame-Options": "DENY",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        // Chromium checks form-action across the authorization POST's redirect.
+        // Only consent gets the already-validated client's callback origin;
+        // error pages retain self-only forms. Never allow arbitrary destinations.
+        "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${callbackOrigin ? ` ${callbackOrigin}` : ""}; frame-ancestors 'none'`,
       },
     },
   );
@@ -143,7 +146,11 @@ function redirectWith(c: Context<AppEnv>, request: { redirectUri: string; state:
 }
 
 function consentPage(request: AuthorizeRequest, projects: { id: string; title: string }[], hidden: Record<string, string>) {
-  const host = new URL(request.redirectUri).host;
+  const callback = new URL(request.redirectUri);
+  const host = callback.host;
+  // URL parsing removes controls, but unusual hostnames can retain semicolons.
+  // Never interpolate a CSP directive separator into a response header.
+  if (/[;\s]/.test(callback.origin)) return errorPage("The callback origin cannot be used for form redirects");
   const fields = Object.entries(hidden)
     .map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`)
     .join("");
@@ -171,6 +178,8 @@ function consentPage(request: AuthorizeRequest, projects: { id: string; title: s
       `revoke it at any time under Apps → Connect.</p>` +
       `<button type="submit" name="decision" value="allow">Allow</button>` +
       `<button type="submit" name="decision" value="deny">Deny</button></form>`,
+    200,
+    callback.origin,
   );
 }
 
