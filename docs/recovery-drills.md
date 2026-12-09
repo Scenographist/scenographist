@@ -46,6 +46,21 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 
 It passes when revision, title, object asset and asset bytes match. `--skip-r2` is the negative control: restoring D1 alone must fail on the asset check (404).
 
-Staging version (owner): the same steps with `--remote` against a **staging**
-database and bucket, restoring into a separately created D1 database and
-bucket. Never against production.
+The executable is **local-only**. It rejects `--remote`, `--env`, unknown or
+incomplete flags before creating state. `--help` performs no drill. Both Workers
+use OS-assigned ports and must announce readiness from their own subprocess;
+an existing localhost response cannot be mistaken for the disposable Worker.
+The record's environment remains local even if remote credentials are present
+in the caller's shell; `prepareLocal` removes those credentials and bindings.
+
+Staging is a separate owner operation, not a `--remote` mode of this script.
+Before any drill, verify the deployed source/restore Worker binding identities,
+separate D1 databases, private R2 buckets, queues/DLQs and DO namespaces against
+an owner-approved resource map. A preview name alone does not prove isolation.
+Use only disposable synthetic fixtures, with providers mocked or disabled.
+Record interruption cleanup/retry, stale-revision refusal and duplicate delivery
+without a second provider task. Export the fixture D1 and an R2 manifest with
+sizes and SHA-256; restore into an independently empty destination, then sign
+in, reopen the known scene and verify every fixture asset's bytes. Never point
+these drills or a restore at production, and never publish SQL dumps, credentials
+or raw object keys. Retain dated, sanitized commands and observations.

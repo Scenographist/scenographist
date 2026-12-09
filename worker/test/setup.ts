@@ -8,6 +8,9 @@
  */
 import { env, applyD1Migrations } from "cloudflare:test";
 
+// Runtime tests cannot spend AI credits; model tests inject recorded responses.
+env.AI.run = async () => { throw new Error("Live Workers AI is disabled in tests; inject a recorded model"); };
+
 if (!env.TEST_MIGRATIONS) {
   throw new Error("TEST_MIGRATIONS binding missing — check vitest.config.ts");
 }
