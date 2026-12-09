@@ -1,5 +1,6 @@
 import {expect,test,type BrowserContext} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import {PerspectiveCamera,Vector3} from 'three';
 import {fixtureOwner} from './fixture-auth';
 import {savedPreset} from '../fixtures/experience/saved-preset';
 import {avObjects} from '../fixtures/experience/av';
@@ -33,6 +34,12 @@ for(const width of [1440,390])test(`three-stop source comment follows stable ide
   await page.goto(f.source.path);await page.getByLabel('Your name',{exact:true}).fill('Synthetic reviewer');
   await stop(page,'stop-arrival').focus();await page.keyboard.press('ArrowRight');await expect(stop(page,'stop-immersive')).toHaveAttribute('aria-current','step');
   await expect.poll(()=>cameras.at(-1)?.target.x).toBeCloseTo(6,1);
+  await expect.poll(async()=>{
+    const pose=cameras.at(-1),box=await page.getByLabel('Scene viewport',{exact:true}).locator('canvas').boundingBox();if(!pose||!box)return false;
+    const camera=new PerspectiveCamera(pose.fov??45,box.width/box.height,.01,10000);
+    camera.position.set(pose.position.x,pose.position.y,pose.position.z);camera.lookAt(pose.target.x,pose.target.y,pose.target.z);camera.updateMatrixWorld();
+    return [[5,-3],[7,-3],[7,-1],[5,-1]].every(([x,z])=>{const p=new Vector3(x,.04,z).project(camera);return Math.abs(p.x)<1&&Math.abs(p.y)<1;});
+  }).toBe(true);
   if(width===390){await page.getByRole('button',{name:/^Comments \(/}).click();await expect(page.getByLabel('Source comment threads',{exact:true})).toBeFocused();}
   await expect(page.getByLabel('Journey stop to comment on')).toHaveValue('stop-immersive');
   await page.getByLabel('Comment on journey stop',{exact:true}).fill('Stop two needs a clearer arrival cue');

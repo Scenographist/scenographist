@@ -184,6 +184,14 @@ function ReviewView({
   onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
+  const viewportHost = useRef<HTMLDivElement>(null);
+  const [viewportAspect, setViewportAspect] = useState(1);
+  useEffect(() => {
+    const host = viewportHost.current;if (!host || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {const box = host.getBoundingClientRect();if (box.width > 0 && box.height > 0) setViewportAspect(box.width / box.height);};
+    const observer = new ResizeObserver(measure);observer.observe(host);measure();
+    return () => observer.disconnect();
+  }, [mobile]);
   const comparison = useReviewComparison(data, token);
   const displayed = comparison.value?.data ?? data;
   const [journeyId, setJourneyId] = useState<string | null>(() => reviewStops(data.scene)[0]?.id ?? null);
@@ -317,8 +325,8 @@ function ReviewView({
     [mobile, toggleSheet],
   );
   const overlay = useMemo(() => journeyOverlay(displayed.scene, journeyId), [displayed.scene, journeyId]);
-  const overview = journeyId && stop < 0 ? journeyOverview(displayed.scene, journeyId) : null;
-  const view = overview ? {...overview, key: `${displayed.link.takeId}:${journeyId}:${focusVersion}`} : stops[stop] ? { ...stops[stop], key: `${displayed.link.takeId}:${stops[stop].id}:${stop}` } : undefined;
+  const overview = journeyId && stop < 0 ? journeyOverview(displayed.scene, journeyId, viewportAspect) : null;
+  const view = overview ? {...overview, key: `${displayed.link.takeId}:${journeyId}:${focusVersion}:${viewportAspect}`} : stops[stop] ? { ...stops[stop], key: `${displayed.link.takeId}:${stops[stop].id}:${stop}` } : undefined;
 
   const openCount = threads.filter((t) => !t.resolvedAt).length;
   const shown = showResolved ? threads : threads.filter((t) => !t.resolvedAt);
@@ -589,7 +597,7 @@ function ReviewView({
     return (
       <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
-        <div className="relative flex-1 min-h-0">
+        <div ref={viewportHost} className="relative flex-1 min-h-0">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
             <Button ref={commentsButton} size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
@@ -624,7 +632,7 @@ function ReviewView({
     <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
       <div className="flex flex-1 min-h-0">
-        <div className="relative flex-1 min-w-0">{viewport}</div>
+        <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
         <aside tabIndex={0} className="w-80 border-l overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Comment threads">
           {threadList}
         </aside>

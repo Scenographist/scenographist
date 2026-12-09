@@ -6,14 +6,16 @@ import * as THREE from 'three';
 import { Button } from '@/components/ui/button';
 
 /** Zone overview, not an invented eye-level waypoint or measured sightline. */
-export function journeyOverview(scene: Scene, stopId: string): CameraPose | null {
+export function journeyOverview(scene: Scene, stopId: string, aspect = 1): CameraPose | null {
   const stop = reviewStops(scene).find(s => s.id === stopId);
   const zone = stop && experienceOf(scene)?.zones.find(z => z.id === stop.zoneId);
   if (!zone?.outline.length) return null;
   const xs = zone.outline.map(p => p.x), zs = zone.outline.map(p => p.z);
   const width = Math.max(...xs) - Math.min(...xs), depth = Math.max(...zs) - Math.min(...zs);
   const target = {x: (Math.min(...xs) + Math.max(...xs)) / 2, y: 0, z: (Math.min(...zs) + Math.max(...zs)) / 2};
-  const offset = Math.max(1, Math.hypot(width, depth) / 2 / Math.sin(Math.PI / 8)) / Math.sqrt(3);
+  const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const halfAngle = Math.min(Math.PI / 8, Math.atan(Math.tan(Math.PI / 8) * ratio));
+  const offset = Math.max(1, Math.hypot(width, depth) / 2 * 1.1 / Math.sin(halfAngle)) / Math.sqrt(3);
   return {target, position: {x: target.x + offset, y: offset, z: target.z + offset}, fov: 45};
 }
 

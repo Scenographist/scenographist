@@ -66,3 +66,14 @@ it('disposes shared zone overlay resources once and tolerates a legacy invalid p
  const spies=Array.from(geometries).map(g=>vi.spyOn(g,'dispose'));cleanup();expect(world.children).toHaveLength(0);for(const spy of spies)expect(spy).toHaveBeenCalledTimes(1);
  expect(()=>journeyOverlay({...scene,settings:{'lens-experience':{version:'invalid'}}},null)({world} as any)).not.toThrow();
 });
+
+it('fits every zone corner in narrow and wide camera frames without changing the take',()=>{
+ const before=structuredClone(scene);const zone=savedPreset(scene).zones[1];
+ for(const aspect of [.5,.87,1.8]){
+  const pose=journeyOverview(scene,'stop-immersive',aspect)!;
+  const camera=new THREE.PerspectiveCamera(pose.fov!,aspect,.01,10000);
+  camera.position.set(pose.position.x,pose.position.y,pose.position.z);camera.lookAt(pose.target.x,pose.target.y,pose.target.z);camera.updateMatrixWorld();
+  for(const point of zone.outline){const projected=new THREE.Vector3(point.x,.04,point.z).project(camera);expect(Math.abs(projected.x)).toBeLessThan(1);expect(Math.abs(projected.y)).toBeLessThan(1);}
+ }
+ expect(scene).toEqual(before);
+});
