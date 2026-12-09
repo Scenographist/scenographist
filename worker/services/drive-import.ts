@@ -23,6 +23,8 @@
  * for DRIVE_SCOPE only.
  */
 import { CONNECT_CONTRACT, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
+import type { Env } from "../env";
+import { putProjectFile } from "./projectFiles";
 
 /** The only Drive scope the import will ever request (per-file access to picked files). */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -239,4 +241,25 @@ export async function importSelectedFile(
     source,
   });
   return { ok: true, reference: { kind: "file", fileId: stored }, name, receipt: receipt({}) };
+}
+
+/**
+ * The production sink: project Files storage and SHA-256 dedup (#152), the same
+ * code as POST /api/projects/:id/files. The caller has already checked that
+ * `userId` owns the project; a put for anyone else is refused.
+ */
+export function projectFileSink(env: Env, userId: string): ProjectFileSink {
+  return {
+    async put(input) {
+      if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
+      const { file } = await putProjectFile(env, {
+        userId,
+        projectId: input.projectId,
+        bytes: input.bytes,
+        contentType: input.contentType,
+        name: input.name,
+      });
+      return { fileId: file.id };
+    },
+  };
 }

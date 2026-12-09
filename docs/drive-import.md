@@ -37,9 +37,9 @@ interface ProjectFileSink {
 }
 ```
 
-- **Production sink:** the same storage and dedup as `POST /api/projects/:id/files`, under the owner's project. The route will check project ownership before calling it.
+- **Production sink:** `projectFileSink(env, userId)` calls `putProjectFile` (`worker/services/projectFiles.ts`), the same function `POST /api/projects/:id/files` now uses, so storage, names and SHA-256 dedup are one code path. It refuses a put for any other owner; the route checks project ownership before calling it.
 - **Draft reference:** the import returns `reference: { kind: "file", fileId }`, exactly what a #218 draft accepts (its schema is strict), and `name` separately for display. A #134 draft holds the reference as it is; drafts never see Drive ids or tokens.
-- **Appending to a draft:** this goes through #218's compare-and-set API (`loadBriefDraft`/`saveBriefDraft`), handling its conflict result. Nothing here writes draft storage.
+- **Appending to a draft:** `attachToDraft(projectId, reference)` (`client/src/lib/drive-draft.ts`) is the caller. It uses #218's `loadBriefDraft`/`saveBriefDraft` and nothing else: it appends to the loaded draft and saves over its version. On a conflict it reloads and appends again, so another tab's edit is kept. An uncertain save is retried with the same mutation id. A reference already present returns `already` without a write, and a draft holding 6 references returns `full`. A refusal (a document, or an image over the limits) is passed through. Nothing here writes draft storage.
 - **Images versus documents:** imported images can become breakdown references. Docs and PDFs stay project files that the brief reads, because the breakdown validator accepts PNG, JPEG and WebP only.
 - **Which imports can join a draft:** only PNG, JPEG and WebP images up to 5 MiB. These pass #218's `validateBreakdownReferences`, because they are breakdown model inputs. Imported Docs, Sheets and PDFs stay project files. Putting documents in a draft would mean a separate optional `documents: [{ kind: "file", fileId }]` list that is never sent to the breakdown. Sending documents to the model is a provider and cost decision for the owner.
 - **Version and import time:** these live in the Drive receipts (`lastImport`) and Connect state, not in the draft.
@@ -54,10 +54,32 @@ interface ProjectFileSink {
 
    Also complete Google's verification of that scope if Google asks for it.
 2. Settings for the Worker: the Picker API key and app id, plus a separate Drive token store decision. That is new secrets and possibly a migration, so it is an owner decision.
-3. #134's persisted brief draft (#218, S03) on `main`. The project-file storage behind `POST /api/projects/:id/files` is extracted into a function the import route can call as its `ProjectFileSink`.
+3. Done: #134's persisted brief draft (#218, S03) is on `main`, and the project-file storage is extracted as `putProjectFile`/`projectFileSink`.
 4. A real acceptance run in a test Google account:
    - one folder holding two documents;
    - pick only one;
    - show that it imports, and that the other returns 404 with the same `drive.file` token.
+
+## Local end-to-end fixture
+
+`worker/test/drive-draft-integration.test.ts` runs with the feature off and touches no Google service. A fake Picker selection and a fake Drive client with synthetic bytes feed the real Files storage and the real draft route, through the browser's `attachToDraft`. It covers:
+
+- an authorized image becomes the strict `{ kind, fileId }` reference, and a reopened draft lists it `ready` under the project Files key;
+- a duplicate import is `unchanged` with no download, and the same bytes under a new Drive revision dedup to the same file. The draft is not rewritten;
+- a stale revision: another tab saves between load and save, the attach conflicts, reloads and keeps both edits;
+- a same-folder unselected file is refused `not_selected` with no Drive call and is never stored;
+- a selected Google Doc is exported and stays a project file. The draft refuses it (400).
+
+`client/src/lib/drive-draft.test.ts` covers the uncertain retry, a new draft, a full draft, repeated conflicts and refusals.
+
+## Outstanding (owner-gated)
+
+These cannot run from a session:
+
+- prerequisites 1, 2 and 4 above;
+- the live Picker launch and the Drive OAuth grant (signup with `drive.file`), with tokens stored per prerequisite 2;
+- the connected-account run in prerequisite 4.
+
+Sign-in stays `openid email profile` (`worker/test/google-signin-scope.test.ts`), and `DRIVE_IMPORT_ENABLED` stays `false` until that run passes.
 
 When all four exist, the remaining work is: the token exchange and refresh for the Drive grant, a Picker launch in the brief form, one route calling `importSelectedFile`, and switching the Connect catalogue entry to available.
