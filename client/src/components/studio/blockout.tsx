@@ -33,6 +33,7 @@ import { formatArea, formatLength } from "@/lib/units";
 import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 import {useExperienceTools} from '@/components/experience/experience-tools';
+import { AvInspector } from '@/components/experience/av-inspector';
 
 const toolKeys: Record<BlockoutKind, string> = {
   wall: "shift+w",
@@ -195,6 +196,7 @@ export function BlockoutWorkspace({
   return (
     <div className={`flex flex-col h-full ${experience.active ? 'overflow-y-auto' : ''}`}>
       {experience.panel}
+      <AvInspector scene={scene} selected={selected} onSelect={id => onSelect(id, false)} onEdit={onEdit} disabled={disabled} />
       <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
           role="toolbar"
