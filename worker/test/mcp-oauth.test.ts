@@ -263,6 +263,7 @@ describe("refused requests", () => {
     doc = clientDoc({ client_id: "https://client.example.test/other.json" });
     const mismatched = await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge)}`);
     expect(mismatched.status).toBe(400);
+    expect(mismatched.headers.get("Content-Type")).toContain("text/html");
     expect(await mismatched.text()).toContain("does not name this client_id");
     const plainHttp = await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge, { client_id: "http://client.example.test/c.json" })}`);
     expect(plainHttp.status).toBe(400);
