@@ -29,6 +29,7 @@
  * routes read provenance from the snapshot; they never compute or accept it.
  * Nothing here creates a generation job or calls a model.
  */
+import { carryStop, reviewStops } from "../../shared/review-stops";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env, ReviewContext } from "../env";
@@ -96,11 +97,14 @@ const commentSchema = z
     parentId: z.string().max(100).optional(),
     objectId: z.string().max(100).optional(),
     anchor: vector.optional(),
+    /** #138: a stable journey stop id from the take's experience plan. */
+    stopId: z.string().min(1).max(100).optional(),
   })
   .strict()
-  .refine((v) => v.parentId || (v.objectId && v.anchor), {
-    message: "A new pin needs objectId and anchor; a reply needs parentId",
-  });
+  .refine((v) => v.parentId || (v.objectId && v.anchor) || v.stopId, {
+    message: "A new comment needs objectId and anchor, or stopId; a reply needs parentId",
+  })
+  .refine((v) => !v.objectId === !v.anchor, { message: "objectId and anchor go together" });
 const decisionSchema = z
   .object({
     decision: z.enum(["approved", "changes_requested"]),
@@ -135,6 +139,8 @@ export interface CommentRow {
   anchor_z: number | null;
   pin_number: number | null;
   parent_id: string | null;
+  /** #138; null for pins made before stops, and for replies. */
+  stop_id?: string | null;
   author_name: string;
   body: string;
   resolved_at: string | null;
@@ -185,6 +191,8 @@ export function threadsFor(rows: CommentRow[], snapshot: Scene | null, latest: S
     pinNumber: r.pin_number,
     objectId: r.object_id,
     anchor: r.anchor_x === null ? null : { x: r.anchor_x, y: r.anchor_y, z: r.anchor_z },
+    stopId: r.stop_id ?? null,
+    stop: r.stop_id ? carryStop(r.stop_id, snapshot, latest) : null,
     authorName: r.author_name,
     body: r.body,
     resolvedAt: r.resolved_at,
@@ -644,8 +652,10 @@ review.post("/api/review/:token/comments", async (c) => {
       .first();
     if (!parent) throw badRequest("parentId: no such thread on this link");
   } else {
-    if (!snapshot.objects.some((o) => o.id === body.objectId))
+    if (body.objectId && !snapshot.objects.some((o) => o.id === body.objectId))
       throw badRequest("objectId: no such object in this take");
+    if (body.stopId && !reviewStops(snapshot).some((s) => s.id === body.stopId))
+      throw badRequest("stopId: no such journey stop in this take");
     const max = await c.env.DB.prepare(
       "SELECT MAX(pin_number) AS n FROM review_comments WHERE link_id = ?",
     )
@@ -656,8 +666,8 @@ review.post("/api/review/:token/comments", async (c) => {
   const commentId = newId("cmt");
   await c.env.DB.prepare(
     `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
-       pin_number, parent_id, author_name, body, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       pin_number, parent_id, stop_id, author_name, body, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       commentId,
@@ -665,12 +675,13 @@ review.post("/api/review/:token/comments", async (c) => {
       link.user_id,
       link.scene_id,
       link.take_id,
-      body.parentId ? null : body.objectId,
-      body.parentId ? null : body.anchor!.x,
-      body.parentId ? null : body.anchor!.y,
-      body.parentId ? null : body.anchor!.z,
+      body.parentId ? null : (body.objectId ?? null),
+      body.parentId ? null : (body.anchor?.x ?? null),
+      body.parentId ? null : (body.anchor?.y ?? null),
+      body.parentId ? null : (body.anchor?.z ?? null),
       pin,
       body.parentId ?? null,
+      body.parentId ? null : (body.stopId ?? null),
       body.authorName,
       body.body,
       new Date().toISOString(),

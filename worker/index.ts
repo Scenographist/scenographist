@@ -2,6 +2,7 @@ import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
 import { retryJob } from "./services/jobs";
@@ -30,6 +31,7 @@ import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
+import briefDraftRoutes from "./routes/briefDrafts";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
@@ -116,6 +118,12 @@ export function createApp(
     }),
   );
 
+  // #132: what this environment can do, for anyone (no setting names or values).
+  app.get("/api/capabilities", async (c) => {
+    c.header("Cache-Control", "public, max-age=30");
+    return c.json(publicInventory(await capabilityInventory(c.env)));
+  });
+
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
   app.route("/", createPartRoutes());
@@ -127,6 +135,7 @@ export function createApp(
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
+  app.route("/", briefDraftRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
   app.route("/", reviewRoutes);

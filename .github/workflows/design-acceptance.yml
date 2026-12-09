@@ -1,0 +1,20 @@
+name: Design acceptance contract
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: design-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  design-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Authored synthetic metadata only. Never upload private inventory or artwork.
+      - run: node --test scripts/design-acceptance/*.test.mjs

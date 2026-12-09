@@ -79,11 +79,59 @@ It contains the exact saved plan, including ordered zone/stop/waypoint/segment k
 The portable handoff's layout JSON also retains those fields. An absent preset
 adds neither a file nor a target to existing package manifests.
 
-The four owner-approved professional packs remain tracked by **#47 / #140**:
-stand drawing PDF, graphics CSV, power/AV schedule and visitor route sheet. This
-PR supplies their saved input contract, not a claim that all four packs ship.
-AV evidence integration is separately tracked in #135. No field defaults to
-measured, and no discipline or professional-application compatibility is invented.
+The owner-approved professional packs from **#47 / #140** now ship
+in every package kind (previs, stage, engine, BIM) when a preset is saved. The
+writer is `experience-packs` (`shared/lens/experience/packs.ts`):
+
+| File | Content | Ordering and units |
+|---|---|---|
+| `experience/stand-drawing.pdf` | Dimensioned plan of the stand footprint against the venue grid (venue outline, labelled C/R grid lines from the saved origin and spacing, zone outlines, object footprints, stand width and depth, set-out from the nearest grid node), plus a front elevation looking north with overall height. | The title block states the units (metres, or feet and inches when the scene's display units are imperial) and the source: `take N "name", scene revision R`, `deleted take, scene revision R`, or `live scene, revision R`. The PDF Subject carries the usual provenance mark. |
+| `experience/graphics-schedule.csv` | One row per `equipment` entry of kind `graphics`: surface and object ids, zone, width/height/depth (bounding size, not print bleed), material, position, yaw, grid reference and offset, provenance, notes, source. | Saved equipment order. Metres. |
+| `experience/visitor-route.csv` | One row per stop, numbered from 1: route, stop id, zone id, zone name and kind, revisit flag, dwell intent, zone area, route length, target width, centreline clearance and centred corridor width. | The saved `stopIds`/`zoneIds` order of each route. Metres and seconds. |
+
+Both CSVs quote every cell, use CRLF line endings and parse with a standard
+reader. Saved ids are written exactly; other free text that starts with `=`, `+`,
+`-` or `@` is prefixed with an apostrophe so spreadsheets do not run it.
+
+What the packs do not claim:
+
+- **Dwell intent** is the first `sequence` duration the owner saved for the zone,
+  labelled "owner assumption". Where none is saved it is blank with basis
+  "unknown", never zero.
+- **Clearances** are plan-box geometry from `analyzeExperience`. They are not a
+  crowd, egress, accessibility or fire assessment.
+- **Grid** set-out assumes the saved grid has no rotation, as the #133 contract
+  defines it.
+
+### Power/AV schedule
+
+`experience/power-av-schedule.csv` (writer `experience-power-av`,
+`shared/lens/experience/power-av.ts`) has one row per relevant saved device, in
+saved equipment order. Relevant means every equipment entry that is not a graphic
+surface, plus any graphic surface with a saved power rating or source (a lit
+graphic). Units are in every header: metres, watts and degrees.
+
+Each column group states its own evidence, and none is ever promoted:
+
+| Column group | Source | Evidence |
+|---|---|---|
+| Location (X/Y/Z, grid reference and offset) | Scene object | Always `assumed`. The basis says "scene drawing" or "generated geometry" (visual only, asset or part). |
+| Rated power (W) | #133 equipment rating | `assumed` for a manufacturer rating or owner estimate (a nameplate, not a measured draw); `missing` when none is saved. No diversity or circuit sizing. |
+| Throw/range | #135 evidence via `inspectAv` (#179) for the device bound to a saved AV set-up | `measured` only when every input is measured; `assumed` otherwise; `missing` when an input is missing or no set-up binds the device. Projectors give throw distance (shortest/longest) and whether the lens is within range; LED screens give viewer distance. Audio coverage is not modelled and is `missing`. Other kinds are `not applicable`. |
+
+Before computing, the schedule downgrades (never raises) any measured screen,
+lens or viewer geometry whose bound object has moved, is generated, or no longer
+exists. A lens that is no longer in the scene loses its throw-ratio evidence.
+Every missing or downgraded value adds a question to "Unresolved questions".
+
+**Not on main yet:** the saved AV scene binding (#201, `lens-av`) is merged
+only into `codex/s03-135-av-integration-base`. Until it reaches main, packages
+pass no AV set-up, so every projector and LED-screen row has throw/range
+`missing` with a question asking to bind the device. When #201 lands, the
+contributor passes `resolveAvInput(avOf(scene), scene)` with its bindings;
+`AvSetup` is the shape #201's `SavedAv` already has.
+
+No discipline or professional-application compatibility is invented.
 
 ## Compatibility evidence and rollback
 

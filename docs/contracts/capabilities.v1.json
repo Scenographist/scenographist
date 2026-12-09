@@ -1,0 +1,377 @@
+{
+  "contract": "scenographist.capabilities/v1",
+  "environments": {
+    "development": {
+      "contract": "scenographist.capabilities/v1",
+      "environment": "development",
+      "checkedAt": "2026-12-09T12:00:00.000Z",
+      "capabilities": [
+        {
+          "id": "billing.checkout",
+          "area": "billing",
+          "label": "Payment",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Payment is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "billing.webhook",
+          "area": "billing",
+          "label": "Subscription sync",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Subscription sync is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.prompt.meshy",
+          "area": "generation",
+          "label": "3D generation from a prompt",
+          "state": "available",
+          "reason": "ok",
+          "message": "3D generation from a prompt is available.",
+          "since": null
+        },
+        {
+          "id": "generation.object.meshy",
+          "area": "generation",
+          "label": "Object generation (Meshy)",
+          "state": "available",
+          "reason": "ok",
+          "message": "Object generation (Meshy) is available.",
+          "since": null
+        },
+        {
+          "id": "generation.object.tripo",
+          "area": "generation",
+          "label": "Object generation (Tripo)",
+          "state": "available",
+          "reason": "ok",
+          "message": "Object generation (Tripo) is available.",
+          "since": null
+        },
+        {
+          "id": "generation.world.worldlabs",
+          "area": "generation",
+          "label": "World generation",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "World generation is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.segmentation.tripo",
+          "area": "generation",
+          "label": "Split into parts",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Split into parts is not offered yet.",
+          "since": null
+        },
+        {
+          "id": "generation.image_layout.sam3d",
+          "area": "generation",
+          "label": "Image to layout",
+          "state": "disabled",
+          "reason": "terms_unconfirmed",
+          "message": "Image to layout is not offered yet.",
+          "since": "2026-12-07"
+        },
+        {
+          "id": "generation.video",
+          "area": "generation",
+          "label": "Video generation",
+          "state": "disabled",
+          "reason": "not_offered",
+          "message": "Video generation is not offered yet.",
+          "since": null
+        },
+        {
+          "id": "analysis.breakdown",
+          "area": "analysis",
+          "label": "Brief breakdown",
+          "state": "available",
+          "reason": "ok",
+          "message": "Brief breakdown is available.",
+          "since": null
+        },
+        {
+          "id": "analysis.reference-images",
+          "area": "analysis",
+          "label": "Reading reference images",
+          "state": "disabled",
+          "reason": "terms_unconfirmed",
+          "message": "Reading reference images is not offered yet.",
+          "since": "2026-12-08"
+        },
+        {
+          "id": "sign-in.google",
+          "area": "sign-in",
+          "label": "Google sign-in",
+          "state": "available",
+          "reason": "ok",
+          "message": "Google sign-in is available.",
+          "since": null
+        },
+        {
+          "id": "sign-in.x",
+          "area": "sign-in",
+          "label": "X sign-in",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "X sign-in is not set up here yet.",
+          "since": null
+        }
+      ]
+    },
+    "staging": {
+      "contract": "scenographist.capabilities/v1",
+      "environment": "staging",
+      "checkedAt": "2026-12-09T12:00:00.000Z",
+      "capabilities": [
+        {
+          "id": "billing.checkout",
+          "area": "billing",
+          "label": "Payment",
+          "state": "available",
+          "reason": "ok",
+          "message": "Payment is available.",
+          "since": null
+        },
+        {
+          "id": "billing.webhook",
+          "area": "billing",
+          "label": "Subscription sync",
+          "state": "available",
+          "reason": "ok",
+          "message": "Subscription sync is available.",
+          "since": null
+        },
+        {
+          "id": "generation.prompt.meshy",
+          "area": "generation",
+          "label": "3D generation from a prompt",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "3D generation from a prompt is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.object.meshy",
+          "area": "generation",
+          "label": "Object generation (Meshy)",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Object generation (Meshy) is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.object.tripo",
+          "area": "generation",
+          "label": "Object generation (Tripo)",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Object generation (Tripo) is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.world.worldlabs",
+          "area": "generation",
+          "label": "World generation",
+          "state": "available",
+          "reason": "ok",
+          "message": "World generation is available.",
+          "since": null
+        },
+        {
+          "id": "generation.segmentation.tripo",
+          "area": "generation",
+          "label": "Split into parts",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Split into parts is not offered yet.",
+          "since": null
+        },
+        {
+          "id": "generation.image_layout.sam3d",
+          "area": "generation",
+          "label": "Image to layout",
+          "state": "disabled",
+          "reason": "terms_unconfirmed",
+          "message": "Image to layout is not offered yet.",
+          "since": "2026-12-07"
+        },
+        {
+          "id": "generation.video",
+          "area": "generation",
+          "label": "Video generation",
+          "state": "disabled",
+          "reason": "not_offered",
+          "message": "Video generation is not offered yet.",
+          "since": null
+        },
+        {
+          "id": "analysis.breakdown",
+          "area": "analysis",
+          "label": "Brief breakdown",
+          "state": "available",
+          "reason": "ok",
+          "message": "Brief breakdown is available.",
+          "since": null
+        },
+        {
+          "id": "analysis.reference-images",
+          "area": "analysis",
+          "label": "Reading reference images",
+          "state": "disabled",
+          "reason": "terms_unconfirmed",
+          "message": "Reading reference images is not offered yet.",
+          "since": "2026-12-08"
+        },
+        {
+          "id": "sign-in.google",
+          "area": "sign-in",
+          "label": "Google sign-in",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Google sign-in is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "sign-in.x",
+          "area": "sign-in",
+          "label": "X sign-in",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "X sign-in is not set up here yet.",
+          "since": null
+        }
+      ]
+    },
+    "production": {
+      "contract": "scenographist.capabilities/v1",
+      "environment": "production",
+      "checkedAt": "2026-12-09T12:00:00.000Z",
+      "capabilities": [
+        {
+          "id": "billing.checkout",
+          "area": "billing",
+          "label": "Payment",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Payment is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "billing.webhook",
+          "area": "billing",
+          "label": "Subscription sync",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Subscription sync is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.prompt.meshy",
+          "area": "generation",
+          "label": "3D generation from a prompt",
+          "state": "available",
+          "reason": "ok",
+          "message": "3D generation from a prompt is available.",
+          "since": null
+        },
+        {
+          "id": "generation.object.meshy",
+          "area": "generation",
+          "label": "Object generation (Meshy)",
+          "state": "available",
+          "reason": "ok",
+          "message": "Object generation (Meshy) is available.",
+          "since": null
+        },
+        {
+          "id": "generation.object.tripo",
+          "area": "generation",
+          "label": "Object generation (Tripo)",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Object generation (Tripo) is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.world.worldlabs",
+          "area": "generation",
+          "label": "World generation",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "World generation is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "generation.segmentation.tripo",
+          "area": "generation",
+          "label": "Split into parts",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Split into parts is not offered yet.",
+          "since": null
+        },
+        {
+          "id": "generation.image_layout.sam3d",
+          "area": "generation",
+          "label": "Image to layout",
+          "state": "disabled",
+          "reason": "terms_unconfirmed",
+          "message": "Image to layout is not offered yet.",
+          "since": "2026-12-07"
+        },
+        {
+          "id": "generation.video",
+          "area": "generation",
+          "label": "Video generation",
+          "state": "disabled",
+          "reason": "not_offered",
+          "message": "Video generation is not offered yet.",
+          "since": null
+        },
+        {
+          "id": "analysis.breakdown",
+          "area": "analysis",
+          "label": "Brief breakdown",
+          "state": "available",
+          "reason": "ok",
+          "message": "Brief breakdown is available.",
+          "since": null
+        },
+        {
+          "id": "analysis.reference-images",
+          "area": "analysis",
+          "label": "Reading reference images",
+          "state": "disabled",
+          "reason": "terms_unconfirmed",
+          "message": "Reading reference images is not offered yet.",
+          "since": "2026-12-08"
+        },
+        {
+          "id": "sign-in.google",
+          "area": "sign-in",
+          "label": "Google sign-in",
+          "state": "unconfigured",
+          "reason": "setting_missing",
+          "message": "Google sign-in is not set up here yet.",
+          "since": null
+        },
+        {
+          "id": "sign-in.x",
+          "area": "sign-in",
+          "label": "X sign-in",
+          "state": "available",
+          "reason": "ok",
+          "message": "X sign-in is available.",
+          "since": null
+        }
+      ]
+    }
+  }
+}
