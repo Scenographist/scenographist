@@ -46,7 +46,8 @@ for (const width of [320, 390]) {
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
     await page.goForward();
-    await expect(page).toHaveURL(new RegExp(files.replace(/[?]/g, '\\?') + '$'));
+    // Compare path and query exactly rather than building a regex from the URL.
+    await expect.poll(() => { const url = new URL(page.url()); return url.pathname + url.search; }).toBe(files);
     const selected = page.getByRole('tablist', { name: 'File type' }).getByRole('tab', { selected: true });
     await expect(selected).toHaveCount(1);
     await onScreen(page, selected);
