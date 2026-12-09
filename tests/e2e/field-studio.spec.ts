@@ -112,6 +112,10 @@ test('keyboard field selection, coordinates, secondary sheets and saved-take com
   await page.locator('body').press('Shift+B');await expect(page.getByTestId('field-selection')).toContainText('Screen');
   await page.locator('body').press('Shift+J');const share=page.getByRole('dialog',{name:'Share for review',exact:true});await expect(share).toBeVisible();
   await expect(share.getByRole('region',{name:'Comment target'})).toContainText('Screen');await expect(share.getByTestId('share-create')).toBeEnabled();
+  // Do not clone the document for axe across the disabled-to-ready paint as
+  // the immutable take lookup finishes. No axe rule or target is excluded.
+  await expect(share.getByTestId('share-create')).toHaveCSS('opacity','1');
+  await page.evaluate(async()=>{await document.fonts.ready;await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));});
   await audit('field-comment-handoff');await key(share.getByTestId('share-create'));const link=share.getByLabel('Created review link');await expect(link).toHaveValue(/object=Screen/);
   // A different frozen take must not keep a previously created link visible.
   await key(share.getByTestId('share-take'));await key(page.getByRole('option',{name:/Take 1/}));
