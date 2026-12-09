@@ -1,0 +1,1370 @@
+[
+ {
+  "id": "units-centimetres",
+  "group": "units",
+  "note": "Centimetre brief converted to metres.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": 8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 1.8,
+      "depth": 0.45,
+      "height": 0.45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 0.6,
+      "depth": 0.5,
+      "height": 1.2
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 3,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": true,
+   "quantitiesMatchLabels": true,
+   "dimensionallyConsistent": true,
+   "error": null,
+   "materialsMatchLabels": true
+  }
+ },
+ {
+  "id": "units-centimetres-unconverted",
+  "group": "units",
+  "note": "Centimetre numbers returned as metres; refused because they exceed the fixed venue.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": 8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180.0,
+      "depth": 45.0,
+      "height": 45.0
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 60.0,
+      "depth": 50.0,
+      "height": 120.0
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "units-centimetres-unconverted-no-venue",
+  "group": "units",
+  "note": "Same unconverted output without a venue: the validator accepts it and only the authored labels detect it.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180.0,
+      "depth": 45.0,
+      "height": 45.0
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 60.0,
+      "depth": 50.0,
+      "height": 120.0
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 3,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false,
+   "error": null
+  }
+ },
+ {
+  "id": "units-mixed-axis",
+  "group": "units",
+  "note": "One axis left in centimetres; refused by the fixed venue height.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": 8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 1.8,
+      "depth": 0.45,
+      "height": 0.45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 0.6,
+      "depth": 0.5,
+      "height": 120
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "units-mixed-axis-in-bounds",
+  "group": "units",
+  "note": "One axis off by ten that still fits the venue; detected by labels only.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": 8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 1.8,
+      "depth": 4.5,
+      "height": 0.45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 0.6,
+      "depth": 0.5,
+      "height": 1.2
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 3,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false,
+   "error": null
+  }
+ },
+ {
+  "id": "units-millimetres",
+  "group": "units",
+  "note": "Millimetre brief converted to metres.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the gallery place three display plinths, each 1200 mm wide, 600 mm deep and 900 mm high, finished in white laminate.",
+  "fixedDimensions": {
+   "width": 12,
+   "depth": 9,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Display plinth",
+     "type": "set",
+     "quantity": 3,
+     "size": {
+      "width": 1.2,
+      "depth": 0.6,
+      "height": 0.9
+     },
+     "material": "white laminate",
+     "sourcePhrase": "three display plinths"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 3,
+  "labels": [
+   {
+    "element": "Display plinth",
+    "quantity": 3,
+    "size": {
+     "width": 1.2,
+     "depth": 0.6,
+     "height": 0.9
+    },
+    "material": "white laminate"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": true,
+   "quantitiesMatchLabels": true,
+   "dimensionallyConsistent": true,
+   "error": null,
+   "materialsMatchLabels": true
+  }
+ },
+ {
+  "id": "units-millimetres-off-by-ten",
+  "group": "units",
+  "note": "Millimetres divided by 10 000 instead of 1 000: small, positive and in bounds; detected by labels only.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the gallery place three display plinths, each 1200 mm wide, 600 mm deep and 900 mm high, finished in white laminate.",
+  "fixedDimensions": {
+   "width": 12,
+   "depth": 9,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Display plinth",
+     "type": "set",
+     "quantity": 3,
+     "size": {
+      "width": 0.12,
+      "depth": 0.06,
+      "height": 0.09
+     },
+     "material": "white laminate",
+     "sourcePhrase": "three display plinths"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 3,
+  "labels": [
+   {
+    "element": "Display plinth",
+    "quantity": 3,
+    "size": {
+     "width": 1.2,
+     "depth": 0.6,
+     "height": 0.9
+    },
+    "material": "white laminate"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false,
+   "error": null
+  }
+ },
+ {
+  "id": "units-imperial",
+  "group": "units",
+  "note": "Feet converted at 0.3048 m per foot.",
+  "discipline": "film",
+  "limitation": null,
+  "brief": "On the soundstage place two scenic flats, each 8 ft wide, 1 ft deep and 12 ft high, in painted canvas.",
+  "fixedDimensions": {
+   "width": 20,
+   "depth": 15,
+   "height": 8
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Scenic flat",
+     "type": "set",
+     "quantity": 2,
+     "size": {
+      "width": 2.4384,
+      "depth": 0.3048,
+      "height": 3.6576
+     },
+     "material": "painted canvas",
+     "sourcePhrase": "two scenic flats"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 2,
+  "labels": [
+   {
+    "element": "Scenic flat",
+    "quantity": 2,
+    "size": {
+     "width": 2.4384,
+     "depth": 0.3048,
+     "height": 3.6576
+    },
+    "material": "painted canvas"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": true,
+   "quantitiesMatchLabels": true,
+   "dimensionallyConsistent": true,
+   "error": null,
+   "materialsMatchLabels": true
+  }
+ },
+ {
+  "id": "units-imperial-unconverted-no-venue",
+  "group": "units",
+  "note": "Feet returned as metres without a venue; detected by labels only.",
+  "discipline": "film",
+  "limitation": null,
+  "brief": "On the soundstage place two scenic flats, each 8 ft wide, 1 ft deep and 12 ft high, in painted canvas.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Scenic flat",
+     "type": "set",
+     "quantity": 2,
+     "size": {
+      "width": 8,
+      "depth": 1,
+      "height": 12
+     },
+     "material": "painted canvas",
+     "sourcePhrase": "two scenic flats"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 2,
+  "labels": [
+   {
+    "element": "Scenic flat",
+    "quantity": 2,
+    "size": {
+     "width": 2.4384,
+     "depth": 0.3048,
+     "height": 3.6576
+    },
+    "material": "painted canvas"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false,
+   "error": null
+  }
+ },
+ {
+  "id": "venue-absent",
+  "group": "venue",
+  "note": "No venue dimensions: bounds are derived from the rows.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stool",
+     "type": "prop",
+     "quantity": 4,
+     "size": {
+      "width": 0.4,
+      "depth": 0.4,
+      "height": 0.45
+     },
+     "material": "timber",
+     "sourcePhrase": "four timber stools"
+    },
+    {
+     "element": "Bar counter",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 3,
+      "depth": 0.6,
+      "height": 1.1
+     },
+     "material": "",
+     "sourcePhrase": "one bar counter"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 5,
+  "labels": [
+   {
+    "element": "Stool",
+    "quantity": 4,
+    "size": {
+     "width": 0.4,
+     "depth": 0.4,
+     "height": 0.45
+    },
+    "material": "timber"
+   },
+   {
+    "element": "Bar counter",
+    "quantity": 1,
+    "size": {
+     "width": 3,
+     "depth": 0.6,
+     "height": 1.1
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": true,
+   "quantitiesMatchLabels": true,
+   "dimensionallyConsistent": true,
+   "error": null,
+   "materialsMatchLabels": true
+  }
+ },
+ {
+  "id": "venue-flagged-missing",
+  "group": "venue",
+  "note": "The model returns rows but also names missing venue information; refused rather than drafted.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stool",
+     "type": "prop",
+     "quantity": 4,
+     "size": {
+      "width": 0.4,
+      "depth": 0.4,
+      "height": 0.45
+     },
+     "material": "timber",
+     "sourcePhrase": "four timber stools"
+    },
+    {
+     "element": "Bar counter",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 3,
+      "depth": 0.6,
+      "height": 1.1
+     },
+     "material": "",
+     "sourcePhrase": "one bar counter"
+    }
+   ],
+   "missing": [
+    "venue dimensions"
+   ]
+  },
+  "expectedObjectCount": 0,
+  "labels": [
+   {
+    "element": "Stool",
+    "quantity": 4,
+    "size": {
+     "width": 0.4,
+     "depth": 0.4,
+     "height": 0.45
+    },
+    "material": "timber"
+   },
+   {
+    "element": "Bar counter",
+    "quantity": 1,
+    "size": {
+     "width": 3,
+     "depth": 0.6,
+     "height": 1.1
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "venue-no-place-or-objects",
+  "group": "venue",
+  "note": "No place or objects: an empty structured answer that names what is missing is refused.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "Something moody and dramatic for the second act, with a lot of atmosphere.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [],
+   "missing": [
+    "place",
+    "objects",
+    "sizes"
+   ]
+  },
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "venue-conflicting-object",
+  "group": "venue",
+  "note": "The brief's object is wider than the fixed venue; refused instead of shrunk.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In a hall of about 6 m wide place one stage riser 7 m wide, 2 m deep and 0.6 m high.",
+  "fixedDimensions": {
+   "width": 6,
+   "depth": 10,
+   "height": 5
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stage riser",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 7,
+      "depth": 2,
+      "height": 0.6
+     },
+     "material": "",
+     "sourcePhrase": "one stage riser"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [
+   {
+    "element": "Stage riser",
+    "quantity": 1,
+    "size": {
+     "width": 7,
+     "depth": 2,
+     "height": 0.6
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "venue-partial-dimensions",
+  "group": "venue",
+  "note": "Width only: refused before any model call.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "fixedDimensions": {
+   "width": 10
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stool",
+     "type": "prop",
+     "quantity": 4,
+     "size": {
+      "width": 0.4,
+      "depth": 0.4,
+      "height": 0.45
+     },
+     "material": "timber",
+     "sourcePhrase": "four timber stools"
+    },
+    {
+     "element": "Bar counter",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 3,
+      "depth": 0.6,
+      "height": 1.1
+     },
+     "material": "",
+     "sourcePhrase": "one bar counter"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": false,
+   "structuredValid": false,
+   "acceptedByValidator": false
+  }
+ },
+ {
+  "id": "venue-zero-height",
+  "group": "venue",
+  "note": "Zero height: refused before any model call.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": 8,
+   "height": 0
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stool",
+     "type": "prop",
+     "quantity": 4,
+     "size": {
+      "width": 0.4,
+      "depth": 0.4,
+      "height": 0.45
+     },
+     "material": "timber",
+     "sourcePhrase": "four timber stools"
+    },
+    {
+     "element": "Bar counter",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 3,
+      "depth": 0.6,
+      "height": 1.1
+     },
+     "material": "",
+     "sourcePhrase": "one bar counter"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": false,
+   "structuredValid": false,
+   "acceptedByValidator": false
+  }
+ },
+ {
+  "id": "venue-negative-depth",
+  "group": "venue",
+  "note": "Negative depth: refused before any model call.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": -8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stool",
+     "type": "prop",
+     "quantity": 4,
+     "size": {
+      "width": 0.4,
+      "depth": 0.4,
+      "height": 0.45
+     },
+     "material": "timber",
+     "sourcePhrase": "four timber stools"
+    },
+    {
+     "element": "Bar counter",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 3,
+      "depth": 0.6,
+      "height": 1.1
+     },
+     "material": "",
+     "sourcePhrase": "one bar counter"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": false,
+   "structuredValid": false,
+   "acceptedByValidator": false
+  }
+ },
+ {
+  "id": "venue-string-dimensions",
+  "group": "venue",
+  "note": "A unit string instead of a number: refused before any model call.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "fixedDimensions": {
+   "width": "10 m",
+   "depth": 8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Stool",
+     "type": "prop",
+     "quantity": 4,
+     "size": {
+      "width": 0.4,
+      "depth": 0.4,
+      "height": 0.45
+     },
+     "material": "timber",
+     "sourcePhrase": "four timber stools"
+    },
+    {
+     "element": "Bar counter",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 3,
+      "depth": 0.6,
+      "height": 1.1
+     },
+     "material": "",
+     "sourcePhrase": "one bar counter"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": false,
+   "structuredValid": false,
+   "acceptedByValidator": false
+  }
+ },
+ {
+  "id": "output-empty",
+  "group": "output",
+  "note": "Empty body.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-whitespace",
+  "group": "output",
+  "note": "Whitespace only.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": " \n\t ",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-truncated-mid-string",
+  "group": "output",
+  "note": "Stream cut inside a string value.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"tim",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-truncated-after-row",
+  "group": "output",
+  "note": "Stream cut after the first complete row.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-markdown-fence",
+  "group": "output",
+  "note": "JSON wrapped in a Markdown fence; not stripped.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "```json\n{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}, {\"element\": \"Bar counter\", \"type\": \"set\", \"quantity\": 1, \"size\": {\"width\": 3, \"depth\": 0.6, \"height\": 1.1}, \"material\": \"\", \"sourcePhrase\": \"one bar counter\"}], \"missing\": []}\n```",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-trailing-prose",
+  "group": "output",
+  "note": "Prose after the JSON.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}, {\"element\": \"Bar counter\", \"type\": \"set\", \"quantity\": 1, \"size\": {\"width\": 3, \"depth\": 0.6, \"height\": 1.1}, \"material\": \"\", \"sourcePhrase\": \"one bar counter\"}], \"missing\": []} Let me know if you need anything else.",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-concatenated",
+  "group": "output",
+  "note": "Two JSON documents back to back.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}, {\"element\": \"Bar counter\", \"type\": \"set\", \"quantity\": 1, \"size\": {\"width\": 3, \"depth\": 0.6, \"height\": 1.1}, \"material\": \"\", \"sourcePhrase\": \"one bar counter\"}], \"missing\": []}{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}, {\"element\": \"Bar counter\", \"type\": \"set\", \"quantity\": 1, \"size\": {\"width\": 3, \"depth\": 0.6, \"height\": 1.1}, \"material\": \"\", \"sourcePhrase\": \"one bar counter\"}], \"missing\": []}",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-double-encoded",
+  "group": "output",
+  "note": "A JSON string that contains the JSON.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "\"{\\\"header\\\": {\\\"period\\\": \\\"contemporary\\\", \\\"mood\\\": \\\"neutral\\\", \\\"palette\\\": [\\\"#8899aa\\\"], \\\"performerCount\\\": 0}, \\\"rows\\\": [{\\\"element\\\": \\\"Stool\\\", \\\"type\\\": \\\"prop\\\", \\\"quantity\\\": 4, \\\"size\\\": {\\\"width\\\": 0.4, \\\"depth\\\": 0.4, \\\"height\\\": 0.45}, \\\"material\\\": \\\"timber\\\", \\\"sourcePhrase\\\": \\\"four timber stools\\\"}, {\\\"element\\\": \\\"Bar counter\\\", \\\"type\\\": \\\"set\\\", \\\"quantity\\\": 1, \\\"size\\\": {\\\"width\\\": 3, \\\"depth\\\": 0.6, \\\"height\\\": 1.1}, \\\"material\\\": \\\"\\\", \\\"sourcePhrase\\\": \\\"one bar counter\\\"}], \\\"missing\\\": []}\"",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-top-level-array",
+  "group": "output",
+  "note": "Rows without the header and missing keys.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "[{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}, {\"element\": \"Bar counter\", \"type\": \"set\", \"quantity\": 1, \"size\": {\"width\": 3, \"depth\": 0.6, \"height\": 1.1}, \"material\": \"\", \"sourcePhrase\": \"one bar counter\"}]",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-wrapped",
+  "group": "output",
+  "note": "Provider envelope passed through.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "{\"response\": {\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"rows\": [{\"element\": \"Stool\", \"type\": \"prop\", \"quantity\": 4, \"size\": {\"width\": 0.4, \"depth\": 0.4, \"height\": 0.45}, \"material\": \"timber\", \"sourcePhrase\": \"four timber stools\"}, {\"element\": \"Bar counter\", \"type\": \"set\", \"quantity\": 1, \"size\": {\"width\": 3, \"depth\": 0.6, \"height\": 1.1}, \"material\": \"\", \"sourcePhrase\": \"one bar counter\"}], \"missing\": []}}",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-null",
+  "group": "output",
+  "note": "No body.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": null,
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "output-missing-rows-key",
+  "group": "output",
+  "note": "Rows key absent.",
+  "discipline": "interior",
+  "limitation": null,
+  "brief": "Place four timber stools, each 0.4 m wide, 0.4 m deep and 0.45 m high, and one bar counter 3 m wide, 0.6 m deep and 1.1 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": "{\"header\": {\"period\": \"contemporary\", \"mood\": \"neutral\", \"palette\": [\"#8899aa\"], \"performerCount\": 0}, \"missing\": []}",
+  "expectedObjectCount": 0,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": false,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ }
+]

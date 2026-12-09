@@ -84,3 +84,21 @@ export function evaluateBreakdownRecording(fixture: BreakdownRecording, labels?:
   }
   return result;
 }
+
+/**
+ * A synthetic compatibility recording (units, venue fields, malformed or
+ * interrupted output). It carries its own authored labels and the verdict the
+ * evaluator must reach; a mismatch fails the offline report.
+ */
+export interface CompatibilityRecording extends BreakdownRecording {
+  group: "units" | "venue" | "output";
+  note: string;
+  responseOrigin: string;
+  labels: ExpectedBreakdownElement[];
+  expected: Partial<Omit<BreakdownEvaluation, "id" | "violations" | "limitation">>;
+}
+/** Names every expected field the evaluation disagrees with. */
+export function compatibilityMismatches(result: BreakdownEvaluation, expected: CompatibilityRecording["expected"]): string[] {
+  return Object.entries(expected).filter(([key, value]) => result[key as keyof BreakdownEvaluation] !== value)
+    .map(([key, value]) => `${key}: expected ${JSON.stringify(value)}, got ${JSON.stringify(result[key as keyof BreakdownEvaluation])}`);
+}
