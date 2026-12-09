@@ -55,7 +55,7 @@ tokens and should be reconciled with them when they do.
 
 The existing MCP list and revoke behaviour is the baseline. `connectionFromToken` maps a token row onto the same `Connection` shape, and the test confirms that revoking it from the list blocks its next MCP request.
 
-Refusal codes: `not_owner` 404, `connection_revoked` 401, `version_not_selected` 400, `unsupported_units` 422, `preview_stale` 409 (with `currentRevision`), `source_unavailable` 502, `unsupported_format` 415 (with `requestedFormat` and `acceptedFormats`).
+Refusal codes: `not_owner` 404, `connection_revoked` 401, `version_not_selected` 400, `unsupported_units` 422, `preview_stale` 409 (with `currentRevision`), `source_unavailable` 502, `unsupported_format` 415 (with `requestedFormat` and `acceptedFormats`), `not_selected` 404, `selection_expired` 410 and `too_large` 413 (the last three from the Drive boundary, #146: `docs/drive-import.md`).
 
 ### Compared with the #149 Connect candidate (unsigned, 9 Dec)
 
