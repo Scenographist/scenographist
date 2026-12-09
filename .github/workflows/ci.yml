@@ -176,6 +176,8 @@ jobs:
       - run: python -m pip install -r scripts/receiving/publication-requirements.txt -r scripts/receiving/requirements.txt
       # --blender: the same drops imported by bpy 5.3.1, the #148 receiver (file import only).
       - run: bash scripts/receiving/run_publication.sh publication --blender
+      # The same check on bytes a frozen take's engine package returns through its archive route.
+      - run: bash scripts/receiving/run_stored_publication.sh publication/stored --blender
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,88 @@
+"""Unpack the stored-retrieval drop for the #145/#148 receiver check.
+
+    python scripts/receiving/stored_drop.py <stored-drop.json> <out dir>
+
+<stored-drop.json> is what worker/receiver/stored-drop.drop.ts writes: two
+frozen takes (a, b), each with the file list GET /api/exports/:id returned and
+the ZIP GET /api/exports/:id/archive returned (base64). For each take it:
+
+  - reads the ZIP with Python's zipfile, and checks that its entries are exactly
+    the listed files with the listed sizes, all succeeded (the package identity);
+  - writes the entries to <out>/<take>/archive/ unchanged, for
+    publication-fixture.ts --stored to seal;
+  - writes <out>/<take>-fixture.json (take and snapshot) for check_publication.py.
+
+Negative control: take a's file list against take b's ZIP must disagree.
+Take b adds a riser and swaps two materials, so at least one size differs.
+
+Generated ids (user, take, package) are carried as given and never compared
+with fixed values. Identity is the scene's own object and material ids, checked
+later by check_publication.py. Exit 1 on any failure.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+
+def entries(archive_b64: str) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(archive_b64))) as z:
+        if z.testzip() is not None:
+            raise SystemExit("a ZIP entry fails its CRC")
+        return {i.filename: z.read(i) for i in z.infolist()}
+
+
+def disagreements(package: dict, files: dict[str, bytes]) -> list[str]:
+    listed = {f["path"]: f for f in package["files"]}
+    out = [f"{p}: in the ZIP, not listed" for p in sorted(set(files) - set(listed))]
+    out += [f"{p}: listed, not in the ZIP" for p in sorted(set(listed) - set(files))]
+    for p in sorted(set(files) & set(listed)):
+        f = listed[p]
+        if f["status"] != "succeeded":
+            out.append(f"{p}: listed as {f['status']}")
+        if f["sizeBytes" if "sizeBytes" in f else "size_bytes"] != len(files[p]):
+            out.append(f"{p}: {len(files[p])} bytes in the ZIP, {f.get('sizeBytes', f.get('size_bytes'))} listed")
+    return out
+
+
+def main() -> int:
+    source, out = Path(sys.argv[1]), Path(sys.argv[2])
+    drop = json.loads(source.read_text())
+    fails: list[str] = []
+    unpacked = {}
+    for key in ("a", "b"):
+        t = drop[key]
+        files = entries(t["archive"])
+        unpacked[key] = files
+        for d in disagreements(t["package"], files):
+            fails.append(f"take {key}: {d}")
+        for path, data in files.items():
+            p = out / key / "archive" / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        (out / f"{key}-fixture.json").write_text(json.dumps({
+            "name": f"stored-{key}",
+            "note": "Synthetic. A frozen take's engine package rendered in workerd, stored in R2 and read back through the archive route.",
+            "ownerId": drop["ownerId"],
+            "take": t["take"],
+            "snapshot": t["snapshot"],
+            "liveAfterFreeze": {"revision": t["take"]["sceneRevision"], "objectPatches": {}, "addedObjectId": "none"},
+        }, indent=1) + "\n")
+        print(f"take {key}: {len(files)} ZIP entries match the package's file list" if not fails else f"take {key}: see failures")
+    crossed = disagreements(drop["a"]["package"], unpacked["b"])
+    if crossed:
+        print(f"negative control: take a's file list against take b's ZIP disagrees ({len(crossed)}), e.g. {crossed[0]}")
+    else:
+        fails.append("negative control: take a's file list accepted take b's ZIP")
+    for f in fails:
+        print("FAIL " + f)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

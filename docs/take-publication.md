@@ -242,7 +242,7 @@ returned **0 discrepancies** in each of three runs:
 | --- | --- | --- |
 | `frozen-take.json`, Node render | oak chair (rotated Y 30°, Z 10°; 0.9 × 1.2 × 0.9), steel plinth, steel statue proxy | 2e-8 m; under 0.00001°; scale 1e-7 |
 | `variants.json`, Node render | oak and steel same-size twins; felt panel with nonuniform scale (0.4 × 0.08 × 2.2) at X 20°, Y −35°, Z 50°; scan proxy | 2e-8 m; 0.00001°; scale 1e-7 |
-| Stored retrieval: the engine package for a frozen take, rendered in workerd, stored in R2, downloaded through `GET /api/exports/:id/archive`, then sealed | oak chair (same rotation and size), steel plinth | 0 discrepant; digest and file hashes verified |
+| Stored retrieval (`run_stored_publication.sh`): two frozen takes' engine packages, rendered in workerd, stored in R2, downloaded through `GET /api/exports/:id/archive`, then sealed | A: oak chair (same rotation and size), steel plinth, felt panel at X 20°/Y −35°/Z 50°. B: materials swapped, panel at Z 60°, a riser added | 0 discrepant in both; digest, file hashes and ZIP-to-file-list verified |
 
 - **Faces.** Every one of each object's 12 triangles carries the object's
   frozen material.
@@ -254,18 +254,31 @@ returned **0 discrepancies** in each of three runs:
   bytes shows the writer is exact (0° to the expected rotation), so the
   checker's angle metric was the only discrepancy (above). There is neither
   a writer nor a receiver defect.
-- **Stored bytes in CI.** Retrieved bytes embed generated take and package
-  ids, so they differ on each run and cannot be pinned. CI checks the
-  deterministic Node drops in Blender. Two worker tests tie those drops to
-  what retrieval returns: `export-stored-bytes.test.ts` (archive entries equal
-  the R2 objects, and the R2 objects equal the same-runtime publication
-  render), and `take-publication-retry.test.ts` (workerd and Node differ in
-  two colour values only).
-- **How the stored run was captured.** A scratch copy of
-  `export-stored-bytes.test.ts` POSTs a take, builds and settles its engine
-  package, reads the archive and seals it. It writes the drop with
-  `toMatchFileSnapshot`, and is then deleted. The run's GLB SHA-256 and
-  digest are in the record.
+- **Stored retrieval, reproducibly.** Run
+  `bash scripts/receiving/run_stored_publication.sh <out> [--blender]`
+  (CI: `publication-readback`, with `--blender`):
+  1. `worker/receiver/stored-drop.drop.ts` runs in the local workers pool,
+     through `vitest.receiver.config.ts`; the worker suite never includes it.
+     It builds an oak chair (rotated, nonuniform), a steel plinth and a felt
+     panel rotated about all three axes. It freezes take A and builds its
+     engine package through the real routes and queue handler, then reads
+     `GET /api/exports/:id` and `GET /api/exports/:id/archive`. Take B
+     swaps the chair's and plinth's materials, turns the panel and adds a
+     riser. workerd cannot write to the host, so the bytes leave through
+     `toMatchFileSnapshot -u` into the gitignored `worker/receiver/.out/`.
+  2. `stored_drop.py` reads each ZIP with Python's `zipfile`. Its entries
+     must be exactly the listed files, at the listed sizes.
+  3. `publication-fixture.ts --stored` seals each take from the retrieved
+     bytes, never re-rendering them.
+  4. `check_publication.py` and Blender compare transforms and per-face
+     materials with the take.
+
+  Generated user, take and package ids change every run. Nothing is pinned
+  to them: identity is the scene's own object and material ids, and each
+  sealed manifest names its own take. **Negative controls:**
+  - take A's file list against take B's ZIP disagrees;
+  - take A's sealed manifest with take B's retrieved files is refused with
+    "does not match its listed size and SHA-256".
 
 This is receiver evidence only. It does not meet #145's acceptance.
 
