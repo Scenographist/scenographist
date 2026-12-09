@@ -234,7 +234,7 @@ uses the existing console/overview implementation from PR166.
 - **Rollups.** `request_rollups` retains UTC ISO minute, a closed route group
   (the existing `route` column), HTTP status class, count, total and maximum
   milliseconds. SQL guards reject arbitrary route dimensions. Known collections
-  map to fixed groups; unknown handlers share `(unmatched)`. No raw parameter,
+  map to fixed groups; unknown handlers share `(unmatched)`. Token/live-link management uses `/api/integrations`, keeping `/api/mcp` protocol failure counts unchanged. No raw parameter,
   query, body, cookie, IP, user/scene/project ID or exception text is a dimension.
 - **Samples.** 5xx samples are capped to the latest 500 and time-pruned after
   14 days. They contain correlation, time, group, status and duration. No job or
@@ -295,7 +295,7 @@ bindings, secrets, paid calls, real identities or production resources. The
 report includes raw per-round medians and explicitly checks the local 5 ms
 added-p50 target. This is warm synthetic local overhead, not production latency,
 cold-start or physical-device performance. The committed evidence report is
-`docs/evidence/api-telemetry-local.json`. The final middleware measurement on Apple M3 Pro / Node v24.22.3 was **0.253 ms added p50**, with all **630** background writes reconciled, below the local **5 ms** target. Repeat measurements will vary.
+`docs/evidence/api-telemetry-local.json`. The final middleware measurement on Apple M3 Pro / Node v24.22.3 was **0.156 ms added p50**, with all **630** background writes reconciled, below the local **5 ms** target. Repeat measurements will vary.
 
 ## Operations overview (#128)
 

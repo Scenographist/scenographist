@@ -9,27 +9,27 @@
   "measurements": [
     {
       "round": 1,
-      "baselineP50Ms": 0.7666659999999865,
-      "enabledP50Ms": 1.0991250000001855,
-      "addedP50Ms": 0.332459000000199,
-      "pairedAddedP50Ms": 0.3270840000004682
+      "baselineP50Ms": 0.2762920000000122,
+      "enabledP50Ms": 0.4325420000000122,
+      "addedP50Ms": 0.15625,
+      "pairedAddedP50Ms": 0.15320799999972223
     },
     {
       "round": 2,
-      "baselineP50Ms": 0.3269159999999829,
-      "enabledP50Ms": 0.5802080000003116,
-      "addedP50Ms": 0.2532920000003287,
-      "pairedAddedP50Ms": 0.23191700000006676
+      "baselineP50Ms": 0.21233299999994415,
+      "enabledP50Ms": 0.39675000000033833,
+      "addedP50Ms": 0.18441700000039418,
+      "pairedAddedP50Ms": 0.17708300000003874
     },
     {
       "round": 3,
-      "baselineP50Ms": 0.3422920000002705,
-      "enabledP50Ms": 0.5785830000004353,
-      "addedP50Ms": 0.23629100000016479,
-      "pairedAddedP50Ms": 0.21729099999993196
+      "baselineP50Ms": 0.1995839999999589,
+      "enabledP50Ms": 0.35145799999963856,
+      "addedP50Ms": 0.15187399999967965,
+      "pairedAddedP50Ms": 0.1508750000002692
     }
   ],
-  "addedP50Ms": 0.2532920000003287,
+  "addedP50Ms": 0.15625,
   "targetMs": 5,
   "meetsLocalTarget": true,
   "limitations": "Synthetic projects handler, loopback, warm runtime, no production/network/provider or physical mobile claim"

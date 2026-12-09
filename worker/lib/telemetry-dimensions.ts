@@ -1,9 +1,9 @@
 /** Closed labels: no route templates, parameters, queries or unknown segments. */
-export const ROUTE_GROUPS = ['/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)'] as const;
+export const ROUTE_GROUPS = ['/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/integrations','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)'] as const;
 const groups: Readonly<Record<string,typeof ROUTE_GROUPS[number]>> = {
   auth:'/api/auth',logout:'/api/auth',projects:'/api/projects',chats:'/api/projects',tasks:'/api/projects',sprints:'/api/projects',dashboard:'/api/projects',
   scenes:'/api/scenes',takes:'/api/scenes',commands:'/api/scenes',generate:'/api/generation',iterate:'/api/generation',animate:'/api/generation',breakdowns:'/api/generation',dress:'/api/generation',worlds:'/api/generation',
-  assets:'/api/assets','host-files':'/api/assets',exports:'/api/exports',review:'/api/review','review-links':'/api/review',mcp:'/api/mcp',tokens:'/api/mcp','live-links':'/api/mcp',stripe:'/api/stripe',usage:'/api/stripe',admin:'/api/admin',jobs:'/api/jobs',health:'/api/health',
+  assets:'/api/assets','host-files':'/api/assets',exports:'/api/exports',review:'/api/review','review-links':'/api/review',mcp:'/api/mcp',tokens:'/api/integrations','live-links':'/api/integrations',stripe:'/api/stripe',usage:'/api/stripe',admin:'/api/admin',jobs:'/api/jobs',health:'/api/health',
 };
 export function routeGroup(path: string): typeof ROUTE_GROUPS[number] {
   const segment=path.split('/')[2];

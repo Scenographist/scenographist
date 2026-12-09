@@ -76,6 +76,15 @@ it('stops and resumes real traffic with a D1 flag while keeping the same app and
   await requestAs(user,'/api/projects');await flushTelemetry();
   expect((await env.DB.prepare('SELECT SUM(count) n FROM request_rollups').first())!.n).toBe(1);
 });
+it('keeps integration-management validation failures out of MCP protocol error counts',async()=>{
+  const admin=await makeSuperAdmin(await registerUser('synthetic-mcp-management@example.invalid'),'synthetic-mcp-management');
+  expect((await requestAs(admin,'/api/tokens',json('POST',{}))).status).toBe(400);
+  await flushTelemetry();
+  const response=await requestAs(admin,'/api/admin/overview');
+  const body=await response.json() as {sections:{api:{data:{errors4xx:number}};connectors:{data:{mcpErrorsLast24h:number}}}};
+  expect(body.sections.api.data.errors4xx).toBe(1);
+  expect(body.sections.connectors.data.mcpErrorsLast24h).toBe(0);
+});
 it('prunes old error samples below the count cap, even when collection is disabled',async()=>{
   const now=Date.now(),day=86400000;
   await env.DB.batch([

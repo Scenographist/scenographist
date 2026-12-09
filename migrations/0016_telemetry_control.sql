@@ -11,19 +11,19 @@ UPDATE request_errors SET job_id=NULL,export_id=NULL;
 
 -- Reject accidental high-cardinality/content dimensions at the storage boundary.
 CREATE TRIGGER telemetry_rollup_group_insert BEFORE INSERT ON request_rollups
-WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
+WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/integrations','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
   SELECT RAISE(ABORT,'invalid_telemetry_group');
 END;
 CREATE TRIGGER telemetry_rollup_group_update BEFORE UPDATE ON request_rollups
-WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
+WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/integrations','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
   SELECT RAISE(ABORT,'invalid_telemetry_group');
 END;
 CREATE TRIGGER telemetry_error_group_insert BEFORE INSERT ON request_errors
-WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
+WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/integrations','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
   SELECT RAISE(ABORT,'invalid_telemetry_group');
 END;
 CREATE TRIGGER telemetry_error_group_update BEFORE UPDATE ON request_errors
-WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
+WHEN NEW.route NOT IN ('/api/auth','/api/projects','/api/scenes','/api/generation','/api/assets','/api/exports','/api/review','/api/integrations','/api/mcp','/api/stripe','/api/admin','/api/jobs','/api/health','(unmatched)') BEGIN
   SELECT RAISE(ABORT,'invalid_telemetry_group');
 END;
 CREATE TRIGGER telemetry_auth_kind_insert BEFORE INSERT ON auth_events
