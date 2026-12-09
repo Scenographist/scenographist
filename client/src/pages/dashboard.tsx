@@ -12,7 +12,6 @@ import { SceneCard } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcut } from "@/lib/shortcuts";
-import { apiRequest } from "@/lib/queryClient";
 import { relativeTime } from "@/lib/relative-time";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
@@ -57,7 +56,6 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
     [discipline, setDiscipline] = useState<Discipline>("stage"),
     [references, setReferences] = useState<{ key: string; name: string }[]>([]),
     [uploading, setUploading] = useState(false),
-    [starting, setStarting] = useState(false),
     [projectId, setProjectId] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const chosenProject = projectId || projects[0]?.id || "";
@@ -83,28 +81,21 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
       setUploading(false);
     }
   }
-  const canStart = !!brief.trim() && !starting && !uploading;
-  async function start() {
+  const canStart = !!brief.trim() && !uploading;
+  function start() {
     if (!canStart) return;
-    setStarting(true);
-    try {
-      // A scene needs a project. With none, create one to hold it; the scene
-      // itself is only created when the New scene flow is confirmed.
-      let id = chosenProject;
-      if (!id) {
-        const res = await apiRequest("POST", "/api/projects", {
-          title: brief.trim().slice(0, 50) || "Untitled",
-          category: categoryFor[discipline],
-          chatType: "concept",
-        });
-        id = ((await res.json()) as Project).id;
-      }
-      openNewScene({ projectId: id, brief, discipline, referenceKeys: references.map((r) => r.key), startBreakdown: true });
-    } catch (e) {
-      toast({ title: "Could not start the breakdown", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
-    } finally {
-      setStarting(false);
-    }
+    // A scene needs a project. With none yet, the New scene sheet creates one
+    // only when it first sends something (the breakdown or an empty scene),
+    // so a brief that fails its check, or a closed sheet, leaves no project.
+    openNewScene({
+      ...(chosenProject
+        ? { projectId: chosenProject }
+        : { newProject: { title: brief.trim().slice(0, 50) || "Untitled", category: categoryFor[discipline] } }),
+      brief,
+      discipline,
+      referenceKeys: references.map((r) => r.key),
+      startBreakdown: true,
+    });
   }
   const startRef = useRef(start);
   startRef.current = start;
