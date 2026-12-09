@@ -1,7 +1,13 @@
 name: Design acceptance contract
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: design-acceptance-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   design-coverage:
     runs-on: ubuntu-latest
