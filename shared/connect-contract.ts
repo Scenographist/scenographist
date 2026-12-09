@@ -59,6 +59,9 @@ export const exchangeErrorCodes = [
   "preview_stale", // 409: the scene revision moved since the preview; preview again
   "source_unavailable", // 502: the source system refused or failed; nothing was written
   "unsupported_format", // 415: the receiving side asked for a format this project cannot send; see acceptedFormats
+  "not_selected", // 404: the file was not explicitly selected by this user; it is never fetched (#146)
+  "selection_expired", // 410: the selection is older than its window; pick the file again (#146)
+  "too_large", // 413: the source file is over the import limit; nothing was written
 ] as const;
 export type ExchangeErrorCode = (typeof exchangeErrorCodes)[number];
 
