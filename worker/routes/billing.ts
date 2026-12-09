@@ -157,28 +157,29 @@ billing.post("/api/stripe/webhook", async (c) => {
   const seen = await c.env.DB.prepare("SELECT 1 AS ok FROM stripe_events WHERE id = ?").bind(event.id).first();
   if (seen) return c.json({ received: true, duplicate: true });
 
-  await handleEvent(c.env.DB, event);
-  // Recorded after handling: if handling fails, Stripe's retry runs it again.
-  // Two concurrent deliveries can both handle it; the subscription_event_at
-  // guard makes that harmless.
-  await c.env.DB.batch([
+  const mutation = await eventMutation(c.env.DB, event);
+  // Claim and apply in one transaction. A failure rolls both back, and a
+  // concurrent duplicate must win the unique receipt before it can mutate.
+  const [claimed] = await c.env.DB.batch([
     c.env.DB.prepare("INSERT OR IGNORE INTO stripe_events (id, type, created, processed_at) VALUES (?, ?, ?, ?)").bind(
       event.id,
       event.type,
       Number.isSafeInteger(event.created) ? event.created : null,
       now(),
     ),
+    ...(mutation ? [mutation] : []),
     c.env.DB.prepare("DELETE FROM stripe_events WHERE processed_at < ?").bind(
       new Date(Date.now() - STRIPE_EVENT_RETENTION_DAYS * 86_400_000).toISOString(),
     ),
   ]);
-  return c.json({ received: true });
+  return c.json(claimed.meta.changes ? { received: true } : { received: true, duplicate: true });
 });
 
 /** Stripe retries for up to three days; replays within this window are ignored. */
 export const STRIPE_EVENT_RETENTION_DAYS = 30;
 
-async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
+/** At most one mutation, executed immediately after the unique receipt claim. */
+async function eventMutation(db: D1Database, event: StripeEvent): Promise<D1PreparedStatement | null> {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as {
@@ -187,13 +188,11 @@ async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
         metadata?: { userId?: string };
       };
       const userId = session.metadata?.userId;
-      if (!userId || !session.customer) break;
+      if (!userId || !session.customer) return null;
 
-      await db
-        .prepare("UPDATE users SET stripe_customer_id = ?, updated_at = ? WHERE id = ?")
-        .bind(session.customer, now(), userId)
-        .run();
-      break;
+      return db
+        .prepare("UPDATE users SET stripe_customer_id = ?, updated_at = ? WHERE id = ? AND changes() > 0")
+        .bind(session.customer, now(), userId);
     }
 
     case "customer.subscription.created":
@@ -211,8 +210,7 @@ async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
       const active = subscription.status === "active" || subscription.status === "trialing";
       const tier = active ? tierFromLookupKey(lookupKey) : "concept";
 
-      await updateSubscription(db, subscription, tier, event.created);
-      break;
+      return subscriptionMutation(db, subscription, tier, event.created);
     }
 
     case "customer.subscription.deleted": {
@@ -220,23 +218,22 @@ async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
         customer?: string;
         metadata?: { userId?: string };
       };
-      await updateSubscription(db, { ...subscription, status: "canceled" }, "concept", event.created);
-      break;
+      return subscriptionMutation(db, { ...subscription, status: "canceled" }, "concept", event.created);
     }
 
     default:
       // Unhandled event types are acknowledged, not errored: returning non-2xx
       // makes Stripe retry an event we will never act on.
-      break;
+      return null;
   }
 }
 
-async function updateSubscription(
+async function subscriptionMutation(
   db: D1Database,
   subscription: { customer?: string; status?: string; metadata?: { userId?: string } },
   tier: "concept" | "studio" | "production",
   created?: number,
-): Promise<void> {
+): Promise<D1PreparedStatement | null> {
   const { customer, status, metadata } = subscription;
 
   // Prefer the customer id, falling back to the userId carried in metadata for
@@ -248,20 +245,19 @@ async function updateSubscription(
     user = await db.prepare("SELECT id FROM users WHERE id = ?").bind(metadata.userId).first<{ id: string }>();
   if (!user) {
     console.error("Subscription event could not be attributed to a user", { status });
-    return;
+    return null;
   }
 
   // An event older than the newest one already applied is stale: Stripe does
   // not deliver in order, and applying it would revert a newer plan.
   const at = Number.isSafeInteger(created) ? (created as number) : null;
-  await db
+  return db
     .prepare(
       `UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), subscription_tier = ?,
          subscription_status = ?, subscription_event_at = COALESCE(?, subscription_event_at), updated_at = ?
-       WHERE id = ? AND (? IS NULL OR subscription_event_at IS NULL OR subscription_event_at <= ?)`,
+       WHERE id = ? AND changes() > 0 AND (? IS NULL OR subscription_event_at IS NULL OR subscription_event_at <= ?)`,
     )
-    .bind(customer ?? null, tier, status ?? null, at, now(), user.id, at, at)
-    .run();
+    .bind(customer ?? null, tier, status ?? null, at, now(), user.id, at, at);
 }
 
 export default billing;
