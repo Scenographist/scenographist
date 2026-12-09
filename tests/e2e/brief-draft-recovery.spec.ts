@@ -174,3 +174,91 @@ test('a save whose response is lost after the Worker commits is retried once, no
   expect(await page.evaluate((p) => (window as any).BriefDraftClient.discardBriefDraft(p, 1), projectId)).toBe(true);
   expect(await load(page, projectId)).toBeNull();
 });
+
+// #134: one draft, first saved in an existing project, followed through the
+// running application: a second tab, the dashboard Brief's project selector,
+// the sidebar's Sign Out and the login page, and recovery after one of two
+// uploads is cut off. The draft never leaves its original project, a replayed
+// save applies once, and the completed reference lands in that project.
+test('a draft keeps its project across tabs, project switching and sign-out/sign-in, then completes its interrupted reference', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext();
+  const email = `brief-draft-nav-${crypto.randomUUID()}@example.test`, password = 'test-password-123';
+  await new Promise((resolve) => setTimeout(resolve, 7_000)); // the local edge's auth pacing, as in fixtureOwner
+  expect((await context.request.post('/api/auth/register', { data: { email, password } })).status()).toBe(201);
+  const original = await newProject(context, 'Original project');
+  const other = await newProject(context, 'Other project');
+  // Draft requests per tab, to show what the shipped UI sends on its own.
+  const draftCalls = new Map<Page, number>();
+  const countDrafts = (page: Page) => { draftCalls.set(page, 0); page.on('request', (r) => { if (r.url().includes('/brief-draft')) draftCalls.set(page, draftCalls.get(page)! + 1); }); };
+
+  // Tab one: the shipped Brief, typed with the original project selected.
+  const tabA = await openClient(context);
+  countDrafts(tabA);
+  const briefA = tabA.getByRole('region', { name: 'Brief' });
+  await briefA.getByRole('combobox', { name: 'Project' }).selectOption(original);
+  await briefA.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
+  await tabA.waitForTimeout(1_500);
+  expect(draftCalls.get(tabA)).toBe(0); // typing with a project chosen saves nothing
+
+  // One of two references uploads; the second is cut off before the Worker.
+  const firstKey = await uploadAsset(tabA, png('nav first'));
+  await tabA.route('**/api/assets', (route) => route.abort('connectionreset'), { times: 1 });
+  await expect(uploadAsset(tabA, png('nav second'))).rejects.toThrow();
+  const content = { brief: BRIEF, discipline: 'stage', references: [{ kind: 'asset', key: firstKey }], fixedDimensions: { width: 24, depth: 16, height: 6 }, fields: FIELDS };
+  const mutationId = 'nav-draft-first-save';
+  expect(await save(tabA, original, 0, content, mutationId)).toMatchObject({ kind: 'saved', replayed: false, draft: { projectId: original, version: 1 } });
+
+  // Tab two switches the Brief to the other project: it has no draft, and a
+  // draft saved there stays there.
+  const tabB = await context.newPage();
+  countDrafts(tabB);
+  await tabB.goto('/dashboard');
+  const briefB = tabB.getByRole('region', { name: 'Brief' });
+  await expect(briefB.getByRole('textbox', { name: 'Brief' })).toHaveValue(''); // opening a tab restores nothing
+  await briefB.getByRole('combobox', { name: 'Project' }).selectOption(other);
+  await tabB.waitForTimeout(1_000);
+  expect(draftCalls.get(tabB)).toBe(0); // switching projects loads nothing
+  expect(await load(tabB, other)).toBeNull();
+  expect(await save(tabB, other, 0, { brief: 'A second room', discipline: null, references: [], fields: {} })).toMatchObject({ kind: 'saved', draft: { projectId: other, version: 1 } });
+  await briefB.getByRole('combobox', { name: 'Project' }).selectOption(original);
+  expect(await load(tabB, original)).toMatchObject({ projectId: original, version: 1, brief: BRIEF, references: [{ key: firstKey, status: 'ready' }] });
+
+  // Sign out from the sidebar in tab two: tab one's session is gone too.
+  await tabB.getByTestId('button-user-menu').click();
+  await tabB.getByTestId('menu-signout').click();
+  await expect(tabB).toHaveURL(/\/$/);
+  const status = () => tabA.evaluate((p) => fetch(`/api/projects/${p}/brief-draft`, { credentials: 'include' }).then((r) => r.status), original);
+  expect(await status()).toBe(401);
+  expect(await save(tabA, original, 1, { ...content, brief: `${BRIEF}, signed out` })).toMatchObject({ kind: 'refused', status: 401 });
+
+  // Sign back in through the login page.
+  await tabB.goto('/login');
+  await tabB.getByTestId('button-login-email').click();
+  await tabB.getByTestId('input-email').fill(email);
+  await tabB.getByTestId('input-password').fill(password);
+  await tabB.getByTestId('button-submit-email').click();
+  await expect(tabB).toHaveURL(/\/dashboard$/);
+  expect(await status()).toBe(200);
+
+  // The signed-out save never landed; replaying the first save applies once.
+  expect(await load(tabA, original)).toMatchObject({ projectId: original, version: 1, brief: BRIEF });
+  expect(await save(tabA, original, 0, content, mutationId)).toMatchObject({ kind: 'saved', replayed: true, draft: { projectId: original, version: 1 } });
+
+  // Complete the interrupted reference over the recovered version.
+  const recovered = (await load(tabA, original))!;
+  const secondKey = await uploadAsset(tabA, png('nav second'));
+  expect(await save(tabA, original, recovered.version, { ...content, references: [...recovered.references.map((r) => r.ref), { kind: 'asset', key: secondKey }] }))
+    .toMatchObject({ kind: 'saved', draft: { projectId: original, version: 2 } });
+  const final = (await load(tabB, original))!;
+  expect(final.references.map((r) => [r.key, r.status])).toEqual([[firstKey, 'ready'], [secondKey, 'ready']]);
+  expect(breakdownRequestFromDraft(final)).toEqual({ projectId: original, brief: BRIEF, discipline: 'stage', referenceKeys: [firstKey, secondKey], fixedDimensions: { width: 24, depth: 16, height: 6 } });
+  expect(await load(tabB, other)).toMatchObject({ projectId: other, version: 1, brief: 'A second room', references: [] });
+
+  // First unwired UI interaction, recorded above: typing in the shipped Brief
+  // with a project chosen saves nothing, and switching projects loads nothing.
+  // The dashboard reopens with an empty Brief beside a saved two-reference draft.
+  await tabA.reload();
+  await expect(tabA.getByRole('region', { name: 'Brief' }).getByRole('textbox', { name: 'Brief' })).toHaveValue('');
+  await context.close();
+});
