@@ -23,7 +23,7 @@ import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
-import { telemetry } from "./middleware/telemetry";
+import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
@@ -173,6 +173,9 @@ export { GenerationJob } from "./durable/GenerationJob";
 
 export default {
   fetch: app.fetch,
+  scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
+  },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
 };

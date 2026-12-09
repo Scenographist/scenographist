@@ -100,7 +100,7 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
-  /** Optional: the job or export a request concerns, for the error sample (#127). */
+  /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }
 

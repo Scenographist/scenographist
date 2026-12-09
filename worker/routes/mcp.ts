@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { rateLimit } from "../middleware/rateLimit";
-import { unauthorized } from "../lib/errors";
+import { unauthorized, correlateRpcError } from "../lib/errors";
 import { handleRpc, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
 
 const mcp = new Hono<AppEnv>();
@@ -36,6 +36,8 @@ mcp.post("/api/mcp", async (c) => {
     );
   const response = await handleRpc({ env: c.env, userId: c.get("userId"), token }, message);
   if (!response) return c.body(null, 202);
+  const correlationId=c.get("correlationId");
+  if(response.error && correlationId) return c.json({...response,error:correlateRpcError(response.error,correlationId)});
   return c.json(response);
 });
 

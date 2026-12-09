@@ -46,6 +46,7 @@ export async function resetDatabase(): Promise<void> {
   // Telemetry writes run after their response; let them land before clearing.
   await flushTelemetry();
   await resetAdminTables();
+  await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
   const tables = [
     "request_rollups",
     "request_errors",

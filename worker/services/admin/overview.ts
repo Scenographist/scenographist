@@ -23,7 +23,7 @@ import type { Env } from "../../env";
 import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
-import { minuteOf, telemetryEnabled } from "../../middleware/telemetry";
+import { minuteOf, collectionEnabled } from "../../middleware/telemetry";
 
 export type SectionStatus = "ok" | "degraded" | "unavailable";
 export interface Section<T> {
@@ -122,7 +122,7 @@ async function recentErrors(env: Env, nowMs: number): Promise<RecentError[]> {
 }
 
 async function apiSection(env: Env, nowMs: number): Promise<Loaded<ApiData>> {
-  if (!telemetryEnabled(env)) return { unavailable: TELEMETRY_OFF };
+  if (!(await collectionEnabled(env))) return { unavailable: TELEMETRY_OFF };
   const any = await env.DB.prepare("SELECT 1 AS ok FROM request_rollups LIMIT 1").first();
   if (!any) return { unavailable: "no request telemetry recorded yet" };
   // Existence first, then the newest minute: an empty table and a stale
@@ -560,7 +560,7 @@ export interface AuthData {
 }
 
 async function authSection(env: Env, nowMs: number): Promise<Loaded<AuthData>> {
-  if (!telemetryEnabled(env)) return { unavailable: TELEMETRY_OFF };
+  if (!(await collectionEnabled(env))) return { unavailable: TELEMETRY_OFF };
   const any = await env.DB.prepare("SELECT 1 AS ok FROM auth_events LIMIT 1").first();
   if (!any) return { unavailable: "no sign-in telemetry recorded yet" };
   const newest = await env.DB.prepare("SELECT MAX(minute) AS minute FROM auth_events").first<{
@@ -623,7 +623,7 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
 
   let mcpErrors: number | null = null;
   let mcpServerErrors = 0;
-  if (telemetryEnabled(env) && (await env.DB.prepare("SELECT 1 AS ok FROM request_rollups LIMIT 1").first())) {
+  if ((await collectionEnabled(env)) && (await env.DB.prepare("SELECT 1 AS ok FROM request_rollups LIMIT 1").first())) {
     const row = await env.DB.prepare(
       `SELECT SUM(CASE WHEN status_class IN ('4xx','5xx') THEN count END) AS errors,
               SUM(CASE WHEN status_class = '5xx' THEN count END) AS server
