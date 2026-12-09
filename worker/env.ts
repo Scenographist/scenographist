@@ -81,7 +81,15 @@ export interface Variables {
   /** Set by the review-link authenticator (#19) instead of userId. */
   review?: ReviewContext;
   /** Set by the bearer authenticator (#21) alongside user and userId. */
-  apiToken?: { id: string; clientKind: string; sceneId: string | null };
+  apiToken?: {
+    id: string;
+    clientKind: string;
+    sceneId: string | null;
+    /** #142: "read" tokens list and read scenes only. */
+    access?: "read" | "write";
+    /** #142: issued through OAuth (expiring, resource-bound). */
+    oauth?: boolean;
+  };
 }
 
 /** A reviewer reached through a review link; never a signed-in user. */

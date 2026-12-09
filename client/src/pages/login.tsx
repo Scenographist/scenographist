@@ -220,7 +220,10 @@ export default function LoginPage() {
         : { email, password };
       
       await apiRequest("POST", endpoint, body);
-      window.location.replace("/dashboard");
+      // #142: signing in to approve an MCP client returns to its consent page.
+      window.location.replace(
+        new URLSearchParams(window.location.search).get("next") === "oauth" ? "/api/oauth/resume" : "/dashboard",
+      );
     } catch (err: any) {
       setError(err.message || "Authentication failed");
     } finally {

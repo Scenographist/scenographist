@@ -8,6 +8,8 @@ import { toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
+import { getCookie } from "hono/cookie";
+import { OAUTH_RESUME_COOKIE } from "../services/oauth";
 
 const auth = new Hono<AppEnv>();
 
@@ -249,7 +251,7 @@ auth.get("/api/auth/google/callback", async (c) => {
   if (!user) return c.redirect("/login?error=google_failed");
 
   await createSession(c, user.id);
-  return c.redirect("/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
 });
 
 /* ---------------------------------------------------------------------------
@@ -368,7 +370,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
   if (!user) return c.redirect("/login?error=twitter_failed");
 
   await createSession(c, user.id);
-  return c.redirect("/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
 });
 
 export default auth;

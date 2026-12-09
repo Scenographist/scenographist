@@ -16,6 +16,7 @@ import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
 import tokenRoutes from "./routes/tokens";
 import mcpRoutes from "./routes/mcp";
+import oauthRoutes from "./routes/oauth";
 import cadPartRoutes from "./routes/cad-parts";
 import buildSheetRoutes from "./routes/buildsheet";
 import imageLayoutRoutes from "./routes/imageLayout";
@@ -111,6 +112,7 @@ export function createApp(
   app.route("/", exportRoutes);
   app.route("/", tokenRoutes);
   app.route("/", mcpRoutes);
+  app.route("/", oauthRoutes);
   app.route("/", buildSheetRoutes);
   app.route("/", cadPartRoutes);
   app.route("/", imageLayoutRoutes);
