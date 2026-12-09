@@ -73,6 +73,10 @@ are not breakdown references.
 On read, each reference reports `status: "ready"` with its `key`, or
 `"missing"` with `key: null` if the upload or file was deleted after saving.
 Missing references are shown, not silently dropped.
+A save may resend a reference the draft already holds even after it went
+missing, so other edits (and #146's `attachToDraft`) still save; it stays
+`missing`. Only references the stored draft already holds get this
+exception: a new reference must exist and pass every check.
 
 **Interrupted uploads.** A reference enters the draft only after its upload
 succeeded (#200 keeps receipts in the form; #191 covers the upload's uncertain

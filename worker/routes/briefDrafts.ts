@@ -113,7 +113,15 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
   // Ownership, type, size, uniqueness and signature, exactly as a breakdown
   // will check them, so a saved draft never holds a reference it cannot send.
   const keys = body.references.map((ref) => resolveReference(userId, projectId, ref));
-  await validateBreakdownReferences(c.env, userId, keys);
+  if (new Set(keys).size !== keys.length) throw badRequest("Choose each reference image only once");
+  // A reference the draft already held whose upload or file was deleted since
+  // is kept as "missing" rather than blocking every later save. New references,
+  // and held ones that still exist, pass the breakdown's checks as before.
+  const held = new Set((current?.stored.references ?? []).map((ref) => JSON.stringify(ref)));
+  const present = await Promise.all(
+    body.references.map(async (ref, i) => !held.has(JSON.stringify(ref)) || !!(await c.env.BUCKET.head(keys[i]))),
+  );
+  await validateBreakdownReferences(c.env, userId, keys.filter((_, i) => present[i]));
 
   const { baseVersion, ...content } = body;
   const next: StoredDraft = {
