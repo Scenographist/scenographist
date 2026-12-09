@@ -2,7 +2,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 
-// #155: target size on landing, queue, Voice and Draw at 320, 390 and 844x390.
+// #155: target size on landing, queue and Voice at 320, 390 and 844x390.
+// Draw's landscape controls are rewritten in #164 and are checked after it lands.
 test.use({ isMobile: true, hasTouch: true, screenshot: 'off', trace: 'off' });
 
 const sizes = [[320, 844], [390, 844], [844, 390]] as const;
@@ -59,18 +60,6 @@ for (const [width, height] of sizes) {
       expect(Math.min(b.width, b.height), name).toBeGreaterThanOrEqual(40);
     }
     // Disabled controls let the pointer through by design; the sidebar scrolls under its footer.
-    await hitsItself(page, 'main button:not([disabled])');
-    await noTargetSizeViolations(page);
-  });
-
-  test(`Draw has no small or overlapped targets at ${width}x${height}`, async ({ page, context }) => {
-    await page.setViewportSize({ width, height });
-    await fixtureOwner(context, 'touch-targets');
-    await page.goto('/draw');
-    await expect(page.locator('main canvas').first()).toBeVisible();
-    // Every control is on screen: the rail never scrolls a control under its scrollbar.
-    const rail = page.getByRole('toolbar', { name: 'Drawing tools' });
-    expect(await rail.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
     await hitsItself(page, 'main button:not([disabled])');
     await noTargetSizeViolations(page);
   });

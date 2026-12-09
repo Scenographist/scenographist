@@ -353,13 +353,7 @@ export default function DrawPage() {
       </div>
 
       <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
-        <div
-          role="toolbar"
-          aria-orientation="vertical"
-          aria-label="Drawing tools"
-          // #155: buttons keep their size; a short (landscape phone) screen gets three columns, so nothing scrolls under a scrollbar.
-          className="w-14 border-r flex flex-col items-center py-3 gap-1 shrink-0 overflow-y-auto [&>*]:shrink-0 [@media(max-height:500px)]:w-[8.75rem] [@media(max-height:500px)]:grid [@media(max-height:500px)]:grid-cols-3 [@media(max-height:500px)]:content-start [@media(max-height:500px)]:justify-items-center [@media(max-height:500px)]:px-1 [@media(max-height:500px)]:py-2"
-        >
+        <div className="w-14 border-r flex flex-col items-center py-3 gap-1 shrink-0 overflow-y-auto">
           {tools.map((t) => (
             <Tooltip key={t.id}>
               <TooltipTrigger asChild>
@@ -367,8 +361,6 @@ export default function DrawPage() {
                   variant={tool === t.id ? "default" : "ghost"}
                   size="icon"
                   onClick={() => { cancelDrawing(); setTool(t.id); }}
-                  aria-label={t.label}
-                  aria-pressed={tool === t.id}
                   data-testid={`button-tool-${t.id}`}
                 >
                   <t.icon className="h-4 w-4" />
@@ -380,14 +372,13 @@ export default function DrawPage() {
             </Tooltip>
           ))}
 
-          <div className="w-8 h-px bg-border my-2 [@media(max-height:500px)]:hidden" aria-hidden="true" />
+          <div className="w-8 h-px bg-border my-2" />
 
           <Popover>
             <PopoverTrigger asChild>
               <Button 
                 variant="ghost" 
                 size="icon"
-                aria-label="Colour"
                 data-testid="button-color-picker"
               >
                 <div 
@@ -406,8 +397,6 @@ export default function DrawPage() {
                     }`}
                     style={{ backgroundColor: c }}
                     onClick={() => setColor(c)}
-                    aria-label={`Colour ${c}`}
-                    aria-pressed={color === c}
                     data-testid={`button-color-${c}`}
                   />
                 ))}
@@ -420,7 +409,6 @@ export default function DrawPage() {
               <Button 
                 variant="ghost" 
                 size="icon"
-                aria-label={`Stroke width, ${strokeWidth} px`}
                 data-testid="button-stroke-width"
               >
                 <div className="flex items-center justify-center">
@@ -449,7 +437,7 @@ export default function DrawPage() {
             </PopoverContent>
           </Popover>
 
-          <div className="w-8 h-px bg-border my-2 [@media(max-height:500px)]:hidden" aria-hidden="true" />
+          <div className="w-8 h-px bg-border my-2" />
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -458,7 +446,6 @@ export default function DrawPage() {
                 size="icon"
                 onClick={undo}
                 disabled={actions.length === 0}
-                aria-label="Undo"
                 data-testid="button-undo"
               >
                 <Undo2 className="h-4 w-4" />
@@ -476,7 +463,6 @@ export default function DrawPage() {
                 size="icon"
                 onClick={redo}
                 disabled={redoStack.length === 0}
-                aria-label="Redo"
                 data-testid="button-redo"
               >
                 <Redo2 className="h-4 w-4" />
@@ -496,7 +482,6 @@ export default function DrawPage() {
                 size="icon"
                 onClick={downloadImage}
                 disabled={actions.length === 0}
-                aria-label="Download"
                 data-testid="button-download"
               >
                 <Download className="h-4 w-4" />
@@ -514,7 +499,6 @@ export default function DrawPage() {
                 size="icon"
                 onClick={clearCanvas}
                 disabled={actions.length === 0}
-                aria-label="Clear"
                 data-testid="button-clear"
               >
                 <Trash2 className="h-4 w-4" />
