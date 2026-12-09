@@ -93,3 +93,17 @@ it('guides an opted-in empty plan without inventing visits or AV associations', 
   expect(screen.getByRole('button',{name:'Inspect selected zone AV'})).toHaveProperty('disabled',true);
   expect(h.calls).toEqual([]);
 });
+
+it.each([false,true])('restores native DOM-move focus loss while respecting another control (focus elsewhere: %s)', async elsewhere => {
+  const h=mount();let complete!:(response:Response)=>void;let ops:SceneOp[]=[];
+  vi.stubGlobal('fetch',vi.fn(async (_url,init)=>{ops=JSON.parse(init.body).ops;return new Promise<Response>(r=>{complete=r;});}));
+  const selected=stop('stop-arrival');selected.focus();fireEvent.keyDown(selected,{key:'ArrowDown',altKey:true});
+  const other=screen.getByRole('button',{name:'Inspect selected zone AV'});
+  // Chromium drops activeElement when React moves a focused DOM node.
+  // JSDOM does not; explicitly reproduce that observed native precondition.
+  if(elsewhere)other.focus();else selected.blur();
+  const next={...applyOps(h.read(),ops),revision:h.read().revision+1};
+  await act(async()=>complete(Response.json(next)));
+  await waitFor(()=>expect(Array.from(document.querySelectorAll('[data-journey-stop]')).map(n=>n.getAttribute('data-journey-stop'))).toEqual(['stop-immersive','stop-arrival','stop-return']));
+  await waitFor(()=>expect(document.activeElement).toBe(elsewhere?other:selected));
+});

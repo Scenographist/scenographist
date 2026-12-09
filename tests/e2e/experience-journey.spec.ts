@@ -64,6 +64,12 @@ for (const width of [1440,390]) test(`linked journey selection, keyboard order, 
   const moved=['stop-arrival','stop-return','stop-immersive'];await expect.poll(()=>order(page)).toEqual(moved);
   await expect(stop(page,'stop-return')).toBeFocused();expect(experienceOf(await read())!.routes[0].zoneIds).toEqual(['zone-entry','zone-entry','zone-immersive-exit']);
   expect(experienceOf(await read())!.routes[0].segmentIds).toEqual(plan.routes[0].segmentIds);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(async()=>experienceOf(await read())!.routes[0].stopIds).toEqual(plan.routes[0].stopIds);
+  await expect(stop(page,'stop-return')).toBeFocused();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect.poll(async()=>experienceOf(await read())!.routes[0].stopIds).toEqual(moved);
+  await expect(stop(page,'stop-return')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+z');await expect.poll(async()=>experienceOf(await read())!.routes[0].stopIds).toEqual(plan.routes[0].stopIds);
   await expect(page.getByRole('button',{name:'Redo journey edit',exact:true})).toBeEnabled();await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect.poll(async()=>experienceOf(await read())!.routes[0].stopIds).toEqual(moved);

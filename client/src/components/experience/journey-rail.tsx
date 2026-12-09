@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp, Check } from 'lucide-react';
 import type { SavedExperiencePlan } from '@shared/lens/experience/saved';
 import { routeVenueViolations } from '@shared/lens/experience/saved';
@@ -16,7 +16,15 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
   const title = useId(), hint = useId(), root = useRef<HTMLElement>(null);
   const route = plan.routes.find(r => r.id === selection.routeId) ?? plan.routes[0];
   const index = route?.stopIds.indexOf(selection.stopId ?? '') ?? -1;
-  const move = (delta: number) => { if (selection.stopId && !blocked && index + delta >= 0 && index + delta < (route?.stopIds.length ?? 0)) onMove(selection.stopId, delta); };
+  const focusedStop = useRef<string | null>(null), order = route?.stopIds.join('\0') ?? '';
+  useLayoutEffect(() => {
+    const target = Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-journey-stop]') ?? []).find(button => button.dataset.journeyStop === focusedStop.current);
+    if (!target) focusedStop.current = null;
+    // React may move this same DOM row on reorder/undo. Native Chromium loses
+    // focus when a focused node moves; do not steal it from another control.
+    else if (document.activeElement === document.body) target.focus();
+  }, [order]);
+  const move = (delta: number) => { if (selection.stopId && !blocked && index + delta >= 0 && index + delta < (route?.stopIds.length ?? 0)) { focusedStop.current = selection.stopId; onMove(selection.stopId, delta); } };
   const focusStop = (at: number) => {
     const id = route?.stopIds[at]; if (!id) return;
     onStop(id); root.current?.querySelectorAll<HTMLButtonElement>('[data-journey-stop]')[at]?.focus();
@@ -40,7 +48,7 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
       {route?.stopIds.map((id, i) => {
         const zone = plan.zones.find(z => z.id === route.zoneIds[i]), active = selection.stopId === id;
         return <li key={id} data-stop-id={id} className={`rounded border p-1 ${active ? 'border-current bg-primary/10' : 'border-transparent'}`}>
-          <Button variant="ghost" size="sm" data-journey-stop={id} aria-roledescription="sortable" aria-pressed={active} className="h-auto min-h-9 w-full justify-start whitespace-normal text-left" onClick={() => onStop(id)} onKeyDown={e => {
+          <Button variant="ghost" size="sm" data-journey-stop={id} aria-roledescription="sortable" aria-describedby={hint} aria-pressed={active} onFocus={() => { focusedStop.current = id; }} onBlur={e => { if (e.relatedTarget) focusedStop.current = null; }} className="h-auto min-h-9 w-full justify-start whitespace-normal text-left" onClick={() => onStop(id)} onKeyDown={e => {
             // Native sortable-widget keys stay local; app commands use the shared registry.
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopPropagation(); (e.shiftKey ? redo : undo)?.(); return; }
             if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); if (e.altKey) { onStop(id); if (!blocked && i + (e.key === 'ArrowUp' ? -1 : 1) >= 0 && i + (e.key === 'ArrowUp' ? -1 : 1) < route.stopIds.length) onMove(id, e.key === 'ArrowUp' ? -1 : 1); } else focusStop(Math.max(0, Math.min(route.stopIds.length - 1, i + (e.key === 'ArrowUp' ? -1 : 1)))); }
