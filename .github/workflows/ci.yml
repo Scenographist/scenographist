@@ -186,6 +186,8 @@ jobs:
       - run: npm ci
       - run: npm run check:deployment
       - run: npm run test:deployment
+      - run: node --import tsx --test scripts/drills/*.test.ts
+      - run: node --import tsx scripts/drills/restore-local.ts --record test-results/recovery-local.json
       - run: npm run preflight -- --target local --json
       # No account token, provisioning, inference or remote deployment.
       - run: npm run build

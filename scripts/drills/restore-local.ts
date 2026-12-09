@@ -21,12 +21,25 @@
  * on the asset check, which shows the check can fail.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import { prepareLocal } from "../deployment/local";
+import { startLocalWorker } from "./local-worker";
+
+export function parseRestoreArgs(args: string[]) {
+  let recordPath: string | null = null, skipR2 = false, help = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--record" && !recordPath && args[i + 1] && !args[i + 1].startsWith("--")) recordPath = args[++i];
+    else if (args[i] === "--skip-r2" && !skipR2) skipR2 = true;
+    else if (args[i] === "--help") help = true;
+    else throw new Error("Unsupported or incomplete argument. This drill is local-only; remote/staging execution is not implemented.");
+  }
+  return { recordPath, skipR2, help };
+}
 
 interface Step {
   step: string;
@@ -68,25 +81,11 @@ function environment(base: string, name: string) {
     if (result.status !== 0) throw new Error(`wrangler ${args[0]} ${args[1] ?? ""} failed: ${(result.stderr || result.stdout).slice(-400)}`);
     return result.stdout;
   };
-  const serve = async (port: number) => {
-    const child = spawn(
-      process.execPath,
-      [prepared.wrangler, "dev", "--local", "--config", prepared.configPath, "--persist-to", state, "--port", String(port), "--ip", "127.0.0.1"],
-      { cwd: folder, env: prepared.env, stdio: "ignore" },
-    );
-    const origin = `http://127.0.0.1:${port}`;
-    for (let i = 0; i < 120; i++) {
-      try {
-        const res = await fetch(`${origin}/api/auth/user`);
-        if (res.status) break;
-      } catch {
-        /* not up yet */
-      }
-      await new Promise((r) => setTimeout(r, 500));
-      if (i === 119) throw new Error(`${name} did not start`);
-    }
-    return { origin, stop: () => child.kill("SIGTERM"), exited: new Promise((r) => child.once("exit", r)) };
-  };
+  const serve = () => startLocalWorker({
+    command: process.execPath,
+    args: [prepared.wrangler, "dev", "--local", "--config", prepared.configPath, "--persist-to", state, "--port", "0", "--inspector-port", "0", "--ip", "127.0.0.1"],
+    cwd: folder, env: prepared.env,
+  });
   return { folder, state, run, serve };
 }
 
@@ -109,9 +108,19 @@ const body = (value: unknown): RequestInit => ({
   body: JSON.stringify(value),
 });
 
-async function main() {
-  const recordAt = process.argv.indexOf("--record");
-  const recordPath = recordAt > 0 ? process.argv[recordAt + 1] : null;
+async function main(args: string[]) {
+  let options: ReturnType<typeof parseRestoreArgs>;
+  try { options = parseRestoreArgs(args); }
+  catch (error) {
+    console.error((error as Error).message);
+    process.exitCode = 2;
+    return;
+  }
+  const { recordPath, skipR2, help } = options;
+  if (help) {
+    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check.");
+    return;
+  }
   const names = wranglerNames();
   // The Worker serves the client build from here; the drill needs only the API.
   if (!existsSync(join(root, "dist/public"))) mkdirSync(join(root, "dist/public"), { recursive: true });
@@ -134,7 +143,7 @@ async function main() {
     // Seed with synthetic data only.
     const email = `drill-${randomBytes(4).toString("hex")}@example.test`;
     const password = randomBytes(12).toString("hex");
-    const serverA = await a.serve(8791);
+    const serverA = await a.serve();
     let expected: { sceneId: string; revision: number; title: string; objectId: string; asset: string; assetSha: string };
     try {
       const api = client(serverA.origin);
@@ -166,8 +175,7 @@ async function main() {
       expected = { sceneId: scene.id, revision: reopened.revision, title: reopened.title, objectId, asset: key, assetSha: sha(png) };
       record("Seed source", "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops", `scene ${redact(scene.id)} at revision ${reopened.revision}; asset ${redact(key)} (${png.length} bytes)`);
     } finally {
-      serverA.stop();
-      await serverA.exited;
+      await serverA.stop();
     }
 
     const dump = join(base, "d1-export.sql");
@@ -194,13 +202,12 @@ async function main() {
 
     b.run(["d1", "execute", names.database, "--file", dump, "--yes"]);
     record("Restore D1", `wrangler d1 execute ${names.database} --local --persist-to <restored> --file d1-export.sql`, "imported into an empty state directory");
-    const skipR2 = process.argv.includes("--skip-r2");
     for (const [i, item] of skipR2 ? [] : manifest.entries()) {
       b.run(["r2", "object", "put", `${names.bucket}/${item.key}`, "--file", join(base, `object-${i}`)]);
     }
     record("Restore R2", `wrangler r2 object put ${names.bucket}/<key> --local --persist-to <restored> (per manifest entry)`, skipR2 ? "skipped (negative control)" : `${manifest.length} object(s) copied`);
 
-    const serverB = await b.serve(8792);
+    const serverB = await b.serve();
     try {
       const api = client(serverB.origin);
       const login = await api("/api/auth/login", body({ email, password }));
@@ -221,8 +228,7 @@ async function main() {
       record("Reopen in restored environment", "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
         `revision ${checks.revision ? "matches" : "differs"}, title ${checks.title ? "matches" : "differs"}, object asset ${checks.object ? "matches" : "differs"}, asset bytes ${checks.asset ? "match" : "differ"} (HTTP ${asset.status})`, passed);
     } finally {
-      serverB.stop();
-      await serverB.exited;
+      await serverB.stop();
     }
   } catch (error) {
     record("Drill aborted", "-", error instanceof Error ? error.message : String(error), false);
@@ -230,7 +236,7 @@ async function main() {
     rmSync(base, { recursive: true, force: true });
   }
 
-  const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
   const output = {
     drill: "restore from D1 export plus R2 manifest into a separate environment",
     environment: "local wrangler dev (disposable state directories), synthetic data",
@@ -240,9 +246,12 @@ async function main() {
     passed,
     steps,
   };
-  if (recordPath) writeFileSync(recordPath, `${JSON.stringify(output, null, 2)}\n`);
+  if (recordPath) {
+    mkdirSync(dirname(resolve(recordPath)), { recursive: true });
+    writeFileSync(recordPath, `${JSON.stringify(output, null, 2)}\n`);
+  }
   console.log(passed ? "RESTORE DRILL PASSED" : "RESTORE DRILL FAILED");
   process.exitCode = passed ? 0 : 1;
 }
 
-void main();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) void main(process.argv.slice(2));
