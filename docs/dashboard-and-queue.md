@@ -100,11 +100,46 @@ Endpoints:
 | --- | --- |
 | `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
 | `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
-| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed, non-superseded jobs. |
+| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs. |
+| `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. Rate limited with `RL_GENERATION`, like the other job mutations. |
 | `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
 
 The flat job list (`GET /api/generate/jobs`) now includes `sceneId` and
 `sceneTitle` when jobs carry a scene.
+
+### Stopped statuses and Cancel (#159)
+
+Migration `0014_job_cancel_statuses.sql` widens the `generation_jobs.status`
+CHECK with `blocked`, `interrupted` and `cancelled`, and adds a nullable
+`status_reason`. Job, tree and flat-list responses carry `reason` only for
+those three statuses, so other rows answer exactly as before.
+
+- Retry: an interrupted job can be retried (single and scene retry); blocked
+  and cancelled jobs cannot (`POST /api/jobs/:id/retry` answers 409).
+- Cancel marks the row `cancelled` in one conditional UPDATE, then tells the
+  job's Durable Object to stop polling, drop its enqueue recovery and cancel
+  the provider task best effort. The queue consumer, the poller and every
+  settle path act only on queued or running rows, so cancelled work is
+  skipped and never overwritten.
+- Credits: a queued job never started, so its recorded quote is released
+  (`cost_credits` set to null) and usage never counts it. A running job keeps
+  its quote, even before `provider_job_id` is written: the consumer may have a
+  paid submission in flight. The consumer releases that quote only when it
+  knows nothing reached the provider (cancelled before the call, input
+  preparation failed, or the provider explicitly refused the submission). If
+  the provider accepted it after the cancel, the consumer records
+  `provider_job_id` on the cancelled row for reconciliation and asks the
+  provider to stop the task, best effort. Whether the provider charges for a
+  stopped task is the provider's. Because of that, the dashboard usage sum and
+  Dress's `creditsSpent` still count a cancelled job that had already been
+  claimed; reconcile those against the provider's invoices.
+- Nothing in this change sets `blocked` or `interrupted` yet; the queue
+  filters, labels (warning intent), reasons and retry rules are ready for the
+  code paths that will.
+- Queue UI: the status filter lists the new statuses; rows and the detail
+  panel show the reason. The detail panel has a "Cancel job" button for queued
+  or running jobs (a plain button in the Tab order, no shortcut key) that
+  opens a confirmation with "Keep job" and "Cancel job".
 
 ## Seams
 

@@ -20,7 +20,12 @@ export function dressableObjects(scene: Pick<Scene, "objects">): SceneObject[] {
 export const qualitySchema = z.enum(["draft", "final"]);
 export type Quality = z.infer<typeof qualitySchema>;
 export const jobKindSchema = z.string().min(1).max(40);
-export type JobStatus = "queued" | "running" | "succeeded" | "failed";
+/**
+ * blocked, interrupted and cancelled (#159) end a job with a reason
+ * (status_reason). Only an interrupted job can be retried.
+ */
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
+export const JOB_STATUSES = ["queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"] as const;
 
 export interface GenerationJob {
   id: string;
@@ -49,6 +54,8 @@ export interface GenerationJob {
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** #159: why a blocked, interrupted or cancelled job stopped; absent otherwise. */
+  reason?: string | null;
 }
 
 export interface Estimate {
