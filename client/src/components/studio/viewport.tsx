@@ -1149,7 +1149,7 @@ export function Viewport({
         {plan && bar > 0 && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
-          <div aria-label="Scale bar">
+          <div role="group" aria-label="Scale bar">
             <div
               className="h-1.5 border border-gray-300 border-t-0"
               style={{ width: bar * metrePixels }}
@@ -1176,6 +1176,7 @@ export function Viewport({
 
       {plan && scene.discipline === "architecture" && (
         <div
+          role="img"
           className="absolute top-3 right-3 pointer-events-none text-[11px] font-mono text-gray-200 flex flex-col items-center"
           aria-label={`North arrow, ${settings.northAngle.toFixed(0)} degrees`}
         >
@@ -1205,6 +1206,7 @@ export function Viewport({
       {!plan && <WorldGeneratingStatus objects={scene.objects} />}
       {scene.objects.some((o) => o.kind === "world" && o.visible) && !plan && (
         <div
+          role="group"
           aria-label="Viewport legend"
           className="absolute bottom-16 right-3 bg-background/90 border px-2 py-1 text-[11px] font-mono space-y-0.5 pointer-events-none"
         >

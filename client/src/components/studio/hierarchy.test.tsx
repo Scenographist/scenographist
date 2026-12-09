@@ -93,14 +93,14 @@ const job = (id: string, objectId: string, extra: Record<string, unknown>) => ({
 
 it("filters outliner rows by name, keeps ancestors, counts groups and tags provenance", () => {
   render(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} />);
-  expect(screen.getByLabelText("4 objects")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "set 4 objects" })).toBeTruthy();
   // Dressed rows are tagged visual only outside Dress mode; grey rows are not.
   expect(screen.getAllByText("visual only")).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Filter objects"), { target: { value: "lam" } });
   expect(screen.getByRole("button", { name: "Lamp" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Table" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stool" })).toBeNull();
-  expect(screen.getByLabelText("2 objects")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "set 2 objects" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Filter objects"), { target: { value: "zzz" } });
   expect(screen.getByRole("status").textContent).toContain("No objects match “zzz”");
 });

@@ -229,7 +229,7 @@ export function Outliner({
         return (
           <section key={group} className="mb-5">
             <h3 className="uppercase tracking-wider text-muted-foreground mb-2">
-              {group} <span aria-label={`${objects.length} objects`}>{objects.length}</span>
+              {group} <span>{objects.length}<span className="sr-only">{objects.length === 1 ? " object" : " objects"}</span></span>
             </h3>
             {objects.length > 0 && <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>}
             {!objects.length && (
