@@ -162,7 +162,7 @@ CLI flags were also checked against installed Wrangler 4.171.1.
 ## Restore rehearsal with a damaged source (S01, 9 December 2026)
 
 **This is a local rehearsal, not the required staging restore.** It shows what an
-operator will see; the separate staging restore below is still owed.
+operator will see; the separate staging restore under "Exact outstanding dependencies" is still owed.
 
 Records, all at commit `65b67b432083c54497485cd5876dd4457c9311b5`, disposable local state and synthetic data:
 
