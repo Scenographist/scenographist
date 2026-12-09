@@ -8,7 +8,7 @@
  */
 import { env, applyD1Migrations } from "cloudflare:test";
 
-// Reuse S03's pending #127 guard: runtime tests cannot spend AI credits.
+// Runtime tests cannot spend AI credits; model tests inject recorded responses.
 env.AI.run = async () => { throw new Error("Live Workers AI is disabled in tests; inject a recorded model"); };
 
 if (!env.TEST_MIGRATIONS) {
