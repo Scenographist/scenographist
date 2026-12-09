@@ -1,0 +1,85 @@
+# Viewport-first Studio
+
+Refs #156, #137, #158, #147.
+
+Field mode is an explicit client-only layout of the existing Studio. Open a
+scene and choose **Field mode**, or press **Shift+B**. The URL gains `field=1`;
+reloading keeps the choice. Nothing is written to the scene to select a layout.
+**Full Studio** / **Shift+B** removes that parameter and returns focus to the
+entry button. Other URL parameters, full Studio and anonymous review remain
+available. The development-only field-mode prototype remains a separate demo.
+
+The existing shell, tokens and components are reused. The real viewport occupies
+the remaining space; its toolbar is below it in portrait and beside it on short
+landscape screens. Selection includes the object's provenance and saving or
+reconnection status. Secondary tools scroll inside a dismissible bottom sheet.
+
+| Action | Keyboard alternative | Closing / focus |
+| --- | --- | --- |
+| Select in the canvas | Q or O opens the real outliner; Tab and Enter select a row | Escape or selecting a row returns to Select |
+| Measure two picked scene points | M opens shared unit-aware coordinate inputs | Enter on Measure coordinates or Escape returns to Measure |
+| Comment on the selected object | Shift+J opens the saved-take handoff | Escape returns to Comment |
+| More tools / Plan or 3D view | Shift+M; Tab to the view selector and tools; palette also lists both views | Escape returns to More |
+| Inspect selection | I opens More with the first inspector input focused | Escape returns to More; an in-flight edit keeps a focus target in the sheet |
+| Takes, sharing and export | Tab/Enter in More; existing Studio shortcuts remain available | Closing returns to the captured opener; More handoffs return to More |
+| Full Studio | Shift+B; W/E/R or 1–4 also return to their full Studio tool/mode | Focus returns to Field mode |
+
+Inputs retain their ordinary text editing shortcuts. Radix sheets retain their
+focus trap, Escape dismissal and reduced-motion styles from the shared system.
+The selection/outliner and WebGL-loss recovery behavior is inherited from #137.
+Losing WebGL does not prevent choosing an object or editing it in More.
+
+## Measurement and comments
+
+Measurements are scene-space distances in canonical metres. The shared formatter
+and `LengthInput` accept the same explicit/mixed units as full Studio, following
+the scene's display preference. Measuring, switching layouts or changing display
+preferences does not write object geometry. A geometry change clears the local
+measurement. These distances are not certified site measurements.
+
+Comment is an explicit handoff to **existing saved-take review**, not a second
+local comment store. It checks the selected immutable take for the visible
+object, displays its saved name/revision/provenance, and requires an explicit
+Create link action. A missing/hidden object, failed lookup or absent take blocks
+link creation until the owner chooses/verifies a suitable saved take. Retry does
+not claim that an unverified target exists. Selecting another object or take
+clears the previous link, including late responses from its old scope.
+
+Open saved-take review carries only the encoded object ID as a selection hint.
+The review's existing permission checks and stored snapshot remain authoritative.
+An unknown ID leaves its keyboard pin chooser empty and disabled until the
+reviewer chooses a real visible object. Comments still use the existing pinned
+thread, take, anchor and revision contracts.
+
+## Reproduction and acceptance limits
+
+`tests/e2e/field-studio.spec.ts` creates a synthetic scene through the real local
+Worker/D1/R2 API. It checks actual canvas rectangles at 390×844, 844×390, 320×568
+and 1440×900, 44 px primary hit areas, resize/reload, geometry preservation,
+keyboard-only selection → measurement → editing → saved-take comment, take
+changes/invalid hints, touch Plan picks, imperial display, WebGL loss/restart,
+and axe at 390 px. It measures canvas height against the entire emulated screen
+height, including the shell. Open sheets intentionally overlay the viewport.
+`share-sheet.test.tsx` separately checks immutable target validation, failed
+lookup retry and late-response isolation.
+
+Run with Node 22:
+
+```sh
+npm run check
+npm run test:client -- --maxWorkers=2
+npm run test:worker -- --maxWorkers=2
+SCENOGRAPHIST_E2E_PORT=50500 npm run test:e2e -- tests/e2e/field-studio.spec.ts tests/e2e/studio-a11y.spec.ts tests/e2e/keyboard-brief-to-review.spec.ts tests/e2e/field-mode-prototype.spec.ts
+```
+
+Chromium touch emulation, DOM accessible names and axe are software evidence.
+VoiceOver, TalkBack, physical touch/reach, native keyboard occlusion and browser
+safe areas require actual device testing under #147. No spoken object-name
+result is inferred here. The generating/failed/ready name test uses explicitly
+mocked job-list states and initiates no provider job. Private design references,
+screenshots and raw traces remain outside public evidence. Owner review of the
+private #158 references remains separate from software verification.
+
+Rollback is to hide the entry button/shortcut and stop distributing `field=1`
+URLs. No schema, migration, stored-scene rewrite, infrastructure or provider
+configuration is introduced by this layout.
