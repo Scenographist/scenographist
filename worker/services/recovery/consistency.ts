@@ -51,10 +51,15 @@ export const DEFAULT_SAMPLE_LIMIT = 10;
  * package id are checked; other user uploads (references, scans) are not
  * owned by a row and are never reported as orphans.
  */
-export function ownerOfKey(key: string): { table: "generation_jobs" | "export_packages"; id: string } | null {
+export type OwnerTable = "generation_jobs" | "export_packages" | "projects";
+
+export function ownerOfKey(key: string): { table: OwnerTable; id: string } | null {
   const parts = key.split("/");
   if (parts[0] !== "users" || parts.length < 4) return null;
-  const [, , area] = parts;
+  const [, userId, area] = parts;
+  // Project files (#152): users/<uid>/projects/<pid>/files/<sha256>. The
+  // project must exist and belong to the user in the key.
+  if (area === "projects" && parts[4] === "files" && parts.length === 6) return { table: "projects", id: `${userId}/${parts[3]}` };
   if (area === "models") return { table: "generation_jobs", id: parts[3].replace(/\.[^.]*$/, "") };
   if (area === "layouts") return { table: "generation_jobs", id: parts[3] };
   if (area === "worlds" && parts.length >= 6 && parts[3] !== "scans") return { table: "generation_jobs", id: parts[4] };
@@ -93,8 +98,17 @@ async function missingFor(
   };
 }
 
-async function exists(env: Env, table: "generation_jobs" | "export_packages", ids: string[]): Promise<Set<string>> {
+async function exists(env: Env, table: OwnerTable, ids: string[]): Promise<Set<string>> {
   const found = new Set<string>();
+  if (table === "projects") {
+    // ids are "<userId>/<projectId>": a project counts only for its owner.
+    for (const owned of ids) {
+      const [userId, projectId] = owned.split("/");
+      const row = await env.DB.prepare("SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ?").bind(projectId, userId).first();
+      if (row) found.add(owned);
+    }
+    return found;
+  }
   // D1 caps bound parameters per statement; 90 leaves room under the limit.
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90);
@@ -152,7 +166,7 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
   ];
 
   // Orphans: list users/ and keep objects a job or package should own.
-  const owned = new Map<string, { table: "generation_jobs" | "export_packages"; id: string }>();
+  const owned = new Map<string, { table: OwnerTable; id: string }>();
   let listed = 0;
   let cursor: string | undefined;
   let truncated = false;
@@ -170,18 +184,20 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
     }
   } while (cursor);
 
-  const byTable = { generation_jobs: new Set<string>(), export_packages: new Set<string>() };
+  const byTable = { generation_jobs: new Set<string>(), export_packages: new Set<string>(), projects: new Set<string>() };
   for (const owner of owned.values()) byTable[owner.table].add(owner.id);
   const present = {
     generation_jobs: await exists(env, "generation_jobs", [...byTable.generation_jobs]),
     export_packages: await exists(env, "export_packages", [...byTable.export_packages]),
+    projects: await exists(env, "projects", [...byTable.projects]),
   };
   const orphanOwners = new Set<string>();
   let orphanedObjects = 0;
   for (const owner of owned.values()) {
     if (present[owner.table].has(owner.id)) continue;
     orphanedObjects++;
-    orphanOwners.add(owner.id);
+    // A project owner id carries the user id; report only the project id.
+    orphanOwners.add(owner.table === "projects" ? owner.id.split("/")[1] : owner.id);
   }
 
   return {

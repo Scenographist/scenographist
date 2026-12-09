@@ -35,6 +35,9 @@ it("maps only job- and package-owned keys to their rows", () => {
   expect(ownerOfKey("users/u/worlds/scans/scan_1.ply")).toBeNull();
   expect(ownerOfKey("users/u/2026-12-09/asset_1.png")).toBeNull();
   expect(ownerOfKey("shared/thing.glb")).toBeNull();
+  const sha = "a".repeat(64);
+  expect(ownerOfKey(`users/u/projects/p1/files/${sha}`)).toEqual({ table: "projects", id: "u/p1" });
+  expect(ownerOfKey("users/u/projects/p1/other")).toBeNull();
 });
 
 it("reports missing objects, orphaned objects and retries without keys or prompts", async () => {
@@ -87,4 +90,18 @@ it("says when a bound cut the check short", async () => {
   const report = await recoveryReport(env, { rowLimit: 2, listLimit: 2 });
   expect(report.missing[0]).toMatchObject({ rowsChecked: 2, rowsWithMissingObjects: 0, truncated: true });
   expect(report.orphans).toMatchObject({ objectsListed: 2, truncated: true });
+});
+
+it("reports project files whose project is gone or belongs to someone else (#152 layout)", async () => {
+  const projects = (await (await requestAs(user, "/api/projects")).json()) as { id: string }[];
+  const live = projects[0].id;
+  const sha = "b".repeat(64);
+  await env.BUCKET.put(`users/${user.id}/projects/${live}/files/${sha}`, new Uint8Array([1]));
+  await env.BUCKET.put(`users/${user.id}/projects/deleted-project/files/${sha}`, new Uint8Array([1]));
+  // A live project id under another user's prefix does not own the object.
+  await env.BUCKET.put(`users/someone-else/projects/${live}/files/${sha}`, new Uint8Array([1]));
+  const report = await recoveryReport(env);
+  expect(report.orphans.orphanedObjects).toBe(2);
+  expect(report.orphans.orphanedOwners.sort()).toEqual(["deleted-project", live].sort());
+  expect(JSON.stringify(report)).not.toContain(user.id);
 });

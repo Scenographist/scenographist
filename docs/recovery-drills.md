@@ -13,7 +13,7 @@ lineage merges.
 | Retry continuations and failed jobs, last 24 h | `generation_jobs.retry_of`, `status` | |
 | Dead letters | — | Not observable from the Worker: the dead-letter queue has no consumer. The report says so instead of returning 0. Read the depth in the Cloudflare dashboard. |
 | Rows whose object is missing | Newest succeeded `generation_jobs` (output keys) and `export_files` | `HEAD` per key, bounded by `rowLimit` (200). |
-| Objects with no row | R2 `users/` listing, bounded by `listLimit` (5000) | Only job- and package-owned prefixes (`models/`, `layouts/`, `worlds/<object>/<job>/`, `exports/<package>/`) are checked. User uploads are never reported as orphans. |
+| Objects with no row | R2 `users/` listing, bounded by `listLimit` (5000) | Only owned prefixes are checked: `models/`, `layouts/`, `worlds/<object>/<job>/`, `exports/<package>/`, and project files `projects/<project>/files/<sha256>` (#152; the project must exist and belong to the user in the key). User uploads are never reported as orphans. |
 
 The report holds counts and opaque row/job/package ids, never an R2 key, user
 id, prompt or title. Each bounded check says when its bound cut it short.
