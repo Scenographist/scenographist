@@ -225,7 +225,7 @@ export function BlockoutWorkspace({
     <div className="flex flex-col h-full overflow-y-auto">
       {experience.panel}
       <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
-      <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
+      <div className={`flex ${experience.active ? 'flex-none min-h-[220px] lg:flex-1' : 'flex-1 min-h-0'}`}>
         <div
           role="toolbar"
           aria-orientation="vertical"
@@ -394,7 +394,7 @@ export function BlockoutFooter({
   return (
     <footer
       aria-label="Blockout summary"
-      className="flex flex-wrap items-center gap-4 border-t px-3 py-2 text-xs font-mono"
+      className="flex shrink-0 flex-wrap items-center gap-4 border-t px-3 py-2 text-xs font-mono"
     >
       <span>
         Footprint{" "}
