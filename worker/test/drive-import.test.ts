@@ -97,7 +97,9 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     });
     // A #134 draft refers to it as {kind:"file", fileId} (#218).
     const fileId = await sha256(new TextEncoder().encode(fixture.files.selected.content));
-    expect(r.reference).toEqual({ kind: "file", fileId, name: "Venue brief — Hall B" });
+    // Exactly the strict #218 draft reference; the name travels separately.
+    expect(r.reference).toStrictEqual({ kind: "file", fileId });
+    expect(r.name).toBe("Venue brief — Hall B");
     expect(fileId).toMatch(/^[0-9a-f]{64}$/);
     expect(attached).toEqual([{ name: "Venue brief — Hall B", mimeType: "application/pdf", text: fixture.files.selected.content, versionId: "v:41", fileId }]);
     expect(drive.calls).toEqual([`get:${fixture.files.selected.id}`, `export:${fixture.files.selected.id}:application/pdf`]);

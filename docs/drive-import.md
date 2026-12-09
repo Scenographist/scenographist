@@ -38,9 +38,10 @@ interface ProjectFileSink {
 ```
 
 - **Production sink:** the same storage and dedup as `POST /api/projects/:id/files`, under the owner's project. The route will check project ownership before calling it.
-- **Draft reference:** the import returns `{ kind: "file", fileId, name }`. A #134 draft holds it as `{ kind: "file", fileId }`; drafts never see Drive ids or tokens.
+- **Draft reference:** the import returns `reference: { kind: "file", fileId }`, exactly what a #218 draft accepts (its schema is strict), and `name` separately for display. A #134 draft holds the reference as it is; drafts never see Drive ids or tokens.
 - **Appending to a draft:** this goes through #218's compare-and-set API (`loadBriefDraft`/`saveBriefDraft`), handling its conflict result. Nothing here writes draft storage.
 - **Images versus documents:** imported images can become breakdown references. Docs and PDFs stay project files that the brief reads, because the breakdown validator accepts PNG, JPEG and WebP only.
+- **Which imports can join a draft:** only PNG, JPEG and WebP images up to 5 MiB. These pass #218's `validateBreakdownReferences`, because they are breakdown model inputs. Imported Docs, Sheets and PDFs stay project files. Putting documents in a draft would mean a separate optional `documents: [{ kind: "file", fileId }]` list that is never sent to the breakdown. Sending documents to the model is a provider and cost decision for the owner.
 - **Version and import time:** these live in the Drive receipts (`lastImport`) and Connect state, not in the draft.
 
 ## Owner prerequisites (exact list)

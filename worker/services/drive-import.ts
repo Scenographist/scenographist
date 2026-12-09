@@ -175,7 +175,17 @@ export interface ImportInput {
  */
 export async function importSelectedFile(
   input: ImportInput,
-): Promise<{ ok: true; receipt: ExchangeReceipt; reference: { kind: "file"; fileId: string; name: string } | null } | Refusal> {
+): Promise<
+  | {
+      ok: true;
+      receipt: ExchangeReceipt;
+      /** Exactly what a #218 draft reference accepts (its schema is strict): pass it as is. */
+      reference: { kind: "file"; fileId: string } | null;
+      /** For display only; Files keeps it in the file's metadata. */
+      name: string | null;
+    }
+  | Refusal
+> {
   const { selection, fileId } = input;
   const now = input.now ?? new Date();
   if (selection.ownerId !== input.ownerId || selection.projectId !== input.projectId) return refuse("not_owner", 404);
@@ -207,17 +217,18 @@ export async function importSelectedFile(
     return {
       ok: true,
       reference: null,
+      name: null,
       receipt: receipt({ status: "refused", error: "unsupported_format", requestedFormat: file.mimeType.slice(0, 60), acceptedFormats: ACCEPTED_FORMATS }),
     };
   if (file.size && Number(file.size) > MAX_IMPORT_BYTES)
-    return { ok: true, reference: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
 
   const last = lastImport(input.previous, fileId);
-  if (last && last.versionId === source.versionId) return { ok: true, reference: null, receipt: receipt({ status: "unchanged" }) };
+  if (last && last.versionId === source.versionId) return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
 
   const bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
   if (bytes.byteLength > MAX_IMPORT_BYTES)
-    return { ok: true, reference: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
   const name = file.name.slice(0, 200);
   const { fileId: stored } = await input.sink.put({
     ownerId: input.ownerId,
@@ -227,5 +238,5 @@ export async function importSelectedFile(
     bytes,
     source,
   });
-  return { ok: true, reference: { kind: "file", fileId: stored, name }, receipt: receipt({}) };
+  return { ok: true, reference: { kind: "file", fileId: stored }, name, receipt: receipt({}) };
 }
