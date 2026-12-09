@@ -8,9 +8,9 @@
  * - Graphics schedule CSV: saved row order, names that need CSV quoting and
  *   formula neutralising.
  * - Visitor route sheet: saved stop order with a repeated zone.
- * - Power/AV schedule: assumed and missing evidence. A measured row needs a
- *   saved AV set-up, which the packaged schedule reads only once #224 is on
- *   main; until then no packaged row may claim "measured".
+ * - Power/AV schedule: measured, assumed and missing evidence. The projector's
+ *   throw is measured through the saved AV set-up (#224); everything else
+ *   stays assumed or missing.
  *
  * Each file is compared with readiness (source take, exact/proxy objects,
  * assumptions). The live scene is then edited, and the take deleted: the
@@ -26,6 +26,7 @@ import { parseCsv } from "../services/export/csv";
 import { experienceOf, experienceOp, reorderExperienceStops } from "../../shared/lens/experience/saved";
 import { GRAPHICS_HEADER, ROUTE_HEADER } from "../../shared/lens/experience/packs";
 import { POWER_AV_HEADER, relevantDevices } from "../../shared/lens/experience/power-av";
+import { avOp, bindAvObject, emptyAv } from "../../shared/lens/experience/av-scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { powerAvObjectInputs, powerAvPlan } from "../../tests/fixtures/experience/power-av";
 import { primitive } from "./scene-fixtures";
@@ -60,6 +61,14 @@ beforeEach(async () => {
   expect(generated.status).toBe(200);
   scene = await current();
   await setOps([experienceOp(powerAvPlan(scene))]);
+  // Saved AV set-up: screen and projector bound, geometry and throw ratio measured by a synthetic survey.
+  let setup = bindAvObject(bindAvObject(emptyAv(), scene, "screen", "projection-screen"), scene, "lens", "projector-main");
+  for (const key of ["screenWidthM", "screenHeightM", "screenPlacement", "lensPosition"] as const) {
+    const v = setup.input[key];
+    if (v.state !== "missing") Reflect.set(setup.input, key, { ...v, state: "measured", source: "survey", reference: "Synthetic survey, not a real venue" });
+  }
+  setup = { ...setup, input: { ...setup.input, lensThrowRatio: { state: "measured", value: { min: 1.2, max: 1.5 }, source: "survey", reference: "Synthetic lens label" } } };
+  await setOps([avOp(setup)]);
   sent = [];
   vi.spyOn(env.GENERATION_QUEUE as unknown as Queue<QueueBody>, "sendBatch").mockImplementation(async (messages) => {
     sent.push(...([...messages] as { body: QueueBody }[]));
@@ -147,18 +156,25 @@ describe("Experience deliverables from one frozen take (#47, #140)", () => {
     expect(route.col("Revisit")).toEqual(["no", "no", "yes"]);
     expect(new Set(route.col("Source"))).toEqual(new Set([label]));
 
-    // Power/AV schedule: one row per relevant device, assumed and missing evidence, never measured here.
+    // Power/AV schedule: one row per relevant device; measured only where the saved set-up measured it.
     const av = table(files.av, POWER_AV_HEADER);
     expect(av.col("Device ID")).toEqual(relevantDevices(experienceOf(frozen)!).map((e) => e.id));
     const evidence = [...av.col("Location evidence"), ...av.col("Power evidence"), ...av.col("Throw/range evidence")].filter(Boolean);
     expect(evidence).toContain("assumed");
     expect(evidence).toContain("missing");
-    expect(new Set(evidence)).toEqual(new Set(["assumed", "missing", "not applicable"]));
+    expect(evidence).toContain("measured");
+    expect(new Set(evidence)).toEqual(new Set(["measured", "assumed", "missing", "not applicable"]));
     const rowOf = (device: string) => av.rows.find((row) => row[0] === device)!;
     const at = (row: string[], name: string) => row[POWER_AV_HEADER.indexOf(name)];
     expect(at(rowOf("eq-speaker"), "Power evidence")).toBe("missing");
-    expect(at(rowOf("eq-projector"), "Throw/range evidence")).toBe("missing");
-    expect(at(rowOf("eq-projector"), "Unresolved questions")).toMatch(/Bind Main projector/);
+    const projector = rowOf("eq-projector");
+    expect([at(projector, "Throw/range min (m)"), at(projector, "Throw/range max (m)"), at(projector, "Throw/range evidence"), at(projector, "Within throw range")])
+      .toEqual(["3.84", "4.8", "measured", "yes (measured)"]);
+    // AV evidence never promotes location or power; the unbound LED wall stays missing with a question.
+    expect([at(projector, "Location evidence"), at(projector, "Power evidence")]).toEqual(["assumed", "assumed"]);
+    expect(at(rowOf("eq-led"), "Throw/range evidence")).toBe("missing");
+    expect(at(rowOf("eq-led"), "Unresolved questions")).toMatch(/Bind LED wall/);
+    expect(av.col("Throw/range evidence").filter((e) => e === "measured")).toHaveLength(1);
     expect(new Set(av.col("Source"))).toEqual(new Set([label]));
 
     // Live edits after the export: rename, move and reorder.
@@ -166,6 +182,8 @@ describe("Experience deliverables from one frozen take (#47, #140)", () => {
     await setOps([
       { type: "rename", id: "wall-graphic", name: "Renamed live" },
       { type: "move", id: "lit-sign", position: { x: 0, y: 2.5, z: -3.95 } },
+      // The screen moves after its survey: live evidence goes stale, the frozen file stays measured.
+      { type: "move", id: "projection-screen", position: { x: 6, y: 2.3, z: -3.9 } },
     ]);
     const live = scene;
     await setOps([experienceOp(reorderExperienceStops(powerAvPlan(live), "route-journey", ["stop-return", "stop-arrival", "stop-immersive"]))]);
@@ -193,7 +211,15 @@ describe("Experience deliverables from one frozen take (#47, #140)", () => {
     const liveFiles = await stored(liveId);
     expect(table(liveFiles.graphics, GRAPHICS_HEADER).col("Surface")).toContain("Renamed live");
     expect(table(liveFiles.route, ROUTE_HEADER).col("Stop ID")).toEqual(["stop-return", "stop-arrival", "stop-immersive"]);
-    expect(new Set(table(liveFiles.av, POWER_AV_HEADER).col("Source"))).toEqual(new Set([`live scene, revision ${scene.revision}`]));
+    const liveAv = table(liveFiles.av, POWER_AV_HEADER);
+    expect(new Set(liveAv.col("Source"))).toEqual(new Set([`live scene, revision ${scene.revision}`]));
+    const liveProjector = liveAv.rows.find((row) => row[0] === "eq-projector")!;
+    // Throw range still rests on measured width and ratio; the moved screen makes the in-range check unknown and asks for a re-measure.
+    const liveCell = (name: string) => liveProjector[POWER_AV_HEADER.indexOf(name)];
+    expect(liveCell("Throw/range evidence")).toBe("measured");
+    expect(liveCell("Within throw range")).not.toBe("yes (measured)");
+    expect(liveCell("Unresolved questions")).toMatch(/Screen placement .* changed in the scene since it was measured; re-measure on site/);
+    expect(at(projector, "Unresolved questions")).toBe("");
 
     // The take row removed (there is no delete route; as in export-readiness.test): readiness says so,
     // the stored files still name the take, and nothing else changes.
