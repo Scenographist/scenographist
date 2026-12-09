@@ -123,3 +123,14 @@ it('does not replace a newer socket revision with a late accepted HTTP response'
   expect(h.client.getQueryData(['/api/scenes',base.id])).toEqual(newer);
   expect((screen.getByRole('button',{name:'Undo planning edit'}) as HTMLButtonElement).disabled).toBe(true);
 });
+it('does not silently recreate a route removed by another editor while its draft is open',async()=>{
+  const h=mount();
+  fireEvent.click(screen.getByRole('button',{name:'Edit Visitor journey path'}));point(0,0);point(1,0);
+  act(()=>h.client.setQueryData<Scene>(['/api/scenes',base.id],old=>({...old!,revision:old!.revision+1,settings:{...old!.settings,'lens-experience':{...h.read(),routes:[]}}})));
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Edit Visitor journey path'})).toBeNull());
+  fireEvent.click(screen.getByRole('button',{name:'Finish route'}));
+  expect(h.calls).toHaveLength(0);
+  await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('changed while drawing'));
+  expect(h.calls).toHaveLength(0);expect(h.read().routes).toEqual([]);
+  expect(screen.getByLabelText('Planning draft')).not.toBeNull();
+});

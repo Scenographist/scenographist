@@ -55,6 +55,9 @@ operations. Any intervening external edit/take disables stale history. Failed
 requests retain the draft for retry and do not create history. A late HTTP result
 cannot replace a newer socket revision. Reload restores saved geometry and IDs,
 not the transient undo stack. Switching scenes or modes discards unsaved drafts.
+If another editor changes or removes the target during a redraw, Finish retains
+the draft and asks for a redraw against the current scene; it cannot silently
+recreate a deleted route or overwrite that editor's geometry.
 
 The scrollable planning panel keeps the existing viewport visible. Shared viewport
 bridge overlays render polygons/routes and dispose with the existing overlay

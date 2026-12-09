@@ -16,6 +16,7 @@ type Draft = {
     points: Point[];
     zoneId?: string;
     routeId?: string;
+    targetSnapshot?: string;
 };
 type History = {
     revision: number;
@@ -90,6 +91,11 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
     const finish = () => {
         if (!plan || !draft)
             return;
+        const target=draft.zoneId?plan.zones.find(zone=>zone.id===draft.zoneId):draft.routeId?plan.routes.find(route=>route.id===draft.routeId):draft.kind==='venue'?plan.venue:undefined;
+        if(draft.targetSnapshot!==undefined&&JSON.stringify(target)!==draft.targetSnapshot) {
+            setError('Planning target changed while drawing. Cancel and redraw against the current scene.');
+            return;
+        }
         const next = copy(plan), id = () => crypto.randomUUID();
         if (draft.kind === 'venue')
             next.venue = draft.points;
@@ -137,7 +143,11 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
         });
         return () => viewportBridge.setOverlay('experience', null);
     }, [scene.id, JSON.stringify(plan), JSON.stringify(draft)]);
-    const start = (kind: Draft['kind'], zoneId?: string,routeId?:string) => { setError('');setName('');setWidth(String(plan?.routes.find(r=>r.id===routeId)?.targetWidthM??1));setDraft({ kind, points: [], zoneId,routeId }); };
+    const start = (kind: Draft['kind'], zoneId?: string,routeId?:string) => {
+        const target=zoneId?plan?.zones.find(zone=>zone.id===zoneId):routeId?plan?.routes.find(route=>route.id===routeId):kind==='venue'?plan?.venue:undefined;
+        setError('');setName('');setWidth(String(plan?.routes.find(r=>r.id===routeId)?.targetWidthM??1));
+        setDraft({ kind, points: [], zoneId,routeId,targetSnapshot:JSON.stringify(target) });
+    };
     const historyValid = history.revision === scene.revision;
     const panel = <details className="shrink-0 max-h-56 overflow-y-auto border-b px-3 py-2 text-xs font-mono" onKeyDown={e => { if (e.key === 'Escape' && draft) {
         setDraft(null);
