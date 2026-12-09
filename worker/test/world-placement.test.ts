@@ -279,3 +279,45 @@ it("drops the World API ground when a scan replaces a generated world (#162)", a
   const scan = (await getScene(user, scene.id)).objects.find((o) => o.id === node.id)!;
   expect(scan.params).toMatchObject({ source: "scan", providerGroundOffset: null });
 });
+
+it("restores a scan's user placement, yaw, flip and clip box exactly from a take, for both flip conventions (#12)", async () => {
+  for (const flipY of [false, true]) {
+    const target = await createScene(user, { title: `Take restore, flipY ${flipY}` });
+    const body = ply(321);
+    const put = await requestAs(user, `/api/worlds/scans/upload?filename=hall.ply`, { method: "PUT", body, headers: { "Content-Length": String(body.length) } });
+    expect(put.status).toBe(201);
+    const { key } = (await put.json()) as { key: string };
+    const added = await requestAs(user, `/api/scenes/${target.id}/worlds/scans`, json("POST", { key, flipY }));
+    expect(added.status).toBe(201);
+    const world = (await added.json()) as SceneObject;
+    const setParams = async (change: Record<string, unknown>) => {
+      const current = await getScene(user, target.id);
+      const node = current.objects.find((o) => o.id === world.id)!;
+      const res = await requestAs(user, `/api/scenes/${target.id}/ops`, json("POST", {
+        baseRevision: current.revision, ops: [{ type: "set params", id: world.id, params: { ...node.params, ...change } }],
+      }));
+      expect(res.status).toBe(200);
+    };
+    const placed = { metricScale: 1.5, groundOffset: -0.42, yaw: 90, clip: { centre: { x: 1, y: 0.5, z: -2 }, size: { width: 6, depth: 4, height: 3 } } };
+    await setParams(placed);
+    const saved = (await getScene(user, target.id)).objects.find((o) => o.id === world.id)!;
+    const take = await requestAs(user, `/api/scenes/${target.id}/takes`, json("POST", {}));
+    expect(take.status).toBe(201);
+    const { id: takeId } = (await take.json()) as { id: string };
+    // The user moves on: another yaw, offset, scale, the other flip and a different clip box.
+    await setParams({ metricScale: 1, groundOffset: 0.3, yaw: -90, flipY: !flipY, clip: { centre: { x: 0, y: 0, z: 0 }, size: { width: 1, depth: 1, height: 1 } } });
+    const before = await getScene(user, target.id);
+    expect((await requestAs(user, `/api/takes/${takeId}/restore`, json("POST", {}))).status).toBe(200);
+    const after = await getScene(user, target.id);
+    expect(after.revision).toBeGreaterThan(before.revision);
+    const back = after.objects.find((o) => o.id === world.id)!;
+    expect(back.params).toEqual(saved.params);
+    expect(back.params).toMatchObject({ ...placed, flipY, pointCount: 321 });
+    expect(back.params).not.toHaveProperty("providerGroundOffset"); // a scan has no provider baseline
+    expect(back.provenance).toBe("visual only");
+    // Hand-computed frame: scale 1.5, ground -0.42 m, upright flip π only with flipY, yaw 90° = π/2.
+    const frame = worldFrame(back.params as never);
+    expect(frame).toMatchObject({ scale: 1.5, groundOffset: -0.42, flipX: flipY ? Math.PI : 0 });
+    expect(frame.yaw).toBeCloseTo(Math.PI / 2, 12);
+  }
+});
