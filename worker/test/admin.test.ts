@@ -1516,6 +1516,44 @@ describe("grant invariants enforced by the database", () => {
     expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE revoked_at IS NULL")).toBe(1);
   });
 
+  it("refuses INSERT OR REPLACE, which would delete a row without firing the delete or update triggers", async () => {
+    const a = await googleSessionFor(await registerUser("a@example.test"), "sub-a");
+    const b = await googleSessionFor(await registerUser("b@example.test"), "sub-b");
+    await insertGrant(a.id, "sub-a", null); // the bootstrap
+    const bootstrap = (await usable("sub-a"))!.id;
+    await insertGrant(b.id, "sub-b", a.id);
+    const bGrant = (await usable("sub-b"))!.id;
+    await revokeRaw(bGrant, a.id, "rotation");
+    const snapshot = async () =>
+      (await env.DB.prepare("SELECT * FROM admin_grants ORDER BY id").all()).results;
+    const before = await snapshot();
+    const replace = (id: string, userId: string, sub: string, by: string) =>
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+         VALUES (?, ?, ?, ?, ?, 'replace')`,
+      )
+        .bind(id, userId, sub, by, new Date().toISOString())
+        .run();
+
+    // (a) Un-revoking b by replacing its revoked row under the same id.
+    await expect(replace(bGrant, b.id, "sub-b", a.id)).rejects.toThrow(/admin grant id already exists/);
+    // (b) Replacing a's active bootstrap row through the partial unique index.
+    await expect(replace("new", a.id, "sub-a", a.id)).rejects.toThrow(/UNIQUE/);
+    // The upsert form is refused the same way.
+    await expect(
+      env.DB.prepare(
+        `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+         VALUES (?, ?, 'sub-b', ?, 'now', 'upsert')
+         ON CONFLICT (id) DO UPDATE SET revoked_at = NULL`,
+      )
+        .bind(bGrant, b.id, a.id)
+        .run(),
+    ).rejects.toThrow(/admin grant id already exists/);
+    expect(await snapshot()).toEqual(before);
+    expect((await usable("sub-a"))!.id).toBe(bootstrap);
+    expect(await usable("sub-b")).toBeNull();
+  });
+
   it("follows the documented manual recovery and leaves every trigger in place", async () => {
     // The only admin's Google identity changed: their grant is no longer usable.
     const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
@@ -1527,7 +1565,7 @@ describe("grant invariants enforced by the database", () => {
     const triggers = () =>
       count("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'admin_grants_%'");
     const before = await triggers();
-    expect(before).toBe(7);
+    expect(before).toBe(9);
     // The statements docs/super-admin.md gives, with the trigger text read from
     // the migration exactly as the procedure says to copy it.
     await env.DB.batch([
@@ -1582,6 +1620,25 @@ describe("actor authority inside each mutation", () => {
       (await env.DB.prepare("SELECT action, outcome FROM admin_audit WHERE correlation_id = 'in-flight' ORDER BY action").all())
         .results,
     ).toEqual([
+      { action: "admin.grant", outcome: "refused" },
+      { action: "admin.revoke", outcome: "refused" },
+    ]);
+
+    // Authority is decided before the target is looked at: the same stale
+    // actor gets 403, audited as refused, for a target that does not exist,
+    // has no Google identity, already holds a grant, or holds none to revoke.
+    const unlinked = await registerUser("unlinked@example.test");
+    const ordered = { ...stale, correlationId: "in-flight-ordered" };
+    await expect(grantAdmin(env, ordered, "no-such-user", "late grant")).rejects.toMatchObject({ status: 403 });
+    await expect(grantAdmin(env, ordered, unlinked.id, "late grant")).rejects.toMatchObject({ status: 403 });
+    await expect(grantAdmin(env, ordered, c.id, "late grant")).rejects.toMatchObject({ status: 403 });
+    await expect(revokeAdmin(env, ordered, target.id, "late revoke")).rejects.toMatchObject({ status: 403 });
+    expect(
+      (await env.DB.prepare("SELECT action, outcome FROM admin_audit WHERE correlation_id = 'in-flight-ordered' ORDER BY action").all())
+        .results,
+    ).toEqual([
+      { action: "admin.grant", outcome: "refused" },
+      { action: "admin.grant", outcome: "refused" },
       { action: "admin.grant", outcome: "refused" },
       { action: "admin.revoke", outcome: "refused" },
     ]);

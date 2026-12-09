@@ -38,6 +38,23 @@ CREATE TRIGGER admin_grants_no_delete BEFORE DELETE ON admin_grants
 BEGIN
   SELECT RAISE(ABORT, 'admin_grants history is permanent');
 END;
+-- INSERT OR REPLACE resolves a conflict by deleting the existing row without
+-- firing the delete trigger above or any update trigger below, so it could
+-- un-revoke a grant (same id) or erase an active one (same user, through the
+-- partial unique index). These two make every insert a genuinely new row
+-- before any conflict resolution runs. The second message keeps "UNIQUE" so a
+-- concurrent duplicate grant is still answered 409 (services/admin/grants.ts).
+CREATE TRIGGER admin_grants_no_replace_id BEFORE INSERT ON admin_grants
+WHEN EXISTS (SELECT 1 FROM admin_grants WHERE id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'admin grant id already exists: history is permanent');
+END;
+CREATE TRIGGER admin_grants_one_active BEFORE INSERT ON admin_grants
+WHEN NEW.revoked_at IS NULL
+  AND EXISTS (SELECT 1 FROM admin_grants WHERE user_id = NEW.user_id AND revoked_at IS NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'UNIQUE: this user already has an active admin grant');
+END;
 -- Bootstrap (a grant nobody issued) happens at most once, ever: only while no
 -- grant, active or revoked, has existed.
 CREATE TRIGGER admin_grants_bootstrap_once BEFORE INSERT ON admin_grants

@@ -157,8 +157,11 @@ const actorRevoked = () => forbidden("Super admin access required");
  */
 export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, reason: string) {
   // `known` is the target once it has resolved to a real user id; free text
-  // that named nobody is not copied into the trail.
+  // that named nobody is not copied into the trail. Authority is decided
+  // first: an actor revoked after the gate let the request in gets 403 for
+  // every refusal, whatever the target turned out to be.
   const refuse = async (error: ApiError, known: string | null) => {
+    if (error.status !== 403 && !(await actorAuthorized(env, actor))) error = actorRevoked();
     await writeAudit(env, {
       actorUserId: actor.userId,
       action: "admin.grant",
@@ -281,17 +284,23 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
   const row = updated.results[0];
   if (row) return toGrant(row);
 
+  // Authority is decided before the target: a revoked actor gets 403 (and a
+  // refused audit row) even when there was nothing to revoke.
+  const authorized = await actorAuthorized(env, actor);
   const active = await env.DB.prepare(
     "SELECT 1 AS ok FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL",
   )
     .bind(targetUserId)
     .first();
-  if (!active) throw notFound("No active grant for this user");
-  const authorized = await actorAuthorized(env, actor);
+  if (!active && authorized) throw notFound("No active grant for this user");
+  // As for a grant, a path segment that names no user is not copied into the trail.
+  const known =
+    active ||
+    (await env.DB.prepare("SELECT 1 AS ok FROM users WHERE id = ?").bind(targetUserId).first());
   await writeAudit(env, {
     actorUserId: actor.userId,
     action: "admin.revoke",
-    target: targetUserId,
+    target: known ? targetUserId : "(unknown user)",
     reason,
     outcome: "refused",
     correlationId: actor.correlationId,
