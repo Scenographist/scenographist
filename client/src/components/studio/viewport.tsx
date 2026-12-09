@@ -120,6 +120,8 @@ interface Props {
       bbox: { width: number; depth: number; height: number };
     },
   ) => void;
+  /** Point-to-point measurement in canonical scene metres. */
+  onDistanceMeasured?: (metres: number | null) => void;
 }
 export function Viewport({
   scene,
@@ -140,6 +142,7 @@ export function Viewport({
   cameraPose,
   onReady,
   onMeasured,
+  onDistanceMeasured,
   onPick,
   goTo,
   onCamera,
@@ -162,9 +165,9 @@ export function Viewport({
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
     baseFov = useRef(45),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
@@ -785,8 +788,10 @@ export function Viewport({
         if (!first) {
           first = point.clone();
           setMeasurement(null);
+          latest.current.onDistanceMeasured?.(null);
         } else {
           setMeasurement(distance(first, point));
+          latest.current.onDistanceMeasured?.(distance(first, point));
           const line = new THREE.Line(
             new THREE.BufferGeometry().setFromPoints([first, point]),
             new THREE.LineBasicMaterial({ color: 0xe9c97c }),
@@ -1170,7 +1175,7 @@ export function Viewport({
           </p>
         )}
         {tool === "scale" && selected.length > 1 && <p>Uniform group scale</p>}
-        {tool === "measure" && (
+        {tool === "measure" && !onDistanceMeasured && (
           <p>
             {measurement === null
               ? "Measure · pick two points"

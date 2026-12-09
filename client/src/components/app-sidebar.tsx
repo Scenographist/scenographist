@@ -155,7 +155,7 @@ export function AppSidebar() {
   const groupOrder = ["Today", "Yesterday", "January"]; // Simplified based on screenshots
 
   return (
-    <Sidebar>
+    <Sidebar role="navigation" aria-label="Workspace">
       <SidebarHeader className="p-4">
         <Link href="/dashboard">
           <div className="flex items-center gap-3 cursor-pointer" data-testid="link-logo">

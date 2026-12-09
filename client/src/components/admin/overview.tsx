@@ -37,6 +37,7 @@ import {
 } from "./api";
 import { incidentReturn } from "./incident";
 import { RecoveryCheck } from "./recovery";
+import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 import {
   cell,
   Figure,
@@ -480,7 +481,9 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
     queryFn: ({ signal }) => adminGet<Overview>("/api/admin/overview", { signal }),
     staleTime: 0,
   });
-  const { data, error, isFetching, refetch, dataUpdatedAt, errorUpdatedAt } = query;
+  const { isFetching, refetch, dataUpdatedAt, errorUpdatedAt } = query;
+  const error = currentAdminError(query);
+  const data = useVerifiedAdminData(OVERVIEW_KEY, query);
   const denied = isDenied(error);
   useEffect(() => {
     if (denied) onDenied();
@@ -593,7 +596,7 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
             {card("connectors", (d) => <ConnectorsSection data={d} />)}
             {card("capabilities", (d) => <CapabilitiesSection data={d} now={now} />)}
           </div>
-          <RecoveryCheck />
+          <RecoveryCheck onDenied={onDenied} />
         </>
       )}
     </div>

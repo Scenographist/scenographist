@@ -22,8 +22,8 @@ export function AccessDenied() {
     <div role="alert" className="max-w-xl rounded-md border p-4" data-testid="admin-denied">
       <h2 className="font-serif text-xl">You do not have operator access</h2>
       <p className="mt-2 text-xs text-muted-foreground">
-        The operations console is limited to granted operators signed in with Google. Nothing was loaded for this
-        session.
+        The operations console is limited to granted operators signed in with Google. Operations data is not available
+        to this session.
       </p>
     </div>
   );

@@ -207,7 +207,7 @@ export async function adminGet<T>(
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, { credentials: "include", signal });
+    res = await fetch(url, { credentials: "include", cache: "no-store", signal });
   } catch {
     throw new AdminRequestError("failed", null, null);
   }

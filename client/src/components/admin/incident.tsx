@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { adminGet, AdminRequestError, formatCount, isDenied, safeText, type Incident, type IncidentRef } from "./api";
 import { inlineLink, LoadingState, RequestFailed, Timestamp } from "./parts";
+import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 
 /** The incident last opened; the overview returns focus to its link. */
 export const incidentReturn: { id: string | null } = { id: null };
@@ -29,12 +30,16 @@ function Linked({ value, none }: { value: IncidentRef | null | undefined; none: 
 
 export function IncidentView({ correlationId, onDenied }: { correlationId: string; onDenied: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const { data, error, isFetching, refetch } = useQuery<Incident>({
-    queryKey: ["/api/admin/incidents", correlationId],
+  const key = ["/api/admin/incidents", correlationId];
+  const query = useQuery<Incident>({
+    queryKey: key,
     queryFn: ({ signal }) =>
       adminGet<Incident>(`/api/admin/incidents/${encodeURIComponent(correlationId)}`, { signal, missing: "not-found" }),
     staleTime: 0,
   });
+  const { isFetching, refetch } = query;
+  const error = currentAdminError(query);
+  const data = useVerifiedAdminData(key, query);
   const denied = isDenied(error);
   useEffect(() => {
     if (denied) onDenied();
