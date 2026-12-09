@@ -94,6 +94,13 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const modeButtons = useRef<Partial<Record<StudioMode, HTMLButtonElement | null>>>({});
+  const changeMode = useCallback((next: StudioMode) => {
+    setMode(next);
+    // A shortcut or a "Dress" action can remove the focused mode-specific
+    // control. Its persistent mode button is the next keyboard destination.
+    modeButtons.current[next]?.focus({ preventScroll: true });
+  }, []);
   const openShare = useCallback(() => setShareOpen(true), []);
   const openExport = useCallback(() => setExportOpen(true), []);
   useShareShortcut(openShare);
@@ -243,7 +250,7 @@ export default function Studio() {
           id: `studio-mode-${value}`,
           label: `Studio: ${value}`,
           key: String(i + 1),
-          run: () => setMode(value),
+          run: () => changeMode(value),
         }),
       ),
       ...tools.map((value, i) =>
@@ -268,7 +275,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.projectId, projectId]);
+  }, [scene?.projectId, projectId, changeMode]);
   useStudioShortcuts({
     scene,
     selected,
@@ -402,7 +409,7 @@ export default function Studio() {
   const toDressMode = () => {
     if (isolated) setSelected([isolated]);
     setIsolated(null);
-    setMode("Dress");
+    changeMode("Dress");
   };
   const openMaterials = () => {
     setDock("Materials");
@@ -514,21 +521,11 @@ export default function Studio() {
       </div>
     ) : undefined;
   const centre = (
-    <div className="flex-1 relative min-h-0 flex flex-col">
+    <div className={`flex-1 relative flex flex-col ${mobile ? "min-h-[560px]" : "min-h-0"}`}>
       {mode === "Dress" && (
         <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
       )}
       <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
-      <TakesPanel
-        scene={scene}
-        open={takesOpen}
-        onOpenChange={(next) => {
-          setTakesOpen(next);
-          // The take a rail row opened is focused once; a later open starts as usual.
-          if (!next) setRailTake(null);
-        }}
-        initialTakeId={railTake ?? linkedTake}
-      />
       {mode === "Blockout" && !isolated ? (
         // Bottom padding keeps the footer (Dress this blockout, cost line)
         // clear of the command rail, which floats over the bottom edge.
@@ -541,7 +538,7 @@ export default function Studio() {
           onEdit={edit}
           disabled={query.pending}
           assetUrl={resolveAsset}
-          onDress={() => setMode("Dress")}
+          onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
           extras={ghosts}
           refused={query.refused}
@@ -639,9 +636,10 @@ export default function Studio() {
         {modes.map((m, i) => (
           <Button
             key={m}
+            ref={(element) => { modeButtons.current[m] = element; }}
             size="sm"
             variant={mode === m ? "default" : "ghost"}
-            onClick={() => setMode(m)}
+            onClick={() => changeMode(m)}
           >
             {m} <kbd className="ml-2 text-[10px]">{i + 1}</kbd>
           </Button>
@@ -680,6 +678,7 @@ export default function Studio() {
                 <Button
                   size="sm"
                   variant={mobilePanel === name ? "secondary" : "ghost"}
+                  aria-pressed={mobilePanel === name}
                   key={name}
                   onClick={() => setMobilePanel(name)}
                 >
@@ -719,7 +718,7 @@ export default function Studio() {
                   disabled={query.pending}
                 />
               ) : (
-                <div className="flex flex-col h-full">
+                <div className="flex flex-col h-full overflow-y-auto" role="region" aria-label="Viewport and mode controls" tabIndex={0}>
                   {centre}
                   {panelArea}
                 </div>
@@ -828,6 +827,16 @@ export default function Studio() {
           </div>
         )}
       </div>
+      <TakesPanel
+        scene={scene}
+        open={takesOpen}
+        onOpenChange={(next) => {
+          setTakesOpen(next);
+          // Keep the dialog available from every mobile panel and Studio mode.
+          if (!next) setRailTake(null);
+        }}
+        initialTakeId={railTake ?? linkedTake}
+      />
       <ShareSheet
         open={shareOpen}
         onOpenChange={setShareOpen}
