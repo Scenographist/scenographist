@@ -358,3 +358,55 @@ it('preflights ZIP metadata with HEAD and starts only one native download', asyn
     expect(archiveCalls).toEqual([{ method: 'HEAD', credentials: 'include' }]);
   } finally { click.mockRestore(); }
 });
+
+it("names expired files instead of starting a ZIP that would be cut short, and does not offer a retry that cannot succeed (#140)", async () => {
+  // The archive preflight checks metadata only; readiness knows a stored file has gone.
+  const archiveCalls: RequestInit[] = [];
+  let readinessReads = 0;
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-a" });
+    if (url.endsWith("/archive")) { archiveCalls.push(init ?? {}); return new Response(null, { status: 200 }); }
+    if (url.endsWith("/readiness")) {
+      readinessReads++;
+      return Response.json({
+        id: "package-a", kind: "stage", status: "succeeded", ready: false, createdAt: "2026-12-09T00:00:00Z",
+        blockers: ["1 written file is no longer stored (link expired)."],
+        source: { sceneId: "scene-1", sceneTitle: "Orbital Opera", revision: 3, take: null },
+        destination: { pack: "stage", target: null, formats: [], options: {} },
+        units: { scene: "metres, Y up", display: "metric" },
+        counts: { files: 2, exact: 1, visualOnly: 1, ready: 1, expired: 1, failed: 0, cancelled: 0, pending: 0 },
+        objects: { drawn: 2, exact: 1, proxies: [] },
+        assumptions: [],
+        files: [
+          { path: "stage/a.dxf", writer: "dxf-stage", fidelity: "exact", units: "metres", state: "ready", detail: null, sizeBytes: 10 },
+          { path: "stage/b.csv", writer: "csv-stage", fidelity: "visual_only", units: "metres", state: "expired", detail: "Written, but the stored file is no longer available; the download link has expired. Export again.", sizeBytes: 10 },
+        ],
+      });
+    }
+    return Response.json({ id: "package-a", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+  });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByTestId("pack-stage"));
+    await screen.findByTestId("export-file-tree");
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await screen.findByTestId("readiness");
+    const before = readinessReads;
+    fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+    const alert = await screen.findByTestId("export-zip-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("1 written file is no longer stored (link expired): stage/b.csv");
+    expect(alert.textContent).toContain("cannot be downloaded whole");
+    // Readiness was read again at the click, not taken from the panel's earlier read.
+    expect(readinessReads).toBeGreaterThan(before);
+    expect(archiveCalls).toEqual([{ method: "HEAD", credentials: "include" }]);
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry ZIP" })).toBeNull();
+    expect((screen.getByTestId("export-zip") as HTMLButtonElement).disabled).toBe(true);
+    // The panel names the same file.
+    expect(screen.getByTestId("readiness-counts").textContent).toContain("1 link expired");
+  } finally {
+    click.mockRestore();
+  }
+});

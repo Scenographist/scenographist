@@ -27,8 +27,12 @@ import {
   type PackOptions,
   type PackKind,
   type PackagePlan,
+  type PackageReadiness,
   type PackageStatus,
 } from "./types";
+
+/** A ZIP that cannot be whole because written files are no longer stored; retrying cannot help. */
+class ExpiredFilesError extends Error {}
 
 /** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
 export function progressLine(status: PackageStatus) {
@@ -139,6 +143,17 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       const url = `/api/exports/${packageId}/archive`;
       const res = await fetch(url, { method: "HEAD", credentials: "include" });
       if (!res.ok) throw new Error(await errorText(res));
+      // HEAD checks metadata only. Readiness checks that every written file is
+      // still stored, so an expired file is named here instead of surfacing as
+      // a truncated browser download. An unreadable report does not block it.
+      const readiness = await queryClient
+        .fetchQuery<PackageReadiness>({ queryKey: ["/api/exports", packageId, "readiness"], staleTime: 0 })
+        .catch(() => null);
+      const expired = readiness?.files?.filter((f) => f.state === "expired").map((f) => f.path) ?? [];
+      if (expired.length)
+        throw new ExpiredFilesError(
+          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired): ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package from the current scene.`,
+        );
       const a = document.createElement("a");
       a.href = url;
       a.download = "";
@@ -387,8 +402,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     </Button>
                   )}
                   {status.data?.status === "succeeded" && status.data.files.length > 0 && (
-                    <Button disabled={zip.isPending} onClick={() => zip.mutate()} data-testid="export-zip">
-                      {zip.isPending ? "Preparing ZIP…" : zip.isError ? "Retry ZIP" : "Download ZIP"}
+                    <Button disabled={zip.isPending || zip.error instanceof ExpiredFilesError} onClick={() => zip.mutate()} data-testid="export-zip">
+                      {zip.isPending ? "Preparing ZIP…" : zip.isError && !(zip.error instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
                   )}
                   {cancelled && (

@@ -101,3 +101,52 @@ test('replans all pack options and mirrors the selected values in curl', async (
   await dialog.getByText('Copy as curl', { exact: true }).click();
   expect(await dialog.getByLabel('Export curl command').inputValue()).toContain(`-d '${JSON.stringify(stage)}'`);
 });
+
+test('a ZIP of package A downloaded after the live scene moved on and B was written is still A (#140)', async ({ page, context }) => {
+  const scene = await create(context, 'handoff-reopen');
+  await page.goto(`/studio/${scene.id}`);
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
+  await dialog.getByTestId('pack-engine').click();
+  await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
+  const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
+  await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  const a = (await (await created).json()).id as string;
+  await expect(dialog.getByRole('button', { name: 'Download ZIP', exact: true })).toBeEnabled({ timeout: 30_000 });
+  await expect(dialog.getByTestId('readiness-source')).toHaveText(`Synthetic handoff, scene revision ${scene.revision}`);
+
+  // Meanwhile (another tab, an agent) the live scene changes and package B is written from it.
+  const edited = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'resize', id: 'Authored', size: { width: 3, height: 1, depth: 1 } }] } });
+  expect(edited.status()).toBe(200);
+  const revisionB = (await edited.json()).revision as number;
+  const b = (await (await context.request.post(`/api/scenes/${scene.id}/exports`, { data: { kind: 'engine', options: { target: 'ue5' } } })).json()).id as string;
+  await expect.poll(async () => (await (await context.request.get(`/api/exports/${b}`)).json()).status, { timeout: 30_000 }).toBe('succeeded');
+
+  // Back in A's dialog, the ordinary Download ZIP.
+  const downloadEvent = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).click();
+  const download = await downloadEvent;
+  const parts: Buffer[] = []; for await (const part of await download.createReadStream()) parts.push(part);
+  expect(await download.failure()).toBeNull();
+  expect(download.url()).toBe(`${new URL(page.url()).origin}/api/exports/${a}/archive`);
+  const zipped = unzipSync(Buffer.concat(parts));
+  const statusA = await (await context.request.get(`/api/exports/${a}`)).json();
+  expect(Object.keys(zipped).sort()).toEqual(statusA.files.map((f: { path: string }) => f.path).sort());
+  for (const file of statusA.files) expect(Buffer.from(zipped[file.path])).toEqual(await (await context.request.get(file.url)).body());
+  const manifest = JSON.parse(new TextDecoder().decode(zipped['engine/manifest.json']));
+  const manifestB = JSON.parse((await (await context.request.get(`/api/exports/${b}/files/engine/manifest.json`)).body()).toString('utf8'));
+  // A's revision, target and the plinth's known 2 m width; B has the edit.
+  expect(manifest.scene.revision).toBe(scene.revision);
+  expect(manifestB.scene.revision).toBe(revisionB);
+  expect(manifest.engine).toBe('godot4');
+  expect(manifestB.engine).toBe('ue5');
+  expect(manifest.objects.find((o: { id: string }) => o.id === 'Authored').size_m).toEqual({ width: 2, height: 1, depth: 1 });
+  expect(manifestB.objects.find((o: { id: string }) => o.id === 'Authored').size_m).toEqual({ width: 3, height: 1, depth: 1 });
+  expect(manifest.objects.find((o: { id: string }) => o.id === 'Visual').fidelity).toBe('visual_only');
+  // The panel still describes A, and what it counts is what the ZIP holds.
+  await expect(dialog.getByTestId('readiness-source')).toHaveText(`Synthetic handoff, scene revision ${scene.revision}`);
+  const readiness = await (await context.request.get(`/api/exports/${a}/readiness`)).json();
+  expect(readiness.files.map((f: { path: string }) => f.path).sort()).toEqual(Object.keys(zipped).sort());
+  expect(readiness.objects.proxies.map((p: { id: string }) => p.id)).toEqual(['Visual']);
+  await expect(dialog.getByTestId('readiness-counts')).toHaveText(`${readiness.counts.files} files · ${readiness.counts.exact} exact · ${readiness.counts.visualOnly} visual only`);
+});
