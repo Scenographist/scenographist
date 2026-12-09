@@ -220,9 +220,9 @@ describe("packageReadiness", () => {
     expect(units(scene)).toEqual([
       "metres, X/Z plan (Y up)",
       "feet and inches (scene display units)",
-      "metres",
-      "metres and seconds",
-      "metres, watts and degrees",
+      "metres and degrees",
+      "metres, square metres and seconds",
+      "metres and watts",
     ]);
     expect(units({ ...scene, settings: {} })[1]).toBe("metres (scene display units)");
     // An unknown file from the same writer is not given another file's units.

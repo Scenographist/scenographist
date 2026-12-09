@@ -2,7 +2,7 @@
 // the saved #133 Experience/Exhibition preset. Synthetic authored geometry only.
 import { beforeEach, expect, it } from 'vitest';
 import { env } from 'cloudflare:test';
-import { PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { pdfText } from './pdf-text';
 import type { Scene } from '../../shared/scene';
 import { experienceOp } from '../../shared/lens/experience/saved';
 import { GRAPHICS_HEADER, ROUTE_HEADER, gridSetOut } from '../../shared/lens/experience/packs';
@@ -53,19 +53,6 @@ async function write(s: Scene, path: string, options?: Record<string, unknown>) 
   const out = await contributor(file!.writer)!.write(file!.path, s, undefined, ctx);
   return { file: file!, out };
 }
-/** Visible text of every page content stream (pdf-lib writes WinAnsi hex strings). */
-async function pdfText(bytes: Uint8Array) {
-  const doc = await PDFDocument.load(bytes);
-  let text = '';
-  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
-    if (!(obj instanceof PDFRawStream)) continue;
-    const raw = new TextDecoder('latin1').decode(decodePDFRawStream(obj).decode());
-    for (const m of raw.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g))
-      text += m[1].replace(/../g, (h) => String.fromCharCode(parseInt(h, 16))) + '\n';
-  }
-  return { doc, text };
-}
-
 it('lists route-sheet stops in the same ordered stop and zone ids as the saved route', async () => {
   const s = await saved();
   const { out, file } = await write(s, 'experience/visitor-route.csv');

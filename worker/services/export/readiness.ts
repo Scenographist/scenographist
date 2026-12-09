@@ -40,7 +40,7 @@ const WRITER_UNITS: Record<string, string> = {
   "build-sheet-cut-lists": "millimetres",
   "scene-materials": "no lengths",
   "experience-plan": "metres, X/Z plan (Y up)",
-  "experience-power-av": "metres, watts and degrees",
+  "experience-power-av": "metres and watts",
   models: "as generated (not rescaled)",
   "models-fbx": "as generated (not rescaled)",
   "models-usdz": "as generated (not rescaled)",
@@ -49,8 +49,8 @@ const WRITER_UNITS: Record<string, string> = {
 };
 /** Writers whose files differ in units (#140 experience packs, #216). */
 const PATH_UNITS: Record<string, string> = {
-  "experience/graphics-schedule.csv": "metres",
-  "experience/visitor-route.csv": "metres and seconds",
+  "experience/graphics-schedule.csv": "metres and degrees",
+  "experience/visitor-route.csv": "metres, square metres and seconds",
 };
 const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf"]);
 const DRAWING_WRITERS = new Set([

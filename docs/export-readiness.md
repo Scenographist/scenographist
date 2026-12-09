@@ -45,9 +45,9 @@ A mesh writer (`models`, `models-fbx`, `models-usdz` or `engine-lods`) is always
 | `schedule` | metres |
 | `experience-plan` | metres, X/Z plan (Y up) |
 | `experience-packs` (#216): `experience/stand-drawing.pdf` | the scene's display units (metres, or feet and inches) |
-| `experience-packs` (#216): `experience/graphics-schedule.csv` | metres |
-| `experience-packs` (#216): `experience/visitor-route.csv` | metres and seconds |
-| `experience-power-av` (#219) | metres, watts and degrees |
+| `experience-packs` (#216): `experience/graphics-schedule.csv` | metres and degrees |
+| `experience-packs` (#216): `experience/visitor-route.csv` | metres, square metres and seconds |
+| `experience-power-av` (#219) | metres and watts |
 | `build-sheet-cut-lists` | millimetres |
 | `stage-drawings`, `film-plan`, `film-shotlist` | the scene's display units (metres, or feet and inches) |
 | `models`, `models-fbx`, `models-usdz`, `engine-lods` | as generated, not rescaled |
@@ -55,6 +55,32 @@ A mesh writer (`models`, `models-fbx`, `models-usdz` or `engine-lods`) is always
 | `scene-materials` | no lengths |
 
 `experience-packs` writes files in different units, so its units are set per file; any other file from it reads "not stated by the writer". A writer missing from this table reads "not stated by the writer". The report never guesses a writer's units.
+
+### Readback check
+
+`worker/test/readiness-readback.test.ts` writes the Stage, BIM, previs and
+engine packs for one synthetic scene. The scene has an Experience preset, a
+parented fixture and a generated mesh. The test writes each pack under metric
+and then imperial display units, and reads every stored file back:
+
+- **CSV header suffixes** (`(m)`, `(m2)`, `(s)`, `(W)`, `(deg)`) must name
+  exactly the units readiness reports for that file.
+- **Drawings** label their scale bar in the display unit (`m` or `ft`). The
+  stand drawing also says `Units: metres` or `Units: feet and inches`.
+- **Exchange files** must declare their units in the file itself: DXF
+  `$INSUNITS 6`, USD `metersPerUnit = 0.01` and `upAxis = "Y"`, IFC
+  `.METRE.`, glTF `extras.units` and `upAxis`, the MVR's millimetre world
+  matrices, and the plan JSON's `units: "m"`.
+- **Display independence:** exchange files are identical under metric and
+  imperial, apart from the stated scene revision. MVR UUIDs are minted per
+  write, so the MVR scene description is compared without them.
+- **Default and flat MVR** are written as separate packages. Both are in
+  millimetres, and both keep the generated chair visual only. Only `rig.mvr`
+  differs between them: the fixture is local to its truss in the default and
+  in world coordinates when flat.
+- **File states:** an Experience file reads pending before writing, ready
+  after, and expired once its stored object is gone; its download then
+  returns 404.
 
 ## "Expired" today
 
