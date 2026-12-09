@@ -1,0 +1,3 @@
+# Official Blender build as a Python module (Blender Foundation), for the
+# receiving-blender CI job (#148): glTF and USD importers.
+bpy==5.3.1
