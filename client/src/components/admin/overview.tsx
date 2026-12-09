@@ -393,6 +393,24 @@ const STATE_NOTE: Record<string, string> = {
   unavailable: "provider failing",
 };
 
+/**
+ * Billing "available" only means its settings are present. Say whether a
+ * signed Stripe event has ever confirmed it here (#132); older servers send
+ * no evidence and keep the plain word.
+ */
+function verification(c: { verifiedAt?: string | null }, evidenceRead: boolean | undefined): ReactNode {
+  if (evidenceRead === false) return <span className="text-muted-foreground"> · verification not checked</span>;
+  if (c.verifiedAt === null) return <span className="text-muted-foreground"> · configured, not verified</span>;
+  if (typeof c.verifiedAt === "string")
+    return (
+      <span className="text-muted-foreground">
+        {" · verified "}
+        <Timestamp iso={c.verifiedAt} />
+      </span>
+    );
+  return null;
+}
+
 function CapabilitiesSection({ data, now }: { data: CapabilitiesData; now: number }) {
   const rows = list(data.capabilities);
   const counts = data.counts ?? ({} as Partial<CapabilitiesData["counts"]>);
@@ -420,6 +438,7 @@ function CapabilitiesSection({ data, now }: { data: CapabilitiesData; now: numbe
               safeText(c.label) || safeText(c.id),
               <span key="state" data-testid="capability-state" data-state={state ?? "unknown"}>
                 {or(state && STATE_NOTE[state])}
+                {state === "available" && c.area === "billing" && verification(c, data.billingEvidenceRead)}
               </span>,
               <code key="reason" className="text-[11px]">{safeText(c.reason)}</code>,
               typeof c.since === "string" ? <Timestamp key="since" iso={c.since} /> : <span key="since" className="text-muted-foreground">—</span>,
