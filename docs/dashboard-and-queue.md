@@ -204,3 +204,35 @@ Migration numbers: `0004_scene_stage.sql` shares its number with #9's
 name, so both apply; the stage migration only adds a column and an index to
 `scenes` and does not depend on their order. It is not renamed, because a
 database that already applied it under this name would try to apply it again.
+
+
+## Dashboard acceptance replay (#163)
+
+The implementation landed in #171. The combined browser regression in
+`tests/e2e/dashboard-needs.spec.ts` reuses it through real authenticated APIs
+and disposable local D1, with two independently registered owners at 1440×900
+and 390×844. Each starts with a failed job, an undecided live review and an
+approved review: exactly three initial items, exact count parity by kind, and
+no other owner's items or scene access. It exercises the empty state before
+publishing the reviews, all three item destinations, and the scene-card share
+and review actions, decision author/time/note and pin status after a new take.
+Adding a pin intentionally adds a fourth item; the second owner remains at
+three. Existing capped-list tests retain exact totals and explicit truncation.
+
+The failed job is a finished fixture row inserted only into the harness's local
+D1. The tests never create/enqueue/retry/cancel a generation job, call a provider
+or change Files/Queue lifecycle behavior. Review links, decisions, pins, scene
+edits and takes use the existing APIs. No migration is needed.
+
+```sh
+npm run check
+npm run test:worker -- worker/test/dashboard.test.ts --maxWorkers=2
+npm run test:client -- client/src/components/dashboard/needs-you.test.tsx client/src/pages/dashboard.test.tsx client/src/pages/queue-dashboard.test.tsx --maxWorkers=1
+SCENOGRAPHIST_E2E_PORT=50660 npx playwright test tests/e2e/dashboard-needs.spec.ts tests/e2e/dashboard-review.spec.ts --max-failures=1
+```
+
+The queue destination is its existing owner-scoped failed-status view, not a
+new scene/job deep link. Queue and Files lifecycle implementation remains with
+S03. Synthetic desktop Chromium checks do not constitute physical-phone or
+spoken assistive-technology acceptance. Private artwork and runtime traces are
+not published as evidence.
