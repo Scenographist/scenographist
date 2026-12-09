@@ -31,6 +31,13 @@ const PUBLIC_PATHS = new Set([
   "/api/stripe/publishable-key",
   "/api/stripe/products",
   "/api/stripe/prices",
+  // #142 OAuth: authorize reads the session itself; the others authenticate
+  // by what they are sent (a code and PKCE verifier, a refresh token).
+  "/api/oauth/authorize",
+  "/api/oauth/resume",
+  "/api/oauth/token",
+  "/api/oauth/revoke",
+  "/api/oauth/register",
 ]);
 
 /**

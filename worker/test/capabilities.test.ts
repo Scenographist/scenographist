@@ -15,7 +15,8 @@ import {
   type ProviderRun,
 } from "../services/capabilities";
 import { overrideProvider } from "../services/providers";
-import { registerUser, requestAs, resetDatabase } from "./helpers";
+import { makeSuperAdmin, registerUser, requestAs, resetDatabase } from "./helpers";
+import { buildOverview } from "../services/admin/overview";
 import { createScene } from "./scene-fixtures";
 
 const MARK = "SYNTHETIC-VALUE-MUST-NOT-LEAK";
@@ -243,6 +244,103 @@ describe("route refusals carry the inventory's capability and reason", () => {
       expect(inventoryReason("production", "generation.prompt.meshy")).toMatchObject({ state: "disabled", reason: "terms_blocked" });
     } finally {
       restore();
+    }
+  });
+});
+
+describe("admin overview: environment readiness section", () => {
+  const NOW = Date.now();
+  const insertRuns = async (status: "failed" | "succeeded", n: number, provider = "meshy") => {
+    const user = await registerUser(`cap-admin-${crypto.randomUUID()}@example.test`);
+    await createScene(user);
+    const finished = new Date(NOW - 60_000).toISOString();
+    for (let i = 0; i < n; i++)
+      await env.DB.prepare(
+        "INSERT INTO generation_jobs (id, user_id, kind, mode, status, prompt, provider, error, finished_at, created_at, updated_at) VALUES (?, ?, 'prompt', '3D', ?, ?, ?, ?, ?, ?, ?)",
+      )
+        .bind(`job_adm_${crypto.randomUUID()}`, user.id, status, "synthetic prompt text", provider, "synthetic provider error", finished, finished, finished)
+        .run();
+    return { user, finished };
+  };
+  const capSection = async (name: EnvName, over: Record<string, unknown> = {}) =>
+    (await buildOverview({ ...envFor(name), ...over } as unknown as typeof env, NOW)).sections.capabilities;
+
+  it("is served to a super admin only, next to the other sections", async () => {
+    await resetDatabase();
+    const admin = await makeSuperAdmin(await registerUser("cap-admin@example.test"), "sub-cap-admin");
+    const body = (await (await requestAs(admin, "/api/admin/overview")).json()) as { sections: Record<string, { status: string }> };
+    expect(Object.keys(body.sections)).toContain("capabilities");
+    expect(["ok", "degraded"]).toContain(body.sections.capabilities.status);
+    const plain = await registerUser("cap-plain@example.test");
+    expect((await requestAs(plain, "/api/admin/overview")).status).toBe(403);
+  });
+
+  it("synthetic Stripe: configured is available, unconfigured names the missing setting and degrades", async () => {
+    await resetDatabase();
+    const staging = await capSection("staging");
+    const byIdS = byId(staging.data!.capabilities);
+    expect(byIdS["billing.checkout"]).toMatchObject({ state: "available", missing: [] });
+    expect(byIdS["billing.webhook"]).toMatchObject({ state: "available", missing: [] });
+
+    const production = await capSection("production");
+    const byIdP = byId(production.data!.capabilities);
+    expect(byIdP["billing.checkout"]).toMatchObject({ state: "unconfigured", reason: "setting_missing", missing: ["STRIPE_SECRET_KEY"] });
+    expect(byIdP["billing.webhook"]).toMatchObject({ state: "unconfigured", missing: ["STRIPE_WEBHOOK_SECRET"] });
+    expect(production.status).toBe("degraded");
+    expect(production.reason).toMatch(/not configured in this environment/);
+    expect(production.data!.counts.unconfigured).toBeGreaterThanOrEqual(2);
+  });
+
+  it("disabled is a decision and never degrades; unavailable is a failing provider and does", async () => {
+    await resetDatabase();
+    // Everything this environment needs is set, so only decisions remain off.
+    const all = {
+      STRIPE_SECRET_KEY: `sk_test_${MARK}`, STRIPE_WEBHOOK_SECRET: `whsec_${MARK}`,
+      GOOGLE_CLIENT_ID: `${MARK}-gid`, GOOGLE_CLIENT_SECRET: `${MARK}-gs`, X_CLIENT_ID: `${MARK}-xid`, X_CLIENT_SECRET: `${MARK}-xs`,
+      MESHY_API_KEY: `${MARK}-m`, TRIPO_API_KEY: `${MARK}-t`, WORLDLABS_API_KEY: `${MARK}-w`,
+      SAM3D_ENDPOINT: `https://${MARK}.example.test`, SAM3D_API_KEY: `${MARK}-s`,
+      PUBLIC_ORIGIN: "https://studio.example.test", SESSION_SECRET: `${MARK}-session`,
+    };
+    const full = await capSection("production", all);
+    const unconfigured = full.data!.capabilities.filter((c) => c.state === "unconfigured").map((c) => `${c.id}:${c.missing}`);
+    expect(unconfigured).toEqual([]);
+    expect(full.data!.counts.disabled).toBeGreaterThan(0);
+    expect(full.status).toBe("ok");
+    expect(full.reason).toBeNull();
+    // No run in the window: freshness says so rather than inventing a time.
+    expect(full.sourceAsOf).toBeNull();
+
+    const { finished, user } = await insertRuns("failed", 3);
+    const failing = await capSection("production", all);
+    expect(byId(failing.data!.capabilities)["generation.prompt.meshy"]).toMatchObject({ state: "unavailable", reason: "provider_failing", since: finished });
+    expect(failing.status).toBe("degraded");
+    expect(failing.reason).toMatch(/provider failing/);
+    expect(failing.sourceAsOf).toBe(finished);
+    const text = JSON.stringify(failing);
+    for (const leak of [MARK, user.id, "synthetic prompt text", "synthetic provider error", "job_adm_"]) expect(text).not.toContain(leak);
+  });
+
+  it("keeps settings states when provider runs cannot be read, and says failures are not shown", async () => {
+    await resetDatabase();
+    const broken = {
+      prepare: () => {
+        throw new Error("synthetic D1 outage");
+      },
+    };
+    const section = await capSection("staging", { DB: broken });
+    expect(section.status).toBe("degraded");
+    expect(section.data!.providerRunsRead).toBe(false);
+    expect(section.reason).toMatch(/provider failures are not shown/);
+    expect(byId(section.data!.capabilities)["billing.checkout"].state).toBe("available");
+    expect(section.data!.counts.unavailable).toBe(0);
+  });
+
+  it("never carries a setting value in any environment", async () => {
+    await resetDatabase();
+    for (const name of Object.keys(environments) as EnvName[]) {
+      const text = JSON.stringify(await capSection(name));
+      expect(text, name).not.toContain(MARK);
+      expect(text, name).not.toContain("studio.example.test");
     }
   });
 });

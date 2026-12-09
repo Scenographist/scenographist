@@ -216,3 +216,48 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
     },
   };
 }
+
+/**
+ * GET /api/admin/recovery (#131): the report in the admin section envelope.
+ * Run on demand, not with the overview's 60 s refresh, because it heads and
+ * lists R2 objects. degraded: a row's object is missing or an object has no
+ * row. A bound that cut a check short is said in the reason, never as zero.
+ * unavailable: the check itself failed; no partial figures are returned.
+ */
+export interface RecoverySection {
+  status: "ok" | "degraded" | "unavailable";
+  asOf: string;
+  /** Query time: the D1 and R2 reads are live. */
+  sourceAsOf: string | null;
+  reason: string | null;
+  data?: RecoveryReport;
+}
+
+export async function recoverySection(env: Env, options: ConsistencyOptions = {}): Promise<RecoverySection> {
+  const nowMs = options.nowMs ?? Date.now();
+  const asOf = new Date(nowMs).toISOString();
+  let report: RecoveryReport;
+  try {
+    report = await recoveryReport(env, { ...options, nowMs });
+  } catch (err) {
+    // Detail to the log only, as the overview's sections do.
+    console.error("Recovery report failed:", (err as Error)?.message ?? "unknown");
+    return { status: "unavailable", asOf, sourceAsOf: null, reason: "source query failed" };
+  }
+  const missingRows = report.missing.reduce((n, m) => n + m.rowsWithMissingObjects, 0);
+  const cut = [...report.missing.filter((m) => m.truncated).map((m) => m.source), ...(report.orphans.truncated ? ["R2 listing"] : [])];
+  const findings = [
+    missingRows ? `${missingRows} row(s) name an object R2 no longer holds` : null,
+    report.orphans.orphanedObjects ? `${report.orphans.orphanedObjects} object(s) have no owning row` : null,
+  ].filter((r): r is string => r !== null);
+  const notes = [...findings, cut.length ? `partial check: bound reached for ${cut.join(", ")}` : null].filter(
+    (r): r is string => r !== null,
+  );
+  return {
+    status: findings.length ? "degraded" : "ok",
+    asOf,
+    sourceAsOf: report.generatedAt,
+    reason: notes.length ? notes.join("; ") : null,
+    data: report,
+  };
+}

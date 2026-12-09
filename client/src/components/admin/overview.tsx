@@ -22,6 +22,7 @@ import {
   SUPPORTED_CONTRACT_VERSION,
   type ApiData,
   type AuthData,
+  type CapabilitiesData,
   type ConnectorsData,
   type ExportsData,
   type Overview,
@@ -35,6 +36,7 @@ import {
   type UsageData,
 } from "./api";
 import { incidentReturn } from "./incident";
+import { RecoveryCheck } from "./recovery";
 import {
   cell,
   Figure,
@@ -61,6 +63,7 @@ const TITLES: Record<SectionKey, string> = {
   exports: "Exports",
   auth: "Sign-in",
   connectors: "Connectors",
+  capabilities: "Environment readiness",
 };
 const STATUSES: readonly string[] = ["ok", "degraded", "unavailable"];
 
@@ -381,6 +384,54 @@ function ConnectorsSection({ data }: { data: ConnectorsData }) {
   );
 }
 
+const CAPABILITY_STATES: readonly string[] = ["available", "disabled", "unconfigured", "unavailable"];
+/** What each state means to an operator; disabled is a product decision, not a fault. */
+const STATE_NOTE: Record<string, string> = {
+  available: "available",
+  disabled: "off by decision",
+  unconfigured: "not configured here",
+  unavailable: "provider failing",
+};
+
+function CapabilitiesSection({ data, now }: { data: CapabilitiesData; now: number }) {
+  const rows = list(data.capabilities);
+  const counts = data.counts ?? ({} as Partial<CapabilitiesData["counts"]>);
+  return (
+    <>
+      <Figures>
+        <Figure label="Available" value={count(counts.available)} />
+        <Figure label="Off by decision" value={count(counts.disabled)} />
+        <Figure label="Not configured" value={count(counts.unconfigured)} />
+        <Figure label="Provider failing" value={data.providerRunsRead === false ? null : count(counts.unavailable)} absent="not checked" />
+      </Figures>
+      <p className="text-[11px] text-muted-foreground" data-testid="capabilities-environment">
+        Environment {safeText(data.environment) || "not reported"} · settings checked <TimeAgo iso={data.checkedAt} now={now} prefix="" />
+      </p>
+      <DataTable
+        label="Capabilities"
+        columns={["Capability", "State", "Reason", "Since", "Missing settings"]}
+        empty="No capabilities reported."
+        rows={
+          rows &&
+          rows.map((c) => {
+            const state = CAPABILITY_STATES.includes(c.state as string) ? (c.state as string) : null;
+            const missing = list(c.missing);
+            return [
+              safeText(c.label) || safeText(c.id),
+              <span key="state" data-testid="capability-state" data-state={state ?? "unknown"}>
+                {or(state && STATE_NOTE[state])}
+              </span>,
+              <code key="reason" className="text-[11px]">{safeText(c.reason)}</code>,
+              typeof c.since === "string" ? <Timestamp key="since" iso={c.since} /> : <span key="since" className="text-muted-foreground">—</span>,
+              missing && missing.length ? missing.map((n) => safeText(n)).join(", ") : <span key="m" className="text-muted-foreground">none</span>,
+            ];
+          })
+        }
+      />
+    </>
+  );
+}
+
 /** Open an incident from a correlation id an operator already holds (an error body, a support thread). */
 function IncidentLookup() {
   const [, navigate] = useLocation();
@@ -521,7 +572,9 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
             {card("exports", (d) => <ExportsSection data={d} />)}
             {card("auth", (d) => <AuthSection data={d} />)}
             {card("connectors", (d) => <ConnectorsSection data={d} />)}
+            {card("capabilities", (d) => <CapabilitiesSection data={d} now={now} />)}
           </div>
+          <RecoveryCheck />
         </>
       )}
     </div>

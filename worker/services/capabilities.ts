@@ -255,3 +255,58 @@ export async function recentProviderRuns(env: Env, at: Date = new Date()): Promi
 export async function capabilityInventory(env: Env, at: Date = new Date()) {
   return evaluateCapabilities(env, await recentProviderRuns(env, at), at);
 }
+
+/* ---------------------------------------------------------------------------
+ * Admin overview section (#132): the same inventory, admin view
+ * ------------------------------------------------------------------------ */
+
+export interface AdminCapabilities {
+  contract: typeof CAPABILITY_CONTRACT;
+  environment: string;
+  checkedAt: string;
+  /** How many capabilities are in each state. */
+  counts: Record<CapabilityState, number>;
+  /**
+   * False when recent provider runs could not be read: settings-based states
+   * are still exact, but "unavailable" (provider failing) cannot be shown.
+   */
+  providerRunsRead: boolean;
+  /** Admin detail: setting and binding names only, never values. */
+  capabilities: CapabilityDetail[];
+}
+
+/**
+ * The admin overview's "capabilities" section. `disabled` is a product
+ * decision and never degrades the section; `unconfigured` (this environment is
+ * missing a setting or binding) and `unavailable` (a provider failing now) do.
+ * sourceAsOf is the newest provider run the evaluation read, or null when
+ * none finished inside the window: settings are read live at checkedAt.
+ */
+export async function adminCapabilitySection(
+  env: Env,
+  nowMs: number,
+): Promise<{ data: AdminCapabilities; degraded: string | null; sourceAsOf: string | null }> {
+  const at = new Date(nowMs);
+  let runs: ProviderRun[] = [];
+  let providerRunsRead = true;
+  try {
+    runs = await recentProviderRuns(env, at);
+  } catch (err) {
+    providerRunsRead = false;
+    console.error("Capability inventory: provider runs unreadable:", (err as Error)?.message ?? "unknown");
+  }
+  const inv = evaluateCapabilities(env, runs, at);
+  const counts: Record<CapabilityState, number> = { available: 0, disabled: 0, unconfigured: 0, unavailable: 0 };
+  for (const c of inv.capabilities) counts[c.state]++;
+  const reasons = [
+    counts.unconfigured ? `${counts.unconfigured} capability(ies) not configured in this environment` : null,
+    counts.unavailable ? `${counts.unavailable} capability(ies) unavailable: provider failing` : null,
+    providerRunsRead ? null : "recent provider runs could not be read; provider failures are not shown",
+  ].filter((r): r is string => r !== null);
+  const newest = runs.reduce<string | null>((max, r) => (max === null || r.finishedAt > max ? r.finishedAt : max), null);
+  return {
+    data: { ...inv, counts, providerRunsRead },
+    degraded: reasons.length ? reasons.join("; ") : null,
+    sourceAsOf: newest,
+  };
+}

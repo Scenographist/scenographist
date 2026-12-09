@@ -2,10 +2,16 @@
 
 ## Measures
 
-`worker/services/recovery/consistency.ts` builds a read-only `RecoveryReport`
-for the operations overview (#128) to display. It is not wired to a route here:
-the admin overview is in review (#166), and the section is added there once that
-lineage merges.
+`worker/services/recovery/consistency.ts` builds a read-only `RecoveryReport`.
+Super admins read it at `GET /api/admin/recovery`. It comes in the overview's
+section envelope (`status`, `asOf`, `sourceAsOf`, `reason`, `data`), and the
+console shows it as the "Recovery check" panel on the Operations overview.
+
+- **On demand.** It runs only when an admin presses Run check, never with the 60 s refresh, because it heads and lists R2 objects.
+- **`degraded`** when a row names a missing object or an object has no owning row.
+- **Partial checks.** A bound that cut a check short is stated in `reason` ("partial check: …") and marked "partial" on the figure, never reported as a full pass.
+- **`unavailable`** (`source query failed`, no `data`) when D1 or R2 cannot be read.
+- **Dead letters** show as "not observable here", not 0.
 
 | Measure | Source | Notes |
 | --- | --- | --- |
@@ -22,8 +28,9 @@ id, prompt or title. Each bounded check says when its bound cut it short.
 
 The drills ran **locally on disposable state with synthetic data**. Staging
 drills need a staging environment with its own resources (see
-`docs/deployment.md`); none is authorized yet, so they remain to be done by the
-owner. Disaster recovery is **not** certified by these records.
+`docs/deployment.md`); no isolated staging target has been verified for this
+run, so those drills remain blocked. Disaster recovery is **not** certified by
+these records.
 
 | Drill | How | Local record |
 | --- | --- | --- |
@@ -46,6 +53,82 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 
 It passes when revision, title, object asset and asset bytes match. `--skip-r2` is the negative control: restoring D1 alone must fail on the asset check (404).
 
-Staging version (owner): the same steps with `--remote` against a **staging**
-database and bucket, restoring into a separately created D1 database and
-bucket. Never against production.
+The executable is **local-only**. It rejects `--remote`, `--env`, unknown or
+incomplete flags before creating state. `--help` performs no drill. Both Workers
+use OS-assigned ports and must announce readiness from their own subprocess;
+an existing localhost response cannot be mistaken for the disposable Worker.
+The record's environment remains local even if remote credentials are present
+in the caller's shell; `prepareLocal` removes those credentials and bindings.
+
+Staging is a separate owner operation, not a `--remote` mode of this script.
+Before any drill, verify the deployed source/restore Worker binding identities,
+separate D1 databases, private R2 buckets, queues/DLQs and DO namespaces against
+an owner-approved resource map. A preview name alone does not prove isolation.
+Use only disposable synthetic fixtures, with providers mocked or disabled.
+Record interruption cleanup/retry, stale-revision refusal and duplicate delivery
+without a second provider task. Export the fixture D1 and an R2 manifest with
+sizes and SHA-256; restore into an independently empty destination, then sign
+in, reopen the known scene and verify every fixture asset's bytes. Never point
+these drills or a restore at production, and never publish SQL dumps, credentials
+or raw object keys. Retain dated, sanitized commands and observations.
+
+## Independent local validation — 9 December 2026
+
+S03 reused #187 at `2d8999b` in an isolated branch from main `dcd087e`.
+The drill safety follow-up is recorded against full commit
+`2fc83cf5dd12dc7a2c1bdff5a4d5b417e293e8a8`:
+
+- [Dated fixture results and exact command](evidence/recovery-drills/2026-12-09-s03-local-drills.json):
+  39 Worker tests passed, covering interrupted scan upload, stale revision,
+  duplicate delivery/concurrent claims and bounded read-only consistency.
+- [Positive restore](evidence/recovery-drills/2026-12-09-s03-restore-local.json):
+  exit 0; a fresh source D1 export and R2 manifest restored into a separate empty
+  local state; authenticated reopen matched revision 3, title, object asset
+  reference and the known 70-byte asset's SHA-256 (HTTP 200).
+- [D1-only negative control](evidence/recovery-drills/2026-12-09-s03-restore-local-negative-control.json):
+  `--skip-r2` deliberately exits 1. Scene metadata still matches but the asset
+  returns HTTP 404, so this is an observed failure, not a successful restore.
+
+Commands (each uses only fresh temporary local state):
+
+```sh
+node --import tsx --test scripts/drills/*.test.ts
+node --import tsx scripts/drills/restore-local.ts --record <local-record.json>
+node --import tsx scripts/drills/restore-local.ts --skip-r2 --record <negative-control.json>
+```
+
+The six drill-tool checks cover rejecting remote/target flags before state or
+record creation, help without side effects, independently assigned loopback
+ports, early exit, failure to spawn and timeout cleanup. CI runs those checks
+and an actual disposable positive restore; the deployment typecheck includes
+the drill sources. The full local regression run passed 835 Worker / 434 client
+tests, four TypeScript targets, 70 deployment and 3 security / 4 privacy checks,
+plus production client build. Provider calls were mocked; live Workers AI is
+disabled in tests. No staging or live-provider acceptance is inferred.
+
+### Exact outstanding dependencies
+
+The connected account inventory exposed recognizable **production** resources,
+but no verified isolated staging source or empty restore destination. No
+production application data or secrets were accessed and no production write was attempted.
+All four remote drills remain blocked: interrupted upload, stale revision,
+duplicate delivery and restoring/reopening the known scene plus assets.
+The owner must supply the authorized source/restore resource map and access;
+the local script cannot perform those remote drills. Do not certify recovery
+from these local records.
+
+#128 is also still unmerged. After its prerequisites and the existing overview
+lineage land, wire this report into that protected contract rather than adding
+a competing endpoint. Queue age by generation/export workload and export
+failures already exist in proposed #166. The continuation count in this report
+means new jobs with `retry_of`, **not Queue delivery attempts**. DLQ depth and
+delivery retry counts need an actual measurement source; unavailable must stay
+distinct from zero. Missing/orphan counts cover the stated bounded prefixes,
+not every scene/reference asset in the account. This follow-up changes no
+metrics runtime, grant, migration or admin API before the requested prerequisite.
+
+Primary references checked 9 December 2026:
+[D1 import/export](https://developers.cloudflare.com/d1/best-practices/import-export-data/),
+[Queues at-least-once delivery](https://developers.cloudflare.com/queues/reference/delivery-guarantees/),
+[Wrangler R2 local object commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/).
+CLI flags were also checked against installed Wrangler 4.171.1.

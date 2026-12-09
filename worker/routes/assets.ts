@@ -6,7 +6,7 @@ import { ApiError } from "../lib/errors";
 import { id, now } from "../lib/ids";
 import { MAX_SPLAT_BYTES, SPLAT_EXTENSIONS } from "../../shared/world";
 import { ownedProject } from "./projects";
-import { projectFilePrefix } from "../services/projectFiles";
+import { projectFilePrefix, putProjectFile, toProjectFile, cleanFileName } from "../services/projectFiles";
 import type { ProjectFile } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
 
@@ -166,22 +166,9 @@ function fileName(raw: string | undefined): string {
   let name = "";
   try { name = decodeURIComponent(raw ?? ""); } catch { name = raw ?? ""; }
   // Control characters and path separators never reach metadata or headers.
-  name = name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 200);
-  return name || "Untitled";
+  return cleanFileName(name);
 }
 
-function toProjectFile(projectId: string, object: R2Object): ProjectFile {
-  const id = object.key.slice(object.key.lastIndexOf("/") + 1);
-  return {
-    id,
-    projectId,
-    name: object.customMetadata?.filename ?? id,
-    contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
-    size: object.size,
-    createdAt: object.customMetadata?.createdAt ?? object.uploaded.toISOString(),
-    url: `/api/projects/${projectId}/files/${id}`,
-  };
-}
 
 assets.get("/api/projects/:id/files", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id");
@@ -206,16 +193,8 @@ assets.post("/api/projects/:id/files", async (c) => {
   const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
   if (!ALLOWED_UPLOAD_TYPES.has(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
   const body = await readProjectFileBody(c.req.raw);
-  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))]
-    .map((b) => b.toString(16).padStart(2, "0")).join("");
-  const key = filePrefix(userId, projectId) + digest;
-  const existing = await c.env.BUCKET.head(key);
-  if (existing) return c.json(toProjectFile(projectId, existing), 200);
-  const stored = await c.env.BUCKET.put(key, body, {
-    httpMetadata: { contentType, cacheControl: "private, no-store" },
-    customMetadata: { userId, projectId, filename: fileName(c.req.header("x-filename")), createdAt: now() },
-  });
-  return c.json(toProjectFile(projectId, stored!), 201);
+  const { file, created } = await putProjectFile(c.env, { userId, projectId, bytes: body, contentType, name: fileName(c.req.header("x-filename")) });
+  return c.json(file, created ? 201 : 200);
 });
 
 assets.get("/api/projects/:id/files/:fileId", async (c) => {

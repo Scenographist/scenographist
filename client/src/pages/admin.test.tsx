@@ -64,6 +64,21 @@ const sections = () => ({
   }),
   auth: ok({ signInsLast24h: 88, failedSignInsLast24h: 6, rateLimitedLast24h: 1, activeSessions: 143 }),
   connectors: ok({ activeTokens: 9, revokedTokens: 2, tokensUsedLast24h: 5, mcpErrorsLast24h: null }),
+  capabilities: ok(
+    {
+      environment: "staging",
+      checkedAt: ago(),
+      counts: { available: 1, disabled: 1, unconfigured: 1, unavailable: 1 },
+      providerRunsRead: true,
+      capabilities: [
+        { id: "billing.checkout", area: "billing", label: "Payment", state: "available", reason: "ok", since: null, provider: "stripe", missing: [] },
+        { id: "billing.webhook", area: "billing", label: "Subscription sync", state: "unconfigured", reason: "setting_missing", since: null, provider: "stripe", missing: ["STRIPE_WEBHOOK_SECRET"] },
+        { id: "generation.video", area: "generation", label: "Video generation", state: "disabled", reason: "not_offered", since: null, provider: null, missing: [] },
+        { id: "generation.prompt.meshy", area: "generation", label: "3D generation from a prompt", state: "unavailable", reason: "provider_failing", since: "2026-12-08T08:15:00.000Z", provider: "meshy", missing: [] },
+      ],
+    },
+    { status: "degraded", reason: "1 capability(ies) not configured in this environment; 1 capability(ies) unavailable: provider failing", sourceAsOf: "2026-12-08T08:15:00.000Z" },
+  ),
 });
 type Sections = ReturnType<typeof sections>;
 const overview = (over: Partial<Record<keyof Sections, unknown>> = {}) =>
@@ -188,6 +203,53 @@ describe("access denied", () => {
 });
 
 describe("overview", () => {
+  it("recovery check: runs only when asked, then shows counts, partial bounds and sample ids", async () => {
+    const report = {
+      status: "degraded",
+      asOf: ago(),
+      sourceAsOf: ago(),
+      reason: "1 row(s) name an object R2 no longer holds; partial check: bound reached for R2 listing",
+      data: {
+        generatedAt: ago(),
+        retries: { continuationsLast24h: 2, failedLast24h: 5 },
+        deadLetters: { observable: false, reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard." },
+        missing: [
+          { source: "generation_jobs", rowsChecked: 200, rowsWithMissingObjects: 1, sample: ["job-lost"], truncated: false },
+          { source: "export_files", rowsChecked: 3, rowsWithMissingObjects: 0, sample: [], truncated: false },
+        ],
+        orphans: { objectsListed: 5000, orphanedObjects: 0, orphanedOwners: [], truncated: true },
+      },
+    };
+    serve((url) => (url.pathname === "/api/admin/recovery" ? Response.json(report) : overview()));
+    open("/admin");
+    const panel = await screen.findByTestId("admin-recovery");
+    expect(panel.dataset.status).toBe("not-run");
+    expect(adminCalls.filter((c) => c.startsWith("/api/admin/recovery"))).toHaveLength(0);
+    fireEvent.click(within(panel).getByTestId("button-recovery-run"));
+    await waitFor(() => expect(panel.dataset.status).toBe("degraded"));
+    expect(adminCalls.filter((c) => c.startsWith("/api/admin/recovery"))).toHaveLength(1);
+    const figures = figuresText(panel);
+    expect(figures).toContain("Generation outputs missing1 of 200 checked");
+    expect(figures).toContain("Objects with no row0 of 5,000 listed, partial");
+    expect(figures).toContain("Dead lettersnot observable here");
+    expect(text(within(panel).getByTestId("recovery-reason"))).toContain("partial check");
+    expect(text(within(panel).getByTestId("recovery-sample"))).toContain("job-lost");
+  });
+
+  it("recovery check: an unavailable report shows its reason and no figures", async () => {
+    serve((url) =>
+      url.pathname === "/api/admin/recovery"
+        ? Response.json({ status: "unavailable", asOf: ago(), sourceAsOf: null, reason: "source query failed" })
+        : overview(),
+    );
+    open("/admin");
+    const panel = await screen.findByTestId("admin-recovery");
+    fireEvent.click(within(panel).getByTestId("button-recovery-run"));
+    await waitFor(() => expect(panel.dataset.status).toBe("unavailable"));
+    expect(text(within(panel).getByTestId("recovery-reason"))).toContain("source query failed");
+    expect(panel.querySelector("dl")).toBeNull();
+  });
+
   it("shows a loading state before the first response", async () => {
     serve(() => new Promise<Response>(() => {}));
     open("/admin");
@@ -244,6 +306,43 @@ describe("overview", () => {
     expect(text(await card("auth"))).toContain("Failed sign-ins6 in 24 h");
     expect(text(await card("connectors"))).toContain("MCP errorsnot measured");
     expect(text(await card("providers"))).toContain("sam3dnot configured");
+  });
+
+  it("environment readiness: tells a decision from a fault, names missing settings, and keeps freshness", async () => {
+    serve(() => overview());
+    open("/admin");
+    const el = await card("capabilities");
+    expect(within(el).getByRole("heading", { level: 3, name: "Environment readiness" })).toBeTruthy();
+    expect(text(within(el).getByTestId("section-status"))).toBe("degraded");
+    expect(text(within(el).getByTestId("section-reason"))).toContain("not configured in this environment");
+    expect(within(el).getByTestId("section-source")).toBeTruthy();
+    const states = within(el).getAllByTestId("capability-state").map((s) => [s.dataset.state, text(s)]);
+    expect(states).toEqual([
+      ["available", "available"],
+      ["unconfigured", "not configured here"],
+      ["disabled", "off by decision"],
+      ["unavailable", "provider failing"],
+    ]);
+    const rows = within(el).getAllByRole("row").map(text);
+    expect(rows.find((r) => r.startsWith("Subscription sync"))).toContain("STRIPE_WEBHOOK_SECRET");
+    expect(rows.find((r) => r.startsWith("Video generation"))).toContain("none");
+    expect(text(within(el).getByTestId("capabilities-environment"))).toContain("staging");
+  });
+
+  it("environment readiness: unread provider runs show as not checked, not as zero", async () => {
+    const base = sections().capabilities;
+    serve(() => overview({ capabilities: { ...base, data: { ...base.data, providerRunsRead: false, counts: { ...base.data.counts, unavailable: 0 } } } }));
+    open("/admin");
+    expect(figuresText(await card("capabilities"))).toContain("Provider failingnot checked");
+  });
+
+  it("environment readiness: an older server's missing section is not reported, not empty", async () => {
+    const { capabilities: _c, ...older } = sections();
+    serve(() => Response.json({ contractVersion: 2, generatedAt: ago(), sections: older }));
+    open("/admin");
+    const el = await card("capabilities");
+    expect(text(within(el).getByTestId("section-status"))).toBe("unavailable");
+    expect(text(within(el).getByTestId("section-reason"))).toContain("not reported by the server");
   });
 
   it("labels each window by what it covers", async () => {

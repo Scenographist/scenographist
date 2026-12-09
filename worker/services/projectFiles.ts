@@ -1,8 +1,14 @@
 import type { Env } from "../env";
+import type { ProjectFile } from "../../shared/files";
+import { now } from "../lib/ids";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
   `users/${userId}/projects/${projectId}/files/`;
+
+/** R2 key of a project's brief draft (#134), outside the Files listing. */
+export const briefDraftKey = (userId: string, projectId: string) =>
+  `users/${userId}/projects/${projectId}/brief-draft.json`;
 
 /** Remove every uploaded file of a project, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {
@@ -12,4 +18,45 @@ export async function deleteProjectFiles(env: Env, userId: string, projectId: st
     if (page.objects.length) await env.BUCKET.delete(page.objects.map((o) => o.key));
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
+}
+
+/** A display name safe for R2 metadata and headers: no control characters or path separators. */
+export function cleanFileName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 200) || "Untitled";
+}
+
+export function toProjectFile(projectId: string, object: R2Object): ProjectFile {
+  const id = object.key.slice(object.key.lastIndexOf("/") + 1);
+  return {
+    id,
+    projectId,
+    name: object.customMetadata?.filename ?? id,
+    contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
+    size: object.size,
+    createdAt: object.customMetadata?.createdAt ?? object.uploaded.toISOString(),
+    url: `/api/projects/${projectId}/files/${id}`,
+  };
+}
+
+/**
+ * Store bytes as a project file (#152). The id is the SHA-256 of the bytes, so
+ * the same bytes in the same project are one object: a repeat returns the
+ * existing file with created false. The caller checks project ownership and
+ * the content type first. Used by POST /api/projects/:id/files and the Drive
+ * import (#146).
+ */
+export async function putProjectFile(
+  env: Env,
+  input: { userId: string; projectId: string; bytes: ArrayBuffer | Uint8Array; contentType: string; name: string },
+): Promise<{ file: ProjectFile; created: boolean }> {
+  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input.bytes))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const key = projectFilePrefix(input.userId, input.projectId) + digest;
+  const existing = await env.BUCKET.head(key);
+  if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
+  const stored = await env.BUCKET.put(key, input.bytes, {
+    httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
+    customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
+  });
+  return { file: toProjectFile(input.projectId, stored!), created: true };
 }

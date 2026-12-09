@@ -1,0 +1,265 @@
+/**
+ * Google Drive selected-file import boundary (#146). Not wired to any route:
+ * the connector stays "Not available yet" until the owner's Google project
+ * (Picker + drive.file) and the #134 persisted brief draft exist.
+ *
+ * What this module fixes now, with fakes standing in for Google:
+ *  - Only files the user explicitly picked are ever fetched. The Drive client
+ *    interface has no list or search method, and an id outside the selection
+ *    is refused before any client call (not_selected).
+ *  - A selection is short-lived (SELECTION_TTL_MS); older ones are refused
+ *    (selection_expired) and the user picks again.
+ *  - Each import is a connect/v1 ExchangeReceipt whose source is the Drive
+ *    file id plus an immutable version id, with the import time. Re-importing
+ *    the same version is "unchanged": no download, no write, and the last
+ *    import time stays the first one.
+ *  - Bytes go to a ProjectFileSink: in production, the same storage and
+ *    SHA-256 dedup as POST /api/projects/:id/files (#152). A #134 brief draft
+ *    then refers to the result as {kind:"file", fileId} (#218). Drafts never
+ *    see Drive ids or tokens; this module adds no draft API.
+ *
+ * Sign-in is untouched: it keeps openid email profile
+ * (worker/test/google-signin-scope.test.ts). Drive access is a separate grant
+ * for DRIVE_SCOPE only.
+ */
+import { CONNECT_CONTRACT, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
+import type { Env } from "../env";
+import { putProjectFile } from "./projectFiles";
+
+/** The only Drive scope the import will ever request (per-file access to picked files). */
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+/** How long a Picker selection may be used to import. */
+export const SELECTION_TTL_MS = 10 * 60 * 1000;
+/** Most files one selection may carry. */
+export const MAX_SELECTED_FILES = 10;
+/** Largest file the import reads: the project Files limit (worker/routes/assets.ts). */
+export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+/** Off until the prerequisites in docs/drive-import.md are met. */
+export const DRIVE_IMPORT_ENABLED = false;
+
+/**
+ * Accepted source types. Every result is a type project Files already stores
+ * (PDF, PNG, JPEG, WebP): Google formats are exported as PDF, others downloaded.
+ */
+export const ACCEPTED_TYPES: Record<string, { format: string; exportAs?: string }> = {
+  "application/vnd.google-apps.document": { format: "Google Docs", exportAs: "application/pdf" },
+  "application/vnd.google-apps.spreadsheet": { format: "Google Sheets", exportAs: "application/pdf" },
+  "application/pdf": { format: "PDF" },
+  "image/png": { format: "PNG" },
+  "image/jpeg": { format: "JPEG" },
+  "image/webp": { format: "WebP" },
+};
+const ACCEPTED_FORMATS = Object.values(ACCEPTED_TYPES).map((t) => t.format);
+
+/** The part of a Google Picker ResponseObject this boundary reads. */
+export interface PickerResponse {
+  action: string;
+  docs?: { id: string; name?: string; mimeType?: string; parentId?: string }[];
+}
+
+/** What the server keeps after a pick: the ids, who picked them, for which project, and until when. */
+export interface Selection {
+  selectionId: string;
+  ownerId: string;
+  projectId: string;
+  fileIds: string[];
+  pickedAt: string;
+  expiresAt: string;
+}
+
+/** Drive v3 files.get fields the import asks for. */
+export interface DriveFileMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Monotonic per-file version, as Drive returns it (a decimal string). */
+  version: string;
+  modifiedTime: string;
+  /** Binary files only; Google Docs/Sheets have none. */
+  headRevisionId?: string;
+  /** Bytes, binary files only (a decimal string). */
+  size?: string;
+}
+
+/**
+ * The Drive calls the import may make, all by file id. There is deliberately
+ * no list, search or folder call: a folder's other files cannot be reached.
+ */
+export interface DriveClient {
+  getFile(fileId: string): Promise<DriveFileMeta>;
+  download(fileId: string): Promise<Uint8Array>;
+  exportFile(fileId: string, mimeType: string): Promise<Uint8Array>;
+}
+
+/**
+ * Stores imported bytes as a project file and returns its id (the SHA-256 of
+ * the bytes). Production: the storage and dedup of POST /api/projects/:id/files.
+ */
+export interface ProjectFileSink {
+  put(input: {
+    ownerId: string;
+    projectId: string;
+    name: string;
+    contentType: string;
+    bytes: Uint8Array;
+    source: SourceVersion;
+  }): Promise<{ fileId: string }>;
+}
+
+export type Refusal = { ok: false; error: ExchangeErrorCode; status: number };
+const refuse = (error: ExchangeErrorCode, status: number): Refusal => ({ ok: false, error, status });
+
+/** Turn a Picker response into a selection, or refuse it. */
+export function selectionFromPicker(
+  response: PickerResponse,
+  ctx: { selectionId: string; ownerId: string; projectId: string; now?: Date },
+): { ok: true; selection: Selection } | Refusal {
+  if (response.action !== "picked" || !response.docs?.length) return refuse("version_not_selected", 400);
+  const ids = [...new Set(response.docs.map((d) => d.id).filter((id) => typeof id === "string" && /^[\w-]{10,200}$/.test(id)))];
+  if (!ids.length || ids.length !== response.docs.length || ids.length > MAX_SELECTED_FILES)
+    return refuse("version_not_selected", 400);
+  const now = ctx.now ?? new Date();
+  return {
+    ok: true,
+    selection: {
+      selectionId: ctx.selectionId,
+      ownerId: ctx.ownerId,
+      projectId: ctx.projectId,
+      fileIds: ids,
+      pickedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + SELECTION_TTL_MS).toISOString(),
+    },
+  };
+}
+
+/** The immutable version id for a Drive file: its head revision, else its version number. */
+export function driveVersionId(file: Pick<DriveFileMeta, "version" | "headRevisionId">): string {
+  return file.headRevisionId ? `rev:${file.headRevisionId}` : `v:${file.version}`;
+}
+
+export function sourceFor(file: DriveFileMeta): SourceVersion {
+  return {
+    system: "google-drive",
+    host: "drive.google.com",
+    modelId: file.id,
+    versionId: driveVersionId(file),
+    label: file.name.slice(0, 200),
+    createdAt: file.modifiedTime,
+  };
+}
+
+/** The newest applied import of a file: the version and time the UI shows. */
+export function lastImport(receipts: ExchangeReceipt[], fileId: string) {
+  const r = receipts
+    .filter((x) => x.connector === "google-drive" && x.status === "applied" && x.source.modelId === fileId)
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
+  return r ? { versionId: r.source.versionId, importedAt: r.at, exchangeId: r.exchangeId } : null;
+}
+
+export interface ImportInput {
+  selection: Selection;
+  fileId: string;
+  /** The signed-in user and project the request is for. */
+  ownerId: string;
+  projectId: string;
+  connectionId: string;
+  exchangeId: string;
+  client: DriveClient;
+  sink: ProjectFileSink;
+  /** Earlier receipts for this connection, newest last or in any order. */
+  previous: ExchangeReceipt[];
+  now?: Date;
+}
+
+/**
+ * Import one selected file into the project's brief draft. Refusals before
+ * any Drive call return a Refusal; anything after metadata is a receipt.
+ */
+export async function importSelectedFile(
+  input: ImportInput,
+): Promise<
+  | {
+      ok: true;
+      receipt: ExchangeReceipt;
+      /** Exactly what a #218 draft reference accepts (its schema is strict): pass it as is. */
+      reference: { kind: "file"; fileId: string } | null;
+      /** For display only; Files keeps it in the file's metadata. */
+      name: string | null;
+    }
+  | Refusal
+> {
+  const { selection, fileId } = input;
+  const now = input.now ?? new Date();
+  if (selection.ownerId !== input.ownerId || selection.projectId !== input.projectId) return refuse("not_owner", 404);
+  if (Date.parse(selection.expiresAt) <= now.getTime()) return refuse("selection_expired", 410);
+  if (!selection.fileIds.includes(fileId)) return refuse("not_selected", 404);
+
+  const file = await input.client.getFile(fileId);
+  if (file.id !== fileId) return refuse("source_unavailable", 502);
+  const source = sourceFor(file);
+  const receipt = (over: Partial<ExchangeReceipt>): ExchangeReceipt => ({
+    contract: CONNECT_CONTRACT,
+    exchangeId: input.exchangeId,
+    connectionId: input.connectionId,
+    connector: "google-drive",
+    direction: "in",
+    source,
+    scope: { projectId: input.projectId, sceneId: null },
+    ownerId: input.ownerId,
+    status: "applied",
+    error: null,
+    revision: null,
+    target: null,
+    at: now.toISOString(),
+    ...over,
+  });
+
+  const type = ACCEPTED_TYPES[file.mimeType];
+  if (!type)
+    return {
+      ok: true,
+      reference: null,
+      name: null,
+      receipt: receipt({ status: "refused", error: "unsupported_format", requestedFormat: file.mimeType.slice(0, 60), acceptedFormats: ACCEPTED_FORMATS }),
+    };
+  if (file.size && Number(file.size) > MAX_IMPORT_BYTES)
+    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+
+  const last = lastImport(input.previous, fileId);
+  if (last && last.versionId === source.versionId) return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
+
+  const bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
+  if (bytes.byteLength > MAX_IMPORT_BYTES)
+    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+  const name = file.name.slice(0, 200);
+  const { fileId: stored } = await input.sink.put({
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    name,
+    contentType: type.exportAs ?? file.mimeType,
+    bytes,
+    source,
+  });
+  return { ok: true, reference: { kind: "file", fileId: stored }, name, receipt: receipt({}) };
+}
+
+/**
+ * The production sink: project Files storage and SHA-256 dedup (#152), the same
+ * code as POST /api/projects/:id/files. The caller has already checked that
+ * `userId` owns the project; a put for anyone else is refused.
+ */
+export function projectFileSink(env: Env, userId: string): ProjectFileSink {
+  return {
+    async put(input) {
+      if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
+      const { file } = await putProjectFile(env, {
+        userId,
+        projectId: input.projectId,
+        bytes: input.bytes,
+        contentType: input.contentType,
+        name: input.name,
+      });
+      return { fileId: file.id };
+    },
+  };
+}

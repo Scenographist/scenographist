@@ -1,0 +1,144 @@
+# Brief drafts (#134)
+
+A project's brief draft is saved on the server, so a designer who closes the
+browser reopens it with every field and reference intact. This is the backend
+contract and a typed client. **The First project screens that use it are not
+built yet:** they wait on design sign-off for the #149 First project frames.
+
+## Storage
+
+One JSON object per project in R2 at
+`users/{userId}/projects/{projectId}/brief-draft.json`. There is no migration.
+The draft sits beside the project's Files prefix (`…/files/`) but outside it, so
+Files never lists it. Deleting the project deletes it.
+
+## Routes
+
+All three routes check project ownership first. Another user's project answers
+404, as in Files.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/projects/:id/brief-draft` | `BriefDraft`, or 404 when there is none. `Cache-Control: private, no-store` |
+| `PUT /api/projects/:id/brief-draft` | `{ draft, replayed }`: 201 when created, 200 when updated or replayed; 409 `{ details: { draft } }` when stale |
+| `DELETE /api/projects/:id/brief-draft?version=N` | 204, also when already gone; 409 when the draft is at another version |
+
+The PUT body (`putBriefDraftSchema` in `shared/brief-draft.ts`):
+
+```ts
+{ baseVersion: number,        // 0 to create; otherwise the version you loaded
+  mutationId: string,         // fresh per save, the same across its retries
+  brief: string,              // may be empty while typing
+  discipline: Discipline | null,
+  references: ({ kind: "asset", key } | { kind: "file", fileId })[],  // ≤ 6
+  fixedDimensions?: { width, depth, height },
+  fields?: { audience?, units?: "m" | "ft", dwell?, access?, deliverables? } }
+```
+
+## Compare-and-set
+
+- **Stale tab.** A save whose `baseVersion` is not the stored version is
+  refused with 409. The response carries the current draft, or `null` if
+  another tab discarded it. Nothing is overwritten.
+- **Simultaneous saves.** Two saves from the same version both pass the version
+  check. The write itself is a conditional R2 put on the read's etag (or "no
+  object yet"), so exactly one lands and the other gets 409.
+- **Lost acknowledgement.** If a save landed but its response was lost, the
+  client retries with the same `mutationId` and `baseVersion`. The stored
+  draft is then at `baseVersion + 1` with that `mutationId`, so the server
+  answers 200 with `replayed: true` and writes nothing. An uncertain discard
+  can simply be retried: a missing draft answers 204.
+- `client/src/lib/brief-draft-client.ts` returns `saved`, `conflict`,
+  `uncertain` (network loss or 5xx: retry with the returned `mutationId`) or
+  `refused` (4xx).
+
+## References
+
+The server resolves every reference to an R2 key itself:
+
+- `asset`: a key returned by `POST /api/assets`. It must match
+  `users/{userId}/{YYYY-MM-DD}/asset-….{png|jpg|webp}`. Any other key is
+  refused: another user's key, a path with `..`, a URL, or another object of
+  the owner such as a draft.
+- `file`: a project file id (#152, #191). The key is built from the draft's
+  own project, so an id from another project, even the same owner's, does not
+  resolve. The client never sends a file key or URL.
+
+The resolved keys then pass the breakdown's own reference checks
+(`validateBreakdownReferences`): PNG, JPEG or WebP; non-empty; at most 5 MiB
+each and 15 MiB in all; unique; matching signature. A saved draft never holds a
+reference the breakdown would refuse. Files may hold PDFs and GIFs, but those
+are not breakdown references.
+
+On read, each reference reports `status: "ready"` with its `key`, or
+`"missing"` with `key: null` if the upload or file was deleted after saving.
+Missing references are shown, not silently dropped.
+A save may resend a reference the draft already holds even after it went
+missing, so other edits (and #146's `attachToDraft`) still save; it stays
+`missing`. Only references the stored draft already holds get this
+exception: a new reference must exist and pass every check.
+
+**Interrupted uploads.** A reference enters the draft only after its upload
+succeeded (#200 keeps receipts in the form; #191 covers the upload's uncertain
+outcome). An upload interrupted before then is not in the draft. After a
+restart the designer sees the saved references and re-selects only the missing
+one.
+
+## Optional fields and the breakdown
+
+Empty or whitespace-only fields are stored as absent. `breakdownRequestFromDraft`
+builds the `POST /api/breakdowns` body. With every optional field empty and no
+fixed dimensions, it is the same JSON the New scene sheet sends today, so a
+brief with all optional fields empty behaves exactly as now. The optional
+fields are not sent to the breakdown model yet. Where they land in the scene
+(#185's plan metadata, units in scene settings) follows the signed First
+project design.
+
+## Still open for #134
+
+- The First project UI: reopen prompt, conflict and missing-reference states,
+  fields. This also covers the keyboard-only flow, which extends
+  `tests/e2e/keyboard-brief-to-review.spec.ts`. It waits on design sign-off.
+- A draft needs a project id. The New scene sheet creates its project lazily
+  (#207), so the UI must decide when the first save creates the project.
+- #146 (Drive import, S01): imported documents should land as project files and
+  join a draft as `{ kind: "file", fileId }`. There is no third reference kind.
+
+## UI state checklist (for the First project UI, after sign-off)
+
+This maps the public design state IDs (`149.FP.{D|P}.{state}`, see
+`docs/design-flow-acceptance.md`) to the contract. The UI waits on owner
+sign-off of those frames, and the checklist doesn't stand in for them.
+
+| Design state | Contract condition | What the UI must do | Evidence today |
+| --- | --- | --- | --- |
+| `empty` | `GET` → 404, or a draft with `brief: ""` | Today's New scene sheet, unchanged; a first save uses `baseVersion: 0` | e2e: the empty-field body equals the sheet's own request |
+| `partial` | Draft saved, some fields or references absent | Reopen offers the draft; absent optional fields stay empty, not "unknown" | worker + e2e restart |
+| `saved` | `saveBriefDraft` → `saved` | Show saved state; keep `draft.version` as the next `baseVersion` | e2e restart (version 2, both references ready) |
+| `interrupted` | An upload failed or was uncertain; the draft holds only committed references | Keep the saved reference; offer to retry only the missing one (#200's in-form receipts) | e2e: second upload cut off, then retried after restart |
+| conflict (no frame ID) | `saveBriefDraft` → `conflict` with `current` | Keep the user's unsaved text and show the other tab's draft; never auto-overwrite | e2e stale tab |
+| uncertain save | `saveBriefDraft` → `uncertain` with `mutationId` | Retry with the **same** `mutationId` and `baseVersion` | e2e lost acknowledgement |
+| missing reference | reference `status: "missing"` | Show the reference as missing with a re-upload action; don't drop it silently | worker test |
+
+Still unverified for #134: the keyboard-only flow through these states. It
+extends `tests/e2e/keyboard-brief-to-review.spec.ts` once the UI exists.
+Physical keyboards and spoken AT belong to #147.
+
+## Tests
+
+- `worker/test/brief-drafts.test.ts`, with synthetic PNG bytes and a local fake
+  model: lost acknowledgement, stale tab, simultaneous saves, two references
+  reopened after a restart and submitted to the breakdown, missing references,
+  all-empty fields, ownership and resolution, and cleanup on project delete.
+- `client/src/lib/brief-draft-client.test.ts`.
+- `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
+  unchanged into real Chromium pages, against the disposable local Worker, D1
+  and R2. Four cases:
+  - a restart in the middle of a two-image draft with every optional field;
+  - empty fields compared byte for byte with the body today's New scene sheet
+    sends (the request is intercepted, so no model call);
+  - a stale tab;
+  - a lost acknowledgement after the Worker commits, for a save and for a
+    discard.
+  A "restart" is a new browser context restored from the persisted session
+  cookie only. It is not an OS-level browser kill.

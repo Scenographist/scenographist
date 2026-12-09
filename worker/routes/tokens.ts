@@ -18,6 +18,7 @@ import {
 } from "../services/mcp/proposals";
 import { ownedScene } from "../services/scene";
 import { liveLinkState } from "../services/mcp/linkState";
+import { audit, revokeGrant } from "../services/oauth";
 
 const createTokenSchema = z
   .object({
@@ -47,6 +48,9 @@ interface TokenRow {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+  /** #142: set for OAuth grants only. */
+  expires_at?: string | null;
+  oauth_client_id?: string | null;
 }
 const toToken = (r: TokenRow) => ({
   id: r.id,
@@ -59,6 +63,14 @@ const toToken = (r: TokenRow) => ({
   createdAt: r.created_at,
   lastUsedAt: r.last_used_at,
   revokedAt: r.revoked_at,
+  /**
+   * #142: when the grant ends, null for app tokens. For an OAuth grant this is
+   * its live refresh token's expiry: the hour-long access token rotates on
+   * refresh, so its own expiry would show a usable connection as expired.
+   */
+  expiresAt: r.expires_at ?? null,
+  /** #142: true for a grant a client obtained through OAuth. */
+  oauth: !!r.oauth_client_id,
 });
 
 const tokens = new Hono<AppEnv>();
@@ -114,13 +126,29 @@ tokens.post("/api/tokens", async (c) => {
   return c.json({ ...toToken(row), token: secret }, 201);
 });
 
+/**
+ * Tokens with what the Connect directory (#141) shows per connection: the
+ * last time a tool call through it reached a scene (scene_links.last_seen_at;
+ * last_used_at is touched by any authenticated request, even a refused one)
+ * and how many scenes hold a refused conflict.
+ */
 tokens.get("/api/tokens", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT id, label, client_kind, scene_id, project_id, access, allow_spending, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
+    `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.allow_spending,
+            t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,
+            CASE WHEN t.oauth_client_id IS NULL THEN t.expires_at
+                 ELSE COALESCE((SELECT MAX(r.expires_at) FROM oauth_refresh_tokens r
+                                 WHERE r.token_id = t.id AND r.used_at IS NULL), t.expires_at)
+            END AS expires_at,
+            (SELECT MAX(l.last_seen_at) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id) AS last_exchange_at,
+            (SELECT COUNT(*) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id AND l.conflicts <> '[]') AS conflict_scenes
+       FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
   )
     .bind(c.get("userId"))
-    .all<TokenRow>();
-  return c.json(results.map(toToken));
+    .all<TokenRow & { last_exchange_at: string | null; conflict_scenes: number }>();
+  return c.json(
+    results.map((r) => ({ ...toToken(r), lastExchangeAt: r.last_exchange_at, conflictScenes: r.conflict_scenes })),
+  );
 });
 
 tokens.delete("/api/tokens/:id", async (c) => {
@@ -130,6 +158,21 @@ tokens.delete("/api/tokens/:id", async (c) => {
     .bind(now(), c.req.param("id"), c.get("userId"))
     .run();
   if (!result.meta.changes) throw notFound("Token not found");
+  // #142: an OAuth grant's refresh tokens end with it.
+  const grant = await c.env.DB.prepare("SELECT oauth_client_id FROM api_tokens WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ oauth_client_id: string | null }>();
+  if (grant?.oauth_client_id) {
+    await revokeGrant(c.env, c.req.param("id"));
+    await audit(c.env, {
+      event: "revoke",
+      outcome: "granted",
+      userId: c.get("userId"),
+      clientId: grant.oauth_client_id,
+      tokenId: c.req.param("id"),
+      reason: "revoked_in_app",
+    });
+  }
   return c.body(null, 204);
 });
 

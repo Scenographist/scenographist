@@ -29,6 +29,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { bearerAuth } from "../auth/bearer";
 import { grantAdmin, revokeAdmin } from "../services/admin/grants";
+import { evaluateCapabilities } from "../services/capabilities";
 
 type TestEnv = typeof env;
 
@@ -44,6 +45,7 @@ const sha256 = hashToken;
 /** Every admin route, including paths no handler serves. */
 const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] = [
   { method: "GET", path: "/api/admin/overview" },
+  { method: "GET", path: "/api/admin/recovery" },
   { method: "GET", path: "/api/admin/incidents/some-correlation-id" },
   { method: "GET", path: "/api/admin/audit" },
   { method: "GET", path: "/api/admin/grants" },
@@ -947,7 +949,7 @@ type Overview = {
     { status: string; asOf: string; sourceAsOf: string | null; reason: string | null; data?: any }
   >;
 };
-const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors"];
+const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
 
 /** Strings no admin response may ever contain. */
 const PRIVATE = {
@@ -1618,6 +1620,7 @@ describe("operations overview", () => {
     };
     const responses = [
       await call("/api/admin/overview"),
+      await call("/api/admin/recovery"),
       await call("/api/admin/incidents/corr-job"),
       await call("/api/admin/incidents/corr-export"),
       await call("/api/admin/incidents/corr-unknown"),
@@ -1629,7 +1632,7 @@ describe("operations overview", () => {
       await call("/api/admin/audit"),
       await call("/api/admin/not-a-route"),
     ];
-    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 404, 201, 400, 200, 409, 200, 200, 404]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200, 404, 201, 400, 200, 409, 200, 200, 404]);
 
     const forbiddenStrings = [
       ...Object.values(PRIVATE),
@@ -1642,6 +1645,10 @@ describe("operations overview", () => {
     ];
     // Names a field must not have, unless its value is a plain count.
     const suspectKey = /e-?mail|name|prompt|title|token|hash|secret|password|comment|body|label|key|prefix|snapshot|graph|sub$/i;
+    // The one exception: a capability's label in the #132 readiness section is
+    // fixed product text from the server's own list, never user content.
+    const fixedLabels = new Set(evaluateCapabilities(configured).capabilities.map((c) => c.label));
+    const capabilityRow = /\.sections\.capabilities\.data\.capabilities\.\d+$/;
     const walk = (value: unknown, path: string) => {
       if (typeof value === "string") {
         expect(value, path).not.toMatch(/@/);
@@ -1650,7 +1657,9 @@ describe("operations overview", () => {
       }
       if (!value || typeof value !== "object") return;
       for (const [key, child] of Object.entries(value)) {
-        if (suspectKey.test(key))
+        if (key === "label" && capabilityRow.test(path))
+          expect(fixedLabels.has(child as string), `${path}.label must be a fixed capability label`).toBe(true);
+        else if (suspectKey.test(key))
           expect(child === null || typeof child === "number", `${path}.${key} must be a count`).toBe(true);
         walk(child, `${path}.${key}`);
       }

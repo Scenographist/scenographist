@@ -91,7 +91,15 @@ export interface Variables {
   /** Set by the review-link authenticator (#19) instead of userId. */
   review?: ReviewContext;
   /** Set by the bearer authenticator (#21) alongside user and userId. */
-  apiToken?: { id: string; clientKind: string; sceneId: string | null };
+  apiToken?: {
+    id: string;
+    clientKind: string;
+    sceneId: string | null;
+    /** #142: "read" tokens list and read scenes only. */
+    access?: "read" | "write";
+    /** #142: issued through OAuth (expiring, resource-bound). */
+    oauth?: boolean;
+  };
   /**
    * Set only by the session-cookie branch of requireAuth: how this session
    * was authenticated. Bearer and review-link requests never carry it, so
