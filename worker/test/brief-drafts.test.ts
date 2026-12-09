@@ -258,3 +258,84 @@ describe("saving a draft that holds a missing reference", () => {
     expect(edited.body.draft.references.map((r: any) => r.status)).toEqual(["ready", "missing"]);
   });
 });
+
+describe("recovering a draft whose reference became unavailable (#134)", () => {
+  const FIELDS = { audience: "Families, 200 at a time", dwell: "20 minutes", access: "Step-free route throughout" };
+  const DIMS = { width: 24, depth: 16, height: 6 };
+  async function heldDraft() {
+    const keep = await uploadAsset(pngNamed("recover-keep"));
+    const doomed = pngNamed("recover-doomed");
+    const fileId = await uploadFile(doomed);
+    const refs = [{ kind: "asset", key: keep }, { kind: "file", fileId }];
+    expect((await put(body(0, "mut-recover-1", { references: refs, fields: FIELDS, fixedDimensions: DIMS }))).status).toBe(201);
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" })).status).toBe(204);
+    return { keep, doomed, fileId, refs };
+  }
+
+  it("reopens with the reference missing and every unrelated field intact", async () => {
+    const { keep, fileId } = await heldDraft();
+    const draft = (await get()).draft!;
+    expect(draft).toMatchObject({ projectId, version: 1, brief: BRIEF, discipline: "stage", fields: FIELDS, fixedDimensions: DIMS });
+    expect(draft.references).toEqual([
+      { ref: { kind: "asset", key: keep }, status: "ready", key: keep },
+      { ref: { kind: "file", fileId }, status: "missing", key: null },
+    ]);
+    expect(breakdownRequestFromDraft(draft).referenceKeys).toEqual([keep]);
+  });
+
+  it("edits another field, replays the save once, and refuses a stale tab with the current draft", async () => {
+    const { refs } = await heldDraft();
+    const edit = body(1, "mut-recover-edit", { references: refs, fields: { ...FIELDS, dwell: "25 minutes" }, fixedDimensions: DIMS });
+    const saved = await put(edit);
+    expect(saved.status).toBe(200);
+    expect(saved.body.draft).toMatchObject({ version: 2, fields: { ...FIELDS, dwell: "25 minutes" }, fixedDimensions: DIMS });
+    // The response was lost; the same mutation is retried and applies once.
+    const replay = await put(edit);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({ replayed: true, draft: { version: 2 } });
+    // A tab still on version 1 is refused and shown the current draft.
+    const stale = await put(body(1, "mut-recover-stale", { references: refs, brief: "Another tab" }));
+    expect(stale.status).toBe(409);
+    expect(stale.body.details.draft).toMatchObject({ version: 2, brief: BRIEF, fields: { ...FIELDS, dwell: "25 minutes" } });
+    expect(stale.body.details.draft.references.map((r: any) => r.status)).toEqual(["ready", "missing"]);
+    expect((await get()).draft).toMatchObject({ version: 2, brief: BRIEF });
+  });
+
+  it("recovers by dropping the missing reference, without losing unrelated fields", async () => {
+    const { keep } = await heldDraft();
+    const dropped = await put(body(1, "mut-recover-drop", { references: [{ kind: "asset", key: keep }], fields: FIELDS, fixedDimensions: DIMS }));
+    expect(dropped.status).toBe(200);
+    const draft = (await get()).draft!;
+    expect(draft).toMatchObject({ version: 2, brief: BRIEF, fields: FIELDS, fixedDimensions: DIMS });
+    expect(draft.references.map((r) => [r.key, r.status])).toEqual([[keep, "ready"]]);
+  });
+
+  it("recovers by restoring the same file to this project, and the reference reads ready again", async () => {
+    const { keep, doomed, fileId } = await heldDraft();
+    expect(await uploadFile(doomed)).toBe(fileId); // Files are addressed by content
+    const draft = (await get()).draft!;
+    expect(draft.references.map((r) => r.status)).toEqual(["ready", "ready"]);
+    expect(breakdownRequestFromDraft(draft).referenceKeys).toEqual([keep, draft.references[1].key]);
+    expect(draft.references[1].key).toContain(`/projects/${projectId}/`);
+  });
+
+  it("does not resolve the missing file from another project that holds the same bytes", async () => {
+    const { doomed, fileId, refs } = await heldDraft();
+    const original = projectId;
+    const elsewhere = await newProject(owner);
+    expect(await uploadFile(doomed, "image/png", elsewhere)).toBe(fileId); // same content, same id, other project
+    // The original draft still reads it missing, and a save keeps it missing.
+    expect((await get()).draft!.references.map((r) => r.status)).toEqual(["ready", "missing"]);
+    const saved = await put(body(1, "mut-recover-noleak", { references: refs, brief: `${BRIEF} Again.` }));
+    expect(saved.status).toBe(200);
+    expect(saved.body.draft.references[1]).toEqual({ ref: { kind: "file", fileId }, status: "missing", key: null });
+    // The other project's draft starts empty and cannot borrow the original's file.
+    projectId = elsewhere;
+    expect((await get()).status).toBe(404);
+    const theirs = await put(body(0, "mut-recover-there", { references: refs }));
+    expect(theirs.status).toBe(201); // its own copy of the bytes resolves here, keyed to this project
+    expect(theirs.body.draft.references.map((r: any) => r.key)).toEqual([refs[0].key, expect.stringContaining(`/projects/${elsewhere}/`)]);
+    projectId = original;
+    expect((await get()).draft!.references[1].status).toBe("missing");
+  });
+});
