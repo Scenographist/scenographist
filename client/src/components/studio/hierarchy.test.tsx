@@ -238,7 +238,7 @@ it("announces every outliner row, part rows included, by the text it shows", () 
   const rows = screen.getAllByRole("treeitem").map((item) => item.querySelector("button[aria-label]:not([aria-label^='Collapse']):not([aria-label^='Expand'])")!);
   const pairs = rows.map((button) => [
     button.getAttribute("aria-label"),
-    [...button.querySelectorAll("span")].map((s) => s.textContent?.trim()).filter(Boolean).join(" · "),
+    Array.from(button.querySelectorAll("span"), (s) => s.textContent?.trim()).filter(Boolean).join(" · "),
   ]);
   for (const [name, shown] of pairs) expect(name).toBe(shown);
   expect(pairs.map(([name]) => name)).toEqual(expect.arrayContaining([
