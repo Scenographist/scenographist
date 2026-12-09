@@ -10,9 +10,10 @@ evidence from it (see [Acceptance procedure](#real-editor-acceptance-procedure))
 | --- | --- |
 | Contract, digest, mock receiver (pure, editor neutral) | `shared/export/take-publication.ts` |
 | Publisher: manifest and files from a frozen take | `worker/services/export/take-publication.ts` |
-| Synthetic fixture | `tests/fixtures/publication/frozen-take.json` |
-| Tests | `worker/test/take-publication.test.ts` |
-| Local file drop for an editor run | `npx tsx scripts/receiving/publication-fixture.ts <out>` |
+| Synthetic fixtures | `tests/fixtures/publication/frozen-take.json`, `variants.json` |
+| Tests | `worker/test/take-publication.test.ts`, `take-publication-retry.test.ts` |
+| Local file drop for an editor run | `npx tsx scripts/receiving/publication-fixture.ts <out> [fixture]` |
+| Independent readback (pygltflib) and comparison | `bash scripts/receiving/run_publication.sh <out>`, `check_publication.py` |
 
 ## What a publication is
 
@@ -53,13 +54,63 @@ attributes.
 ### Runtime note
 
 The layout GLB writes each material colour through `linearColor`
-(`Math.pow`). workerd and Node differ by one ulp in one such value for the
-fixture, so the GLB bytes, and therefore the digest, differ between them. The
-test pins the workerd digest
-(`6478083031a43eade6d9b6dbaa1af29461b4cf113d007940e9b83997b2e94d86`); the Node
-script prints another. This never breaks a delivery, because a receiver hashes
-the bytes it was given and never regenerates them. A future server-side
-publisher must hash the bytes it stores, not a re-render.
+(`Math.pow`). For `frozen-take.json`, workerd and Node differ by one ulp in
+**two** values: oak's linear green (`0.162029375639111` against
+`0.16202937563911096`) and steel's linear blue (`0.38132601143253014` against
+`0.3813260114325301`). Everything else is byte-identical, including the binary
+chunk. So the GLB bytes, and therefore the digest, differ:
+
+| Runtime | `engine/scene.glb` SHA-256 | Manifest digest |
+| --- | --- | --- |
+| workerd (tests, production) | not pinned separately | `6478083031a43eade6d9b6dbaa1af29461b4cf113d007940e9b83997b2e94d86` |
+| Node 22 (`publication-fixture.ts`) | `861bb7b1a8949374b028b42de164908495d7257152b2783167587dd6054653cf` | `45d40fdc8bd1cdc8387983a043775b002e17742e29bfed879a80ebefe6879808` |
+
+`worker/test/take-publication-retry.test.ts` reproduces the Node bytes in
+workerd by setting those two values and repacking with `packGlb`. It gets
+exactly the Node hash, and sealing them as stored bytes gives exactly the Node
+digest. A receiver hashes the bytes it was given and never regenerates them,
+so the difference never breaks a delivery; it only matters to a retry (below).
+The placements are identical: the difference is a preview colour.
+
+## Where the bytes persist, and retries
+
+**The persistence boundary today is the export package.**
+- `export_packages.snapshot` holds the frozen scene.
+- Each `export_files` row has its `r2_key`, `status` and `size_bytes`.
+- The R2 object under `users/{userId}/exports/{packageId}/` holds the bytes,
+  written once by the queue consumer (`worker/services/export/handler.ts`).
+- No row stores a file's hash.
+- A redelivered message for a file still `running` renders again from the
+  frozen snapshot and overwrites the object. That is safe only because it
+  re-renders in the same runtime.
+
+**There is no publication publisher yet:**
+- no route;
+- no stored manifest or digest;
+- no `frozen-takes` receipt row.
+
+**The missing hand-off** is a server-side step that, once a take's files are
+stored:
+1. reads the stored objects from R2;
+2. seals them with `publishFrozenTake(take, snapshot, stored)` (the third
+   argument hashes the given bytes and renders nothing);
+3. stores the manifest and digest once;
+4. records the Connect receipt.
+
+A retry after an interrupted delivery resends that stored publication and
+those stored bytes. It never re-renders and never re-seals. Adding the step
+means a route, storage and a receipt table, so it is owner-gated. Nothing here
+adds it.
+
+What the tests show at that boundary:
+
+| Retry | Receiver result |
+| --- | --- |
+| Part of the files (delivery cut off) | `missing_file`; nothing recorded |
+| A GLB truncated mid-transfer | `file_hash_mismatch`; nothing recorded |
+| The stored publication and bytes | `proposed` with the original id; a repeat is `unchanged` |
+| Re-rendered elsewhere (Node bytes), stored manifest | `file_hash_mismatch` |
+| Re-rendered and re-sealed | A different publication id, `proposed` with `sameTakeAs` naming the first. The operator decides; the right retry was the stored one |
 
 ## Connect directory view
 
@@ -132,7 +183,43 @@ scale and the `materialId`, plus a `blocked` list of the proxies and
   is C·R·Cᵀ re-expressed as XYZ Euler, and the scale is (width, depth, height).
 
 Values are rounded to 1e-9. The ledger keys on project and publication id. A
-repeat delivery returns the identical hand-off and digest as `unchanged`.
+repeat delivery returns the identical hand-off and digest as `unchanged`. The
+ledger also remembers the first publication accepted for each project, take
+and revision. A different publication of the same take and revision is still
+proposed, but carries `sameTakeAs` with the first id.
+
+## Independent readback
+
+`bash scripts/receiving/run_publication.sh <out>` runs offline, with no editor
+(CI job `publication-readback`). For each fixture
+(`tests/fixtures/publication/frozen-take.json` and `variants.json`), it
+writes the file drop and runs `scripts/receiving/check_publication.py`. The
+checker uses no Scenographist code:
+
+- **Expectations** come from the fixture's frozen take: drawn objects,
+  R = Rz·Ry·Rx, extents as scale, and the palette, with sRGB converted to
+  linear.
+- **What came back** is read from `engine/scene.glb` with `pygltflib` 1.16.5,
+  the parser `export-parsers` pins.
+- **Integrity:** it recomputes the manifest's canonical digest (numbers
+  formatted as ECMAScript does), the publication id, and each file's size and
+  SHA-256.
+- **Output:** each comparison JSON lists, per object, the expected and
+  returned id, location, rotation matrix, scale, material and proxy flag, plus
+  every discrepancy. Tolerances are 1 mm, 0.01° (the angle between the
+  rotations, not Euler triples), 1e-4 for scale and 1e-6 for linear colour.
+
+| Run | What it checks |
+| --- | --- |
+| GLB, Y up and Z up, `--self-test` | No discrepancy. Swapped materials on the same-size twins, a 2 mm move, a 0.1° turn, a missing node and a flipped byte are each caught |
+| `--returned handoff-*.json` | The mock receiver's plan matches the independent expectation |
+| `--expect live --negative` | Built from the scene as edited after the freeze, it must disagree: the moved and resized chair, the swapped bindings, the 10° turn and the added riser |
+
+`variants.json` covers what `frozen-take.json` and #174 do not:
+- two same-size, same-name chairs told apart only by id and material;
+- a panel with nonuniform scale and rotation about all three axes;
+- a proxy marked only by `visual only` provenance, with no asset;
+- a live edit after the freeze that swaps the twins' materials.
 
 ## Real-editor acceptance procedure
 
@@ -150,26 +237,31 @@ does not extend to #145.
 
 **Minimum procedure, once those are named:**
 
-1. Generate the drop:
-   `npx tsx scripts/receiving/publication-fixture.ts out/pub`.
-   Check that `publication.json` passes `receivePublication` (the script
-   refuses otherwise).
-2. In the named editor, import `out/pub/files/engine/scene.glb` with the
-   editor's own importer, defaults only.
-3. Read back each imported node with its `extras.id` (glTF custom
-   properties): world location, XYZ rotation, scale and material name. Write
-   one JSON record per object. #174's `scripts/receiving/blender_readback.py`
-   is the pattern.
-4. Compare each record with the matching step of `handoff-z-up.json` (or
-   `handoff-y-up.json` for a Y-up editor). Use 1 mm for location, 0.01° for
-   rotation (compare matrices, not Euler triples, to avoid aliasing) and
-   1e-4 for scale. The material bound to each object must be the one named by
-   `materialId`. The proxy statue must be visibly a box and must not be
-   reported as exact.
+1. Generate the drop and the offline baseline:
+   `bash scripts/receiving/run_publication.sh out`. Every comparison must
+   report 0 discrepancies, and the live controls must report some.
+2. In the named editor, import `out/<fixture>/files/engine/scene.glb` with
+   the editor's own importer, defaults only. Do this for both fixtures.
+3. Read back each imported object with its `extras.id` (glTF custom
+   properties): world location, rotation (matrix, or XYZ Euler in degrees),
+   scale, the bound material's name or id, and whether it was imported as a
+   placeholder. Use the editor's own frame. Write the JSON list that
+   `check_publication.py --returned` documents. #174's
+   `scripts/receiving/blender_readback.py` is the pattern for Blender.
+4. Compare:
+   `python scripts/receiving/check_publication.py out/<fixture> tests/fixtures/publication/<fixture>.json out/<fixture>-editor.json --frame z-up-right --returned readback.json`
+   (`y-up-right` for a Y-up editor). The output lists expected against
+   returned ids, transforms and materials, and every discrepancy. The proxies
+   (statue, scanned column) must be boxes and must not come back as exact.
 5. Negative controls. Drop a copy with one flipped GLB byte, and one with
-   `materials.json` removed. Both must be refused before import, with
-   `file_hash_mismatch` and `missing_file`.
-6. Record the editor name, version and build, the importer and its version,
-   the OS, the publication id, the digest, the per-object results and the
-   screenshots. Keep the screenshots outside the public repo if the owner
-   says so. Only then may a receipt carry `target: { application, version }`.
+   `materials.json` removed. Both must fail the checker's integrity step
+   before import.
+6. Record:
+   - the editor name, version and build;
+   - the importer and its version, and the OS;
+   - the publication id and digest, and which runtime rendered them
+     (`runtime.json`);
+   - the comparison JSON;
+   - the screenshots, kept outside the public repo if the owner says so.
+
+   Only then may a receipt carry `target: { application, version }`.

@@ -16,6 +16,7 @@ import {
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
 import { registerShortcut } from "@/lib/shortcuts";
+import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -393,6 +394,7 @@ export function TakesPanel({
   onOpenChange: (open: boolean) => void;
   initialTakeId?: string | null;
 }) {
+  const returnFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
   const list = useQuery<TakeList>({ queryKey: key, enabled: open });
@@ -527,6 +529,7 @@ export function TakesPanel({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
+        {...returnFocus}
         side="right"
         className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
         // Escape in the rename field cancels the rename; it must not also close the panel.

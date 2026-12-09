@@ -109,12 +109,16 @@ export interface CapabilityRow {
   since: string | null;
   provider: string | null;
   missing: string[];
+  /** Billing only (#132): newest signed Stripe evidence; null = none on record; absent = not tracked. */
+  verifiedAt?: string | null;
 }
 export interface CapabilitiesData {
   environment: string;
   checkedAt: string;
   counts: Record<CapabilityState, number>;
   providerRunsRead: boolean;
+  /** False: the billing evidence could not be read, so verification is not shown. Absent on older servers. */
+  billingEvidenceRead?: boolean;
   capabilities: CapabilityRow[];
 }
 
@@ -203,7 +207,7 @@ export async function adminGet<T>(
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, { credentials: "include", signal });
+    res = await fetch(url, { credentials: "include", cache: "no-store", signal });
   } catch {
     throw new AdminRequestError("failed", null, null);
   }

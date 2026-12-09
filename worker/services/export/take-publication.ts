@@ -30,9 +30,24 @@ export interface FrozenTake {
 
 export class PublicationError extends Error {}
 
+/** The files a publication of this snapshot delivers, without rendering any of them. */
+export function publicationPaths(snapshot: Scene): string[] {
+  const paths = ["engine/scene.glb"];
+  if (snapshot.objects.some((o) => effectiveMaterialKey(snapshot, o) !== null)) paths.push("materials.json");
+  return paths.sort();
+}
+
+/**
+ * Builds the publication. With `stored`, the bytes already written for this
+ * take (the R2 objects a package or publication keeps) are hashed as they
+ * are and nothing is rendered: a retry must deliver what was first stored,
+ * because a re-render in another runtime can differ (see
+ * docs/take-publication.md, Runtime note). Without it, the writers render.
+ */
 export async function publishFrozenTake(
   take: FrozenTake,
   snapshot: Scene,
+  stored?: Record<string, Uint8Array>,
 ): Promise<{ publication: Publication; files: Record<string, Uint8Array> }> {
   if (snapshot.id !== take.sceneId) throw new PublicationError("The snapshot is not this take's scene");
   if (snapshot.revision !== take.sceneRevision)
@@ -40,16 +55,23 @@ export async function publishFrozenTake(
   const objects = drawnObjects(snapshot);
   if (!objects.length) throw new PublicationError("The take has no visible objects to publish");
 
-  const encoder = new TextEncoder();
-  const files: Record<string, Uint8Array> = { "engine/scene.glb": writeLayoutGlb(snapshot) };
-  const writers: Record<string, { writer: string; fidelity: "exact" | "visual_only" }> = {
-    "engine/scene.glb": { writer: "glb-engine", fidelity: fidelityOf(objects) },
-  };
-  if (snapshot.objects.some((o) => effectiveMaterialKey(snapshot, o) !== null)) {
-    // Same bytes as the scene-materials contributor writes into every pack.
-    files["materials.json"] = encoder.encode(JSON.stringify(materialManifest(snapshot), null, 2));
-    writers["materials.json"] = { writer: "scene-materials", fidelity: fidelityOf(snapshot.objects) };
+  const paths = publicationPaths(snapshot);
+  if (stored) {
+    const given = Object.keys(stored).sort();
+    if (given.join("\n") !== paths.join("\n"))
+      throw new PublicationError(`Stored files are ${given.join(", ") || "none"}; this take publishes ${paths.join(", ")}`);
   }
+  const writers: Record<string, { writer: string; fidelity: "exact" | "visual_only"; render: () => Uint8Array }> = {
+    "engine/scene.glb": { writer: "glb-engine", fidelity: fidelityOf(objects), render: () => writeLayoutGlb(snapshot) },
+    // Same bytes as the scene-materials contributor writes into every pack.
+    "materials.json": {
+      writer: "scene-materials",
+      fidelity: fidelityOf(snapshot.objects),
+      render: () => new TextEncoder().encode(JSON.stringify(materialManifest(snapshot), null, 2)),
+    },
+  };
+  const files: Record<string, Uint8Array> = {};
+  for (const path of paths) files[path] = stored ? stored[path] : writers[path].render();
 
   const palette = new Map((paletteOf(snapshot)?.materials ?? []).map((m) => [m.id, m]));
   const used = new Map<string, PublicationManifest["materials"][number]>();
@@ -90,7 +112,8 @@ export async function publishFrozenTake(
         .sort()
         .map(async (path) => ({
           path,
-          ...writers[path],
+          writer: writers[path].writer,
+          fidelity: writers[path].fidelity,
           bytes: files[path].byteLength,
           sha256: await sha256Hex(files[path]),
         })),

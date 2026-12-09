@@ -20,6 +20,25 @@ const scene: Scene = {
 };
 afterEach(cleanup);
 
+it("reveals externally selected descendants without taking focus or discarding an active filter", () => {
+  const props = { scene, onSelect: vi.fn(), onEdit: vi.fn(), disabled: false };
+  const { rerender } = render(<Outliner {...props} selected={[]} />);
+  const filter = screen.getByLabelText('Filter objects');
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse root' }));
+  filter.focus();
+  rerender(<Outliner {...props} selected={['grandchild']} />);
+  expect(screen.getByRole('button', { name: 'grandchild' }).getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(filter);
+  fireEvent.change(filter, { target: { value: 'other' } });
+  expect(screen.queryByRole('button', { name: 'grandchild' })).toBeNull();
+  expect((filter as HTMLInputElement).value).toBe('other');
+  const reveal = screen.getByRole('button', { name: 'Show selected objects' });
+  reveal.focus();
+  fireEvent.click(reveal);
+  expect(document.activeElement).toBe(filter);
+  expect(screen.getByRole('button', { name: 'grandchild' }).getAttribute('aria-pressed')).toBe('true');
+});
+
 it("renders arbitrary hierarchy depth, collapse and shared multi-selection", () => {
   const onSelect = vi.fn(), onEdit = vi.fn();
   render(<Outliner scene={scene} selected={["child"]} onSelect={onSelect} onEdit={onEdit} disabled={false} />);
@@ -74,14 +93,14 @@ const job = (id: string, objectId: string, extra: Record<string, unknown>) => ({
 
 it("filters outliner rows by name, keeps ancestors, counts groups and tags provenance", () => {
   render(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} />);
-  expect(screen.getByLabelText("4 objects")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "set 4 objects" })).toBeTruthy();
   // Dressed rows are tagged visual only outside Dress mode; grey rows are not.
   expect(screen.getAllByText("visual only")).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Filter objects"), { target: { value: "lam" } });
   expect(screen.getByRole("button", { name: "Lamp" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Table" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stool" })).toBeNull();
-  expect(screen.getByLabelText("2 objects")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "set 2 objects" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Filter objects"), { target: { value: "zzz" } });
   expect(screen.getByRole("status").textContent).toContain("No objects match “zzz”");
 });

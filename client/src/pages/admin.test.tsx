@@ -329,6 +329,32 @@ describe("overview", () => {
     expect(text(within(el).getByTestId("capabilities-environment"))).toContain("staging");
   });
 
+  it("environment readiness: billing reads configured-not-verified until a signed Stripe event is on record", async () => {
+    const base = sections().capabilities;
+    const billing = (over: object) => [
+      { id: "billing.checkout", area: "billing", label: "Payment", state: "available", reason: "ok", since: null, provider: "stripe", missing: [], ...over },
+    ];
+    serve(() => overview({ capabilities: { ...base, data: { ...base.data, billingEvidenceRead: true, capabilities: billing({ verifiedAt: null }) } } }));
+    open("/admin");
+    let state = within(await card("capabilities")).getByTestId("capability-state");
+    expect(state.dataset.state).toBe("available");
+    expect(text(state)).toBe("available · configured, not verified");
+    cleanup();
+    queryClient.clear();
+
+    serve(() => overview({ capabilities: { ...base, data: { ...base.data, billingEvidenceRead: true, capabilities: billing({ verifiedAt: "2026-12-08T08:15:00.000Z" }) } } }));
+    open("/admin");
+    state = within(await card("capabilities")).getByTestId("capability-state");
+    expect(text(state)).toMatch(/^available · verified 2026-12-08 08:15:00 UTC$/);
+    cleanup();
+    queryClient.clear();
+
+    serve(() => overview({ capabilities: { ...base, data: { ...base.data, billingEvidenceRead: false, capabilities: billing({}) } } }));
+    open("/admin");
+    state = within(await card("capabilities")).getByTestId("capability-state");
+    expect(text(state)).toBe("available · verification not checked");
+  });
+
   it("environment readiness: unread provider runs show as not checked, not as zero", async () => {
     const base = sections().capabilities;
     serve(() => overview({ capabilities: { ...base, data: { ...base.data, providerRunsRead: false, counts: { ...base.data.counts, unavailable: 0 } } } }));

@@ -40,10 +40,12 @@ export default function VoicePage() {
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const recognitionRef = useRef<any>(null);
   const finalTranscriptRef = useRef<string>("");
+  const acceptingSpeech = useRef(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   // Why speech isn't available, shown inline with the typed path (#155).
   const [micProblem, setMicProblem] = useState<string | null>(null);
   const offerTyping = (message: string) => {
+    acceptingSpeech.current = false;
     setMicProblem(message);
     setIsRecording(false);
     textRef.current?.focus();
@@ -114,6 +116,7 @@ export default function VoicePage() {
       recognitionRef.current.interimResults = true;
 
       recognitionRef.current.onresult = (event: SpeechRecognitionEvent) => {
+        if (!acceptingSpeech.current) return;
         let interimTranscript = "";
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -142,6 +145,8 @@ export default function VoicePage() {
       };
 
       recognitionRef.current.onend = () => {
+        if (!acceptingSpeech.current) return;
+        acceptingSpeech.current = false;
         // Clean up: set final transcript without trailing interim text
         setTranscript(finalTranscriptRef.current.trim());
         setIsRecording(false);
@@ -149,6 +154,7 @@ export default function VoicePage() {
     }
 
     return () => {
+      acceptingSpeech.current = false;
       if (recognitionRef.current) {
         recognitionRef.current.stop();
       }
@@ -168,9 +174,10 @@ export default function VoicePage() {
       setTranscript("");
       finalTranscriptRef.current = "";
       setMicProblem(null);
+      acceptingSpeech.current = true;
       try {
         recognitionRef.current.start();
-        setIsRecording(true);
+        if (acceptingSpeech.current) setIsRecording(true);
       } catch {
         offerTyping("Speech input could not start. Type your brief below instead.");
       }
@@ -180,9 +187,9 @@ export default function VoicePage() {
   const models = ["Auto", "GPT-4", "Claude", "Gemini"];
 
   return (
-    <div className="flex-1 flex flex-col h-full">
-      <div className="flex-1 flex flex-col items-center justify-center p-4">
-        <div className="text-center space-y-4 max-w-md">
+    <div className="flex-1 min-h-0 flex flex-col h-full overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center p-4">
+        <div className="text-center space-y-4 max-w-md my-auto shrink-0">
           <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto">
             <AudioLines className="h-8 w-8 text-primary" />
           </div>
@@ -208,7 +215,7 @@ export default function VoicePage() {
         </div>
       </div>
 
-      <div className="p-4 border-t bg-background">
+      <div className="shrink-0 p-4 border-t bg-background">
         <div className="max-w-3xl mx-auto space-y-3">
           {micProblem && (
             <p role="status" className="text-sm text-center text-muted-foreground" data-testid="voice-mic-problem">

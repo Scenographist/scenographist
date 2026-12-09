@@ -169,7 +169,7 @@
  {
   "id": "units-centimetres-unconverted-no-venue",
   "group": "units",
-  "note": "Same unconverted output without a venue: the validator accepts it and only the authored labels detect it.",
+  "note": "Same unconverted output without a venue: refused because each number carries an explicit unit.",
   "discipline": "stage",
   "limitation": null,
   "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
@@ -211,7 +211,7 @@
    ],
    "missing": []
   },
-  "expectedObjectCount": 3,
+  "expectedObjectCount": 0,
   "labels": [
    {
     "element": "Bench",
@@ -237,12 +237,9 @@
   "expected": {
    "inputValid": true,
    "structuredValid": true,
-   "acceptedByValidator": true,
-   "geometryValid": true,
-   "labelsComplete": true,
-   "dimensionsMatchLabels": false,
-   "dimensionallyConsistent": false,
-   "error": null
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
   }
  },
  {
@@ -329,7 +326,7 @@
  {
   "id": "units-mixed-axis-in-bounds",
   "group": "units",
-  "note": "One axis off by ten that still fits the venue; detected by labels only.",
+  "note": "One axis off by ten that still fits the venue; refused by the explicit-unit check.",
   "discipline": "stage",
   "limitation": null,
   "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
@@ -376,7 +373,7 @@
    ],
    "missing": []
   },
-  "expectedObjectCount": 3,
+  "expectedObjectCount": 0,
   "labels": [
    {
     "element": "Bench",
@@ -402,12 +399,90 @@
   "expected": {
    "inputValid": true,
    "structuredValid": true,
-   "acceptedByValidator": true,
-   "geometryValid": true,
-   "labelsComplete": true,
-   "dimensionsMatchLabels": false,
-   "dimensionallyConsistent": false,
-   "error": null
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "units-centimetres-converted-twice",
+  "group": "units",
+  "note": "Centimetres divided by 100 twice; refused by the explicit-unit check.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "fixedDimensions": {
+   "width": 10,
+   "depth": 8,
+   "height": 4
+  },
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 0.018,
+      "depth": 0.45,
+      "height": 0.45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 0.6,
+      "depth": 0.5,
+      "height": 1.2
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
   }
  },
  {
@@ -477,7 +552,7 @@
  {
   "id": "units-millimetres-off-by-ten",
   "group": "units",
-  "note": "Millimetres divided by 10 000 instead of 1 000: small, positive and in bounds; detected by labels only.",
+  "note": "Millimetres divided by 10 000 instead of 1 000: small, positive and in bounds; refused by the explicit-unit check.",
   "discipline": "stage",
   "limitation": null,
   "brief": "In the gallery place three display plinths, each 1200 mm wide, 600 mm deep and 900 mm high, finished in white laminate.",
@@ -512,7 +587,7 @@
    ],
    "missing": []
   },
-  "expectedObjectCount": 3,
+  "expectedObjectCount": 0,
   "labels": [
    {
     "element": "Display plinth",
@@ -528,12 +603,9 @@
   "expected": {
    "inputValid": true,
    "structuredValid": true,
-   "acceptedByValidator": true,
-   "geometryValid": true,
-   "labelsComplete": true,
-   "dimensionsMatchLabels": false,
-   "dimensionallyConsistent": false,
-   "error": null
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
   }
  },
  {
@@ -603,7 +675,7 @@
  {
   "id": "units-imperial-unconverted-no-venue",
   "group": "units",
-  "note": "Feet returned as metres without a venue; detected by labels only.",
+  "note": "Feet returned as metres without a venue; refused by the explicit-unit check.",
   "discipline": "film",
   "limitation": null,
   "brief": "On the soundstage place two scenic flats, each 8 ft wide, 1 ft deep and 12 ft high, in painted canvas.",
@@ -633,7 +705,7 @@
    ],
    "missing": []
   },
-  "expectedObjectCount": 2,
+  "expectedObjectCount": 0,
   "labels": [
    {
     "element": "Scenic flat",
@@ -649,12 +721,520 @@
   "expected": {
    "inputValid": true,
    "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "units-feet-and-inches",
+  "group": "units",
+  "note": "A compound feet-and-inches width converted to metres.",
+  "discipline": "film",
+  "limitation": null,
+  "brief": "On the soundstage place one masking flat 4 ft 6 in wide, 1 ft deep and 10 ft high, in black serge.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Masking flat",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 1.3716,
+      "depth": 0.3048,
+      "height": 3.048
+     },
+     "material": "black serge",
+     "sourcePhrase": "one masking flat"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 1,
+  "labels": [
+   {
+    "element": "Masking flat",
+    "quantity": 1,
+    "size": {
+     "width": 1.3716,
+     "depth": 0.3048,
+     "height": 3.048
+    },
+    "material": "black serge"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
    "acceptedByValidator": true,
    "geometryValid": true,
    "labelsComplete": true,
+   "dimensionsMatchLabels": true,
+   "quantitiesMatchLabels": true,
+   "dimensionallyConsistent": true,
+   "error": null,
+   "materialsMatchLabels": true
+  }
+ },
+ {
+  "id": "units-feet-and-inches-as-metres",
+  "group": "units",
+  "note": "4 ft 6 in returned as 4.5 m; refused by the explicit-unit check.",
+  "discipline": "film",
+  "limitation": null,
+  "brief": "On the soundstage place one masking flat 4 ft 6 in wide, 1 ft deep and 10 ft high, in black serge.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Masking flat",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 4.5,
+      "depth": 0.3048,
+      "height": 3.048
+     },
+     "material": "black serge",
+     "sourcePhrase": "one masking flat"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 0,
+  "labels": [
+   {
+    "element": "Masking flat",
+    "quantity": 1,
+    "size": {
+     "width": 1.3716,
+     "depth": 0.3048,
+     "height": 3.048
+    },
+    "material": "black serge"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": false,
+   "geometryValid": null,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "ambiguous-approximate",
+  "group": "units",
+  "note": "Approximate statements are not checked.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each about 180 cm wide, roughly 45 cm deep and around 45 cm high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180,
+      "depth": 45,
+      "height": 45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 2,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false
+  }
+ },
+ {
+  "id": "ambiguous-unit-once",
+  "group": "units",
+  "note": "One unit for the whole sentence, not per number: not checked.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 wide, 45 deep and 45 high, all in centimetres.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180,
+      "depth": 45,
+      "height": 45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 2,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false
+  }
+ },
+ {
+  "id": "ambiguous-shared-sentence",
+  "group": "units",
+  "note": "Two width statements follow the phrase: the axis owner is ambiguous, so widths are not checked.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches and a lectern, the benches 180 cm wide and the lectern 60 cm wide, 45 cm deep and 45 cm high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180,
+      "depth": 0.45,
+      "height": 0.45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 2,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false
+  }
+ },
+ {
+  "id": "ambiguous-before-phrase",
+  "group": "units",
+  "note": "Dimensions stated before the phrase are not attributed to it.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "At 180 cm wide, 45 cm deep and 45 cm high, place two oak benches in the rehearsal studio.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180,
+      "depth": 45,
+      "height": 45
+     },
+     "material": "oak",
+     "sourcePhrase": "two oak benches"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 2,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": true,
+   "dimensionsMatchLabels": false,
+   "dimensionallyConsistent": false
+  }
+ },
+ {
+  "id": "ambiguous-range",
+  "group": "units",
+  "note": "A range has no single stated value: not checked, and no label is authored.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio hang one lighting truss 2 to 3 m wide, 0.3 m deep and 0.3 m high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Lighting truss",
+     "type": "light",
+     "quantity": 1,
+     "size": {
+      "width": 250,
+      "depth": 0.3,
+      "height": 0.3
+     },
+     "material": "",
+     "sourcePhrase": "one lighting truss"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 1,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": false,
+   "dimensionallyConsistent": null
+  }
+ },
+ {
+  "id": "ambiguous-unverified-source",
+  "group": "units",
+  "note": "An invented source phrase makes the row assumed; assumed rows are not checked.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place two oak benches, each 180 cm wide, 45 cm deep and 45 cm high. Add one lectern 60 cm wide, 50 cm deep and 120 cm high.",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Bench",
+     "type": "prop",
+     "quantity": 2,
+     "size": {
+      "width": 180,
+      "depth": 45,
+      "height": 45
+     },
+     "material": "oak",
+     "sourcePhrase": "benches of oak"
+    },
+    {
+     "element": "Lectern",
+     "type": "prop",
+     "quantity": 1,
+     "size": {
+      "width": 0.6,
+      "depth": 0.5,
+      "height": 1.2
+     },
+     "material": "",
+     "sourcePhrase": "one lectern"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 3,
+  "labels": [
+   {
+    "element": "Bench",
+    "quantity": 2,
+    "size": {
+     "width": 1.8,
+     "depth": 0.45,
+     "height": 0.45
+    },
+    "material": "oak"
+   },
+   {
+    "element": "Lectern",
+    "quantity": 1,
+    "size": {
+     "width": 0.6,
+     "depth": 0.5,
+     "height": 1.2
+    },
+    "material": null
+   }
+  ],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": true,
    "dimensionsMatchLabels": false,
    "dimensionallyConsistent": false,
-   "error": null
+   "assumedRows": 1
+  }
+ },
+ {
+  "id": "ambiguous-brief-contradicts-itself",
+  "group": "units",
+  "note": "The brief gives one height twice in different units: not checked.",
+  "discipline": "stage",
+  "limitation": null,
+  "brief": "In the rehearsal studio place one riser 2 m wide, 1 m deep and 1 m high (100 mm high on the drawing).",
+  "responseOrigin": "authored deterministic recording; not a live model result",
+  "response": {
+   "header": {
+    "period": "contemporary",
+    "mood": "neutral",
+    "palette": [
+     "#8899aa"
+    ],
+    "performerCount": 0
+   },
+   "rows": [
+    {
+     "element": "Riser",
+     "type": "set",
+     "quantity": 1,
+     "size": {
+      "width": 2,
+      "depth": 1,
+      "height": 1
+     },
+     "material": "",
+     "sourcePhrase": "one riser"
+    }
+   ],
+   "missing": []
+  },
+  "expectedObjectCount": 1,
+  "labels": [],
+  "expected": {
+   "inputValid": true,
+   "structuredValid": true,
+   "acceptedByValidator": true,
+   "geometryValid": true,
+   "error": null,
+   "labelsComplete": false,
+   "dimensionallyConsistent": null
   }
  },
  {

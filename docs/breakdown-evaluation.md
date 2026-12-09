@@ -206,7 +206,7 @@ two-reference **server draft** acceptance checks remain open for #134.
 
 ## Offline compatibility recordings, 2026-12-09 (#6)
 
-`evals/breakdown/compatibility.json` holds 29 synthetic **authored** recordings,
+`evals/breakdown/compatibility.json` holds 39 synthetic **authored** recordings (29 from #231, 10 added for explicit units),
 none of them provider output. Each carries its own labels and the verdict the
 evaluator must reach. `script/evaluate-breakdown.ts` reports them under
 `compatibility` and exits non-zero on any mismatch. The seven-case summary
@@ -214,7 +214,7 @@ above is unchanged.
 
 | Group | Cases | What they pin |
 | --- | --- | --- |
-| Units (9) | centimetre, millimetre and feet briefs converted to metres | A unit error that exceeds a fixed venue is refused (502, nothing drafted). A unit error that fits the space is accepted by the validator and the route, and is detected **only** by authored labels. This covers centimetres without a venue, one axis off by ten in bounds, and millimetres divided by 10 000. Canonical metres are stored as returned. |
+| Units (19) | centimetre, millimetre, feet and feet-and-inches briefs, wrong conversions and ambiguous prose | A unit error that exceeds a fixed venue is refused. A size that contradicts a dimension the brief states with an explicit unit is refused by the local check below, even when it fits. Prose that cannot establish a unit or an axis is accepted and detected only by authored labels. Canonical metres are stored as returned. |
 | Venue (8) | absent, flagged missing, no place or objects, conflicting, partial, zero, negative or string dimensions | With no venue, bounds are derived from the rows. Rows returned alongside `missing` give 422 `Brief is missing: …`, and nothing is drafted. An object wider than the fixed venue is refused, not shrunk. Malformed venue input gives 400 before any row is written or any model call is made. |
 | Output (12) | empty, whitespace, truncated mid-string or after a row, Markdown fence, trailing prose, concatenated, double-encoded, top-level array, provider envelope, null, missing `rows` | Each one gives 502 with the row stored `failed`, `rows='[]'`, an error message and no scene. Fences and prose are not stripped. |
 
@@ -245,3 +245,57 @@ npx vitest run worker/test/breakdown-compatibility.test.ts worker/test/breakdown
 `BREAKDOWN_MODEL`, the prices and the provider register are untouched. Authored
 recordings show how the validator and routes behave. They say nothing about how
 often a real model makes unit errors, or how it reads venues.
+
+## Explicit-unit contradictions vs ambiguous prose, 2026-12-09 (#6)
+
+#231 recorded wrong-unit sizes that fit the venue but were still drafted.
+Merged main `3cf7d6d` reproduces six such cases with explicit units in the brief.
+The route returned 201 for each:
+- centimetres read as metres;
+- one axis off by ten;
+- centimetres converted twice;
+- millimetres divided by 10 000;
+- feet read as metres;
+- "4 ft 6 in" returned as 4.5 m.
+
+`shared/breakdown-units.ts` now checks these deterministically, where model
+output is normalized (`runBreakdown`) and in the offline evaluator. It makes no
+provider call and reuses `parseLength`. It never runs on a designer's PATCH, so
+a deliberate change away from the brief is kept.
+
+**Checked.** The check reads the sentence that holds the row's verified source
+phrase, after that phrase, and needs exactly one `<number><unit> wide|deep|high|tall`
+statement per axis, with each number carrying m, cm, mm, ft or in.
+- If a size differs by more than 0.5 mm (or 1 ppm), the run fails with 502 and
+  the error names the row, the axis, the stated text and any recognised factor.
+- Those factors are: ×100, ×1000, ×10, feet or inches read as metres, and
+  double conversion.
+
+**Not checked**, because the text cannot establish the unit or the axis:
+- bare numbers, or one unit for the whole sentence;
+- approximations, ranges and limits;
+- "long", or "3 by 2 m";
+- two statements for one axis, which includes a brief that contradicts itself;
+- statements before the phrase or in another sentence;
+- assumed rows, whose source is not verified.
+
+Seven `ambiguous-*` recordings pin this: such rows are drafted unchanged. For
+these, the real criterion (dimensions that match the designer's intent) is met
+only by designer review. The authored labels show the gap offline; they are not
+a production check.
+
+**Unchanged:**
+- The seven normal recordings and the existing brief flows.
+- `BREAKDOWN_MODEL`, prices and the register.
+- Retry cost. A refused run is `failed` like any other invalid output, and an
+  explicit retry is one normal run at the same quote. A model that repeats the
+  same contradiction fails again, and nothing retries by itself.
+
+No code-level unit loss or double conversion was found:
+- fixed dimensions and table cells are entered through `LengthInput`/`parseLength`
+  and stored as canonical metres;
+- display conversion never writes back.
+
+Tests: `worker/test/breakdown-units.test.ts`, `breakdown-compatibility.test.ts`
+and `breakdown-oracle.test.ts`. With only the `runBreakdown` check removed, 7
+route tests fail (201 instead of 502); with it, they pass.

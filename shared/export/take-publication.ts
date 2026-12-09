@@ -292,10 +292,24 @@ export interface Handoff {
 }
 
 export type ReceiveResult =
-  | { status: "proposed" | "unchanged"; publicationId: string; handoff: Handoff; handoffDigest: string }
+  | {
+      status: "proposed" | "unchanged";
+      publicationId: string;
+      handoff: Handoff;
+      handoffDigest: string;
+      /**
+       * Set when this receiver already accepted a different publication of the same take and
+       * revision: the bytes differ (a re-render, perhaps in another runtime, or a changed writer).
+       * The operator decides; a retry should resend the stored publication instead.
+       */
+      sameTakeAs?: string;
+    }
   | { status: "refused"; error: ReceiverRefusal; details: string[] };
 
-/** Receipts a receiver keeps: project and publication id -> hand-off digest. */
+/**
+ * Receipts a receiver keeps: project and publication id -> hand-off digest, and
+ * project, take and revision -> the first publication id accepted for it.
+ */
 export type ReceiverLedger = Map<string, string>;
 
 const refuse = (error: ReceiverRefusal, details: string[] = []): ReceiveResult => ({ status: "refused", error, details });
@@ -352,10 +366,14 @@ export async function receivePublication(
   const handoff = buildHandoff(publicationId, digest, manifest, config.frame);
   const handoffDigest = await sha256Hex(canonicalJson(handoff));
   const key = `${config.projectId}\u0000${publicationId}`;
+  const takeKey = `${config.projectId}\u0000take\u0000${manifest.source.takeId}\u0000${manifest.source.sceneRevision}`;
+  const first = ledger.get(takeKey);
+  const sameTakeAs = first && first !== publicationId ? { sameTakeAs: first } : {};
   const seen = ledger.get(key);
-  if (seen === handoffDigest) return { status: "unchanged", publicationId, handoff, handoffDigest };
+  if (seen === handoffDigest) return { status: "unchanged", publicationId, handoff, handoffDigest, ...sameTakeAs };
   ledger.set(key, handoffDigest);
-  return { status: "proposed", publicationId, handoff, handoffDigest };
+  if (!first) ledger.set(takeKey, publicationId);
+  return { status: "proposed", publicationId, handoff, handoffDigest, ...sameTakeAs };
 }
 
 function referenceGaps(m: PublicationManifest): string[] {

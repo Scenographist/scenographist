@@ -15,7 +15,7 @@ import {
   type ProviderRun,
 } from "../services/capabilities";
 import { overrideProvider } from "../services/providers";
-import { makeSuperAdmin, registerUser, requestAs, resetDatabase } from "./helpers";
+import { makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 import { buildOverview } from "../services/admin/overview";
 import { createScene } from "./scene-fixtures";
 
@@ -342,5 +342,73 @@ describe("admin overview: environment readiness section", () => {
       expect(text, name).not.toContain(MARK);
       expect(text, name).not.toContain("studio.example.test");
     }
+  });
+});
+
+describe("admin readiness: configured is not verified (billing)", () => {
+  const NOW = Date.now();
+  // The test bindings' webhook secret; the payloads below are synthetic.
+  const sign = async (payload: string) => {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("whsec_test_secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const t = Math.floor(Date.now() / 1000);
+    const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${t}.${payload}`));
+    return `t=${t},v1=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  };
+  const deliver = async (id: string, type: string, object: Record<string, unknown> = {}) => {
+    const payload = JSON.stringify({ id, type, created: Math.floor(NOW / 1000), data: { object } });
+    const res = await request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": await sign(payload) }, body: payload });
+    expect(res.status).toBe(200);
+  };
+  const billingRows = async (over: Record<string, unknown> = {}) => {
+    const section = (await buildOverview({ ...env, AI: {}, STRIPE_SECRET_KEY: `sk_test_${MARK}`, ...over } as unknown as typeof env, Date.now())).sections.capabilities;
+    return { section, rows: byId(section.data!.capabilities) as Record<string, CapabilityDetail & { verifiedAt?: string | null }> };
+  };
+
+  it("says available-but-unverified when Stripe has never reached this deployment", async () => {
+    await resetDatabase();
+    const { section, rows } = await billingRows();
+    expect(rows["billing.checkout"]).toMatchObject({ state: "available", verifiedAt: null });
+    expect(rows["billing.webhook"]).toMatchObject({ state: "available", verifiedAt: null });
+    expect(section.data!.unverified).toEqual(["billing.checkout", "billing.webhook"]);
+    expect(section.data!.billingEvidenceRead).toBe(true);
+    // Only billing carries verification; elsewhere it is not tracked, so absent.
+    expect("verifiedAt" in rows["sign-in.google"]).toBe(false);
+    expect(JSON.stringify(section)).not.toContain(MARK);
+  });
+
+  it("dates the webhook from a signed event, and checkout only from a completed checkout", async () => {
+    await resetDatabase();
+    await deliver("evt_synthetic_sub_1", "customer.subscription.updated", { customer: "cus_synthetic", status: "active", items: { data: [] } });
+    let { section, rows } = await billingRows();
+    expect(rows["billing.webhook"].verifiedAt).toEqual(expect.any(String));
+    expect(rows["billing.checkout"].verifiedAt).toBeNull();
+    expect(section.data!.unverified).toEqual(["billing.checkout"]);
+
+    await deliver("evt_synthetic_checkout_1", "checkout.session.completed", { customer: "cus_synthetic", metadata: {} });
+    ({ section, rows } = await billingRows());
+    expect(rows["billing.checkout"].verifiedAt).toEqual(expect.any(String));
+    expect(section.data!.unverified).toEqual([]);
+    // Event ids and customers stay out of the admin view.
+    for (const leak of ["evt_synthetic", "cus_synthetic"]) expect(JSON.stringify(section)).not.toContain(leak);
+  });
+
+  it("does not claim unverified when the event ledger cannot be read", async () => {
+    await resetDatabase();
+    const ledgerDown = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "prepare")
+          return (sql: string) => {
+            if (sql.includes("stripe_events")) throw new Error("synthetic ledger outage");
+            return target.prepare(sql);
+          };
+        const value = (target as unknown as Record<string | symbol, unknown>)[prop];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const { section, rows } = await billingRows({ DB: ledgerDown });
+    expect(section.data!.billingEvidenceRead).toBe(false);
+    expect(section.data!.unverified).toEqual([]);
+    expect("verifiedAt" in rows["billing.checkout"]).toBe(false);
+    expect(rows["billing.checkout"].state).toBe("available");
   });
 });
