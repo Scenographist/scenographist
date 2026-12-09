@@ -15,6 +15,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
+import { PackageReadinessPanel } from "./package-readiness";
 import {
   ENGINES,
   PACKS,
@@ -360,6 +361,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     </li>
                   ))}
                 </ul>
+                {packageId && status.data && !running && <PackageReadinessPanel packageId={packageId} />}
                 {cancelled && (
                   <p role="status" className="text-sm text-muted-foreground" data-testid="export-cancelled">
                     Cancelled. No further files are written; files written before cancelling stay available. Back keeps
