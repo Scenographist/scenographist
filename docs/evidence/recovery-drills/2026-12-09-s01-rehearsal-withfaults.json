@@ -1,16 +1,16 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "65b67b432083c54497485cd5876dd4457c9311b5",
-  "started": "2026-12-09T22:14:59.571Z",
-  "finished": "2026-12-09T22:15:35.397Z",
+  "commit": "51f5766c20fa6029fd7e63e0e0f73d76eed86b3f",
+  "started": "2026-12-09T22:48:36.329Z",
+  "finished": "2026-12-09T22:49:17.028Z",
   "status": "incomplete",
   "passed": false,
   "knownSceneReopened": true,
   "affected": [
     {
-      "owner": "scene sha256:ef5138a38246 object sha256:aa90c6cf49b9",
-      "object": "sha256:0cabc0cc7ee6",
+      "owner": "scene sha256:35d66b276c6e object sha256:aa90c6cf49b9",
+      "object": "sha256:2bedcdf9da54",
       "reason": "missing in source"
     }
   ],
@@ -28,13 +28,13 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:ef5138a38246 at revision 3; asset sha256:5e7245b10f93 (70 bytes)",
+      "result": "scene sha256:35d66b276c6e at revision 3; asset sha256:ad9fa826b26b (70 bytes)",
       "ok": true
     },
     {
       "step": "Seed faults",
       "command": "wrangler r2 object delete <lost asset>; wrangler r2 object put <orphan under models/>; PUT /api/worlds/scans/upload (1024 declared, 512 sent, dropped)",
-      "result": "object sha256:aa90c6cf49b9 references a deleted blob sha256:0cabc0cc7ee6; orphan sha256:d03bce7c76be has no row; interrupted upload: connection closed (ECONNRESET), 0 scan object(s) stored",
+      "result": "object sha256:aa90c6cf49b9 references a deleted blob sha256:2bedcdf9da54; orphan sha256:1c09d04105d1 has no row; interrupted upload: connection closed (ECONNRESET), 0 scan object(s) stored",
       "ok": true
     },
     {
@@ -48,6 +48,12 @@
       "command": "wrangler d1 execute scenographist --json (referenced keys); wrangler r2 object get scenographist-assets/<key> --local --persist-to <source>",
       "result": "2 referenced object(s), 1 missing in source; 1 unreferenced object(s) not in the manifest",
       "ok": false
+    },
+    {
+      "step": "Preflight",
+      "command": "restorePreflight(source, target, backup manifest, export, target state)",
+      "result": "warning objects_missing_in_source",
+      "ok": true
     },
     {
       "step": "Restore D1",
@@ -64,13 +70,19 @@
     {
       "step": "Verify restored objects",
       "command": "wrangler r2 object get scenographist-assets/<key> --local --persist-to <restored> (every manifest entry)",
-      "result": "scene sha256:ef5138a38246 object sha256:aa90c6cf49b9 missing in source",
+      "result": "scene sha256:35d66b276c6e object sha256:aa90c6cf49b9 missing in source",
       "ok": false
     },
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:ef5138a38246: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "result": "scene sha256:35d66b276c6e: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "ok": true
+    },
+    {
+      "step": "Repeat refused",
+      "command": "restorePreflight on the same, now restored target",
+      "result": "repeated_run, target_not_empty",
       "ok": true
     }
   ]

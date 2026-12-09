@@ -1,9 +1,9 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "65b67b432083c54497485cd5876dd4457c9311b5",
-  "started": "2026-12-09T22:14:28.449Z",
-  "finished": "2026-12-09T22:14:58.636Z",
+  "commit": "51f5766c20fa6029fd7e63e0e0f73d76eed86b3f",
+  "started": "2026-12-09T22:47:59.589Z",
+  "finished": "2026-12-09T22:48:35.189Z",
   "status": "complete",
   "passed": true,
   "knownSceneReopened": true,
@@ -22,7 +22,7 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:373df7cfa794 at revision 3; asset sha256:f536d3bd1f47 (70 bytes)",
+      "result": "scene sha256:8aa6f4b3abf4 at revision 3; asset sha256:1a4282aecdb8 (70 bytes)",
       "ok": true
     },
     {
@@ -35,6 +35,12 @@
       "step": "Write R2 manifest",
       "command": "wrangler d1 execute scenographist --json (referenced keys); wrangler r2 object get scenographist-assets/<key> --local --persist-to <source>",
       "result": "1 referenced object(s), 0 missing in source; 0 unreferenced object(s) not in the manifest",
+      "ok": true
+    },
+    {
+      "step": "Preflight",
+      "command": "restorePreflight(source, target, backup manifest, export, target state)",
+      "result": "distinct environments and bindings, manifest matches source and export, complete, target empty",
       "ok": true
     },
     {
@@ -58,7 +64,13 @@
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:373df7cfa794: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "result": "scene sha256:8aa6f4b3abf4: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "ok": true
+    },
+    {
+      "step": "Repeat refused",
+      "command": "restorePreflight on the same, now restored target",
+      "result": "repeated_run, target_not_empty",
       "ok": true
     }
   ]

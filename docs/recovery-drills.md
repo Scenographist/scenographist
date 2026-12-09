@@ -184,13 +184,18 @@ CLI flags were also checked against installed Wrangler 4.171.1.
 **This is a local rehearsal, not the required staging restore.** It shows what an
 operator will see; the separate staging restore under "Exact outstanding dependencies" is still owed.
 
-Records, all at commit `65b67b432083c54497485cd5876dd4457c9311b5`, disposable local state and synthetic data:
+Records, all at commit `51f5766c20fa6029fd7e63e0e0f73d76eed86b3f`, disposable local state and synthetic data:
 
 | Run | Command | Status, exit | What the operator sees |
 | --- | --- | --- | --- |
 | [Clean source](evidence/recovery-drills/2026-12-09-s01-rehearsal-complete.json) | `restore-local.ts --record …` | `complete`, 0 | Every referenced object restored with matching SHA-256; known scene reopened. |
 | [Damaged source](evidence/recovery-drills/2026-12-09-s01-rehearsal-withfaults.json) | `restore-local.ts --with-faults --record …` | `incomplete`, 1 | `affected` names the scene and the object whose blob is `missing in source`; the known scene still reopens with its asset; 1 orphan counted and not restored; the interrupted upload stored nothing. |
 | [Negative control](evidence/recovery-drills/2026-12-09-s01-rehearsal-skipr2.json) | `restore-local.ts --skip-r2 --record …` | `incomplete`, 1 | The known scene's object is `not restored`; the asset check fails (404). |
+| [Interrupted run](evidence/recovery-drills/2026-12-09-s01-rehearsal-interruptafterd1.json) | `restore-local.ts --interrupt-after-d1 --record …` | `refused`, 3 | The journal shows the run started; rerunning on the same target is refused (`interrupted_run`, `target_not_empty`): restore into a new empty target. |
+
+In each of the first three runs the preflight passed (the damaged source with an
+`objects_missing_in_source` warning), and running it again on the restored
+target was refused (`repeated_run`, `target_not_empty`).
 
 Before this change the damaged-source run stopped at the manifest step with
 `Drill aborted: wrangler r2 object failed` and named no scene or object, and a
