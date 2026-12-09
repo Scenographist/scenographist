@@ -25,9 +25,10 @@ import { experienceOf, type SavedExperiencePlan } from "./saved";
 import { csv, gridSetOut, id, sourceText, type Cell, type PackSource } from "./packs";
 
 /**
- * The saved AV set-up the schedule reads. #201's `SavedAv` has this shape; its
- * `resolveAvInput` output is the intended `input`. Until #201 is on main no
- * package passes one, and every throw/range row says what is missing.
+ * The saved AV set-up the schedule reads: `SavedAv` (av-scene.ts) with `input`
+ * from `resolveAvInput`, which re-derives screen, lens and viewer geometry from
+ * the bound objects. A scene with no saved set-up passes null, and every
+ * throw/range row says what is missing.
  */
 export interface AvSetup {
   screenObjectId: string | null;
@@ -115,10 +116,23 @@ export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSe
       const i = report!.inputs.find((x) => x.id === k)!;
       return `${i.label}: ${i.state}${i.source ? ` (${i.source})` : ""}`;
     }).join("; ");
-  const questionsFor = (ids: string[]) => [
-    ...report!.unresolved.filter((u) => u.blocks.some((b) => ids.includes(b))).map((u) => u.question),
-    ...guarded!.notes.filter((n) => ids.some((rid) => result(rid).inputs.some((k) => n.startsWith(`${k}:`)))),
-  ];
+  // The resolver downgrades without a note; say what to do about each downgrade.
+  const downgraded = (k: AvInputId) => {
+    const i = report!.inputs.find((x) => x.id === k)!;
+    if (i.state !== "assumed") return null;
+    if (i.source === "generated") return `${i.label} (${i.unit}) comes from generated geometry; measure the real device on site`;
+    if (i.reference?.startsWith("Scene geometry changed since measurement")) return `${i.label} (${i.unit}) changed in the scene since it was measured; re-measure on site`;
+    return null;
+  };
+  const questionsFor = (ids: string[]) => {
+    const inputs = Array.from(new Set(ids.flatMap((rid) => result(rid).inputs)));
+    const guardNotes = guarded!.notes.filter((n) => inputs.some((k) => n.startsWith(`${k}:`)));
+    return [
+      ...report!.unresolved.filter((u) => u.blocks.some((b) => ids.includes(b))).map((u) => u.question),
+      ...guardNotes,
+      ...inputs.filter((k) => !guardNotes.some((n) => n.startsWith(`${k}:`))).map(downgraded).filter((q): q is string => q !== null),
+    ];
+  };
 
   const rows = relevantDevices(plan).map((e): Cell[] => {
     const o = objects.get(e.objectId);
