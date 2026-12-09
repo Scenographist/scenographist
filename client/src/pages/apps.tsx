@@ -28,7 +28,7 @@ export default function AppsPage() {
               Enhance your scenography workflow with integrated tools
             </p>
           </div>
-          <div className="relative w-64">
+          <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               aria-label="Search apps"
@@ -61,7 +61,9 @@ export default function AppsPage() {
         </div>
 
         <div className="space-y-6">
-          <div className="flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
+          {/* Wraps instead of scrolling with a hidden scrollbar, so no category
+              is off-screen at 320 px (#154). */}
+          <div className="flex flex-wrap items-center gap-2 pb-2" role="group" aria-label="App categories">
             {categories.map((category) => {
               const Icon = category.icon;
               return (
@@ -69,7 +71,7 @@ export default function AppsPage() {
                   key={category.id}
                   variant="outline"
                   aria-pressed={activeCategory === category.id}
-                  className={`rounded-md gap-2 px-6 h-10 ${
+                  className={`rounded-md gap-2 px-4 sm:px-6 h-10 ${
                     activeCategory === category.id ? "border-primary bg-primary/10 text-primary" : "border-transparent text-muted-foreground"
                   }`}
                   onClick={() => setActiveCategory(category.id)}

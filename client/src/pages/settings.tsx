@@ -696,18 +696,21 @@ export default function SettingsPage() {
               Configure your account, appearance, behavior, and data preferences
             </DialogDescription>
           </DialogHeader>
-          <nav aria-label="Settings sections" className="flex overflow-x-auto gap-1 sm:block sm:space-y-1">
+          {/* Two columns on phones so every section is visible at 320 px,
+              rather than a strip that scrolls with no sign that it does (#154). */}
+          <nav aria-label="Settings sections" className="grid grid-cols-2 gap-1 sm:block sm:space-y-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               return (
                 <Button
                   key={tab.id}
                   variant={activeTab === tab.id ? "secondary" : "ghost"}
-                  className="sm:w-full justify-start gap-2"
+                  className="w-full min-w-0 h-auto min-h-9 whitespace-normal text-left justify-start gap-2"
+                  aria-current={activeTab === tab.id ? "page" : undefined}
                   onClick={() => setActiveTab(tab.id)}
                   data-testid={`tab-${tab.id}`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-4 w-4 shrink-0" />
                   {tab.label}
                 </Button>
               );
