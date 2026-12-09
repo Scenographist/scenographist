@@ -1,22 +1,30 @@
 /** Opt-in preset contract (#133). No new discipline, graph or database schema. */
 import type { Scene, SceneOp } from '../../scene';
-import { experiencePlanSchema, validateExperiencePlan, type ExperiencePlan } from './schema';
+import {z} from 'zod';
+import { experiencePlanSchema, experiencePolygonSchema, validateExperiencePlan, type ExperiencePlan } from './schema';
 import { distance } from './geometry';
 import { PLAN_EPSILON_M, pointLocation, segmentZones } from './planar';
 export const EXPERIENCE_KEY = 'lens-experience';
-export const savedExperienceSchema = experiencePlanSchema.superRefine((plan, ctx) => {
-    if (!plan.venue)
-        ctx.addIssue({ code: 'custom', message: 'A saved preset needs a venue polygon', path: ['venue'] });
+const portableRoute=experiencePlanSchema.shape.routes.element;
+export const savedExperienceSchema = experiencePlanSchema.extend({
+    venue:experiencePolygonSchema,
+    routes:z.array(portableRoute.extend({
+        waypointIds:portableRoute.shape.waypointIds.unwrap(),
+        segmentIds:portableRoute.shape.segmentIds.unwrap(),
+        zoneIds:portableRoute.shape.zoneIds.unwrap(),
+    })).max(50),
+}).superRefine((plan, ctx) => {
     plan.routes.forEach((route, i) => {
         if (route.waypointIds?.length !== route.points.length || route.segmentIds?.length !== route.points.length - 1 || !route.zoneIds)
             ctx.addIssue({ code: 'custom', message: 'Saved routes need waypointIds, segmentIds and ordered zoneIds', path: ['routes', i] });
     });
 });
-export function experienceOf(scene: Pick<Scene, 'settings'>): ExperiencePlan | null {
+export type SavedExperiencePlan=z.infer<typeof savedExperienceSchema>;
+export function experienceOf(scene: Pick<Scene, 'settings'>): SavedExperiencePlan | null {
     const value = scene.settings[EXPERIENCE_KEY];
     return value == null ? null : savedExperienceSchema.parse(value);
 }
-export function newExperience(scene: Pick<Scene, 'bounds'>, profile: ExperiencePlan['profile']): ExperiencePlan {
+export function newExperience(scene: Pick<Scene, 'bounds'>, profile: ExperiencePlan['profile']): SavedExperiencePlan {
     const w = scene.bounds.width / 2, d = scene.bounds.depth / 2;
     return { version: 1, units: 'm', profile, venue: [{ x: -w, z: -d }, { x: w, z: -d }, { x: w, z: d }, { x: -w, z: d }], grid: { origin: { x: 0, z: 0 }, spacing: 1 }, zones: [], routes: [], pointsOfInterest: [], equipment: [], sequence: [] };
 }
@@ -36,5 +44,5 @@ export function routeVenueViolations(plan: ExperiencePlan) {
     }));
 }
 export function validateSavedExperience(raw: unknown, scene: Pick<Scene, 'objects' | 'bounds'>) {
-    return validateExperiencePlan(savedExperienceSchema.parse(raw), scene);
+    const plan=savedExperienceSchema.parse(raw);validateExperiencePlan(plan,scene);return plan;
 }

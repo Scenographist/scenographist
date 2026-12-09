@@ -54,7 +54,7 @@ it('rejects malformed identities/references/bounds atomically and protects stale
         (p: typeof plan) => { p.routes[0].segmentIds = ['missing']; },
         (p: typeof plan) => { p.routes[0].waypointIds![1] = 'arrival'; },
         (p: typeof plan) => { p.routes[0].zoneIds = ['foreign-zone']; },
-        (p: typeof plan) => { delete p.routes[0].segmentIds; },
+        (p: typeof plan) => { Reflect.deleteProperty(p.routes[0],'segmentIds'); },
         (p: typeof plan) => { p.venue![0].x = 1000; },
         (p: typeof plan) => { p.zones[1].id = 'zone-entry'; },
     ]) {

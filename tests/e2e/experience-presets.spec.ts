@@ -38,6 +38,7 @@ test('draws and reloads saved zones and ordered routes; preserves IDs through un
   // Real ground-plane picking on the existing Plan renderer, no DOM callback.
   const viewport=page.getByLabel('Scene viewport',{exact:true}).first();
   await expect(viewport.getByText(/fps/).first()).toBeVisible();
+  expect((await viewport.boundingBox())!.height,'Planning controls must not clip the renderer minimum').toBeGreaterThanOrEqual(200);
   const canvas=viewport.locator('canvas'),box=(await canvas.boundingBox())!;
   // The plan starts north-up, centred, with vertical half-span20*.65=13m.
   for(const [x,z] of [[-6,-2],[-4,2],[4,2],[6,-2]]) {

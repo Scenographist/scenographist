@@ -193,9 +193,9 @@ export function BlockoutWorkspace({
   };
   const empty = elementCount(scene.objects) === 0;
   return (
-    <div className="flex flex-col h-full">
+    <div className={`flex flex-col h-full ${experience.active ? 'overflow-y-auto' : ''}`}>
       {experience.panel}
-      <div className="flex-1 min-h-0 flex">
+      <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
           role="toolbar"
           aria-orientation="vertical"

@@ -25,7 +25,8 @@ portable limits (100 zones, 50 routes, 200 points per route and 1 MB scene size)
 remain. Scene bounds constrain stored geometry; venue crossings are **warnings**,
 so an offending route can be saved, reopened and corrected.
 
-`shared/lens/experience/saved.ts` exposes `EXPERIENCE_KEY`, `savedExperienceSchema`,
+`shared/lens/experience/saved.ts` exports the concrete `SavedExperiencePlan` type
+(venue and all route ID arrays required), `EXPERIENCE_KEY`, `savedExperienceSchema`,
 `experienceOf(scene)`, `newExperience(scene, profile)`, `experienceOp(plan|null)`,
 `validateSavedExperience` and `routeVenueViolations`. The latter returns
 `{routeId, segmentId, segmentIndex}` and uses shared `segmentZones` interval
