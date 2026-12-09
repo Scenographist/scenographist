@@ -256,7 +256,7 @@ for (const width of [320, 390]) {
   });
 
   for (const input of ["touch", "pen", "mouse"] as const) {
-    test(`Draw ${input} enables Generate Vector from the same stroke at ${width}px`, async ({ page }) => {
+    test(`Draw ${input} enables Generate Vector and retains the same stroke on rotation at ${width}px`, async ({ page }) => {
       await openDraw(page, width);
       const cdp = await page.context().newCDPSession(page);
       await stroke(page, cdp, input);
@@ -271,6 +271,13 @@ for (const width of [320, 390]) {
       }, path[4])).toBe(true);
       const events = await page.evaluate(() => (window as any).drawEvents);
       expect(events.some((e: any) => e.type === "pointermove" && e.pointerType === input && e.trusted && e.captured)).toBe(true);
+      const before = await pixels(page);
+      await page.setViewportSize({ width: 844, height: width });
+      await expectFits(page);
+      await expectSameGeometry(page, before);
+      await page.setViewportSize({ width, height: 844 });
+      await expectFits(page);
+      await expectSameGeometry(page, before);
       await tapControl(page, cdp, "button-undo");
       await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
       expect((await pixels(page)).ink).toBe(0);

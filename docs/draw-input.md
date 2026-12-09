@@ -45,7 +45,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 
 | Criterion | Browser evidence |
 | --- | --- |
-| Same stroke enables Generate Vector | Identical nine-point/eight-move route via trusted touch/pen/mouse at both widths; visible ink at a known buffer coordinate and captured movement |
+| Same stroke enables Generate Vector | Identical nine-point/eight-move route via trusted touch/pen/mouse at both widths; visible ink at a known buffer coordinate, captured movement and rotation to landscape and back |
 | Board fits | Positive canvas bounds inside the viewport, actual CSS width equals the configured viewport and no horizontal document overflow; repeat after rotation and return |
 | Touch edges and undo/redo | Captured strokes extend beyond all four edges; edge pixels contain ink; touch undo/redo works after rotation |
 | Resize/rotation retention | Buffer dimensions and native drawing commands/coordinates/styles stay identical; rendered ink remains; line/rectangle/circle/eraser history replays |
@@ -53,7 +53,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 | Additional contacts | A second touch and release cannot draw a palm path, finish the primary stroke or add another undo action |
 | Independent driver | The same canvas-local gesture policy on a plain captured canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
 
-The current mobile fixture passes **16 local cases (35.4 s)** in bundled Chrome
+The current mobile fixture passes **16 local cases (36.2 s)** in bundled Chrome
 159.0.8154.6 under Node 22.23.4. The unchanged application code passes all
 **434 client tests**. Four TypeScript targets, production build, four privacy
 checks and three security smoke tests passed during implementation; exact final
@@ -76,7 +76,8 @@ React or shared controls. The regression asserts trusted touch-start default
 prevention on the real canvas and its absence on toolbar controls, then requires
 trusted touch down/up/click and the actual undo/redo pixel/history result. No
 button workaround, DOM click, mouse fallback, retry or timeout increase is used.
-On local Chromium the guard removes the observed native fling sequence. Linux
+The Linux focused job at `33e875a` passes all sixteen cases with this guard.
+Local Chromium also no longer shows the observed native fling sequence. Exact-head
 and full-suite evidence is recorded in the PR/issue after each exact-head run;
 no physical-device cause is inferred from these emulation results.
 
