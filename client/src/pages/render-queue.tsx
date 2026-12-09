@@ -679,7 +679,7 @@ export default function RenderQueue() {
   const emptyState = (
     <div className="border rounded-md p-6 text-sm text-muted-foreground space-y-2">
       <p>No jobs yet. Dress a blockout in the Studio to queue one job per object.</p>
-      <Link href="/dashboard" className="underline">Go to the dashboard</Link>
+      <Link href="/dashboard" className="inline-block py-1 underline">Go to the dashboard</Link>
     </div>
   );
   const filteredEmpty = (
