@@ -74,4 +74,4 @@ The candidate's example rows (DXF survey import, IFC fabricator handoff, OSC cue
 
 Versioning rules: adding an optional field stays in v1. Changing or removing a field's meaning needs `connect/v2`.
 
-Speckle is now listed under **Venue input**, coming in, to match #143's read-only import. It was previously listed as an outbound handoff.
+Speckle is now listed under **Venue input**, coming in, to match #143's read-only import. It was previously listed as an outbound handoff. Its offline boundary on this contract (version-pinned preview, units, axis, origin offset and source ids) is in `docs/speckle-import.md`; the connector stays not available.
