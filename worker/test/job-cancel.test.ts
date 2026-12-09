@@ -2,6 +2,7 @@
 // the queue consumer skipping cancelled work, no credits for work that never
 // started, and the blocked/interrupted/cancelled statuses with reasons.
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import app from "../index";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { registerUser, requestAs, resetDatabase, json, type TestUser } from "./helpers";
 import { ensureDressColumns, insertJobRow } from "./fixtures/dress-columns";
@@ -44,6 +45,18 @@ describe("cancel route", () => {
     expect(second.status).toBe(200);
     expect(await second.json()).toEqual(job);
     expect(await row("j-queued")).toEqual(stored);
+  });
+  it("is rate limited by RL_GENERATION and leaves the job untouched when refused", async () => {
+    const refused = { limit: async () => ({ success: false }) };
+    const res = await app.fetch(
+      new Request("https://example.com/api/jobs/j-queued/cancel", {
+        method: "POST",
+        headers: { Cookie: owner.cookie, "cf-connecting-ip": "198.51.100.41" },
+      }),
+      { ...env, RL_GENERATION: refused } as typeof env,
+    );
+    expect(res.status).toBe(429);
+    expect(await row("j-queued")).toMatchObject({ status: "queued", cost_credits: 20 });
   });
   it("uses a default reason when none is given", async () => {
     const res = await cancel(owner, "j-queued");

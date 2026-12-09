@@ -228,7 +228,7 @@ export function createJobRoutes(services: JobServices = {}) {
    * job. Another user's job is 404; a finished job is 409; a second cancel
    * answers with the same cancelled state.
    */
-  jobs.post("/api/jobs/:id/cancel", async (c) => {
+  jobs.post("/api/jobs/:id/cancel", rateLimit("RL_GENERATION"), async (c) => {
     let body: unknown = {};
     const text = await c.req.text();
     if (text.trim()) {

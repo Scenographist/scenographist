@@ -101,7 +101,7 @@ Endpoints:
 | `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
 | `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
 | `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs. |
-| `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. |
+| `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. Rate limited with `RL_GENERATION`, like the other job mutations. |
 | `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
 
 The flat job list (`GET /api/generate/jobs`) now includes `sceneId` and
@@ -130,7 +130,9 @@ those three statuses, so other rows answer exactly as before.
   the provider accepted it after the cancel, the consumer records
   `provider_job_id` on the cancelled row for reconciliation and asks the
   provider to stop the task, best effort. Whether the provider charges for a
-  stopped task is the provider's.
+  stopped task is the provider's. Because of that, the dashboard usage sum and
+  Dress's `creditsSpent` still count a cancelled job that had already been
+  claimed; reconcile those against the provider's invoices.
 - Nothing in this change sets `blocked` or `interrupted` yet; the queue
   filters, labels (warning intent), reasons and retry rules are ready for the
   code paths that will.
