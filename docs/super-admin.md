@@ -40,6 +40,11 @@ Consequences worth knowing:
 - MCP bearer tokens and review-link tokens cannot reach `/api/admin/*`. Their
   authenticators run only on `/api/mcp` and `/api/review/`, and the admin check
   additionally requires the session-only marker those credentials never set.
+  A request that carries any `Authorization` header is refused (403) even
+  with a valid admin cookie.
+- Authentication is chosen from the same canonical, percent-decoded path Hono
+  routes on (`c.req.path`), so `/api/%61dmin/...` is the admin path to the
+  authenticator as well as to the router.
 - `GET /api/auth/user` returns `isSuperAdmin`, true only for a session that
   passes the check above. It is a display hint for the client; the server
   never trusts it.
@@ -62,6 +67,21 @@ behalf, so every `/api/admin/*` request other than `GET` and `HEAD` must also:
 This guard (`requireSameOriginJson`) runs before the super admin check, so a
 forged request never reaches the grant code and leaves no audit row.
 
+### Privileged identities are not exposed
+
+Any account that has ever held a grant (active or revoked) is a privileged
+identity. Its address, first and last name and avatar are replaced by `null`
+in every account and MCP context: `GET /api/auth/user`, the password login
+response, and the `user` the session and MCP bearer authenticators put on the
+request. This holds for every credential of the account (Google, password, X,
+MCP token), not only an admin session. Code that reads `c.get("user")` for
+such an account therefore sees no address: billing receives `email: null` for
+it, and Stripe checkout is started without a prefilled `customer_email`
+(`worker/services/stripe.ts` sends one only when an address is present), so
+the operator types an address into Stripe's own form. Take author metadata (`GET
+/api/scenes/:id/takes`, `GET /api/takes/:id`) shows the neutral label
+`Operator` instead of the name or address. Ordinary accounts are unchanged.
+
 ## Bootstrap: the first operator
 
 No grant exists on a new deployment, and only an admin can grant. The first
@@ -71,7 +91,15 @@ grant is created by the Google callback, once, when **all** of these are true:
 - Google reports the signing-in address as verified (`email_verified`);
 - the SHA-256 of that address (trimmed, lowercased) equals the secret, compared
   in constant time;
-- `admin_grants` has never held a row, active or revoked.
+- `admin_grants` has never held a row, active or revoked. The insert is
+  conditional on that, and a database trigger (`admin_grants_bootstrap_once`)
+  refuses any grant without an issuer once any row exists, so neither a code
+  path nor a hand-written statement can bootstrap twice.
+
+Google's userinfo answer is validated, not cast: `sub` must be 1 to 255
+printable ASCII characters, or the sign-in fails. `email_verified` counts only
+when it is the boolean `true`; a string `"true"` neither bootstraps nor links
+an existing account by address.
 
 The grant is bound to that user id and Google subject and audited as
 `admin.bootstrap`. Password registration, password login and X sign-in never
@@ -139,7 +167,17 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
   (`users.google_id = admin_grants.google_sub`); an active grant whose user
   has since changed Google identity cannot open an admin session and does not
   count. The check is part of the UPDATE, so two admins revoking each other at
-  once cannot leave none.
+  once cannot leave none, and a database trigger enforces the same rule for
+  any writer.
+- The actor's own authority is checked again **inside** each grant and revoke
+  statement: the actor must still hold a usable grant bound to the Google
+  subject their session was authenticated as. An actor revoked after
+  `requireSuperAdmin` let their request in, but before the write, is refused
+  with 403 and the attempt is audited as `refused`; nothing changes. The
+  actor's authority is decided before anything about the target, so such a
+  request gets 403 also when the target does not exist, has no Google
+  identity, already holds a grant or holds none to revoke (instead of the
+  400, 409 or 404 an authorized actor would get).
 - `reason` is required, trimmed, 1 to 500 characters, and must not contain
   an email address: text with an `@` followed by a domain name (for example
   `name@example.test`, or `@ example.test`) is refused with 400 and nothing is
@@ -149,6 +187,42 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
+
+### Invariants the database enforces
+
+Migration `0013_admin.sql` installs these triggers on `admin_grants`, so they
+hold for every writer, not only the Worker:
+
+| Trigger | Refuses |
+| --- | --- |
+| `admin_grants_no_delete` | any `DELETE`: grant history is permanent |
+| `admin_grants_no_replace_id` | an insert reusing an existing grant id, so `INSERT OR REPLACE` (or an upsert) cannot overwrite or un-revoke a grant |
+| `admin_grants_one_active` | an active grant for a user who already holds one, before the partial unique index could let `INSERT OR REPLACE` delete the existing row (its message contains `UNIQUE`, which the API answers 409) |
+| `admin_grants_bootstrap_once` | a grant with no issuer (`granted_by IS NULL`) once any grant, active or revoked, exists |
+| `admin_grants_subject` | a grant whose `google_sub` is not the user's current `users.google_id` |
+| `admin_grants_issuer` | a grant issued by a user who holds no usable grant |
+| `admin_grants_revoke_only` | any update other than one revocation with revoker and a 1-500 character reason; un-revoking; changing an original column |
+| `admin_grants_revoker` | a revocation by a user who holds no usable grant |
+| `admin_grants_last_usable` | revoking the last usable grant |
+
+Column checks require `google_sub` of 1 to 255 characters and a trimmed
+`reason` of 1 to 500. `user_id`, `granted_by` and `revoked_by` reference
+`users` with `ON DELETE RESTRICT`, so an account named in grant history
+cannot be deleted.
+
+`INSERT OR REPLACE` resolves a conflict by deleting the existing row, and
+SQLite fires no delete trigger for that (`recursive_triggers` is off), so
+`admin_grants_no_delete` and `admin_grants_revoke_only` alone would not stop
+it. The two insert triggers above refuse the insert before any conflict
+resolution runs, the same way `admin_audit_no_replace` guards the audit trail.
+
+**Assumption: `users.google_id` of a grant holder does not change.** "Usable"
+compares the grant's subject with the user's current `google_id`, and no
+trigger guards that column, so a statement that changes it can leave no usable
+grant even though `admin_grants_last_usable` holds. The Worker's only write
+to `google_id` is the Google link, which sets it only `WHERE google_id IS
+NULL`, so no application path does this. A hand-written change to an admin's
+`google_id` is exactly the situation the recovery procedure below repairs.
 
 ### Recovery if no usable admin remains
 
@@ -165,23 +239,44 @@ to the target's D1 database restores access by hand:
      --command "SELECT id, google_id FROM users WHERE id = '<user-id>'"
    ```
 
-2. Revoke any stale active grant for that user, then insert a grant bound to
-   the current subject and an audit row saying why, in one command. Then
-   check that both the grant and the audit row exist (`SELECT` them by user
-   id) before going on:
+2. The database triggers refuse exactly this change (a second grant with no
+   issuer, a revocation by someone with no usable grant, revoking the last
+   usable grant), so recovery lifts those three triggers for one command and
+   reinstalls them in the same command. Revoke any stale active grant for
+   that user (recorded as revoked by the user themself), insert a grant bound
+   to the current subject and an audit row saying why. Replace the final
+   comment with the three `CREATE TRIGGER admin_grants_bootstrap_once`,
+   `admin_grants_revoker` and `admin_grants_last_usable` statements copied
+   verbatim from `migrations/0013_admin.sql`:
 
    ```sh
    npx wrangler d1 execute DB --remote --env <environment> --config wrangler.toml --command "
+     DROP TRIGGER admin_grants_bootstrap_once;
+     DROP TRIGGER admin_grants_revoker;
+     DROP TRIGGER admin_grants_last_usable;
      UPDATE admin_grants SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-            revoke_reason = 'manual recovery' WHERE user_id = '<user-id>' AND revoked_at IS NULL;
+            revoked_by = user_id, revoke_reason = 'manual recovery'
+      WHERE user_id = '<user-id>' AND revoked_at IS NULL;
      INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
        SELECT lower(hex(randomblob(16))), id, google_id, NULL,
               strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'manual recovery: <ticket reference>'
          FROM users WHERE id = '<user-id>' AND google_id IS NOT NULL;
      INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome)
        VALUES (lower(hex(randomblob(16))), strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL,
-               'admin.grant', '<user-id>', 'manual recovery: <ticket reference>', 'success');"
+               'admin.grant', '<user-id>', 'manual recovery: <ticket reference>', 'success');
+     -- the three CREATE TRIGGER statements from migrations/0013_admin.sql"
    ```
+
+   Then check that the grant and the audit row exist (`SELECT` them by user
+   id) and that all nine triggers are back before going on:
+
+   ```sh
+   npx wrangler d1 execute DB --remote --env <environment> --config wrangler.toml \
+     --command "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'admin_grants_%'"
+   ```
+
+   `worker/test/admin.test.ts` runs these statements against the local
+   migration and checks the triggers enforce again afterwards.
 
 3. The user signs in with Google again and checks `GET /api/admin/overview`
    is 200; then `GET /api/admin/audit` shows the manual row.
@@ -198,13 +293,14 @@ address or a name, in the command, the reason or the ticket.
 - Append-only. No code updates or deletes rows, and database triggers abort
   any `UPDATE`, `DELETE` or `INSERT OR REPLACE` on the table.
 - Every privilege change and its audit row are written in one D1 batch (one
-  transaction): grant, revoke and bootstrap. For revoke and bootstrap, whose
-  change is conditional, the audit insert is itself conditional on the change
-  (`INSERT ... SELECT ... WHERE changes() > 0`), so a refused change writes no
-  success row, and a failing audit insert rolls the change back.
-- Refused grant or revoke attempts (unknown target, duplicate, last grant) are
-  recorded with outcome `refused`. Requests rejected as malformed (no reason)
-  are not.
+  transaction): grant, revoke and bootstrap. Each change is conditional
+  (bootstrap on no history, grant and revoke on the actor's authority), and
+  the audit insert is itself conditional on the change (`INSERT ... SELECT
+  ... WHERE changes() > 0`), so a refused change writes no success row, and a
+  failing audit insert rolls the change back.
+- Refused grant or revoke attempts (unknown target, duplicate, last grant,
+  actor no longer authorized) are recorded with outcome `refused`. Requests
+  rejected as malformed (no reason) are not.
 - A denied attempt records the method and route pattern, never the concrete
   path. Denied attempts by signed-in users are recorded at most **once per
   user per minute**, so a refused caller cannot flood the trail. The check and
@@ -346,6 +442,94 @@ token labels or hashes, provider job ids, error text, or secret values. Grants
 and audit rows identify people by user id only.
 `worker/test/admin.test.ts` seeds recognisable private strings into every one
 of those places and asserts that none appears in any admin response.
+
+## Ported from #165
+
+PR #165 (`codex/s03-126-admin-grants`) implemented the same issue in parallel
+and is closed in favour of this one. Its safeguards that this implementation
+lacked were ported, keeping this schema and API (`0013_admin.sql`,
+`google_sub`, revoke by user id, `{grant}` responses), which the console, the
+overview, the e2e suite and the #127 follow-up depend on. The migration had not
+been deployed anywhere, so it was edited in place.
+
+Ported:
+
+- **Database triggers on `admin_grants`** (see "Invariants the database
+  enforces"): bootstrap only while no grant has ever existed; grant subject
+  must equal the user's `google_id`; issuer and revoker must hold a usable
+  grant; a revocation is one-way and every original column is immutable;
+  the last usable grant cannot be revoked; no `DELETE`. Also the column checks
+  (subject length, reason length) and `ON DELETE RESTRICT` user references.
+  #165's last-admin trigger counted active grants; here it counts *usable*
+  grants, matching this implementation's stricter API rule.
+- **Actor authority rechecked inside each mutation**, bound to the session's
+  Google subject, so a revoked actor's in-flight request cannot grant or
+  revoke. #165 answered such a request 409; here it is 403 (`refused` in the
+  audit), the status the gate itself would have given.
+- **Redaction of privileged profile data** in account and MCP contexts, and the
+  neutral `Operator` take author.
+- **Refusing an admin cookie that arrives with an `Authorization` header.**
+- **Canonical path for authenticator selection** (`c.req.path`).
+- **Validated Google profile**: well-formed `sub`, boolean-only
+  `email_verified`, now also for linking by address. Two differences from
+  #165, both safe because unverified data is never trusted: #165 rejected the
+  whole profile when `email` was not a valid address (`z.string().email()`)
+  or `email_verified` was not a boolean; here `email` is any string and a
+  non-boolean `email_verified` counts as unverified, so such a sign-in still
+  works as an ordinary one but never bootstraps or links by address.
+- **Bootstrap secret kept out of local processes**: `scripts/deployment/local.ts`
+  already strips every `SECRET_NAMES` entry, which includes
+  `SUPER_ADMIN_BOOTSTRAP_SHA256`; `local.test.ts` now pins it, and
+  `scripts/e2e-server.mjs` drops it from the local e2e Worker's environment.
+- **Tests**, adapted: database invariants, the manual recovery procedure, an
+  actor revoked mid-request, concurrent cross- and self-revocation, concurrent
+  duplicate grants, `Authorization` header refusal, encoded admin paths,
+  strict Google profile parsing, and redaction across account, MCP and take
+  responses including after revocation.
+
+Deliberately not ported:
+
+- **Audit rows written by `AFTER INSERT` / `AFTER UPDATE` triggers on
+  `admin_grants`** (#165's `admin_grant_audit` and `admin_revoke_audit`). In
+  #165 every grant, bootstrap or revocation row write produced its success
+  audit row in the same statement, for any writer. Here the success row is
+  written by the Worker in the same batch, conditional on the change
+  (`changes() > 0`), so it is atomic for every application path, but a
+  hand-written grant or revocation writes no audit row by itself. The one
+  hand-written change the runbook allows, the manual recovery, inserts its
+  audit row explicitly in the same command. Trigger-written rows would need
+  the request's actor, reason and correlation id stored on the grant row
+  (#165's extra columns), which this schema and API do not carry.
+- **Per-mutation request ids** (#165's `grant_request_id` / `revoke_request_id`,
+  `UNIQUE`, with the audit row's id equal to the request id). In #165 they
+  deduplicated the middleware's audit row against the trigger's success row
+  and let a response lost after commit be traced to its row. Here the partial
+  unique index and the one-way revoke already stop a duplicated state change,
+  no middleware row duplicates the success row, and a mutation is correlated
+  through the audit row's `correlation_id`, which is not unique per mutation.
+
+- **Missing `Origin` allowed.** #165 accepted an unsafe request with no
+  `Origin`; this implementation requires `Origin` and a JSON content type, which
+  is stricter and stays.
+- **An audit row for every admin request**, reads and unknown routes included,
+  with a per-request id. This implementation does not audit reads and records
+  denials at most once per user per minute, so a refused caller cannot flood
+  the trail; the console and its tests depend on that.
+- **A `refused` bootstrap row on every matching sign-in after the first.** Once
+  any grant exists the trigger makes a match inert; the secret is removed after
+  provisioning, and a row per routine operator sign-in would only add noise.
+- **Bootstrap failure failing the sign-in (503).** Here a failed bootstrap
+  attempt leaves the sign-in working and creates no grant (tested); retrying
+  the sign-in retries the bootstrap.
+- **Requiring `email_verified` on every admin session.** Authority binds to
+  Google's immutable `sub`, which a session records; verification matters only
+  where an address is trusted (bootstrap and linking), and both require it.
+  Carrying it would add a session column the #127 follow-up does not expect.
+- **#165's schema and endpoints** (`auth_context` JSON column, grant ids in
+  revoke paths, `/api/admin/session`, `ADMIN_BOOTSTRAP_EMAIL_SHA256`), which
+  would break the console and the overview.
+- **A Workers AI stub in `worker/test/setup.ts`.** Unrelated to admin
+  authorization; the test pool already runs with `remoteBindings: false`.
 
 ## Release and rollback
 

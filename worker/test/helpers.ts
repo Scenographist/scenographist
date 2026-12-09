@@ -11,36 +11,46 @@ import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
 import { flushTelemetry } from "../middleware/telemetry";
 
 /**
- * admin_audit is append-only in every environment: migration 0013 installs
- * triggers that abort UPDATE and DELETE. A test reset is the one legitimate
- * reason to empty it, so the reset drops the delete trigger, clears the table
- * and reinstalls the trigger from the migration's own SQL (read from the
- * TEST_MIGRATIONS binding, so the definition is never copied here). Tests
- * therefore always run with the same triggers production has.
+ * admin_audit is append-only and admin_grants history is permanent in every
+ * environment: migration 0013 installs triggers that abort deleting either. A
+ * test reset is the one legitimate reason to empty them, so the reset drops
+ * the delete triggers, clears both tables and reinstalls the triggers from the
+ * migration's own SQL (read from the TEST_MIGRATIONS binding, so the
+ * definitions are never copied here). Tests therefore always run with the
+ * same triggers production has.
  */
-async function resetAdminAudit(): Promise<void> {
+export function migrationTrigger(name: string): string {
   const trigger = (env.TEST_MIGRATIONS ?? [])
     .flatMap((migration) => migration.queries)
-    .find((query) => /CREATE TRIGGER admin_audit_no_delete\b/.test(query));
-  if (!trigger) throw new Error("admin_audit_no_delete trigger not found in migrations");
-  await env.DB.batch([
-    env.DB.prepare("DROP TRIGGER IF EXISTS admin_audit_no_delete"),
-    env.DB.prepare("DELETE FROM admin_audit"),
-    env.DB.prepare(trigger),
-  ]);
+    .find((query) => new RegExp(`CREATE TRIGGER ${name}\\b`).test(query));
+  if (!trigger) throw new Error(`${name} trigger not found in migrations`);
+  return trigger;
+}
+
+async function resetAdminTables(): Promise<void> {
+  const guards: [table: string, trigger: string][] = [
+    ["admin_audit", "admin_audit_no_delete"],
+    ["admin_grants", "admin_grants_no_delete"],
+  ];
+  await env.DB.batch(
+    guards.flatMap(([table, trigger]) => [
+      env.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`),
+      env.DB.prepare(`DELETE FROM ${table}`),
+      env.DB.prepare(migrationTrigger(trigger)),
+    ]),
+  );
 }
 
 /** Clear all data between tests. Order respects foreign keys. */
 export async function resetDatabase(): Promise<void> {
   // Telemetry writes run after their response; let them land before clearing.
   await flushTelemetry();
-  await resetAdminAudit();
+  await resetAdminTables();
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
   const tables = [
     "request_rollups",
     "request_errors",
     "auth_events",
-    "admin_grants",
     "review_decisions",
     "review_comments",
     "review_viewpoints",
@@ -179,15 +189,19 @@ export async function googleSessionFor(user: TestUser, googleSub: string): Promi
 }
 
 /**
- * Make a user a super admin, standing in for the bootstrap: links the Google
- * identity, inserts an active grant bound to it and returns a
- * Google-authenticated session. No audit row is written.
+ * Make a user a super admin: links the Google identity, inserts an active
+ * grant bound to it and returns a Google-authenticated session. No audit row
+ * is written. The first fixture stands in for the bootstrap (granted_by
+ * NULL); later ones are issued by an existing usable grant, because the
+ * migration's triggers allow only one bootstrap and only usable issuers.
  */
 export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise<TestUser> {
   const session = await googleSessionFor(user, googleSub);
   await env.DB.prepare(
     `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
-     VALUES (?, ?, ?, NULL, ?, 'test fixture')`,
+     VALUES (?, ?, ?, (SELECT g.user_id FROM admin_grants g JOIN users u ON u.id = g.user_id
+                        WHERE g.revoked_at IS NULL AND u.google_id = g.google_sub LIMIT 1),
+             ?, 'test fixture')`,
   )
     .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
     .run();

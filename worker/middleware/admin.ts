@@ -43,7 +43,11 @@ export const requireSuperAdmin = createMiddleware<AppEnv>(async (c, next) => {
   const userId = c.get("userId");
   if (!userId) throw unauthorized();
 
+  // A request that also presents an Authorization header is refused even
+  // with a valid admin cookie (ported from #165): an admin session is never
+  // combined with another credential.
   const allowed =
+    !c.req.header("Authorization") &&
     !c.get("apiToken") &&
     !c.get("review") &&
     (await isSuperAdminSession(c.env, userId, c.get("sessionAuth")));
