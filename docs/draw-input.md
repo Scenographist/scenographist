@@ -26,9 +26,9 @@ submitted. Screenshots and traces are off.
 The final fixture uses the supported full Chromium new-headless channel and
 explicitly emulates a phone with touch and 2× device scale.
 It verifies actual CSS viewport widths, excluding a scaled desktop false pass.
-Stroke samples arrive on rendered frames; controls use standard Playwright
-native touch taps. Stroke injection uses the same default primary contact as
-Playwright taps, with a separate secondary contact for the multi-touch case. Control assertions require trusted touch down/up, a trusted
+Stroke samples arrive on rendered frames; controls use the same raw CDP touch-input session as the stroke. The default
+primary contact remains consistent, with a separate secondary contact for the
+multi-touch case. Control assertions require trusted touch down/up, a trusted
 click and the original history/pixel result. No DOM click, mouse fallback,
 retry, target-area change or timeout increase is used.
 
@@ -45,7 +45,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 | Additional contacts | A second touch and release cannot draw a palm path, finish the primary stroke or add another undo action |
 | Independent driver | A captured stroke on a plain canvas followed by a plain-button touch tap emits trusted down/up/click without Draw, React or shared controls |
 
-The current mobile fixture passes **16 local cases (29.4 s)** in bundled Chrome
+The current mobile fixture passes **16 local cases (45.6 s)** in bundled Chrome
 159.0.8154.6 under Node 22.23.4. The unchanged application code passes all
 **434 client tests**. Four TypeScript targets, production build, four privacy
 checks and three security smoke tests passed during implementation; exact final
@@ -63,14 +63,24 @@ but desktop-touch emulation exposed different Linux activation behavior:
 | `26af0fa` | 57 passed / five new failures / three skips, 8.9 min | Trusted down/up reached Undo; no click emitted. Removing redundant pointer-down default cancellation did not establish a fix for this fixture issue |
 | `9ebacdc` | 49 passed / thirteen new failures / three skips, 13.5 min | The experimental CDP tap gesture did not reliably emit clicks and was removed |
 | `f8111a6` | 57 passed / six new failures / three skips, 11.7 min | A plain captured canvas and plain button reproduced missing click delivery without Draw or React |
+| `9e8f6c5` | 57 passed / six new failures / three skips, 11.6 min | Full Chromium also reproduced the independent failure; runtime selection alone did not resolve it |
 
 None of those runs is green. All 47 existing executed browser cases and eight
 other checks passed in each run, including 825 Worker / 434 client tests. The
 final driver uses full Chromium (`channel: "chromium"`), explicit mobile
-emulation, standard native taps and an independent activation control, retaining
-all original touch/history checks. The minimal headless-shell failure is not
-reported as an application-history defect or a successful acceptance check.
+emulation, one raw CDP touch-input session for strokes and taps, and an
+independent activation control, retaining
+all original touch/history checks. Neither runtime failure is reported as an application-history defect or a
+successful acceptance check. One raw CDP session now delivers both strokes and
+control taps; all trusted-event/history assertions remain. This is a driver
+consistency change, not an application undo-handler workaround.
 No particular physical-device cause is inferred from these emulation results.
+
+The path-scoped `Draw input` workflow runs the same sixteen cases in isolation
+and uses the GitHub reporter for bounded failure annotations. The original
+full Studio workflow retains every case for integration coverage. Both publish
+only the existing scalar diagnostic summary as a failed-run artifact; no raw
+reports, screenshots or traces are uploaded.
 
 Rotation compares native geometry/style equality and independent ink bounds
 within two buffer pixels. Whole-bitmap hashes changed during resize/readback

@@ -1,0 +1,51 @@
+name: Draw input
+on:
+  pull_request:
+    paths:
+      - client/src/pages/draw.tsx
+      - tests/e2e/draw-pointers.spec.ts
+      - package.json
+      - package-lock.json
+      - playwright.config.ts
+      - scripts/e2e-server.mjs
+      - .github/workflows/draw-input.yml
+  push:
+    branches: [main]
+    paths:
+      - client/src/pages/draw.tsx
+      - tests/e2e/draw-pointers.spec.ts
+      - package.json
+      - package-lock.json
+      - playwright.config.ts
+      - scripts/e2e-server.mjs
+      - .github/workflows/draw-input.yml
+permissions:
+  contents: read
+concurrency:
+  group: draw-input-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  draw-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # The full Studio job still executes these cases for integration coverage.
+      # This isolated job distinguishes input-driver failures from Draw itself.
+      - run: npm run test:e2e -- tests/e2e/draw-pointers.spec.ts --reporter=list,json,github
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/results.json
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: draw-input-results
+          path: test-results/public-summary.json
+          retention-days: 7
