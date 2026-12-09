@@ -1,0 +1,3 @@
+# Independent GLB parser for scripts/receiving/check_publication.py (#145),
+# the same pin as scripts/export-validate-requirements.txt.
+pygltflib==1.16.5
