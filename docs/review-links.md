@@ -84,8 +84,29 @@ Reviewers pick a stop with the "Journey stop to comment on" list
 (`client/src/components/review/stop-comment.tsx`); the owner's review
 section shows "Stop 2 · Immersive room / Exit · now stop 3".
 
-Still open for #138: moving the reviewer's viewport to a journey stop and
-comparing the revised take there, which waits on the #149 Review artboards.
+Every thread also carries `takeId`, the take its link pinned. Each `stop` carries
+`sourceTake` and `latestTake` as `{ id, number, revision }`, where `revision` is
+the take's scene revision. `stopFocusTarget(stop)` (`shared/review-stops.ts`)
+is the pure answer for "compare with the revised take":
+
+| `state` | Meaning | `revised` |
+| --- | --- | --- |
+| `current` | The comment's take is the latest take | null: focus the stop in the source take |
+| `same` | A newer take has the stop at the same number | `{ take, number }` |
+| `moved` | A newer take has it at another number or route | `{ take, number }` |
+| `removed` | The newer take dropped it | null: only the archived source take shows it |
+
+`source` always keeps the archived take, number and zone, so a removed stop
+never loses its context. The comparison is the source take against the latest
+take, not take by take: a stop that moved and later moved back reads `same`.
+
+Handoff join key (S02's installer sheet, `visitorRouteCsv`): `(sourceTake.id,
+stopId)` names the row the comment was made against, and `(latestTake.id,
+stopId)` names the current row. A removed stop has no current row.
+
+Still open for #138: the reviewer interaction itself, moving the viewport and
+focus to the stop in the source and revised takes. It waits on owner sign-off
+of the #149 Review and installation frames (`149.RI.*.revised-stop`).
 
 ## Stops
 

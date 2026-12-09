@@ -29,7 +29,7 @@
  * routes read provenance from the snapshot; they never compute or accept it.
  * Nothing here creates a generation job or calls a model.
  */
-import { carryStop, reviewStops } from "../../shared/review-stops";
+import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env, ReviewContext } from "../env";
@@ -139,6 +139,8 @@ export interface CommentRow {
   anchor_z: number | null;
   pin_number: number | null;
   parent_id: string | null;
+  /** The take the comment's link pinned when it was written. */
+  take_id?: string | null;
   /** #138; null for pins made before stops, and for replies. */
   stop_id?: string | null;
   author_name: string;
@@ -181,7 +183,16 @@ export function objectChanged(a: SceneObject | undefined, b: SceneObject | undef
   return pick(a) !== pick(b);
 }
 
-export function threadsFor(rows: CommentRow[], snapshot: Scene | null, latest: Scene | null) {
+/** The take metadata threads name; null for a missing take. */
+const takeRef = (t: { id: string; number: number; scene_revision: number } | null): TakeRef | null =>
+  t ? { id: t.id, number: t.number, revision: t.scene_revision } : null;
+
+export function threadsFor(
+  rows: CommentRow[],
+  snapshot: Scene | null,
+  latest: Scene | null,
+  takes: { source?: TakeRef | null; latest?: TakeRef | null } = {},
+) {
   const before = new Map(snapshot?.objects.map((o) => [o.id, o]));
   const after = new Map(latest?.objects.map((o) => [o.id, o]));
   const top = rows.filter((r) => !r.parent_id);
@@ -192,7 +203,9 @@ export function threadsFor(rows: CommentRow[], snapshot: Scene | null, latest: S
     objectId: r.object_id,
     anchor: r.anchor_x === null ? null : { x: r.anchor_x, y: r.anchor_y, z: r.anchor_z },
     stopId: r.stop_id ?? null,
-    stop: r.stop_id ? carryStop(r.stop_id, snapshot, latest) : null,
+    /** #138: the take the comment was made on. */
+    takeId: r.take_id ?? null,
+    stop: r.stop_id ? carryStop(r.stop_id, snapshot, latest, takes) : null,
     authorName: r.author_name,
     body: r.body,
     resolvedAt: r.resolved_at,
@@ -493,7 +506,8 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
 review.get("/api/scenes/:id/review", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
-  const latest = (await latestTake(c.env, userId, row.id))?.scene ?? null;
+  const latestRow = await latestTake(c.env, userId, row.id);
+  const latest = latestRow?.scene ?? null;
   const { results: links } = await c.env.DB.prepare(
     "SELECT * FROM review_links WHERE scene_id = ? AND user_id = ?",
   )
@@ -513,13 +527,13 @@ review.get("/api/scenes/:id/review", async (c) => {
     decisions: decisions.map(toDecision),
     threads: (
       await Promise.all(
-        links.map(async (l) =>
-          threadsFor(
-            comments.filter((x) => x.link_id === l.id),
-            (await takeOf(c.env, userId, l.take_id!))?.scene ?? null,
-            latest,
-          ).map((t) => ({ ...t, takeName: l.take_name })),
-        ),
+        links.map(async (l) => {
+          const source = await takeOf(c.env, userId, l.take_id!);
+          return threadsFor(comments.filter((x) => x.link_id === l.id), source?.scene ?? null, latest, {
+            source: takeRef(source),
+            latest: takeRef(latestRow),
+          }).map((t) => ({ ...t, takeName: l.take_name }));
+        }),
       )
     ).flat(),
   });
@@ -599,11 +613,9 @@ async function threadsForLink(env: Env, link: ReviewLinkRow) {
   )
     .bind(link.id)
     .all<CommentRow>();
-  return threadsFor(
-    results,
-    (await linkTake(env, link)).scene,
-    (await latestTake(env, link.user_id, link.scene_id))?.scene ?? null,
-  );
+  const source = await linkTake(env, link),
+    latest = await latestTake(env, link.user_id, link.scene_id);
+  return threadsFor(results, source.scene, latest?.scene ?? null, { source: takeRef(source), latest: takeRef(latest) });
 }
 
 review.get("/api/review/:token/comments", async (c) => {
