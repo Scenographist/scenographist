@@ -58,8 +58,11 @@ function fakeDrive(files: Stored[]) {
   const client: DriveClient = {
     async getFile(id) {
       calls.push(`get:${id}`);
-      const { bytes: _b, ...meta } = find(id);
-      return meta;
+      const { bytes, ...meta } = find(id);
+      // Drive reports a checksum for binary content only, never for Google Docs.
+      if (meta.mimeType.startsWith("application/vnd.google-apps.")) return meta;
+      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return { ...meta, sha256Checksum: digest };
     },
     async download(id) {
       calls.push(`download:${id}`);
@@ -204,6 +207,97 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     expect(draft.brief).toBe("Edited in the other tab");
     expect(draft.references.map((x) => x.ref)).toEqual([r.reference]);
     expect(draft.version).toBe(v1 + 2);
+  });
+
+  it("attaches a new Drive image to a draft whose earlier file was deleted; the old ref stays missing", async () => {
+    const { importFile, drive } = setup();
+    const first = await importFile("synthetic-selected-png-0001");
+    if (!first.ok) throw new Error(first.error);
+    expect((await attachToDraft(projectId, first.reference!, fetcherFor(owner))).kind).toBe("saved");
+    // Deleted through the normal Files route, as a user would.
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" })).status).toBe(204);
+    drive.files[0].headRevisionId = "rev-b";
+    drive.files[0].bytes = pngNamed("selected-b");
+    const second = await importFile("synthetic-selected-png-0001");
+    if (!second.ok) throw new Error(second.error);
+    expect(second.receipt.status).toBe("applied");
+    expect((await attachToDraft(projectId, second.reference!, fetcherFor(owner))).kind).toBe("saved");
+    expect((await readDraft()).references.map((r) => [r.ref, r.status])).toEqual([
+      [first.reference, "missing"],
+      [second.reference, "ready"],
+    ]);
+  });
+
+  it("re-imports the same Drive revision after its project file was deleted", async () => {
+    const { importFile, drive } = setup();
+    const first = await importFile("synthetic-selected-png-0001");
+    if (!first.ok) throw new Error(first.error);
+    await attachToDraft(projectId, first.reference!, fetcherFor(owner));
+    await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" });
+    expect((await readDraft()).references[0].status).toBe("missing");
+
+    // Same revision in Drive: the receipt alone would say "unchanged" and store nothing.
+    const again = await importFile("synthetic-selected-png-0001");
+    if (!again.ok) throw new Error(again.error);
+    expect(again.receipt.status).toBe("applied");
+    expect(again.reference).toEqual(first.reference);
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
+    expect(await fileIds()).toEqual([first.reference!.fileId]);
+    // The draft already names that file id: nothing to rewrite, and it reads ready again.
+    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("already");
+    expect((await readDraft()).references[0].status).toBe("ready");
+  });
+
+  it("keeps the user's own uploads and leaves an unrelated project file alone", async () => {
+    const { importFile } = setup();
+    const asset = await requestAs(owner, "/api/assets", { method: "POST", body: pngNamed("uploaded-asset"), headers: { "Content-Type": "image/png" } });
+    expect(asset.status).toBe(201);
+    const assetRef = { kind: "asset" as const, key: ((await asset.json()) as { key: string }).key };
+    const upload = async (bytes: Uint8Array, type: string, name: string) => {
+      const res = await requestAs(owner, `/api/projects/${projectId}/files`, { method: "POST", body: bytes, headers: { "Content-Type": type, "X-Filename": name } });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    };
+    const uploadedImage = await upload(pngNamed("uploaded-file"), "image/png", "Uploaded sketch.png");
+    const unrelated = await upload(new TextEncoder().encode("%PDF-1.4 synthetic rider"), "application/pdf", "Rider.pdf");
+    const seeded = await requestAs(owner, `/api/projects/${projectId}/brief-draft`, json("PUT", {
+      baseVersion: 0, mutationId: "m_seed_uploads", brief: "Synthetic brief", discipline: "stage",
+      references: [assetRef, { kind: "file", fileId: uploadedImage }], fields: {},
+    }));
+    expect(seeded.status).toBe(201);
+
+    const r = await importFile("synthetic-selected-png-0001");
+    if (!r.ok) throw new Error(r.error);
+    expect((await attachToDraft(projectId, r.reference!, fetcherFor(owner))).kind).toBe("saved");
+    const draft = await readDraft();
+    expect(draft.references.map((x) => [x.ref, x.status])).toEqual([
+      [assetRef, "ready"],
+      [{ kind: "file", fileId: uploadedImage }, "ready"],
+      [r.reference, "ready"],
+    ]);
+    expect(draft.brief).toBe("Synthetic brief");
+    // The unrelated file is still a project file, untouched and not in the draft.
+    expect((await fileIds()).sort()).toEqual([uploadedImage, unrelated, r.reference!.fileId].sort());
+    const listed = (await (await requestAs(owner, `/api/projects/${projectId}/files`)).json()) as { id: string; name: string }[];
+    expect(listed.find((f) => f.id === unrelated)?.name).toBe("Rider.pdf");
+  });
+
+  it("retries a save whose response was lost without adding the reference twice", async () => {
+    const { importFile } = setup();
+    const r = await importFile("synthetic-selected-png-0001");
+    if (!r.ok) throw new Error(r.error);
+    let dropped = 0;
+    const lossy = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const { method, headers, body } = init;
+      const res = await requestAs(owner, String(input), { method, headers, body });
+      // The server applied the first PUT; the browser never saw the answer.
+      if (method === "PUT" && dropped++ === 0) throw new TypeError("Failed to fetch");
+      return res;
+    }) as typeof fetch;
+    expect((await attachToDraft(projectId, r.reference!, lossy)).kind).toBe("saved");
+    const draft = await readDraft();
+    expect(draft.version).toBe(1);
+    expect(draft.references.map((x) => x.ref)).toEqual([r.reference]);
   });
 
   it("never fetches or stores the unselected file in the same folder", async () => {

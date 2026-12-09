@@ -1206,7 +1206,7 @@ describe("operations overview", () => {
     } as TestEnv;
     const overview = await overviewWith(admin, configured);
     const s = overview.sections;
-    expect(overview.contractVersion).toBe(2);
+    expect(overview.contractVersion).toBe(3);
     expect(overview.generatedAt).toBe(new Date(now).toISOString());
     expect(Object.keys(s).sort()).toEqual([...SECTION_NAMES].sort());
     for (const name of SECTION_NAMES) expect(s[name as keyof typeof s].asOf).toBe(new Date(now).toISOString());
@@ -1253,9 +1253,9 @@ describe("operations overview", () => {
         // Retries: two continuations created in the day (the queued one and the
         // succeeded meshy job), one of them still queued; the 40-day-old one
         // is outside the window.
-        { workload: "generation", queued: 2, running: 1, oldestQueuedSeconds: 1200, failedLast24h: 1, succeededLast24h: 2, retriedLast24h: 2, awaitingRetry: 1 },
+        { workload: "generation", queued: 2, running: 1, oldestQueuedSeconds: 1200, failedLast24h: 1, succeededLast24h: 2, blockedLast24h: 0, interruptedLast24h: 0, cancelledLast24h: 0, retriedLast24h: 2, awaitingRetry: 1 },
         // Export retries are queue-message retries, not recorded in D1: null, not 0.
-        { workload: "export", queued: 1, running: 1, oldestQueuedSeconds: 900, failedLast24h: 1, succeededLast24h: 1, retriedLast24h: null, awaitingRetry: null },
+        { workload: "export", queued: 1, running: 1, oldestQueuedSeconds: 900, failedLast24h: 1, succeededLast24h: 1, blockedLast24h: null, interruptedLast24h: null, cancelledLast24h: 0, retriedLast24h: null, awaitingRetry: null },
       ],
     });
 
@@ -1301,6 +1301,7 @@ describe("operations overview", () => {
     expect(s.exports.data).toEqual({
       failedLast24h: 1,
       succeededLast24h: 1,
+      cancelledLast24h: 0,
       queued: 1,
       oldestQueuedSeconds: 900,
       recentFailures: [
@@ -1435,8 +1436,8 @@ describe("operations overview", () => {
     expect(s.queue.status).toBe("degraded");
     expect(s.queue.reason).toBe("oldest queued generation work has waited over 10 minutes");
     expect(s.queue.data.workloads).toEqual([
-      { workload: "generation", queued: 1, running: 0, oldestQueuedSeconds: 720, failedLast24h: 0, succeededLast24h: 2, retriedLast24h: 2, awaitingRetry: 1 },
-      { workload: "export", queued: 1, running: 0, oldestQueuedSeconds: 600, failedLast24h: 1, succeededLast24h: 0, retriedLast24h: null, awaitingRetry: null },
+      { workload: "generation", queued: 1, running: 0, oldestQueuedSeconds: 720, failedLast24h: 0, succeededLast24h: 2, blockedLast24h: 0, interruptedLast24h: 0, cancelledLast24h: 0, retriedLast24h: 2, awaitingRetry: 1 },
+      { workload: "export", queued: 1, running: 0, oldestQueuedSeconds: 600, failedLast24h: 1, succeededLast24h: 0, blockedLast24h: null, interruptedLast24h: null, cancelledLast24h: 0, retriedLast24h: null, awaitingRetry: null },
     ]);
 
     const byId = Object.fromEntries((s.providers.data.providers as any[]).map((p) => [p.id, p]));
@@ -1457,6 +1458,7 @@ describe("operations overview", () => {
     expect(s.exports.data).toEqual({
       failedLast24h: 1,
       succeededLast24h: 0,
+      cancelledLast24h: 0,
       queued: 1,
       oldestQueuedSeconds: 600,
       recentFailures: [

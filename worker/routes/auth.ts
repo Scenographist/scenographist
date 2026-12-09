@@ -130,7 +130,11 @@ auth.get("/api/auth/user", async (c) => {
   const session = await getSession(c);
   if (!session) return c.json({ message: "Not authenticated" }, 401);
   // True only for this session, not for the account: see services/admin/grants.ts.
-  const isSuperAdmin = await isSuperAdminSession(c.env, session.user.id, session.auth);
+  // requireSuperAdmin refuses any request carrying an Authorization header
+  // (bearer tokens never reach the console), so the flag does too: otherwise
+  // it would advertise a console the same request cannot open.
+  const isSuperAdmin =
+    !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
   return c.json({ ...session.user, isSuperAdmin });
 });
 

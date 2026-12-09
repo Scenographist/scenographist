@@ -66,6 +66,9 @@ function fakeSink() {
       attached.push({ name: input.name, mimeType: input.contentType, text: new TextDecoder().decode(input.bytes), versionId: input.source.versionId, fileId });
       return { fileId };
     },
+    async has({ fileId }) {
+      return attached.some((a) => a.fileId === fileId);
+    },
   };
   return { sink, attached };
 }
@@ -171,6 +174,35 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(dwg).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "unsupported_format", requestedFormat: "image/vnd.dwg" } });
     const big = await run(fakeDrive([{ ...pdf, size: String(26 * 1024 * 1024) }]), sink, pdf.id);
     expect(big).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "too_large" } });
+  });
+
+  it("imports an unchanged binary revision again when its project file was deleted, and only then", async () => {
+    const content = "%PDF-synthetic plan";
+    const checksum = await sha256(new TextEncoder().encode(content));
+    const pdf: Stored = { id: fixture.files.selected.id, name: "Hall B plan.pdf", mimeType: "application/pdf", version: "3", headRevisionId: "0Bsynthetic", modifiedTime: "2026-12-08T10:00:00.000Z", size: "19", sha256Checksum: checksum, content };
+    const drive = fakeDrive([pdf]), { sink, attached } = fakeSink();
+    const first = await run(drive, sink, pdf.id);
+    if (!first.ok) throw new Error(first.error);
+    expect(first.reference?.fileId).toBe(checksum);
+    // Still in Files: unchanged, no download.
+    const same = await run(drive, sink, pdf.id, [first.receipt]);
+    expect(same).toMatchObject({ ok: true, reference: null, receipt: { status: "unchanged" } });
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
+    // Deleted from Files: the same revision is imported again.
+    attached.length = 0;
+    const again = await run(drive, sink, pdf.id, [first.receipt]);
+    expect(again).toMatchObject({ ok: true, reference: { kind: "file", fileId: checksum }, receipt: { status: "applied" } });
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
+  });
+
+  it("leaves an exported Doc unchanged at the same version, deleted or not (Drive gives it no checksum)", async () => {
+    const drive = fakeDrive(folder()), { sink, attached } = fakeSink();
+    const first = await run(drive, sink, fixture.files.selected.id);
+    if (!first.ok) throw new Error(first.error);
+    attached.length = 0;
+    const again = await run(drive, sink, fixture.files.selected.id, [first.receipt]);
+    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "unchanged" } });
+    expect(drive.calls.filter((c) => c.startsWith("export:"))).toHaveLength(1);
   });
 
   it("refuses Picker responses that are not an explicit pick", () => {
