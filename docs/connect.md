@@ -74,4 +74,34 @@ The candidate's example rows (DXF survey import, IFC fabricator handoff, OSC cue
 
 Versioning rules: adding an optional field stays in v1. Changing or removing a field's meaning needs `connect/v2`.
 
+## Directory acceptance replay (#141)
+
+`tests/e2e/connect-directory.spec.ts` exercises the real Apps directory and
+local HTTP endpoint at 1440×900 and 390×844. It covers loading and empty states,
+the three groups, direction/data/availability, one-project read-only scope and
+its successful-read timestamp, a conflicting writer, an expired token and a
+previously revoked token. File exports stay labelled **Files only · not live
+sync**; the unverified receiving-application label remains explicit.
+
+It keyboard-activates Revoke, first with a labelled synthetic 503 refusal
+(the grant still works), then against the real route. The very next request
+with that token must be 401, while another grant still reads the scene. The
+tests use disposable local D1 for expiry and all other transitions use the
+existing APIs. Default axe checks cover the directory at both widths. No
+provider, model, production or paid operation is involved.
+
+The correction to last-successful-exchange after refused writes is independently
+owned by #267; this regression does not reimplement or publish that change.
+Private #149 Connect frames were delivered with #215, superseding the earlier
+"not landed" note above. Their links and images remain private. Current browser
+reinspection could not load the saved artifact; this replay therefore does not
+claim new visual sign-off. Owner design approval and physical-phone/spoken-AT
+evidence remain separate from these synthetic browser checks.
+
+```sh
+npm run check
+npm run test:client -- client/src/components/connect/directory.test.tsx --maxWorkers=1
+SCENOGRAPHIST_E2E_PORT=50674 npx playwright test tests/e2e/connect-directory.spec.ts --max-failures=1
+```
+
 Speckle is now listed under **Venue input**, coming in, to match #143's read-only import. It was previously listed as an outbound handoff. Its offline boundary on this contract (version-pinned preview, units, axis, origin offset and source ids) is in `docs/speckle-import.md`; the connector stays not available.
