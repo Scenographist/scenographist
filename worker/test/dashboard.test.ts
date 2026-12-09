@@ -178,6 +178,14 @@ describe("dashboard routes", () => {
     expect(cards.find((s) => s.id === a.scene.id)!.review).toMatchObject({ state: "no_link" });
     expect(cards.find((s) => s.id === approved.id)!.latestReview).toBe("approved");
   });
+  it("leaves owner-cancelled legacy jobs (failed, 'Cancelled') out of Needs you", async () => {
+    const a = await sceneFor("dash-cancelled@example.test", "stage");
+    await insertJobRow({ id: "x1", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "Cancelled" });
+    await insertJobRow({ id: "x2", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "Provider timed out" });
+    const needs = (await (await requestAs(a.user, "/api/dashboard/needs-you")).json()) as NeedsYou;
+    expect(needs.failedJobs.count).toBe(1);
+    expect(needs.items!.filter((i) => i.kind === "failed_job").map((i) => i.id)).toEqual(["job:x2"]);
+  });
   it("keeps the failed-job count equal to its items when a job fails mid-request", async () => {
     const a = await sceneFor("dash-items-race@example.test", "stage");
     await insertJobRow({ id: "r1", userId: a.user.id, sceneId: a.scene.id, status: "failed", error: "First" });

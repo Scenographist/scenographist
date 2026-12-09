@@ -122,15 +122,22 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
   const superseded = (await hasColumns(db, "generation_jobs", "superseded_by"))
     ? " AND j.superseded_by IS NULL"
     : "";
+  // #159: stopped jobs carry their reason in status_reason (error is null
+  // there); older rows only have error. A legacy failed row with error
+  // 'Cancelled' was cancelled by its owner and is not waiting on them.
+  const reason = (await hasColumns(db, "generation_jobs", "status_reason"))
+    ? "substr(COALESCE(j.status_reason, j.error), 1, 140)"
+    : "substr(j.error, 1, 140)";
+  const notCancelled = " AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')";
   const { results } = await db
     .prepare(
       capped(
         scoped
-          ? `SELECT j.id, j.status, substr(j.error, 1, 140) AS error, j.updated_at AS at, j.scene_id AS scene_id, s.title AS title FROM generation_jobs j
+          ? `SELECT j.id, j.status, ${reason} AS error, j.updated_at AS at, j.scene_id AS scene_id, s.title AS title FROM generation_jobs j
              LEFT JOIN scenes s ON s.id=j.scene_id AND s.user_id=j.user_id
-             WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}`
-          : `SELECT j.id, j.status, substr(j.error, 1, 140) AS error, j.updated_at AS at, NULL AS scene_id, NULL AS title FROM generation_jobs j
-             WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}`,
+             WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}${notCancelled}`
+          : `SELECT j.id, j.status, ${reason} AS error, j.updated_at AS at, NULL AS scene_id, NULL AS title FROM generation_jobs j
+             WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}${notCancelled}`,
       ),
     )
     .bind(userId)

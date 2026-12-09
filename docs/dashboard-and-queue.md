@@ -62,7 +62,9 @@ moves to Handed off without waiting for its next edit.
   140 characters the item text keeps.
   `failedJobs` and its `failed_job` items include interrupted jobs (#159),
   which can be retried, labelled "Job interrupted" and linked to
-  `/queue?status=interrupted`. Blocked and cancelled jobs are not listed.
+  `/queue?status=interrupted`. Blocked and cancelled jobs are not listed,
+  nor legacy failed rows with error `Cancelled` (cancelled by the owner). Item
+  text uses `status_reason` when the column exists, falling back to `error`.
 - Filters by discipline, stage and handoff format with an "N of M scenes"
   count and Clear (`X`), and a card per scene with its footprint, object
   count, latest take, latest review decision, a five-step stage bar and the
