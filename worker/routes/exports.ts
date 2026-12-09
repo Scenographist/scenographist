@@ -169,24 +169,32 @@ exportsApp.post("/api/exports/:id/cancel", async (c) => {
  * Every written file of a succeeded package as one store-only ZIP, streamed
  * from R2 one file at a time with the package paths unchanged (#160).
  */
-exportsApp.get("/api/exports/:id/archive", async (c) => {
+/** Application ceiling bounds both streaming work and R2 subrequests. */
+export const MAX_ARCHIVE_FILES = 4096;
+exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
   const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));
   if (packageStatus(pkg) !== "succeeded") throw new ApiError(409, "Only a succeeded package can be downloaded as a ZIP");
   const { results } = await c.env.DB.prepare(
-    "SELECT path, r2_key FROM export_files WHERE package_id = ? AND status = 'succeeded' ORDER BY path",
+    "SELECT path, r2_key, size_bytes, status FROM export_files WHERE package_id = ? ORDER BY path LIMIT ?",
   )
-    .bind(pkg.id)
-    .all<{ path: string; r2_key: string }>();
+    .bind(pkg.id, MAX_ARCHIVE_FILES + 1)
+    .all<{ path: string; r2_key: string; size_bytes: number | null; status: string }>();
+  if (results.length > MAX_ARCHIVE_FILES)
+    throw new ApiError(413, `A ZIP can contain at most ${MAX_ARCHIVE_FILES} files; download the files one by one.`);
+  if (results.some(f => f.status !== "succeeded" || !Number.isSafeInteger(f.size_bytes) || f.size_bytes! < 0))
+    throw new ApiError(409, "The package file manifest is incomplete; rebuild the package before downloading a ZIP.");
   const entries: ZipEntry[] = [];
   for (const f of results) {
-    const head = await c.env.BUCKET.head(f.r2_key);
-    if (!head) throw notFound(`${f.path} is no longer stored`);
     entries.push({
       name: f.path,
-      size: head.size,
+      size: f.size_bytes!,
       open: async () => {
         const object = await c.env.BUCKET.get(f.r2_key);
         if (!object) throw new Error(`${f.path} is no longer stored`);
+        if (object.size !== f.size_bytes) {
+          await object.body.cancel();
+          throw new Error(`${f.path} no longer matches the manifest size`);
+        }
         return object.body;
       },
     });
@@ -203,7 +211,10 @@ exportsApp.get("/api/exports/:id/archive", async (c) => {
   headers.set("Content-Type", "application/zip");
   headers.set("Content-Length", String(length));
   headers.set("Content-Disposition", `attachment; filename="scenographist-${pkg.kind}-${pkg.id}.zip"`);
-  headers.set("Cache-Control", "private, max-age=0");
+  headers.set("Cache-Control", "private, no-store");
+  // The preflight validates persisted metadata/ownership, not R2 existence.
+  // GET validates each object as it streams, with one GET per manifest file.
+  if (c.req.method === "HEAD") return new Response(null, { headers });
   const modified = new Date(pkg.updated_at);
   // A fixed-length stream keeps Content-Length on the streamed response.
   const { readable, writable } = new FixedLengthStream(length);

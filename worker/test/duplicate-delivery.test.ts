@@ -2,23 +2,26 @@
  * #131: a queue message delivered more than once never starts a second
  * provider task. Concurrent duplicates are covered in provider-enqueue.test.ts;
  * these cover a duplicate inside one batch and redelivery after the job has
- * already moved on (running, finished or failed). Local mock adapter only.
+ * already moved on (running, finished, failed, or stopped by #159: cancelled,
+ * blocked, interrupted). Local mock adapter only.
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
-import { registerUser, resetDatabase } from "./helpers";
+import { registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { insertJob } from "../services/jobs";
 import { registerAdapter, type TaskState } from "../services/adapters";
 import { handleGenerationBatch, startJob, type GenerationMessage } from "../queue";
 
 let userId: string;
+let owner: TestUser;
 let restore: () => void;
 let sent: GenerationMessage[];
 let start: Mock<() => Promise<TaskState>>;
 
 beforeEach(async () => {
   await resetDatabase();
-  userId = (await registerUser("duplicate@example.test")).id;
+  owner = await registerUser("duplicate@example.test");
+  userId = owner.id;
   sent = [];
   env.TRIPO_API_KEY = "mock";
   start = vi.fn(async () => ({ taskId: "remote", stage: "model", quality: null }));
@@ -96,6 +99,29 @@ it.each(["succeeded", "failed"])("skips a redelivery once the job has %s", async
   expect(await deliver([message], 3)).toEqual(["ack"]);
   expect(start).not.toHaveBeenCalled();
   expect(await status(job.id)).toBe(final);
+});
+
+// #159 stopped statuses: a message still in the queue (or redelivered) for a
+// job that was stopped must not start the paid provider task.
+it.each(["cancelled", "blocked", "interrupted"])("skips a delivery once the job is %s", async (stopped) => {
+  const { job, message } = await queued();
+  await env.DB.prepare("UPDATE generation_jobs SET status = ? WHERE id = ?").bind(stopped, job.id).run();
+  expect(await startJob(message, env)).toBe("skipped");
+  expect(await deliver([message, structuredClone(message)], 2)).toEqual(["ack", "ack"]);
+  expect(start).not.toHaveBeenCalled();
+  expect(await status(job.id)).toBe(stopped);
+});
+
+it("does not start a task when the owner cancelled through the API before the message arrived", async () => {
+  const { job, message } = await queued();
+  const res = await requestAs(owner, `/api/jobs/${job.id}/cancel`, { method: "POST" });
+  expect(res.status).toBeLessThan(300);
+  expect(await status(job.id)).toBe("cancelled");
+  // First delivery, then an at-least-once redelivery of the same message.
+  expect(await deliver([message])).toEqual(["ack"]);
+  expect(await deliver([message], 2)).toEqual(["ack"]);
+  expect(start).not.toHaveBeenCalled();
+  expect(await status(job.id)).toBe("cancelled");
 });
 
 it("does not start a task for a message whose owner and job were removed", async () => {

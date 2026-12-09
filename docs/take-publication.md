@@ -81,8 +81,13 @@ The placements are identical: the difference is a preview colour.
   written once by the queue consumer (`worker/services/export/handler.ts`).
 - No row stores a file's hash.
 - A redelivered message for a file still `running` renders again from the
-  frozen snapshot and overwrites the object. That is safe only because it
-  re-renders in the same runtime.
+  frozen snapshot. With #197's conditional write (`onlyIf: { etagDoesNotMatch: "*" }`)
+  that render no longer replaces a stored object: the first
+  complete object wins, and `size_bytes` records its stored length. Before
+  that, a crash between the put and the status update let the redelivery
+  overwrite the file and the ZIP. `worker/test/export-stored-bytes.test.ts`
+  shows both the overwrite on the old code and the fix, and that the #145 seal
+  over the surviving R2 bytes gives the stored digest.
 
 **There is no publication publisher yet:**
 - no route;

@@ -49,11 +49,11 @@ export async function handleExportMessage(
   const file = await env.DB.prepare("SELECT * FROM export_files WHERE id = ? AND package_id = ?")
     .bind(body.fileId, pkg.id)
     .first<FileRow>();
-  if (!file || file.status === "succeeded") return "done"; // duplicate delivery
+  if (!file || file.status === "succeeded" || file.status === "failed") return "done";
   const [started] = await env.DB.batch([
     // Not once the package is cancelled, even if that happened since the read above.
     env.DB.prepare(
-      "UPDATE export_files SET status = 'running', error = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM export_packages WHERE id = ? AND cancelled_at IS NOT NULL)",
+      "UPDATE export_files SET status = 'running', error = NULL WHERE id = ? AND status IN ('queued','running') AND EXISTS (SELECT 1 FROM export_packages WHERE id = ? AND cancelled_at IS NULL AND status IN ('queued','running'))",
     ).bind(file.id, pkg.id),
     env.DB.prepare(
       "UPDATE export_packages SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued' AND cancelled_at IS NULL",
@@ -77,17 +77,27 @@ export async function handleExportMessage(
     const output = await writer.write(file.path, scene, extra, ctx);
     const bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
     if (await cancelled(env, pkg.id)) return "done";
-    await env.BUCKET.put(file.r2_key, bytes, {
+    const stored = await env.BUCKET.put(file.r2_key, bytes, {
       httpMetadata: { contentType: contentType(file.path) },
+      // Duplicate deliveries and recovery after a lost acknowledgement reuse
+      // the first complete object, including its actual stored length.
+      onlyIf: { etagDoesNotMatch: "*" },
     });
+    const saved = stored ?? await env.BUCKET.head(file.r2_key);
+    if (!saved) throw new Error(`Stored output disappeared for ${file.path}`);
     const done = await env.DB.prepare(
       "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
     )
-      .bind(bytes.byteLength, file.id)
+      .bind(saved.size, file.id)
       .run();
     // Cancelled while the object was being stored: take it back out.
     if (!done.meta.changes) {
-      await env.BUCKET.delete(file.r2_key);
+      // Losing to another successful delivery is not cancellation: deleting
+      // here would remove that delivery's manifest file.
+      const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
+        .bind(file.id).first<{ status: string; error: string | null }>();
+      if (current?.status === "failed" && current.error === CANCELLED_FILE && await cancelled(env, pkg.id))
+        await env.BUCKET.delete(file.r2_key);
       return "done";
     }
   } catch (error) {

@@ -339,3 +339,22 @@ it("shows a refused ZIP with the server's message and retries it", async () => {
     click.mockRestore();
   }
 });
+
+it('preflights ZIP metadata with HEAD and starts only one native download', async () => {
+  const archiveCalls: RequestInit[] = [];
+  setup((url, init) => {
+    if (url.endsWith('/exports/plan')) return Response.json(stagePlan);
+    if (url.endsWith('/exports')) return Response.json({ id: 'package-1' });
+    if (url.endsWith('/archive')) { archiveCalls.push(init ?? {}); return new Response(null, { status: 200 }); }
+    return Response.json({ id: 'package-1', status: 'succeeded', error: null, files: [file('stage/a.dxf', 'succeeded')] });
+  });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByTestId('pack-stage'));
+    await screen.findByTestId('export-file-tree');
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download ZIP' }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(archiveCalls).toEqual([{ method: 'HEAD', credentials: 'include' }]);
+  } finally { click.mockRestore(); }
+});

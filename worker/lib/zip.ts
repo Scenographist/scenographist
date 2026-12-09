@@ -66,6 +66,8 @@ export function zipSize(entries: Pick<ZipEntry, "name" | "size">[]): number {
   for (const e of entries) {
     assertSafeEntryName(e.name);
     const n = new TextEncoder().encode(e.name).length;
+    if (n > 0xffff) throw new ZipEntryNameError("The encoded ZIP entry name is too long");
+    if (!Number.isSafeInteger(e.size) || e.size < 0) throw new ZipTooLargeError(`${e.name} has an invalid declared size`);
     if (e.size > MAX) throw new ZipTooLargeError(`${e.name} is too large for a ZIP`);
     total += LOCAL + n + e.size + DESCRIPTOR + CENTRAL + n;
   }
@@ -87,29 +89,39 @@ function header(size: number, fill: (v: DataView) => void) {
   return b;
 }
 
-async function* chunks(source: ReadableStream<Uint8Array> | Uint8Array): AsyncGenerator<Uint8Array> {
+interface ZipReadState {
+  reader: ReadableStreamDefaultReader<Uint8Array> | null;
+  cancelled: boolean;
+}
+
+async function* chunks(source: ReadableStream<Uint8Array> | Uint8Array, state: ZipReadState): AsyncGenerator<Uint8Array> {
   if (source instanceof Uint8Array) {
-    yield source;
+    if (!state.cancelled) yield source;
     return;
   }
   const reader = source.getReader();
+  state.reader = reader;
   try {
+    if (state.cancelled) return;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return;
       if (value?.byteLength) yield value;
     }
   } finally {
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
+    if (state.reader === reader) state.reader = null;
   }
 }
 
-async function* zipChunks(entries: ZipEntry[], modified: Date): AsyncGenerator<Uint8Array> {
+async function* zipChunks(entries: ZipEntry[], modified: Date, state: ZipReadState): AsyncGenerator<Uint8Array> {
   zipSize(entries);
   const { time, date } = dosTime(modified);
   const central: Uint8Array[] = [];
   let offset = 0;
   for (const entry of entries) {
+    if (state.cancelled) return;
     const name = new TextEncoder().encode(entry.name);
     const local = header(LOCAL + name.length, (v) => {
       v.setUint32(0, 0x04034b50, true);
@@ -123,13 +135,16 @@ async function* zipChunks(entries: ZipEntry[], modified: Date): AsyncGenerator<U
     });
     local.set(name, LOCAL);
     yield local;
+    if (state.cancelled) return;
     let crc = 0,
       length = 0;
-    for await (const chunk of chunks(await entry.open())) {
+    for await (const chunk of chunks(await entry.open(), state)) {
       crc = crc32(chunk, crc);
       length += chunk.byteLength;
+      if (length > entry.size) throw new Error(`${entry.name} exceeds its declared size`);
       yield chunk;
     }
+    if (state.cancelled) return;
     if (length !== entry.size)
       throw new Error(`${entry.name} is ${length} bytes, not the ${entry.size} declared`);
     yield header(DESCRIPTOR, (v) => {
@@ -173,7 +188,8 @@ async function* zipChunks(entries: ZipEntry[], modified: Date): AsyncGenerator<U
 
 /** The archive as a byte stream; entries are opened one at a time, in order. */
 export function zipStream(entries: ZipEntry[], modified = new Date(0)): ReadableStream<Uint8Array> {
-  const it = zipChunks(entries, modified);
+  const state: ZipReadState = { reader: null, cancelled: false };
+  const it = zipChunks(entries, modified, state);
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -185,6 +201,9 @@ export function zipStream(entries: ZipEntry[], modified = new Date(0)): Readable
       }
     },
     async cancel() {
+      state.cancelled = true;
+      // Unblock an in-flight read before returning the async generator.
+      await state.reader?.cancel().catch(() => {});
       await it.return(undefined);
     },
   });
