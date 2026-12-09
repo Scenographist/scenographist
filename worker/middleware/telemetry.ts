@@ -13,9 +13,11 @@
  * failures: telemetry writes do not block responses. The D1 flag stops collection without a deploy;
  * TELEMETRY=off is an additional environment hard-off.
  *
- * Writes are coalesced per isolate (restored after the #166 merge): a request
- * only adds to an in-memory buffer, and at most one D1 batch is in flight per
- * binding, carrying everything that arrived while the previous one ran. The D1
+ * Writes are coalesced per isolate (from the unpushed review fixes d798402): a
+ * request only adds to an in-memory buffer, and one flush at a time per binding
+ * writes it, one D1 batch after another, each carrying everything that arrived
+ * while the previous one ran (a flush hands over before its last batch, so two
+ * can briefly overlap; see MAX_FLUSH_ROUNDS). The D1
  * write rate is bounded by D1's own latency, not by the request rate, so a
  * flood of anonymous 401s or 429s adds to counters in memory instead of
  * issuing one upsert each. Each batch keeps at most ERROR_SAMPLES_PER_FLUSH
@@ -58,7 +60,13 @@ let lastPruneAt = 0;
 
 /** New 5xx samples kept per flush; the rest of a burst is counted in the rollup only. */
 export const ERROR_SAMPLES_PER_FLUSH = 20;
-/** Batches one flush may run back to back before leaving the rest to the next request's flush. */
+/**
+ * Batches one flush may run back to back. A flush runs in the waitUntil of the
+ * request that started it, so this bounds that invocation's D1 calls (one
+ * batch, plus the hourly prune batch, per round). Before its last batch a
+ * flush hands the buffer over (see drain), so rows recorded meanwhile start
+ * the next flush in their own request instead of waiting in memory.
+ */
 const MAX_FLUSH_ROUNDS = 8;
 
 interface RollupCell {
@@ -82,7 +90,8 @@ interface TelemetryBuffer {
   rollups: Map<string, RollupCell>;
   auth: Map<string, { minute: string; kind: string; count: number }>;
   errors: ErrorSample[];
-  flushing: boolean;
+  /** The flush that will take what is recorded next; null starts a new one. */
+  owner: symbol | null;
 }
 
 /** One buffer per D1 binding (one per isolate in production). */
@@ -90,7 +99,7 @@ const buffers = new WeakMap<D1Database, TelemetryBuffer>();
 function bufferFor(env: Env): TelemetryBuffer {
   let buffer = buffers.get(env.DB);
   if (!buffer) {
-    buffer = { rollups: new Map(), auth: new Map(), errors: [], flushing: false };
+    buffer = { rollups: new Map(), auth: new Map(), errors: [], owner: null };
     buffers.set(env.DB, buffer);
   }
   return buffer;
@@ -98,7 +107,7 @@ function bufferFor(env: Env): TelemetryBuffer {
 const isEmpty = (b: TelemetryBuffer) => !b.rollups.size && !b.auth.size && !b.errors.length;
 
 /** Write what is buffered, one batch at a time, until the buffer is empty. */
-async function drain(env: Env, buffer: TelemetryBuffer): Promise<void> {
+async function drain(env: Env, buffer: TelemetryBuffer, token: symbol): Promise<void> {
   try {
     for (let round = 0; round < MAX_FLUSH_ROUNDS && !isEmpty(buffer); round++) {
       const rollups = [...buffer.rollups.values()];
@@ -107,6 +116,10 @@ async function drain(env: Env, buffer: TelemetryBuffer): Promise<void> {
       buffer.rollups = new Map();
       buffer.auth = new Map();
       buffer.errors = [];
+      // Last permitted batch: let go now, so a request recording while it is
+      // in flight starts the next flush instead of leaving rows in memory
+      // until some later request arrives.
+      if (round === MAX_FLUSH_ROUNDS - 1 && buffer.owner === token) buffer.owner = null;
       try {
         const statements = [
           ...rollups.map((r) =>
@@ -143,18 +156,20 @@ async function drain(env: Env, buffer: TelemetryBuffer): Promise<void> {
       }
     }
   } finally {
-    // Set synchronously after the last emptiness check: anything recorded from
-    // now on starts the next flush itself.
-    buffer.flushing = false;
+    // Cleared synchronously after the last emptiness check: anything recorded
+    // from now on starts the next flush itself. A flush that already handed
+    // over must not release its successor.
+    if (buffer.owner === token) buffer.owner = null;
   }
 }
 
 /** Start a flush for this request unless one is already running for the binding. */
 function scheduleFlush(c: Context<AppEnv>, buffer: TelemetryBuffer): void {
-  if (buffer.flushing) return;
-  buffer.flushing = true;
+  if (buffer.owner) return;
+  const token = Symbol("telemetry flush");
+  buffer.owner = token;
   const env = c.env;
-  background(c, () => drain(env, buffer));
+  background(c, () => drain(env, buffer, token));
 }
 
 /**

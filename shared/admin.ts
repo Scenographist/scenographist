@@ -14,7 +14,7 @@
 
 /**
  * Version 2: per-provider status, sourceAsOf, retry aggregates, stale API figures as null.
- * Version 3 (restored after the #166 merge): queue workloads add
+ * Version 3 (from the unpushed review fixes d798402): queue workloads add
  * blockedLast24h / interruptedLast24h / cancelledLast24h (#159 statuses;
  * blocked and interrupted are null for exports, whose cancellations come from
  * #160's cancelled_at), interrupted jobs degrade the queue section, and an

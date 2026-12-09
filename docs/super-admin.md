@@ -404,14 +404,21 @@ uses the existing console/overview implementation from PR166.
   Error preparation is bounded to 64 KiB; malformed/oversized errors receive a
   generic correlated envelope at their original status. HEAD has no body.
 - **Coalescing.** A request only adds to an in-memory buffer per isolate (per
-  D1 binding); at most one D1 batch is in flight, carrying everything that
-  arrived while the previous one ran (at most 8 batches back to back, the rest
-  waits for the next request). The D1 write rate is bounded by D1's latency,
-  not by the request rate, so a flood of anonymous 401s or 429s adds to
-  counters in memory instead of issuing one upsert each. A batch keeps at most
-  20 new 5xx samples; the rest of a burst is counted in the rollup only. Every
-  statement still carries the D1 kill-switch condition. Buffered counts are
-  lost if the isolate is evicted first.
+  D1 binding); one flush at a time writes it, one D1 batch after another,
+  each carrying everything that arrived while the previous one ran. A flush
+  runs in the `waitUntil` of the request that started it and stops after 8
+  batches, so that invocation makes at most 8 write batches plus the hourly
+  prune batch; D1 counts a `batch()` as one query against its per-invocation
+  limit ([D1 limits](https://developers.cloudflare.com/d1/platform/limits/)).
+  Before its 8th batch the flush hands the buffer over: a request recorded
+  while that batch is in flight starts the next flush in its own invocation,
+  so for that moment two batches can be in flight. Nothing is left waiting for
+  a later request. The D1 write rate is bounded by D1's latency, not by the
+  request rate, so a flood of anonymous 401s or 429s adds to counters in
+  memory instead of issuing one upsert each. A batch keeps at most 20 new 5xx
+  samples; the rest of a burst is counted in the rollup only. Every statement
+  still carries the D1 kill-switch condition. Buffered counts are lost if the
+  isolate is evicted, or the `waitUntil` cancelled, before their batch runs.
 - **Failure.** Writes use `waitUntil` and never await D1 on the response path.
   Storage failures produce no raw exception/content log and do not change the
   response. The test-only `flushTelemetry` hook drains requests made without a
@@ -575,7 +582,7 @@ For the console (#129). `contractVersion` is `ADMIN_CONTRACT_VERSION` in
   become `null`. A version-1 reader that treats `null` as "not reported" keeps
   working; the console says so when a server reports a version newer than
   the one it reads.
-- **3** (restored after the #166 merge): each queue workload adds
+- **3** (from the unpushed review fixes `d798402`): each queue workload adds
   `blockedLast24h`, `interruptedLast24h`, `cancelledLast24h` (`null` where
   the workload has no such status); `exports` adds `cancelledLast24h`; an
   owner-cancelled export is no longer counted in `failedLast24h` or listed in
@@ -764,16 +771,19 @@ Deliberately not ported:
 - **A Workers AI stub in `worker/test/setup.ts`.** Unrelated to admin
   authorization; the test pool already runs with `remoteBindings: false`.
 
-## Restored after the #166 merge
+## Restored from the unpushed review fixes
 
-#166's own branch carried #165's safeguards and later review fixes, but the
-merge conflicts against main were resolved by hand (commits `c642eb2`,
-`c12d2f1`, `ae2d108`) before #166 was merged, and some of them were lost. An
-audit of main against #166's pre-merge head (`9f06fdb`, `42de899`) and the
-later fixes (`d798402`) found four missing; they are restored here on main's
-code as it now stands, keeping #172's deliberate telemetry choices (bounded
-inbound `cf-ray`, closed route groups, JSON-RPC `error.data`, the D1 kill
-switch). No schema change was needed, so no migration was added.
+An audit of main against #166's pre-merge head (`9f06fdb`, `42de899`), the
+hand-resolved merge commits (`c642eb2`, `c12d2f1`, `ae2d108`) and the later
+review-fix commit `d798402` found four safeguards missing from main. None of
+them was lost in the merge: all four exist only in `d798402` (and its
+predecessor `69bae90`), which was committed on the local #165-foundation line
+of `feat/super-admin-monitoring` and never pushed. The pushed branch ended at
+`ae2d108`, which is what #166 merged, and `d798402` is not an ancestor of
+main. They are applied here to main's code as it now stands, keeping #172's
+deliberate telemetry choices (bounded inbound `cf-ray`, closed route groups,
+JSON-RPC `error.data`, the D1 kill switch). No schema change was needed, so
+no migration was added.
 
 - **`isSuperAdmin` false with an `Authorization` header.** `/api/auth/user`
   reported `true` for an admin cookie sent with `Authorization: Bearer …`

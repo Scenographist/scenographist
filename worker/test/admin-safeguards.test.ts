@@ -1,7 +1,7 @@
 /**
- * Safeguards restored after the #166 merge (docs/super-admin.md, "Restored
- * after the #166 merge"). Each test here fails on main as it stood after the
- * merge and passes with the restoration:
+ * Safeguards from the unpushed review-fix commit d798402 (docs/super-admin.md,
+ * "Restored from the unpushed review fixes"). Each test here fails on main as
+ * it stood after the #166 merge and passes with the restoration:
  *
  *  - /api/auth/user's isSuperAdmin agrees with requireSuperAdmin when the
  *    request carries an Authorization header.
@@ -194,5 +194,54 @@ describe("telemetry write coalescing", () => {
     // The in-flight batch and one more carrying the other 49 requests.
     expect(batches).toBe(2);
     expect(await total()).toBe(51);
+  });
+
+  it("leaves nothing in memory when requests keep arriving through a flush's last permitted batch", async () => {
+    // Every batch waits for the test to release it, until `open` is set.
+    const gates: Array<() => void> = [];
+    let open = true;
+    const stepped = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            if (!open) await new Promise<void>((resolve) => gates.push(resolve));
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const testEnv = { ...env, DB: stepped } as TestEnv;
+    const anonymous = () =>
+      app.fetch(
+        new Request("https://example.com/api/projects", { headers: { "cf-connecting-ip": crypto.randomUUID() } }),
+        testEnv,
+      );
+    const total = async () =>
+      (await env.DB.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM request_rollups").first<{ n: number }>())!.n;
+
+    // Warm up ungated, so the hourly prune is not part of the rounds below.
+    expect((await anonymous()).status).toBe(401);
+    await flushTelemetry();
+    expect(await total()).toBe(1);
+
+    open = false;
+    expect((await anonymous()).status).toBe(401);
+    expect(gates.length).toBe(1); // Round 1 of this flush is in flight.
+    // One more request during each of the flush's 8 permitted batches.
+    for (let round = 1; round <= 8; round++) {
+      expect((await anonymous()).status).toBe(401);
+      if (round === 8) break;
+      gates.shift()!();
+      await vi.waitFor(() => expect(gates.length).toBe(1));
+    }
+    // The request that arrived during the last permitted batch started the
+    // next flush in its own request rather than waiting for a later one.
+    expect(gates.length).toBe(2);
+
+    open = true;
+    for (const release of gates.splice(0)) release();
+    await flushTelemetry();
+    expect(await total()).toBe(10);
   });
 });
