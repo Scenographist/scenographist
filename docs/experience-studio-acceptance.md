@@ -110,3 +110,5 @@ Production changes, merges and design approval belong to the owner. Synthetic
 Chromium/axe checks are not physical VoiceOver/TalkBack, pen or software-keyboard
 acceptance; device evidence remains #147. Rollback is the previous client build,
 retaining the already-merged nullable preset/AV registrations to read saved data.
+
+Whole-page default axe reproduced two pre-existing Studio semantics defects: an outliner heading-level skip and an unfocusable scrollable scene summary. The outliner receives a hidden parent h2 while retaining original h3 group names/assertions; the existing named summary becomes keyboard-focusable with visible focus. No visual layout or object hierarchy is changed.
