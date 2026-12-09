@@ -20,8 +20,10 @@ import cadPartRoutes from "./routes/cad-parts";
 import buildSheetRoutes from "./routes/buildsheet";
 import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
-import adminRoutes from "./routes/admin";
 import authRoutes from "./routes/auth";
+import adminRoutes from "./routes/admin";
+import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
+import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
@@ -70,6 +72,12 @@ export function createApp(
   });
 
   /**
+   * Correlation id and request rollups (#127). First on /api/* so it sees
+   * every outcome, including the 401s and 429s of the gates below.
+   */
+  app.use("/api/*", telemetry);
+
+  /**
    * Auth gate across the whole API surface, ahead of every route.
    *
    * This is deliberately deny-by-default: routes that should be reachable
@@ -78,6 +86,16 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+
+  /**
+   * Super admin gate (#126) for the whole /api/admin prefix, so an admin
+   * route is refused by default. None of the authenticator prefixes or public
+   * paths in middleware/auth.ts overlaps /api/admin, so only a session cookie
+   * can get this far. State-changing admin requests must also come from this
+   * origin with a JSON body (CSRF guard), checked first.
+   */
+  app.use("/api/admin/*", requireSameOriginJson);
+  app.use("/api/admin/*", requireSuperAdmin);
 
   /**
    * Baseline throttle; auth and generation routes add their own tighter limits.
@@ -155,6 +173,9 @@ export { GenerationJob } from "./durable/GenerationJob";
 
 export default {
   fetch: app.fetch,
+  scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
+  },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
 };

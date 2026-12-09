@@ -5,25 +5,10 @@
  * SHA-256 hash. A leaked database dump therefore cannot be replayed as a
  * cookie, and session lookup is still a single indexed primary-key read.
  */
-import { z } from "zod";
 import type { Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import type { AppEnv, SessionUser } from "../env";
-import { toSessionUser, type UserRow } from "../db/rows";
-
-const authenticationSchema = z.discriminatedUnion("method", [
-  z.object({method:z.literal("password")}).strict(),
-  z.object({method:z.literal("google"),subject:z.string().min(1).max(255),emailVerified:z.boolean()}).strict(),
-  z.object({method:z.literal("twitter"),subject:z.string().min(1).max(255)}).strict(),
-]);
-export type SessionAuthentication = z.infer<typeof authenticationSchema>;
-
-/** Never expose a privileged identity's address/profile through account probes. */
-export async function publicSessionUser(c: Context<AppEnv>, row: UserRow) {
-  const user=toSessionUser(row);
-  const privileged=await c.env.DB.prepare("SELECT 1 FROM admin_grants WHERE user_id=? LIMIT 1").bind(row.id).first();
-  return privileged ? {...user,email:null,firstName:null,lastName:null,profileImageUrl:null} : user;
-}
+import type { AppEnv, SessionAuth, SessionUser } from "../env";
+import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 
 export const SESSION_COOKIE = "scenographist_session";
 
@@ -44,13 +29,29 @@ export function generateToken(): string {
     .replace(/=+$/, "");
 }
 
-/** Create a session for a user and set the cookie on the response. */
-export async function createSession(c: Context<AppEnv>, userId: string, authentication: SessionAuthentication = {method:"password"}): Promise<void> {
+/** How a session was authenticated; recorded on the row, never changed. */
+export type AuthMethod = "password" | "google" | "twitter";
+
+/**
+ * Create a session for a user and set the cookie on the response.
+ *
+ * The method (and, for Google, the subject) is stored with the session so the
+ * super admin check (#126) can require a Google-authenticated session rather
+ * than trusting whichever credential happens to open the account.
+ */
+export async function createSession(
+  c: Context<AppEnv>,
+  userId: string,
+  method: AuthMethod,
+  subject?: string,
+): Promise<void> {
   const token = generateToken();
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
 
-  await c.env.DB.prepare("INSERT INTO sessions (id, user_id, expires_at, auth_context) VALUES (?, ?, ?, ?)")
-    .bind(await hashToken(token), userId, expiresAt, JSON.stringify(authenticationSchema.parse(authentication)))
+  await c.env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, expires_at, auth_method, auth_subject) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(await hashToken(token), userId, expiresAt, method, subject ?? null)
     .run();
 
   setCookie(c, SESSION_COOKIE, token, {
@@ -65,23 +66,35 @@ export async function createSession(c: Context<AppEnv>, userId: string, authenti
 }
 
 /**
- * Resolve the current session to a user, or null. Expired rows are deleted on
- * encounter, so the table self-cleans along the read path.
+ * Resolve the current session to a user and how it was authenticated, or
+ * null. Expired rows are deleted on encounter, so the table self-cleans along
+ * the read path.
  */
-export async function getSessionIdentity(c: Context<AppEnv>): Promise<{user:SessionUser;authentication:SessionAuthentication|null}|null> {
+export async function getSession(
+  c: Context<AppEnv>,
+): Promise<{ user: SessionUser; auth: SessionAuth } | null> {
   const token = getCookie(c, SESSION_COOKIE);
   if (!token) return null;
 
   const sessionId = await hashToken(token);
 
   const row = await c.env.DB.prepare(
-    `SELECT u.*, s.expires_at AS session_expires_at, s.auth_context AS session_auth_context
+    `SELECT u.*, s.expires_at AS session_expires_at,
+            s.auth_method AS session_auth_method, s.auth_subject AS session_auth_subject,
+            ${PRIVILEGED_COLUMN}
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.id = ?`,
   )
     .bind(sessionId)
-    .first<UserRow & { session_expires_at: number; session_auth_context: string|null }>();
+    .first<
+      UserRow & {
+        session_expires_at: number;
+        session_auth_method: string | null;
+        session_auth_subject: string | null;
+        privileged: number;
+      }
+    >();
 
   if (!row) return null;
 
@@ -90,13 +103,15 @@ export async function getSessionIdentity(c: Context<AppEnv>): Promise<{user:Sess
     return null;
   }
 
-  let authentication: SessionAuthentication|null=null;
-  try { authentication=authenticationSchema.parse(JSON.parse(row.session_auth_context ?? "null")); } catch { /* Legacy/malformed metadata grants no platform authority. */ }
-  return {user:await publicSessionUser(c,row),authentication};
+  return {
+    user: redactPrivileged(toSessionUser(row), row.privileged),
+    auth: { method: row.session_auth_method, subject: row.session_auth_subject },
+  };
 }
 
-export async function getSessionUser(c: Context<AppEnv>): Promise<SessionUser|null> {
-  return (await getSessionIdentity(c))?.user ?? null;
+/** Resolve the current session to a user, or null. */
+export async function getSessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
+  return (await getSession(c))?.user ?? null;
 }
 
 /** Destroy the current session and clear the cookie. */

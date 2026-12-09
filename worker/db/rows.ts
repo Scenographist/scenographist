@@ -69,6 +69,26 @@ export function toSessionUser(row: UserRow): SessionUser {
   };
 }
 
+/**
+ * Select-list column, for a query whose users table is aliased `u`: 1 when the
+ * user has ever held an admin grant, active or revoked.
+ */
+export const PRIVILEGED_COLUMN =
+  "EXISTS (SELECT 1 FROM admin_grants g WHERE g.user_id = u.id) AS privileged";
+
+/**
+ * Account and MCP contexts never carry a privileged identity's address, name
+ * or avatar (ported from #165). Applies to anyone with grant history, so a
+ * revoked operator stays redacted, and to every credential of the account
+ * (password, X, Google, MCP token), not only an admin session. Code reading
+ * `c.get("user")` for such an account (billing included) sees no address.
+ */
+export function redactPrivileged(user: SessionUser, privileged: unknown): SessionUser {
+  return privileged
+    ? { ...user, email: null, firstName: null, lastName: null, profileImageUrl: null }
+    : user;
+}
+
 export interface ProjectRow {
   id: string;
   user_id: string;

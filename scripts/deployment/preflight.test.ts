@@ -282,6 +282,27 @@ test("configured legacy provider exceptions do not establish deployment clearanc
   f.save();
   assert(codes(f.options).includes("PROVIDER_UNCONFIRMED"));
 });
+test("the optional super admin bootstrap secret is a known name and never a plain variable", () => {
+  const f = fixture();
+  const codes = (options: Options) =>
+    inspect(options).report.findings.map((x) => x.code);
+  const withSecret = codes({
+    ...f.options,
+    secretNames: ["SESSION_SECRET", "SUPER_ADMIN_BOOTSTRAP_SHA256"],
+  });
+  assert(!withSecret.includes("SECRET_METADATA"));
+  assert.deepEqual(
+    withSecret,
+    codes({ ...f.options, secretNames: ["SESSION_SECRET"] }),
+  );
+  assert.deepEqual(
+    parseSecretNames([{ name: "SUPER_ADMIN_BOOTSTRAP_SHA256", type: "secret_text" }]),
+    ["SUPER_ADMIN_BOOTSTRAP_SHA256"],
+  );
+  f.env.vars = { ...f.env.vars, SUPER_ADMIN_BOOTSTRAP_SHA256: "0".repeat(64) };
+  f.save();
+  assert(codes(f.options).includes("SECRET_IN_CONFIG"));
+});
 test("normal Tripo object configuration does not invent a segmentation price", () => {
   const f = fixture();
   const r = inspect({
@@ -368,6 +389,20 @@ test("mutation plans reject implicit/local targets and require reviewed online i
   assert(p.commands[1].args.includes("--env"));
   assert(p.commands[1].args.includes("preview"));
   assert.throws(() => plan("create", args, f.root));
+});
+test("deploy never applies D1 migrations; they are a separate, earlier migrate step", () => {
+  // The Worker may depend on new schema (migration 0013_admin.sql adds the
+  // session columns every sign-in writes), and `deploy` does not migrate. The
+  // operator runs `migrate` first; docs/deployment.md and docs/super-admin.md
+  // state this order. If deploy ever starts migrating, revisit both.
+  const f = fixture();
+  writeFileSync(join(f.root, "intent.json"), JSON.stringify(f.intent));
+  const args = ["--target", "preview", "--intent", "intent.json", "--online"];
+  const deploy = plan("deploy", args, f.root).commands.map((c) => c.args.join(" "));
+  assert(deploy.every((line) => !/\bmigrations\b/.test(line)));
+  const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
+  assert.equal(migrate.length, 1);
+  assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
 });
 function fakeApi(
   f: ReturnType<typeof fixture>,
@@ -896,11 +931,4 @@ test("placeholder account ids and disabled public routing remain negative fixtur
   f.env.workers_dev = false;
   f.save();
   assert(codes(f.options).includes("PUBLIC_ROUTE"));
-});
-
-test("bootstrap digest is accepted as secret metadata by name only", () => {
-  assert.deepEqual(parseSecretNames(["ADMIN_BOOTSTRAP_EMAIL_SHA256"]), ["ADMIN_BOOTSTRAP_EMAIL_SHA256"]);
-  const f = fixture();
-  const report = inspect({...f.options, secretNames:["SESSION_SECRET", "ADMIN_BOOTSTRAP_EMAIL_SHA256"]}).report;
-  assert(!report.findings.some(finding=>finding.code === "SECRET_METADATA"));
 });

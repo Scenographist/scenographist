@@ -75,7 +75,6 @@ export interface Inspection {
 }
 export const SECRET_NAMES = [
   "SESSION_SECRET",
-  "ADMIN_BOOTSTRAP_EMAIL_SHA256",
   "GOOGLE_CLIENT_SECRET",
   "X_CLIENT_SECRET",
   "STRIPE_SECRET_KEY",
@@ -84,6 +83,8 @@ export const SECRET_NAMES = [
   "TRIPO_API_KEY",
   "WORLDLABS_API_KEY",
   "SAM3D_API_KEY",
+  // Optional (#126): hash of the first operator's address; see docs/super-admin.md.
+  "SUPER_ADMIN_BOOTSTRAP_SHA256",
   "GOOGLE_CLIENT_ID",
   "X_CLIENT_ID",
 ] as const;

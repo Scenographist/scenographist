@@ -1,0 +1,798 @@
+// Operations console (#129): every state, against fixture responses in the
+// shape of the /api/admin/* contract. No backend is involved.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import axe from "axe-core";
+import { queryClient } from "@/lib/queryClient";
+import { safeText } from "@/components/admin/api";
+import App from "@/App";
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+
+// Synthetic fixtures: ids only, no people.
+const me = (isSuperAdmin?: boolean) => ({
+  id: "user-operator-1",
+  email: "operator@example.test",
+  firstName: "Fixture",
+  subscriptionTier: "studio",
+  ...(isSuperAdmin === undefined ? {} : { isSuperAdmin }),
+});
+const ago = (ms = 0) => new Date(Date.now() - ms).toISOString();
+const ok = <T,>(data: T, over: object = {}) => ({ status: "ok", asOf: ago(), reason: null, data, ...over });
+
+const sections = () => ({
+  api: ok({
+    windowMinutes: 60,
+    requests: 1204,
+    errors5xx: 3,
+    errors4xx: 41,
+    p50Ms: 87,
+    maxMs: 2310,
+    byRoute: [{ route: "GET /api/scenes/:id", requests: 640, errors5xx: 2, avgMs: 95 }],
+    recentErrors: [
+      { correlationId: "corr-aaa-111", route: "POST /api/scenes/:id/jobs", status: 502, at: "2026-12-08T09:58:00.000Z" },
+      { correlationId: "corr-bbb-222", route: "GET /api/packages/:id", status: 500, at: "2026-12-08T09:41:00.000Z" },
+    ],
+  }),
+  queue: ok({
+    workloads: [
+      { workload: "generation", queued: 7, running: 2, oldestQueuedSeconds: 185, failedLast24h: 4, succeededLast24h: 312, retriedLast24h: 3, awaitingRetry: 1 },
+      { workload: "export", queued: 0, running: 0, oldestQueuedSeconds: null, failedLast24h: 0, succeededLast24h: 28, retriedLast24h: null, awaitingRetry: null },
+    ],
+  }),
+  providers: ok({
+    providers: [
+      { id: "meshy", status: "ok", configured: true, reason: null, failedLast24h: 1, succeededLast24h: 120 },
+      // An address must never reach the screen, whatever a field carries.
+      { id: "sam3d", status: "unavailable", configured: false, reason: "API key missing; ask ops-contact@example.test", failedLast24h: null, succeededLast24h: null },
+    ],
+  }),
+  usage: ok({ users: 512, newUsers7d: 19, scenes: 2048, jobsLast24h: 316, creditsLast24h: 940, creditsLast30d: 21500, tiers: { concept: 430, studio: 70, production: 12 } }),
+  storage: ok({ d1: { ok: true, latencyMs: 12 }, r2: { ok: true, latencyMs: null } }),
+  exports: ok({
+    failedLast24h: 2,
+    succeededLast24h: 28,
+    queued: 1,
+    oldestQueuedSeconds: 42,
+    recentFailures: [{ packageId: "pkg-777", kind: "ifc", at: "2026-12-08T08:15:00.000Z" }],
+  }),
+  auth: ok({ signInsLast24h: 88, failedSignInsLast24h: 6, rateLimitedLast24h: 1, activeSessions: 143 }),
+  connectors: ok({ activeTokens: 9, revokedTokens: 2, tokensUsedLast24h: 5, mcpErrorsLast24h: null }),
+});
+type Sections = ReturnType<typeof sections>;
+const overview = (over: Partial<Record<keyof Sections, unknown>> = {}) =>
+  Response.json({ contractVersion: 2, generatedAt: ago(), sections: { ...sections(), ...over } }, { headers: { "x-correlation-id": "corr-overview" } });
+const unavailable = (reason: string) => ({ status: "unavailable", asOf: ago(), reason });
+
+let adminCalls: string[] = [];
+let adminInits: (RequestInit | undefined)[] = [];
+type Handler = (url: URL, call: number, init?: RequestInit) => Response | Promise<Response>;
+function serve(admin: Handler, user: object | null = me(true)) {
+  adminCalls = [];
+  adminInits = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://console.test");
+      if (url.pathname === "/api/auth/user")
+        return user ? Response.json(user) : Response.json({ message: "Not authenticated" }, { status: 401 });
+      if (url.pathname.startsWith("/api/admin/")) {
+        adminCalls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`.replace(/^GET /, ""));
+        adminInits.push(init);
+        return admin(url, adminCalls.length, init);
+      }
+      return Response.json([]);
+    }),
+  );
+}
+function open(path: string) {
+  window.history.replaceState(null, "", path);
+  return render(<App />);
+}
+const card = (id: string) => screen.findByTestId(`admin-section-${id}`);
+const text = (el: Element) => el.textContent ?? "";
+/** A card's text without its freshness line, whose timestamp is not a measurement. */
+function figuresText(el: Element) {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelector("[data-testid=section-freshness]")?.remove();
+  return text(copy);
+}
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+});
+afterEach(() => {
+  cleanup();
+  queryClient.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete (document as unknown as Record<string, unknown>).visibilityState;
+  window.history.replaceState(null, "", "/");
+});
+
+describe("navigation", () => {
+  it.each([
+    ["is missing", undefined],
+    ["is false", false],
+  ])("hides the Operations link and command when isSuperAdmin %s", async (_name, flag) => {
+    serve(() => overview(), me(flag));
+    open("/dashboard");
+    await screen.findByTestId("link-render-queue");
+    expect(screen.queryByTestId("link-operations")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+    await screen.findByText("Open Studio");
+    expect(screen.queryByText("Open Operations")).toBeNull();
+    expect(adminCalls).toEqual([]);
+  });
+
+  it("shows the Operations link and a palette command to a super admin", async () => {
+    serve(() => overview(), me(true));
+    open("/dashboard");
+    const link = await screen.findByTestId("link-operations");
+    expect(text(link)).toBe("Operations");
+    expect(link.getAttribute("href")).toBe("/admin");
+    // Nothing is requested from the admin API until the console is opened.
+    expect(adminCalls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+    fireEvent.click(await screen.findByText("Open Operations"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Operations" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin");
+  });
+});
+
+describe("access denied", () => {
+  it.each([401, 403, 404])("shows the denied state for HTTP %i, renders no data and does not retry", async (status) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serve(() => Response.json({ error: "Forbidden", correlationId: "corr-denied" }, { status }), me(false));
+    open("/admin");
+    const denied = await screen.findByTestId("admin-denied");
+    expect(text(denied)).toContain("You do not have operator access");
+    expect(denied.getAttribute("role")).toBe("alert");
+    expect(screen.queryByTestId("admin-sections")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Operations views" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    // Three auto-refresh periods later there is still exactly one request.
+    await act(() => vi.advanceTimersByTimeAsync(185_000));
+    expect(adminCalls).toEqual(["/api/admin/overview"]);
+    expect(screen.getByTestId("admin-denied")).toBeTruthy();
+  });
+
+  it.each(["/admin/audit", "/admin/grants", "/admin/incidents/corr-aaa-111"])("denies %s the same way", async (path) => {
+    serve(() => Response.json({ error: "Forbidden" }, { status: 403 }), me(false));
+    open(path);
+    expect(text(await screen.findByTestId("admin-denied"))).toContain("You do not have operator access");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(adminCalls).toHaveLength(1);
+  });
+});
+
+describe("overview", () => {
+  it("shows a loading state before the first response", async () => {
+    serve(() => new Promise<Response>(() => {}));
+    open("/admin");
+    const loading = await screen.findByTestId("admin-loading");
+    expect(loading.getAttribute("role")).toBe("status");
+    expect(loading.getAttribute("aria-label")).toBe("Loading operations overview");
+    expect(screen.queryByTestId("admin-sections")).toBeNull();
+  });
+
+  it("renders one card per section with status text, freshness and figures with units", async () => {
+    serve(() => overview({ api: { ...sections().api, asOf: ago(42_000) } }));
+    open("/admin");
+    const titles = { api: "API", queue: "Queue", providers: "Providers", usage: "Usage", storage: "Storage", exports: "Exports", auth: "Sign-in", connectors: "Connectors" };
+    for (const [id, title] of Object.entries(titles)) {
+      const el = await card(id);
+      expect(within(el).getByRole("heading", { level: 3, name: title })).toBeTruthy();
+      // Status is a word; the dot beside it is hidden decoration.
+      const status = within(el).getByTestId("section-status");
+      expect(text(status)).toBe("ok");
+      expect(status.querySelector("[aria-hidden]")).toBeTruthy();
+      expect(within(el).queryByTestId("section-stale")).toBeNull();
+      expect(within(el).queryByTestId("section-recovered")).toBeNull();
+    }
+    const api = await card("api");
+    const time = within(api).getByTestId("section-freshness").querySelector("time")!;
+    expect(text(time)).toMatch(/^as of 4\d s ago \(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\)$/);
+    expect(time.getAttribute("title")).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$/);
+    expect(text(api)).toContain("Requests1,204 in 60 min");
+    expect(text(api)).toContain("Median duration87 ms");
+    expect(text(api)).toContain("Slowest request2,310 ms");
+    const routes = within(api).getByRole("table", { name: "Requests by route" });
+    expect(within(routes).getAllByRole("columnheader").map(text)).toEqual(["Route", "Requests", "5xx errors", "Average"]);
+    expect(text(within(routes).getAllByRole("row")[1])).toBe("GET /api/scenes/:id640295 ms");
+    // Tables scroll inside a labelled, focusable region.
+    const region = within(api).getByRole("region", { name: "Requests by route" });
+    expect(region.getAttribute("tabindex")).toBe("0");
+
+    const queue = within(await card("queue")).getByRole("table", { name: "Queue workloads" });
+    expect(within(queue).getAllByRole("columnheader").map(text)).toEqual([
+      "Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h", "Retried, 24 h", "Awaiting retry",
+    ]);
+    expect(text(within(queue).getAllByRole("row")[1])).toBe("generation723 min 5 s431231");
+    // A null is said in words, a real zero stays a zero.
+    expect(text(within(queue).getAllByRole("row")[2])).toBe("export00nothing queued028not recordednot recorded");
+    expect(text(await card("usage"))).toContain("Credits spent, 24 h940 credits");
+    expect(text(await card("usage"))).toContain("Studio plan70 users");
+    expect(text(await card("storage"))).toContain("D1 databasereachable");
+    expect(text(await card("storage"))).toContain("D1 database latency12 ms");
+    expect(text(await card("storage"))).toContain("R2 storage latencynot measured");
+    expect(text(await card("exports"))).toContain("Oldest queued42 s");
+    expect(text(await card("auth"))).toContain("Failed sign-ins6 in 24 h");
+    expect(text(await card("connectors"))).toContain("MCP errorsnot measured");
+    expect(text(await card("providers"))).toContain("sam3dnot configured");
+  });
+
+  it("labels each window by what it covers", async () => {
+    serve(() => overview());
+    open("/admin");
+    const api = await card("api");
+    // The rollup figures cover windowMinutes; the recent errors list covers 24 h.
+    expect(text(api)).toContain("Requests1,204 in 60 min");
+    expect(within(api).getByRole("heading", { level: 4 }).textContent).toBe("Recent API errors, last 24 h");
+    expect(within(api).getByRole("table", { name: "Recent API errors, last 24 h" })).toBeTruthy();
+    const exports = await card("exports");
+    expect(text(exports)).toContain("Failed");
+    expect(within(exports).getByRole("table", { name: "Recent export failures, last 7 days" })).toBeTruthy();
+    expect(text(exports)).not.toContain("Recent export failures, last 24 h");
+  });
+
+  it("says when a window has nothing in it, naming the window", async () => {
+    serve(() =>
+      overview({
+        api: ok({ ...sections().api.data, recentErrors: [], byRoute: [] }),
+        exports: ok({ ...sections().exports.data, recentFailures: [] }),
+      }),
+    );
+    open("/admin");
+    expect(text(await card("api"))).toContain("No requests in the last 60 min.");
+    expect(text(await card("api"))).toContain("No API errors in the last 24 h.");
+    expect(text(await card("exports"))).toContain("No export failures in the last 7 days.");
+  });
+
+  it("shows no counts for a provider that is not configured", async () => {
+    serve(() => overview());
+    open("/admin");
+    const table = within(await card("providers")).getByRole("table", { name: "Provider configuration" });
+    const rows = within(table).getAllByRole("row");
+    const configured = rows.find((r) => text(r).startsWith("meshy"))!;
+    expect(text(configured)).toBe("meshyconfiguredoknone1120");
+    const unconfigured = rows.find((r) => text(r).startsWith("sam3d"))!;
+    const cells = within(unconfigured).getAllByRole("cell").map(text);
+    expect(cells[1]).toBe("not configured");
+    expect(cells[2]).toBe("unavailable");
+    expect(cells[4]).toBe("not configured");
+    expect(cells[5]).toBe("not configured");
+    // No figure at all past the provider id (whose own name carries a digit).
+    expect(cells.slice(1).join(" ")).not.toMatch(/\d/);
+  });
+
+  it("shows each provider's own status, and unavailable for an unconfigured one from an older server", async () => {
+    serve(() =>
+      overview({
+        providers: ok({
+          providers: [
+            { id: "meshy", status: "degraded", configured: true, reason: "failed more jobs than it completed in the last 24 hours", failedLast24h: 9, succeededLast24h: 2 },
+            { id: "tripo", status: "ok", configured: true, reason: null, failedLast24h: 0, succeededLast24h: 0 },
+            // Contract v1: no per-provider status and zero counts.
+            { id: "worldlabs", configured: false, reason: "not configured", failedLast24h: 0, succeededLast24h: 0 },
+          ],
+        }),
+      }),
+    );
+    open("/admin");
+    const table = within(await card("providers")).getByRole("table", { name: "Provider configuration" });
+    expect(within(table).getAllByRole("columnheader").map(text)).toEqual(["Provider", "Configured", "Status", "Note", "Failed, 24 h", "Succeeded, 24 h"]);
+    const statuses = within(table).getAllByTestId("provider-status").map((el) => [text(el), el.getAttribute("data-status")]);
+    expect(statuses).toEqual([
+      ["degraded", "degraded"],
+      ["ok", "ok"],
+      ["unavailable", "unavailable"],
+    ]);
+    const worldlabs = within(table).getAllByRole("row").find((r) => text(r).startsWith("worldlabs"))!;
+    // The v1 zeros are not shown as counts.
+    expect(within(worldlabs).getAllByRole("cell").map(text).slice(4)).toEqual(["not configured", "not configured"]);
+    // A configured idle provider keeps its measured zeros.
+    expect(text(within(table).getAllByRole("row").find((r) => text(r).startsWith("tripo"))!)).toBe("tripoconfiguredoknone00");
+  });
+
+  it("shows stale API collection as not measured, not as zero", async () => {
+    serve(() =>
+      overview({
+        api: {
+          status: "degraded",
+          asOf: ago(),
+          sourceAsOf: ago(2 * 60 * 60_000 + 60_000),
+          reason: "no telemetry in the last 60 minutes",
+          data: { windowMinutes: 60, requests: null, errors5xx: null, errors4xx: null, p50Ms: null, maxMs: null, byRoute: null, recentErrors: [] },
+        },
+      }),
+    );
+    open("/admin");
+    const api = await card("api");
+    expect(text(within(api).getByTestId("section-status"))).toBe("degraded");
+    expect(text(within(api).getByTestId("section-reason"))).toBe("Reason: no telemetry in the last 60 minutes");
+    expect(text(within(api).getByTestId("section-source"))).toMatch(/^ · newest data 2 h ago \(/);
+    expect(text(api)).toContain("Requestsnot measured");
+    expect(text(api)).toContain("5xx errorsnot measured");
+    expect(text(api)).toContain("4xx errorsnot measured");
+    expect(text(api)).toContain("Requests by route: not reported.");
+    expect(text(api)).not.toContain("No requests in the last 60 min.");
+  });
+
+  it("says which contract version the server sent when it is newer than the console", async () => {
+    serve(() => Response.json({ contractVersion: 3, generatedAt: ago(), sections: sections() }));
+    open("/admin");
+    await card("api");
+    expect(text(screen.getByTestId("admin-contract-notice"))).toContain("contract version 3");
+    cleanup();
+    queryClient.clear();
+    serve(() => overview());
+    open("/admin");
+    await card("api");
+    expect(screen.queryByTestId("admin-contract-notice")).toBeNull();
+  });
+
+  it("never renders an address, even when a field carries one", async () => {
+    serve(() => overview());
+    open("/admin");
+    const providers = await card("providers");
+    expect(text(providers)).toContain("API key missing; ask [withheld]");
+    expect(text(screen.getByTestId("admin-page"))).not.toContain("@");
+    expect(safeText("mail a.b+c@example.test now")).toBe("mail [withheld] now");
+    expect(safeText("GET /api/users/:id")).toBe("GET /api/users/:id");
+    // The server's private-shape detector applies on screen too.
+    expect(safeText("see users/u-1/models/job-1.glb and https://x.example.test/a?sig=1")).toBe("see [redacted] and [redacted]");
+    expect(safeText("paged @oncall")).toBe("paged @oncall");
+  });
+
+  it("shows real route patterns as they are, while still redacting non-canonical private shapes", async () => {
+    const base = sections();
+    const api = base.api as { data: Record<string, unknown> };
+    api.data.byRoute = [{ route: "POST /api/worlds/scans/upload", requests: 12, errors5xx: 1, avgMs: 40 }];
+    api.data.recentErrors = [
+      { correlationId: "corr-ccc-333", route: "POST /api/worlds/scans/upload", status: 500, at: "2026-12-08T09:58:00.000Z" },
+    ];
+    serve(() => overview({ api: base.api }));
+    open("/admin");
+    const card_ = await card("api");
+    const routes = within(card_).getByRole("table", { name: "Requests by route" });
+    expect(text(within(routes).getAllByRole("row")[1])).toBe("POST /api/worlds/scans/upload12140 ms");
+    const errors = within(card_).getByRole("table", { name: "Recent API errors, last 24 h" });
+    expect(text(within(errors).getAllByRole("row")[1])).toContain("POST /api/worlds/scans/upload");
+    expect(text(card_)).not.toContain("[redacted]");
+    expect(safeText("Covering models/layouts/worlds work")).toBe("Covering models/layouts/worlds work");
+    const id = "3f2a9c7e-1b4d-4e8f-9a0b-1c2d3e4f5a6b";
+    expect(safeText(`see users%2F${id}%2Fmodels%2Fjob.glb`)).toBe("see [redacted]");
+    expect(safeText(`users/ ${id}/models/job.glb`)).not.toContain(id);
+    expect(safeText("ops\uFF20example.test")).not.toContain("example");
+  });
+
+  it("partially unavailable: the section shows its reason and no figures, the others keep theirs", async () => {
+    serve(() =>
+      overview({
+        queue: unavailable("Queue telemetry binding is not configured"),
+        // An unavailable section that still carries data is not shown as data.
+        storage: { ...sections().storage, status: "unavailable", reason: "Probe timed out" },
+        // A degraded section keeps its figures and says why.
+        providers: { ...sections().providers, status: "degraded", reason: "One provider is not configured" },
+      }),
+    );
+    open("/admin");
+    for (const [id, reason] of [["queue", "Queue telemetry binding is not configured"], ["storage", "Probe timed out"]] as const) {
+      const el = await card(id);
+      expect(text(within(el).getByTestId("section-status"))).toBe("unavailable");
+      expect(text(within(el).getByTestId("section-reason"))).toBe(`Reason: ${reason}`);
+      expect(within(el).queryByRole("table")).toBeNull();
+      expect(el.querySelector("dl")).toBeNull();
+      // No digit and no dash: nothing that could be read as a measurement.
+      expect(figuresText(el)).not.toMatch(/\d|[—–]| - /);
+    }
+    const providers = await card("providers");
+    expect(text(within(providers).getByTestId("section-status"))).toBe("degraded");
+    expect(text(within(providers).getByTestId("section-reason"))).toBe("Reason: One provider is not configured");
+    expect(within(providers).getByRole("table", { name: "Provider configuration" })).toBeTruthy();
+    expect(text(within(await card("usage")).getByTestId("section-status"))).toBe("ok");
+    expect(text(await card("usage"))).toContain("Users512");
+  });
+
+  it("treats a missing section, a section without data and an unknown status as unavailable, not as zero", async () => {
+    const { usage: _usage, ...rest } = sections();
+    serve(() =>
+      Response.json({
+        generatedAt: ago(),
+        sections: { ...rest, auth: { status: "ok", asOf: ago(), reason: null }, connectors: { ...rest.connectors, status: "fine" } },
+      }),
+    );
+    open("/admin");
+    for (const id of ["usage", "auth", "connectors"]) {
+      const el = await card(id);
+      expect(text(within(el).getByTestId("section-status"))).toBe("unavailable");
+      expect(el.querySelector("dl")).toBeNull();
+      expect(figuresText(el)).not.toMatch(/\d/);
+    }
+    expect(text(within(await card("usage")).getByTestId("section-reason"))).toContain("not reported by the server");
+  });
+
+  it("marks a section older than 5 minutes as stale", async () => {
+    serve(() => overview({ exports: { ...sections().exports, asOf: ago(6 * 60_000 + 5_000) }, auth: { ...sections().auth, asOf: ago(4 * 60_000) } }));
+    open("/admin");
+    const exportsCard = await card("exports");
+    expect(text(within(exportsCard).getByTestId("section-stale"))).toBe("stale");
+    expect(text(within(exportsCard).getByTestId("section-freshness"))).toContain("as of 6 min ago");
+    expect(text(within(exportsCard).getByTestId("section-freshness"))).toContain("older than 5 min");
+    // Still its own status, and still its figures.
+    expect(text(within(exportsCard).getByTestId("section-status"))).toBe("ok");
+    expect(text(exportsCard)).toContain("Failed2 in 24 h");
+    expect(within(await card("auth")).queryByTestId("section-stale")).toBeNull();
+  });
+
+  it("shows recovered when an unavailable or degraded section is ok after Refresh", async () => {
+    serve((_url, call) =>
+      call === 1
+        ? overview({ queue: unavailable("Queue telemetry is warming up"), storage: { ...sections().storage, status: "degraded", reason: "R2 probe slow" } })
+        : overview(),
+    );
+    open("/admin");
+    expect(text(within(await card("queue")).getByTestId("section-status"))).toBe("unavailable");
+    expect(screen.queryByTestId("section-recovered")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(async () => expect(text(within(await card("queue")).getByTestId("section-status"))).toBe("ok"));
+    expect(text(within(await card("queue")).getByTestId("section-recovered"))).toBe("recovered");
+    expect(text(within(await card("storage")).getByTestId("section-recovered"))).toBe("recovered");
+    expect(within(await card("queue")).queryByTestId("section-reason")).toBeNull();
+    // Only the sections that changed say so, and the live region names them.
+    expect(screen.getAllByTestId("section-recovered")).toHaveLength(2);
+    expect(text(screen.getByTestId("admin-refresh-status"))).toContain("recovered: Queue, Storage");
+    // The next refresh with nothing to recover clears the note.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByTestId("section-recovered")).toBeNull());
+    expect(adminCalls).toHaveLength(3);
+  });
+
+  it("refreshes every 60 s, pauses while the tab is hidden and catches up when it is shown", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serve(() => overview());
+    open("/admin");
+    await card("api");
+    expect(adminCalls).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    expect(adminCalls).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(adminCalls).toHaveLength(2);
+    act(() => setVisibility("hidden"));
+    await act(() => vi.advanceTimersByTimeAsync(125_000));
+    expect(adminCalls).toHaveLength(2);
+    act(() => setVisibility("visible"));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(adminCalls).toHaveLength(3);
+  });
+
+  it("request failure: says what failed with the correlation id, and Retry loads the overview", async () => {
+    serve((_url, call) =>
+      call === 1
+        ? Response.json({ error: "Internal error", correlationId: "corr-500-xyz" }, { status: 500, headers: { "x-correlation-id": "corr-500-xyz" } })
+        : overview(),
+    );
+    open("/admin");
+    const failed = await screen.findByTestId("admin-failed");
+    expect(failed.getAttribute("role")).toBe("alert");
+    expect(text(failed)).toContain("The operations overview could not be loaded (HTTP 500).");
+    expect(text(failed)).toContain("corr-500-xyz");
+    expect(screen.queryByTestId("admin-sections")).toBeNull();
+    expect(screen.queryByTestId("admin-denied")).toBeNull();
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+    await card("api");
+    expect(screen.queryByTestId("admin-failed")).toBeNull();
+    expect(adminCalls).toHaveLength(2);
+  });
+
+  it("keeps the last figures, labelled, when a later refresh fails", async () => {
+    serve((_url, call) => (call === 2 ? Promise.reject(new TypeError("offline")) : overview()));
+    open("/admin");
+    await card("api");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const failed = await screen.findByTestId("admin-failed");
+    expect(text(failed)).toContain("The latest refresh of the overview could not be loaded (no response).");
+    expect(screen.getByText("Showing the figures from the last successful load.")).toBeTruthy();
+    expect(text(await card("usage"))).toContain("Users512");
+  });
+
+  it("has no axe violations in the loaded, partially unavailable and denied states", async () => {
+    const check = async () => {
+      const result = await axe.run(screen.getByTestId("admin-page"), { rules: { "color-contrast": { enabled: false } } });
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" | ")}`)).toEqual([]);
+    };
+    serve(() => overview({ queue: unavailable("Queue telemetry binding is not configured"), exports: { ...sections().exports, asOf: ago(7 * 60_000) } }));
+    open("/admin");
+    await card("api");
+    await check();
+    cleanup();
+    queryClient.clear();
+    serve(() => Response.json({ error: "Forbidden" }, { status: 403 }), me(false));
+    open("/admin");
+    await screen.findByTestId("admin-denied");
+    await check();
+  });
+});
+
+describe("incident detail", () => {
+  const incident = {
+    correlationId: "corr-aaa-111",
+    route: "POST /api/scenes/:id/jobs",
+    status: 502,
+    at: "2026-12-08T09:58:00.000Z",
+    durationMs: 1840,
+    job: { id: "job-42", kind: "generation", status: "failed" },
+    export: null,
+  };
+  const serveIncidents = () =>
+    serve((url) =>
+      url.pathname === "/api/admin/overview"
+        ? overview()
+        : url.pathname === "/api/admin/incidents/corr-aaa-111"
+          ? Response.json(incident)
+          : Response.json({ error: "Not found", correlationId: "corr-404" }, { status: 404 }),
+    );
+
+  it("opens from the recent errors list, moves focus to the detail and back to the link", async () => {
+    serveIncidents();
+    open("/admin");
+    const errors = within(await card("api")).getByRole("table", { name: "Recent API errors, last 24 h" });
+    expect(within(errors).getAllByRole("columnheader").map(text)).toEqual(["Correlation id", "Route", "Status", "At"]);
+    expect(text(within(errors).getAllByRole("row")[1])).toBe("corr-aaa-111POST /api/scenes/:id/jobs5022026-12-08 09:58:00 UTC");
+    fireEvent.click(within(errors).getByRole("link", { name: "Incident corr-aaa-111" }));
+
+    const detail = await screen.findByTestId("admin-incident");
+    expect(window.location.pathname).toBe("/admin/incidents/corr-aaa-111");
+    const heading = screen.getByRole("heading", { level: 2, name: "Incident corr-aaa-111" });
+    expect(document.activeElement).toBe(heading);
+    expect(text(detail)).toContain("RoutePOST /api/scenes/:id/jobs");
+    expect(text(detail)).toContain("HTTP status502");
+    expect(text(detail)).toContain("At2026-12-08 09:58:00 UTC");
+    expect(text(detail)).toContain("Duration1,840 ms");
+    expect(text(detail)).toContain("Jobjob-42 · generation · failed");
+    expect(text(detail)).toContain("ExportNo export is linked to this request.");
+
+    fireEvent.click(screen.getByTestId("link-admin-back"));
+    await card("api");
+    expect(window.location.pathname).toBe("/admin");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("link", { name: "Incident corr-aaa-111" })));
+  });
+
+  it("shows a not-found state for an unknown correlation id, reached from the lookup form", async () => {
+    serveIncidents();
+    open("/admin");
+    await card("api");
+    fireEvent.change(screen.getByLabelText("Correlation id"), { target: { value: " corr-unknown/9 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Open incident" }));
+    const missing = await screen.findByTestId("admin-incident-missing");
+    expect(text(missing)).toContain("No incident is recorded for this correlation id.");
+    expect(adminCalls.at(-1)).toBe("/api/admin/incidents/corr-unknown%2F9");
+    expect(screen.queryByTestId("admin-incident")).toBeNull();
+    // Not found is not access denied: the console stays usable.
+    expect(screen.queryByTestId("admin-denied")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Operations views" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("offers Retry when the incident request fails", async () => {
+    serve((_url, call) => (call === 1 ? Response.json({ error: "boom" }, { status: 503 }) : Response.json(incident)));
+    open("/admin/incidents/corr-aaa-111");
+    fireEvent.click(within(await screen.findByTestId("admin-failed")).getByRole("button", { name: "Retry" }));
+    expect(text(await screen.findByTestId("admin-incident"))).toContain("Duration1,840 ms");
+  });
+});
+
+describe("audit history", () => {
+  const entry = (n: number, over: object = {}) => ({
+    id: `audit-${n}`,
+    at: `2026-12-0${n}T12:00:00.000Z`,
+    actorUserId: "user-operator-1",
+    action: "grant.create",
+    target: `user-${n}`,
+    reason: `Fixture reason ${n}`,
+    outcome: "success",
+    correlationId: `corr-audit-${n}`,
+    ...over,
+  });
+
+  it("shows an empty state", async () => {
+    serve(() => Response.json({ entries: [], nextCursor: null }));
+    open("/admin/audit");
+    expect(text(await screen.findByTestId("admin-audit-empty"))).toBe("No audit entries have been recorded yet.");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Audit history" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("lists entries in a table with headers and loads more through nextCursor", async () => {
+    serve((url) =>
+      url.searchParams.get("cursor") === "cursor-2"
+        ? Response.json({ entries: [entry(3, { actorUserId: null, reason: null, target: "contact person@example.test" })], nextCursor: null })
+        : Response.json({ entries: [entry(1), entry(2, { outcome: "denied" })], nextCursor: "cursor-2" }),
+    );
+    open("/admin/audit");
+    const table = await screen.findByRole("table", { name: "Audit entries, newest first" });
+    expect(within(table).getAllByRole("columnheader").map(text)).toEqual(["At", "Actor user id", "Action", "Target", "Reason", "Outcome", "Correlation id"]);
+    expect(screen.getAllByTestId("admin-audit-row").map(text)).toEqual([
+      "2026-12-01 12:00:00 UTCuser-operator-1grant.createuser-1Fixture reason 1successcorr-audit-1",
+      "2026-12-02 12:00:00 UTCuser-operator-1grant.createuser-2Fixture reason 2deniedcorr-audit-2",
+    ]);
+    expect(text(screen.getByTestId("admin-audit-count"))).toBe("2 entries shown · more available");
+    expect(screen.getByRole("region", { name: "Audit entries" }).getAttribute("tabindex")).toBe("0");
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(screen.getAllByTestId("admin-audit-row")).toHaveLength(3));
+    expect(text(screen.getAllByTestId("admin-audit-row")[2])).toBe("2026-12-03 12:00:00 UTCnonegrant.createcontact [withheld]nonesuccesscorr-audit-3");
+    expect(adminCalls).toEqual(["/api/admin/audit", "/api/admin/audit?cursor=cursor-2"]);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(text(screen.getByTestId("admin-audit-count"))).toBe("3 entries shown · end of history");
+  });
+
+  it("sends the filters and says when nothing matches", async () => {
+    serve((url) => Response.json({ entries: url.search ? [] : [entry(1)], nextCursor: null }));
+    open("/admin/audit");
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByLabelText("Actor user id"), { target: { value: " user-operator-1 " } });
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "grant.revoke" } });
+    fireEvent.change(screen.getByLabelText("From (local time)"), { target: { value: "2026-12-01T00:00" } });
+    fireEvent.change(screen.getByLabelText("To (local time)"), { target: { value: "2026-12-08T00:00" } });
+    // Nothing is requested until the filters are applied.
+    expect(adminCalls).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(text(await screen.findByTestId("admin-audit-empty"))).toBe("No audit entries match these filters.");
+    const sent = new URL(adminCalls[1], "http://console.test").searchParams;
+    expect(Object.fromEntries(sent)).toEqual({
+      actor: "user-operator-1",
+      action: "grant.revoke",
+      from: new Date("2026-12-01T00:00").toISOString(),
+      to: new Date("2026-12-08T00:00").toISOString(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await screen.findByRole("table");
+    expect((screen.getByLabelText("Action") as HTMLInputElement).value).toBe("");
+  });
+
+  it("offers Retry when the audit request fails", async () => {
+    serve((_url, call) => (call === 1 ? Response.json({ error: "boom" }, { status: 500 }) : Response.json({ entries: [entry(1)], nextCursor: null })));
+    open("/admin/audit");
+    const failed = await screen.findByTestId("admin-failed");
+    expect(text(failed)).toContain("The audit history could not be loaded (HTTP 500).");
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+    expect(await screen.findAllByTestId("admin-audit-row")).toHaveLength(1);
+  });
+
+  it("has no axe violations with entries", async () => {
+    serve(() => Response.json({ entries: [entry(1)], nextCursor: "cursor-2" }));
+    open("/admin/audit");
+    await screen.findByRole("table");
+    const result = await axe.run(screen.getByTestId("admin-page"), { rules: { "color-contrast": { enabled: false } } });
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" | ")}`)).toEqual([]);
+  });
+});
+
+describe("grants", () => {
+  it("lists grants by user id with a revoke action on active grants", async () => {
+    serve(() =>
+      Response.json({
+        grants: [
+          { userId: "user-operator-1", grantedAt: "2026-12-01T08:00:00.000Z", grantedBy: null, revokedAt: null, revokedBy: null, reason: "First operator" },
+          { userId: "user-operator-2", grantedAt: "2026-12-02T08:00:00.000Z", grantedBy: "user-operator-1", revokedAt: "2026-12-05T08:00:00.000Z", revokedBy: "user-operator-1", reason: "Cover ended" },
+        ],
+      }),
+    );
+    open("/admin/grants");
+    const table = await screen.findByRole("table", { name: "Operator grants" });
+    expect(within(table).getAllByRole("columnheader").map(text)).toEqual(["User id", "State", "Granted at", "Granted by", "Revoked at", "Revoked by", "Reason", "Action"]);
+    expect(screen.getAllByTestId("admin-grant-row").map(text)).toEqual([
+      "user-operator-1active2026-12-01 08:00:00 UTCnonenonenoneFirst operatorRevoke",
+      "user-operator-2revoked2026-12-02 08:00:00 UTCuser-operator-12026-12-05 08:00:00 UTCuser-operator-1Cover endednone",
+    ]);
+    expect(text(screen.getByTestId("admin-grants-note"))).toContain("need a reason");
+    const page = screen.getByTestId("admin-page");
+    expect(within(table).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Revoke access for user-operator-1"]);
+    expect(text(page)).not.toContain("@");
+    expect(adminCalls).toEqual(["/api/admin/grants"]);
+    const result = await axe.run(page, { rules: { "color-contrast": { enabled: false } } });
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it("shows empty and failed states", async () => {
+    serve((_url, call) => (call === 1 ? Response.json({ error: "boom" }, { status: 502 }) : Response.json({ grants: [] })));
+    open("/admin/grants");
+    fireEvent.click(within(await screen.findByTestId("admin-failed")).getByRole("button", { name: "Retry" }));
+    expect(text(await screen.findByTestId("admin-grants-empty"))).toBe("No operator grants are recorded.");
+  });
+
+  it("grants access with a same-origin JSON POST, then refreshes the list", async () => {
+    let granted = false;
+    serve((url, _call, init) => {
+      if (init?.method === "POST") {
+        granted = true;
+        return Response.json({ grant: { userId: "user-target-2" } }, { status: 201 });
+      }
+      return Response.json({
+        grants: granted
+          ? [{ userId: "user-target-2", grantedAt: "2026-12-08T08:00:00.000Z", grantedBy: "user-operator-1", revokedAt: null, revokedBy: null, reason: "On call cover" }]
+          : [],
+      });
+    });
+    open("/admin/grants");
+    await screen.findByTestId("admin-grants-empty");
+    const form = screen.getByTestId("admin-grant-form");
+    const submit = within(form).getByRole("button", { name: "Grant access" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(within(form).getByLabelText("User id"), { target: { value: " user-target-2 " } });
+    fireEvent.change(within(form).getByLabelText("Reason"), { target: { value: "On call cover" } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    expect(text(await screen.findByTestId("admin-grant-done"))).toBe("Access granted to user-target-2.");
+    expect(text((await screen.findAllByTestId("admin-grant-row"))[0])).toContain("user-target-2active");
+    const post = adminInits[adminCalls.indexOf("POST /api/admin/grants")];
+    expect(post?.method).toBe("POST");
+    expect(new Headers(post?.headers).get("Content-Type")).toBe("application/json");
+    expect(JSON.parse(String(post?.body))).toEqual({ userId: "user-target-2", reason: "On call cover" });
+    expect(adminCalls).toEqual(["/api/admin/grants", "POST /api/admin/grants", "/api/admin/grants"]);
+  });
+
+  it("shows the server's refusal with its correlation id", async () => {
+    serve((_url, _call, init) =>
+      init?.method === "POST"
+        ? Response.json(
+            { error: "The user must exist and have a linked Google identity", correlationId: "corr-refused-1" },
+            { status: 400, headers: { "x-correlation-id": "corr-refused-1" } },
+          )
+        : Response.json({ grants: [] }),
+    );
+    open("/admin/grants");
+    await screen.findByTestId("admin-grants-empty");
+    const form = screen.getByTestId("admin-grant-form");
+    fireEvent.change(within(form).getByLabelText("User id"), { target: { value: "user-unknown" } });
+    fireEvent.change(within(form).getByLabelText("Reason"), { target: { value: "Cover" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Grant access" }));
+    const error = text(await screen.findByTestId("admin-grant-error"));
+    expect(error).toContain("The user must exist and have a linked Google identity (HTTP 400)");
+    expect(error).toContain("corr-refused-1");
+    expect(screen.queryByTestId("admin-denied")).toBeNull();
+  });
+
+  it("revokes with a reason and shows a 409 refusal", async () => {
+    serve((url, _call, init) =>
+      init?.method === "POST"
+        ? Response.json({ error: "The last usable grant cannot be revoked" }, { status: 409 })
+        : Response.json({
+            grants: [{ userId: "user-operator-1", grantedAt: "2026-12-01T08:00:00.000Z", grantedBy: null, revokedAt: null, revokedBy: null, reason: "First operator" }],
+          }),
+    );
+    open("/admin/grants");
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke access for user-operator-1" }));
+    const confirm = screen.getByRole("button", { name: "Confirm revoke" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Reason for revoking user-operator-1"), { target: { value: "Rotation ended" } });
+    fireEvent.click(confirm);
+    expect(text(await screen.findByTestId("admin-revoke-error"))).toContain("The last usable grant cannot be revoked (HTTP 409)");
+    const i = adminCalls.indexOf("POST /api/admin/grants/user-operator-1/revoke");
+    expect(i).toBeGreaterThan(-1);
+    expect(JSON.parse(String(adminInits[i]?.body))).toEqual({ reason: "Rotation ended" });
+    expect(new Headers(adminInits[i]?.headers).get("Content-Type")).toBe("application/json");
+  });
+});
