@@ -34,8 +34,15 @@ function triangles(faces: Face[]) {
   return new Float32Array(pts);
 }
 
+/**
+ * The colliders an engine package declares. A world (#12) is a visual-only
+ * splat whose footprint box is not level geometry; its own collider mesh is
+ * not part of this file, so it gets no UCX_ node (the manifest lists none).
+ */
+export const exportColliders = (scene: Scene): Collider[] => colliders(scene.objects.filter((o) => o.kind !== "world"));
+
 export function collisionFidelity(scene: Scene): Fidelity {
-  return colliders(scene.objects).some((c) => c.visualOnly) ? "visual_only" : "exact";
+  return exportColliders(scene).some((c) => c.visualOnly) ? "visual_only" : "exact";
 }
 
 export const colliderName = (c: Pick<Collider, "objectId">) => `UCX_${c.objectId.replace(/[^A-Za-z0-9_]/g, "_")}`;
@@ -46,7 +53,7 @@ export function writeCollisionGlb(scene: Scene): Uint8Array {
   const bin = new Uint8Array(box.byteLength + wedge.byteLength);
   bin.set(new Uint8Array(box.buffer), 0);
   bin.set(new Uint8Array(wedge.buffer), box.byteLength);
-  const list = colliders(scene.objects);
+  const list = exportColliders(scene);
   const gltf = {
     asset: { version: "2.0", generator: "Scenographist handoff export (collision)" },
     extras: { units: "metres", upAxis: "Y", sceneId: scene.id, revision: scene.revision, fidelity: collisionFidelity(scene) },
