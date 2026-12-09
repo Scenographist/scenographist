@@ -9,6 +9,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import {
   Drawer,
   DrawerContent,
+  DrawerDescription,
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
@@ -452,7 +453,7 @@ function ReviewView({
         />
       )}
       {canComment && pinnable.length > 0 && (
-        <KeyboardPin objects={pinnable} disabled={!!draft} buttonRef={pinButton} onPin={(objectId) => {
+        <KeyboardPin objects={pinnable} initialObjectId={new URLSearchParams(location.search).get("object") ?? undefined} disabled={!!draft} buttonRef={pinButton} onPin={(objectId) => {
           // #137: the same draft a canvas pick opens, anchored at the object's origin.
           setDraft({ objectId, anchor: { x: 0, y: 0, z: 0 } });
         }} />
@@ -595,6 +596,7 @@ function ReviewView({
               <DrawerTitle className="flex-1 text-sm">{panelTitle}</DrawerTitle>
               {filterToggle}
             </DrawerHeader>
+            <DrawerDescription className="sr-only">Comments on this saved take.</DrawerDescription>
             <div className="overflow-y-auto">{threadList}</div>
           </DrawerContent>
         </Drawer>
@@ -616,16 +618,17 @@ function ReviewView({
 }
 
 /** #137: a keyboard and screen-reader route to the pin a canvas click opens. */
-function KeyboardPin({ objects, disabled, buttonRef, onPin }: {
+function KeyboardPin({ objects, initialObjectId, disabled, buttonRef, onPin }: {
   objects: Scene["objects"];
+  initialObjectId?: string;
   disabled: boolean;
   buttonRef: React.RefObject<HTMLButtonElement>;
   onPin: (objectId: string) => void;
 }) {
-  const [choice, setChoice] = useState("");
-  const chosen = objects.some((o) => o.id === choice) ? choice : objects[0].id;
+  const [choice, setChoice] = useState(initialObjectId ?? "");
+  const chosen = objects.some((o) => o.id === choice) ? choice : initialObjectId ? "" : objects[0].id;
   return (
-    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); onPin(chosen); }}>
+    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (chosen) onPin(chosen); }}>
       <select
         aria-label="Object to comment on"
         disabled={disabled}
@@ -633,9 +636,10 @@ function KeyboardPin({ objects, disabled, buttonRef, onPin }: {
         value={chosen}
         onChange={(e) => setChoice(e.target.value)}
       >
+        {!chosen && <option value="">Choose an object in this take</option>}
         {objects.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>
-      <Button ref={buttonRef} size="sm" className="h-9" variant="outline" disabled={disabled}>Pin comment</Button>
+      <Button ref={buttonRef} size="sm" className="h-9" variant="outline" disabled={disabled || !chosen}>Pin comment</Button>
     </form>
   );
 }

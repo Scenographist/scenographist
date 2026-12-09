@@ -1,6 +1,6 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useRoute, useSearch } from "wouter";
+import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,6 +64,7 @@ import {
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
+import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -73,6 +74,7 @@ const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
 const resolveAsset = (key: string) =>
   `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}`;
 export default function Studio() {
+  const [, navigate] = useLocation();
   const [, params] = useRoute("/studio/:id"),
     id = params?.id;
   const query = useScene(id),
@@ -94,6 +96,13 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const modeButtons = useRef<Partial<Record<StudioMode, HTMLButtonElement | null>>>({});
+  const changeMode = useCallback((next: StudioMode) => {
+    setMode(next);
+    // A shortcut or a "Dress" action can remove the focused mode-specific
+    // control. Its persistent mode button is the next keyboard destination.
+    modeButtons.current[next]?.focus({ preventScroll: true });
+  }, []);
   const openShare = useCallback(() => setShareOpen(true), []);
   const openExport = useCallback(() => setExportOpen(true), []);
   useShareShortcut(openShare);
@@ -105,7 +114,25 @@ export default function Studio() {
   });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   // A copied take link opens the scene with that take selected (#10).
-  const searchParams = new URLSearchParams(useSearch());
+  const search = useSearch();
+  const searchParams = new URLSearchParams(search);
+  const fieldMode = searchParams.get("field") === "1";
+  const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
+  const [commentObjectId, setCommentObjectId] = useState<string>();
+  useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); }, [id]);
+  const fieldEntry = useRef<HTMLButtonElement>(null);
+  const wasField = useRef(fieldMode);
+  const setFieldMode = useCallback((enabled: boolean) => {
+    const params = new URLSearchParams(search);
+    if (enabled) params.set("field", "1"); else params.delete("field");
+    setFieldPanel(null);
+    navigate(`/studio/${id}${params.size ? `?${params}` : ""}`, { replace: true });
+  }, [search, id, navigate]);
+  useEffect(() => {
+    if (wasField.current && !fieldMode) fieldEntry.current?.focus({ preventScroll: true });
+    wasField.current = fieldMode;
+  }, [fieldMode]);
+  useShortcut({ id: "studio-field-toggle", label: fieldMode ? "Full Studio" : "Enter viewport-first Field mode", key: "shift+b", run: () => setFieldMode(!fieldMode), enabled: () => !!id && !!query.data });
   const linkedTake = searchParams.get("take");
   // The dashboard's "Open review" (?review=1) and "Share a take" (?share=1)
   // open the share sheet; review also focuses its Review section (#163).
@@ -235,7 +262,10 @@ export default function Studio() {
           id: `studio-panel-${name}`,
           label: `Studio panel: ${name}`,
           key: ["o", "i", "v"][i],
-          run: () => setMobilePanel(name),
+          run: () => {
+            if (fieldMode) setFieldPanel(name === "Outliner" ? "select" : name === "Inspector" ? "inspect" : null);
+            else setMobilePanel(name);
+          },
         }),
       ),
       ...modes.map((value, i) =>
@@ -243,7 +273,7 @@ export default function Studio() {
           id: `studio-mode-${value}`,
           label: `Studio: ${value}`,
           key: String(i + 1),
-          run: () => setMode(value),
+          run: () => { if (fieldMode) setFieldMode(false); changeMode(value); },
         }),
       ),
       ...tools.map((value, i) =>
@@ -251,7 +281,14 @@ export default function Studio() {
           id: `studio-tool-${value}`,
           label: `Studio: ${value}`,
           key: ["q", "w", "e", "r", "m"][i],
-          run: () => setTool(value),
+          run: () => {
+            setTool(value);
+            if (fieldMode) {
+              if (value === "select") setFieldPanel("select");
+              else if (value === "measure") setFieldPanel("measure");
+              else setFieldMode(false);
+            }
+          },
         }),
       ),
       registerShortcut({
@@ -268,7 +305,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.projectId, projectId]);
+  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode]);
   useStudioShortcuts({
     scene,
     selected,
@@ -305,6 +342,9 @@ export default function Studio() {
             </Button>
             <Button size="sm" variant="outline" onClick={openExport}>
               Export
+            </Button>
+            <Button ref={fieldEntry} size="sm" variant="outline" aria-keyshortcuts="Shift+B" onClick={() => setFieldMode(true)}>
+              Field mode
             </Button>
           </>
         )}
@@ -402,7 +442,7 @@ export default function Studio() {
   const toDressMode = () => {
     if (isolated) setSelected([isolated]);
     setIsolated(null);
-    setMode("Dress");
+    changeMode("Dress");
   };
   const openMaterials = () => {
     setDock("Materials");
@@ -514,21 +554,11 @@ export default function Studio() {
       </div>
     ) : undefined;
   const centre = (
-    <div className="flex-1 relative min-h-0 flex flex-col">
+    <div className={`flex-1 relative flex flex-col ${mobile ? "min-h-[560px]" : "min-h-0"}`}>
       {mode === "Dress" && (
         <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
       )}
       <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
-      <TakesPanel
-        scene={scene}
-        open={takesOpen}
-        onOpenChange={(next) => {
-          setTakesOpen(next);
-          // The take a rail row opened is focused once; a later open starts as usual.
-          if (!next) setRailTake(null);
-        }}
-        initialTakeId={railTake ?? linkedTake}
-      />
       {mode === "Blockout" && !isolated ? (
         // Bottom padding keeps the footer (Dress this blockout, cost line)
         // clear of the command rail, which floats over the bottom edge.
@@ -541,7 +571,7 @@ export default function Studio() {
           onEdit={edit}
           disabled={query.pending}
           assetUrl={resolveAsset}
-          onDress={() => setMode("Dress")}
+          onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
           extras={ghosts}
           refused={query.refused}
@@ -634,14 +664,23 @@ export default function Studio() {
   );
   return (
     <div className="flex flex-col flex-1 min-h-0 font-mono">
+      {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
+        onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
+        onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
+        onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
+        jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
+        saveMessage={query.pending ? "Saving…" : query.connection !== "live" ? "Reconnecting…" : undefined} refused={query.refused?.message}
+        inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
+      /> : <>
       {header}
       <div className="flex flex-wrap items-center gap-1 border-b p-2">
         {modes.map((m, i) => (
           <Button
             key={m}
+            ref={(element) => { modeButtons.current[m] = element; }}
             size="sm"
             variant={mode === m ? "default" : "ghost"}
-            onClick={() => setMode(m)}
+            onClick={() => changeMode(m)}
           >
             {m} <kbd className="ml-2 text-[10px]">{i + 1}</kbd>
           </Button>
@@ -680,6 +719,7 @@ export default function Studio() {
                 <Button
                   size="sm"
                   variant={mobilePanel === name ? "secondary" : "ghost"}
+                  aria-pressed={mobilePanel === name}
                   key={name}
                   onClick={() => setMobilePanel(name)}
                 >
@@ -719,7 +759,7 @@ export default function Studio() {
                   disabled={query.pending}
                 />
               ) : (
-                <div className="flex flex-col h-full">
+                <div className="flex flex-col h-full overflow-y-auto" role="region" aria-label="Viewport and mode controls" tabIndex={0}>
                   {centre}
                   {panelArea}
                 </div>
@@ -828,13 +868,25 @@ export default function Studio() {
           </div>
         )}
       </div>
+      </>}
+      <TakesPanel
+        scene={scene}
+        open={takesOpen}
+        onOpenChange={(next) => {
+          setTakesOpen(next);
+          // Keep the dialog available from every mobile panel and Studio mode.
+          if (!next) setRailTake(null);
+        }}
+        initialTakeId={railTake ?? linkedTake}
+      />
       <ShareSheet
         open={shareOpen}
-        onOpenChange={setShareOpen}
+        onOpenChange={open => { setShareOpen(open); if (!open) setCommentObjectId(undefined); }}
         projectId={scene.projectId}
         sceneId={scene.id}
         showReview
         focusReview={linkedReview}
+        commentObjectId={fieldMode ? commentObjectId : undefined}
       />
       <ExportDialog
         scene={scene}

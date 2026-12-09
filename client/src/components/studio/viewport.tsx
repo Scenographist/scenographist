@@ -118,6 +118,8 @@ interface Props {
       bbox: { width: number; depth: number; height: number };
     },
   ) => void;
+  /** Point-to-point measurement in canonical scene metres. */
+  onDistanceMeasured?: (metres: number | null) => void;
 }
 export function Viewport({
   scene,
@@ -137,6 +139,7 @@ export function Viewport({
   cameraPose,
   onReady,
   onMeasured,
+  onDistanceMeasured,
   onPick,
   goTo,
   onCamera,
@@ -159,9 +162,9 @@ export function Viewport({
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
     baseFov = useRef(45),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
@@ -782,8 +785,10 @@ export function Viewport({
         if (!first) {
           first = point.clone();
           setMeasurement(null);
+          latest.current.onDistanceMeasured?.(null);
         } else {
           setMeasurement(distance(first, point));
+          latest.current.onDistanceMeasured?.(distance(first, point));
           const line = new THREE.Line(
             new THREE.BufferGeometry().setFromPoints([first, point]),
             new THREE.LineBasicMaterial({ color: 0xe9c97c }),
@@ -1063,11 +1068,11 @@ export function Viewport({
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[160px] overflow-hidden" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1}>
       <div ref={host} className="absolute inset-0" />
       <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
         {(["width", "depth", "height"] as const).map((axis) => (
-          <span key={axis} data-dimension={axis} aria-label={`Selection ${axis}`}
+          <span key={axis} data-dimension={axis} role="group" aria-label={`Selection ${axis}`}
             className="absolute left-0 top-0 bg-background/80 px-1 text-[11px] font-mono text-emerald-200"
             style={{ display: "none" }} />
         ))}
@@ -1116,17 +1121,18 @@ export function Viewport({
       {contextLost && !error && (
         <div
           role="alert"
-          className="absolute top-4 left-4 right-4 z-10 space-y-2 bg-background p-4 border text-sm"
+          className="absolute inset-1 z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:inset-4 sm:p-4 sm:text-sm"
           data-testid="viewport-context-lost"
         >
-          <p>
-            The 3D view stopped because the device's graphics were reset. The outliner and inspector
-            still edit the scene, and nothing has been lost.
-          </p>
+          <p>The 3D view stopped after a graphics reset.</p>
+          <p>The outliner and inspector still edit the scene. Your scene is safe.</p>
           <button
             type="button"
-            className="inline-flex h-9 items-center rounded-sm border px-3 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
-            onClick={() => {
+            className="inline-flex min-h-9 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={(event) => {
+              // The recovery control disappears on restart; keep a stable focus
+              // destination so Tab continues through this viewport's controls.
+              event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
               setContextLost(false);
               setRendererGeneration((generation) => generation + 1);
             }}
@@ -1146,7 +1152,7 @@ export function Viewport({
         {plan && bar > 0 && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
-          <div aria-label="Scale bar">
+          <div role="group" aria-label="Scale bar">
             <div
               className="h-1.5 border border-gray-300 border-t-0"
               style={{ width: bar * metrePixels }}
@@ -1162,7 +1168,7 @@ export function Viewport({
           </p>
         )}
         {tool === "scale" && selected.length > 1 && <p>Uniform group scale</p>}
-        {tool === "measure" && (
+        {tool === "measure" && !onDistanceMeasured && (
           <p>
             {measurement === null
               ? "Measure · pick two points"
@@ -1173,6 +1179,7 @@ export function Viewport({
 
       {plan && scene.discipline === "architecture" && (
         <div
+          role="img"
           className="absolute top-3 right-3 pointer-events-none text-[11px] font-mono text-gray-200 flex flex-col items-center"
           aria-label={`North arrow, ${settings.northAngle.toFixed(0)} degrees`}
         >
@@ -1202,6 +1209,7 @@ export function Viewport({
       {!plan && <WorldGeneratingStatus objects={scene.objects} />}
       {scene.objects.some((o) => o.kind === "world" && o.visible) && !plan && (
         <div
+          role="group"
           aria-label="Viewport legend"
           className="absolute bottom-16 right-3 bg-background/90 border px-2 py-1 text-[11px] font-mono space-y-0.5 pointer-events-none"
         >
