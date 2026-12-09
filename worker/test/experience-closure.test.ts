@@ -1,0 +1,208 @@
+/**
+ * #47 / #140 closure: the four Experience deliverables from one frozen take,
+ * through the normal pack flow (export request → queue → R2), read back from
+ * storage independently of the writers. Synthetic fixture only; no receiving
+ * application, site or device is involved.
+ *
+ * - Stand drawing PDF: units and the source take's revision.
+ * - Graphics schedule CSV: saved row order, names that need CSV quoting and
+ *   formula neutralising.
+ * - Visitor route sheet: saved stop order with a repeated zone.
+ * - Power/AV schedule: assumed and missing evidence. A measured row needs a
+ *   saved AV set-up, which the packaged schedule reads only once #224 is on
+ *   main; until then no packaged row may claim "measured".
+ *
+ * Each file is compared with readiness (source take, exact/proxy objects,
+ * assumptions). The live scene is then edited, and the take deleted: the
+ * stored files, their links and readiness still identify the frozen take.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { env } from "cloudflare:test";
+import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { writeScene } from "../services/scene";
+import { handleQueueBatch, type QueueBody } from "../queue";
+import type { PackageReadiness } from "../services/export/readiness";
+import { parseCsv } from "../services/export/csv";
+import { experienceOf, experienceOp, reorderExperienceStops } from "../../shared/lens/experience/saved";
+import { GRAPHICS_HEADER, ROUTE_HEADER } from "../../shared/lens/experience/packs";
+import { POWER_AV_HEADER, relevantDevices } from "../../shared/lens/experience/power-av";
+import type { Scene, SceneObjectInput } from "../../shared/scene";
+import { powerAvObjectInputs, powerAvPlan } from "../../tests/fixtures/experience/power-av";
+import { primitive } from "./scene-fixtures";
+import { pdfText } from "./pdf-text";
+
+const FILES = {
+  pdf: "experience/stand-drawing.pdf",
+  graphics: "experience/graphics-schedule.csv",
+  route: "experience/visitor-route.csv",
+  av: "experience/power-av-schedule.csv",
+} as const;
+/** A graphic whose name needs CSV quoting: a comma and embedded double quotes. */
+const QUOTED = 'Wall graphic, 2 m "hero"';
+
+let user: TestUser, scene: Scene, sent: { body: QueueBody }[];
+type Take = { id: string; number: number; name: string };
+
+beforeEach(async () => {
+  await resetDatabase();
+  user = await registerUser("closure@example.invalid");
+  const p = await requestAs(user, "/api/projects", json("POST", { title: "Closure", category: "stage-design", chatType: "concept" }));
+  const projectId = ((await p.json()) as { id: string }).id;
+  scene = (await (await requestAs(user, `/api/projects/${projectId}/scenes`, json("POST", { title: "Synthetic stand", bounds: { width: 20, depth: 12, height: 8 } }))).json()) as Scene;
+  const objects: SceneObjectInput[] = powerAvObjectInputs().map((o) => (o.id === "wall-graphic" ? { ...o, name: QUOTED } : o));
+  await setOps(objects.map((object) => ({ type: "add", object })));
+  // A generated mesh: the one visual proxy readiness must report.
+  const meshKey = `users/${user.id}/models/job-closure.glb`;
+  await env.BUCKET.put(meshKey, new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+  const generated = await writeScene(env, user.id, scene.id,
+    { baseRevision: scene.revision, ops: [{ type: "add", object: primitive("box", "chair", { name: "Chair", group: "props", position: { x: 2, y: 0.5, z: 2 }, asset: meshKey }) }] },
+    "test", "generated asset");
+  expect(generated.status).toBe(200);
+  scene = await current();
+  await setOps([experienceOp(powerAvPlan(scene))]);
+  sent = [];
+  vi.spyOn(env.GENERATION_QUEUE as unknown as Queue<QueueBody>, "sendBatch").mockImplementation(async (messages) => {
+    sent.push(...([...messages] as { body: QueueBody }[]));
+    return {} as QueueSendBatchResponse;
+  });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const current = async () => (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
+async function setOps(ops: unknown[]) {
+  const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops }));
+  expect(res.status, await res.clone().text()).toBe(200);
+  scene = await current();
+}
+function batch(bodies: QueueBody[]) {
+  const messages = bodies.map((body, i) => ({ id: `m${i}`, timestamp: new Date(), body, attempts: 1, ack() {}, retry() {} }));
+  return { queue: "scenographist-generation", messages, ackAll() {}, retryAll() {} } as unknown as MessageBatch<QueueBody>;
+}
+async function exportTake(take: Take) {
+  sent = [];
+  const res = await requestAs(user, `/api/scenes/${scene.id}/exports`, json("POST", { kind: "stage", options: { takeId: take.id } }));
+  expect(res.status).toBe(202);
+  const { id } = (await res.json()) as { id: string };
+  await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+  return id;
+}
+const readiness = async (id: string) => (await (await requestAs(user, `/api/exports/${id}/readiness`)).json()) as PackageReadiness;
+/** Stored bytes, read from R2 directly rather than through the writers. */
+async function stored(id: string) {
+  const out = {} as Record<keyof typeof FILES, Uint8Array>;
+  for (const [k, path] of Object.entries(FILES) as [keyof typeof FILES, string][]) {
+    const object = await env.BUCKET.get(`users/${user.id}/exports/${id}/${path}`);
+    expect(object, path).not.toBeNull();
+    out[k] = new Uint8Array(await object!.arrayBuffer());
+  }
+  return out;
+}
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+function table(bytes: Uint8Array, header: string[]) {
+  const [head, ...rows] = parseCsv(text(bytes));
+  expect(head).toEqual(header);
+  expect(rows.every((r) => r.length === header.length)).toBe(true);
+  return { rows, col: (name: string) => rows.map((r) => r[header.indexOf(name)]) };
+}
+
+describe("Experience deliverables from one frozen take (#47, #140)", () => {
+  it("reads all four stored files back against readiness, then survives a live edit and a deleted take", async () => {
+    const takeRes = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Frozen pass" }));
+    expect(takeRes.status).toBe(201);
+    const take = (await takeRes.json()) as Take;
+    const frozen = scene;
+    const label = `take ${take.number} "Frozen pass", scene revision ${frozen.revision}`;
+    const id = await exportTake(take);
+
+    const r = await readiness(id);
+    expect(r.ready).toBe(true);
+    expect(r.blockers).toEqual([]);
+    expect(r.source.take).toEqual({ id: take.id, number: take.number, name: "Frozen pass", revision: frozen.revision, available: true });
+    expect(r.source.revision).toBe(frozen.revision);
+    for (const path of Object.values(FILES)) expect(r.files.find((f) => f.path === path), path).toMatchObject({ state: "ready", fidelity: "exact" });
+    // Exact/proxy split: the generated chair is the only proxy, and the assumptions say so.
+    expect(r.objects.proxies.map((p) => p.id)).toEqual(["chair"]);
+    expect(r.objects.exact).toBe(r.objects.drawn - 1);
+    expect(r.assumptions).toContain("1 generated object is written as nominal bounding boxes marked visual only; no generated mesh is written");
+    const files = await stored(id);
+
+    // Stand drawing PDF: units and the frozen take's revision.
+    const { text: pdf } = await pdfText(files.pdf);
+    expect(pdf).toContain("Units: metres");
+    expect(pdf).toContain(label);
+
+    // Graphics schedule: saved order, the comma/quote name quoted, the formula-like name neutralised.
+    const graphics = table(files.graphics, GRAPHICS_HEADER);
+    expect(graphics.col("Surface ID")).toEqual(["eq-lit-sign", "eq-wall-graphic"]);
+    expect(graphics.col("Surface")).toEqual(["'=Lit sign", QUOTED]);
+    expect(text(files.graphics)).toContain('"Wall graphic, 2 m ""hero"""');
+    expect(graphics.col("Provenance").every((p) => p === "exact")).toBe(true);
+    expect(new Set(graphics.col("Source"))).toEqual(new Set([label]));
+
+    // Visitor route sheet: saved stop order, with the entry zone visited twice.
+    const route = table(files.route, ROUTE_HEADER);
+    expect(route.col("Stop ID")).toEqual(["stop-arrival", "stop-immersive", "stop-return"]);
+    expect(route.col("Zone ID")).toEqual(["zone-entry", "zone-immersive-exit", "zone-entry"]);
+    expect(route.col("Stop")).toEqual(["1", "2", "3"]);
+    expect(route.col("Revisit")).toEqual(["no", "no", "yes"]);
+    expect(new Set(route.col("Source"))).toEqual(new Set([label]));
+
+    // Power/AV schedule: one row per relevant device, assumed and missing evidence, never measured here.
+    const av = table(files.av, POWER_AV_HEADER);
+    expect(av.col("Device ID")).toEqual(relevantDevices(experienceOf(frozen)!).map((e) => e.id));
+    const evidence = [...av.col("Location evidence"), ...av.col("Power evidence"), ...av.col("Throw/range evidence")].filter(Boolean);
+    expect(evidence).toContain("assumed");
+    expect(evidence).toContain("missing");
+    expect(new Set(evidence)).toEqual(new Set(["assumed", "missing", "not applicable"]));
+    const rowOf = (device: string) => av.rows.find((row) => row[0] === device)!;
+    const at = (row: string[], name: string) => row[POWER_AV_HEADER.indexOf(name)];
+    expect(at(rowOf("eq-speaker"), "Power evidence")).toBe("missing");
+    expect(at(rowOf("eq-projector"), "Throw/range evidence")).toBe("missing");
+    expect(at(rowOf("eq-projector"), "Unresolved questions")).toMatch(/Bind Main projector/);
+    expect(new Set(av.col("Source"))).toEqual(new Set([label]));
+
+    // Live edits after the export: rename, move and reorder.
+    scene = await current();
+    await setOps([
+      { type: "rename", id: "wall-graphic", name: "Renamed live" },
+      { type: "move", id: "lit-sign", position: { x: 0, y: 2.5, z: -3.95 } },
+    ]);
+    const live = scene;
+    await setOps([experienceOp(reorderExperienceStops(powerAvPlan(live), "route-journey", ["stop-return", "stop-arrival", "stop-immersive"]))]);
+    expect(scene.revision).toBeGreaterThan(frozen.revision);
+
+    const after = await stored(id);
+    for (const k of Object.keys(FILES) as (keyof typeof FILES)[]) expect(after[k], k).toEqual(files[k]);
+    const again = await readiness(id);
+    expect(again.source).toEqual(r.source);
+    expect(again.files.map((f) => [f.path, f.state])).toEqual(r.files.map((f) => [f.path, f.state]));
+    // The package's links serve the archived bytes, not the live scene.
+    const pkg = (await (await requestAs(user, `/api/exports/${id}`)).json()) as { files: { path: string; url: string | null }[] };
+    const link = pkg.files.find((f) => f.path === FILES.graphics)!.url!;
+    expect(link).toBe(`/api/exports/${id}/files/${FILES.graphics}`);
+    const download = await requestAs(user, link);
+    expect(download.status).toBe(200);
+    expect(new Uint8Array(await download.arrayBuffer())).toEqual(files.graphics);
+    expect(text(files.graphics)).not.toContain("Renamed live");
+    // Control: a new export of the live scene does carry the edits, so the comparison above is not vacuous.
+    sent = [];
+    const liveRes = await requestAs(user, `/api/scenes/${scene.id}/exports`, json("POST", { kind: "stage", options: {} }));
+    expect(liveRes.status).toBe(202);
+    const liveId = ((await liveRes.json()) as { id: string }).id;
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const liveFiles = await stored(liveId);
+    expect(table(liveFiles.graphics, GRAPHICS_HEADER).col("Surface")).toContain("Renamed live");
+    expect(table(liveFiles.route, ROUTE_HEADER).col("Stop ID")).toEqual(["stop-return", "stop-arrival", "stop-immersive"]);
+    expect(new Set(table(liveFiles.av, POWER_AV_HEADER).col("Source"))).toEqual(new Set([`live scene, revision ${scene.revision}`]));
+
+    // The take row removed (there is no delete route; as in export-readiness.test): readiness says so,
+    // the stored files still name the take, and nothing else changes.
+    await env.DB.prepare("DELETE FROM takes WHERE id = ?").bind(take.id).run();
+    const orphan = await readiness(id);
+    expect(orphan.source.take).toMatchObject({ id: take.id, available: false });
+    expect(orphan.blockers).toEqual(["The source take has been deleted; the frozen snapshot is still the source."]);
+    expect(orphan.files.filter((f) => Object.values(FILES).includes(f.path as never)).every((f) => f.state === "ready")).toBe(true);
+    const { text: pdfAfter } = await pdfText((await stored(id)).pdf);
+    expect(pdfAfter).toContain(label);
+  });
+});
