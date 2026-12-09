@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 
+const unavailable = 'Payment is unavailable: billing is not set up yet. Nothing was charged.';
+
 // The disposable server has no Stripe secret. No network/payment mocks are used.
 test('unconfigured landing and Settings explain payment refusal without checkout', async ({ page, context }) => {
   const checkout: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/stripe/checkout')) checkout.push(request.method()); });
   await page.goto('/');
-  await expect(page.getByText(/Payment is unavailable: billing is not set up yet/)).toBeVisible();
+  await expect(page.getByText(unavailable, { exact: true })).toBeVisible();
   const plans = page.getByRole('region', { name: 'Choose your creative tier' });
   for (const name of ['Studio', 'Production']) {
     const plan = plans.getByTestId(`plan-${name.toLowerCase()}`);
@@ -17,7 +19,7 @@ test('unconfigured landing and Settings explain payment refusal without checkout
   await expect(page.getByTestId('text-plan-intent')).toContainText('Studio checkout');
   await fixtureOwner(context, 'billing-unavailable');
   await page.goto('/dashboard');
-  await expect(page.getByText(/Payment is unavailable: billing is not set up yet/)).toBeVisible();
+  await expect(page.getByText(unavailable, { exact: true })).toBeVisible();
   await page.goto('/settings');
   await expect(page.getByTestId('billing-unavailable')).toContainText('Payment is unavailable');
   for (const tier of ['studio', 'production']) {
