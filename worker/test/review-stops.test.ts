@@ -9,6 +9,7 @@ import { json, registerUser, request, requestAs, resetDatabase, type TestUser } 
 import type { Scene } from "../../shared/scene";
 import { experienceOp, reorderExperienceStops, type SavedExperiencePlan } from "../../shared/lens/experience/saved";
 import { savedPreset } from "../../tests/fixtures/experience/saved-preset";
+import { stopFocusTarget } from "../../shared/review-stops";
 
 let owner: TestUser, scene: Scene;
 
@@ -124,5 +125,65 @@ describe("stop comments (#138)", () => {
     const token = await commentLink();
     expect((await request(`/api/review/${token}/comments`, stopComment("stop-arrival"))).status).toBe(400);
     expect(await ownerThreads()).toEqual([]);
+  });
+
+  it("names the source and latest takes so a comparison can focus the same stop id (stop-focus target)", async () => {
+    const plan = savedPreset(scene);
+    const take1 = await savePlan(plan);
+    const token = await commentLink();
+    await request(`/api/review/${token}/comments`, stopComment("stop-immersive"));
+    await request(`/api/review/${token}/comments`, stopComment("stop-arrival", { body: "Queue spills" }));
+    await request(`/api/review/${token}/comments`, stopComment("stop-return", { body: "Exit sign" }));
+    const rev = async (takeId: string) =>
+      (await env.DB.prepare("SELECT number, scene_revision FROM takes WHERE id = ?").bind(takeId).first<{ number: number; scene_revision: number }>())!;
+    const r1 = await rev(take1.id);
+    const t1 = { id: take1.id, number: r1.number, revision: r1.scene_revision };
+
+    // Before any revision the comment's take is the latest: focus it there.
+    let threads = await ownerThreads();
+    expect(threads.every((t) => t.takeId === take1.id)).toBe(true);
+    expect(stopFocusTarget(threads[0].stop)).toEqual({
+      stopId: "stop-immersive", state: "current",
+      source: { take: t1, routeId: "route-journey", number: 2, zoneId: "zone-immersive-exit", zoneName: "Immersive room / Exit" },
+      revised: null,
+    });
+
+    // Revision: the return visit moves ahead of the immersive room.
+    const take2 = await savePlan(reorderExperienceStops(plan, "route-journey", ["stop-arrival", "stop-return", "stop-immersive"]));
+    const r2 = await rev(take2.id);
+    const t2 = { id: take2.id, number: r2.number, revision: r2.scene_revision };
+    expect(t2.revision).toBeGreaterThan(t1.revision);
+    threads = await ownerThreads();
+    const focus = Object.fromEntries(threads.map((t) => [t.stopId, stopFocusTarget(t.stop)]));
+    expect(focus["stop-immersive"]).toMatchObject({ state: "moved", source: { take: t1, number: 2 }, revised: { take: t2, number: 3 } });
+    expect(focus["stop-arrival"]).toMatchObject({ state: "same", source: { take: t1, number: 1 }, revised: { take: t2, number: 1 } });
+    expect(focus["stop-return"]).toMatchObject({ state: "moved", source: { take: t1, number: 3, zoneId: "zone-entry" }, revised: { take: t2, number: 2 } });
+
+    // A further revision drops the return visit: only the archived take 1 shows it.
+    const take3 = await savePlan(withoutReturn(reorderExperienceStops(plan, "route-journey", ["stop-arrival", "stop-return", "stop-immersive"])));
+    threads = await ownerThreads();
+    const gone = threads.find((t) => t.stopId === "stop-return");
+    expect(gone.takeId).toBe(take1.id);
+    expect(stopFocusTarget(gone.stop)).toEqual({
+      stopId: "stop-return", state: "removed",
+      source: { take: t1, routeId: "route-journey", number: 3, zoneId: "zone-entry", zoneName: "Entry" },
+      revised: null,
+    });
+    expect(gone.stop.latestTake.id).toBe(take3.id);
+
+    // The anonymous reviewer on the take-1 link reads the same targets. The
+    // comparison is source take against latest take, so the immersive room,
+    // stop 2 again once the return visit is gone, reads "same".
+    const anon = (await (await request(`/api/review/${token}/comments`)).json()) as { threads: any[] };
+    expect(anon.threads.map((t) => [t.stopId, t.takeId, stopFocusTarget(t.stop).state]).sort()).toEqual([
+      ["stop-arrival", take1.id, "same"], ["stop-immersive", take1.id, "same"], ["stop-return", take1.id, "removed"],
+    ]);
+
+    // A comment made on the newest take is current there, with no revised target.
+    const newToken = await commentLink();
+    await request(`/api/review/${newToken}/comments`, stopComment("stop-immersive", { body: "Better now" }));
+    const fresh = (await ownerThreads()).find((t) => t.body === "Better now");
+    expect(fresh.takeId).toBe(take3.id);
+    expect(stopFocusTarget(fresh.stop)).toMatchObject({ state: "current", source: { number: 2 }, revised: null });
   });
 });
