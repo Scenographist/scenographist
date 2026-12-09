@@ -131,7 +131,7 @@ describe("a power point entered as installation + notes, in a frozen pack (#47, 
     // No capacity is invented: no supply column, and 16 A / 230 V appears only inside the Notes cell.
     expect(POWER_AV_HEADER.some((h) => /supply|capacity|circuit|outlet|power point|amp/i.test(h))).toBe(false);
     // The notes reach exactly two stored files: the schedule and the saved plan (#133), which keeps them as authored.
-    expect([...files.keys()].filter((path) => text(files.get(path)!).includes(NOTES.replace(/"/g, '\\"')) || text(files.get(path)!).includes("16 A")).sort())
+    expect([...files.keys()].filter((path) => text(files.get(path)!).includes(JSON.stringify(NOTES).slice(1, -1)) || text(files.get(path)!).includes("16 A")).sort())
       .toEqual(["experience/plan.json", AV]);
     const saved = JSON.parse(text(files.get("experience/plan.json")!)) as { units: string; equipment: (typeof POWER_POINT)[] };
     expect(saved.units).toBe("m");
