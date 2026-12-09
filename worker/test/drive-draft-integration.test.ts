@@ -485,30 +485,61 @@ describe("#146 overlapping refreshes and a grant revoked mid-refresh", () => {
     expect(await draftRefs()).toEqual([first.reference!.fileId]);
   });
 
-  it("two refreshes of the same new revision: one file, and the shown import time is the first refresh's", async () => {
+  for (const finishFirst of ["earlier", "later"] as const)
+    it(`two refreshes of the same new revision, the ${finishFirst}-started finishing first: one applied, the other unchanged, one file`, async () => {
+      const { importFile, receipts, drive, first } = await imported();
+      const { held, started } = holdDownloads(drive);
+      drive.files[0] = { ...drive.files[0], headRevisionId: "rev-g", bytes: pngNamed("selected-g") };
+      const a = importFile(ID);
+      await started(1);
+      const b = importFile(ID);
+      await started(2);
+      const [winner, loser] = finishFirst === "earlier" ? [0, 1] : [1, 0];
+      const results: Awaited<typeof a>[] = [];
+      held[winner].release();
+      results[winner] = await [a, b][winner];
+      held[loser].release();
+      results[loser] = await [a, b][loser];
+      const [w, l] = [results[winner], results[loser]];
+      if (!w.ok || !l.ok) throw new Error("refused");
+      expect(w.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-g" } });
+      expect(l.receipt).toMatchObject({ status: "unchanged", source: { versionId: "rev:rev-g" } });
+      expect(l.reference).toBeNull();
+      expect((await fileIds()).sort()).toEqual([first.reference!.fileId, await sha(pngNamed("selected-g"))].sort());
+      expect(receipts.filter((r) => r.status === "applied" && r.source.versionId === "rev:rev-g")).toHaveLength(1);
+      expect(lastImport(receipts, ID)).toEqual({ versionId: "rev:rev-g", importedAt: w.receipt.at, exchangeId: w.receipt.exchangeId });
+      // A later sequential refresh keeps that time.
+      const again = await importFile(ID);
+      if (!again.ok) throw new Error(again.error);
+      expect(again.receipt.status).toBe("unchanged");
+      expect(lastImport(receipts, ID)).toMatchObject({ importedAt: w.receipt.at });
+    });
+
+  it("the same revision around a failed refresh: the retry and an overlapping refresh apply once", async () => {
     const { importFile, receipts, drive, first } = await imported();
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-k", bytes: pngNamed("selected-k") };
+    const real = drive.client.download;
+    drive.client.download = async () => { throw new Error("503 backendError"); };
+    const failed = await importFile(ID);
+    if (!failed.ok) throw new Error(failed.error);
+    expect(failed.receipt).toMatchObject({ status: "refused", error: "source_unavailable" });
+    drive.client.download = real;
     const { held, started } = holdDownloads(drive);
-    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-g", bytes: pngNamed("selected-g") };
-    const a = importFile(ID);
+    const retry = importFile(ID);
     await started(1);
-    const b = importFile(ID);
+    const other = importFile(ID);
     await started(2);
     held[1].release();
-    const rb = await b;
+    const o = await other;
     held[0].release();
-    const ra = await a;
-    if (!ra.ok || !rb.ok) throw new Error("refused");
-    // Neither saw the other's receipt, so both downloaded; Files dedups the bytes.
-    expect([ra.receipt.status, rb.receipt.status]).toEqual(["applied", "applied"]);
-    expect(ra.reference).toEqual(rb.reference);
-    expect((await fileIds()).sort()).toEqual([first.reference!.fileId, await sha(pngNamed("selected-g"))].sort());
-    // The version's import time is when it was first imported, as for a sequential re-import.
-    expect(lastImport(receipts, ID)).toEqual({ versionId: "rev:rev-g", importedAt: ra.receipt.at, exchangeId: ra.receipt.exchangeId });
-    // A third, sequential refresh of the same revision is unchanged and keeps that time.
-    const again = await importFile(ID);
-    if (!again.ok) throw new Error(again.error);
-    expect(again.receipt.status).toBe("unchanged");
-    expect(lastImport(receipts, ID)).toMatchObject({ importedAt: ra.receipt.at });
+    const r = await retry;
+    if (!o.ok || !r.ok) throw new Error("refused");
+    expect([o.receipt.status, r.receipt.status]).toEqual(["applied", "unchanged"]);
+    expect(receipts.map((x) => x.status)).toEqual(["applied", "refused", "applied", "unchanged"]);
+    expect((await fileIds()).sort()).toEqual([first.reference!.fileId, await sha(pngNamed("selected-k"))].sort());
+    expect(lastImport(receipts, ID)).toMatchObject({ versionId: "rev:rev-k", importedAt: o.receipt.at });
+    // The unchanged retry started earlier, so the newest success is the applied refresh.
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(o.receipt.exchangeId);
   });
 
   it("a grant revoked while a refresh is pending: the download fails, nothing is written, and the next refresh is refused before Drive", async () => {

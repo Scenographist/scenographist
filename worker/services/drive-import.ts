@@ -192,7 +192,12 @@ export interface ImportInput {
   exchangeId: string;
   client: DriveClient;
   sink: ProjectFileSink;
-  /** Earlier receipts for this connection, newest last or in any order. */
+  /**
+   * Earlier receipts for this connection, in any order. Read before the
+   * download and again after it, so pass the live list (or a store view) that
+   * other imports append to: an overlapping refresh of the same version is
+   * then `unchanged` instead of a second `applied`.
+   */
   previous: ExchangeReceipt[];
   now?: Date;
 }
@@ -253,15 +258,18 @@ export async function importSelectedFile(
   if (file.size && Number(file.size) > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
 
-  const last = lastImport(input.previous, fileId);
-  if (last && last.versionId === source.versionId) {
-    // Unchanged in Drive, but the copy may have been deleted from project
-    // Files since: then import it again. Only downloaded files carry a
-    // checksum; an exported Doc or Sheet stays unchanged until it is edited.
+  // This version is already imported: unchanged. The copy may have been
+  // deleted from project Files since; then import it again. Only downloaded
+  // files carry a checksum; an exported Doc or Sheet stays unchanged until it
+  // is edited.
+  const alreadyImported = async () => {
+    const last = lastImport(input.previous, fileId);
+    if (!last || last.versionId !== source.versionId || last.exchangeId === input.exchangeId) return false;
     const expected = !type.exportAs && /^[0-9a-f]{64}$/i.test(file.sha256Checksum ?? "") ? file.sha256Checksum!.toLowerCase() : null;
-    if (!expected || (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected })))
-      return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
-  }
+    return !expected || (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected }));
+  };
+  const unchanged = () => ({ ok: true as const, reference: null, name: null, receipt: receipt({ status: "unchanged" }) });
+  if (await alreadyImported()) return unchanged();
 
   // A download or export that fails after metadata is still an exchange: a
   // refused source_unavailable receipt, nothing written, so the last import
@@ -274,6 +282,10 @@ export async function importSelectedFile(
   }
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+  // Checked again after the download: an overlapping refresh of the same
+  // version may have been applied meanwhile (`previous` is read live). Then
+  // this one is unchanged and writes nothing, whichever started first.
+  if (await alreadyImported()) return unchanged();
   const name = file.name.slice(0, 200);
   const { fileId: stored } = await input.sink.put({
     ownerId: input.ownerId,
