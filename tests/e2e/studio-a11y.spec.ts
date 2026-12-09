@@ -162,7 +162,21 @@ test('390 px touch keeps a lost view editable through the outliner and inspector
     expect(box.height).toBeGreaterThanOrEqual(160);
     await canvas.tap({ position: { x: box.width / 2 + 3 * box.height / (24 * 1.3), y: box.height / 2 } });
     expect(await loseContext(page)).toBe(true);
-    await expect(page.getByTestId('viewport-context-lost')).toContainText('The outliner and inspector still edit the scene');
+    const notice = page.getByTestId('viewport-context-lost');
+    await expect(notice).toContainText('The outliner and inspector still edit the scene');
+    const message = notice.locator('p').last();
+    await message.scrollIntoViewIfNeeded();
+    await expect(message).toBeInViewport({ ratio: 1 });
+    const restart = page.getByTestId('button-restart-viewport');
+    await restart.scrollIntoViewIfNeeded();
+    expect(await restart.evaluate(el => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!hit && (hit === el || el.contains(hit)); })).toBe(true);
+    expect((await restart.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    await restart.tap();
+    await expect(notice).toHaveCount(0);
+    await expect(plan.getByText(/fps/).first()).toBeVisible();
+    // Keep the second loss active while switching panels and persisting edits.
+    expect(await loseContext(page)).toBe(true);
+    await expect(notice).toBeVisible();
     const { default: AxeBuilder } = await import('@axe-core/playwright');
     const audit = async (panel: string) => {
       const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();

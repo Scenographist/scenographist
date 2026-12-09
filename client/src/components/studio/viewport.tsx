@@ -1116,16 +1116,14 @@ export function Viewport({
       {contextLost && !error && (
         <div
           role="alert"
-          className="absolute top-4 left-4 right-4 z-10 space-y-2 bg-background p-4 border text-sm"
+          className="absolute inset-1 z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:inset-4 sm:p-4 sm:text-sm"
           data-testid="viewport-context-lost"
         >
-          <p>
-            The 3D view stopped because the device's graphics were reset. The outliner and inspector
-            still edit the scene, and nothing has been lost.
-          </p>
+          <p>The 3D view stopped after a graphics reset.</p>
+          <p>The outliner and inspector still edit the scene. Your scene is safe.</p>
           <button
             type="button"
-            className="inline-flex h-9 items-center rounded-sm border px-3 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-9 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
             onClick={(event) => {
               // The recovery control disappears on restart; keep a stable focus
               // destination so Tab continues through this viewport's controls.
