@@ -50,6 +50,7 @@ test('downloads one native ZIP matching every manifest file through the local qu
   expect(await download.failure()).toBeNull();
   expect(requests).toEqual(['HEAD']);
   expect(downloads).toBe(1);
+  await expect(dialog.getByTestId('export-zip-started')).toContainText(`Started the ZIP download of package ${packageId}`);
   expect(download.url()).toBe(`${new URL(page.url()).origin}/api/exports/${packageId}/archive`);
   const zipped = unzipSync(Buffer.concat(parts));
   const status = await (await context.request.get(`/api/exports/${packageId}`)).json();
@@ -102,7 +103,7 @@ test('replans all pack options and mirrors the selected values in curl', async (
   expect(await dialog.getByLabel('Export curl command').inputValue()).toContain(`-d '${JSON.stringify(stage)}'`);
 });
 
-test('a ZIP of package A downloaded after the live scene moved on and B was written is still A (#140)', async ({ page, context }) => {
+test('a ZIP of package A downloaded after the live scene moved on and B was written is still A, after a failed check and a retry (#140)', async ({ page, context }) => {
   const scene = await create(context, 'handoff-reopen');
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole('button', { name: 'Export', exact: true }).click();
@@ -122,13 +123,34 @@ test('a ZIP of package A downloaded after the live scene moved on and B was writ
   const b = (await (await context.request.post(`/api/scenes/${scene.id}/exports`, { data: { kind: 'engine', options: { target: 'ue5' } } })).json()).id as string;
   await expect.poll(async () => (await (await context.request.get(`/api/exports/${b}`)).json()).status, { timeout: 30_000 }).toBe('succeeded');
 
-  // Back in A's dialog, the ordinary Download ZIP.
+  // Back in A's dialog, Download ZIP from the keyboard while the readiness check fails once.
+  let downloads = 0; page.on('download', () => { downloads++; });
+  let failedChecks = 0;
+  await page.route(`**/api/exports/${a}/readiness`, async (route) => {
+    if (failedChecks++ === 0) await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic brief outage' }) });
+    else await route.continue();
+  });
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  const refused = dialog.getByTestId('export-zip-error');
+  await expect(refused).toContainText(`Could not confirm that every file of package ${a} is still stored (503:`);
+  await expect(refused).toContainText('Nothing was downloaded; Retry ZIP checks again.');
+  await expect(dialog.getByTestId('export-zip-started')).toHaveCount(0);
+  // A stays identified, from the last report.
+  await expect(dialog.getByTestId('readiness-source')).toHaveText(`Synthetic handoff, scene revision ${scene.revision}`);
+  await expect(dialog.getByTestId('readiness-stale')).toContainText('Showing the last report');
+  expect(downloads).toBe(0);
+  // Retry ZIP, with a click: the same package, now checked.
   const downloadEvent = page.waitForEvent('download');
-  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Retry ZIP', exact: true }).click();
   const download = await downloadEvent;
+  await expect(dialog.getByTestId('export-zip-started')).toContainText(`Started the ZIP download of package ${a} (Synthetic handoff, scene revision ${scene.revision})`);
+  await expect(refused).toHaveCount(0);
+  expect(failedChecks).toBe(2);
   const parts: Buffer[] = []; for await (const part of await download.createReadStream()) parts.push(part);
   expect(await download.failure()).toBeNull();
   expect(download.url()).toBe(`${new URL(page.url()).origin}/api/exports/${a}/archive`);
+  expect(downloads).toBe(1);
   const zipped = unzipSync(Buffer.concat(parts));
   const statusA = await (await context.request.get(`/api/exports/${a}`)).json();
   expect(Object.keys(zipped).sort()).toEqual(statusA.files.map((f: { path: string }) => f.path).sort());
