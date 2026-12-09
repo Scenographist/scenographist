@@ -305,6 +305,34 @@ describe("webhook replay and ordering (#132)", () => {
     expect(ledger.results.map((r) => r.id)).toEqual(["evt_production", "evt_studio"]);
   });
 
+  it("a signed test-mode update reaches the customer's next account read; its replay leaves that read identical", async () => {
+    const alice = await registerUser("alice@example.com");
+    const read = async () => (await (await requestAs(alice, "/api/auth/user")).json()) as Record<string, unknown>;
+    expect(await read()).toMatchObject({ subscriptionTier: "concept", subscriptionStatus: null, stripeCustomerId: null });
+
+    const update = JSON.stringify({
+      id: "evt_test_readback",
+      object: "event",
+      livemode: false,
+      type: "customer.subscription.updated",
+      created: 1_800_000_400,
+      data: { object: { object: "subscription", livemode: false, customer: "cus_test_synthetic", status: "active", metadata: { userId: alice.id }, items: { data: [{ price: { lookup_key: "studio" } }] } } },
+    });
+    const first = await webhook(update, await stripeSignature(update));
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ received: true });
+    const after = await read();
+    expect(after).toMatchObject({ subscriptionTier: "studio", subscriptionStatus: "active", stripeCustomerId: "cus_test_synthetic" });
+
+    // Same event id, freshly signed: acknowledged as a duplicate, the customer read is byte-for-byte unchanged.
+    const replay = await webhook(update, await stripeSignature(update, Math.floor(Date.now() / 1000) + 1));
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+    expect(await read()).toEqual(after);
+    const receipts = await env.DB.prepare("SELECT COUNT(*) AS n FROM stripe_events WHERE id = ?").bind("evt_test_readback").first<{ n: number }>();
+    expect(receipts?.n).toBe(1);
+  });
+
   it("ignores an older event that arrives after a newer one", async () => {
     const alice = await registerUser("alice@example.com");
     const cancelled = JSON.stringify({
