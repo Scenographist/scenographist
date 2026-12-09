@@ -38,6 +38,14 @@ npm run check
 npm test
 ```
 
+## Forward port to main and take restore (S05, 9 December)
+
+#202 merged into `feat/world-yaw` at `fc5bd9d` after #170 had already merged that branch into main. So this document and `tests/e2e/world-yaw.spec.ts` were not on main until they were cherry-picked unchanged from `b0e3864`. The `worker/test/setup.ts` guard from that commit was already on main.
+
+On main at `9c3e38b`, after the Studio changes in #251 and #252:
+- **This browser case:** passes locally (Chromium, local R2, Spark, the CC0 ten-Gaussian SPZ and an authored cube collider, 32 s).
+- **Take restore:** `worker/test/world-placement.test.ts` adds a check that a take restores a scan's user placement exactly: metric scale 1.5, ground −0.42 m, yaw 90° and a clip box, after the user changed all of them and flipped the convention. It runs for `flipY` false and true, and compares against a hand-computed frame. It also checks that a scan gains no provider baseline. The provider baseline's take restore was already covered.
+
 ## Separate outstanding #12 gates
 
 1. **Actual-provider alignment:** use a legitimately accessible, permitted World
