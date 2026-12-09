@@ -1,0 +1,164 @@
+{
+ "date": "2026-12-09",
+ "issue": "#148 receiver evidence for the #145 publication drop; not #145 acceptance",
+ "receiver": {
+  "tool": "Blender",
+  "version": "5.3.1",
+  "build": "6dba84d904e6",
+  "importer": "import_scene.gltf, default options",
+  "units": {
+   "system": "METRIC",
+   "scale_length": 1.0
+  },
+  "access": "local file import only"
+ },
+ "tolerances": {
+  "location_m": 0.001,
+  "angle_deg": 0.01,
+  "scale": 0.0001,
+  "linear_colour": 1e-06
+ },
+ "runs": {
+  "frozen-take (Node render, publication-fixture.ts)": {
+   "publicationId": "pub_45d40fdc8bd1cdc8387983a0",
+   "digest": "45d40fdc8bd1cdc8387983a043775b002e17742e29bfed879a80ebefe6879808",
+   "sceneGlbSha256": "861bb7b1a8949374b028b42de164908495d7257152b2783167587dd6054653cf",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "obj_chair",
+     "material": "mat_oak",
+     "faces": [
+      {
+       "materialId": "mat_oak",
+       "name": "Oak veneer",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_plinth",
+     "material": "mat_steel",
+     "faces": [
+      {
+       "materialId": "mat_steel",
+       "name": "Brushed steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_statue",
+     "material": "mat_steel",
+     "faces": [
+      {
+       "materialId": "mat_steel",
+       "name": "Brushed steel",
+       "faces": 12
+      }
+     ],
+     "proxy": true,
+     "discrepancies": []
+    }
+   ]
+  },
+  "variants (Node render, publication-fixture.ts)": {
+   "publicationId": "pub_685faaff053a82822316d874",
+   "digest": "685faaff053a82822316d87449aff1568d967b6db78e8ead2f8da48b402fac5f",
+   "sceneGlbSha256": "f28da396283abedd8ff764a94709b097e6ad860e511d6274bdc1129cb6dcc453",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "obj_chair_a",
+     "material": "mat_oak",
+     "faces": [
+      {
+       "materialId": "mat_oak",
+       "name": "Oak veneer",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_chair_b",
+     "material": "mat_steel",
+     "faces": [
+      {
+       "materialId": "mat_steel",
+       "name": "Brushed steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_panel",
+     "material": "mat_felt",
+     "faces": [
+      {
+       "materialId": "mat_felt",
+       "name": "Grey felt",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_scan",
+     "material": null,
+     "faces": [
+      {
+       "materialId": null,
+       "name": "visual only",
+       "faces": 12
+      }
+     ],
+     "proxy": true,
+     "discrepancies": []
+    }
+   ]
+  },
+  "stored retrieval (workerd render, R2, GET /api/exports/:id/archive)": {
+   "publicationId": "pub_0445885bb84a7006f781a28b",
+   "digest": "0445885bb84a7006f781a28bb00f17347112d1121e8aa8343cb99626248414f5",
+   "sceneGlbSha256": "0d670a8a30739eb6a58e07e00eff29b6508b2349903c679e7b02d31cf56d6bb1",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "chair",
+     "material": "oak",
+     "faces": [
+      {
+       "materialId": "oak",
+       "name": "oak",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "plinth",
+     "material": "steel",
+     "faces": [
+      {
+       "materialId": "steel",
+       "name": "steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    }
+   ]
+  }
+ }
+}
