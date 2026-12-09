@@ -14,9 +14,10 @@ Desktop places the rail beside the Plan; phone starts with the Plan and a
 compact horizontal stop rail below it. Object drawing tools remain available in
 a secondary disclosure and through their existing keyboard commands. The
 secondary dock starts collapsed for untouched preset workspaces; explicit dock
-choices and the legacy non-preset default are preserved. The Plan retains at least 300 CSS px, with at least 200 px actually visible
-through all scrolling/clipping ancestors before the user scrolls. Scenes without the
-preset retain the existing Plan/perspective layout. The existing discipline,
+choices and the legacy non-preset default are preserved. The Plan retains at
+least 300 CSS px, with at least 200 px actually visible through all scrolling/
+clipping ancestors before the user scrolls. Scenes without the preset retain
+the existing Plan/perspective layout. The existing discipline,
 scene, take, object, waypoint, segment and stop identities are unchanged.
 
 Selection is ephemeral UI state, keyed by stable stop/zone/route/segment IDs;
@@ -95,10 +96,11 @@ synthetic inputs, not a measured venue or equipment recommendation.
 | Selection without colour | Pressed state/text/check/pattern plus forced-colours capture at both widths |
 | axe 1440×900 and 390×844 | Every default whole-page axe rule, plus isolated workspace/AV-dialog scans; raw results/captures stay private |
 
-The reviewed #252/#253 work was merged into helper branches after their parent
-landed, so it is reused through a separate dependency landing on current main.
-That supplies the existing shell landmark correction and full-suite CI budget;
-this feature diff does not duplicate those implementations. Full-page default
+The reviewed #252/#253 shell work is on main through #255. The owner merged
+#254 into its helper after #255 landed; this main-based follow-up reuses that
+exact journey integration and adds the verified initial-visibility correction.
+The existing shell landmark correction and full-suite CI budget are unchanged;
+no shared implementation is duplicated. Full-page default
 axe scans use no rule exclusions. The focused Experience Studio CI job runs
 the two new workflows for prompt diagnostics; the complete browser CI suite
 still runs and remains required. Both publish scalar diagnostics only.
