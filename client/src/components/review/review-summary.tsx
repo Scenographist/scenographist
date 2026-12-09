@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { relativeTime } from "@/lib/relative-time";
+import type { ReviewStopCarry } from "@shared/review-stops";
+import { stopText } from "./stop-comment";
 
 interface OwnerReview {
   decisions: { id: string; decision: "approved" | "changes_requested"; note: string | null; reviewerName: string; createdAt: string }[];
@@ -14,6 +16,7 @@ interface OwnerReview {
     createdAt: string;
     outOfDate: boolean;
     takeName: string;
+    stop?: ReviewStopCarry | null;
     replies: { id: string }[];
   }[];
 }
@@ -85,6 +88,7 @@ export function ReviewSummary({ sceneId, focus }: { sceneId: string; focus?: boo
               <li key={t.id} className="p-2 text-sm space-y-0.5" data-testid="review-thread">
                 <p className="break-words">
                   {t.pinNumber ? `Pin ${t.pinNumber} · ` : ""}
+                  {t.stop ? `${stopText(t.stop)} · ` : ""}
                   <span className="font-medium">{t.authorName}</span>: {t.body}
                 </p>
                 <p className="text-xs text-muted-foreground font-mono">
