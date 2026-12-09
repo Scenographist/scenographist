@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
@@ -107,6 +107,7 @@ function initialProject(): string | null {
 }
 
 export default function FilesPage() {
+  const filterPanelId = useId();
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [filterType, setFilterType] = useState<FilterType>("all");
@@ -408,11 +409,11 @@ export default function FilesPage() {
               </div>
               <Tabs value={filterType} onValueChange={(v) => setFilterType(v as FilterType)}>
                 {/* Four equal columns fit a 320 px screen, so no filter is ever off-screen (#154). */}
-                <TabsList className="grid w-full grid-cols-4 h-10 rounded-full sm:inline-grid sm:w-auto">
-                  <TabsTrigger value="all" className="rounded-full text-xs h-8" data-testid="tab-all">All</TabsTrigger>
-                  <TabsTrigger value="images" className="rounded-full text-xs h-8" data-testid="tab-images">Images</TabsTrigger>
-                  <TabsTrigger value="documents" className="rounded-full text-xs h-8" data-testid="tab-documents">Docs</TabsTrigger>
-                  <TabsTrigger value="cad" className="rounded-full text-xs h-8" data-testid="tab-cad">3D & CAD</TabsTrigger>
+                <TabsList aria-label="File type" className="grid w-full grid-cols-4 h-10 rounded-full sm:inline-grid sm:w-auto">
+                  <TabsTrigger value="all" id={`${filterPanelId}-all`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-all">All</TabsTrigger>
+                  <TabsTrigger value="images" id={`${filterPanelId}-images`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-images">Images</TabsTrigger>
+                  <TabsTrigger value="documents" id={`${filterPanelId}-documents`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-documents">Docs</TabsTrigger>
+                  <TabsTrigger value="cad" id={`${filterPanelId}-cad`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-cad">3D & CAD</TabsTrigger>
                 </TabsList>
               </Tabs>
             </div>
@@ -471,6 +472,15 @@ export default function FilesPage() {
               </span>
             </div>
 
+            {/* Filters update one results panel. Every controller resolves to it;
+                its accessible name follows the currently selected filter. */}
+            <div
+              role="tabpanel"
+              id={filterPanelId}
+              aria-labelledby={`${filterPanelId}-${filterType}`}
+              tabIndex={0}
+              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
             {filesQuery.isLoading || projectsQuery.isLoading ? (
               <div className="space-y-2" aria-busy="true">
                 <Skeleton className="h-14 w-full" />
@@ -541,6 +551,7 @@ export default function FilesPage() {
                 })}
               </div>
             )}
+            </div>
           </>
         )}
       </div>
