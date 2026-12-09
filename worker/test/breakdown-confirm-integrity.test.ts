@@ -10,7 +10,7 @@ import { beforeEach, expect, it } from "vitest";
 import compatibility from "../../evals/breakdown/compatibility.json";
 import { createApp } from "../index";
 import { decodeBreakdownResponse } from "../services/breakdown";
-import type { Breakdown } from "../../shared/breakdown";
+import { unitName, type Breakdown } from "../../shared/breakdown";
 import { validateScene, type Scene } from "../../shared/scene";
 import { json, registerUser, resetDatabase, type TestUser } from "./helpers";
 
@@ -163,4 +163,51 @@ it("numbers the units of a maximum-length element within the object name limit a
   expect(benches[0].name).toBe(`${long.slice(0, 198)} 1`);
   expect(benches[11].name).toBe(`${long.slice(0, 197)} 12`);
   expect(await scenesInProject()).toBe(1);
+});
+
+const wellFormed = (s: string) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
+const graphemesOf = (s: string) => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), (g) => g.segment);
+
+it.each([
+  ["a supplementary-plane character", `${"Б".repeat(197)}😀x`, "😀"],
+  ["a combining accent", `${"Б".repeat(197)}e\u0301x`, "e\u0301"],
+  ["a joined emoji sequence", `${"ж".repeat(194)}👩‍🔧x`, "👩‍🔧"],
+])("never splits %s at the name boundary, through storage and reload", async (_, long, cluster) => {
+  expect(long.length).toBe(200);
+  const draft = await draftWith((rows) => { rows[0].element = long; rows[0].quantity = 12; });
+  expect(draft.rows[0].element).toBe(long);
+  const confirmed = await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {}));
+  expect(confirmed.status).toBe(200);
+  const scene = (await confirmed.json()) as Scene;
+  const reload = (await (await call(`/api/scenes/${scene.id}`)).json()) as Scene;
+  expect(reload.objects).toEqual(scene.objects);
+  const units = reload.objects.filter((o) => o.role === long);
+  expect(units).toHaveLength(12);
+  const whole = new Set(graphemesOf(long));
+  for (const [i, o] of units.entries()) {
+    expect(o.name.length).toBeLessThanOrEqual(200);
+    expect(wellFormed(o.name)).toBe(true);
+    expect(o.name.endsWith(` ${i + 1}`)).toBe(true);
+    const stem = o.name.slice(0, -` ${i + 1}`.length);
+    expect(long.startsWith(stem)).toBe(true);
+    // Every character of the stem is a whole character of the element.
+    expect(graphemesOf(stem).every((g) => whole.has(g))).toBe(true);
+  }
+  // " 1" leaves room for the 198 units before the cluster only; " 12" for 197.
+  expect(units[0].name.includes(cluster)).toBe(false);
+  expect(new Set(units.map((o) => o.name)).size).toBe(12);
+});
+
+it("keeps one-, two- and three-digit unit numbers whole and distinct at the limit", () => {
+  const long = `${"Ω".repeat(196)}😀😀`;
+  expect(long.length).toBe(200);
+  const names = [1, 9, 10, 99, 100, 500].map((n) => unitName(long, n));
+  expect(names.map((n) => n.split(" ").pop())).toEqual(["1", "9", "10", "99", "100", "500"]);
+  expect(names.every((n) => n.length <= 200 && wellFormed(n))).toBe(true);
+  // One digit keeps the first 😀 (196 + 2 + 2); more digits drop it whole, never half of it.
+  expect(names.map((n) => n.length)).toEqual([200, 200, 199, 199, 200, 200]);
+  expect(names.map((n) => (n.match(/😀/gu) ?? []).length)).toEqual([1, 1, 0, 0, 0, 0]);
+  expect(unitName("Bench", 3)).toBe("Bench 3");
+  expect(unitName("Bench", null)).toBe("Bench");
+  expect(unitName(long, null)).toBe(long);
 });
