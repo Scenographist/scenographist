@@ -20,6 +20,7 @@ import cadPartRoutes from "./routes/cad-parts";
 import buildSheetRoutes from "./routes/buildsheet";
 import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
+import adminRoutes from "./routes/admin";
 import authRoutes from "./routes/auth";
 import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
@@ -101,6 +102,7 @@ export function createApp(
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
+  app.route("/", adminRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);

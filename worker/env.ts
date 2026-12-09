@@ -13,6 +13,8 @@ export interface RateLimiter {
 }
 
 export interface Env {
+  /** Owner-provisioned digest only; never set in repository config. */
+  ADMIN_BOOTSTRAP_EMAIL_SHA256?: string;
   SCENE_GRAPH: DurableObjectNamespace;
   DB: D1Database;
   BUCKET: R2Bucket;
@@ -76,6 +78,8 @@ export interface Env {
 
 /** Values middleware attaches to the request context. */
 export interface Variables {
+  superAdmin: import("./auth/admin").SuperAdmin;
+  adminAudit: import("./auth/admin").AdminAuditContext;
   userId: string;
   user: SessionUser;
   /** Set by the review-link authenticator (#19) instead of userId. */
