@@ -44,7 +44,10 @@ unresolved questions. No geometry, asset, material or object provenance is edite
 
 Save uses the ordinary revision-checked scene operation. An unavailable/refused
 write retains unsaved state and the existing Studio error path. Reload and take
-restore reuse existing scene persistence. No D1 migration or automatic setting
+restore reuse existing scene persistence. Optimistic snapshots are shown as a
+pending write until acknowledged; refusal preserves the canonical draft and
+reason for explicit retry, rather than adopting a rollback as the new draft.
+No D1 migration or automatic setting
 is added to existing scenes. This adds no separate generic undo system; existing
 operation history and snapshot/take mechanisms remain authoritative.
 

@@ -196,7 +196,7 @@ export function BlockoutWorkspace({
   return (
     <div className={`flex flex-col h-full ${experience.active ? 'overflow-y-auto' : ''}`}>
       {experience.panel}
-      <AvInspector scene={scene} selected={selected} onSelect={id => onSelect(id, false)} onEdit={onEdit} disabled={disabled} />
+      <AvInspector scene={scene} selected={selected} onSelect={id => onSelect(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} />
       <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
           role="toolbar"
