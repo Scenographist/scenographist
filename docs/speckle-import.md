@@ -47,7 +47,7 @@ The `source-element` kind has `overlap: false`, because venue walls and columns 
 | Importable elements | 400 (the scene budget is 500) | `too_large` 413 |
 | Vertex coordinates across meshes | 3,000,000 | `too_large` 413 |
 | Collection depth | 16 | `too_large` 413 |
-| Scene ops in one import | 1,000 (one scene batch) | `patch_too_large` 413 |
+| Scene ops in one import | 1,000 (one scene batch) | `too_large` 413 (reason `patch_too_large`) |
 | Preview lifetime | 15 minutes | `preview_stale` 409 (`preview_expired`) |
 | Source applications | `Revit*`, `Rhino*` | `unsupported_source_application` 422 |
 | Duplicate `applicationId` in one version | none allowed | `duplicate_source_id` 422 |
@@ -80,7 +80,19 @@ The `source-element` kind has `overlap: false`, because venue walls and columns 
 6. **Re-import of the held version:** `alreadyApplied: true`, no ops, an `unchanged` receipt and no new revision.
 7. **Receipts:** each exchange past validation is a connect/v1 `ExchangeReceipt` (`applied`, `unchanged` or `refused`). The directory's last exchange is the contract's `lastSuccessfulExchange` over them.
 
-Refusals that the v1 contract has no code for (`duplicate_source_id`, `too_large`, `patch_too_large`, `scene_violation`, `unsupported_source_application`, `connector_disabled`, `host_not_allowed`) carry `error: null` and leave no receipt. They are validation failures, not exchanges. If the owner wants them listed in Connect, they need new optional codes in `connect-contract.ts`. #146 adds `too_large` on its own branch (`s01/146-drive-selection`), which is not on main yet.
+Size refusals use the contract's `too_large` (413), which #236 added to `connect-contract.ts`; their local reason (`too_large` or `patch_too_large`) and the limit hit stay in `detail`. They are recorded as refused receipts.
+
+The remaining refusals have no fitting v1 code: `duplicate_source_id`, `unsupported_source_application`, `scene_violation`, `connector_disabled` and `host_not_allowed`. They carry `error: null` and leave no receipt; they are validation failures, not exchanges. `unsupported_format` (415) is not reused, because it describes an outbound format the receiver asked for. A shared-contract proposal for optional codes went to S01, who owns the contract; nothing here changes `connect-contract.ts`.
+
+## Interrupted and replayed applies
+
+The apply batch's last op writes the version record, with its `exchangeId`, in the same scene commit as the objects. The scene therefore says which exchange applied a version, even when the receipt log does not:
+
+| Case | Behaviour (`worker/test/speckle-durability.test.ts`) |
+| --- | --- |
+| The same batch is posted twice | SceneGraph refuses the second with 409 (`baseRevision` moved). Nothing applies twice. |
+| The write committed but its answer was lost; the retry gets 409 | The seam re-reads the scene, finds its own `exchangeId`, and records `applied` with the committed revision, not `preview_stale`. |
+| The apply stopped after the scene commit, before the receipt | Replaying the preview is refused (a preview is taken once). The next import of that version is `unchanged`, writes nothing, and restores the missing `applied` receipt from the scene's record. |
 
 ## Fixture `speckle-two-versions-synthetic`
 
@@ -110,15 +122,19 @@ The acceptance item "Not marked passed without a real Speckle project" stands. A
 1. **One authorised model version:** the server host (for example `app.speckle.systems`), the project id, the model id and the **version id**. Ideally it is small and public, comes from Revit or Rhino, and has known units and a deliberate origin offset. Also needed: the expected placement offset, and a few measured dimensions to compare against.
 2. **Network:** approval to allow that host in the environment.
 3. **Access, if the model is not public:** a read-only Speckle token, added through the environment's credential form, never in chat.
-4. **Integration decisions:**
-   - **Registration:** registering the `source-element` kind and the `connect-speckle` setting in the SceneGraph Durable Object and the client. This is not done yet. Until then, scenes on main cannot hold imported objects, and MCP cannot create them.
-   - **Storage:** where previews and receipts are stored (a migration).
-   - **Production client:** the GraphQL and REST calls above, bounded by the limits.
+4. **Integration decisions.** `worker/test/speckle-durability.test.ts` shows where main's boundary ends, using the existing fixture and the real write path (`writeScene` → SceneGraph `/ops` → D1):
+   - **On main,** SceneGraph refuses an imported object: `400 Unknown kind or invalid kind params`. Nothing is stored.
+   - **With the kind registered** in the same runtime, the fixture survives preview, apply, the D1 `scenes.graph` row, reopen through the API, a second version and a re-import. Source ids, scene ids, revision, locks, the user's own object and dimensions all match hand-computed values.
 
+   **Registration** is the smallest decision: call `registerSpeckleScene()` (from `shared/speckle-mapping.ts`) where the Worker and the client load `shared/scene`. It adds the `source-element` kind and the `connect-speckle` setting, and nothing else.
+   - **Effect:** scenes can hold imported, locked venue elements. MCP and the HTTP ops route could then also add `source-element` objects with arbitrary params, because the kind is not reserved to the importer. Reserving it would be a further small check in SceneGraph's commit.
+   - **It must not follow the connector flag.** The test shows that if the kind is unregistered after a scene holds imported objects, the scene stays readable but **every edit to it is refused**, the user's own objects included. Rolling back by disabling the flag must leave the registration in place.
+
+   **Storage** of previews (15 minutes, server side) and receipts needs a decision on where they live: a migration, or KV for previews. Losing a receipt is recoverable (see above), but a lost preview means previewing again.
 When these exist, the remaining work is:
 - the production `SpeckleReadClient`;
 - the stores behind `ExchangeDeps`;
 - one route pair, preview and apply, calling `startPreview` and `finishPreview`;
 - switching the catalogue entry to available behind the connector flag.
 
-Rollback stays as the issue states: disable the flag.
+Rollback stays as the issue states: disable the flag. The registration stays (see the Integration decisions above).

@@ -236,7 +236,19 @@ function QueueSection({ data }: { data: QueueData }) {
   return (
     <DataTable
       label="Queue workloads"
-      columns={["Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h", "Retried, 24 h", "Awaiting retry"]}
+      columns={[
+        "Workload",
+        "Queued",
+        "Running",
+        "Oldest queued",
+        "Failed, 24 h",
+        "Succeeded, 24 h",
+        "Interrupted, 24 h",
+        "Cancelled, 24 h",
+        "Blocked, 24 h",
+        "Retried, 24 h",
+        "Awaiting retry",
+      ]}
       empty="No workloads reported."
       rows={
         workloads &&
@@ -247,6 +259,10 @@ function QueueSection({ data }: { data: QueueData }) {
           or(seconds(w.oldestQueuedSeconds), "nothing queued"),
           or(count(w.failedLast24h)),
           or(count(w.succeededLast24h)),
+          // #159 statuses. Null: the workload has no such status, which is not zero.
+          or(count(w.interruptedLast24h), "not tracked"),
+          or(count(w.cancelledLast24h), "not tracked"),
+          or(count(w.blockedLast24h), "not tracked"),
           // Null: this workload's retries are not recorded, which is not zero.
           or(count(w.retriedLast24h), "not recorded"),
           or(count(w.awaitingRetry), "not recorded"),
@@ -331,6 +347,7 @@ function ExportsSection({ data }: { data: ExportsData }) {
       <Figures>
         <Figure label="Failed" value={count(data.failedLast24h)} unit="in 24 h" />
         <Figure label="Succeeded" value={count(data.succeededLast24h)} unit="in 24 h" />
+        <Figure label="Cancelled" value={count(data.cancelledLast24h)} unit="in 24 h" />
         <Figure label="Queued" value={count(data.queued)} unit="packages" />
         <Figure label="Oldest queued" value={seconds(data.oldestQueuedSeconds)} absent="nothing queued" />
       </Figures>

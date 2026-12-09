@@ -165,7 +165,7 @@ const readRefusal = (r: ReadRefusal): Refusal => {
   switch (r.reason) {
     case "unknown_units": return refuse(422, "unknown_units", "unsupported_units", r);
     case "duplicate_source_id": return refuse(422, "duplicate_source_id", null, r);
-    case "too_large": return refuse(413, "too_large", null, r);
+    case "too_large": return refuse(413, "too_large", "too_large", r);
     case "malformed_source": return refuse(502, "malformed_source", "source_unavailable", r);
   }
 };
@@ -232,7 +232,7 @@ export async function previewSpeckleImport(
     }
     for (const o of [...diff.changed.map((c) => c.after), ...diff.added]) ops.push({ type: "add", object: o });
   }
-  if (ops.length + 1 > MAX_IMPORT_OPS) return refuse(413, "patch_too_large", null, { ops: ops.length + 1, max: MAX_IMPORT_OPS });
+  if (ops.length + 1 > MAX_IMPORT_OPS) return refuse(413, "patch_too_large", "too_large", { ops: ops.length + 1, max: MAX_IMPORT_OPS });
 
   const source: SourceVersion = {
     system: "speckle", host, projectId, modelId, versionId,
