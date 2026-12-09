@@ -18,15 +18,26 @@ import { flushTelemetry } from "../middleware/telemetry";
  * TEST_MIGRATIONS binding, so the definition is never copied here). Tests
  * therefore always run with the same triggers production has.
  */
-async function resetAdminAudit(): Promise<void> {
+/** Migration text of a trigger, so a reset can drop it and put it back. */
+function migrationTrigger(name: string): string {
   const trigger = (env.TEST_MIGRATIONS ?? [])
     .flatMap((migration) => migration.queries)
-    .find((query) => /CREATE TRIGGER admin_audit_no_delete\b/.test(query));
-  if (!trigger) throw new Error("admin_audit_no_delete trigger not found in migrations");
+    .find((query) => new RegExp(`CREATE TRIGGER ${name}\\b`).test(query));
+  if (!trigger) throw new Error(`${name} trigger not found in migrations`);
+  return trigger;
+}
+
+/** Append-only admin tables can only be cleared by a test reset. */
+async function resetAdminHistory(): Promise<void> {
+  const audit = migrationTrigger("admin_audit_no_delete");
+  const grants = migrationTrigger("admin_grants_no_delete");
   await env.DB.batch([
     env.DB.prepare("DROP TRIGGER IF EXISTS admin_audit_no_delete"),
+    env.DB.prepare("DROP TRIGGER IF EXISTS admin_grants_no_delete"),
     env.DB.prepare("DELETE FROM admin_audit"),
-    env.DB.prepare(trigger),
+    env.DB.prepare("DELETE FROM admin_grants"),
+    env.DB.prepare(audit),
+    env.DB.prepare(grants),
   ]);
 }
 
@@ -34,13 +45,12 @@ async function resetAdminAudit(): Promise<void> {
 export async function resetDatabase(): Promise<void> {
   // Telemetry writes run after their response; let them land before clearing.
   await flushTelemetry();
-  await resetAdminAudit();
+  await resetAdminHistory();
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
   const tables = [
     "request_rollups",
     "request_errors",
     "auth_events",
-    "admin_grants",
     "review_decisions",
     "review_comments",
     "review_viewpoints",
@@ -186,8 +196,10 @@ export async function googleSessionFor(user: TestUser, googleSub: string): Promi
 export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise<TestUser> {
   const session = await googleSessionFor(user, googleSub);
   await env.DB.prepare(
+    // The first fixture admin stands in for the bootstrap grant; later ones are
+    // issued by an existing admin, as the bootstrap-once trigger requires.
     `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
-     VALUES (?, ?, ?, NULL, ?, 'test fixture')`,
+     VALUES (?, ?, ?, (SELECT user_id FROM admin_grants ORDER BY granted_at LIMIT 1), ?, 'test fixture')`,
   )
     .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
     .run();
