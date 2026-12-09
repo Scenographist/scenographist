@@ -30,3 +30,35 @@ test('unconfigured landing and Settings explain payment refusal without checkout
   expect(checkout).toEqual([]);
   expect((await context.request.get('/api/stripe/products')).status()).toBe(503);
 });
+
+// Pointer and keyboard attempts on every plan control: still no checkout request.
+test('unconfigured plan controls send no checkout request on pointer or keyboard activation', async ({ page, context }) => {
+  const checkout: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/stripe/checkout')) checkout.push(request.method()); });
+  await page.goto('/');
+  const studio = page.getByRole('region', { name: 'Choose your creative tier' }).getByTestId('plan-studio').getByRole('link');
+  await studio.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/login\?next=checkout&tier=studio$/);
+  await expect(page.getByTestId('text-plan-intent')).toContainText('Studio checkout');
+
+  await fixtureOwner(context, 'billing-unavailable');
+  await page.goto('/settings');
+  await expect(page.getByTestId('billing-unavailable')).toContainText('Payment is unavailable');
+  for (const tier of ['studio', 'production']) {
+    const button = page.getByTestId(`button-plan-${tier}`);
+    await expect(button).toBeDisabled();
+    await button.click({ force: true });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+  }
+  // Tabbing through the whole page never lands on a disabled plan button.
+  await page.locator('body').focus();
+  for (let step = 0; step < 60; step++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? '')).not.toMatch(/^button-plan-(studio|production)$/);
+  }
+  await page.waitForLoadState('networkidle');
+  expect(checkout).toEqual([]);
+});

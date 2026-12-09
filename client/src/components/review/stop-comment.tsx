@@ -31,17 +31,22 @@ export function StopComment({
   stops,
   disabled,
   onPost,
+  selectedId,
+  onSelect,
 }: {
   stops: ReviewStop[];
   disabled: boolean;
   onPost: (stopId: string, body: string) => Promise<void>;
+  selectedId?: string | null;
+  onSelect?: (id: string) => void;
 }) {
   const [choice, setChoice] = useState("");
   const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
   if (stops.length === 0) return null;
-  const chosen = stops.some((s) => s.id === choice) ? choice : stops[0].id;
+  const wanted = selectedId ?? choice;
+  const chosen = stops.some((s) => s.id === wanted) ? wanted : stops[0].id;
   const multiRoute = new Set(stops.map((s) => s.routeId)).size > 1;
   return (
     <form
@@ -68,7 +73,7 @@ export function StopComment({
         disabled={disabled || working}
         className="h-9 w-full min-w-0 border bg-background rounded px-2 text-sm"
         value={chosen}
-        onChange={(e) => setChoice(e.target.value)}
+        onChange={(e) => {setChoice(e.target.value);onSelect?.(e.target.value);}}
       >
         {stops.map((s) => (
           <option key={`${s.routeId}:${s.id}`} value={s.id}>
