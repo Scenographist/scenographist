@@ -1,4 +1,4 @@
-# Receiving-tool records (#148)
+# Receiving-tool records (#148, #144)
 
 A package that parses is not a package that imports. This file records what
 named versions of real receiving applications did with the actual handoff
@@ -65,6 +65,56 @@ It also has a ramp, a camera and a hidden member.
 - No visual or material appearance check.
 - The generated meshes themselves: `models/*.glb` are copies of stored files, covered by the Studio decoder tests (#5, #52, #124).
 
+### 2026-12-09: BlenderDMX, MVR/GDTF for #144 ([`receiving/2026-12-09-blenderdmx.json`](receiving/2026-12-09-blenderdmx.json))
+
+The owner approved BlenderDMX as the #144 receiver on 9 December.
+
+**Receiver:** BlenderDMX 2.3.2, at its release commit `0928495a`, running in the official Blender 5.3.1 `bpy` build `6dba84d904e6`. BlenderDMX needs Blender 4.2 or later, so Ubuntu's 4.0.2 cannot run it. The extension is installed into a throwaway Blender user directory. The run sends no DMX, Art-Net or network output.
+
+**Fixture:** the #144 oriented rigs. These are all five rigs in `tests/fixtures/mvr/rigs.json`: theatre, concert, immersive, architectural and virtual production, with three fixtures each.
+- `scripts/receiving/mvr-fixtures.ts` writes each rig with `rigMvr`, exactly as the Stage package writes `stage/rig.mvr`.
+- Each rig is also written **flat**: the same world-space objects with their parent links removed. This separates BlenderDMX's handling of nested groups from everything else.
+
+**Method** (`scripts/receiving/run_blenderdmx.sh`):
+- `blenderdmx_readback.py` creates a new show, as the import dialog does. It then runs BlenderDMX's own staged MVR importer with the dialog's default options and dumps every fixture.
+- `check_blenderdmx.py` takes every expectation from the scene document and the documented MVR contract (`docs/s08-mvr-validation.md`):
+  - position `C·p`, where C maps (x, y, z) to (x, −z, y);
+  - orientation `C·R·C⁻¹`, where R = Rz·Ry·Rx;
+  - the focus at `C·focus`;
+  - the source patch, channel and name.
+- **Self-check.** Composing the file's own MVR matrices per the spec must reproduce the scene. It does, to within nanometres, so the mismatches below are not writer defects. A 1 cm error in a scene is caught.
+- **Focus link.** A focus target counts only if BlenderDMX linked it to the MVR FocusPoint, which its `Target ID` shows. A default target that happens to sit at the focus is recorded as **lost**. Five nested fixtures whose focus is at the origin would otherwise have passed by coincidence.
+- **Negative controls.** The opposite Euler order, centimetres and unmapped Y-up must each be rejected by every pose that passed.
+- **Drift.** CI compares every row's status with this record, so a change in either direction fails until a new dated record is committed.
+
+**Tolerances:** 1 mm and 0.1°.
+
+| Attribute | Nested (as exported today) | Flat |
+| --- | --- | --- |
+| Identity (MVR UUID) | 15/15 kept | 15/15 kept |
+| Name | 15/15 kept as BlenderDMX's fixture name | 15/15 |
+| Fixture id (channel) | 15/15 | 15/15 |
+| Patch (universe.address) | 15/15, including universe 2 and the 3-channel footprint at 510 | 15/15 |
+| GDTF profile and DMX mode | 15/15; no fallback profile or mode was substituted | 15/15 |
+| **Position** | **0/15**: 3.0 to 11.2 m out | 15/15, worst under 1 µm |
+| **Focus target** | **0/15**: FocusPoint not linked | 15/15 |
+| **Beam aimed at the focus** | **0/15**: 18.7° to 173.6° out | 15/15, worst 0.00001° |
+| Mounting orientation | 0/15 | 4/15: the moving heads match exactly; the 11 static fixtures are re-aimed by design (see below) |
+| Source provenance (UserData) | lost | lost |
+
+**What happened, with the cause in BlenderDMX 2.3.2's source:**
+1. **Nested groups are not composed.**
+   - Scenographist nests each fixture in its group's ChildList, as MVR intends: the parent rig, then the `bar` group. Each child's matrix is local to its container.
+   - BlenderDMX places a fixture with its own matrix only (`mvr.py`, `add_mvr_fixture`: `get_matrix(fixture, mscale)`). It places group empties the same way, and then parents them with keep-transform.
+   - So every nested fixture lands at its local transform, as if that were world space. The readback matches that local translation to within 0.5 µm. Every rig is nested, because each has a rotated parent box.
+2. **Focus points are looked up only in the fixture's own ChildList** (`mvr.py`, lines 458–461). Scenographist writes the FocusPoints at layer level. A nested fixture therefore gets a default target at the origin, and its beam aims there.
+3. **Static fixtures are re-aimed.** For profiles, washes and fresnels, BlenderDMX drives the body with a Track To constraint at the focus target. It drops the mounting rotation the file sends; the beam still reaches the focus. Moving heads keep the mounting rotation exactly, and BlenderDMX aims the head with a Locked Track constraint. This is BlenderDMX's model, not a file defect, but a rotated static fixture's body orientation does not survive.
+4. **Provenance is discarded.** The UserData provenance is discarded, as the file's own warning says receivers may do. In Blender, the fixture objects and collections are renamed from the GDTF (for example `Generic_Profile 0001`). The MVR name is kept as BlenderDMX's fixture name.
+
+**For #144:** the files as exported today do **not** place fixtures correctly in BlenderDMX 2.3.2. The same rigs written flat come across correctly in every attribute except a static fixture's mounting rotation. Two options, both for the owner to decide:
+- a flat (unnested) MVR option for receivers like this one;
+- a report to BlenderDMX about nested GroupObject transforms and focus lookup.
+
 ## Tools not yet recorded
 
 | Tool | For | Status |
@@ -72,7 +122,6 @@ It also has a ramp, a camera and a hidden member.
 | Unreal Engine 5 | Engine pack (#145) | Not available in this environment: Windows/macOS or a large Linux build behind an Epic account. Needs the owner or a holder of a licensed install. |
 | Godot 4 | Engine pack | Not tried. A candidate for a later row: open source, headless import is possible. |
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
-| BlenderDMX (open source MVR/GDTF add-on) | MVR/GDTF (#144) | Reachable but **not run**: MVR round trips are restricted to owner-approved applications, and this one has not been approved. Owner decision. |
 | Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Not run. Bonsai is open source and a candidate, subject to the same approval. |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
 | Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |

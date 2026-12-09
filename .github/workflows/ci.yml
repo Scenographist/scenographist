@@ -146,6 +146,8 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r scripts/receiving/requirements.txt
       - run: bash scripts/receiving/run.sh export-fixtures receiving
+      # #144: BlenderDMX 2.3.2 (owner-approved MVR receiver) imports the oriented rigs.
+      - run: bash scripts/receiving/run_blenderdmx.sh receiving/blenderdmx
       - uses: actions/upload-artifact@v4
         if: always()
         with:
