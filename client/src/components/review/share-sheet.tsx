@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
@@ -66,6 +67,7 @@ export function ShareSheet({
   /** Move focus to that section on open: the dashboard's "Open review". */
   focusReview?: boolean;
 }) {
+  const returnFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
     queryKey: [`/api/projects/${projectId}/scenes`],
@@ -184,7 +186,7 @@ export function ShareSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full sm:max-w-md overflow-y-auto" data-testid="share-sheet">
+      <SheetContent {...returnFocus} className="w-full sm:max-w-md overflow-y-auto" data-testid="share-sheet">
         <SheetHeader>
           <SheetTitle>Share for review</SheetTitle>
           <SheetDescription>
