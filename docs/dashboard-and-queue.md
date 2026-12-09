@@ -42,10 +42,45 @@ moves to Handed off without waiting for its next edit.
   one scene is affected, and failed jobs across several scenes to the queue
   filtered to failed. Up to four affected scenes are listed under each count,
   each a link to its scene.
+- Under the counts, an itemised list (#163), newest first, with a relative
+  time and one action per item: failed jobs "Open queue" (the queue filtered
+  to failed), live review links awaiting a decision and unresolved comments
+  "Open review", and decisions waiting on you "Open review" (changes
+  requested) or "Open in Studio" (approved). A fourth tile counts those
+  decisions: a scene's latest decision while it is on the scene's latest take,
+  dropping an approved scene once it is handed off. With no items the list
+  reads "Nothing waiting on you." Eight items show; "Show all n" lists the
+  rest. The server returns at most the newest 50 items of each kind
+  (`itemLimit`); each kind's count, and its per-scene counts, stay exact. A
+  kind with more than 50 has `truncated: true`, and the list says so above
+  the items ("Only the newest 50 of 73 failed jobs are listed."). Otherwise counts
+  equal the item totals by kind. Each kind's count and items come from one
+  statement (window `COUNT(*) OVER ()` beside `ROW_NUMBER()`, keeping the
+  newest 50 plus one row per scene for the breakdown), so a job failing
+  mid-request cannot split them. Item reads take only the columns the item
+  shows, and comment bodies, decision notes and job errors only up to the
+  140 characters the item text keeps.
+  `failedJobs` and its `failed_job` items include interrupted jobs (#159),
+  which can be retried, labelled "Job interrupted" and linked to
+  `/queue?status=interrupted`. Blocked and cancelled jobs are not listed,
+  nor legacy failed rows with error `Cancelled` (cancelled by the owner). Item
+  text uses `status_reason` when the column exists, falling back to `error`.
 - Filters by discipline, stage and handoff format with an "N of M scenes"
   count and Clear (`X`), and a card per scene with its footprint, object
   count, latest take, latest review decision, a five-step stage bar and the
-  handoff formats written ("Handed off · —" when none). A failed scene list
+  handoff formats written ("Handed off · —" when none). When the server
+  reports review status (#163) the card also reads "In review" (a live link
+  with no decision), the latest decision, or "No review link", with open and
+  out-of-date pin counts and the decider, decision time and note. Open pins
+  are counted in SQL; out of date reads, per distinct (take, scene, object)
+  of open object pins, only that object from the pin's take and from the
+  scene's latest take (`json_each` over the snapshot in D1), so no comment
+  bodies or whole snapshots are loaded. "Open review"
+  opens Studio's share sheet focused on its Review section (decisions and open
+  pins from `GET /api/scenes/:id/review`, refetched each time it opens,
+  `?review=1`); "Share a take" opens
+  the share sheet (`?share=1`). The title is then the Studio link, since links
+  cannot nest; without review status the whole card stays the link. A failed scene list
   retries with `R`. With no scenes, the five stages are listed in order.
 - Usage by scene, in credits, once #9's job columns exist.
 
@@ -53,8 +88,8 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene. |
-| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments }`; `null` where the feature is not deployed. |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
 
 ## Render queue (#14)
@@ -100,11 +135,46 @@ Endpoints:
 | --- | --- |
 | `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
 | `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
-| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed, non-superseded jobs. |
+| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs. |
+| `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. Rate limited with `RL_GENERATION`, like the other job mutations. |
 | `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
 
 The flat job list (`GET /api/generate/jobs`) now includes `sceneId` and
 `sceneTitle` when jobs carry a scene.
+
+### Stopped statuses and Cancel (#159)
+
+Migration `0014_job_cancel_statuses.sql` widens the `generation_jobs.status`
+CHECK with `blocked`, `interrupted` and `cancelled`, and adds a nullable
+`status_reason`. Job, tree and flat-list responses carry `reason` only for
+those three statuses, so other rows answer exactly as before.
+
+- Retry: an interrupted job can be retried (single and scene retry); blocked
+  and cancelled jobs cannot (`POST /api/jobs/:id/retry` answers 409).
+- Cancel marks the row `cancelled` in one conditional UPDATE, then tells the
+  job's Durable Object to stop polling, drop its enqueue recovery and cancel
+  the provider task best effort. The queue consumer, the poller and every
+  settle path act only on queued or running rows, so cancelled work is
+  skipped and never overwritten.
+- Credits: a queued job never started, so its recorded quote is released
+  (`cost_credits` set to null) and usage never counts it. A running job keeps
+  its quote, even before `provider_job_id` is written: the consumer may have a
+  paid submission in flight. The consumer releases that quote only when it
+  knows nothing reached the provider (cancelled before the call, input
+  preparation failed, or the provider explicitly refused the submission). If
+  the provider accepted it after the cancel, the consumer records
+  `provider_job_id` on the cancelled row for reconciliation and asks the
+  provider to stop the task, best effort. Whether the provider charges for a
+  stopped task is the provider's. Because of that, the dashboard usage sum and
+  Dress's `creditsSpent` still count a cancelled job that had already been
+  claimed; reconcile those against the provider's invoices.
+- Nothing in this change sets `blocked` or `interrupted` yet; the queue
+  filters, labels (warning intent), reasons and retry rules are ready for the
+  code paths that will.
+- Queue UI: the status filter lists the new statuses; rows and the detail
+  panel show the reason. The detail panel has a "Cancel job" button for queued
+  or running jobs (a plain button in the Tab order, no shortcut key) that
+  opens a confirmation with "Keep job" and "Cancel job".
 
 ## Seams
 

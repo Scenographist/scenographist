@@ -91,10 +91,19 @@ test('materials, build sheets, export and anonymous review recover and remain us
   await expect(reviewer.getByText('Changes requested by Review fixture', { exact: true })).toBeVisible();
   await testInfo.attach('review-phone', { body: await reviewer.screenshot(), contentType: 'image/png' });
   expect(await reviewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  let navigations = 0;
+  reviewer.on('framenavigated', (frame) => { if (frame === reviewer.mainFrame()) navigations++; });
   const revoked = page.waitForResponse((response) => response.request().method() === 'DELETE' && response.url().includes('/api/review-links/'));
   await page.getByRole('button', { name: 'Revoke', exact: true }).click();
   expect((await revoked).status()).toBe(204);
+  // #138: the already-open phone page closes in place, without a reload, and
+  // no longer shows the take.
   await expect(reviewer.getByRole('alert')).toContainText(/revoked/i);
+  await expect(reviewer.getByLabel('Scene viewport')).toHaveCount(0);
+  await expect(reviewer.getByRole('heading', { name: scene.title, exact: true })).toHaveCount(0);
+  await expect(reviewer.getByRole('button', { name: 'Request changes', exact: true })).toHaveCount(0);
+  expect(navigations).toBe(0);
+  expect((await reviewerContext.request.get(url.replace('/review/', '/api/review/'))).status()).toBe(410);
   await reviewer.reload();
   await expect(reviewer.getByRole('alert')).toContainText(/revoked/i);
   await reviewerContext.close();

@@ -14,5 +14,8 @@ if (!env.TEST_MIGRATIONS) {
 
 await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
 
-// Reuse S03's pending #127 guard: runtime tests cannot spend AI credits.
-env.AI.run = async () => { throw new Error("Live Workers AI is disabled in tests; inject a recorded model"); };
+// Defense in depth: even an accidental non-injected model call must never spend
+// credits. remoteBindings:false also prevents creation of a remote proxy.
+env.AI = {
+  run: async () => { throw new Error("Live Workers AI is disabled in tests; inject a recorded model"); },
+} as unknown as typeof env.AI;

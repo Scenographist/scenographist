@@ -24,7 +24,7 @@ export interface PackagePlan {
 }
 export interface PackageStatus {
   id: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   error: string | null;
   files: (Omit<PlannedFile, "estimatedBytes"> & {
     sizeBytes: number | null;
@@ -33,6 +33,33 @@ export interface PackageStatus {
     url: string | null;
   })[];
 }
+/**
+ * Per-pack options (#160), mirroring packOptionFields in
+ * worker/services/export/options.ts. An unset option keeps today's package.
+ */
+export interface PackOptions {
+  blockout?: "boxes" | "omit";
+  visualOnly?: "proxies" | "omit";
+  textureSize?: 512 | 1024 | 2048 | 4096;
+  lods?: "lod0" | "lod0-2";
+  collision?: boolean;
+  planScale?: 20 | 25 | 50 | 100 | 200;
+  paper?: "A4" | "A3" | "A2" | "A1" | "A0";
+}
+const PACK_OPTION_KEYS: Record<PackKind, (keyof PackOptions)[]> = {
+  previs: ["blockout", "visualOnly", "planScale", "paper"],
+  stage: ["blockout", "visualOnly", "planScale", "paper"],
+  engine: ["blockout", "visualOnly", "textureSize", "lods", "collision"],
+  bim: ["blockout", "visualOnly"],
+};
+/** The options a pack uses, set ones only, in a fixed order. */
+export function optionsFor(kind: PackKind, options: PackOptions): PackOptions {
+  const out: Record<string, unknown> = {};
+  for (const key of PACK_OPTION_KEYS[kind]) if (options[key] !== undefined) out[key] = options[key];
+  return out as PackOptions;
+}
+export const optionKeysFor = (kind: PackKind) => PACK_OPTION_KEYS[kind];
+
 export const PACKS: { kind: PackKind; title: string; description: string }[] = [
   { kind: "previs", title: "Previs pack", description: "USD scene with layout and asset layers, generated meshes; cameras, shot list and plan views follow the Film lens." },
   { kind: "stage", title: "Stage pack", description: "Layout as DXF and cut lists as CSV; plans at 1:50 and MVR with GDTF follow the Stage lens." },

@@ -78,14 +78,21 @@ assets.put("/api/worlds/scans/upload", async (c) => {
   // A FixedLengthStream gives R2 the known length it needs and fails the put
   // if the body is longer or shorter than declared.
   const sized = new FixedLengthStream(length);
-  const [stored] = await Promise.all([
+  // Both sides settle before answering: a transfer cut short rejects the pipe
+  // and the put, and neither rejection is left unhandled (#131).
+  const [stored, piped] = await Promise.allSettled([
     c.env.BUCKET.put(key, sized.readable, {
       httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, max-age=31536000, immutable" },
       customMetadata: { userId, createdAt: now(), filename: filename.slice(0, 200) },
     }),
     body.pipeTo(sized.writable),
   ]);
-  return c.json({ key, size: stored?.size ?? length, format: extension }, 201);
+  if (stored.status === "rejected" || piped.status === "rejected") {
+    // R2 never commits a put whose stream failed; delete in case it did.
+    await c.env.BUCKET.delete(key);
+    throw badRequest(`Upload ended before its declared length of ${length} bytes; send the whole file again`);
+  }
+  return c.json({ key, size: stored.value?.size ?? length, format: extension }, 201);
 });
 
 /**

@@ -7,6 +7,7 @@
  * detail goes to the log.
  */
 import type { Context } from "hono";
+import { routeGroup } from "./telemetry-dimensions";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export class ApiError extends Error {
@@ -30,17 +31,35 @@ export const tooManyRequests = (message = "Too many requests. Please try again l
 export const serviceUnavailable = (message: string) => new ApiError(503, message);
 
 /**
+ * The JSON-RPC endpoint. Its bodies have a fixed shape that clients validate,
+ * so the correlation id is never added to them; the response header carries it.
+ */
+export const isJsonRpcPath = (pathname: string) =>
+  pathname === "/api/mcp" || pathname.startsWith("/api/mcp/");
+
+/** JSON-RPC defines error.data as a server-defined extension point. */
+export function correlateRpcError<T extends object>(error: T, correlationId: string) {
+  const data: unknown = "data" in error ? error.data : undefined;
+  return {...error,data:{...(data && typeof data === "object" && !Array.isArray(data)
+    ? data : {...(data === undefined ? {} : {details:data})}),correlationId}};
+}
+
+/**
  * Terminal error handler. Known ApiErrors keep their status and message;
  * everything else becomes an opaque 500.
  */
 export function onError(err: Error, c: Context): Response {
+  // Set by the telemetry middleware (#127); absent on apps that do not mount it.
+  // JSON-RPC (/api/mcp) bodies keep their own shape; the header carries the id.
+  const correlationId = c.get("correlationId") as string | undefined;
+  const trace = correlationId && !isJsonRpcPath(c.req.path) ? { correlationId } : {};
   if (err instanceof ApiError) {
     return c.json(
-      { error: err.message, ...(err.details ? { details: err.details } : {}) },
+      { error: err.message, ...(err.details ? { details: err.details } : {}), ...trace },
       err.status,
     );
   }
 
-  console.error("Unhandled error:", err.stack || err.message);
-  return c.json({ error: "Internal server error" }, 500);
+  console.error("Unhandled API error", {correlationId:correlationId ?? null,routeGroup:routeGroup(c.req.path)});
+  return c.json({ error: "Internal server error", ...trace }, 500);
 }

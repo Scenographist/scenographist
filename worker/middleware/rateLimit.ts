@@ -17,6 +17,7 @@
 import { createMiddleware } from "hono/factory";
 import type { AppEnv, Env } from "../env";
 import { tooManyRequests } from "../lib/errors";
+import { recordAuthEvent } from "./telemetry";
 
 export type LimiterName =
   | "RL_AUTH"
@@ -65,6 +66,8 @@ export function rateLimit(binding: LimiterName) {
 
     const { success } = await limiter.limit({ key: `${binding}:${key}` });
     if (!success) {
+      // Counted by limiter name only (#127); the key never leaves this function.
+      recordAuthEvent(c, `rate_limited.${binding}`);
       throw tooManyRequests();
     }
 

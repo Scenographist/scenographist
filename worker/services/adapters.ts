@@ -147,6 +147,10 @@ export function findAdapter(kind: string, provider: string) {
 export function adaptersForKind(kind: string) {
   return Array.from(adapters.values()).filter((a) => a.kind === kind);
 }
+/** Every registered adapter (the operations overview reports configuration per provider). */
+export function allAdapters() {
+  return Array.from(adapters.values());
+}
 /** What is missing for an adapter to run on this deployment, or null. */
 export function adapterProblem(env: Env, adapter: ProviderAdapter): string | null {
   const missing = [adapter.secret, adapter.endpoint, adapter.hostAccess ? "PUBLIC_ORIGIN" : undefined, adapter.hostAccess ? "SESSION_SECRET" : undefined].filter(
@@ -620,6 +624,9 @@ export const worldlabsWorld: ProviderAdapter = {
         metricScale:
           scale !== null && scale > 0 && scale <= 100000 ? scale : null,
         groundOffset:
+          offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+        // Kept apart from the editable groundOffset for "Align ground" (#162).
+        providerGroundOffset:
           offset !== null && Math.abs(offset) <= 1000 ? offset : null,
         flipY: true,
       },

@@ -28,6 +28,8 @@ const user = (tier: string, customer: string | null = null, status: string | nul
 });
 
 let posts: Array<[string, unknown]> = [];
+// Set to true to answer /api/stripe/products as the Worker does without Stripe keys.
+let billingOff = false;
 let userFetches = 0;
 function serve(me: object | null | (() => object | null)) {
   posts = [];
@@ -46,7 +48,9 @@ function serve(me: object | null | (() => object | null)) {
         const body = typeof me === "function" ? me() : me;
         return body ? Response.json(body) : Response.json({ message: "Not authenticated" }, { status: 401 });
       }
-      if (url.startsWith("/api/stripe/products")) return Response.json(products);
+      if (url.startsWith("/api/stripe/products")) {
+        return billingOff ? Response.json({ error: "Billing is not configured" }, { status: 503 }) : Response.json(products);
+      }
       return Response.json([]);
     }),
   );
@@ -68,6 +72,7 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  billingOff = false;
   cleanup();
   queryClient.clear();
   sessionStorage.clear();
@@ -218,4 +223,29 @@ it("Settings sends a subscriber's plan changes and Manage billing to the portal"
   fireEvent.click(screen.getByTestId("button-manage-billing"));
   await waitFor(() => expect(go).toHaveBeenCalledWith("https://billing.stripe.test/p"));
   expect(posts.map(([url]) => url)).toEqual(["/api/stripe/portal"]);
+});
+
+it("says payment is unavailable and sends no checkout when billing is not set up (#132)", async () => {
+  billingOff = true;
+  rememberPlanIntent("studio");
+  window.history.replaceState(null, "", "/dashboard");
+  serve(user("concept"));
+  render(<App />);
+  expect(await screen.findByText(/Payment is unavailable: billing is not set up yet/)).toBeTruthy();
+  expect(posts).toEqual([]);
+  expect(go).not.toHaveBeenCalled();
+});
+
+it("Settings says payment is unavailable and does not post a checkout when billing is not set up (#132)", async () => {
+  billingOff = true;
+  window.history.replaceState(null, "", "/settings");
+  serve(user("concept"));
+  render(<App />);
+  expect((await screen.findByTestId("billing-unavailable")).textContent).toMatch(/Payment is unavailable/);
+  const studio = screen.getByTestId("button-plan-studio") as HTMLButtonElement;
+  expect(studio.disabled).toBe(true);
+  fireEvent.click(studio);
+  expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("Price unavailable");
+  expect(posts).toEqual([]);
+  expect(go).not.toHaveBeenCalled();
 });

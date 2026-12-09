@@ -111,11 +111,19 @@ export async function ownedTake(env: Env, userId: string, id: string) {
   return row;
 }
 
+/**
+ * Take author label. A privileged account (any admin grant history) is shown
+ * as the neutral "Operator" so version metadata never re-exposes its name or
+ * address (ported from #165). Needs the users table aliased `u`.
+ */
+const PUBLIC_AUTHOR = `CASE WHEN EXISTS (SELECT 1 FROM admin_grants g WHERE g.user_id = u.id) THEN 'Operator'
+  ELSE COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email, 'You') END`;
+
 export async function getTake(env: Env, userId: string, id: string, withSnapshot = true) {
   const row = await ownedTake(env, userId, id);
   const scene = await readScene(env, userId, row.scene_id);
   const author = await env.DB.prepare(
-    "SELECT COALESCE(NULLIF(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')), ''), email, 'You') AS author FROM users WHERE id = ?",
+    `SELECT ${PUBLIC_AUTHOR} AS author FROM users u WHERE u.id = ?`,
   )
     .bind(userId)
     .first<{ author: string }>();
@@ -128,7 +136,7 @@ export async function listTakes(env: Env, userId: string, sceneId: string) {
   let { results } = await env.DB.prepare(
     `SELECT t.id, t.scene_id, t.user_id, t.parent_take_id, t.number, t.name, t.summary, t.scene_revision,
             t.thumbnail_r2_key, t.created_at,
-            COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email, 'You') AS author
+            ${PUBLIC_AUTHOR} AS author
      FROM takes t JOIN users u ON u.id = t.user_id
      WHERE t.scene_id = ? AND t.user_id = ? ORDER BY t.number`,
   )

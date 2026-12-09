@@ -69,6 +69,26 @@ export function toSessionUser(row: UserRow): SessionUser {
   };
 }
 
+/**
+ * Select-list column, for a query whose users table is aliased `u`: 1 when the
+ * user has ever held an admin grant, active or revoked.
+ */
+export const PRIVILEGED_COLUMN =
+  "EXISTS (SELECT 1 FROM admin_grants g WHERE g.user_id = u.id) AS privileged";
+
+/**
+ * Account and MCP contexts never carry a privileged identity's address, name
+ * or avatar (ported from #165). Applies to anyone with grant history, so a
+ * revoked operator stays redacted, and to every credential of the account
+ * (password, X, Google, MCP token), not only an admin session. Code reading
+ * `c.get("user")` for such an account (billing included) sees no address.
+ */
+export function redactPrivileged(user: SessionUser, privileged: unknown): SessionUser {
+  return privileged
+    ? { ...user, email: null, firstName: null, lastName: null, profileImageUrl: null }
+    : user;
+}
+
 export interface ProjectRow {
   id: string;
   user_id: string;
@@ -334,6 +354,8 @@ export interface JobRow {
   output_keys: string;
   created_at: string;
   updated_at: string;
+  /** #159: why a blocked, interrupted or cancelled job stopped. */
+  status_reason?: string | null;
 }
 const assetUrl = (key: string | null) =>
   key ? `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}` : null;
@@ -368,8 +390,11 @@ export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
     finishedAt: row.finished_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
   };
 }
+/** #159 statuses that carry a reason; other rows answer exactly as before. */
+const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
 
 export interface TakeRow {
   id: string;

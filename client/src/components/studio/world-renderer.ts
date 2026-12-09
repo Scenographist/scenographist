@@ -78,7 +78,8 @@ export function layoutFor(width: number): WorldLayout {
 /**
  * The group that places a world's splat and collider in scene metres: floor at
  * the scene floor after metric scale and raw ground alignment, then turned
- * upright (180° about X) for y-down files. The splat and the
+ * upright (180° about X) for y-down files, then turned by the placement yaw
+ * about scene +Y (#162). The splat and the
  * collider share it, so the collider wireframe lines up with the splat.
  */
 export function worldFrameGroup(object: Pick<SceneObject, "size" | "params">) {
@@ -87,7 +88,9 @@ export function worldFrameGroup(object: Pick<SceneObject, "size" | "params">) {
   // Subtract the raw-frame ground offset before the optional X flip.
   const groundY = frame.flipX === 0 ? -frame.groundOffset : frame.groundOffset;
   group.position.y = -object.size.height / 2 + groundY;
-  group.rotation.x = frame.flipX;
+  // "YXZ": the upright flip (X) applies first, then yaw about scene +Y, so a
+  // positive yaw turns the world the same way whether or not it is flipped.
+  group.rotation.set(frame.flipX, frame.yaw, 0, "YXZ");
   group.scale.setScalar(frame.scale);
   group.userData.worldFrame = true;
   return group;

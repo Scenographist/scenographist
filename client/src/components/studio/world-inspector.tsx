@@ -13,6 +13,7 @@ import {
   BAKED_LIGHTING,
   formatBytes,
   MAX_SPLAT_BYTES,
+  normalizeYaw,
   SPLAT_EXTENSIONS,
   worldFrame,
   type WorldParams,
@@ -410,7 +411,46 @@ function WorldDisplay({
               onCommit={(groundOffset) => set({ groundOffset })}
             />
           </label>
+          <label className="block text-[11px]">
+            Yaw (°)
+            <YawInput value={params.yaw ?? 0} disabled={disabled} onCommit={(yaw) => set({ yaw })} />
+          </label>
+          <div className="flex items-end gap-1" role="group" aria-label="Quarter turns">
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Turn world 90° anticlockwise"
+              disabled={disabled}
+              onClick={() => set({ yaw: normalizeYaw((params.yaw ?? 0) + 90) })}
+            >
+              ⟲ 90°
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Turn world 90° clockwise"
+              disabled={disabled}
+              onClick={() => set({ yaw: normalizeYaw((params.yaw ?? 0) - 90) })}
+            >
+              ⟳ 90°
+            </Button>
+          </div>
         </div>
+        {typeof params.providerGroundOffset === "number" && params.source !== "scan" && (
+          <div className="flex items-center justify-between gap-2" data-testid="world-align-ground">
+            <span className="text-muted-foreground">
+              World API ground: {formatLength(params.providerGroundOffset, undefined, 2)}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled || params.groundOffset === params.providerGroundOffset}
+              onClick={() => set({ groundOffset: params.providerGroundOffset })}
+            >
+              Align ground to floor deck
+            </Button>
+          </div>
+        )}
       </fieldset>
       <label className="flex items-center justify-between">
         <span>Show collider <kbd className="ml-1 text-muted-foreground">Shift+L</kbd></span>
@@ -521,6 +561,44 @@ function ScaleInput({ value, onCommit, disabled }: { value: number; onCommit: (v
     <>
       <Input
         aria-label="Scale"
+        inputMode="decimal"
+        value={draft}
+        disabled={disabled}
+        aria-invalid={!!error}
+        onChange={(e) => { setDraft(e.target.value); setError(""); }}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+          if (e.key === "Escape") { setDraft(shown); setError(""); }
+        }}
+      />
+      {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+    </>
+  );
+}
+
+/** Placement yaw in degrees; refuses values outside ±360 and stores (-180, 180]. */
+function YawInput({ value, onCommit, disabled }: { value: number; onCommit: (v: number) => void; disabled: boolean }) {
+  const shown = String(Number(value.toFixed(1)));
+  const [draft, setDraft] = useState(shown);
+  const [error, setError] = useState("");
+  useEffect(() => { setDraft(shown); setError(""); }, [shown]);
+  const commit = (text: string) => {
+    if (text === shown) return;
+    const v = Number(text);
+    if (!text.trim() || !Number.isFinite(v) || Math.abs(v) > 360) {
+      setError("Yaw must be between -360° and 360°.");
+      return;
+    }
+    setError("");
+    const next = normalizeYaw(v);
+    if (next !== value) onCommit(next);
+    else setDraft(shown);
+  };
+  return (
+    <>
+      <Input
+        aria-label="Yaw"
         inputMode="decimal"
         value={draft}
         disabled={disabled}

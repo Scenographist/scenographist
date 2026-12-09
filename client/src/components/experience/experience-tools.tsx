@@ -1,0 +1,204 @@
+import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Scene } from '@shared/scene';
+import type { ExperiencePlan } from '@shared/lens/experience/schema';
+import { experienceOf, experienceOp, newExperience, reorderExperienceStops, routeVenueViolations, validateSavedExperience } from '@shared/lens/experience/saved';
+import { Button } from '@/components/ui/button';
+import { apiRequest } from '@/lib/queryClient';
+import { viewportBridge } from '@/components/studio/viewport-bridge';
+import { serverReason } from '@/hooks/use-scene';
+type Point = {
+    x: number;
+    z: number;
+};
+type Draft = {
+    kind: 'zone' | 'route' | 'venue';
+    points: Point[];
+    zoneId?: string;
+    routeId?: string;
+    targetSnapshot?: string;
+};
+type History = {
+    revision: number;
+    past: (ExperiencePlan | null)[];
+    future: (ExperiencePlan | null)[];
+};
+const copy = <T,>(value: T): T => structuredClone(value);
+const field = 'rounded border bg-background px-2 py-1 text-xs min-w-0';
+/** Same revision-checked scene operation as other lenses. History restores only
+ * this setting and refuses to overwrite an intervening edit/take/socket change. */
+export function useExperienceTools(scene: Scene, disabled: boolean) {
+    const client = useQueryClient(), [busy, setBusy] = useState(false), lock = useRef(false);
+    const activeId = useRef(scene.id);
+    activeId.current = scene.id;
+    const [error, setError] = useState(''), [draft, setDraft] = useState<Draft | null>(null);
+    const [history, setHistory] = useState<History>({ revision: scene.revision, past: [], future: [] });
+    const [name, setName] = useState(''), [width, setWidth] = useState('1');
+    const [x, setX] = useState('0'), [z, setZ] = useState('0');
+    const plan = experienceOf(scene), blocked = disabled || busy;
+    useEffect(() => { setDraft(null); setError(''); setHistory({ revision: scene.revision, past: [], future: [] }); }, [scene.id]);
+    async function save(next: ExperiencePlan | null, direction?: 'undo' | 'redo') {
+        if (blocked || lock.current)
+            return;
+        if (direction && history.revision !== scene.revision) {
+            setError('Scene changed; this planning history cannot overwrite newer edits.');
+            return;
+        }
+        lock.current = true;
+        setBusy(true);
+        setError('');
+        try {
+            if (next)
+                validateSavedExperience(next, scene);
+            const response = await apiRequest('POST', `/api/scenes/${scene.id}/ops`, { baseRevision: scene.revision, ops: [experienceOp(next)] });
+            const after: Scene = await response.json();
+            const old = copy(plan);
+            if (activeId.current === scene.id)
+                setHistory(h => direction === 'undo' ? { revision: after.revision, past: h.past.slice(0, -1), future: [...h.future, old].slice(-20) } :
+                    direction === 'redo' ? { revision: after.revision, past: [...h.past, old].slice(-20), future: h.future.slice(0, -1) } :
+                        { revision: after.revision, past: [...(h.revision === scene.revision ? h.past : []), old].slice(-20), future: [] });
+            client.setQueryData<Scene>(['/api/scenes', scene.id], current => current && current.revision > after.revision ? current : after);
+            if (activeId.current === scene.id) {
+                setDraft(null);
+                setName('');
+            }
+        }
+        catch (e) {
+            if (activeId.current === scene.id)
+                setError(e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.');
+            await client.invalidateQueries({ queryKey: ['/api/scenes', scene.id] });
+        }
+        finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    }
+    const addPoint = (p: Point) => {
+        if (blocked || !draft)
+            return;
+        const limit = draft.kind === 'route' ? 200 : 64;
+        if (draft.points.length >= limit) {
+            setError(`At most ${limit} points are supported.`);
+            return;
+        }
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || Math.abs(p.x) > scene.bounds.width / 2 || Math.abs(p.z) > scene.bounds.depth / 2) {
+            setError('Point must be inside the scene bounds.');
+            return;
+        }
+        setError('');
+        setDraft({ ...draft, points: [...draft.points, p] });
+    };
+    const finish = () => {
+        if (!plan || !draft)
+            return;
+        const target=draft.zoneId?plan.zones.find(zone=>zone.id===draft.zoneId):draft.routeId?plan.routes.find(route=>route.id===draft.routeId):draft.kind==='venue'?plan.venue:undefined;
+        if(draft.targetSnapshot!==undefined&&JSON.stringify(target)!==draft.targetSnapshot) {
+            setError('Planning target changed while drawing. Cancel and redraw against the current scene.');
+            return;
+        }
+        const next = copy(plan), id = () => crypto.randomUUID();
+        if (draft.kind === 'venue')
+            next.venue = draft.points;
+        else if (draft.kind === 'zone') {
+            if (draft.zoneId)
+                next.zones = next.zones.map(zone => zone.id === draft.zoneId ? { ...zone, outline: draft.points } : zone);
+            else
+                next.zones.push({ id: id(), name: name.trim() || `Zone ${next.zones.length + 1}`, kind: plan.profile === 'experiential' ? 'experience' : 'booth', outline: draft.points, objectIds: [], notes: '' });
+        }
+        else {
+            const existing=next.routes.find(route=>route.id===draft.routeId);
+            if(existing) {
+                existing.points=draft.points;
+                existing.waypointIds=draft.points.map((_,i)=>existing.waypointIds?.[i]??id());
+                existing.segmentIds=draft.points.slice(1).map((_,i)=>existing.segmentIds?.[i]??id());
+                existing.targetWidthM=Number(width);
+            } else next.routes.push({ id: id(), name: name.trim() || `Route ${next.routes.length + 1}`, points: draft.points, waypointIds: draft.points.map(id), segmentIds: draft.points.slice(1).map(id), zoneIds: next.zones.map(zone => zone.id),stopIds:next.zones.map(id), targetWidthM: Number(width), assumedSpeedMps: null });
+        }
+        void save(next);
+    };
+    useEffect(() => {
+        if (!plan && !draft) {
+            viewportBridge.setOverlay('experience', null);
+            return;
+        }
+        viewportBridge.setOverlay('experience', three => {
+            const group = new three.Group();
+            const line = (points: Point[], closed: boolean, color: number) => {
+                if (!points.length)
+                    return;
+                const vertices = (closed ? [...points, points[0]] : points).map(p => new three.Vector3(p.x, .04, p.z));
+                const geometry = new three.BufferGeometry().setFromPoints(vertices);
+                group.add(new three.Line(geometry, new three.LineBasicMaterial({ color })));
+                // Points remain visible when a draft has only one vertex.
+                group.add(new three.Points(geometry, new three.PointsMaterial({ color, size: 5, sizeAttenuation: false })));
+            };
+            if (plan) {
+                line(plan.venue ?? [], true, 0x81938e);
+                plan.zones.forEach(zone => line(zone.outline, true, 0x88e9bd));
+                plan.routes.forEach(route => line(route.points, false, 0xe9c97c));
+            }
+            if (draft)
+                line(draft.points, draft.kind !== 'route', 0xffffff);
+            return group;
+        });
+        return () => viewportBridge.setOverlay('experience', null);
+    }, [scene.id, JSON.stringify(plan), JSON.stringify(draft)]);
+    const start = (kind: Draft['kind'], zoneId?: string,routeId?:string) => {
+        const target=zoneId?plan?.zones.find(zone=>zone.id===zoneId):routeId?plan?.routes.find(route=>route.id===routeId):kind==='venue'?plan?.venue:undefined;
+        setError('');setName('');setWidth(String(plan?.routes.find(r=>r.id===routeId)?.targetWidthM??1));
+        setDraft({ kind, points: [], zoneId,routeId,targetSnapshot:JSON.stringify(target) });
+    };
+    const historyValid = history.revision === scene.revision;
+    const panel = <details className="shrink-0 max-h-56 overflow-y-auto border-b px-3 py-2 text-xs font-mono" onKeyDown={e => { if (e.key === 'Escape' && draft) {
+        setDraft(null);
+        e.stopPropagation();
+    } }}>
+    <summary className="cursor-pointer focus-visible:outline focus-visible:outline-2">Experience / Exhibition planning</summary>
+    <div className="space-y-2 pt-2" aria-busy={busy}>
+      <label className="flex flex-wrap items-center gap-2">Preset
+        <select className={field} aria-label="Planning preset" value={plan?.profile ?? ''} disabled={blocked || !!draft} onChange={e => void save(e.target.value ? plan ? { ...plan, profile: e.target.value as ExperiencePlan['profile'] } : newExperience(scene, e.target.value as ExperiencePlan['profile']) : null)}>
+          <option value="">None</option><option value="experiential">Experience</option><option value="exhibition-event">Exhibition</option>
+        </select>
+      </label>
+      {plan && <>
+        <p className="text-muted-foreground">Metres · X/Z plan. Route width is a design target; clearances are geometry checks, not safety or accessibility approval.</p>
+        <div className="flex flex-wrap gap-2" aria-label="Planning tools">
+          {(['zone', 'route', 'venue'] as const).map(kind => <Button key={kind} size="sm" variant="outline" disabled={blocked} aria-pressed={draft?.kind === kind} onClick={() => start(kind)}>Draw {kind}</Button>)}
+          <Button size="sm" variant="ghost" disabled={blocked || !historyValid || !history.past.length} onClick={() => void save(copy(history.past.at(-1)!), 'undo')}>Undo planning edit</Button>
+          <Button size="sm" variant="ghost" disabled={blocked || !historyValid || !history.future.length} onClick={() => void save(copy(history.future.at(-1)!), 'redo')}>Redo planning edit</Button>
+        </div>
+        {draft && <div className="space-y-2 border p-2" aria-label="Planning draft">
+          <p role="status">{draft.zoneId ? 'Redraw zone' : `Draw ${draft.kind}`} · {draft.points.length} points. Click the Plan viewport or add coordinates. Finish saves; Cancel discards the draft.</p>
+          {draft.kind !== 'venue' && !draft.zoneId && !draft.routeId && <label>Name <input className={field} aria-label="Planning name" value={name} maxLength={200} onChange={e => setName(e.target.value)}/></label>}
+          {draft.kind === 'route' && <label>Target width (m) <input className={field} aria-label="Route target width (m)" type="number" min="0.001" max="100" step="0.1" value={width} onChange={e => setWidth(e.target.value)}/></label>}
+          <div className="flex flex-wrap items-center gap-2">
+            <label>X (m) <input className={`${field} w-24`} aria-label="Planning X (m)" type="number" value={x} onChange={e => setX(e.target.value)}/></label>
+            <label>Z (m) <input className={`${field} w-24`} aria-label="Planning Z (m)" type="number" value={z} onChange={e => setZ(e.target.value)}/></label>
+            <Button size="sm" variant="outline" disabled={blocked} onClick={() => addPoint({ x: x === '' ? NaN : Number(x), z: z === '' ? NaN : Number(z) })}>Add point</Button>
+            <Button size="sm" disabled={blocked || draft.points.length < (draft.kind === 'route' ? 2 : 3)} onClick={finish}>Finish {draft.kind}</Button>
+            <Button size="sm" variant="ghost" disabled={blocked} onClick={() => setDraft(null)}>Cancel drawing</Button>
+          </div>
+        </div>}
+        <ul className="flex flex-wrap gap-2" aria-label="Saved zones">{plan.zones.map(zone => <li key={zone.id} className="border p-2"><span>{zone.name}</span> <Button size="sm" variant="ghost" disabled={blocked} onClick={() => start('zone', zone.id)}>Edit {zone.name} outline</Button><span className="block text-muted-foreground">Zone ID {zone.id}</span></li>)}</ul>
+        <div aria-label="Saved routes" className="space-y-2">{plan.routes.map(route => <div key={route.id} className="border p-2">
+          <p>{route.name} · {route.points.length} waypoints</p>
+          <Button size="sm" variant="ghost" disabled={blocked} onClick={()=>start('route',undefined,route.id)}>Edit {route.name} path</Button>
+          <ol aria-label={`${route.name} ordered zones`}>{route.zoneIds?.map((zoneId, index) => <li key={route.stopIds[index]} data-stop-id={route.stopIds[index]}>
+            {index + 1}. {plan.zones.find(zone => zone.id === zoneId)?.name} <span className="text-muted-foreground">{zoneId}</span>
+            <Button size="sm" variant="ghost" aria-label={`Move ${route.name} zone ${index + 1} earlier`} disabled={blocked || index === 0} onClick={() => {
+                        const stops=[...route.stopIds];
+                        [stops[index-1],stops[index]]=[stops[index],stops[index-1]];
+                        void save(reorderExperienceStops(plan,route.id,stops));
+                    }}>↑</Button>
+          </li>)}</ol>
+          <label>Append zone <select className={field} aria-label={`${route.name} append zone`} value="" disabled={blocked} onChange={e => { if (!e.target.value)
+                return; const next = copy(plan),target=next.routes.find(r => r.id === route.id)!;target.zoneIds.push(e.target.value);target.stopIds.push(crypto.randomUUID());void save(next); }}><option value="">Choose…</option>{plan.zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}</select></label>
+        </div>)}</div>
+        {routeVenueViolations(plan).map(v => <p key={`${v.routeId}-${v.segmentId}`} role="status">Outside venue: route {v.routeId}, segment {v.segmentId}.</p>)}
+        {!plan.zones.length && !draft && <p role="status">No zones yet. Draw a zone in Plan to begin.</p>}
+      </>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </details>;
+    return { panel, active: !!plan, drawing: !!draft, cancelDrawing:()=>setDraft(null), onPlanPoint: draft ? addPoint : undefined };
+}

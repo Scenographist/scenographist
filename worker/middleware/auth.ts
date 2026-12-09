@@ -13,7 +13,7 @@ import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
 import { bearerAuth } from "../auth/bearer";
 import { reviewLinkAuth } from "../review/auth";
-import { getSessionUser } from "../auth/session";
+import { getSession } from "../auth/session";
 import { unauthorized, forbidden } from "../lib/errors";
 
 /** Paths reachable without a session. Everything else under /api requires one. */
@@ -65,20 +65,24 @@ export function authenticatorFor(pathname: string) {
 }
 
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
-  const pathname = new URL(c.req.url).pathname;
+  // Classify the same canonical (percent-decoded) path Hono routes on, so an
+  // encoded segment such as /api/%61dmin cannot select a different
+  // authenticator from the handler it reaches (ported from #165).
+  const pathname = c.req.path;
   if (PUBLIC_PATHS.has(pathname)) {
     return next();
   }
   const special = authenticatorFor(pathname);
   if (special) return special.authenticate(c, next);
 
-  const user = await getSessionUser(c);
-  if (!user) {
+  const session = await getSession(c);
+  if (!session) {
     throw unauthorized();
   }
 
-  c.set("user", user);
-  c.set("userId", user.id);
+  c.set("user", session.user);
+  c.set("userId", session.user.id);
+  c.set("sessionAuth", session.auth);
   await next();
 });
 

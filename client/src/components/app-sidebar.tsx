@@ -1,4 +1,4 @@
-import { Box, ListTree } from "lucide-react";
+import { Activity, Box, ListTree } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -66,6 +66,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Project, ProjectCategory } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
+import { isSuperAdmin } from "@/components/admin/api";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -231,6 +232,17 @@ export function AppSidebar() {
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {/* Shown only to operators; the server decides access to /api/admin/*. */}
+              {isSuperAdmin(user) && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild isActive={location.startsWith("/admin")}>
+                    <Link href="/admin" data-testid="link-operations">
+                      <Activity className="h-4 w-4" />
+                      <span>Operations</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
