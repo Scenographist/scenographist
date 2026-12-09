@@ -79,7 +79,7 @@ It contains the exact saved plan, including ordered zone/stop/waypoint/segment k
 The portable handoff's layout JSON also retains those fields. An absent preset
 adds neither a file nor a target to existing package manifests.
 
-Three of the four owner-approved professional packs from **#47 / #140** now ship
+The owner-approved professional packs from **#47 / #140** now ship
 in every package kind (previs, stage, engine, BIM) when a preset is saved. The
 writer is `experience-packs` (`shared/lens/experience/packs.ts`):
 
@@ -103,8 +103,34 @@ What the packs do not claim:
 - **Grid** set-out assumes the saved grid has no rotation, as the #133 contract
   defines it.
 
-The **power/AV schedule** is listed as "Soon" and is not written. It waits for
-the AV evidence model (#135) to reach main, so that no row defaults to measured.
+### Power/AV schedule
+
+`experience/power-av-schedule.csv` (writer `experience-power-av`,
+`shared/lens/experience/power-av.ts`) has one row per relevant saved device, in
+saved equipment order. Relevant means every equipment entry that is not a graphic
+surface, plus any graphic surface with a saved power rating or source (a lit
+graphic). Units are in every header: metres, watts and degrees.
+
+Each column group states its own evidence, and none is ever promoted:
+
+| Column group | Source | Evidence |
+|---|---|---|
+| Location (X/Y/Z, grid reference and offset) | Scene object | Always `assumed`. The basis says "scene drawing" or "generated geometry" (visual only, asset or part). |
+| Rated power (W) | #133 equipment rating | `assumed` for a manufacturer rating or owner estimate (a nameplate, not a measured draw); `missing` when none is saved. No diversity or circuit sizing. |
+| Throw/range | #135 evidence via `inspectAv` (#179) for the device bound to a saved AV set-up | `measured` only when every input is measured; `assumed` otherwise; `missing` when an input is missing or no set-up binds the device. Projectors give throw distance (shortest/longest) and whether the lens is within range; LED screens give viewer distance. Audio coverage is not modelled and is `missing`. Other kinds are `not applicable`. |
+
+Before computing, the schedule downgrades (never raises) any measured screen,
+lens or viewer geometry whose bound object has moved, is generated, or no longer
+exists. A lens that is no longer in the scene loses its throw-ratio evidence.
+Every missing or downgraded value adds a question to "Unresolved questions".
+
+**Not on main yet:** the saved AV scene binding (#201, `lens-av`) is merged
+only into `codex/s03-135-av-integration-base`. Until it reaches main, packages
+pass no AV set-up, so every projector and LED-screen row has throw/range
+`missing` with a question asking to bind the device. When #201 lands, the
+contributor passes `resolveAvInput(avOf(scene), scene)` with its bindings;
+`AvSetup` is the shape #201's `SavedAv` already has.
+
 No discipline or professional-application compatibility is invented.
 
 ## Compatibility evidence and rollback

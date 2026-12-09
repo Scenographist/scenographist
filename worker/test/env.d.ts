@@ -12,3 +12,9 @@ type WorkerEnv = import("../env").Env;
 declare namespace Cloudflare {
   interface Env extends WorkerEnv {}
 }
+
+// Byte-exact text fixtures (for example golden CSV schedules).
+declare module "*.csv?raw" {
+  const text: string;
+  export default text;
+}
