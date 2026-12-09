@@ -9,7 +9,7 @@
  */
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
-import { serviceUnavailable } from "../lib/errors";
+import { serviceUnavailable, capabilityRefused } from "../lib/errors";
 import type { ProviderId } from "./providers";
 import {
   createImageTo3DTask,
@@ -168,7 +168,7 @@ export function requireAdapter(env: Env, kind: string, provider: string) {
   if (!adapter)
     throw serviceUnavailable(`No ${kind} adapter for provider ${provider}`);
   const problem = adapterProblem(env, adapter);
-  if (problem) throw serviceUnavailable(problem);
+  if (problem) throw capabilityRefused(problem, `generation.${kind}.${provider}`, "setting_missing");
   return { adapter, secret: env[adapter.secret] as string };
 }
 

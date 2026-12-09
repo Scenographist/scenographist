@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, serviceUnavailable, ApiError } from "../lib/errors";
+import { badRequest, capabilityRefused, ApiError } from "../lib/errors";
 import { parseBody } from "./projects";
 import { now } from "../lib/ids";
 import {
@@ -16,7 +16,7 @@ import {
 const billing = new Hono<AppEnv>();
 
 function requireStripe(secret: string | undefined): string {
-  if (!secret) throw serviceUnavailable("Billing is not configured");
+  if (!secret) throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
   return secret;
 }
 
@@ -142,7 +142,7 @@ billing.post("/api/stripe/portal", async (c) => {
  */
 billing.post("/api/stripe/webhook", async (c) => {
   const secret = c.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret) throw serviceUnavailable("Billing is not configured");
+  if (!secret) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
 
   const signature = c.req.header("stripe-signature");
   if (!signature) throw badRequest("Missing stripe-signature header");

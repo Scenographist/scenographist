@@ -13,7 +13,7 @@ import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
 import { rateLimit } from "../middleware/rateLimit";
-import { ApiError } from "../lib/errors";
+import { ApiError, capabilityRefused } from "../lib/errors";
 import { now } from "../lib/ids";
 import {
   applyImageLayoutSchema,
@@ -126,14 +126,19 @@ export function createImageLayoutRoutes() {
         throw new ApiError(400, "Asset key must identify an uploaded PNG, JPEG or WebP image");
       const adapter = layoutHost(c.env);
       if (!adapter)
-        throw new ApiError(
-          503,
+        throw capabilityRefused(
           "Image layout is not configured: no image-to-layout host is set up for this workspace",
+          null,
+          "setting_missing",
         );
       if (adapter.provider === "sam3d" && head.size > MAX_LAYOUT_IMAGE_BYTES)
         throw new ApiError(413, "SAM 3D reference images can be at most 20 MB");
       if (adapter.provider === "sam3d" && !imageLayoutPrice(adapter.provider))
-        throw new ApiError(503, "Image layout cost is unavailable until GPU measurements and pricing are approved");
+        throw capabilityRefused(
+          "Image layout cost is unavailable until GPU measurements and pricing are approved",
+          `generation.${IMAGE_LAYOUT_KIND}.${adapter.provider}`,
+          "price_missing",
+        );
       const scene = await ownedScene(c.env.DB, sceneId, userId);
       const job = await insertJob(c.env, {
         userId,

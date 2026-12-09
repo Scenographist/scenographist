@@ -29,6 +29,13 @@ export const notFound = (message = "Not found") => new ApiError(404, message);
 export const tooManyRequests = (message = "Too many requests. Please try again later.") =>
   new ApiError(429, message);
 export const serviceUnavailable = (message: string) => new ApiError(503, message);
+/**
+ * A 503 for a capability this deployment cannot run (#132). `details` carries
+ * the capability id and reason code from GET /api/capabilities, so a client
+ * can map the refusal without parsing the message. Never a setting's value.
+ */
+export const capabilityRefused = (message: string, capability: string | null, reason: string) =>
+  new ApiError(503, message, { capability, reason });
 
 /**
  * The JSON-RPC endpoint. Its bodies have a fixed shape that clients validate,
