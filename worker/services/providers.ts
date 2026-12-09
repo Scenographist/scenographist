@@ -70,6 +70,11 @@ export function overrideProvider(id: ProviderId, entry: ProviderEntry) {
   return () => overrides.delete(id);
 }
 
+/** The entry in force for a provider (a test override, else the register). */
+export function providerEntry(id: ProviderId): ProviderEntry {
+  return overrides.get(id) ?? providers[id];
+}
+
 export function isProviderId(value: string): value is ProviderId {
   return Object.hasOwn(providers, value);
 }

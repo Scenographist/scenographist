@@ -2,6 +2,7 @@ import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
 import { retryJob } from "./services/jobs";
@@ -95,6 +96,12 @@ export function createApp(
       timestamp: new Date().toISOString(),
     }),
   );
+
+  // #132: what this environment can do, for anyone (no setting names or values).
+  app.get("/api/capabilities", async (c) => {
+    c.header("Cache-Control", "public, max-age=30");
+    return c.json(publicInventory(await capabilityInventory(c.env)));
+  });
 
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);

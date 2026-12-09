@@ -1,0 +1,53 @@
+# Capability inventory (#132)
+
+`GET /api/capabilities` (no sign-in) says what this deployment can do. Each
+capability has one state, a stable reason code, a timestamp where one is known,
+and a fixed message that is safe to show anyone. The model is in
+`worker/services/capabilities.ts`. The contract is `scenographist.capabilities/v1`,
+and its fixture is `docs/contracts/capabilities.v1.json`: three synthetic
+environments, checked by `worker/test/capabilities.test.ts`.
+
+```json
+{
+  "contract": "scenographist.capabilities/v1",
+  "environment": "production",
+  "checkedAt": "2026-12-09T12:00:00.000Z",
+  "capabilities": [
+    { "id": "billing.checkout", "area": "billing", "label": "Payment",
+      "state": "unconfigured", "reason": "setting_missing",
+      "message": "Payment is not set up here yet.", "since": null }
+  ]
+}
+```
+
+## States and reasons
+
+States are evaluated in this order; the first that applies wins.
+
+| State | Reasons | Meaning | `since` |
+| --- | --- | --- | --- |
+| `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
+| `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
+| `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
+| `available` | `ok` | | null |
+
+## Sources
+
+Nothing is configured twice. Each state comes from a check that already exists:
+
+- `disabled`: the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout needs a row) and the video route, which is not offered yet.
+- `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, and the `AI` binding.
+- `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
+
+Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here.
+
+## What a response never carries
+
+- **Public view:** no setting value, no setting or binding name, no provider id, and no user, prompt or error text.
+- **Admin view** (`evaluateCapabilities`, `CapabilityDetail`): adds `provider`, `requires` and `missing` as names only, never values.
+
+## Not wired yet
+
+- **Admin endpoint and panel.** These wait for the admin console in #166, so this PR only ships the model and fixture.
+- **Client.** The billing messages from #183/#199 still read the Stripe routes directly. Moving them to this endpoint is a later, separate change.
+- **Unchanged behaviour.** Cost preview, refusals and retries are unchanged: no route reads the inventory.

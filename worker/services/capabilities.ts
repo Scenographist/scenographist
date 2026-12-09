@@ -1,0 +1,257 @@
+/**
+ * Environment capability inventory (#132).
+ *
+ * One status per capability for the deployment it runs on, derived from the
+ * sources that already decide whether a request may run: the provider
+ * register (providers.ts), the adapter registry and its required settings
+ * (adapters.ts), the price table (pricing.ts) and the Stripe/sign-in settings.
+ * Nothing here gates a request; the routes keep their own checks, so cost
+ * preview, refusals and retries behave exactly as before.
+ *
+ * States, evaluated in this order:
+ * - disabled: switched off on purpose (terms not cleared or blocked, not
+ *   offered yet, or no approved price). Each of these is a refusal a route
+ *   already enforces, so "disabled" never describes something that would run.
+ * - unconfigured: a setting or binding this environment needs is absent.
+ * - unavailable: configured and allowed, but its provider is failing now
+ *   (its last FAILING_RUN finished jobs in the last FAILING_WINDOW_MS failed).
+ * - available.
+ *
+ * The public view carries ids, states, reason codes, timestamps and a fixed
+ * message; it never carries a setting's name or value. The admin view adds the
+ * names (never the values) of what a capability needs.
+ */
+import type { Env } from "../env";
+import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
+import { providerEntry, isProviderId, type ProviderId } from "./providers";
+import { priceTable } from "./pricing";
+import "./adapters";
+
+export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
+
+export type CapabilityState = "available" | "disabled" | "unconfigured" | "unavailable";
+export type CapabilityArea = "billing" | "generation" | "analysis" | "sign-in";
+export type CapabilityReason =
+  | "ok"
+  | "terms_blocked"
+  | "terms_unconfirmed"
+  | "not_offered"
+  | "price_missing"
+  | "setting_missing"
+  | "binding_missing"
+  | "provider_failing";
+
+export interface Capability {
+  id: string;
+  area: CapabilityArea;
+  label: string;
+  state: CapabilityState;
+  reason: CapabilityReason;
+  /** Fixed text safe to show anyone. */
+  message: string;
+  /** When the current state began, where known (ISO); null otherwise. */
+  since: string | null;
+}
+export interface CapabilityDetail extends Capability {
+  provider: ProviderId | "stripe" | "google" | "x" | null;
+  /** Names of settings or bindings the capability needs. Never values. */
+  requires: string[];
+  /** Names from `requires` that are absent here. */
+  missing: string[];
+}
+export interface CapabilityInventory<C extends Capability = Capability> {
+  contract: typeof CAPABILITY_CONTRACT;
+  environment: string;
+  checkedAt: string;
+  capabilities: C[];
+}
+
+/** A failed run that counts towards "provider failing". */
+export interface ProviderRun {
+  provider: string;
+  status: "succeeded" | "failed";
+  finishedAt: string;
+}
+
+export const FAILING_RUN = 3;
+export const FAILING_WINDOW_MS = 30 * 60 * 1000;
+
+const KIND_LABEL: Record<string, string> = {
+  prompt: "3D generation from a prompt",
+  object: "Object generation",
+  world: "World generation",
+  segmentation: "Split into parts",
+  image_layout: "Image to layout",
+};
+/** Kinds the route refuses without an approved price row (imageLayout.ts). */
+const PRICE_REQUIRED = new Set(["image_layout"]);
+
+const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
+  ok: (l) => `${l} is available.`,
+  terms_blocked: (l) => `${l} is switched off.`,
+  terms_unconfirmed: (l) => `${l} is not offered yet.`,
+  not_offered: (l) => `${l} is not offered yet.`,
+  price_missing: (l) => `${l} is not offered yet.`,
+  setting_missing: (l) => `${l} is not set up here yet.`,
+  binding_missing: (l) => `${l} is not set up here yet.`,
+  provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
+};
+
+type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "missing"> & {
+  /** Product decision that keeps it off, with the date it was recorded. */
+  off?: { reason: "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing"; since: string | null };
+  bindings?: string[];
+};
+
+function providerOff(id: ProviderId): Spec["off"] {
+  const entry = providerEntry(id);
+  if (entry.termsStatus === "blocked") return { reason: "terms_blocked", since: entry.checkedOn };
+  if (entry.termsStatus !== "confirmed" && !entry.shipped)
+    return { reason: "terms_unconfirmed", since: entry.checkedOn };
+  return undefined;
+}
+
+function adapterRequires(a: ProviderAdapter): string[] {
+  return [a.secret, a.endpoint, a.hostAccess ? "PUBLIC_ORIGIN" : undefined, a.hostAccess ? "SESSION_SECRET" : undefined].filter(
+    (n): n is string => !!n,
+  );
+}
+
+function specs(): Spec[] {
+  const list: Spec[] = [
+    { id: "billing.checkout", area: "billing", label: "Payment", provider: "stripe", requires: ["STRIPE_SECRET_KEY"] },
+    { id: "billing.webhook", area: "billing", label: "Subscription sync", provider: "stripe", requires: ["STRIPE_WEBHOOK_SECRET"] },
+  ];
+  const kinds = Object.keys(KIND_LABEL);
+  for (const kind of kinds) {
+    const hosts = adaptersForKind(kind).sort((x, y) => x.provider.localeCompare(y.provider));
+    for (const a of hosts) {
+      const off =
+        providerOff(a.provider) ??
+        (PRICE_REQUIRED.has(kind) && !priceTable.some((r) => r.kind === kind && r.provider === a.provider)
+          ? { reason: "price_missing" as const, since: null }
+          : undefined);
+      list.push({
+        id: `generation.${kind}.${a.provider}`,
+        area: "generation",
+        // Two providers for one kind are told apart by the provider's name.
+        label: hosts.length > 1 ? `${KIND_LABEL[kind]} (${providerEntry(a.provider).doc})` : KIND_LABEL[kind],
+        provider: a.provider,
+        requires: adapterRequires(a),
+        off,
+      });
+    }
+  }
+  list.push(
+    {
+      id: "generation.video",
+      area: "generation",
+      label: "Video generation",
+      provider: null,
+      requires: [],
+      off: { reason: "not_offered", since: null },
+    },
+    {
+      id: "analysis.breakdown",
+      area: "analysis",
+      label: "Brief breakdown",
+      provider: "workersai",
+      requires: ["AI"],
+      bindings: ["AI"],
+      off: providerOff("workersai"),
+    },
+    {
+      id: "analysis.reference-images",
+      area: "analysis",
+      label: "Reading reference images",
+      provider: "workersai-vision",
+      requires: ["AI"],
+      bindings: ["AI"],
+      off: providerOff("workersai-vision"),
+    },
+    { id: "sign-in.google", area: "sign-in", label: "Google sign-in", provider: "google", requires: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
+    { id: "sign-in.x", area: "sign-in", label: "X sign-in", provider: "x", requires: ["X_CLIENT_ID", "X_CLIENT_SECRET"] },
+  );
+  return list;
+}
+
+function present(env: Env, name: string): boolean {
+  const value = (env as unknown as Record<string, unknown>)[name];
+  return typeof value === "string" ? value.length > 0 : value != null;
+}
+
+/** Providers whose last FAILING_RUN finished runs inside the window all failed, with the first of them. */
+export function failingProviders(runs: ProviderRun[], at: number): Map<string, string> {
+  const byProvider = new Map<string, ProviderRun[]>();
+  for (const r of runs) {
+    if (at - Date.parse(r.finishedAt) > FAILING_WINDOW_MS) continue;
+    byProvider.set(r.provider, [...(byProvider.get(r.provider) ?? []), r]);
+  }
+  const failing = new Map<string, string>();
+  for (const [provider, list] of byProvider) {
+    const latest = list.sort((a, b) => b.finishedAt.localeCompare(a.finishedAt)).slice(0, FAILING_RUN);
+    if (latest.length === FAILING_RUN && latest.every((r) => r.status === "failed"))
+      failing.set(provider, latest[latest.length - 1].finishedAt);
+  }
+  return failing;
+}
+
+/** Pure evaluation: the same env and runs always give the same inventory. */
+export function evaluateCapabilities(
+  env: Env,
+  runs: ProviderRun[] = [],
+  at: Date = new Date(),
+): CapabilityInventory<CapabilityDetail> {
+  const failing = failingProviders(runs, at.getTime());
+  const capabilities = specs().map((s): CapabilityDetail => {
+    const missing = s.requires.filter((n) => !present(env, n));
+    let state: CapabilityState, reason: CapabilityReason, since: string | null = null;
+    if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
+    else if (missing.length)
+      [state, reason] = ["unconfigured", missing.some((n) => s.bindings?.includes(n)) ? "binding_missing" : "setting_missing"];
+    else if (s.provider && failing.has(s.provider))
+      [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
+    else [state, reason] = ["available", "ok"];
+    const { off: _off, bindings: _b, ...rest } = s;
+    return { ...rest, state, reason, since, missing, message: MESSAGE[reason](s.label) };
+  });
+  return {
+    contract: CAPABILITY_CONTRACT,
+    environment: env.ENVIRONMENT || "unknown",
+    checkedAt: at.toISOString(),
+    capabilities,
+  };
+}
+
+/** The public view: drops provider and setting names. */
+export function publicInventory(inv: CapabilityInventory<CapabilityDetail>): CapabilityInventory {
+  return {
+    ...inv,
+    capabilities: inv.capabilities.map(({ id, area, label, state, reason, message, since }) => ({
+      id,
+      area,
+      label,
+      state,
+      reason,
+      message,
+      since,
+    })),
+  };
+}
+
+/** Recent finished provider runs, newest first; no user, prompt or error text. */
+export async function recentProviderRuns(env: Env, at: Date = new Date()): Promise<ProviderRun[]> {
+  const after = new Date(at.getTime() - FAILING_WINDOW_MS).toISOString();
+  const { results } = await env.DB.prepare(
+    "SELECT provider, status, finished_at AS finishedAt FROM generation_jobs " +
+      "WHERE provider IS NOT NULL AND status IN ('succeeded','failed') AND finished_at >= ? " +
+      "ORDER BY finished_at DESC LIMIT 200",
+  )
+    .bind(after)
+    .all<ProviderRun>();
+  return results.filter((r) => isProviderId(r.provider));
+}
+
+export async function capabilityInventory(env: Env, at: Date = new Date()) {
+  return evaluateCapabilities(env, await recentProviderRuns(env, at), at);
+}

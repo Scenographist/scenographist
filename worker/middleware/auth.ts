@@ -20,6 +20,7 @@ import { unauthorized, forbidden } from "../lib/errors";
 /** Paths reachable without a session. Everything else under /api requires one. */
 const PUBLIC_PATHS = new Set([
   "/api/health",
+  "/api/capabilities",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/user",
