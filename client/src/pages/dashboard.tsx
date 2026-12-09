@@ -280,7 +280,7 @@ export function NeedsYouList({ items, now, truncated = [] }: { items: NeedsYouIt
     <div className="space-y-2">
       {truncated.map((t) => (
         <p key={t.kind} className="text-xs text-muted-foreground" data-testid="needs-truncated">
-          Showing the newest {t.shown} of {t.count} {truncatedLabel[t.kind]}.
+          Only the newest {t.shown} of {t.count} {truncatedLabel[t.kind]} are listed.
         </p>
       ))}
       <ul className="divide-y border rounded-md" aria-label="Waiting on you">

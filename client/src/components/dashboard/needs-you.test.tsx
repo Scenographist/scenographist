@@ -91,7 +91,7 @@ it("says plainly when the server capped a kind, and Show all still lists every i
   };
   render(<NeedsYouStrip data={data} error={null} />);
   const notes = screen.getAllByTestId("needs-truncated");
-  expect(notes.map((n) => n.textContent)).toEqual(["Showing the newest 50 of 73 failed jobs."]);
+  expect(notes.map((n) => n.textContent)).toEqual(["Only the newest 50 of 73 failed jobs are listed."]);
   expect(within(screen.getByTestId("needs-jobs")).getByRole("link", { name: "73" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Show all 51" }));
   expect(screen.getAllByTestId("needs-item")).toHaveLength(51);

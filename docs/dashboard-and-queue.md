@@ -53,7 +53,7 @@ moves to Handed off without waiting for its next edit.
   rest. The server returns at most the newest 50 items of each kind
   (`itemLimit`); each kind's count, and its per-scene counts, stay exact. A
   kind with more than 50 has `truncated: true`, and the list says so above
-  the items ("Showing the newest 50 of 73 failed jobs."). Otherwise counts
+  the items ("Only the newest 50 of 73 failed jobs are listed."). Otherwise counts
   equal the item totals by kind. Each kind's count and items come from one
   statement (window `COUNT(*) OVER ()` beside `ROW_NUMBER()`, keeping the
   newest 50 plus one row per scene for the breakdown), so a job failing
