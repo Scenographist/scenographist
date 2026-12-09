@@ -17,7 +17,8 @@ Workers AI model, creates a generation job, or spends credits.
 | `GET /api/exports/:id` | Status (queued, running, succeeded, failed, cancelled), error, and each file with its status and download URL. |
 | `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. |
 | `POST /api/exports/:id/cancel` | Cancels a queued or running package (#160). Owner only (404 otherwise); 409 once it has succeeded or failed; repeating it is harmless. |
-| `GET /api/exports/:id/archive` | One store-only ZIP of a succeeded package's written files, paths unchanged, streamed from R2 one file at a time with a Content-Length (#160). Owner only (404 otherwise); 409 before the package succeeds; 413 past ZIP32 limits; 422 for an entry name that could escape the unzip folder (`..`, `\`, absolute). Per-file delivery stays. |
+| `GET /api/exports/:id/archive` | Store-only ZIP of every manifest file in a succeeded package, paths and bytes unchanged, streamed from R2 one file at a time with Content-Length (#160). Owner only (404 otherwise); 409 before success or for an incomplete manifest; 413 past the 4,096-file application ceiling or ZIP32 limits; 422 for an unsafe/oversized entry name. Per-file delivery stays. |
+| `HEAD /api/exports/:id/archive` | The same ownership, manifest and ZIP-limit checks and headers, with no R2 body reads. Does not promise that each R2 object still exists. |
 
 `kind` is `previs`, `stage`, `engine` or `bim`; `options.target` (`ue5`,
 `unity6`, `godot4`) applies to the Engine pack. `options.takeId` exports a
@@ -68,9 +69,24 @@ id is used unchanged; an id holding `/`, `\`, a control character or one of
 `<>:"|?*%#` (or that is `.`/`..`) has those characters replaced with `_` and an
 8-hex hash of the full id appended, so no path can climb out of the folder a
 ZIP is unpacked into. The ZIP writer also refuses any unsafe entry name.
-Download ZIP is a button: it requests the archive first and shows a refusal
-(413, 404 for a file no longer stored, 422) as an alert with Retry ZIP; once
-accepted it hands the URL to the browser so the download streams.
+Download ZIP first sends a metadata-only HEAD. A refusal is an alert with
+Retry ZIP; on acceptance a native browser download makes one GET. Each manifest
+file costs one R2 GET, with no extra per-file HEAD pass and no full-package
+browser buffer. GET verifies stored lengths and streaming byte counts. A missing
+or changed R2 object fails the download stream after headers have been sent;
+the browser reports that failure, rather than receiving an incomplete valid ZIP.
+Cancelling the download cancels the active source read and opens no later file.
+An already pending R2 GET cannot be aborted by this API; its body is cancelled
+when it arrives. This cancels delivery, not the already succeeded package.
+
+The 4,096-file application ceiling bounds metadata and sequential R2 reads; it
+is not a guarantee for every hosting plan. Owners must verify their deployment's
+subrequest limits before serving large packages. Cloudflare's current
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+list a 10,000 default paid-plan subrequest limit and lower free-plan limits.
+The route uses a
+[FixedLengthStream](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/)
+to preserve Content-Length. No hosting configuration or paid service is changed.
 
 ## Queue
 
@@ -82,6 +98,13 @@ settled as succeeded, or failed with a message naming each failed file. The
 final message retries while files are pending, and the last file message also
 settles the package, so the final message running out of retries is harmless.
 Failures never touch `generation_jobs`. No second queue was needed (see spike).
+
+At-least-once deliveries can resume a running file after interruption. R2 writes
+use conditional create (`etagDoesNotMatch: "*"`), so a duplicate reuses the first
+complete stored object and its actual size. A losing completion never removes
+a successful delivery's file. Cancellation cleans up only a file still marked
+cancelled, preserving files that completed before the owner cancelled the rest.
+See the [R2 conditional-write contract](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/).
 
 ## Pack contents and target status
 
@@ -203,7 +226,7 @@ cameras download keeps `/Cameras`.
 - Tripo FBX/USDZ would need a Tripo convert task in the adapter (#9); not requested here.
 - Opening `rig.mvr` in Vectorworks Spotlight or Lightwright, and the USD layers in previs tools, is untested (#15, #16); the files are checked only by the parsers above.
 - MVR's planned size uses fixed UUIDs; the written file can differ by a few bytes of deflate output.
-- Files are delivered individually under a prefix; there is no archive writer.
+- Per-file delivery remains available when a ZIP exceeds the application or ZIP32 limits.
 - Live link tab reads `GET /api/live-links` (#21). Push and pull stay disabled until a tool add-on exists.
 - Claude Design prompt 14 artboards have not been produced.
 
@@ -212,3 +235,32 @@ cameras download keeps `/Cameras`.
 All four packs include `materials.json` when the scene has material assignments. It preserves the full palette, owner-assigned names, explicit/effective object and nested-part IDs, hierarchy, source node hints and original geometry provenance. Its fidelity considers all recorded objects, including parts. GLB layout proxies use palette PBR values with sRGB colours converted to linear factors; USD layout proxies have display colours and material ID/name metadata; IFC generic proxies carry MaterialId/MaterialName custom properties and basic named IfcMaterial associations, with full Unicode names preserved in IfcText/descriptions. Schedule CSV resolves names and appends `Finish ID` without changing metre columns.
 
 Copied provider GLB/FBX/USDZ files are unchanged. Scene overrides are not baked into their textures or mesh primitives. No native USD shader network, IFC material-layer binding, calibrated material property or fabrication suitability is asserted. Export planning and the material manifest state these limits. See [the validation record](s08-material-integrations.md).
+
+## #160 regression evidence
+
+`worker/test/export-lifecycle.test.ts` covers overlapping deliveries, cancellation
+inside an actual local R2 put, preservation of an earlier completed file,
+metadata-only HEAD, one GET per manifest file, incomplete manifests, missing or
+changed stored objects, file/name/size limits, and cancellation during a pending
+source read. Existing `exports.test.ts` covers owner/anonymous refusal,
+idempotent cancellation, mid-run stop, manifest membership, option semantics,
+proxy provenance and independent fflate ZIP readback. Browser coverage in
+`tests/e2e/handoff-lifecycle.spec.ts` uses synthetic users and the real disposable
+local D1, queue and R2: native HEAD/GET download, exact manifest/file readback,
+stranger 404, completed-run 409, keyboard download, replanning and curl parity.
+
+`tests/fixtures/exports/main-defaults.json` records ten native writer SHA-256
+hashes and byte lengths from unchanged main
+`dcd087ef4e380bd20017e3cbf2245442db17433e`. The synthetic scene includes authored,
+blockout and visual-only geometry. `worker/test/export-defaults.test.ts` compares
+current output with those external-main records. PDF/MVR timestamps are frozen
+to 2026-12-08 UTC and MVR UUIDs are deterministic; separate production runs with
+different wall clocks are not claimed byte-identical. For reproduction, copy
+`scripts/export-default-goldens.ts`, `worker/test/fixtures/export-defaults.ts`
+and the synthetic scene fixture into a detached checkout of that exact main,
+then run `TZ=UTC node --import tsx scripts/export-default-goldens.ts OUTPUT_JSON`.
+Never regenerate the expected hashes from changed writers to make tests pass.
+
+`textureSize` remains an importer limit with an explicit source-texture warning;
+no resize or compression is claimed. Readiness and installer presentation remain
+with S08 #140. This validation requires no provider execution or paid calls.
