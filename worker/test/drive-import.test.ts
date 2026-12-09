@@ -13,7 +13,7 @@ import {
   importSelectedFile,
   lastImport,
   selectionFromPicker,
-  type DraftSink,
+  type ProjectFileSink,
   type DriveClient,
   type DriveFileMeta,
 } from "../services/drive-import";
@@ -55,12 +55,16 @@ function fakeDrive(files: Stored[]) {
   });
   return { client, calls, files };
 }
+/** Stands in for project Files: ids are the SHA-256 of the bytes, as in POST /api/projects/:id/files. */
+const sha256 = async (bytes: Uint8Array) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 function fakeSink() {
-  const attached: { name: string; mimeType: string; text: string; versionId: string }[] = [];
-  const sink: DraftSink = {
-    async attach(input) {
-      attached.push({ name: input.name, mimeType: input.mimeType, text: new TextDecoder().decode(input.bytes), versionId: input.source.versionId });
-      return { key: `users/${input.ownerId}/projects/${input.projectId}/brief-draft/ref-${attached.length}` };
+  const attached: { name: string; mimeType: string; text: string; versionId: string; fileId: string }[] = [];
+  const sink: ProjectFileSink = {
+    async put(input) {
+      const fileId = await sha256(input.bytes);
+      attached.push({ name: input.name, mimeType: input.contentType, text: new TextDecoder().decode(input.bytes), versionId: input.source.versionId, fileId });
+      return { fileId };
     },
   };
   return { sink, attached };
@@ -73,7 +77,7 @@ const pick = (now = T0) => {
 };
 
 let n = 0;
-const run = (drive: ReturnType<typeof fakeDrive>, sink: DraftSink, fileId: string, previous: ExchangeReceipt[] = [], now = later(60_000), selection = pick()) =>
+const run = (drive: ReturnType<typeof fakeDrive>, sink: ProjectFileSink, fileId: string, previous: ExchangeReceipt[] = [], now = later(60_000), selection = pick()) =>
   importSelectedFile({ selection, fileId, ownerId, projectId, connectionId: "conn_drive_1", exchangeId: `exc_drive_${++n}`, client: drive.client, sink, previous, now });
 
 describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
@@ -91,9 +95,12 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
       source: { system: "google-drive", modelId: fixture.files.selected.id, versionId: "v:41", label: "Venue brief — Hall B", createdAt: "2026-12-08T16:00:00.000Z" },
       at: later(60_000).toISOString(),
     });
-    expect(r.reference).toEqual({ key: `users/${ownerId}/projects/${projectId}/brief-draft/ref-1`, name: "Venue brief — Hall B" });
-    expect(attached).toEqual([{ name: "Venue brief — Hall B", mimeType: "text/plain", text: fixture.files.selected.content, versionId: "v:41" }]);
-    expect(drive.calls).toEqual([`get:${fixture.files.selected.id}`, `export:${fixture.files.selected.id}:text/plain`]);
+    // A #134 draft refers to it as {kind:"file", fileId} (#218).
+    const fileId = await sha256(new TextEncoder().encode(fixture.files.selected.content));
+    expect(r.reference).toEqual({ kind: "file", fileId, name: "Venue brief — Hall B" });
+    expect(fileId).toMatch(/^[0-9a-f]{64}$/);
+    expect(attached).toEqual([{ name: "Venue brief — Hall B", mimeType: "application/pdf", text: fixture.files.selected.content, versionId: "v:41", fileId }]);
+    expect(drive.calls).toEqual([`get:${fixture.files.selected.id}`, `export:${fixture.files.selected.id}:application/pdf`]);
   });
 
   it("never fetches the unselected file in the same folder, not even its metadata", async () => {
@@ -160,7 +167,7 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(ok).toMatchObject({ ok: true, receipt: { status: "applied", source: { versionId: "rev:0Bsynthetic" } } });
     const dwg = await run(fakeDrive([{ ...pdf, mimeType: "image/vnd.dwg" }]), sink, pdf.id);
     expect(dwg).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "unsupported_format", requestedFormat: "image/vnd.dwg" } });
-    const big = await run(fakeDrive([{ ...pdf, size: String(6 * 1024 * 1024) }]), sink, pdf.id);
+    const big = await run(fakeDrive([{ ...pdf, size: String(26 * 1024 * 1024) }]), sink, pdf.id);
     expect(big).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "too_large" } });
   });
 

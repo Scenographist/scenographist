@@ -13,8 +13,10 @@
  *    file id plus an immutable version id, with the import time. Re-importing
  *    the same version is "unchanged": no download, no write, and the last
  *    import time stays the first one.
- *  - Bytes go to a DraftSink, which #134 implements over its own draft
- *    storage. This module stores nothing and adds no draft API.
+ *  - Bytes go to a ProjectFileSink: in production, the same storage and
+ *    SHA-256 dedup as POST /api/projects/:id/files (#152). A #134 brief draft
+ *    then refers to the result as {kind:"file", fileId} (#218). Drafts never
+ *    see Drive ids or tokens; this module adds no draft API.
  *
  * Sign-in is untouched: it keeps openid email profile
  * (worker/test/google-signin-scope.test.ts). Drive access is a separate grant
@@ -28,18 +30,22 @@ export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 export const SELECTION_TTL_MS = 10 * 60 * 1000;
 /** Most files one selection may carry. */
 export const MAX_SELECTED_FILES = 10;
-/** Largest file the import reads. */
-export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+/** Largest file the import reads: the project Files limit (worker/routes/assets.ts). */
+export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 /** Off until the prerequisites in docs/drive-import.md are met. */
 export const DRIVE_IMPORT_ENABLED = false;
 
-/** Accepted source types: Google formats are exported, others downloaded. */
+/**
+ * Accepted source types. Every result is a type project Files already stores
+ * (PDF, PNG, JPEG, WebP): Google formats are exported as PDF, others downloaded.
+ */
 export const ACCEPTED_TYPES: Record<string, { format: string; exportAs?: string }> = {
-  "application/vnd.google-apps.document": { format: "Google Docs", exportAs: "text/plain" },
-  "application/vnd.google-apps.spreadsheet": { format: "Google Sheets", exportAs: "text/csv" },
+  "application/vnd.google-apps.document": { format: "Google Docs", exportAs: "application/pdf" },
+  "application/vnd.google-apps.spreadsheet": { format: "Google Sheets", exportAs: "application/pdf" },
   "application/pdf": { format: "PDF" },
-  "text/plain": { format: "Plain text" },
-  "text/csv": { format: "CSV" },
+  "image/png": { format: "PNG" },
+  "image/jpeg": { format: "JPEG" },
+  "image/webp": { format: "WebP" },
 };
 const ACCEPTED_FORMATS = Object.values(ACCEPTED_TYPES).map((t) => t.format);
 
@@ -83,16 +89,19 @@ export interface DriveClient {
   exportFile(fileId: string, mimeType: string): Promise<Uint8Array>;
 }
 
-/** Implemented by #134 over its draft storage; returns the stored reference. */
-export interface DraftSink {
-  attach(input: {
+/**
+ * Stores imported bytes as a project file and returns its id (the SHA-256 of
+ * the bytes). Production: the storage and dedup of POST /api/projects/:id/files.
+ */
+export interface ProjectFileSink {
+  put(input: {
     ownerId: string;
     projectId: string;
     name: string;
-    mimeType: string;
+    contentType: string;
     bytes: Uint8Array;
     source: SourceVersion;
-  }): Promise<{ key: string }>;
+  }): Promise<{ fileId: string }>;
 }
 
 export type Refusal = { ok: false; error: ExchangeErrorCode; status: number };
@@ -154,7 +163,7 @@ export interface ImportInput {
   connectionId: string;
   exchangeId: string;
   client: DriveClient;
-  sink: DraftSink;
+  sink: ProjectFileSink;
   /** Earlier receipts for this connection, newest last or in any order. */
   previous: ExchangeReceipt[];
   now?: Date;
@@ -166,7 +175,7 @@ export interface ImportInput {
  */
 export async function importSelectedFile(
   input: ImportInput,
-): Promise<{ ok: true; receipt: ExchangeReceipt; reference: { key: string; name: string } | null } | Refusal> {
+): Promise<{ ok: true; receipt: ExchangeReceipt; reference: { kind: "file"; fileId: string; name: string } | null } | Refusal> {
   const { selection, fileId } = input;
   const now = input.now ?? new Date();
   if (selection.ownerId !== input.ownerId || selection.projectId !== input.projectId) return refuse("not_owner", 404);
@@ -210,13 +219,13 @@ export async function importSelectedFile(
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, receipt: receipt({ status: "refused", error: "too_large" }) };
   const name = file.name.slice(0, 200);
-  const { key } = await input.sink.attach({
+  const { fileId: stored } = await input.sink.put({
     ownerId: input.ownerId,
     projectId: input.projectId,
     name,
-    mimeType: type.exportAs ?? file.mimeType,
+    contentType: type.exportAs ?? file.mimeType,
     bytes,
     source,
   });
-  return { ok: true, reference: { key, name }, receipt: receipt({}) };
+  return { ok: true, reference: { kind: "file", fileId: stored, name }, receipt: receipt({}) };
 }

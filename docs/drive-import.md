@@ -14,31 +14,34 @@ Status: **not available**. `DRIVE_IMPORT_ENABLED` is `false`, there is no route,
 
 1. The browser opens the Picker with the `drive.file` token. The Picker response (`{ action: "picked", docs: [{ id, name, mimeType, parentId }] }`) becomes a `Selection` through `selectionFromPicker`: at most 10 file ids, the owner, the project, and an expiry 10 minutes after the pick.
 2. `importSelectedFile` checks owner, project, expiry and membership. It then reads `files.get` (`id, name, mimeType, version, modifiedTime, headRevisionId, size`).
-3. The type must be one of:
-   - Google Docs, exported as `text/plain`;
-   - Google Sheets, exported as `text/csv`;
-   - PDF, plain text or CSV, downloaded.
+3. The type must be one that project Files already stores:
+   - Google Docs and Google Sheets, exported as PDF;
+   - PDF, PNG, JPEG or WebP, downloaded.
 
-   Anything else is refused with `unsupported_format` and the accepted list. The limit is 5 MiB (`too_large`).
+   Anything else is refused with `unsupported_format` and the accepted list. The limit is the Files limit, 25 MiB (`too_large`). CSV or text exports would need Files to accept those types, which is #152's decision.
 4. **Version:** `rev:<headRevisionId>` for binary files and `v:<version>` for Google formats. Both are immutable, so the same file content always gives the same version id.
 5. **Re-import:** if this exact version is the file's last applied import, the result is `unchanged`. There is no download and no write, and `lastImport` (version and import time) stays the same. A new Drive version imports again and moves both.
-6. **Storage:** bytes go to `DraftSink.attach`, which returns `{ key }`. Every outcome after step 2 is a `scenographist.connect/v1` `ExchangeReceipt`: connector `google-drive`, direction `in`, scope `{ projectId, sceneId: null }`.
+6. **Storage:** bytes go to `ProjectFileSink.put`, which returns `{ fileId }`. Every outcome after step 2 is a `scenographist.connect/v1` `ExchangeReceipt`: connector `google-drive`, direction `in`, scope `{ projectId, sceneId: null }`.
 
-## Interface with #134 (S03 owns the draft)
+## Interface with #134 (S03 owns the draft; agreed in #218)
 
-This module stores nothing and adds no draft API. #134 implements one function over its own draft storage:
+This module stores nothing and adds no draft API. The seam is project Files, as S03 proposed for #218 (`docs/brief-drafts.md` there):
 
 ```ts
-interface DraftSink {
-  attach(input: {
+interface ProjectFileSink {
+  put(input: {
     ownerId: string; projectId: string;
-    name: string; mimeType: string; bytes: Uint8Array;
+    name: string; contentType: string; bytes: Uint8Array;
     source: SourceVersion; // google-drive, modelId = Drive file id, versionId, label, createdAt
-  }): Promise<{ key: string }>;
+  }): Promise<{ fileId: string }>; // SHA-256 of the bytes
 }
 ```
 
-The returned `{ key, name }` is the shape of an entry in the proposed draft's `references`. The draft can keep `source.versionId` and the receipt's `at` beside it, to show "version · imported at". Where the key lives, the ownership checks on the draft and its CAS on `updatedAt` stay with #134.
+- **Production sink:** the same storage and dedup as `POST /api/projects/:id/files`, under the owner's project. The route will check project ownership before calling it.
+- **Draft reference:** the import returns `{ kind: "file", fileId, name }`. A #134 draft holds it as `{ kind: "file", fileId }`; drafts never see Drive ids or tokens.
+- **Appending to a draft:** this goes through #218's compare-and-set API (`loadBriefDraft`/`saveBriefDraft`), handling its conflict result. Nothing here writes draft storage.
+- **Images versus documents:** imported images can become breakdown references. Docs and PDFs stay project files that the brief reads, because the breakdown validator accepts PNG, JPEG and WebP only.
+- **Version and import time:** these live in the Drive receipts (`lastImport`) and Connect state, not in the draft.
 
 ## Owner prerequisites (exact list)
 
@@ -50,7 +53,7 @@ The returned `{ key, name }` is the shape of an entry in the proposed draft's `r
 
    Also complete Google's verification of that scope if Google asks for it.
 2. Settings for the Worker: the Picker API key and app id, plus a separate Drive token store decision. That is new secrets and possibly a migration, so it is an owner decision.
-3. #134's persisted brief draft on `main`, with a `DraftSink` implementation.
+3. #134's persisted brief draft (#218, S03) on `main`. The project-file storage behind `POST /api/projects/:id/files` is extracted into a function the import route can call as its `ProjectFileSink`.
 4. A real acceptance run in a test Google account:
    - one folder holding two documents;
    - pick only one;
