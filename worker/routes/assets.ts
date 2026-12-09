@@ -5,6 +5,10 @@ import { storeAsset } from "../services/generation";
 import { ApiError } from "../lib/errors";
 import { id, now } from "../lib/ids";
 import { MAX_SPLAT_BYTES, SPLAT_EXTENSIONS } from "../../shared/world";
+import { ownedProject } from "./projects";
+import { projectFilePrefix } from "../services/projectFiles";
+import type { ProjectFile } from "../../shared/files";
+import { readProjectFileBody } from "../lib/projectFileBody";
 
 const assets = new Hono<AppEnv>();
 
@@ -145,6 +149,102 @@ assets.get("/api/assets/*", async (c) => {
   }
   headers.set("Content-Length", String(object.size));
   return new Response(object.body, { headers });
+});
+
+/**
+ * Project files (#152): the Files screen's uploads, stored in R2 under the
+ * owner's project. The key is the SHA-256 of the bytes, so a retried or
+ * repeated upload of the same file into the same project is one object. An
+ * interrupted transfer never reaches `put`, so it leaves nothing behind.
+ * Every route first checks that the caller owns the project: another user
+ * gets 404, as for the project itself.
+ */
+const filePrefix = projectFilePrefix;
+const FILE_ID = /^[0-9a-f]{64}$/;
+
+function fileName(raw: string | undefined): string {
+  let name = "";
+  try { name = decodeURIComponent(raw ?? ""); } catch { name = raw ?? ""; }
+  // Control characters and path separators never reach metadata or headers.
+  name = name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 200);
+  return name || "Untitled";
+}
+
+function toProjectFile(projectId: string, object: R2Object): ProjectFile {
+  const id = object.key.slice(object.key.lastIndexOf("/") + 1);
+  return {
+    id,
+    projectId,
+    name: object.customMetadata?.filename ?? id,
+    contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
+    size: object.size,
+    createdAt: object.customMetadata?.createdAt ?? object.uploaded.toISOString(),
+    url: `/api/projects/${projectId}/files/${id}`,
+  };
+}
+
+assets.get("/api/projects/:id/files", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const files: ProjectFile[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await c.env.BUCKET.list({
+      prefix: filePrefix(userId, projectId), cursor,
+      include: ["customMetadata", "httpMetadata"],
+    });
+    for (const object of page.objects) files.push(toProjectFile(projectId, object));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  files.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  return c.json(files);
+});
+
+assets.post("/api/projects/:id/files", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
+  if (!ALLOWED_UPLOAD_TYPES.has(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
+  const body = await readProjectFileBody(c.req.raw);
+  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const key = filePrefix(userId, projectId) + digest;
+  const existing = await c.env.BUCKET.head(key);
+  if (existing) return c.json(toProjectFile(projectId, existing), 200);
+  const stored = await c.env.BUCKET.put(key, body, {
+    httpMetadata: { contentType, cacheControl: "private, no-store" },
+    customMetadata: { userId, projectId, filename: fileName(c.req.header("x-filename")), createdAt: now() },
+  });
+  return c.json(toProjectFile(projectId, stored!), 201);
+});
+
+assets.get("/api/projects/:id/files/:fileId", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
+  await ownedProject(c.env.DB, projectId, userId);
+  if (!FILE_ID.test(fileId)) throw notFound("File not found");
+  const object = await c.env.BUCKET.get(filePrefix(userId, projectId) + fileId);
+  if (!object) throw notFound("File not found");
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("etag", object.httpEtag);
+  // Account changes and session revocation must reach the ownership gate even
+  // when the same browser previously downloaded these immutable bytes.
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("Content-Length", String(object.size));
+  headers.set("X-Content-Type-Options", "nosniff");
+  const name = (object.customMetadata?.filename ?? fileId).replace(/["\\]/g, "");
+  headers.set("Content-Disposition", `${c.req.query("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name)}`);
+  return new Response(object.body, { headers });
+});
+
+assets.delete("/api/projects/:id/files/:fileId", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
+  await ownedProject(c.env.DB, projectId, userId);
+  if (!FILE_ID.test(fileId)) throw notFound("File not found");
+  const key = filePrefix(userId, projectId) + fileId;
+  if (!(await c.env.BUCKET.head(key))) throw notFound("File not found");
+  await c.env.BUCKET.delete(key);
+  return c.body(null, 204);
 });
 
 export default assets;
