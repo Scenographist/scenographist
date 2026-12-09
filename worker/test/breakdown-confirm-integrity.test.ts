@@ -141,8 +141,13 @@ it("refuses to rebuild a confirmed blockout whose scene was later deleted", asyn
   const retried = await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {}));
   // The breakdown stays confirmed with its scene link cleared; confirm refuses rather than rebuilding.
   expect(retried.status).toBe(409);
-  expect(((await retried.json()) as { error: string }).error).toBe("Breakdown must be a draft before confirmation");
+  expect(((await retried.json()) as { error: string }).error).toBe(
+    "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.",
+  );
   expect((await (await call(`/api/breakdowns/${draft.id}`)).json()) as Read).toMatchObject({ status: "confirmed", sceneId: null });
+  // A working or failed breakdown keeps the generic refusal.
+  await env.DB.prepare("UPDATE breakdowns SET status='failed' WHERE id=?").bind(draft.id).run();
+  expect(((await (await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {}))).json()) as { error: string }).error).toBe("Breakdown must be a draft before confirmation");
   expect(await scenesInProject()).toBe(0);
 });
 

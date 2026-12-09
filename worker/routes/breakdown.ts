@@ -172,6 +172,12 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       userId = c.get("userId");
     if (current.status === "confirmed" && current.sceneId)
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
+    // Its scene was deleted after confirmation (scene_id is cleared). It is never rebuilt.
+    if (current.status === "confirmed")
+      throw new ApiError(
+        409,
+        "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.",
+      );
     if (current.status !== "draft")
       throw new ApiError(409, "Breakdown must be a draft before confirmation");
     let layout;
