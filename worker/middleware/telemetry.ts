@@ -149,6 +149,9 @@ const statusClass = (status: number) =>
 async function tagErrorBody(c: Context<AppEnv>, correlationId: string): Promise<void> {
   const res=c.res;
   if (res.status<400 || c.req.method==='HEAD') return;
+  // The OAuth consent and error pages (#142) are for a person in a browser: keep
+  // their HTML explanation; the correlation id still goes in the header.
+  if (c.req.path.startsWith('/api/oauth/') && res.headers.get('content-type')?.startsWith('text/html')) return;
   const reader=res.body?.getReader(),chunks:Uint8Array[]=[];
   let size=0,body:Record<string,unknown>=isJsonRpcPath(c.req.path)
     ? {jsonrpc:'2.0',id:null,error:{code:-32603,message:'Request failed'}} : {error:'Request failed'};

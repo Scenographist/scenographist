@@ -1,0 +1,235 @@
+{
+  "name": "connect-v1-synthetic",
+  "contract": "scenographist.connect/v1",
+  "note": "Synthetic. No real Speckle project, take, user or token. Ids are made up; hosts use example.test.",
+  "ownerId": "usr_synthetic_owner",
+  "otherUserId": "usr_synthetic_other",
+  "speckle": {
+    "connection": {
+      "contract": "scenographist.connect/v1",
+      "connectionId": "conn_speckle_1",
+      "connector": "speckle",
+      "label": "Venue model (Speckle)",
+      "mode": "versioned",
+      "direction": "in",
+      "access": "read",
+      "scope": {
+        "projectId": "prj_synthetic_venue",
+        "sceneId": "scn_synthetic_stage"
+      },
+      "createdAt": "2026-12-09T09:00:00.000Z",
+      "expiresAt": null,
+      "revokedAt": "2026-12-09T11:00:00.000Z",
+      "lastSuccessfulExchange": {
+        "at": "2026-12-09T10:05:00.000Z",
+        "exchangeId": "exc_speckle_2",
+        "source": {
+          "system": "speckle",
+          "host": "speckle.example.test",
+          "projectId": "spk_project_synthetic",
+          "modelId": "spk_model_synthetic",
+          "versionId": "spk_version_a1",
+          "label": "Level 1, origin offset 12 m east",
+          "createdAt": "2026-12-08T16:00:00.000Z"
+        }
+      }
+    },
+    "preview": {
+      "contract": "scenographist.connect/v1",
+      "previewId": "prv_speckle_1",
+      "connector": "speckle",
+      "source": {
+        "system": "speckle",
+        "host": "speckle.example.test",
+        "projectId": "spk_project_synthetic",
+        "modelId": "spk_model_synthetic",
+        "versionId": "spk_version_a1",
+        "label": "Level 1, origin offset 12 m east",
+        "createdAt": "2026-12-08T16:00:00.000Z"
+      },
+      "scope": {
+        "projectId": "prj_synthetic_venue",
+        "sceneId": "scn_synthetic_stage"
+      },
+      "baseRevision": 7,
+      "units": {
+        "source": "mm",
+        "toMetres": 0.001
+      },
+      "originOffset": {
+        "x": 12,
+        "y": 0,
+        "z": 0
+      },
+      "summary": {
+        "added": 3,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 0
+      },
+      "sourceIds": [
+        "spk_obj_wall_north",
+        "spk_obj_wall_south",
+        "spk_obj_column_1"
+      ],
+      "alreadyApplied": false,
+      "createdAt": "2026-12-09T10:00:00.000Z",
+      "expiresAt": "2026-12-09T10:15:00.000Z"
+    },
+    "receipts": [
+      {
+        "contract": "scenographist.connect/v1",
+        "exchangeId": "exc_speckle_1",
+        "connectionId": "conn_speckle_1",
+        "connector": "speckle",
+        "direction": "in",
+        "source": {
+          "system": "speckle",
+          "host": "speckle.example.test",
+          "projectId": "spk_project_synthetic",
+          "modelId": "spk_model_synthetic",
+          "versionId": "spk_version_a1"
+        },
+        "scope": {
+          "projectId": "prj_synthetic_venue",
+          "sceneId": "scn_synthetic_stage"
+        },
+        "ownerId": "usr_synthetic_owner",
+        "status": "applied",
+        "error": null,
+        "revision": 8,
+        "target": null,
+        "at": "2026-12-09T10:01:00.000Z"
+      },
+      {
+        "contract": "scenographist.connect/v1",
+        "exchangeId": "exc_speckle_2",
+        "connectionId": "conn_speckle_1",
+        "connector": "speckle",
+        "direction": "in",
+        "source": {
+          "system": "speckle",
+          "host": "speckle.example.test",
+          "projectId": "spk_project_synthetic",
+          "modelId": "spk_model_synthetic",
+          "versionId": "spk_version_a1",
+          "label": "Level 1, origin offset 12 m east",
+          "createdAt": "2026-12-08T16:00:00.000Z"
+        },
+        "scope": {
+          "projectId": "prj_synthetic_venue",
+          "sceneId": "scn_synthetic_stage"
+        },
+        "ownerId": "usr_synthetic_owner",
+        "status": "unchanged",
+        "error": null,
+        "revision": null,
+        "target": null,
+        "at": "2026-12-09T10:05:00.000Z"
+      },
+      {
+        "contract": "scenographist.connect/v1",
+        "exchangeId": "exc_speckle_3",
+        "connectionId": "conn_speckle_1",
+        "connector": "speckle",
+        "direction": "in",
+        "source": {
+          "system": "speckle",
+          "host": "speckle.example.test",
+          "projectId": "spk_project_synthetic",
+          "modelId": "spk_model_synthetic",
+          "versionId": "spk_version_b2"
+        },
+        "scope": {
+          "projectId": "prj_synthetic_venue",
+          "sceneId": "scn_synthetic_stage"
+        },
+        "ownerId": "usr_synthetic_owner",
+        "status": "refused",
+        "error": "connection_revoked",
+        "revision": null,
+        "target": null,
+        "at": "2026-12-09T11:30:00.000Z"
+      }
+    ]
+  },
+  "frozenTake": {
+    "receipt": {
+      "contract": "scenographist.connect/v1",
+      "exchangeId": "exc_take_1",
+      "connectionId": "conn_take_1",
+      "connector": "frozen-takes",
+      "direction": "out",
+      "source": {
+        "system": "scenographist-take",
+        "versionId": "take_synthetic_rotated_scaled",
+        "label": "Take 3, rotated and scaled chair, two materials"
+      },
+      "scope": {
+        "projectId": "prj_synthetic_venue",
+        "sceneId": "scn_synthetic_stage"
+      },
+      "ownerId": "usr_synthetic_owner",
+      "status": "applied",
+      "error": null,
+      "revision": null,
+      "target": {
+        "application": "Blender",
+        "version": "5.3.1"
+      },
+      "at": "2026-12-09T12:00:00.000Z"
+    },
+    "refusals": [
+      {
+        "contract": "scenographist.connect/v1",
+        "exchangeId": "exc_take_2",
+        "connectionId": "conn_take_1",
+        "connector": "frozen-takes",
+        "direction": "out",
+        "source": {
+          "system": "scenographist-take",
+          "versionId": "take_synthetic_rotated_scaled",
+          "label": "Take 3, rotated and scaled chair, two materials"
+        },
+        "scope": {
+          "projectId": "prj_synthetic_venue",
+          "sceneId": "scn_synthetic_stage"
+        },
+        "ownerId": "usr_synthetic_owner",
+        "status": "refused",
+        "error": "preview_stale",
+        "revision": null,
+        "target": null,
+        "at": "2026-12-09T12:10:00.000Z",
+        "currentRevision": 41
+      },
+      {
+        "contract": "scenographist.connect/v1",
+        "exchangeId": "exc_take_3",
+        "connectionId": "conn_take_1",
+        "connector": "frozen-takes",
+        "direction": "out",
+        "source": {
+          "system": "scenographist-take",
+          "versionId": "take_synthetic_rotated_scaled",
+          "label": "Take 3, rotated and scaled chair, two materials"
+        },
+        "scope": {
+          "projectId": "prj_synthetic_venue",
+          "sceneId": "scn_synthetic_stage"
+        },
+        "ownerId": "usr_synthetic_owner",
+        "status": "refused",
+        "error": "unsupported_format",
+        "revision": null,
+        "target": null,
+        "at": "2026-12-09T12:20:00.000Z",
+        "requestedFormat": "STEP AP242",
+        "acceptedFormats": [
+          "IFC 4",
+          "PDF"
+        ]
+      }
+    ]
+  }
+}
