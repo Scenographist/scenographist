@@ -92,6 +92,26 @@ export interface ConnectorsData {
   mcpErrorsLast24h: number | null;
 }
 
+/** #132 environment readiness (docs/capabilities.md), admin view: names only, never values. */
+export type CapabilityState = "available" | "disabled" | "unconfigured" | "unavailable";
+export interface CapabilityRow {
+  id: string;
+  area: string;
+  label: string;
+  state: CapabilityState;
+  reason: string;
+  since: string | null;
+  provider: string | null;
+  missing: string[];
+}
+export interface CapabilitiesData {
+  environment: string;
+  checkedAt: string;
+  counts: Record<CapabilityState, number>;
+  providerRunsRead: boolean;
+  capabilities: CapabilityRow[];
+}
+
 export interface Overview {
   contractVersion?: number;
   generatedAt: string;
@@ -104,10 +124,12 @@ export interface Overview {
     exports?: SectionEnvelope<ExportsData>;
     auth?: SectionEnvelope<AuthData>;
     connectors?: SectionEnvelope<ConnectorsData>;
+    /** Absent from servers before #132's admin wiring: shown as not reported. */
+    capabilities?: SectionEnvelope<CapabilitiesData>;
   };
 }
 export type SectionKey = keyof Overview["sections"];
-export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors"];
+export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
 
 export interface IncidentRef {
   id: string;

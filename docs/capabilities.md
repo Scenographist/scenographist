@@ -59,6 +59,6 @@ provider register or a missing adapter setting; image layout; split into parts.
 
 ## Not wired yet
 
-- **Admin endpoint and panel.** These wait for the admin console in #166, so this PR only ships the model and fixture.
+- **Admin panel: wired.** The operations overview has a `capabilities` section, "Environment readiness" in the console (`adminCapabilitySection`; `docs/super-admin.md`). It is the admin view, with setting names but never values. `disabled` never degrades the section, while `unconfigured` and `unavailable` do. If provider runs cannot be read, the section still reports settings states and says that provider failures are not shown. Acceptance against a real account's settings (for example live Stripe keys) is still open.
 - **Client.** The billing messages from #183/#199 still read the Stripe routes directly. Moving them to this endpoint is a later, separate change.
 - **Unchanged behaviour.** Cost preview, refusals and retries are unchanged: no route reads the inventory.

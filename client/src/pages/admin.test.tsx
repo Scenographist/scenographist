@@ -63,6 +63,21 @@ const sections = () => ({
   }),
   auth: ok({ signInsLast24h: 88, failedSignInsLast24h: 6, rateLimitedLast24h: 1, activeSessions: 143 }),
   connectors: ok({ activeTokens: 9, revokedTokens: 2, tokensUsedLast24h: 5, mcpErrorsLast24h: null }),
+  capabilities: ok(
+    {
+      environment: "staging",
+      checkedAt: ago(),
+      counts: { available: 1, disabled: 1, unconfigured: 1, unavailable: 1 },
+      providerRunsRead: true,
+      capabilities: [
+        { id: "billing.checkout", area: "billing", label: "Payment", state: "available", reason: "ok", since: null, provider: "stripe", missing: [] },
+        { id: "billing.webhook", area: "billing", label: "Subscription sync", state: "unconfigured", reason: "setting_missing", since: null, provider: "stripe", missing: ["STRIPE_WEBHOOK_SECRET"] },
+        { id: "generation.video", area: "generation", label: "Video generation", state: "disabled", reason: "not_offered", since: null, provider: null, missing: [] },
+        { id: "generation.prompt.meshy", area: "generation", label: "3D generation from a prompt", state: "unavailable", reason: "provider_failing", since: "2026-12-08T08:15:00.000Z", provider: "meshy", missing: [] },
+      ],
+    },
+    { status: "degraded", reason: "1 capability(ies) not configured in this environment; 1 capability(ies) unavailable: provider failing", sourceAsOf: "2026-12-08T08:15:00.000Z" },
+  ),
 });
 type Sections = ReturnType<typeof sections>;
 const overview = (over: Partial<Record<keyof Sections, unknown>> = {}) =>
@@ -240,6 +255,43 @@ describe("overview", () => {
     expect(text(await card("auth"))).toContain("Failed sign-ins6 in 24 h");
     expect(text(await card("connectors"))).toContain("MCP errorsnot measured");
     expect(text(await card("providers"))).toContain("sam3dnot configured");
+  });
+
+  it("environment readiness: tells a decision from a fault, names missing settings, and keeps freshness", async () => {
+    serve(() => overview());
+    open("/admin");
+    const el = await card("capabilities");
+    expect(within(el).getByRole("heading", { level: 3, name: "Environment readiness" })).toBeTruthy();
+    expect(text(within(el).getByTestId("section-status"))).toBe("degraded");
+    expect(text(within(el).getByTestId("section-reason"))).toContain("not configured in this environment");
+    expect(within(el).getByTestId("section-source")).toBeTruthy();
+    const states = within(el).getAllByTestId("capability-state").map((s) => [s.dataset.state, text(s)]);
+    expect(states).toEqual([
+      ["available", "available"],
+      ["unconfigured", "not configured here"],
+      ["disabled", "off by decision"],
+      ["unavailable", "provider failing"],
+    ]);
+    const rows = within(el).getAllByRole("row").map(text);
+    expect(rows.find((r) => r.startsWith("Subscription sync"))).toContain("STRIPE_WEBHOOK_SECRET");
+    expect(rows.find((r) => r.startsWith("Video generation"))).toContain("none");
+    expect(text(within(el).getByTestId("capabilities-environment"))).toContain("staging");
+  });
+
+  it("environment readiness: unread provider runs show as not checked, not as zero", async () => {
+    const base = sections().capabilities;
+    serve(() => overview({ capabilities: { ...base, data: { ...base.data, providerRunsRead: false, counts: { ...base.data.counts, unavailable: 0 } } } }));
+    open("/admin");
+    expect(figuresText(await card("capabilities"))).toContain("Provider failingnot checked");
+  });
+
+  it("environment readiness: an older server's missing section is not reported, not empty", async () => {
+    const { capabilities: _c, ...older } = sections();
+    serve(() => Response.json({ contractVersion: 2, generatedAt: ago(), sections: older }));
+    open("/admin");
+    const el = await card("capabilities");
+    expect(text(within(el).getByTestId("section-status"))).toBe("unavailable");
+    expect(text(within(el).getByTestId("section-reason"))).toContain("not reported by the server");
   });
 
   it("labels each window by what it covers", async () => {

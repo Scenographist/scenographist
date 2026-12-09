@@ -103,7 +103,7 @@ test('a granted operator sees the console, grants and revokes through the UI, an
   await page.goto('/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Operations' })).toBeVisible();
   await expect(page.getByTestId('admin-sections')).toBeVisible();
-  for (const id of ['api', 'queue', 'providers', 'usage', 'storage', 'exports', 'auth', 'connectors'])
+  for (const id of ['api', 'queue', 'providers', 'usage', 'storage', 'exports', 'auth', 'connectors', 'capabilities'])
     await expect(page.getByTestId(`admin-section-${id}`)).toBeVisible();
   await expect(page.getByTestId('admin-denied')).toHaveCount(0);
   await expect(page.getByTestId('link-operations')).toBeVisible();
