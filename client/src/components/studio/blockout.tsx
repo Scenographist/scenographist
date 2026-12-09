@@ -193,7 +193,10 @@ export function BlockoutWorkspace({
   };
   const empty = elementCount(scene.objects) === 0;
   return (
-    <div className={`flex flex-col h-full ${experience.active ? 'overflow-y-auto' : ''}`}>
+    // Always scrolls: content taller than this box (a wrapped footer at narrow
+    // widths, the experience panel) must not spill under the command rail,
+    // which floats over the padding the studio keeps below this area.
+    <div className="flex flex-col h-full overflow-y-auto">
       {experience.panel}
       <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
