@@ -89,11 +89,15 @@ synthetic inputs, not a measured venue or equipment recommendation.
 | AV context, explicit association, reverse selection and missing lens | Workspace/browser tests plus unchanged `av-inspector` suite |
 | Empty and stale-history protection | Existing preset/tools tests; rail empty guidance; take-restore browser case |
 | Selection without colour | Pressed state/text/check/pattern plus forced-colours capture at both widths |
-| axe 1440×900 and 390×844 | Whole-page WCAG 2/2.1/2.2 rules and every default rule on the owned workspace/AV dialog; raw results/captures stay private |
+| axe 1440×900 and 390×844 | Every default whole-page axe rule, plus isolated workspace/AV-dialog scans; raw results/captures stay private |
 
-The active #253 owns the global shell's default-axe `region` correction. This
-change does not duplicate its shared sidebar edit. WCAG and default-rule scopes
-are reported separately rather than claiming a scoped scan covers the shell.
+The reviewed #252/#253 work was merged into helper branches after their parent
+landed, so it is reused through a separate dependency landing on current main.
+That supplies the existing shell landmark correction and full-suite CI budget;
+this feature diff does not duplicate those implementations. Full-page default
+axe scans use no rule exclusions. The focused Experience Studio CI job runs
+the two new workflows for prompt diagnostics; the complete browser CI suite
+still runs and remains required. Both publish scalar diagnostics only.
 
 ```sh
 npm run check

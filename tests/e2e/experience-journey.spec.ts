@@ -12,11 +12,11 @@ const order = (page: Page) => page.locator('[data-journey-stop]').evaluateAll(no
 async function activate(page: Page, id: string) { await stop(page,id).focus(); await page.keyboard.press('Enter'); }
 async function axe(page: Page, label: string, info: TestInfo, dialog = false) {
   await page.evaluate(async () => { await document.fonts.ready; await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))); });
-  // Whole-page WCAG coverage, plus every default rule for the owned workspace.
-  // Global best-practice shell landmark correction belongs to active #253.
-  const whole = await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
+  // Whole-page default rules plus component isolation. The existing shared
+  // shell landmark fix is reused through the reviewed dependency landing.
+  const whole = await new AxeBuilder({page}).analyze();
   const owned = await new AxeBuilder({page}).include(dialog ? '[data-testid="av-inspector"]' : '[data-testid="experience-workspace"]').analyze();
-  for (const [scope,result] of [['whole-wcag',whole],['owned-default',owned]] as const) {
+  for (const [scope,result] of [['whole-default',whole],['owned-default',owned]] as const) {
     await info.attach(`axe-${label}-${scope}`,{body:JSON.stringify(result),contentType:'application/json'});
     expect(result.violations.map(v => ({id:v.id,targets:v.nodes.map(n => n.target)})),`${label} ${scope}`).toEqual([]);
   }
