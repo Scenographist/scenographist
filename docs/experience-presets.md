@@ -79,11 +79,33 @@ It contains the exact saved plan, including ordered zone/stop/waypoint/segment k
 The portable handoff's layout JSON also retains those fields. An absent preset
 adds neither a file nor a target to existing package manifests.
 
-The four owner-approved professional packs remain tracked by **#47 / #140**:
-stand drawing PDF, graphics CSV, power/AV schedule and visitor route sheet. This
-PR supplies their saved input contract, not a claim that all four packs ship.
-AV evidence integration is separately tracked in #135. No field defaults to
-measured, and no discipline or professional-application compatibility is invented.
+Three of the four owner-approved professional packs from **#47 / #140** now ship
+in every package kind (previs, stage, engine, BIM) when a preset is saved. The
+writer is `experience-packs` (`shared/lens/experience/packs.ts`):
+
+| File | Content | Ordering and units |
+|---|---|---|
+| `experience/stand-drawing.pdf` | Dimensioned plan of the stand footprint against the venue grid (venue outline, labelled C/R grid lines from the saved origin and spacing, zone outlines, object footprints, stand width and depth, set-out from the nearest grid node), plus a front elevation looking north with overall height. | The title block states the units (metres, or feet and inches when the scene's display units are imperial) and the source: `take N "name", scene revision R`, `deleted take, scene revision R`, or `live scene, revision R`. The PDF Subject carries the usual provenance mark. |
+| `experience/graphics-schedule.csv` | One row per `equipment` entry of kind `graphics`: surface and object ids, zone, width/height/depth (bounding size, not print bleed), material, position, yaw, grid reference and offset, provenance, notes, source. | Saved equipment order. Metres. |
+| `experience/visitor-route.csv` | One row per stop, numbered from 1: route, stop id, zone id, zone name and kind, revisit flag, dwell intent, zone area, route length, target width, centreline clearance and centred corridor width. | The saved `stopIds`/`zoneIds` order of each route. Metres and seconds. |
+
+Both CSVs quote every cell, use CRLF line endings and parse with a standard
+reader. Saved ids are written exactly; other free text that starts with `=`, `+`,
+`-` or `@` is prefixed with an apostrophe so spreadsheets do not run it.
+
+What the packs do not claim:
+
+- **Dwell intent** is the first `sequence` duration the owner saved for the zone,
+  labelled "owner assumption". Where none is saved it is blank with basis
+  "unknown", never zero.
+- **Clearances** are plan-box geometry from `analyzeExperience`. They are not a
+  crowd, egress, accessibility or fire assessment.
+- **Grid** set-out assumes the saved grid has no rotation, as the #133 contract
+  defines it.
+
+The **power/AV schedule** is listed as "Soon" and is not written. It waits for
+the AV evidence model (#135) to reach main, so that no row defaults to measured.
+No discipline or professional-application compatibility is invented.
 
 ## Compatibility evidence and rollback
 

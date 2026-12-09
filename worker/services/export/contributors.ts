@@ -4,6 +4,8 @@
  */
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
+import { analyzeExperience } from '../../../shared/lens/experience/analysis';
+import { graphicsScheduleCsv, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
@@ -465,4 +467,49 @@ registerFileContributor({
   id:'experience-plan',packs:['previs','stage','engine','bim'],
   plan(scene) {const plan=experienceOf(scene);return plan?[{path:'experience/plan.json',writer:'experience-plan',estimatedBytes:new TextEncoder().encode(JSON.stringify(plan,null,2)+'\n').length,fidelity:'exact'}]:[];},
   write(_path,scene) {const plan=experienceOf(scene);if(!plan)throw new Error('No saved experience preset');return Promise.resolve(JSON.stringify(plan,null,2)+'\n');},
+});
+
+/**
+ * #140's Experience/Exhibition packs from the saved preset (owner decision on
+ * #47): stand drawing PDF, graphics schedule CSV and visitor route sheet CSV.
+ * Each states the frozen source (take and scene revision). The power/AV
+ * schedule waits for the AV evidence model.
+ */
+const EXPERIENCE_PACKS = [
+  { path: 'experience/stand-drawing.pdf', fidelity: (s: Scene) => fidelityOfMark(provenanceMark(standObjects(s, experienceOf(s)!))) },
+  { path: 'experience/graphics-schedule.csv', fidelity: (s: Scene) => fidelityOf(s.objects.filter((o) => experienceOf(s)!.equipment.some((e) => e.kind === 'graphics' && e.objectId === o.id))) },
+  { path: 'experience/visitor-route.csv', fidelity: (s: Scene) => (analyzeExperience(experienceOf(s)!, s).zones.some((z) => z.visualOnly) ? 'visual_only' as const : 'exact' as const) },
+];
+async function packSource(ctx: ExportContext): Promise<PackSource> {
+  const revision = ctx.scene?.revision ?? 0;
+  const takeId = typeof ctx.options?.takeId === 'string' ? ctx.options.takeId : null;
+  if (!takeId) return { revision, take: null };
+  const take = await ctx.env.DB.prepare('SELECT number, name FROM takes WHERE id = ? AND user_id = ?').bind(takeId, ctx.userId).first<{ number: number; name: string }>();
+  return { revision, take: take ? { number: take.number, name: take.name } : { number: null, name: null } };
+}
+async function writeExperiencePack(path: string, scene: Scene, source: PackSource, options?: Record<string, unknown>): Promise<Uint8Array | string> {
+  if (path === 'experience/stand-drawing.pdf') return standDrawingPdf(scene, source, drawingOptions(options));
+  if (path === 'experience/graphics-schedule.csv') return graphicsScheduleCsv(scene, source);
+  if (path === 'experience/visitor-route.csv') return visitorRouteCsv(scene, source);
+  throw new Error(`experience-packs does not write ${path}`);
+}
+registerFileContributor({
+  id: 'experience-packs',
+  packs: ['previs', 'stage', 'engine', 'bim'],
+  async load(ctx) {
+    const sizes: Record<string, number> = {};
+    if (!ctx.scene || !experienceOf(ctx.scene)) return { sizes };
+    const source = await packSource(ctx);
+    for (const f of EXPERIENCE_PACKS) sizes[f.path] = size(await writeExperiencePack(f.path, ctx.scene, source, ctx.options));
+    return { sizes, source };
+  },
+  plan(scene, extra) {
+    if (!experienceOf(scene)) return [];
+    const sizes = (extra as { sizes?: Record<string, number> } | undefined)?.sizes ?? {};
+    return EXPERIENCE_PACKS.map((f) => ({ path: f.path, writer: 'experience-packs', estimatedBytes: sizes[f.path] ?? 8192, fidelity: f.fidelity(scene) }));
+  },
+  async write(path, scene, _extra, ctx) {
+    // The source is read again at write time, from the package's frozen options.
+    return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+  },
 });
