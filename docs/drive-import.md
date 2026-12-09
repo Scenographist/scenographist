@@ -13,14 +13,14 @@ Status: **not available**. `DRIVE_IMPORT_ENABLED` is `false`, there is no route,
 ## Flow
 
 1. The browser opens the Picker with the `drive.file` token. The Picker response (`{ action: "picked", docs: [{ id, name, mimeType, parentId }] }`) becomes a `Selection` through `selectionFromPicker`: at most 10 file ids, the owner, the project, and an expiry 10 minutes after the pick.
-2. `importSelectedFile` checks owner, project, expiry and membership. It then reads `files.get` (`id, name, mimeType, version, modifiedTime, headRevisionId, size`).
+2. `importSelectedFile` checks owner, project, expiry and membership. It then reads `files.get` (`id, name, mimeType, version, modifiedTime, headRevisionId, size, sha256Checksum`).
 3. The type must be one that project Files already stores:
    - Google Docs and Google Sheets, exported as PDF;
    - PDF, PNG, JPEG or WebP, downloaded.
 
    Anything else is refused with `unsupported_format` and the accepted list. The limit is the Files limit, 25 MiB (`too_large`). CSV or text exports would need Files to accept those types, which is #152's decision.
 4. **Version:** `rev:<headRevisionId>` for binary files and `v:<version>` for Google formats. Both are immutable, so the same file content always gives the same version id.
-5. **Re-import:** if this exact version is the file's last applied import, the result is `unchanged`. There is no download and no write, and `lastImport` (version and import time) stays the same. A new Drive version imports again and moves both.
+5. **Re-import:** if this exact version is the file's last applied import, the result is `unchanged`. There is no download and no write, and `lastImport` (version and import time) stays the same. A new Drive version imports again and moves both. One exception: if the copy was deleted from project Files since, a binary file (PDF, PNG, JPEG, WebP) is imported again at the same version. Its Drive `sha256Checksum` is the Files id it would get, so the import checks that id with `ProjectFileSink.has`. Docs and Sheets are exported and have no checksum, so a deleted export stays `unchanged` until the Doc is edited. That is acceptable while documents never join a draft.
 6. **Storage:** bytes go to `ProjectFileSink.put`, which returns `{ fileId }`. Every outcome after step 2 is a `scenographist.connect/v1` `ExchangeReceipt`: connector `google-drive`, direction `in`, scope `{ projectId, sceneId: null }`.
 
 ## Interface with #134 (S03 owns the draft; agreed in #218)
@@ -66,6 +66,10 @@ interface ProjectFileSink {
 
 - an authorized image becomes the strict `{ kind, fileId }` reference, and a reopened draft lists it `ready` under the project Files key;
 - a duplicate import is `unchanged` with no download, and the same bytes under a new Drive revision dedup to the same file. The draft is not rewritten;
+- a deleted earlier file: a new Drive image still attaches, and the old reference stays `missing` (#221's carry-through);
+- the same revision re-imported after its file was deleted is stored again under the same id, and the draft reference reads `ready` again;
+- the user's own uploads (an asset and a project file) stay in the draft, and an unrelated project file (a PDF rider) is untouched and never added;
+- a save whose response was lost is replayed with the same mutation id: one version, one reference;
 - a stale revision: another tab saves between load and save, the attach conflicts, reloads and keeps both edits;
 - a same-folder unselected file is refused `not_selected` with no Drive call and is never stored;
 - a selected Google Doc is exported and stays a project file. The draft refuses it (400).
