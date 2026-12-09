@@ -118,6 +118,12 @@ export function normalizeBreakdownRows(
   });
 }
 // Deterministic shelf placement; model coordinates are never accepted.
+/** An object name within the scene's 200-character limit; a numbered unit keeps its number. */
+function unitName(element: string, unit: number | null) {
+  if (unit === null) return element;
+  const suffix = ` ${unit}`;
+  return `${element.slice(0, 200 - suffix.length).trimEnd()}${suffix}`;
+}
 export function layoutBreakdown(
   rows: BreakdownRow[],
   fixedDimensions?: Breakdown["fixedDimensions"],
@@ -147,7 +153,7 @@ export function layoutBreakdown(
       }
       placed.push({
         id: `breakdown-${placed.length + 1}`,
-        name: row.quantity > 1 ? `${row.element} ${unit + 1}` : row.element,
+        name: unitName(row.element, row.quantity > 1 ? unit + 1 : null),
         parentId: null,
         group:
           row.type === "prop"
