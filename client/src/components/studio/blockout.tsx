@@ -213,6 +213,24 @@ export function BlockoutWorkspace({
               </kbd>
             </Button>
           ))}
+          {drawKind && (
+            // #137: a keyboard route to the pointer drag. It places the tool's
+            // default size at the plan centre and selects it for the inspector.
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              className="justify-start text-xs mt-1"
+              onClick={() => {
+                const op = drawToOp(scene, { kind: drawKind, x0: 0, z0: 0, x1: 0, z1: 0 });
+                onDismissRefused?.();
+                onEdit([op]);
+                if (op.type === "add") onSelect(op.object.id, false);
+              }}
+            >
+              Place {drawKind}
+            </Button>
+          )}
         </div>
         <ResizablePanelGroup direction="horizontal" className="flex-1">
           <ResizablePanel defaultSize={50} minSize={20}>

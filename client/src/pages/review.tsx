@@ -214,6 +214,19 @@ function ReviewView({
   const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
+  const pinButton = useRef<HTMLButtonElement>(null);
+  // Closing a pin draft returns focus to the pin chooser instead of the page body.
+  const closeDraft = useCallback(() => setDraft(null), []);
+  const hadDraft = useRef(false);
+  useEffect(() => {
+    const closed = hadDraft.current && !draft;
+    hadDraft.current = !!draft;
+    if (!closed) return;
+    // The draft's form has unmounted, so its focus fell to the body.
+    const at = document.activeElement;
+    if (!at || at === document.body) pinButton.current?.focus();
+  }, [draft]);
+  const pinnable = useMemo(() => data.scene.objects.filter((o) => o.visible), [data.scene]);
   // "View in your space" only when dress stored a USDZ for an object in this
   // take: the picked object's own if it has one, otherwise the first.
   const arFile = (draft && data.ar?.[draft.objectId]) || Object.values(data.ar ?? {})[0];
@@ -421,7 +434,7 @@ function ReviewView({
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
-          onCancel={() => setDraft(null)}
+          onCancel={closeDraft}
           onSubmit={async (body) => {
             const res = await post(
               "/comments",
@@ -429,13 +442,19 @@ function ReviewView({
               { threadId: "draft", kind: "pin" },
             );
             setThreads(res.threads);
-            setDraft(null);
+            closeDraft();
           }}
         />
       )}
+      {canComment && pinnable.length > 0 && (
+        <KeyboardPin objects={pinnable} disabled={!!draft} buttonRef={pinButton} onPin={(objectId) => {
+          // #137: the same draft a canvas pick opens, anchored at the object's origin.
+          setDraft({ objectId, anchor: { x: 0, y: 0, z: 0 } });
+        }} />
+      )}
       {threads.length === 0 && !draft && (
         <p className="text-sm text-muted-foreground">
-          {canComment ? "No comments yet. Click a surface to drop a pin." : "No comments on this take."}
+          {canComment ? "No comments yet. Click a surface or choose an object to drop a pin." : "No comments on this take."}
         </p>
       )}
       {threads.length > 0 && shown.length === 0 && !draft && (
@@ -567,6 +586,31 @@ function ReviewView({
       {stopsRow}
       {decisionBar}
     </div>
+  );
+}
+
+/** #137: a keyboard and screen-reader route to the pin a canvas click opens. */
+function KeyboardPin({ objects, disabled, buttonRef, onPin }: {
+  objects: Scene["objects"];
+  disabled: boolean;
+  buttonRef: React.RefObject<HTMLButtonElement>;
+  onPin: (objectId: string) => void;
+}) {
+  const [choice, setChoice] = useState("");
+  const chosen = objects.some((o) => o.id === choice) ? choice : objects[0].id;
+  return (
+    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); onPin(chosen); }}>
+      <select
+        aria-label="Object to comment on"
+        disabled={disabled}
+        className="h-9 min-w-0 flex-1 border bg-background rounded px-2 text-sm"
+        value={chosen}
+        onChange={(e) => setChoice(e.target.value)}
+      >
+        {objects.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+      <Button ref={buttonRef} size="sm" className="h-9" variant="outline" disabled={disabled}>Pin comment</Button>
+    </form>
   );
 }
 
