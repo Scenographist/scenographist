@@ -6,11 +6,12 @@
  */
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ExchangeReceipt } from "../../shared/connect-contract";
+import { lastSuccessfulExchange, type ExchangeReceipt } from "../../shared/connect-contract";
 import type { BriefDraft, DraftReference } from "../../shared/brief-draft";
 import {
   DRIVE_IMPORT_ENABLED,
   importSelectedFile,
+  lastImport,
   projectFileSink,
   selectionFromPicker,
   type DriveClient,
@@ -324,5 +325,104 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     const attached = await attachToDraft(projectId, r.reference!, fetcherFor(owner));
     expect(attached).toMatchObject({ kind: "refused", status: 400 });
     expect((await requestAs(owner, `/api/projects/${projectId}/brief-draft`)).status).toBe(404);
+  });
+});
+
+/**
+ * #146: the selected venue file changes in Drive after its first import. Each
+ * step records the provider revision, the stored bytes, the project-file id,
+ * the version and time the UI shows (lastImport) and what the Brief draft's
+ * reference resolves to.
+ */
+describe("#146 a selected file changing at the source after its first import", () => {
+  const sha = async (bytes: Uint8Array) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const storedBytes = async (fileId: string) => {
+    const object = await env.BUCKET.get(`${projectFilePrefix(owner.id, projectId)}${fileId}`);
+    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  };
+  const draftRefs = async () =>
+    ((await readDraft())?.references ?? []).map((r) => ({ fileId: (r.ref as { fileId: string }).fileId, status: r.status }));
+  const ID = "synthetic-selected-png-0001";
+
+  async function firstImport() {
+    const ctx = setup();
+    const first = await ctx.importFile(ID);
+    if (!first.ok) throw new Error(first.error);
+    expect(await attachToDraft(projectId, first.reference!, fetcherFor(owner))).toMatchObject({ kind: "saved" });
+    const before = {
+      versionId: first.receipt.source.versionId,
+      fileId: first.reference!.fileId,
+      shown: lastImport(ctx.receipts, ID),
+      draft: await draftRefs(),
+    };
+    expect(before.versionId).toBe("rev:rev-a");
+    expect(before.fileId).toBe(await sha(ctx.drive.files[0].bytes));
+    expect(await storedBytes(before.fileId)).toEqual(ctx.drive.files[0].bytes);
+    expect(before.shown).toEqual({ versionId: "rev:rev-a", importedAt: first.receipt.at, exchangeId: first.receipt.exchangeId });
+    expect(before.draft).toEqual([{ fileId: before.fileId, status: "ready" }]);
+    return { ...ctx, before };
+  }
+
+  it("unchanged bytes under a new revision: new version shown, same project file, the draft resolves to the same bytes", async () => {
+    const { importFile, receipts, drive, before } = await firstImport();
+    drive.files[0].headRevisionId = "rev-b";
+    drive.files[0].modifiedTime = "2026-12-09T13:00:00.000Z";
+    const r = await importFile(ID);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-b" } });
+    expect(r.reference).toEqual({ kind: "file", fileId: before.fileId });
+    expect(await fileIds()).toEqual([before.fileId]);
+    expect(await storedBytes(before.fileId)).toEqual(drive.files[0].bytes);
+    expect(lastImport(receipts, ID)).toEqual({ versionId: "rev:rev-b", importedAt: r.receipt.at, exchangeId: r.receipt.exchangeId });
+    expect(await attachToDraft(projectId, r.reference!, fetcherFor(owner))).toMatchObject({ kind: "already" });
+    expect(await draftRefs()).toEqual(before.draft);
+  });
+
+  it("changed bytes under a new revision: a second project file; the draft keeps the old reference and gains the new one", async () => {
+    const { importFile, receipts, drive, before } = await firstImport();
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-c", modifiedTime: "2026-12-09T13:05:00.000Z", bytes: pngNamed("selected-c") };
+    const r = await importFile(ID);
+    if (!r.ok) throw new Error(r.error);
+    const newId = await sha(drive.files[0].bytes);
+    expect(r.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-c" } });
+    expect(r.reference).toEqual({ kind: "file", fileId: newId });
+    expect(newId).not.toBe(before.fileId);
+    expect((await fileIds()).sort()).toEqual([before.fileId, newId].sort());
+    // The first revision's bytes are untouched: nothing is overwritten in place.
+    expect(await storedBytes(before.fileId)).toEqual(pngNamed("selected-a"));
+    expect(await storedBytes(newId)).toEqual(pngNamed("selected-c"));
+    expect(lastImport(receipts, ID)).toMatchObject({ versionId: "rev:rev-c", importedAt: r.receipt.at });
+    // Current semantics (owner decision pending): attaching appends, it does not replace.
+    expect(await attachToDraft(projectId, r.reference!, fetcherFor(owner))).toMatchObject({ kind: "saved" });
+    expect(await draftRefs()).toEqual([
+      { fileId: before.fileId, status: "ready" },
+      { fileId: newId, status: "ready" },
+    ]);
+  });
+
+  it("a failed refresh is a refused source_unavailable receipt that writes nothing; the retry then applies", async () => {
+    const { importFile, receipts, drive, before } = await firstImport();
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-d", modifiedTime: "2026-12-09T13:10:00.000Z", bytes: pngNamed("selected-d") };
+    const download = drive.client.download;
+    drive.client.download = async () => { throw new Error("503 backendError"); };
+    const failed = await importFile(ID);
+    if (!failed.ok) throw new Error(failed.error);
+    expect(failed.receipt).toMatchObject({ status: "refused", error: "source_unavailable", source: { versionId: "rev:rev-d" }, revision: null });
+    expect(failed.reference).toBeNull();
+    expect(await fileIds()).toEqual([before.fileId]);
+    expect(lastImport(receipts, ID)).toEqual(before.shown);
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(before.shown!.exchangeId);
+    expect(await draftRefs()).toEqual(before.draft);
+
+    drive.client.download = download;
+    const retry = await importFile(ID);
+    if (!retry.ok) throw new Error(retry.error);
+    const newId = await sha(pngNamed("selected-d"));
+    expect(retry.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-d" } });
+    expect(retry.reference).toEqual({ kind: "file", fileId: newId });
+    expect(await storedBytes(newId)).toEqual(pngNamed("selected-d"));
+    expect(lastImport(receipts, ID)).toMatchObject({ versionId: "rev:rev-d", exchangeId: retry.receipt.exchangeId });
+    expect(await draftRefs()).toEqual(before.draft);
   });
 });

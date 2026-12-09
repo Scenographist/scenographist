@@ -22,6 +22,7 @@ Status: **not available**. `DRIVE_IMPORT_ENABLED` is `false`, there is no route,
 4. **Version:** `rev:<headRevisionId>` for binary files and `v:<version>` for Google formats. Both are immutable, so the same file content always gives the same version id.
 5. **Re-import:** if this exact version is the file's last applied import, the result is `unchanged`. There is no download and no write, and `lastImport` (version and import time) stays the same. A new Drive version imports again and moves both. One exception: if the copy was deleted from project Files since, a binary file (PDF, PNG, JPEG, WebP) is imported again at the same version. Its Drive `sha256Checksum` is the Files id it would get, so the import checks that id with `ProjectFileSink.has`. Docs and Sheets are exported and have no checksum, so a deleted export stays `unchanged` until the Doc is edited. That is acceptable while documents never join a draft.
 6. **Storage:** bytes go to `ProjectFileSink.put`, which returns `{ fileId }`. Every outcome after step 2 is a `scenographist.connect/v1` `ExchangeReceipt`: connector `google-drive`, direction `in`, scope `{ projectId, sceneId: null }`.
+7. **Source failure:** a download or export that fails after the metadata read is a refused receipt with `source_unavailable`. Nothing is written, `lastImport` and the last successful exchange stay put, and a retry of the same version imports normally.
 
 ## Interface with #134 (S03 owns the draft; agreed in #218)
 
@@ -73,6 +74,12 @@ interface ProjectFileSink {
 - a stale revision: another tab saves between load and save, the attach conflicts, reloads and keeps both edits;
 - a same-folder unselected file is refused `not_selected` with no Drive call and is never stored;
 - a selected Google Doc is exported and stays a project file. The draft refuses it (400).
+- the selected file changing in Drive after its first import, comparing revision, stored bytes, project-file id, `lastImport` and the draft reference before and after:
+  - same bytes, new revision: the new version and time are shown; same file id and bytes; the draft is unchanged;
+  - new bytes, new revision: a second project file; the first file's bytes are untouched; attaching **appends**, so the draft resolves to both the old and the new file (replacement is an owner decision, below);
+  - a failed refresh, then retry: `source_unavailable`, nothing stored, shown version and draft unchanged; the retry applies and stores the new bytes.
+
+**Owner decision (replacement semantics):** when a venue file changes in Drive, should the draft's reference to the earlier file be replaced by the new one, kept alongside it (today's behaviour), or should the user choose? The import records which Drive file each Files id came from only in its receipts, so a replace needs that link to be kept with the draft or the receipt store.
 
 `client/src/lib/drive-draft.test.ts` covers the uncertain retry, a new draft, a full draft, repeated conflicts and refusals.
 

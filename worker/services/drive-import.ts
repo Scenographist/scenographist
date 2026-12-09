@@ -250,7 +250,15 @@ export async function importSelectedFile(
       return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
   }
 
-  const bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
+  // A download or export that fails after metadata is still an exchange: a
+  // refused source_unavailable receipt, nothing written, so the last import
+  // and the last successful exchange stay where they were and a retry is safe.
+  let bytes: Uint8Array;
+  try {
+    bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
+  } catch {
+    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "source_unavailable" }) };
+  }
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
   const name = file.name.slice(0, 200);
