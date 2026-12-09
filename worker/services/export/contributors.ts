@@ -29,13 +29,12 @@ import {
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
-import { collisionFidelity, colliderName, writeCollisionGlb } from "./collision";
+import { collisionFidelity, colliderName, exportColliders, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
 import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
 import { sectionCut } from "../../../shared/lens/arch/plan";
-import { colliders } from "../../../shared/lens/games/collision";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { scheduleCsv, scheduleRows } from "../../../shared/lens/arch/schedule";
 import type { WorldParams } from "../../../shared/world";
@@ -294,7 +293,7 @@ pure("glb-engine", ["engine"], [{ path: "engine/scene.glb", write: writeLayoutGl
 pure("engine-collision", ["engine"], [
   {
     path: "engine/collision.glb",
-    when: (s) => colliders(s.objects).length > 0,
+    when: (s) => exportColliders(s).length > 0,
     write: writeCollisionGlb,
     fidelity: collisionFidelity,
   },
@@ -331,7 +330,7 @@ pure(
         const objects = drawnObjects(scene);
         const lods = gamesSettings(scene);
         // collision: false (#160) leaves engine/collision.glb out of the package.
-        const solid = new Map(collision === false ? [] : colliders(scene.objects).map((c) => [c.objectId, c]));
+        const solid = new Map(collision === false ? [] : exportColliders(scene).map((c) => [c.objectId, c]));
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
