@@ -6,7 +6,7 @@ import type { AppEnv } from '../env';
 import { onError } from '../lib/errors';
 import { ROUTE_GROUPS } from '../lib/telemetry-dimensions';
 import { telemetry, flushTelemetry, pruneTelemetry, minuteOf, resetTelemetryPruneClock } from '../middleware/telemetry';
-import { resetDatabase, registerUser, request, requestAs, json } from './helpers';
+import { resetDatabase, registerUser, makeSuperAdmin, request, requestAs, json } from './helpers';
 
 beforeEach(async()=>{await resetDatabase();resetTelemetryPruneClock();});
 function fixture() {
@@ -57,6 +57,7 @@ it('enforces closed storage dimensions for both insert and update paths',async()
 });
 it('stops and resumes real traffic with a D1 flag while keeping the same app and bindings',async()=>{
   const user=await registerUser('synthetic-control@example.invalid');
+  const admin=await makeSuperAdmin(await registerUser('synthetic-control-admin@example.invalid'),'synthetic-control-admin');
   await env.DB.batch([env.DB.prepare('DELETE FROM request_rollups'),env.DB.prepare('DELETE FROM auth_events'),env.DB.prepare("UPDATE telemetry_control SET enabled=0")]);
   const response=await requestAs(user,'/api/projects');expect(response.status).toBe(200);
   const failure=await request('/api/auth/login',json('POST',{email:user.email,password:'wrong'}));
@@ -64,6 +65,13 @@ it('stops and resumes real traffic with a D1 flag while keeping the same app and
   await flushTelemetry();
   expect((await env.DB.prepare('SELECT * FROM request_rollups').all()).results).toEqual([]);
   expect((await env.DB.prepare('SELECT * FROM auth_events').all()).results).toEqual([]);
+  const overview=await requestAs(admin,'/api/admin/overview');expect(overview.status).toBe(200);
+  const body=await overview.json() as {sections:Record<string,{status:string;reason:string|null;data?:unknown}>};
+  for(const section of ['api','auth']) {
+    expect(body.sections[section]).toMatchObject({status:'unavailable',reason:'telemetry is switched off'});
+    expect(body.sections[section]).not.toHaveProperty('data');
+  }
+  expect(body.sections.queue.data).toBeDefined();
   await env.DB.prepare('UPDATE telemetry_control SET enabled=1').run();
   await requestAs(user,'/api/projects');await flushTelemetry();
   expect((await env.DB.prepare('SELECT SUM(count) n FROM request_rollups').first())!.n).toBe(1);

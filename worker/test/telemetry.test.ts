@@ -257,6 +257,10 @@ describe("request telemetry", () => {
     expect(parse.headers.get("x-correlation-id")).toMatch(UUID);
     expect(await parse.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error",data:{correlationId:parse.headers.get("x-correlation-id")} } });
 
+    const method=await requestWithBearer(token,"/api/mcp",json("POST",{jsonrpc:"2.0",id:"synthetic-rpc-id",method:"synthetic.unknown"}));
+    expect(method.status).toBe(200);
+    expect(await method.json()).toMatchObject({jsonrpc:"2.0",id:"synthetic-rpc-id",error:{code:-32601,data:{correlationId:method.headers.get("x-correlation-id")}}});
+
     // An error thrown on the endpoint (no credential) is not tagged either.
     const anonymous = await request("/api/mcp", json("POST", { jsonrpc: "2.0", id: 1, method: "ping" }));
     expect(anonymous.status).toBe(401);

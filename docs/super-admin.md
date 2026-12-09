@@ -264,7 +264,7 @@ uses the existing console/overview implementation from PR166.
 
 ### Runtime collection control
 
-Migration `0014_telemetry_control.sql` adds a D1 flag, closed dimension guards,
+Migration `0016_telemetry_control.sql` adds a D1 flag, closed dimension guards,
 and clears diagnostic job/export links inferred by the earlier implementation.
 It does not alter grant or session schemas. Apply it before deploying this
 follow-up. The owner can change collection without a Worker redeploy:
