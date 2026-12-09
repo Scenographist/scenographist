@@ -220,46 +220,82 @@ Pass `nextCursor` back as `cursor` for the next page.
 
 ## Request telemetry (#127)
 
-`worker/middleware/telemetry.ts` runs first on `/api/*`.
+`worker/middleware/telemetry.ts` runs first on `/api/*`. The focused follow-up
+uses the existing console/overview implementation from PR166.
 
-- **Correlation id.** A fresh random UUID (`crypto.randomUUID()`) for every
-  request. Inbound headers, `cf-ray` included, are caller-controlled and are
-  neither used nor recorded. Returned as the `x-correlation-id` header on every
-  API response (WebSocket upgrades excepted) and as `correlationId` in every
-  JSON error body, except on `/api/mcp`: JSON-RPC bodies keep their exact
-  shape there, and the id is in the header only.
-- **Rollups.** One row per minute, route and status class in
-  `request_rollups`: count, total and maximum duration. `route` is the matched
-  route *pattern* (`/api/scenes/:id`); requests that match no route share the
-  label `(unmatched)`.
-- **Error sample.** Each 5xx response leaves one row in `request_errors`
-  (correlation id, time, route pattern, status, duration, and the job or
-  export id when the route is a job or export route and the path segment looks
-  like an opaque id, `^[A-Za-z0-9_-]{8,64}$`; anything else is stored as
-  null). Capped to the newest 500.
-  4xx responses are counted in the rollups but not sampled.
-- **Auth counters.** `auth_events` counts sign-in successes and failures by
-  method, and rate-limit refusals by limiter name, per minute.
-- **Not recorded:** `/api/health`, WebSocket upgrades.
-- **Never stored:** user ids, addresses, IPs, concrete paths, query strings,
-  headers or bodies. The tables have no column for them.
-- **Retention.** Rollups and counters older than 14 days are deleted, and the
-  error sample trimmed, at most once an hour per isolate on the back of an
-  ordinary write.
-- **Failure.** The write happens after the response, in `waitUntil`, and
-  swallows its own errors. It cannot fail or delay a request.
-- **Kill switch.** Set the variable `TELEMETRY` to `off` to stop all telemetry
-  writes without a deploy. Correlation ids are still issued. The overview then
-  reports the API and auth sections as unavailable.
+- **Correlation.** Bounded Cloudflare-shaped inbound `cf-ray` values are reused;
+  absent/malformed values receive a cryptographic UUID. Arbitrary inbound
+  `x-correlation-id` values are ignored. The response header and HTTP error body
+  share the ID; JSON-RPC uses its standard `error.data.correlationId` extension
+  while preserving `jsonrpc`, `id`, `code` and `message`. Successful RPC results
+  and notifications are unchanged. Ray IDs can repeat and are not identities,
+  authorization or audit-event keys. [Cloudflare headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/),
+  [JSON-RPC error objects](https://www.jsonrpc.org/specification#error_object).
+- **Rollups.** `request_rollups` retains UTC ISO minute, a closed route group
+  (the existing `route` column), HTTP status class, count, total and maximum
+  milliseconds. SQL guards reject arbitrary route dimensions. Known collections
+  map to fixed groups; unknown handlers share `(unmatched)`. No raw parameter,
+  query, body, cookie, IP, user/scene/project ID or exception text is a dimension.
+- **Samples.** 5xx samples are capped to the latest 500 and time-pruned after
+  14 days. They contain correlation, time, group, status and duration. No job or
+  export ID is inferred from the URL, regardless of its format. Explicit
+  internal server incident context remains supported for the parent overview
+  API; public request content cannot set that context. A repeated Ray ID updates
+  its latest sample while all requests still increment rollups. 4xx are counted
+  but not sampled. This is best-effort sampling, not a complete incident history.
+- **Auth.** `auth_events` uses closed success/failure/provider and rate-limiter
+  kinds. Password registration includes automatic sign-in. No credential,
+  email, Google subject, OAuth state or token is recorded.
+- **HTTP boundaries.** Health polling and successful WebSocket upgrades do not
+  contribute rollups. Upgrades still carry a correlation header; failed upgrade
+  requests are counted as HTTP failures. Streaming success bodies are preserved.
+  Error preparation is bounded to 64 KiB; malformed/oversized errors receive a
+  generic correlated envelope at their original status. HEAD has no body.
+- **Failure.** Writes use `waitUntil` and never await D1 on the response path.
+  Storage failures produce no raw exception/content log and do not change the
+  response. The test-only `flushTelemetry` hook drains requests made without a
+  Worker execution context. Counts can be lost on interruption/background limits;
+  they must not be used for billing or durable audit. [Workers context](https://developers.cloudflare.com/workers/runtime-apis/context/).
+- **Retention.** Request-driven cleanup and an hourly scheduled handler
+  (`17 * * * *`, UTC) prune rollups, auth counters and samples older than 14 days.
+  Scheduled cleanup remains active when collection is disabled and during idle
+  API traffic. Cleanup failures/delayed scheduling can delay physical removal;
+  readers must also filter their requested time window.
 
-Durations are wall-clock milliseconds as the Worker observes them. The Workers
-clock advances only across I/O, so they measure time spent waiting on D1, R2,
-Durable Objects and providers, not CPU time.
+### Runtime collection control
 
-Local measurement of the added latency (400 interleaved requests to an
-authenticated D1-backed route in the test runtime, 1 ms clock resolution):
-p50 2 ms with telemetry and 2 ms without; p95 4 ms and 4 ms; means 2.56 ms and
-2.12 ms.
+Migration `0014_telemetry_control.sql` adds a D1 flag, closed dimension guards,
+and clears diagnostic job/export links inferred by the earlier implementation.
+It does not alter grant or session schemas. Apply it before deploying this
+follow-up. The owner can change collection without a Worker redeploy:
+
+```sql
+UPDATE telemetry_control SET enabled=0 WHERE name='TELEMETRY';
+-- Resume only when intended:
+UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY';
+```
+
+The existing Worker variable `TELEMETRY=off` is an additional hard-off.
+Binding-variable changes follow the platform's version/deployment process; the
+D1 flag is the no-redeploy control. Correlation IDs and scheduled retention stay
+available while off. Overview API/auth sections then report `unavailable`, and
+other sections still load. No owner SQL or production deployment was performed.
+
+### Reproducible local overhead
+
+```sh
+node --import tsx script/benchmark-api-telemetry.ts /tmp/telemetry-benchmark.json
+```
+
+The script uses real local workerd/D1, an external high-resolution Node clock,
+and complete loopback HTTP responses. It alternates baseline/instrumented
+requests to the same synthetic handler, excludes 30 warmup pairs, runs three
+rounds of 200 pairs, and reconciles all 630 background writes. It has no provider
+bindings, secrets, paid calls, real identities or production resources. The
+report includes raw per-round medians and explicitly checks the local 5 ms
+added-p50 target. This is warm synthetic local overhead, not production latency,
+cold-start or physical-device performance. The committed evidence report is
+`docs/evidence/api-telemetry-local.json`. The final middleware measurement on Apple M3 Pro / Node v24.22.3 was **0.253 ms added p50**, with all **630** background writes reconciled, below the local **5 ms** target. Repeat measurements will vary.
 
 ## Operations overview (#128)
 

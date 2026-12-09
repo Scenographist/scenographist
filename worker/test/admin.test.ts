@@ -967,8 +967,8 @@ async function seedPlatform(now: number, admin: TestUser) {
     env.DB.prepare("DELETE FROM request_rollups"),
     env.DB.prepare("DELETE FROM request_errors"),
     env.DB.prepare("DELETE FROM auth_events"),
-    rollup(5 * MINUTE, "/api/scenes/:id", "2xx", 8, 400, 120),
-    rollup(5 * MINUTE, "/api/scenes/:id", "5xx", 2, 600, 400),
+    rollup(5 * MINUTE, "/api/scenes", "2xx", 8, 400, 120),
+    rollup(5 * MINUTE, "/api/scenes", "5xx", 2, 600, 400),
     rollup(10 * MINUTE, "/api/projects", "4xx", 3, 30, 15),
     rollup(10 * MINUTE, "/api/mcp", "4xx", 3, 30, 12),
     rollup(10 * MINUTE, "/api/mcp", "5xx", 1, 50, 50),
@@ -979,11 +979,11 @@ async function seedPlatform(now: number, admin: TestUser) {
     rollup(2 * DAY, "/api/mcp", "5xx", 40, 400, 10),
     env.DB.prepare(
       `INSERT INTO request_errors (correlation_id, at, route, status, duration_ms, job_id, export_id) VALUES
-         ('corr-job', ?1, '/api/jobs/:id/retry', 500, 321, 'job-failed-tripo', NULL),
-         ('corr-export', ?2, '/api/exports/:id', 502, 45, NULL, 'exp-failed-recent'),
-         ('corr-plain', ?3, '/api/scenes/:id', 500, 7, NULL, NULL),
-         ('corr-gone', ?3, '/api/jobs/:id/retry', 500, 7, 'job-deleted', NULL),
-         ('corr-old', ?4, '/api/scenes/:id', 500, 9, NULL, NULL)`,
+         ('corr-job', ?1, '/api/jobs', 500, 321, 'job-failed-tripo', NULL),
+         ('corr-export', ?2, '/api/exports', 502, 45, NULL, 'exp-failed-recent'),
+         ('corr-plain', ?3, '/api/scenes', 500, 7, NULL, NULL),
+         ('corr-gone', ?3, '/api/jobs', 500, 7, 'job-deleted', NULL),
+         ('corr-old', ?4, '/api/scenes', 500, 9, NULL, NULL)`,
     ).bind(iso(5 * MINUTE), iso(6 * MINUTE), iso(2 * HOUR), iso(2 * DAY)),
     event(HOUR, "signin.success.password", 5),
     event(HOUR, "signin.success.google", 2),
@@ -1057,13 +1057,13 @@ describe("operations overview", () => {
       p50Ms: 50,
       maxMs: 400,
       byRoute: [
-        { route: "/api/scenes/:id", requests: 10, errors5xx: 2, avgMs: 100 },
+        { route: "/api/scenes", requests: 10, errors5xx: 2, avgMs: 100 },
         { route: "/api/mcp", requests: 4, errors5xx: 1, avgMs: 20 },
         { route: "/api/projects", requests: 3, errors5xx: 0, avgMs: 10 },
       ],
       recentErrors: [
-        { correlationId: "corr-job", route: "/api/jobs/:id/retry", status: 500, at: new Date(now - 5 * MINUTE).toISOString() },
-        { correlationId: "corr-export", route: "/api/exports/:id", status: 502, at: new Date(now - 6 * MINUTE).toISOString() },
+        { correlationId: "corr-job", route: "/api/jobs", status: 500, at: new Date(now - 5 * MINUTE).toISOString() },
+        { correlationId: "corr-export", route: "/api/exports", status: 502, at: new Date(now - 6 * MINUTE).toISOString() },
         expect.objectContaining({ at: new Date(now - 2 * HOUR).toISOString() }),
         expect.objectContaining({ at: new Date(now - 2 * HOUR).toISOString() }),
       ],
@@ -1296,7 +1296,7 @@ describe("operations overview", () => {
     for (const name of ["queue", "providers", "usage", "storage", "exports", "connectors"] as const)
       expect(off[name].data, name).toBeDefined();
     // The switch also stopped this request from being recorded.
-    expect(await count("SELECT COALESCE(SUM(count), 0) AS n FROM request_rollups WHERE route = '/api/admin/overview'")).toBe(0);
+    expect(await count("SELECT COALESCE(SUM(count), 0) AS n FROM request_rollups WHERE route = '/api/admin'")).toBe(0);
 
     await env.DB.batch([
       env.DB.prepare("DELETE FROM request_rollups"),
@@ -1344,7 +1344,7 @@ describe("operations overview", () => {
     const incident = async (id: string) => requestAs(admin, `/api/admin/incidents/${id}`);
     expect(await (await incident("corr-job")).json()).toEqual({
       correlationId: "corr-job",
-      route: "/api/jobs/:id/retry",
+      route: "/api/jobs",
       status: 500,
       at: new Date(now - 5 * MINUTE).toISOString(),
       durationMs: 321,
