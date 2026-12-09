@@ -44,13 +44,17 @@ A mesh writer (`models`, `models-fbx`, `models-usdz` or `engine-lods`) is always
 | `glb-engine`, `engine-collision`, `engine-manifest` | metres, Y up |
 | `schedule` | metres |
 | `experience-plan` | metres, X/Z plan (Y up) |
+| `experience-packs` (#216): `experience/stand-drawing.pdf` | the scene's display units (metres, or feet and inches) |
+| `experience-packs` (#216): `experience/graphics-schedule.csv` | metres |
+| `experience-packs` (#216): `experience/visitor-route.csv` | metres and seconds |
+| `experience-power-av` (#219) | metres, watts and degrees |
 | `build-sheet-cut-lists` | millimetres |
 | `stage-drawings`, `film-plan`, `film-shotlist` | the scene's display units (metres, or feet and inches) |
 | `models`, `models-fbx`, `models-usdz`, `engine-lods` | as generated, not rescaled |
 | `world-splat` | as captured, not rescaled |
 | `scene-materials` | no lengths |
 
-A writer missing from this table reads "not stated by the writer". The report never guesses a writer's units.
+`experience-packs` writes files in different units, so its units are set per file; any other file from it reads "not stated by the writer". A writer missing from this table reads "not stated by the writer". The report never guesses a writer's units.
 
 ## "Expired" today
 

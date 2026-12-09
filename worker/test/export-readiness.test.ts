@@ -207,4 +207,25 @@ describe("packageReadiness", () => {
     expect(r.counts).toMatchObject({ failed: 0, cancelled: 1 });
     expect(r.blockers).toEqual(["The package was cancelled before every file was written."]);
   });
+  it("states units for each experience pack file (#140)", () => {
+    const row = (path: string, writer: string) => ({ path, writer, fidelity: "exact", status: "succeeded", error: null, size_bytes: 1 });
+    const files = [
+      row("experience/plan.json", "experience-plan"),
+      row("experience/stand-drawing.pdf", "experience-packs"),
+      row("experience/graphics-schedule.csv", "experience-packs"),
+      row("experience/visitor-route.csv", "experience-packs"),
+      row("experience/power-av-schedule.csv", "experience-power-av"),
+    ];
+    const units = (s: Scene) => packageReadiness({ pkg, scene: s, files, stored: new Set(files.map((f) => f.path)), cancelled: new Set(), assumptions: [] }).files.map((f) => f.units);
+    expect(units(scene)).toEqual([
+      "metres, X/Z plan (Y up)",
+      "feet and inches (scene display units)",
+      "metres",
+      "metres and seconds",
+      "metres, watts and degrees",
+    ]);
+    expect(units({ ...scene, settings: {} })[1]).toBe("metres (scene display units)");
+    // An unknown file from the same writer is not given another file's units.
+    expect(packageReadiness({ pkg, scene, files: [row("experience/other.csv", "experience-packs")], stored: new Set(), cancelled: new Set(), assumptions: [] }).files[0].units).toBe("not stated by the writer");
+  });
 });
