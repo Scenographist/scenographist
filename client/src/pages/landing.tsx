@@ -89,7 +89,8 @@ function HeroStage({ items }: { items: ShowcaseItem[] }) {
           <div className="text-[11px] uppercase tracking-[0.08em] text-primary">{current.kind}</div>
           <div className="mt-1 truncate text-sm font-medium sm:text-lg">{current.title}</div>
         </div>
-        <div role="group" aria-label="Choose image" className="flex flex-none gap-1.5">
+        {/* Each 8 px dot sits in a 24 px hit area (WCAG 2.5.8), so a thumb can pick it (#155). */}
+        <div role="group" aria-label="Choose image" className="flex flex-none">
           {items.map((item, i) => (
             <button
               key={item.src}
@@ -97,9 +98,14 @@ function HeroStage({ items }: { items: ShowcaseItem[] }) {
               aria-label={`Show ${item.title}`}
               aria-pressed={i === shot}
               onClick={() => pick(i)}
-              className="h-2 rounded border-0 p-0 transition-all duration-300 motion-reduce:transition-none"
-              style={{ width: i === shot ? 22 : 8, background: i === shot ? "hsl(var(--primary))" : "rgba(255,255,255,.35)" }}
-            />
+              className="flex h-6 min-w-6 items-center justify-center rounded border-0 bg-transparent px-[3px] py-0"
+            >
+              <span
+                aria-hidden="true"
+                className="block h-2 rounded transition-all duration-300 motion-reduce:transition-none"
+                style={{ width: i === shot ? 22 : 8, background: i === shot ? "hsl(var(--primary))" : "rgba(255,255,255,.35)" }}
+              />
+            </button>
           ))}
         </div>
       </div>
