@@ -17,6 +17,8 @@ import {
 import { colliders, stepCapsule } from "../../shared/lens/games/collision";
 import { areaSummary, observerVisibility, routeSegments } from "../../shared/lens/games/metrics";
 import { defaultGamesSettings as m } from "../../shared/lens/games/schema";
+import { newWorldObject } from "../../shared/world";
+import type { SceneObject } from "../../shared/scene";
 
 const door = (id: string, width: number, height = 2.1) =>
   obj(id, { kind: "opening", params: { type: "door" }, size: { width, depth: 0.2, height }, position: { x: 0, y: height / 2, z: 0 } });
@@ -67,6 +69,15 @@ describe("collision", () => {
     expect(list).toHaveLength(2);
     expect(list[0]).toMatchObject({ objectId: "wall", shape: "box", size: wall.size, visualOnly: false });
     expect(list[1]).toMatchObject({ objectId: "gen", visualOnly: true, size: gen.size });
+  });
+  it("a world's footprint box is not a collider: sight lines and walk mode inside it ignore it (#12)", () => {
+    const world = { ...newWorldObject("scan", { width: 20, depth: 12, height: 8 }), provenance: "visual only" } as SceneObject;
+    const wall = obj("wall", { position: { x: 0, y: 1.5, z: 0 }, size: { width: 0.2, depth: 4, height: 3 } });
+    expect(colliders([world, wall]).map((c) => c.objectId)).toEqual(["wall"]);
+    expect(lineOfSight({ x: -3, y: 1.6, z: 3 }, { x: 3, y: 1.6, z: 3 }, [world, wall])).toEqual({ clear: true, blockers: [] });
+    expect(lineOfSight({ x: -3, y: 1.6, z: 0 }, { x: 3, y: 1.6, z: 0 }, [world, wall])).toEqual({ clear: false, blockers: ["wall"] });
+    // Feet stay on the floor inside the world instead of rising to its 8 m top.
+    expect(stepCapsule({ x: -3, y: 0, z: 3 }, { x: 0.5, z: 0 }, colliders([world]), m)).toEqual({ x: -2.5, y: 0, z: 3 });
   });
   it("walk mode steps onto a low step and stops at a wall", () => {
     const step = obj("step", { position: { x: 1, y: 0.2, z: 0 }, size: { width: 1, depth: 2, height: 0.4 } });

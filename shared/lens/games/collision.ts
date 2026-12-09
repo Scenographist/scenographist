@@ -12,9 +12,11 @@ export interface Collider {
   /** True when derived from a generated object's measured box. */
   visualOnly: boolean;
 }
-// Openings are holes, figures are scale references, and lens objects
-// (cameras, fixtures, seats, bars) are not level geometry.
+// Openings are holes, figures are scale references, lens objects
+// (cameras, fixtures, seats, bars) are not level geometry, and a world (#12)
+// is a visual-only splat whose box is the scene footprint, not a solid.
 const nonSolid = new Set([
+  "world",
   "opening",
   "figure",
   "camera",
