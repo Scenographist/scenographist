@@ -156,12 +156,25 @@ export function sourceFor(file: DriveFileMeta): SourceVersion {
   };
 }
 
-/** The newest applied import of a file: the version and time the UI shows. */
+/**
+ * The version and time the UI shows for a file: the version of the newest
+ * applied import, and when that version was first imported. Receipts are
+ * ordered by `at` (when each import started), not by when they finished, so a
+ * slow refresh of an older revision never hides a newer one. Two overlapping
+ * refreshes of the same version both apply (neither saw the other's receipt);
+ * the time shown stays the first one's, as for a sequential re-import.
+ */
 export function lastImport(receipts: ExchangeReceipt[], fileId: string) {
-  const r = receipts
+  const applied = receipts
     .filter((x) => x.connector === "google-drive" && x.status === "applied" && x.source.modelId === fileId)
-    .sort((a, b) => b.at.localeCompare(a.at))[0];
-  return r ? { versionId: r.source.versionId, importedAt: r.at, exchangeId: r.exchangeId } : null;
+    .sort((a, b) => b.at.localeCompare(a.at));
+  if (!applied.length) return null;
+  let first = applied[0];
+  for (const r of applied.slice(1)) {
+    if (r.source.versionId !== first.source.versionId) break;
+    first = r;
+  }
+  return { versionId: first.source.versionId, importedAt: first.at, exchangeId: first.exchangeId };
 }
 
 export interface ImportInput {

@@ -22,7 +22,9 @@ Status: **not available**. `DRIVE_IMPORT_ENABLED` is `false`, there is no route,
 4. **Version:** `rev:<headRevisionId>` for binary files and `v:<version>` for Google formats. Both are immutable, so the same file content always gives the same version id.
 5. **Re-import:** if this exact version is the file's last applied import, the result is `unchanged`. There is no download and no write, and `lastImport` (version and import time) stays the same. A new Drive version imports again and moves both. One exception: if the copy was deleted from project Files since, a binary file (PDF, PNG, JPEG, WebP) is imported again at the same version. Its Drive `sha256Checksum` is the Files id it would get, so the import checks that id with `ProjectFileSink.has`. Docs and Sheets are exported and have no checksum, so a deleted export stays `unchanged` until the Doc is edited. That is acceptable while documents never join a draft.
 6. **Storage:** bytes go to `ProjectFileSink.put`, which returns `{ fileId }`. Every outcome after step 2 is a `scenographist.connect/v1` `ExchangeReceipt`: connector `google-drive`, direction `in`, scope `{ projectId, sceneId: null }`.
-7. **Source failure:** a download or export that fails after the metadata read is a refused receipt with `source_unavailable`. Nothing is written, `lastImport` and the last successful exchange stay put, and a retry of the same version imports normally.
+7. **Overlapping refreshes:** each receipt's `at` is when its import started (and read Drive's metadata). `lastImport` shows the version of the newest applied receipt by `at`, so a slow refresh of an older revision that finishes last never hides a newer one. Two refreshes of the same version that overlap both apply, because neither sees the other's receipt; Files dedups the bytes, and the import time shown is the first one's, as for a sequential re-import (also after a deleted file is imported again). A receipt store, when a route exists, should still serialize imports per file so the second becomes `unchanged`.
+8. **Revoked while a refresh is pending:** `canExchange` is checked when the import starts. A grant revoked after that ends the in-flight download (Google refuses a revoked token), which is the source failure below: nothing written, the last import and last successful exchange unchanged. The next refresh is refused `connection_revoked` before any Drive call. A download Google completed before it enforced the revocation is kept, with `at` before `revokedAt`, as a past receipt ("past receipts stay").
+9. **Source failure:** a download or export that fails after the metadata read is a refused receipt with `source_unavailable`. Nothing is written, `lastImport` and the last successful exchange stay put, and a retry of the same version imports normally.
 
 ## Interface with #134 (S03 owns the draft; agreed in #218)
 
@@ -78,6 +80,10 @@ interface ProjectFileSink {
   - same bytes, new revision: the new version and time are shown; same file id and bytes; the draft is unchanged;
   - new bytes, new revision: a second project file; the first file's bytes are untouched; attaching **appends**, so the draft resolves to both the old and the new file (replacement is an owner decision, below);
   - a failed refresh, then retry: `source_unavailable`, nothing stored, shown version and draft unchanged; the retry applies and stores the new bytes.
+- overlapping refreshes, with downloads held open and released in reverse order:
+  - successive revisions: the newer revision is shown though the older refresh finished last; both byte sets are kept; the draft is untouched;
+  - the same revision twice: one file, and the import time shown is the first refresh's; a later sequential refresh is `unchanged`;
+  - a grant revoked mid-refresh: the download fails, `source_unavailable`, nothing stored, last success unchanged; the next refresh is `connection_revoked` with no Drive call.
 
 **Owner decision (replacement semantics):** when a venue file changes in Drive, should the draft's reference to the earlier file be replaced by the new one, kept alongside it (today's behaviour), or should the user choose? The import records which Drive file each Files id came from only in its receipts, so a replace needs that link to be kept with the draft or the receipt store.
 

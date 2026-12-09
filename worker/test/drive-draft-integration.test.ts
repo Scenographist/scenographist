@@ -101,6 +101,8 @@ function setup(drive = fakeDrive(folder())) {
   );
   if (!pick.ok) throw new Error(pick.error);
   const receipts: ExchangeReceipt[] = [];
+  /** The Drive grant as the route would read it when an import starts. */
+  const grant: { revokedAt: string | null; expiresAt: string | null } = { revokedAt: null, expiresAt: null };
   let n = 0;
   const importFile = async (fileId: string) => {
     const r = await importSelectedFile({
@@ -109,7 +111,7 @@ function setup(drive = fakeDrive(folder())) {
       ownerId: owner.id,
       projectId,
       connectionId: "conn_synthetic",
-      connection: { revokedAt: null, expiresAt: null },
+      connection: { ...grant },
       exchangeId: `ex_synthetic_${++n}`,
       client: drive.client,
       sink: projectFileSink(env, owner.id),
@@ -119,7 +121,7 @@ function setup(drive = fakeDrive(folder())) {
     if (r.ok) receipts.push(r.receipt);
     return r;
   };
-  return { drive, importFile, receipts };
+  return { drive, importFile, receipts, grant };
 }
 const listFiles = async () =>
   ((await (await requestAs(owner, `/api/projects/${projectId}/files`)).json()) as { files?: { id: string }[] } | { id: string }[]);
@@ -424,5 +426,112 @@ describe("#146 a selected file changing at the source after its first import", (
     expect(await storedBytes(newId)).toEqual(pngNamed("selected-d"));
     expect(lastImport(receipts, ID)).toMatchObject({ versionId: "rev:rev-d", exchangeId: retry.receipt.exchangeId });
     expect(await draftRefs()).toEqual(before.draft);
+  });
+});
+
+/**
+ * #146: refreshes that overlap. Each import reads Drive metadata when it
+ * starts; its download is held open until the test releases it, so two
+ * refreshes can finish in the opposite order to the one they started in.
+ */
+describe("#146 overlapping refreshes and a grant revoked mid-refresh", () => {
+  const ID = "synthetic-selected-png-0001";
+  const sha = async (bytes: Uint8Array) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const draftRefs = async () => ((await readDraft())?.references ?? []).map((r) => (r.ref as { fileId: string }).fileId);
+
+  /** Hold each download open: it captures the bytes at call time and resolves when released. */
+  function holdDownloads(drive: ReturnType<typeof fakeDrive>) {
+    const held: { release: () => void; fail: (e: Error) => void }[] = [];
+    drive.client.download = (id) => {
+      drive.calls.push(`download:${id}`);
+      const bytes = drive.files.find((f) => f.id === id)!.bytes;
+      return new Promise<Uint8Array>((resolve, reject) => held.push({ release: () => resolve(bytes), fail: reject }));
+    };
+    const started = async (count: number) => { while (held.length < count) await new Promise((r) => setTimeout(r, 1)); };
+    return { held, started };
+  }
+
+  async function imported() {
+    const ctx = setup();
+    const first = await ctx.importFile(ID);
+    if (!first.ok) throw new Error(first.error);
+    expect(await attachToDraft(projectId, first.reference!, fetcherFor(owner))).toMatchObject({ kind: "saved" });
+    return { ...ctx, first };
+  }
+
+  it("two refreshes of successive revisions finishing in reverse order: the newer revision is shown, both byte sets kept", async () => {
+    const { importFile, receipts, drive, first } = await imported();
+    const { held, started } = holdDownloads(drive);
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-e", bytes: pngNamed("selected-e") };
+    const older = importFile(ID);
+    await started(1);
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-f", bytes: pngNamed("selected-f") };
+    const newer = importFile(ID);
+    await started(2);
+    held[1].release();
+    const n = await newer;
+    held[0].release();
+    const o = await older;
+    if (!n.ok || !o.ok) throw new Error("refused");
+    expect(o.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-e" } });
+    expect(n.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-f" } });
+    expect(Date.parse(o.receipt.at)).toBeLessThan(Date.parse(n.receipt.at));
+    // The older refresh finished last, but the shown version is the newer revision.
+    expect(lastImport(receipts, ID)).toMatchObject({ versionId: "rev:rev-f", importedAt: n.receipt.at, exchangeId: n.receipt.exchangeId });
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(n.receipt.exchangeId);
+    expect((await fileIds()).sort()).toEqual([first.reference!.fileId, await sha(pngNamed("selected-e")), await sha(pngNamed("selected-f"))].sort());
+    // Nothing joins the draft on its own; replacement stays the owner's choice.
+    expect(await draftRefs()).toEqual([first.reference!.fileId]);
+  });
+
+  it("two refreshes of the same new revision: one file, and the shown import time is the first refresh's", async () => {
+    const { importFile, receipts, drive, first } = await imported();
+    const { held, started } = holdDownloads(drive);
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-g", bytes: pngNamed("selected-g") };
+    const a = importFile(ID);
+    await started(1);
+    const b = importFile(ID);
+    await started(2);
+    held[1].release();
+    const rb = await b;
+    held[0].release();
+    const ra = await a;
+    if (!ra.ok || !rb.ok) throw new Error("refused");
+    // Neither saw the other's receipt, so both downloaded; Files dedups the bytes.
+    expect([ra.receipt.status, rb.receipt.status]).toEqual(["applied", "applied"]);
+    expect(ra.reference).toEqual(rb.reference);
+    expect((await fileIds()).sort()).toEqual([first.reference!.fileId, await sha(pngNamed("selected-g"))].sort());
+    // The version's import time is when it was first imported, as for a sequential re-import.
+    expect(lastImport(receipts, ID)).toEqual({ versionId: "rev:rev-g", importedAt: ra.receipt.at, exchangeId: ra.receipt.exchangeId });
+    // A third, sequential refresh of the same revision is unchanged and keeps that time.
+    const again = await importFile(ID);
+    if (!again.ok) throw new Error(again.error);
+    expect(again.receipt.status).toBe("unchanged");
+    expect(lastImport(receipts, ID)).toMatchObject({ importedAt: ra.receipt.at });
+  });
+
+  it("a grant revoked while a refresh is pending: the download fails, nothing is written, and the next refresh is refused before Drive", async () => {
+    const { importFile, receipts, drive, grant, first } = await imported();
+    const { held, started } = holdDownloads(drive);
+    const shown = lastImport(receipts, ID);
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-h", bytes: pngNamed("selected-h") };
+    const pending = importFile(ID);
+    await started(1);
+    // Revoked now; Drive then refuses the in-flight download, as Google does for a revoked token.
+    grant.revokedAt = new Date().toISOString();
+    held[0].fail(new Error("401 Unauthorized"));
+    const r = await pending;
+    if (!r.ok) throw new Error(r.error);
+    expect(r.receipt).toMatchObject({ status: "refused", error: "source_unavailable", source: { versionId: "rev:rev-h" } });
+    expect(await fileIds()).toEqual([first.reference!.fileId]);
+    expect(lastImport(receipts, ID)).toEqual(shown);
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(first.receipt.exchangeId);
+
+    const calls = drive.calls.length;
+    expect(await importFile(ID)).toEqual({ ok: false, error: "connection_revoked", status: 401 });
+    expect(drive.calls).toHaveLength(calls);
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(first.receipt.exchangeId);
+    expect(await draftRefs()).toEqual([first.reference!.fileId]);
   });
 });
