@@ -8,6 +8,9 @@ import type { StudioMode } from "./mode-panels";
 import { PartList, partParams } from "./part-view";
 import { SplitParts } from "./split-parts";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+
+/** A part row shows its part name, every other row the object name. */
+const displayName = (o: SceneObject) => (o.kind === "part" ? partParams(o).name : o.name);
 export function Outliner({
   scene,
   selected,
@@ -56,7 +59,7 @@ export function Outliner({
     const byId = new Map(scene.objects.map((o) => [o.id, o]));
     const ids = new Set<string>();
     for (const o of scene.objects) {
-      const label = o.kind === "part" ? partParams(o).name : o.name;
+      const label = displayName(o);
       if (!label.toLowerCase().includes(needle)) continue;
       let current: SceneObject | undefined = o;
       while (current && !ids.has(current.id)) {
@@ -126,6 +129,8 @@ export function Outliner({
         const rows = (parent: string | null, depth: number): ReactNode =>
           children.get(parent)?.map((o) => {
             const hasChildren = children.has(o.id);
+            // The name a row shows is the name it is announced by (#139).
+            const name = displayName(o);
             const expanded = !!shown || !collapsed.has(o.id);
             const state: DressState | null = dressing ? objectDressState(o, jobs ?? []) : null;
             const stateLabel =
@@ -145,7 +150,7 @@ export function Outliner({
                   style={{ paddingLeft: depth * 16 + 4 }}
                 >
                   {hasChildren ? (
-                    <button aria-label={`${expanded ? "Collapse" : "Expand"} ${o.name}`}
+                    <button aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
                       onClick={() => setCollapsed((current) => {
                         const next = new Set(current);
                         if (next.has(o.id)) next.delete(o.id); else next.add(o.id);
@@ -155,7 +160,7 @@ export function Outliner({
                     </button>
                   ) : <span className="w-3 shrink-0" />}
                   <button
-                    aria-label={stateLabel ? `${o.name} · ${stateLabel}` : o.name}
+                    aria-label={stateLabel ? `${name} · ${stateLabel}` : name}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
                     onDoubleClick={() => o.kind !== "part" && onIsolate?.(o.id)}
@@ -170,7 +175,7 @@ export function Outliner({
                       }
                     />
                     <span className="truncate">
-                      {o.kind === "part" ? partParams(o).name : o.name}
+                      {name}
                     </span>
                     {stateLabel && (
                       <span
@@ -183,11 +188,11 @@ export function Outliner({
                   {(dressing || o.kind === "world" || o.provenance === "visual only") && (
                     <ProvenanceTag value={o.provenance} />
                   )}
-                  <button className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring" aria-label={`${o.visible ? "Hide" : "Show"} ${o.name}`} disabled={disabled}
+                  <button className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring" aria-label={`${o.visible ? "Hide" : "Show"} ${name}`} disabled={disabled}
                     onClick={() => onEdit([{ type: "set visible", id: o.id, visible: !o.visible }])}>
                     {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
                   </button>
-                  <button aria-label={`${o.locked ? "Unlock" : "Lock"} ${o.name}`} disabled={disabled}
+                  <button aria-label={`${o.locked ? "Unlock" : "Lock"} ${name}`} disabled={disabled}
                     onClick={() => onEdit([{ type: "set locked", id: o.id, locked: !o.locked }])} className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring">
                     {o.locked ? <Lock size={13} /> : <Unlock size={13} />}
                   </button>
