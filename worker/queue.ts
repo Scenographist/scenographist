@@ -13,7 +13,7 @@ import type { Quality } from "../shared/dress";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob } from "./services/jobs";
+import { quoteJob, stopJob } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
@@ -148,6 +148,12 @@ export async function handleGenerationBatch(
       message.ack();
     } catch (error) {
       console.error(`Failed to start job ${message.body.jobId}:`, error);
+      const current = await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?")
+        .bind(message.body.jobId, message.body.userId).first<{ status: string }>();
+      if (!current || (current.status !== "queued" && current.status !== "running")) {
+        message.ack();
+        continue;
+      }
 
       // Give up after the configured retries rather than looping forever, and
       // record the failure so the client stops waiting on a job nothing is
@@ -155,11 +161,13 @@ export async function handleGenerationBatch(
       if (message.attempts >= MAX_START_ATTEMPTS || (error instanceof ApiError && error.status >= 400 && error.status < 500)) {
         const reason =
           error instanceof ApiError ? error.message : "Could not start generation";
-        await env.DB.prepare(
-          "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
-        )
-          .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId)
-          .run();
+        if (message.attempts >= MAX_START_ATTEMPTS && !(error instanceof ApiError && error.status < 500)) {
+          await stopJob(env, message.body.userId, message.body.jobId, "interrupted", reason, true);
+        } else {
+          await env.DB.prepare(
+            "UPDATE generation_jobs SET status = 'failed', error = ?, cost_credits = NULL, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'queued'",
+          ).bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId).run();
+        }
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -259,16 +267,18 @@ export async function startJob(
   const kind = job.kind ?? "prompt",
     provider: ProviderId = job.provider ?? "meshy";
   const adapter = findAdapter(kind, provider);
-  if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
-  if (adapterProblem(env, adapter))
-    throw new ApiError(503, `${provider} generation is not configured`);
-  // Recheck both owner clearance and recorded pricing at dispatch time.
-  const quote = quoteJob(env, job);
-  if (quote.cost !== row.cost_credits)
-    throw new ApiError(
-      409,
-      "The recorded quote changed; request a new estimate",
-    );
+  try {
+    if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
+    if (adapterProblem(env, adapter)) throw new ApiError(503, `${provider} generation is not configured`);
+    // Recheck owner clearance and pricing without allowing a duplicate delivery
+    // to stop another consumer's already-claimed submission.
+    const quote = quoteJob(env, job);
+    if (quote.cost !== row.cost_credits) throw new ApiError(409, "The recorded quote changed; request a new estimate");
+  } catch (error) {
+    await stopJob(env, job.userId, job.jobId, "blocked", error instanceof Error ? error.message : "Provider unavailable", true);
+    throw error;
+  }
+  if (!adapter) return "skipped";
   await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 
@@ -393,16 +403,7 @@ export async function startJob(
         error instanceof ApiError && error.status === 409
           ? error
           : new SubmissionUnknown();
-      await env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
-      )
-        .bind(
-          failure.message,
-          new Date().toISOString(),
-          new Date().toISOString(),
-          job.jobId,
-        )
-        .run();
+      await stopJob(env, job.userId, job.jobId, "interrupted", failure.message);
       throw failure;
     }
     await env.DB.prepare(

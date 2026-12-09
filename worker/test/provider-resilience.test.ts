@@ -182,13 +182,13 @@ it("never replays an ambiguous submission after queue redelivery", async () => {
   expect(start).toHaveBeenCalledOnce();
   expect(
     await env.DB.prepare(
-      "SELECT status,error FROM generation_jobs WHERE id = ?",
+      "SELECT status,error,status_reason FROM generation_jobs WHERE id = ?",
     )
       .bind(message.jobId)
       .first(),
   ).toMatchObject({
-    status: "failed",
-    error: expect.stringMatching(/unknown/),
+    status: "interrupted",
+    status_reason: expect.stringMatching(/unknown/),
   });
 });
 it("keeps an explicit busy rejection queued and permits a later safe attempt", async () => {
@@ -231,11 +231,11 @@ it("preserves a cancellation when a non-host output write fails late", async () 
   );
   expect(
     await env.DB.prepare(
-      "SELECT status,error FROM generation_jobs WHERE id = ?",
+      "SELECT status,error,status_reason FROM generation_jobs WHERE id = ?",
     )
       .bind(message.jobId)
       .first(),
-  ).toEqual({ status: "failed", error: "Cancelled" });
+  ).toEqual({ status: "failed", error: "Cancelled", status_reason: null });
 });
 it("creates only one continuation for concurrent manual retry requests", async () => {
   const { message } = await setup();
@@ -287,13 +287,13 @@ it("does not replay a persisted interrupted poll that could have submitted a pai
   expect(poll).not.toHaveBeenCalled();
   expect(
     await env.DB.prepare(
-      "SELECT status,error FROM generation_jobs WHERE id = ?",
+      "SELECT status,error,status_reason FROM generation_jobs WHERE id = ?",
     )
       .bind(message.jobId)
       .first(),
   ).toMatchObject({
-    status: "failed",
-    error: expect.stringMatching(/interrupted/),
+    status: "interrupted",
+    status_reason: expect.stringMatching(/interrupted/),
   });
 });
 it("recovers transient polling, ignores nonfinite progress and rechecks revoked gates", async () => {
@@ -338,7 +338,7 @@ it("recovers transient polling, ignores nonfinite progress and rechecks revoked 
     await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?")
       .bind(message.jobId)
       .first(),
-  ).toEqual({ status: "failed" });
+  ).toEqual({ status: "blocked" });
 });
 
 it("cancels a known remote task when cancellation wins before coordinator start", async () => {

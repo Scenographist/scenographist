@@ -15,10 +15,9 @@ import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, notFound } from "../lib/errors";
-import { now } from "../lib/ids";
 import { ownedScene } from "../services/scene";
 import { readScene } from "../services/takes";
-import { insertJob } from "../services/jobs";
+import { cancelJob, insertJob } from "../services/jobs";
 import { findAdapter } from "../services/adapters";
 import { CREDIT, priceTable } from "../services/pricing";
 import { toJob, type JobRow } from "../db/rows";
@@ -205,32 +204,23 @@ export function createPartRoutes() {
   });
 
   /**
-   * Stop waiting for a split. The row fails with "Cancelled" and its poller
-   * stops, so the result is never written to the scene. A provider task that
-   * already started keeps running at the provider and may still be charged.
+   * Stop a split through #159's common lifecycle; retain object/scene scope
+   * and the legacy response. Provider cancellation remains best effort.
    */
   routes.post(
     "/api/scenes/:id/objects/:objectId/split/:jobId/cancel",
+    rateLimit("RL_GENERATION"),
     async (c) => {
       const userId = c.get("userId"),
         sceneId = c.req.param("id"),
         objectId = c.req.param("objectId"),
         jobId = c.req.param("jobId");
       await ownedScene(c.env.DB, sceneId, userId);
-      const time = now();
-      const result = await c.env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'failed', error = 'Cancelled', finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND scene_id = ? AND object_id = ? AND kind = ? AND status IN ('queued','running')",
-      )
-        .bind(time, time, jobId, userId, sceneId, objectId, SEGMENTATION_KIND)
-        .run();
-      if (!result.meta.changes)
-        throw new ApiError(
-          409,
-          "Only a queued or running split can be cancelled",
-        );
-      await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
-        .fetch("https://do/cancel", { method: "POST" })
-        .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+      const found = await c.env.DB.prepare(
+        "SELECT id FROM generation_jobs WHERE id = ? AND user_id = ? AND scene_id = ? AND object_id = ? AND kind = ?",
+      ).bind(jobId, userId, sceneId, objectId, SEGMENTATION_KIND).first();
+      if (!found) throw notFound("Job not found");
+      await cancelJob(c.env, userId, jobId);
       return c.json({ cancelled: true });
     },
   );

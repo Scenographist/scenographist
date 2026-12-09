@@ -27,7 +27,7 @@ import {
   proposeLayout,
   type LayoutJob,
 } from "../services/imageLayout";
-import { insertJob } from "../services/jobs";
+import { cancelJob, insertJob } from "../services/jobs";
 import { adapterProblem, adaptersForKind } from "../services/adapters";
 import { priceTable } from "../services/pricing";
 import { MAX_LAYOUT_IMAGE_BYTES } from "../services/sam3d";
@@ -84,7 +84,7 @@ export async function loadLayoutJob(
     userId: row.user_id,
     sceneId: row.scene_id,
     status: row.status as LayoutJob["status"],
-    error: row.error,
+    error: row.status_reason ?? row.error,
     result,
     scale: request.request?.scale,
   };
@@ -203,24 +203,16 @@ export function createImageLayoutRoutes() {
   });
 
   /**
-   * Stop a queued or running layout job (#31). The row fails with
-   * "Cancelled", the poller stops and the host job is cancelled best effort;
-   * a cancelled job is never proposed or applied.
+   * Keep the scene-scoped endpoint and response, using #159's idempotent
+   * lifecycle and credit rules. Cancelled layouts are never proposed/applied.
    */
-  routes.post("/api/scenes/:id/image-layouts/:jobId/cancel", async (c) => {
+  routes.post("/api/scenes/:id/image-layouts/:jobId/cancel", rateLimit("RL_GENERATION"), async (c) => {
     const userId = c.get("userId"),
       sceneId = c.req.param("id"),
       jobId = c.req.param("jobId");
     await ownedScene(c.env.DB, sceneId, userId);
-    const result = await c.env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = 'Cancelled', finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND scene_id = ? AND kind = ? AND status IN ('queued','running')",
-    )
-      .bind(now(), now(), jobId, userId, sceneId, IMAGE_LAYOUT_KIND)
-      .run();
-    if (!result.meta.changes) throw new ApiError(409, "Only a queued or running layout job can be cancelled");
-    await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
-      .fetch("https://do/cancel", { method: "POST" })
-      .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+    await job(c.env, userId, sceneId, jobId);
+    await cancelJob(c.env, userId, jobId);
     return c.json({ cancelled: true });
   });
 

@@ -64,7 +64,7 @@ type Confirm =
 type Filters = { scene: string; status: string; provider: string; kind: string };
 const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
-const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !j.superseded;
+const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && j.error !== "Cancelled" && !j.superseded;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
@@ -233,12 +233,14 @@ function JobPanel({
   onClose,
   onRetry,
   onCancel,
+  confirmationOpen,
 }: {
   id: string | null;
   known: JobSummary | null;
   onClose: () => void;
   onRetry: (job: JobChild) => void;
   onCancel: (id: string, label: string) => void;
+  confirmationOpen: boolean;
 }) {
   const detail = useQuery<JobDetail>({ queryKey: [`/api/generate/jobs/${id}/detail`], enabled: !!id, staleTime: 0 });
   const d = detail.data;
@@ -283,7 +285,7 @@ function JobPanel({
   ];
   return (
     <Sheet open={!!id} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full sm:max-w-xl overflow-y-auto font-mono">
+      <SheetContent className="w-full sm:max-w-xl overflow-y-auto font-mono" onEscapeKeyDown={event => { if (confirmationOpen) event.preventDefault(); }}>
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             Job {id?.slice(0, 8)} {status && <JobStatus status={status} />}
@@ -399,6 +401,7 @@ export default function RenderQueue() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const confirmationFocus = useRef<HTMLElement | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [sceneOpen, setSceneOpen] = useState<Record<string, boolean>>({});
   const [supersededOpen, setSupersededOpen] = useState<Record<string, boolean>>({});
@@ -504,7 +507,8 @@ export default function RenderQueue() {
     [client, partial],
   );
   const cancelJob = useCallback(
-    (id: string, label: string) =>
+    (id: string, label: string) => {
+      confirmationFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setConfirm({
         action: "cancel",
         title: `Cancel ${label}?`,
@@ -517,7 +521,8 @@ export default function RenderQueue() {
             await client.invalidateQueries({ queryKey: [`/api/generate/jobs/${id}/detail`] });
           }
         },
-      }),
+      });
+    },
     [client],
   );
   const retryScene = useCallback(
@@ -813,9 +818,18 @@ export default function RenderQueue() {
           </Table>
         )}
       </div>
-      <JobPanel id={open} known={known} onClose={() => setOpen(null)} onRetry={retryJob} onCancel={cancelJob} />
+      <JobPanel id={open} known={known} onClose={() => setOpen(null)} onRetry={retryJob} onCancel={cancelJob} confirmationOpen={!!confirm} />
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onKeyDownCapture={event => {
+            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setConfirm(null); }
+          }}
+          onCloseAutoFocus={event => {
+            const target = confirmationFocus.current;
+            confirmationFocus.current = null;
+            if (target?.isConnected) { event.preventDefault(); target.focus(); }
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
             <AlertDialogDescription asChild>

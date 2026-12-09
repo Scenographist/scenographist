@@ -297,11 +297,11 @@ describe("export jobs", () => {
       "INSERT INTO generation_jobs (id, user_id, mode, prompt, status) VALUES ('job-g', ?, '3D', 'a chair', 'queued')",
     ).bind(user.id).run();
     // No MESHY_API_KEY in tests: the generation path is taken and, on the final
-    // attempt, records its own failure on the job row.
+    // attempt, records the configuration block on the job row.
     const b = batch([{ jobId: "job-g", userId: user.id, prompt: "a chair" }], 3);
     await handleQueueBatch(b, env);
-    const job = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = 'job-g'").first();
-    expect(job).toEqual({ status: "failed", error: "meshy generation is not configured" });
+    const job = await env.DB.prepare("SELECT status, error, status_reason FROM generation_jobs WHERE id = 'job-g'").first();
+    expect(job).toEqual({ status: "blocked", error: null, status_reason: "meshy generation is not configured" });
     expect(b.messages[0].acked).toBe(true);
   });
 });

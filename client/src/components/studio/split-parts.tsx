@@ -28,9 +28,10 @@ export interface SplitEstimate {
 }
 export interface SplitJob {
   id: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: import("@shared/dress").JobStatus;
   progress: number;
   error: string | null;
+  reason?: string | null;
 }
 
 async function errorText(res: Response) {
@@ -321,6 +322,16 @@ export function SplitParts({
               disabled={busy || !!blocked}
               onClick={() => void call(`/api/jobs/${job.id}/retry`)}
             >
+              Retry split
+            </Button>
+          )}
+        </div>
+      )}
+      {job && ["blocked", "interrupted", "cancelled"].includes(job.status) && (
+        <div className="space-y-1" data-testid="split-stopped">
+          <p role="status">Split {job.status}: {job.reason ?? "No reason recorded."}</p>
+          {job.status === "interrupted" && (
+            <Button size="sm" variant="outline" disabled={busy || !!blocked} onClick={() => void call(`/api/jobs/${job.id}/retry`)}>
               Retry split
             </Button>
           )}

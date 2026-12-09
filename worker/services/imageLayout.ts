@@ -24,7 +24,7 @@ export interface LayoutJob {
   id: string;
   userId: string;
   sceneId: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: import("../../shared/dress").JobStatus;
   error: string | null;
   /** Raw stored result (parsed again on every read). */
   result: unknown;

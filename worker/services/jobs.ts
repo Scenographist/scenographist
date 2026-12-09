@@ -153,10 +153,13 @@ async function jobRow(env: Env, userId: string, jobId: string) {
 export async function retryJob(env: Env, userId: string, jobId: string) {
   const old = await jobRow(env, userId, jobId);
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
+  // Existing image-layout/split cancellations used this exact terminal marker.
+  if (old.status === "failed" && old.error === "Cancelled")
+    throw new ApiError(409, "A cancelled job cannot be retried");
   if (old.status === "queued" || old.status === "running")
     throw new ApiError(409, "Job is still running");
   // #159: only an interrupted job is retried among the stopped statuses.
-  if (old.status === "blocked" || old.status === "cancelled")
+  if (old.status !== "failed" && old.status !== "interrupted")
     throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
@@ -181,6 +184,23 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
 }
 
 export const DEFAULT_CANCEL_REASON = "Cancelled by the owner";
+
+/** Terminal policy/watchdog states. Never overwrite cancellation or another
+ * terminal winner; release quotes only when no dispatch claim was taken. */
+export async function stopJob(
+  env: Env, userId: string, jobId: string,
+  status: "blocked" | "interrupted", reason: string, beforeClaim = false,
+) {
+  const time = now();
+  const message = reason.trim().slice(0, 200) || (status === "blocked" ? "Provider permission or configuration is unavailable" : "Generation interrupted; inspect the provider before retrying");
+  const result = await env.DB.prepare(
+    `UPDATE generation_jobs SET status = ?, status_reason = ?, error = NULL,
+       finished_at = ?, updated_at = ?,
+       cost_credits = CASE WHEN status = 'queued' THEN NULL ELSE cost_credits END
+     WHERE id = ? AND user_id = ? AND status IN (${beforeClaim ? "'queued'" : "'queued','running'"})`,
+  ).bind(status, message, time, time, jobId, userId).run();
+  return result.meta.changes > 0;
+}
 
 /**
  * #159: owner-only cancel of a queued or running job. Idempotent: a cancelled
