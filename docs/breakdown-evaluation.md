@@ -203,3 +203,45 @@ the generic reference contract, including its six-file, type/signature and
 retry/confirmation and server draft autosave from merged PRs #25, #39, #65, #86
 and #106 are reused. The all-empty optional-fields compatibility and interrupted
 two-reference **server draft** acceptance checks remain open for #134.
+
+## Offline compatibility recordings, 2026-12-09 (#6)
+
+`evals/breakdown/compatibility.json` holds 29 synthetic **authored** recordings,
+none of them provider output. Each carries its own labels and the verdict the
+evaluator must reach. `script/evaluate-breakdown.ts` reports them under
+`compatibility` and exits non-zero on any mismatch. The seven-case summary
+above is unchanged.
+
+| Group | Cases | What they pin |
+| --- | --- | --- |
+| Units (9) | centimetre, millimetre and feet briefs converted to metres | A unit error that exceeds a fixed venue is refused (502, nothing drafted). A unit error that fits the space is accepted by the validator and the route, and is detected **only** by authored labels. This covers centimetres without a venue, one axis off by ten in bounds, and millimetres divided by 10 000. Canonical metres are stored as returned. |
+| Venue (8) | absent, flagged missing, no place or objects, conflicting, partial, zero, negative or string dimensions | With no venue, bounds are derived from the rows. Rows returned alongside `missing` give 422 `Brief is missing: …`, and nothing is drafted. An object wider than the fixed venue is refused, not shrunk. Malformed venue input gives 400 before any row is written or any model call is made. |
+| Output (12) | empty, whitespace, truncated mid-string or after a row, Markdown fence, trailing prose, concatenated, double-encoded, top-level array, provider envelope, null, missing `rows` | Each one gives 502 with the row stored `failed`, `rows='[]'`, an error message and no scene. Fences and prose are not stripped. |
+
+`worker/test/breakdown-compatibility.test.ts` replays every recording through
+`POST /api/breakdowns`. Strings go through the production
+`decodeBreakdownResponse`, and model calls are counted.
+
+**Retry without spend.** A failed run is never re-run or charged by itself.
+- A too-short brief fails before the model call, and retrying it still makes no call.
+- An interrupted provider (`AbortError`) gives 503, then truncated output gives 502, then a retry with a valid recording drafts. That is three calls, one per explicit retry, and `quoted_credits` stays at one run's quote (1).
+- Of two simultaneous retries, exactly one reaches the model; the other gets 409.
+- A stalled `working` run is recovered to `failed` on read without a model call.
+
+A mutation check confirmed these tests catch a disabled fixed-bounds check and a
+fence-stripping decoder.
+
+**Reproduce (no network, no AI binding):**
+```bash
+node --import tsx script/evaluate-breakdown.ts
+npx vitest run worker/test/breakdown-compatibility.test.ts worker/test/breakdown-oracle.test.ts worker/test/breakdown-evaluation.test.ts
+```
+
+**Still an owner decision, not changed here:**
+- the replacement text model;
+- the deployed AI binding and target environment;
+- vision-register confirmation, provider activation and any quote change.
+
+`BREAKDOWN_MODEL`, the prices and the provider register are untouched. Authored
+recordings show how the validator and routes behave. They say nothing about how
+often a real model makes unit errors, or how it reads venues.
