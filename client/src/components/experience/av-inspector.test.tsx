@@ -153,3 +153,27 @@ it('shows a measured fit from independent hand values and removes it when the me
   fireEvent.click(screen.getByRole('button', { name: 'Discard AV changes' }));
   measuredFit();
 });
+it('keeps a removed journey zone/route visible as a stale AV reference instead of "no zone" or None (#136)', () => {
+  const seed = avScene(), setup = avSetup(seed, false);
+  const plan = seed.settings['lens-experience'] as { zones: { id: string; name: string }[] };
+  plan.zones = [{ ...structuredClone(savedZone), id: 'zone-entry', name: 'Arrival hall' }] as never;
+  setup.zoneId = 'zone-removed'; setup.routeId = 'route-removed'; seed.settings['lens-av'] = setup;
+  const before = structuredClone(setup);
+  function Harness() {
+    return <AvInspector scene={seed} selected={[]} onSelect={() => {}} disabled={false} onEdit={() => {}}
+      journey={{ routeId: null, stopId: null, zoneId: 'zone-entry', segmentId: null }} />;
+  }
+  render(<Harness />); fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  const context = screen.getByRole('region', { name: 'Journey AV context' }).textContent!;
+  expect(context).toContain('Selected journey zone: Arrival hall');
+  expect(context).toContain('belong to a missing zone (zone-removed); its evidence is not moved to another zone');
+  expect(context).not.toContain('no zone');
+  const zone = screen.getByLabelText('AV zone') as HTMLSelectElement, route = screen.getByLabelText('AV route') as HTMLSelectElement;
+  expect(zone.value).toBe('zone-removed'); expect(zone.selectedOptions[0].textContent).toBe('Missing zone · zone-removed'); expect(zone.selectedOptions[0].disabled).toBe(true);
+  expect(route.value).toBe('route-removed'); expect(route.selectedOptions[0].textContent).toBe('Missing route · route-removed');
+  const questions = within(screen.getByRole('list', { name: 'Unresolved AV questions' })).getAllByRole('listitem').map(li => li.textContent);
+  expect(questions).toEqual(expect.arrayContaining(['Selected zone is missing', 'Selected route is missing']));
+  expect(screen.getByRole('status').textContent).toBe('AV setup saved');
+  expect(seed.settings['lens-av']).toEqual(before);
+});
+const savedZone = { kind: 'experience', outline: [{ x: -7, z: -3 }, { x: -5, z: -3 }, { x: -5, z: -1 }, { x: -7, z: -1 }], objectIds: [], notes: '' };
