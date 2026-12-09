@@ -71,9 +71,12 @@ it('creates an opt-in preset and a route with stable point/segment IDs and edita
     expect(route.segmentIds).toHaveLength(1);
     expect(new Set([route.id, ...route.waypointIds!, ...route.segmentIds!]).size).toBe(4);
     expect(route.zoneIds).toEqual([read().zones[0].id]);
+    expect(route.stopIds).toHaveLength(1);
     fireEvent.change(screen.getByLabelText('Route 1 append zone'), { target: { value: read().zones[0].id } });
     await waitFor(() => expect(read().routes[0].zoneIds).toEqual([route.zoneIds![0], route.zoneIds![0]]));
     expect(read().routes[0].segmentIds).toEqual(route.segmentIds);
+    expect(read().routes[0].stopIds[0]).toBe(route.stopIds[0]);
+    expect(new Set(read().routes[0].stopIds).size).toBe(2);
     expect(calls).toHaveLength(4);
 });
 it('refuses stale undo after another scene revision and retains a failed draft for retry', async () => {
@@ -133,4 +136,13 @@ it('does not silently recreate a route removed by another editor while its draft
   await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('changed while drawing'));
   expect(h.calls).toHaveLength(0);expect(h.read().routes).toEqual([]);
   expect(screen.getByLabelText('Planning draft')).not.toBeNull();
+});
+
+it('reorders the paired stop identities and distinguishes repeated visits to the same zone',async()=>{
+  const h=mount(),route=structuredClone(h.read().routes[0]);
+  fireEvent.click(screen.getByRole('button',{name:'Move Visitor journey zone 3 earlier'}));
+  await waitFor(()=>expect(h.read().routes[0].stopIds).toEqual([route.stopIds[0],route.stopIds[2],route.stopIds[1]]));
+  expect(h.read().routes[0].zoneIds).toEqual([route.zoneIds[0],route.zoneIds[2],route.zoneIds[1]]);
+  expect(h.read().routes[0].waypointIds).toEqual(route.waypointIds);
+  expect(h.read().routes[0].segmentIds).toEqual(route.segmentIds);
 });

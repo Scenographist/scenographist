@@ -19,7 +19,7 @@ export const experiencePlanSchema=z.object({
   venue:polygon.optional(),
   zones:z.array(z.object({id,name:text,kind:z.enum(['experience','exhibitor','booth','dwell','interaction','sound']),outline:polygon,objectIds:z.array(sceneObjectId).max(500),notes:z.string().max(2000)}).strict()).max(100),
   routes:z.array(z.object({id,name:text,points:z.array(point).min(2).max(200),targetWidthM:z.number().finite().positive().max(100),assumedSpeedMps:z.number().finite().positive().max(20).nullable(),
-    waypointIds:z.array(id).min(2).max(200).optional(),segmentIds:z.array(id).min(1).max(199).optional(),zoneIds:z.array(id).max(200).optional(),
+    waypointIds:z.array(id).min(2).max(200).optional(),segmentIds:z.array(id).min(1).max(199).optional(),zoneIds:z.array(id).max(200).optional(),stopIds:z.array(id).max(200).optional(),
   }).strict()).max(50),
   pointsOfInterest:z.array(z.object({id,name:text,position:point,zoneId:id.nullable(),objectId:sceneObjectId.nullable(),kind:z.enum(['arrival','interaction','display','exit']),assumedDwellSeconds:duration}).strict()).max(200),
   equipment:z.array(z.object({id,objectId:sceneObjectId,zoneId:id.nullable(),kind:z.enum(['graphics','projection','led-screen','audio','av','installation']),ratedWatts:z.number().finite().nonnegative().max(1000000).nullable(),powerSource:z.enum(['manufacturer','owner-estimate','unknown']),notes:z.string().max(2000)}).strict()).max(500),
@@ -35,7 +35,8 @@ export function validateExperiencePlan(raw:unknown,scene:Pick<Scene,'objects'|'b
   for(const route of plan.routes) {
     if(route.waypointIds && route.waypointIds.length!==route.points.length)throw new Error('Every waypoint needs a stable ID');
     if(route.segmentIds && route.segmentIds.length!==route.points.length-1)throw new Error('Every route segment needs a stable ID');
-    for(const key of [...route.waypointIds??[],...route.segmentIds??[]]) {
+    if(route.stopIds && route.stopIds.length!==(route.zoneIds?.length??0))throw new Error('Every ordered zone visit needs a stable stop ID');
+    for(const key of [...route.waypointIds??[],...route.segmentIds??[],...route.stopIds??[]]) {
       if(allIds.has(key))throw new Error(`Duplicate planning ID: ${key}`);allIds.add(key);
     }
     for(const zoneId of route.zoneIds??[])if(!zones.has(zoneId))throw new Error(`Missing route zone: ${zoneId}`);

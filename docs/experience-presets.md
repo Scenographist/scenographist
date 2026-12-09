@@ -17,8 +17,10 @@ same serialized shape. The registered **saved** schema additionally requires:
 - Each route's `waypointIds`: one stable key for each `points` entry.
 - `segmentIds`: one stable key for each consecutive pair of points.
 - `zoneIds`: explicit ordered references to zones. Repeated visits are allowed.
+- `stopIds`: one stable visit key per zoneIds entry. A repeated zone visit has
+  its own identity, independent of route geometry and its changing display index.
 
-Entity, waypoint and segment keys are unique across the plan. References must
+Entity, waypoint, segment and stop keys are unique across the plan. References must
 exist. IDs are opaque and preserve Unicode/whitespace; names are not identity.
 All coordinates are finite metres in the scene's centred X/Z frame, Y up. Existing
 portable limits (100 zones, 50 routes, 200 points per route and 1 MB scene size)
@@ -28,7 +30,7 @@ so an offending route can be saved, reopened and corrected.
 `shared/lens/experience/saved.ts` exports the concrete `SavedExperiencePlan` type
 (venue and all route ID arrays required), `EXPERIENCE_KEY`, `savedExperienceSchema`,
 `experienceOf(scene)`, `newExperience(scene, profile)`, `experienceOp(plan|null)`,
-`validateSavedExperience` and `routeVenueViolations`. The latter returns
+`validateSavedExperience`, `reorderExperienceStops` and `routeVenueViolations`. The latter returns
 `{routeId, segmentId, segmentIndex}` and uses shared `segmentZones` interval
 geometry, including concave boundaries whose endpoints alone would pass.
 
@@ -46,7 +48,11 @@ labelled X/Z inputs, then Finish. Drafts are local until Finish; Cancel/Escape
 discards them. Primitive shortcuts cancel a planning draft rather than activating
 two tools. Saved zone/route redraws preserve their entity keys; route redraws retain
 existing waypoint/segment slots and create keys only for added slots. Ordered
-zone references are independent of polygon edits and point geometry. New routes
+zone references are independent of polygon edits and point geometry. Stop IDs and their paired
+zone IDs move together; appending a revisit creates a new stop ID. The pure
+`reorderExperienceStops(plan, routeId, orderedStopIds)` helper requires a complete
+permutation, preserves each stop/zone pair and leaves source data and geometry
+unchanged. New routes
 start with the displayed zone order, which can be reordered or appended to.
 
 Undo/redo stores up to 20 accepted **planning** edits in this mounted editing
@@ -69,7 +75,7 @@ capacity, electrical or structural approval.
 ## Exports and remaining packs
 
 Only enabled preset scenes add `experience/plan.json` to existing package kinds.
-It contains the exact saved plan, including ordered zone/waypoint/segment keys.
+It contains the exact saved plan, including ordered zone/stop/waypoint/segment keys.
 The portable handoff's layout JSON also retains those fields. An absent preset
 adds neither a file nor a target to existing package manifests.
 

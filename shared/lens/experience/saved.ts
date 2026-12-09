@@ -12,11 +12,14 @@ export const savedExperienceSchema = experiencePlanSchema.extend({
         waypointIds:portableRoute.shape.waypointIds.unwrap(),
         segmentIds:portableRoute.shape.segmentIds.unwrap(),
         zoneIds:portableRoute.shape.zoneIds.unwrap(),
+        stopIds:portableRoute.shape.stopIds.unwrap(),
     })).max(50),
 }).superRefine((plan, ctx) => {
     plan.routes.forEach((route, i) => {
         if (route.waypointIds?.length !== route.points.length || route.segmentIds?.length !== route.points.length - 1 || !route.zoneIds)
             ctx.addIssue({ code: 'custom', message: 'Saved routes need waypointIds, segmentIds and ordered zoneIds', path: ['routes', i] });
+        if(route.stopIds.length!==route.zoneIds.length)
+            ctx.addIssue({code:'custom',message:'Every ordered visit needs a stable stop ID',path:['routes',i,'stopIds']});
     });
 });
 export type SavedExperiencePlan=z.infer<typeof savedExperienceSchema>;
@@ -30,6 +33,14 @@ export function newExperience(scene: Pick<Scene, 'bounds'>, profile: ExperienceP
 }
 export function experienceOp(plan: ExperiencePlan | null): SceneOp {
     return { type: 'set scene setting', key: EXPERIENCE_KEY, value: plan };
+}
+/** Permute visits by identity, retaining the zone paired with each revisit. */
+export function reorderExperienceStops(plan:SavedExperiencePlan,routeId:string,order:string[]):SavedExperiencePlan {
+    const next=structuredClone(plan),route=next.routes.find(route=>route.id===routeId);
+    if(!route||order.length!==route.stopIds.length||new Set(order).size!==order.length)throw new Error('Invalid stop ordering');
+    const zones=new Map(route.stopIds.map((id,i)=>[id,route.zoneIds[i]]));
+    if(order.some(id=>!zones.has(id)))throw new Error('Invalid stop ordering');
+    route.stopIds=[...order];route.zoneIds=order.map(id=>zones.get(id)!);return next;
 }
 /** Concave containment uses the same interval geometry as exhibition analysis. */
 export function routeVenueViolations(plan: ExperiencePlan) {

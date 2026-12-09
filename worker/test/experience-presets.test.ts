@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:test';
 import { sceneSchema, applyOps, sceneContent, type Scene } from '../../shared/scene';
-import { experienceOf, experienceOp, routeVenueViolations, validateSavedExperience } from '../../shared/lens/experience/saved';
+import { experienceOf, experienceOp, reorderExperienceStops,routeVenueViolations, validateSavedExperience } from '../../shared/lens/experience/saved';
 import { savedPreset } from '../../tests/fixtures/experience/saved-preset';
 import { experienceHandoff } from '../../shared/lens/experience/handoff';
 import { createScene, getScene, edit } from './scene-fixtures';
@@ -55,6 +55,9 @@ it('rejects malformed identities/references/bounds atomically and protects stale
         (p: typeof plan) => { p.routes[0].waypointIds![1] = 'arrival'; },
         (p: typeof plan) => { p.routes[0].zoneIds = ['foreign-zone']; },
         (p: typeof plan) => { Reflect.deleteProperty(p.routes[0],'segmentIds'); },
+        (p: typeof plan) => { Reflect.deleteProperty(p.routes[0],'stopIds'); },
+        (p: typeof plan) => { p.routes[0].stopIds=['only-one']; },
+        (p: typeof plan) => { p.routes[0].stopIds[1]=p.routes[0].waypointIds[0]; },
         (p: typeof plan) => { p.venue![0].x = 1000; },
         (p: typeof plan) => { p.zones[1].id = 'zone-entry'; },
     ]) {
@@ -80,7 +83,19 @@ it('exports precisely the saved ordered references and preserves the portable ha
     const portable = JSON.parse(experienceHandoff(plan, saved)['exhibition-layout.json']);
     expect(portable.routes[0].zoneIds).toEqual(plan.routes[0].zoneIds);
     expect(portable.routes[0].segmentIds).toEqual(plan.routes[0].segmentIds);
+    expect(portable.routes[0].stopIds).toEqual(plan.routes[0].stopIds);
     expect(portable.venue).toEqual(plan.venue);
+});
+it('permutes repeated zone visits by stable stop identity without changing geometry or source data',()=>{
+    const plan=savedPreset(scene),before=JSON.stringify(plan);
+    const next=reorderExperienceStops(plan,'route-journey',['stop-return','stop-arrival','stop-immersive']);
+    expect(next.routes[0].zoneIds).toEqual(['zone-entry','zone-entry','zone-immersive-exit']);
+    expect(next.routes[0].stopIds).toEqual(['stop-return','stop-arrival','stop-immersive']);
+    expect(next.routes[0].waypointIds).toEqual(plan.routes[0].waypointIds);
+    expect(next.routes[0].segmentIds).toEqual(plan.routes[0].segmentIds);
+    expect(JSON.stringify(plan)).toBe(before);
+    for(const order of [['stop-arrival'],['stop-arrival','stop-arrival','stop-return'],['stop-arrival','stop-immersive','foreign']])
+        expect(()=>reorderExperienceStops(plan,'route-journey',order)).toThrow('Invalid stop ordering');
 });
 it('never defaults, changes disciplines or rewrites an existing scene when registered', async () => {
     const bytes = JSON.stringify(scene), opened = sceneSchema.parse(JSON.parse(bytes));

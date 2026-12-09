@@ -8,6 +8,6 @@ export function savedPreset(scene: Pick<Scene, 'bounds'>) {
         { id: 'zone-entry', name: 'Entry', kind: 'experience', outline: [{ x: -7, z: -3 }, { x: -5, z: -3 }, { x: -5, z: -1 }, { x: -7, z: -1 }], objectIds: [], notes: 'Authored arrival' },
         { id: 'zone-immersive-exit', name: 'Immersive room / Exit', kind: 'experience', outline: [{ x: 5, z: -3 }, { x: 7, z: -3 }, { x: 7, z: -1 }, { x: 5, z: -1 }], objectIds: [], notes: 'Dwell intent is unspecified' },
     ];
-    plan.routes = [{ id: 'route-journey', name: 'Visitor journey', points: [{ x: -6, z: -2 }, { x: -4, z: 2 }, { x: 4, z: 2 }, { x: 6, z: -2 }], waypointIds: ['arrival', 'west', 'east', 'exit'], segmentIds: ['approach', 'across-notch', 'departure'], zoneIds: ['zone-entry', 'zone-immersive-exit', 'zone-entry'], targetWidthM: 1, assumedSpeedMps: null }];
+    plan.routes = [{ id: 'route-journey', name: 'Visitor journey', points: [{ x: -6, z: -2 }, { x: -4, z: 2 }, { x: 4, z: 2 }, { x: 6, z: -2 }], waypointIds: ['arrival', 'west', 'east', 'exit'], segmentIds: ['approach', 'across-notch', 'departure'], zoneIds: ['zone-entry', 'zone-immersive-exit', 'zone-entry'], stopIds:['stop-arrival','stop-immersive','stop-return'],targetWidthM: 1, assumedSpeedMps: null }];
     return plan;
 }

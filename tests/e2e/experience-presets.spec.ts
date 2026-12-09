@@ -51,6 +51,7 @@ test('draws and reloads saved zones and ordered routes; preserves IDs through un
   const saved=await plan(),route=saved.routes[0];
   expect(saved.zones).toHaveLength(2);expect(route.zoneIds).toEqual(saved.zones.map(z=>z.id));
   expect(route.waypointIds).toHaveLength(4);expect(route.segmentIds).toHaveLength(3);
+  expect(route.stopIds).toHaveLength(2);expect(new Set(route.stopIds).size).toBe(2);
   expect(route.points).toEqual([{x:-6,z:-2},{x:-4,z:2},{x:4,z:2},{x:6,z:-2}]);
   await expect(page.getByRole('status').filter({hasText:`segment ${route.segmentIds![1]}`})).toBeVisible();
   const takeResponse=await api.post(`/api/scenes/${initial.id}/takes`,{data:{name:'Authored journey'}});
@@ -69,6 +70,7 @@ test('draws and reloads saved zones and ordered routes; preserves IDs through un
   await page.getByRole('button',{name:'Move Visitor journey zone 2 earlier',exact:true}).click();
   await expect.poll(async()=>(await plan()).routes[0].zoneIds).toEqual([...route.zoneIds!].reverse());
   expect((await plan()).routes[0].segmentIds).toEqual(route.segmentIds);
+  expect((await plan()).routes[0].stopIds).toEqual([...route.stopIds!].reverse());
   expect((await api.post(`/api/takes/${take.id}/restore`,{data:{}})).status()).toBe(200);
   await expect.poll(async()=>await plan()).toEqual(saved);
   const created=await api.post(`/api/scenes/${initial.id}/exports`,{data:{kind:'stage'}});

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Scene } from '@shared/scene';
 import type { ExperiencePlan } from '@shared/lens/experience/schema';
-import { experienceOf, experienceOp, newExperience, routeVenueViolations, validateSavedExperience } from '@shared/lens/experience/saved';
+import { experienceOf, experienceOp, newExperience, reorderExperienceStops, routeVenueViolations, validateSavedExperience } from '@shared/lens/experience/saved';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/queryClient';
 import { viewportBridge } from '@/components/studio/viewport-bridge';
@@ -112,7 +112,7 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
                 existing.waypointIds=draft.points.map((_,i)=>existing.waypointIds?.[i]??id());
                 existing.segmentIds=draft.points.slice(1).map((_,i)=>existing.segmentIds?.[i]??id());
                 existing.targetWidthM=Number(width);
-            } else next.routes.push({ id: id(), name: name.trim() || `Route ${next.routes.length + 1}`, points: draft.points, waypointIds: draft.points.map(id), segmentIds: draft.points.slice(1).map(id), zoneIds: next.zones.map(zone => zone.id), targetWidthM: Number(width), assumedSpeedMps: null });
+            } else next.routes.push({ id: id(), name: name.trim() || `Route ${next.routes.length + 1}`, points: draft.points, waypointIds: draft.points.map(id), segmentIds: draft.points.slice(1).map(id), zoneIds: next.zones.map(zone => zone.id),stopIds:next.zones.map(id), targetWidthM: Number(width), assumedSpeedMps: null });
         }
         void save(next);
     };
@@ -183,16 +183,16 @@ export function useExperienceTools(scene: Scene, disabled: boolean) {
         <div aria-label="Saved routes" className="space-y-2">{plan.routes.map(route => <div key={route.id} className="border p-2">
           <p>{route.name} · {route.points.length} waypoints</p>
           <Button size="sm" variant="ghost" disabled={blocked} onClick={()=>start('route',undefined,route.id)}>Edit {route.name} path</Button>
-          <ol aria-label={`${route.name} ordered zones`}>{route.zoneIds?.map((zoneId, index) => <li key={`${index}-${zoneId}`}>
+          <ol aria-label={`${route.name} ordered zones`}>{route.zoneIds?.map((zoneId, index) => <li key={route.stopIds[index]} data-stop-id={route.stopIds[index]}>
             {index + 1}. {plan.zones.find(zone => zone.id === zoneId)?.name} <span className="text-muted-foreground">{zoneId}</span>
             <Button size="sm" variant="ghost" aria-label={`Move ${route.name} zone ${index + 1} earlier`} disabled={blocked || index === 0} onClick={() => {
-                        const next = copy(plan), ids = next.routes.find(r => r.id === route.id)!.zoneIds!;
-                        [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
-                        void save(next);
+                        const stops=[...route.stopIds];
+                        [stops[index-1],stops[index]]=[stops[index],stops[index-1]];
+                        void save(reorderExperienceStops(plan,route.id,stops));
                     }}>↑</Button>
           </li>)}</ol>
           <label>Append zone <select className={field} aria-label={`${route.name} append zone`} value="" disabled={blocked} onChange={e => { if (!e.target.value)
-                return; const next = copy(plan); next.routes.find(r => r.id === route.id)!.zoneIds!.push(e.target.value); void save(next); }}><option value="">Choose…</option>{plan.zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}</select></label>
+                return; const next = copy(plan),target=next.routes.find(r => r.id === route.id)!;target.zoneIds.push(e.target.value);target.stopIds.push(crypto.randomUUID());void save(next); }}><option value="">Choose…</option>{plan.zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}</select></label>
         </div>)}</div>
         {routeVenueViolations(plan).map(v => <p key={`${v.routeId}-${v.segmentId}`} role="status">Outside venue: route {v.routeId}, segment {v.segmentId}.</p>)}
         {!plan.zones.length && !draft && <p role="status">No zones yet. Draw a zone in Plan to begin.</p>}
