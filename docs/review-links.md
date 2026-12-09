@@ -104,9 +104,54 @@ Handoff join key (S02's installer sheet, `visitorRouteCsv`): `(sourceTake.id,
 stopId)` names the row the comment was made against, and `(latestTake.id,
 stopId)` names the current row. A removed stop has no current row.
 
-Still open for #138: the reviewer interaction itself, moving the viewport and
-focus to the stop in the source and revised takes. It waits on owner sign-off
-of the #149 Review and installation frames (`149.RI.*.revised-stop`).
+### Walkthrough and comparison (#138)
+
+A saved journey adds a numbered walkthrough. Arrow/number commands select a
+stable stop ID; the viewport shows a calculated overview of its zone polygon.
+This is not an eye-level waypoint, a verified sightline or a crowd/safety result.
+Selection also uses a textual label, current-step state and a dashed zone edge.
+Camera viewpoints remain available separately; scenes without a plan retain
+existing viewpoint navigation.
+
+**Compare a revised take** accepts an existing owner-issued review URL for a
+different saved take of the same scene. It uses that link's ordinary anonymous
+snapshot/asset endpoints, password grant and authenticated WebSocket lease.
+An old pinned link does not publish future takes automatically. No new take-ID
+lookup endpoint, sharing permission, migration or token persistence is added.
+The owner must give the reviewer the revised link; a revoked/expired/incorrect
+link cannot authorize comparison.
+
+The source thread collection remains authoritative. Its IDs, source take,
+number, resolution and replies are not copied or rewritten. Comparison matches
+by stable stop ID and explicitly labels the source and compared numbering;
+revisits remain distinct. Missing stops report absence rather than selecting the
+visit now occupying their old number. Source writes/decisions are disabled
+while comparing; returning to source restores the selected stop and focus.
+Existing unsent source forms stay mounted. Reopen remains the existing #161 UI
+and thread contract, unchanged by this feature.
+
+Both capabilities retain their original lifetime. Revoking/expiring the source
+removes the whole review, including the revised snapshot. Revoking/expiring the
+comparison removes its snapshot and returns to the still-authorized source.
+Password grants belong to their own link. Cancelled/superseded requests cannot
+restore a late snapshot. Private #149 owner design sign-off and physical-phone
+acceptance remain separate from Chromium/axe; device evidence belongs to #147.
+
+Regression commands:
+
+```sh
+npm run check
+npm run test:client -- client/src/components/review --maxWorkers=1
+npm run test:worker -- worker/test/review.test.ts worker/test/review-stops.test.ts worker/test/review-stop-sheet.test.ts --maxWorkers=2
+SCENOGRAPHIST_E2E_PORT=50640 npx playwright test tests/e2e/review-journey.spec.ts tests/e2e/review-expiry.spec.ts --max-failures=1
+```
+
+The three-stop fixture is the existing saved preset: a source comment at
+`stop-immersive` (stop two), a revised take keeping stop two at desktop width, and another reordering it
+to stop three at phone width, both moving its zone. Tests preserve the original thread and frozen snapshot, verify native
+viewport movement/inputs and both already-open phone capabilities, and run
+whole-page default axe at 1440×900 and 390×844. Screens/traces stay private;
+software rendering and emulated widths are not real-phone evidence.
 
 ## Stops
 
