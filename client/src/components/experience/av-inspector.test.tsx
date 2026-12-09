@@ -6,6 +6,7 @@ import { applyOps, type Scene, type SceneOp } from '@shared/scene';
 import { avScene, avSetup } from '../../../../tests/fixtures/experience/av';
 import { avOf, avOp } from '@shared/lens/experience/av-scene';
 import { AvInspector } from './av-inspector';
+import type { RefusedEdit } from '@/hooks/use-scene';
 afterEach(cleanup);
 function mount(seed = avScene(), disabled = false) {
   let current = seed; const calls = vi.fn();
@@ -79,4 +80,23 @@ it('downgrades an edited measured ratio instead of retaining its old measurement
   expect(screen.getByTestId('av-throwDistanceMinM').textContent).toContain('assumed');
   fireEvent.click(screen.getByRole('button', { name: 'Save AV setup' }));
   expect(avOf(read())!.input.lensThrowRatio).toMatchObject({ state: 'assumed', source: 'estimate', value: { min: 1.6, max: 2 } });
+});
+it('does not acknowledge an optimistic write and retains the draft after refusal', async () => {
+  const seed = avScene(); let refuse!: () => void;
+  function Harness() {
+    const [scene, setScene] = useState(seed), [pending, setPending] = useState(false), [refused, setRefused] = useState<RefusedEdit | null>(null);
+    return <AvInspector scene={scene} selected={[]} onSelect={vi.fn()} disabled={pending} refused={refused} onEdit={ops => {
+      setPending(true); setScene(applyOps(seed, ops));
+      refuse = () => { setScene(seed); setRefused({ ops, message: 'Recorded AV write refusal', time: new Date().toISOString() }); setPending(false); };
+    }} />;
+  }
+  render(<Harness />); fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save AV setup' }));
+  expect(screen.getByRole('status').textContent).toBe('Saving AV setup…');
+  act(() => refuse());
+  expect((await screen.findByRole('alert')).textContent).toContain('Recorded AV write refusal');
+  expect((screen.getByLabelText('Screen object') as HTMLSelectElement).value).toBe('screen');
+  expect(screen.getByRole('status').textContent).toBe('AV changes are not saved');
+  expect(screen.getByRole('button', { name: 'Save AV setup' })).toHaveProperty('disabled', false);
 });
