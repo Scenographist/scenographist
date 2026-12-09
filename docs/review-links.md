@@ -119,3 +119,39 @@ picked.
 ### Share-sheet feedback
 
 Copy feedback is based on clipboard success. A denied/unavailable clipboard leaves the created URL selectable and does not claim it was copied. Take and link query errors expose Retry; link creation waits for the take list. Revoke errors are visible and do not silently remove the link.
+
+## Thread state contract for #161 and #138
+
+Resolve and reopen mutate the existing root thread; they do not create a new
+thread, pin, reply or take. Both accept an empty POST body under the existing
+link-token/password-grant authenticator and strict review limiter:
+
+- `POST /api/review/:token/comments/:cid/resolve` preserves the first
+  `resolvedAt` until a reopen.
+- `POST /api/review/:token/comments/:cid/reopen` sets `resolvedAt` to `null`.
+  A later resolve records a fresh timestamp. Repeating either action is
+  idempotent with respect to thread data and still broadcasts.
+- Both return `{ threads: Thread[] }` and broadcast
+  `{ type: "comments", threads: Thread[] }` to reviewers of the same link.
+  Clients replace their thread collection with that payload; the second viewer
+  does not need to reload or poll comments to see the change.
+
+The existing `id`, `linkId`, `pinNumber`, `objectId`, local-space `anchor`,
+`authorName`, `body`, `createdAt` and `replies` remain unchanged across the cycle.
+`outOfDate` is derived against the latest saved take, independently of resolution.
+The list remains link-scoped: another link's root or a reply ID gets 404;
+view-only links get 403 before lookup. Revoked/expired links get 410 before the
+mutation; a protected link still needs its valid password grant.
+
+S08's #138 stop/revision extension can join on the same stable thread and opaque
+stop IDs; these operations update only `resolved_at`. This contract does not
+implement new stop columns, walkthrough controls or revision comparison UI.
+
+`tests/e2e/review-reopen.spec.ts` exercises the actual local D1/DO path in two
+anonymous browser contexts: keyboard resolve–reopen–resolve, live frames and
+second-viewer UI without extra comment reads/navigation, stable thread/reply
+identity and timestamps, view-only refusal, and persistence after reload. A
+390 px desktop Chromium emulation case injects one explicit synthetic 503 before
+retrying the real endpoint, verifying the failed attempt leaves data resolved
+and the named Retry is keyboard-operable. This is not physical-phone or spoken
+assistive-technology evidence.
