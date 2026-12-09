@@ -18,7 +18,7 @@ The status of each device as of 9 December 2026, when this page was written:
 
 ## Before a run
 
-- Note the build: the deployed commit SHA (shown in Settings) and the date.
+- Note the build: the deployed commit SHA (from the deployment record; the app does not display it) and the date.
 - Use the accessibility-audit scene, plus one heavy model as #147 requires.
   For #157, use a realistic venue and a deliberately large asset.
 - Make sure #137 has merged; #147 depends on its brief-to-review task. If it
