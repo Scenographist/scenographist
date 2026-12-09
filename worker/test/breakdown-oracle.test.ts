@@ -15,8 +15,15 @@ it.each(cases)("compares $domain against separately authored dimensions, quantit
 it("detects plausible wrong dimensions that fit the scene and retain a valid quotation", () => {
   const fixture = structuredClone(sample);
   fixture.response.rows[0].size.width = 4; // Brief explicitly says 3 m.
+  // The brief states "3 m wide" with an explicit unit, so the local check refuses it.
   expect(evaluateBreakdownRecording(fixture, expected.theatre)).toMatchObject({
-    structuredValid: true, acceptedByValidator: true, geometryValid: true,
+    structuredValid: true, acceptedByValidator: false, geometryValid: null,
+    unitConflicts: ['Platform width is 4 m but the brief states "3 m wide" (3 m)'],
+  });
+  // Hedged prose cannot establish the value; then only the authored labels catch it.
+  fixture.brief = fixture.brief.replace("each 3 m wide", "each about 3 m wide");
+  expect(evaluateBreakdownRecording(fixture, expected.theatre)).toMatchObject({
+    structuredValid: true, acceptedByValidator: true, geometryValid: true, unitConflicts: [],
     verifiedSources: 2, dimensionsMatchLabels: false, dimensionallyConsistent: false,
   });
 });
