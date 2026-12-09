@@ -113,3 +113,76 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
   expect(saved.objects.every((o) => after.rows.some((r) => r.element === o.role))).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('a size and quantity edit survives a reload, the Confirm summary reflects it, and ⌘/Ctrl+Enter drafts the blockout', async ({ page, context }) => {
+  test.setTimeout(150_000);
+  await fixtureOwner(context, 'breakdown-reload-shortcut');
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Reload studio', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+  const breakdownId = await seedDraft(context, project.id);
+  await page.route('**/api/breakdowns', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await route.fulfill({ status: 201, json: await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() });
+  });
+  let creates = 0;
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/breakdowns') creates++; });
+  await page.goto('/dashboard');
+  // Wait for the account's project, so the sheet keeps the draft under it.
+  await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
+  await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
+  await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
+  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
+  if (await start.isVisible().catch(() => false)) await start.click();
+  await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
+
+  // Three benches, each widened to 2.5 m.
+  await page.getByLabel('Quantity 1', { exact: true }).fill('3');
+  await page.getByLabel('Quantity 1', { exact: true }).blur();
+  const width = page.getByLabel('width 1', { exact: true });
+  await width.fill('2.5');
+  await width.press('Enter');
+  await width.blur();
+  await expect.poll(async () => ((await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()) as { rows: { quantity: number; size: { width: number } }[] }).rows[0])
+    .toMatchObject({ quantity: 3, size: { width: 2.5 } });
+
+  // A reload closes the sheet; the Dashboard's New scene reopens the saved draft.
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), `breakdown-draft:${project.id}`)).toBe(breakdownId);
+  // The Dashboard's New scene (not the header link, which opens the sheet without a project).
+  await page.getByRole('button', { name: 'New scene', exact: true }).and(page.locator(':not([data-testid="button-new-scene-header"])')).click();
+  await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('3');
+  expect(Number.parseFloat(await page.getByLabel('width 1', { exact: true }).inputValue())).toBeCloseTo(2.5, 3);
+  await expect(page.getByText('4 elements', { exact: true })).toBeVisible();
+  expect(creates).toBe(1);
+
+  await page.getByRole('button', { name: 'Review confirmation' }).click();
+  await expect(page.getByText('4 elements · footprint 10.0 m × 8.0 m · height 4.0 m', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('confirm-type-counts')).toHaveText('4 prop');
+  // No click: the registered shortcut confirms.
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(page).toHaveURL(/\/studio\//);
+  const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
+  const scene = await (await context.request.get(`/api/scenes/${sceneId}`)).json() as Scene;
+  expect(scene.objects.map((o) => [o.name, o.size.width])).toEqual([['Bench 1', 2.5], ['Bench 2', 2.5], ['Bench 3', 2.5], ['Lectern', 0.6]]);
+  expect(((await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()) as { status: string; sceneId: string })).toMatchObject({ status: 'confirmed', sceneId });
+  expect(creates).toBe(1);
+});
+
+test('the header New scene opens the sheet on its Brief step from the Dashboard, Studio and /projects/new', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await fixtureOwner(context, 'header-new-scene');
+  const dialog = page.getByRole('dialog', { name: 'New scene' });
+  const brief = dialog.getByLabel('Design brief or script page');
+  await page.goto('/dashboard');
+  await expect(page.getByRole('heading', { name: 'Scenes' })).toBeVisible();
+  await page.getByTestId('button-new-scene-header').click();
+  await expect(brief).toBeVisible();
+  // #6: the relocated whole-scene controls and the no-model empty scene are on the Brief step.
+  await expect(dialog.getByText('Advanced · whole-scene parameters')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Create empty scene' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto('/projects/new');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(brief).toBeVisible();
+});
