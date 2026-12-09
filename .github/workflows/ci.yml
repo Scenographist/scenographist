@@ -124,6 +124,37 @@ jobs:
           path: export-fixtures/
           retention-days: 7
 
+  # Receiving-tool readback (#148): Blender imports the actual Engine glTF,
+  # Previs USD and Stage DXF with default importer options, and every vertex
+  # is compared with the source scene. Two named versions cover the formats:
+  # Ubuntu 24.04's Blender 4.0.2 (glTF, DXF; built without USD) and the
+  # official Blender 5.3.1 bpy build (glTF, USD; no bundled DXF importer).
+  receiving-blender:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/export-fixtures.ts export-fixtures
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/receiving/requirements.txt
+      - run: bash scripts/receiving/run.sh export-fixtures receiving
+      # #144: BlenderDMX 2.3.2 (owner-approved MVR receiver) imports the oriented rigs.
+      - run: bash scripts/receiving/run_blenderdmx.sh receiving/blenderdmx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receiving-blender
+          path: receiving/
+          retention-days: 14
+
   sam3d-cpu:
     runs-on: ubuntu-latest
     steps:
