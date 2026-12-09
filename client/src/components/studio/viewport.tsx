@@ -100,6 +100,8 @@ interface Props {
   /** Blockout tool: dragging in plan draws this kind's footprint. */
   drawKind?: string | null;
   onDraw?: (draw: PlanDraw) => void;
+  /** Opt-in preset polygon/route authoring on the existing ground plane. */
+  onPlanPoint?: (point: {x:number;z:number}) => void;
   /** Structure locked: no transform gizmos. */
   transformLocked?: boolean;
   extras?: ViewportExtras;
@@ -129,6 +131,7 @@ export function Viewport({
   view = "perspective",
   drawKind = null,
   onDraw,
+  onPlanPoint,
   transformLocked = false,
   extras,
   cameraPose,
@@ -156,9 +159,9 @@ export function Viewport({
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
     baseFov = useRef(45),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
@@ -671,8 +674,10 @@ export function Viewport({
     preview.visible = indicator.visible = false;
     world.add(preview, indicator);
     const canDraw = plan && !!drawKind && !readOnly && !disabled;
+    const canPlan = plan && !!onPlanPoint && !readOnly && !disabled;
     const onDown = (e: PointerEvent) => {
       down = { x: e.clientX, y: e.clientY };
+      if (canPlan && e.button === 0) {orbit.enabled=false;return;}
       if (!canDraw || e.button !== 0) return;
       const p = ground(e);
       if (!p) return;
@@ -705,6 +710,13 @@ export function Viewport({
       });
     };
     const onUp = (e: PointerEvent) => {
+      if(canPlan) {
+        orbit.enabled=!cameraPose;
+        if(e.button===0&&down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<=4) {
+          const p=ground(e);if(p){const end=snapPoint(p);latest.current.onPlanPoint?.({x:end.x,z:end.z});}
+        }
+        down=undefined;return;
+      }
       if (canDraw && start) {
         const p = ground(e);
         const from = start;
@@ -783,6 +795,7 @@ export function Viewport({
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
     const onDouble = (e: MouseEvent) => {
+      if(canPlan)return;
       if (!latest.current.onDoubleSelect) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(
@@ -1006,6 +1019,7 @@ export function Viewport({
     disabled,
     view,
     drawKind,
+    !!onPlanPoint,
     transformLocked,
     extras,
     cameraPose ? JSON.stringify(cameraPose) : "",

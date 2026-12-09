@@ -91,7 +91,7 @@ export function analyzeExhibition(
   checkAnalysisScene(scene);
   const plan = validateExperiencePlan(raw, scene);
   const { width, depth } = scene.bounds;
-  const venue = options.venue ?? [
+  const venue = options.venue ?? plan.venue ?? [
     { x: -width / 2, z: -depth / 2 },
     { x: width / 2, z: -depth / 2 },
     { x: width / 2, z: depth / 2 },

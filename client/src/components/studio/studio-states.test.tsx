@@ -8,6 +8,7 @@ import { useStudioShortcuts, focusOwnsKeys } from "./studio-shortcuts";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { serverReason } from "@/hooks/use-scene";
 import { BlockoutWorkspace } from "./blockout";
+import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 
 // The plan viewport needs WebGL; a stand-in records what Blockout hands it.
 const viewports: { extras?: ViewportExtras; onDraw?: (draw: PlanDraw) => void; view?: string }[] = [];
@@ -101,6 +102,7 @@ it("notes a scene with nothing dressed and hides once one object is dressed", ()
 });
 
 const workspace = (props: Partial<Parameters<typeof BlockoutWorkspace>[0]> = {}) => (
+  <QueryClientProvider client={new QueryClient()}>
   <BlockoutWorkspace
     scene={scene([])}
     selected={[]}
@@ -112,6 +114,7 @@ const workspace = (props: Partial<Parameters<typeof BlockoutWorkspace>[0]> = {})
     onDress={vi.fn()}
     {...props}
   />
+  </QueryClientProvider>
 );
 
 it("guides an empty blockout to the Platform, Wall and Volume tools", () => {

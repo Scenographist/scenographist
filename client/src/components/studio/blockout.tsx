@@ -4,7 +4,7 @@
  * footprint area, tallest point, element count and the Structure locked switch.
  * Nothing here calls a model or spends credits.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import {
   blockoutKinds,
@@ -32,6 +32,7 @@ import { registerShortcut } from "@/lib/shortcuts";
 import { formatArea, formatLength } from "@/lib/units";
 import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
+import {useExperienceTools} from '@/components/experience/experience-tools';
 
 const toolKeys: Record<BlockoutKind, string> = {
   wall: "shift+w",
@@ -141,6 +142,9 @@ export function BlockoutWorkspace({
   onNewScene?: () => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
+  const experience=useExperienceTools(scene,disabled);
+  const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
+  useEffect(()=>{if(experience.drawing)setDrawKind(null);},[experience.drawing]);
   const settings = blockoutSettings(scene);
   const rejected = rejectedPrimitive(refused);
   const planExtras = useMemo<ViewportExtras | undefined>(() => {
@@ -164,14 +168,14 @@ export function BlockoutWorkspace({
           id: `blockout-tool-${kind}`,
           label: `Blockout: draw ${kind}`,
           key: toolKeys[kind],
-          run: () => setDrawKind((k) => (k === kind ? null : kind)),
+          run: () => {cancelPlanning.current();setDrawKind((k) => (k === kind ? null : kind));},
         }),
       ),
       registerShortcut({
         id: "blockout-tool-none",
         label: "Blockout: stop drawing",
         key: "escape",
-        run: () => setDrawKind(null),
+        run: () => {cancelPlanning.current();setDrawKind(null);},
       }),
     ];
     return () => off.forEach((fn) => fn());
@@ -189,8 +193,9 @@ export function BlockoutWorkspace({
   };
   const empty = elementCount(scene.objects) === 0;
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex-1 min-h-0 flex">
+    <div className={`flex flex-col h-full ${experience.active ? 'overflow-y-auto' : ''}`}>
+      {experience.panel}
+      <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
           role="toolbar"
           aria-orientation="vertical"
@@ -203,7 +208,7 @@ export function BlockoutWorkspace({
               size="sm"
               variant={drawKind === kind ? "secondary" : "ghost"}
               aria-pressed={drawKind === kind}
-              disabled={disabled}
+              disabled={disabled||experience.drawing}
               className="justify-start capitalize text-xs"
               onClick={() => setDrawKind((k) => (k === kind ? null : kind))}
             >
@@ -220,14 +225,16 @@ export function BlockoutWorkspace({
             <Viewport
               {...shared}
               view="plan"
-              tool={drawKind ? "select" : tool}
+              tool={drawKind||experience.drawing ? "select" : tool}
+              transformLocked={settings.structureLocked||experience.drawing}
+              onPlanPoint={experience.onPlanPoint}
               drawKind={drawKind}
               onDraw={(draw) => {
                 onDismissRefused?.();
                 onEdit([drawToOp(scene, draw)]);
               }}
             />
-            {empty && !drawKind && (
+            {empty && !drawKind && !experience.active && (
               <div
                 data-testid="blockout-empty"
                 className="absolute inset-0 grid place-items-center pointer-events-none"
