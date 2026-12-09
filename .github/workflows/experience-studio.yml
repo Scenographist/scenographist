@@ -1,0 +1,45 @@
+name: Experience Studio
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/experience-studio.yml'
+      - 'client/src/components/experience/**'
+      - 'client/src/components/studio/**'
+      - 'shared/lens/experience/**'
+      - 'tests/e2e/experience-journey.spec.ts'
+      - 'tests/fixtures/experience/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/experience-studio.yml'
+      - 'client/src/components/experience/**'
+      - 'client/src/components/studio/**'
+      - 'shared/lens/experience/**'
+      - 'tests/e2e/experience-journey.spec.ts'
+      - 'tests/fixtures/experience/**'
+permissions:
+  contents: read
+concurrency:
+  group: experience-studio-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  journey-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/e2e/experience-journey.spec.ts --max-failures=1
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: experience-studio-diagnostics
+          path: test-results/public-summary.json
+          retention-days: 7
