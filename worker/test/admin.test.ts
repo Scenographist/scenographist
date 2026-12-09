@@ -6,7 +6,8 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import app from "../index";
+import app, { createApp } from "../index";
+import { findPrivateShape, redactPrivate, REDACTED } from "../../shared/admin";
 import { hashToken, SESSION_COOKIE } from "../auth/session";
 import { flushTelemetry } from "../middleware/telemetry";
 import { AUDIT_PAGE_SIZE } from "../services/admin/audit";
@@ -823,6 +824,85 @@ describe("admin hardening", () => {
       expect(text).not.toContain("models/job-9.glb");
       expect(text).not.toContain("ops@example.test");
       expect(text).not.toContain("sig=1");
+    }
+  });
+
+  it("refuses non-canonical spellings of private shapes and redacts them on readback", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const second = await googleSessionFor(await registerUser("second@example.test"), "sub-second");
+    const id = second.id;
+    const refused: [string, RegExp][] = [
+      [`users%2F${id}%2Fmodels%2Fjob.glb`, /storage key or file path/],
+      [`users\\${id}\\models\\job.glb`, /storage key or file path/],
+      [`users\u2215${id}\u2215models\u2215job.glb`, /storage key or file path/],
+      [`users\uFF0F${id}\uFF0Fmodels\uFF0Fjob.glb`, /storage key or file path/],
+      [`users / ${id} / models / job.glb`, /storage key or file path/],
+      [`users/ ${id}/models/job.glb`, /storage key or file path/],
+      ["ops\uFF20example.test", /email address/],
+      ["ops%40example.test", /email address/],
+      ["ops@example[.]test", /email address/],
+      ["sk_live_abcdef1234567890ab", /token, session value or secret/],
+      [`ghp_${"a".repeat(36)}`, /token, session value or secret/],
+      [[..."Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZg"].join("\u200B"), /token, session value or secret/],
+      ["https://x.example.test/a%3FX-Amz-Signature%3Dabc", /URL with a query string/],
+    ];
+    for (const [reason, message] of refused) {
+      const res = await requestAs(admin, "/api/admin/grants", json("POST", { userId: second.id, reason }));
+      expect(res.status, reason).toBe(400);
+      expect(((await res.json()) as { error: string }).error, reason).toMatch(message);
+    }
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants")).toBe(1);
+    expect(await auditRows()).toBe(0);
+
+    // Prose that only looks like a key prefix, and version paths, are accepted.
+    for (const reason of [
+      "users/admins/support teams need it",
+      "Covering models/layouts/worlds work",
+      "needs read/write access to v2/config.json",
+    ]) {
+      const res = await requestAs(admin, "/api/admin/grants", json("POST", { userId: second.id, reason }));
+      expect(res.status, reason).toBe(201);
+      expect(((await res.json()) as { grant: { reason: string } }).grant.reason).toBe(reason);
+      expect((await requestAs(admin, `/api/admin/grants/${second.id}/revoke`, json("POST", { reason: "rotation" }))).status).toBe(200);
+    }
+
+    // Legacy rows in those spellings are redacted on the way out.
+    const legacy = refused.map(([text]) => text);
+    await env.DB.batch(
+      legacy.map((text, n) =>
+        env.DB.prepare(
+          `INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome)
+           VALUES (?, ?, ?, 'admin.grant', ?, ?, 'success')`,
+        ).bind(`legacy-${n}`, new Date().toISOString(), admin.id, text, text),
+      ),
+    );
+    const audit = (await (await requestAs(admin, "/api/admin/audit")).json()) as {
+      entries: { id: string; target: string; reason: string }[];
+    };
+    for (let n = 0; n < legacy.length; n++) {
+      const entry = audit.entries.find((e) => e.id === `legacy-${n}`)!;
+      expect(findPrivateShape(entry.reason), legacy[n]).toBeNull();
+      expect(findPrivateShape(entry.target), legacy[n]).toBeNull();
+      expect(entry.reason, legacy[n]).toContain(REDACTED);
+    }
+    const body = JSON.stringify(audit);
+    expect(body).not.toContain(`models%2Fjob`);
+    expect(body).not.toContain(`${id}/models`);
+    expect(body).not.toContain("sk_live");
+    // There is no target filter: a guessed raw value narrows nothing, so it
+    // cannot confirm what a redacted row holds.
+    const guessed = (await (
+      await requestAs(admin, `/api/admin/audit?target=${encodeURIComponent(legacy[0])}`)
+    ).json()) as { entries: { id: string }[] };
+    expect(guessed.entries.map((e) => e.id)).toEqual(audit.entries.map((e) => e.id));
+  });
+
+  it("leaves every registered API route pattern untouched by the detector", () => {
+    const routes = [...new Set(createApp().routes.map((r) => r.path))].filter((p) => p.startsWith("/api/"));
+    expect(routes).toContain("/api/worlds/scans/upload");
+    for (const route of routes) {
+      expect(findPrivateShape(route), route).toBeNull();
+      expect(redactPrivate(route), route).toBe(route);
     }
   });
 });

@@ -208,8 +208,8 @@ is applied twice:
 | Shape | Matches | Example (synthetic) |
 | --- | --- | --- |
 | email | an `@` followed by a dot-separated domain, with or without a local part or spaces | `ops@example.test`, `lead @ example.test` |
-| object key | a known R2 prefix (`users`, `exports`, `scenes`, `projects`, `layouts`, `models`, `worlds`, `lods`, `takes`, `thumbnails`, `uploads`, `assets`, `cut-lists`) followed by a segment and then `/` or a file extension; or any path of two or more segments ending in a file extension with a segment that carries a digit | `users/<id>/models/job-1.glb`, `users/<id>/exports/pkg-1/`, `exports/pkg-1/manifest.json`, `scenes/scene-12/graph.json` |
-| token | `Bearer <value with a digit>`, MCP tokens (`sgt_...`), `session=`, `token=`, `secret=`, `api_key=`, `password=` and similar with a value of 8+ characters carrying a digit, hex runs of 32+, and base64/base64url runs with a 20+ character piece mixing letters and digits | `sgt_AbCd0123...`, a SHA-256 hex digest |
+| object key | a known R2 prefix (`users`, `exports`, `scenes`, `projects`, `layouts`, `models`, `worlds`, `lods`, `takes`, `thumbnails`, `uploads`, `assets`, `cut-lists`) followed by a path that ends in a file extension or has a segment carrying a digit (version segments such as `v2` do not count); or any path of two or more segments ending in a file extension with a segment that carries a digit | `users/<id>/models/job-1.glb`, `users/<id>/exports/pkg-1/`, `exports/pkg-1/manifest.json`, `scenes/scene-12/graph.json` |
+| token | `Bearer <value with a digit>`, MCP tokens (`sgt_...`), `session=`, `token=`, `secret=`, `api_key=`, `password=` and similar with a value of 8+ characters carrying a digit, provider keys with a fixed prefix (`sk_live_`, `sk_test_`, `ghp_`, `github_pat_`, `xoxb-`, `AKIA`, `AIza`, `whsec_`), hex runs of 32+, and base64/base64url runs of 20+ with a 16+ character piece mixing letters and digits | `sgt_AbCd0123...`, a SHA-256 hex digest |
 | URL with query | any `scheme://...?...` | a signed download URL |
 
 The object-key patterns follow the Worker's real key layouts:
@@ -219,10 +219,25 @@ and `users/<userId>/worlds/scans/<id>.spz`, `users/<userId>/exports/<packageId>/
 (handoff packages), `users/<userId>/<YYYY-MM-DD>/<assetId>.<ext>` (uploads), and
 the package-internal `models/<objectId>.glb` and `cut-lists/<objectId>.csv`.
 
+Non-canonical spellings are caught too. The detector scans the text as
+written and also a normalized copy: NFKC (fullwidth `＠` and `／` become ASCII),
+invisible characters such as zero-width spaces removed, percent-encoding
+decoded (`users%2F...`, `ops%40example.test`, `a%3Fsig%3D...`), `\`, `∕` and
+other slash look-alikes read as `/`, spaces around `/` dropped, and defanged
+`[.]` and `[at]` restored. On readback, spans are replaced in the text as
+written; if the normalized copy still carries a shape, the normalized text is
+redacted instead, and failing that the whole value reads `[redacted]`.
+
 Kept readable on purpose: user ids (UUIDs, whose hyphen-separated pieces are
 at most 12 characters), dates and ticket references such as
-`Ticket-OPS-2026-12-09-rotation`, route patterns (`/api/admin/grants/:userId/revoke`),
+`Ticket-OPS-2026-12-09-rotation`, route patterns (`/api/admin/grants/:userId/revoke`,
+`/api/worlds/scans/upload`; a test checks every registered `/api/` route),
+prose that only starts like a key (`users/admins/support`,
+`models/layouts/worlds`), version paths (`v2/config.json`),
 paths without an id segment (`docs/super-admin.md`), `@oncall` and plain prose.
+A file path with an id-like segment, such as `ABC-123/review.pdf`, is refused
+like `/tmp/job-77/layout.json`: the detector cannot tell a ticket number from
+a job id.
 The detector errs towards refusing: a reason refused by mistake can be
 reworded, a leaked key cannot be taken back.
 
@@ -350,7 +365,9 @@ address or a name, in the command, the reason or the ticket.
 
 `GET /api/admin/audit?actor=&action=&from=&to=&cursor=` returns 50 entries per
 page, newest first. `from` is inclusive and `to` exclusive (ISO timestamps).
-Pass `nextCursor` back as `cursor` for the next page.
+Pass `nextCursor` back as `cursor` for the next page. There is no `target`
+or `reason` filter, and unknown parameters are ignored, so a redacted value
+cannot be confirmed by filtering on a guessed raw value.
 
 ## Request telemetry (#127)
 

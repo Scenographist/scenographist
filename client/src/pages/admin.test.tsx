@@ -365,6 +365,28 @@ describe("overview", () => {
     expect(safeText("paged @oncall")).toBe("paged @oncall");
   });
 
+  it("shows real route patterns as they are, while still redacting non-canonical private shapes", async () => {
+    const base = sections();
+    const api = base.api as { data: Record<string, unknown> };
+    api.data.byRoute = [{ route: "POST /api/worlds/scans/upload", requests: 12, errors5xx: 1, avgMs: 40 }];
+    api.data.recentErrors = [
+      { correlationId: "corr-ccc-333", route: "POST /api/worlds/scans/upload", status: 500, at: "2026-12-08T09:58:00.000Z" },
+    ];
+    serve(() => overview({ api: base.api }));
+    open("/admin");
+    const card_ = await card("api");
+    const routes = within(card_).getByRole("table", { name: "Requests by route" });
+    expect(text(within(routes).getAllByRole("row")[1])).toBe("POST /api/worlds/scans/upload12140 ms");
+    const errors = within(card_).getByRole("table", { name: "Recent API errors, last 24 h" });
+    expect(text(within(errors).getAllByRole("row")[1])).toContain("POST /api/worlds/scans/upload");
+    expect(text(card_)).not.toContain("[redacted]");
+    expect(safeText("Covering models/layouts/worlds work")).toBe("Covering models/layouts/worlds work");
+    const id = "3f2a9c7e-1b4d-4e8f-9a0b-1c2d3e4f5a6b";
+    expect(safeText(`see users%2F${id}%2Fmodels%2Fjob.glb`)).toBe("see [redacted]");
+    expect(safeText(`users/ ${id}/models/job.glb`)).not.toContain(id);
+    expect(safeText("ops\uFF20example.test")).not.toContain("example");
+  });
+
   it("partially unavailable: the section shows its reason and no figures, the others keep theirs", async () => {
     serve(() =>
       overview({

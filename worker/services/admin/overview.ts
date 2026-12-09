@@ -20,10 +20,10 @@
  * unixepoch(column) rather than the text.
  */
 import type { Env } from "../../env";
+import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
 import { minuteOf, telemetryEnabled } from "../../middleware/telemetry";
-import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 
 export type SectionStatus = "ok" | "degraded" | "unavailable";
 export interface Section<T> {
@@ -123,6 +123,10 @@ async function recentErrors(env: Env, nowMs: number): Promise<RecentError[]> {
 
 async function apiSection(env: Env, nowMs: number): Promise<Loaded<ApiData>> {
   if (!telemetryEnabled(env)) return { unavailable: TELEMETRY_OFF };
+  const any = await env.DB.prepare("SELECT 1 AS ok FROM request_rollups LIMIT 1").first();
+  if (!any) return { unavailable: "no request telemetry recorded yet" };
+  // Existence first, then the newest minute: an empty table and a stale
+  // collector are reported differently.
   const newest = await env.DB.prepare("SELECT MAX(minute) AS minute FROM request_rollups").first<{
     minute: string | null;
   }>();
@@ -557,6 +561,8 @@ export interface AuthData {
 
 async function authSection(env: Env, nowMs: number): Promise<Loaded<AuthData>> {
   if (!telemetryEnabled(env)) return { unavailable: TELEMETRY_OFF };
+  const any = await env.DB.prepare("SELECT 1 AS ok FROM auth_events LIMIT 1").first();
+  if (!any) return { unavailable: "no sign-in telemetry recorded yet" };
   const newest = await env.DB.prepare("SELECT MAX(minute) AS minute FROM auth_events").first<{
     minute: string | null;
   }>();

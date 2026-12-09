@@ -37,9 +37,12 @@ const EMAIL = /(?:[A-Za-z0-9._%+-]+(?=@))?@\s*[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z
  *   users/<userId>/exports/<packageId>/<path>
  *   users/<userId>/<YYYY-MM-DD>/<assetId>.<ext>
  *   models/<objectId>.glb, cut-lists/<objectId>.csv (paths inside packages)
- * A known top-level prefix followed by one segment and then "/" or a file
- * extension is a key; so is any other path of two or more segments that ends
- * in a file extension and has a segment carrying a digit (an id).
+ * A known top-level prefix followed by a path is a key when the path ends in
+ * a file extension or one of its segments after the prefix carries a digit
+ * (an id); "users/admins/support" or the route "/api/worlds/scans/upload" is
+ * prose or a route, not a key. Any other path of two or more segments that
+ * ends in a file extension and has a segment carrying a digit is a key too.
+ * Version segments ("v2", "v1.4") do not count as ids.
  */
 const KEY_PREFIXES = "users|exports|scenes|projects|layouts|models|worlds|lods|takes|thumbnails|uploads|assets|cut-lists";
 const KNOWN_KEY = new RegExp(
@@ -47,7 +50,13 @@ const KNOWN_KEY = new RegExp(
   "gi",
 );
 const PATH_WITH_EXTENSION = /(?<![A-Za-z0-9_-])(?:[A-Za-z0-9._~%-]+\/)+[A-Za-z0-9._~%-]*\.[A-Za-z0-9]{1,8}\b/g;
-const pathHasId = (path: string) => path.split("/").some((segment) => /\d/.test(segment));
+const VERSION_SEGMENT = /^v\d+(?:\.\d+)*$/i;
+const pathHasId = (path: string) => path.split("/").some((segment) => /\d/.test(segment) && !VERSION_SEGMENT.test(segment));
+const ENDS_IN_EXTENSION = /\.[A-Za-z0-9]{1,8}[)\].,;:!?]*$/;
+const isKnownKey = (match: string) => {
+  const rest = match.slice(match.indexOf("/") + 1);
+  return ENDS_IN_EXTENSION.test(rest) || pathHasId(rest);
+};
 
 /** URLs that carry a query string (signed URLs, tokens in parameters). */
 const URL_WITH_QUERY = /\b[a-z][a-z0-9+.-]*:\/\/[^\s?#]*\?[^\s]+/gi;
@@ -55,20 +64,27 @@ const URL_WITH_QUERY = /\b[a-z][a-z0-9+.-]*:\/\/[^\s?#]*\?[^\s]+/gi;
 /**
  * Credentials: bearer values, this app's MCP tokens (sgt_...), the session
  * cookie, key=value secrets, and long random-looking runs (hex of 32 or more,
- * or base64/base64url runs whose pieces between separators are 20 or more
- * characters mixing letters and digits). UUIDs (user ids) are 8-4-4-4-12 and
- * never reach 20 characters between hyphens, so they stay readable.
+ * or base64/base64url runs of 20 or more with a piece between separators of
+ * 16 or more characters mixing letters and digits). UUIDs (user ids) are
+ * 8-4-4-4-12 and never reach 16 characters between hyphens, so they stay
+ * readable.
  */
 const BEARER = /\bbearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}/gi;
 const APP_TOKEN = /\bsgt_[A-Za-z0-9_-]{8,}/g;
 const ASSIGNED_SECRET =
   /\b(?:scenographist_session|session|token|access_token|refresh_token|secret|api[_-]?key|password|passwd|authorization)\s*[=:]\s*(?=[^\s,;]*\d)[^\s,;]{8,}/gi;
+/**
+ * Provider credentials with a fixed prefix, whose bodies can be letters only
+ * or split by "_" into pieces shorter than RANDOM_RUN's threshold.
+ */
+const PREFIXED_SECRET =
+  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|whsec_[A-Za-z0-9+/=]{16,})/g;
 const LONG_HEX = /\b[0-9a-fA-F]{32,}\b/g;
 const RANDOM_RUN = /[A-Za-z0-9+/_=-]{20,}/g;
 const randomLooking = (run: string) =>
   run
     .split(/[-_./+=]/)
-    .some((piece) => piece.length >= 20 && /\d/.test(piece) && /[A-Za-z]/.test(piece));
+    .some((piece) => piece.length >= 16 && /\d/.test(piece) && /[A-Za-z]/.test(piece));
 
 interface Rule {
   shape: PrivateShape;
@@ -83,14 +99,43 @@ const RULES: Rule[] = [
   { shape: "token", pattern: BEARER },
   { shape: "token", pattern: APP_TOKEN },
   { shape: "token", pattern: ASSIGNED_SECRET },
-  { shape: "object-key", pattern: KNOWN_KEY },
+  { shape: "token", pattern: PREFIXED_SECRET },
+  { shape: "object-key", pattern: KNOWN_KEY, keep: (m) => !isKnownKey(m) },
   { shape: "object-key", pattern: PATH_WITH_EXTENSION, keep: (m) => !pathHasId(m) },
   { shape: "token", pattern: LONG_HEX },
   { shape: "token", pattern: RANDOM_RUN, keep: (m) => !randomLooking(m) },
 ];
 
-/** The first private shape found in the text, or null. */
-export function findPrivateShape(text: string): PrivateShape | null {
+/**
+ * The text as the detector scans it, so non-canonical spellings of a shape
+ * are caught: NFKC (fullwidth "＠", "／", "：" become ASCII), invisible
+ * characters removed, percent-encoding decoded (up to three rounds), "\\" and
+ * other slash look-alikes mapped to "/", spaces around "/" dropped, and
+ * defanged "[.]" / "[at]" restored.
+ */
+export function normalizeForScan(text: string): string {
+  let s = text;
+  for (let round = 0; round < 3; round++) {
+    const decoded = s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      }
+    });
+    if (decoded === s) break;
+    s = decoded;
+  }
+  return s
+    .normalize("NFKC")
+    .replace(/[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, "")
+    .replace(/[\\\u2044\u2215\u29F8\uFF0F]/g, "/")
+    .replace(/[ \t]*\/[ \t]*/g, "/")
+    .replace(/\[\.\]|\(\.\)|\[dot\]|\{\.\}/gi, ".")
+    .replace(/\[at\]|\[@\]|\(@\)|\{at\}/gi, "@");
+}
+
+function scan(text: string): PrivateShape | null {
   for (const rule of RULES) {
     const pattern = new RegExp(rule.pattern.source, rule.pattern.flags);
     let match: RegExpExecArray | null;
@@ -102,16 +147,36 @@ export function findPrivateShape(text: string): PrivateShape | null {
   return null;
 }
 
-/** The text with every private-shaped span replaced by REDACTED. */
-export function redactPrivate(text: string): string;
-export function redactPrivate(text: string | null): string | null;
-export function redactPrivate(text: string | null): string | null {
-  if (text === null) return null;
+function redactSpans(text: string): string {
   let out = text;
   for (const rule of RULES) {
     out = out.replace(rule.pattern, (match) => (rule.keep?.(match) ? match : REDACTED));
   }
   return out;
+}
+
+/** The first private shape found in the text or in its normalized spelling, or null. */
+export function findPrivateShape(text: string): PrivateShape | null {
+  return scan(text) ?? scan(normalizeForScan(text));
+}
+
+/**
+ * The text with every private-shaped span replaced by REDACTED. Spans are
+ * replaced in the text as written; if a non-canonical spelling is still left
+ * after that, the normalized text is redacted instead, and if even that leaves
+ * a shape the whole value is withheld.
+ */
+export function redactPrivate(text: string): string;
+export function redactPrivate(text: string | null): string | null;
+export function redactPrivate(text: string | null): string | null {
+  if (text === null) return null;
+  let out = redactSpans(text);
+  for (let round = 0; round < 3; round++) {
+    const normalized = normalizeForScan(out);
+    if (scan(normalized) === null) return out;
+    out = redactSpans(normalized);
+  }
+  return findPrivateShape(out) === null ? out : REDACTED;
 }
 
 /** The 400 message for a reason that carries a private shape. */
