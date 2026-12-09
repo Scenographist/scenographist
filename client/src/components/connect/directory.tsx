@@ -40,7 +40,7 @@ export function connectionState(t: TokenConnection, now = Date.now()): Connectio
 
 const STATE_TEXT: Record<ConnectionState, string> = {
   revoked: "Revoked",
-  expired: "Expired: create a new token",
+  expired: "Expired: connect again from the tool",
   "conflicting revision": "Conflicting revision: re-read the scene in the tool",
   "read-only connection": "Read-only connection",
   connected: "Connected",

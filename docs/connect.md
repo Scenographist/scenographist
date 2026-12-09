@@ -29,7 +29,7 @@ Each unrevoked token from `GET /api/tokens` is a connection showing:
 - **Last exchange.** `lastExchangeAt` is the latest `scene_links.last_seen_at` for the token, written when a tool call reaches a scene. `last_used_at` is touched by any authenticated request, including refused ones, so it isn't used here.
 - **State.** Most urgent first:
   1. Revoked
-  2. Expired. App tokens don't expire yet; this covers OAuth tokens once #142 adds them.
+  2. Expired. App tokens don't expire. For an OAuth grant (#142) this is when the grant ends (its refresh token), not the hour-long access token.
   3. Conflicting revision (`conflictScenes > 0`)
   4. Read-only connection
   5. Connected
