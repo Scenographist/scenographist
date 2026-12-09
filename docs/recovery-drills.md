@@ -22,8 +22,9 @@ id, prompt or title. Each bounded check says when its bound cut it short.
 
 The drills ran **locally on disposable state with synthetic data**. Staging
 drills need a staging environment with its own resources (see
-`docs/deployment.md`); none is authorized yet, so they remain to be done by the
-owner. Disaster recovery is **not** certified by these records.
+`docs/deployment.md`); no isolated staging target has been verified for this
+run, so those drills remain blocked. Disaster recovery is **not** certified by
+these records.
 
 | Drill | How | Local record |
 | --- | --- | --- |
