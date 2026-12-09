@@ -13,6 +13,8 @@ import { parseCsv } from '../services/export/csv';
 import { contributor } from '../services/export/registry';
 import { loadExtras, planPackage } from '../services/export/manifest';
 import { createScene, edit, getScene } from './scene-fixtures';
+import { avOf, avOp, bindAvObject, emptyAv } from '../../shared/lens/experience/av-scene';
+import { writeScene } from '../services/scene';
 import { registerUser, resetDatabase, type TestUser } from './helpers';
 
 const SOURCE = { revision: 12, take: { number: 4, name: 'AV pass' } };
@@ -94,7 +96,7 @@ it('rejects evidence the #135 schema forbids', () => {
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('power-av@example.invalid'); });
 
-it('ships in every package kind from the saved preset, with throw/range missing until #201', async () => {
+it('ships in every package kind from the saved preset; without a saved AV set-up throw/range is missing', async () => {
   const scene = await createScene(user, { bounds: { width: 20, depth: 12, height: 8 } });
   expect((await edit(user, scene.id, powerAvObjectInputs().map((object) => ({ type: 'add', object })))).status).toBe(200);
   expect((await edit(user, scene.id, [experienceOp(powerAvPlan(scene))])).status).toBe(200);
@@ -126,4 +128,97 @@ it('keeps legacy packages unchanged: no preset, no file; an equipment-free prese
   const older = await getScene(user, scene.id);
   const text = powerAvScheduleCsv(older, { revision: older.revision, take: null });
   expect(table(text)).toEqual([]);
+});
+
+// ---- Saved AV set-up (#135 / #224) through the package writer ----
+async function savedScene() {
+  const scene = await createScene(user, { bounds: { width: 20, depth: 12, height: 8 } });
+  const viewer = { ...powerAvObjectInputs()[0], id: 'viewer-eye', name: 'Design viewer', position: { x: -6, y: 1.2, z: 1 }, size: { width: 0.2, height: 0.2, depth: 0.2 } };
+  expect((await edit(user, scene.id, [...powerAvObjectInputs(), viewer].map((object) => ({ type: 'add', object })))).status).toBe(200);
+  expect((await edit(user, scene.id, [experienceOp(powerAvPlan(scene))])).status).toBe(200);
+  return getScene(user, scene.id);
+}
+/** Bind roles, then mark every bound geometric input measured by a synthetic survey. */
+function measuredSetup(scene: Scene, bindings: Partial<Record<'screen' | 'lens' | 'viewer', string>>) {
+  let setup = emptyAv();
+  for (const [role, id] of Object.entries(bindings) as ['screen' | 'lens' | 'viewer', string][]) setup = bindAvObject(setup, scene, role, id);
+  for (const key of ['screenWidthM', 'screenHeightM', 'screenPlacement', 'lensPosition', 'viewerEye'] as const) {
+    const v = setup.input[key];
+    if (v.state !== 'missing') Reflect.set(setup.input, key, { ...v, state: 'measured', source: 'survey', reference: 'Synthetic survey, not a real venue' });
+  }
+  if (bindings.lens) setup.input.lensThrowRatio = { state: 'measured', value: { min: 1.2, max: 1.5 }, source: 'survey', reference: 'Synthetic lens label read' };
+  return setup;
+}
+async function packageRows(scene: Scene) {
+  const ctx = { env, userId: user.id, sceneId: scene.id, scene };
+  const file = planPackage(scene, 'stage', await loadExtras(ctx, 'stage')).files.find((f) => f.path === PATH)!;
+  const out = await contributor(file.writer)!.write(file.path, scene, undefined, ctx) as string;
+  return { out, rows: byDevice(out) };
+}
+
+it('uses the saved AV set-up: a bound projector reads measured throw with units and source revision', async () => {
+  let scene = await savedScene();
+  expect((await edit(user, scene.id, [avOp(measuredSetup(scene, { screen: 'projection-screen', lens: 'projector-main' }))])).status).toBe(200);
+  scene = await getScene(user, scene.id);
+  const { rows } = await packageRows(scene);
+  const p = rows.get('eq-projector')!;
+  expect(p).toMatchObject({ 'Throw/range': 'Throw distance', 'Throw/range min (m)': '3.84', 'Throw/range max (m)': '4.8', 'Throw/range evidence': 'measured', 'Within throw range': 'yes (measured)', 'Source': `live scene, revision ${scene.revision}` });
+  expect(p['Throw/range basis']).toBe('Screen width: measured (survey); Lens throw ratio: measured (survey)');
+  expect(p['Unresolved questions']).toBe('');
+  // Location and power are never promoted by AV evidence.
+  expect(p['Location evidence']).toBe('assumed');
+  expect(p['Power evidence']).toBe('assumed');
+  // The LED wall is not in this set-up.
+  expect(rows.get('eq-led')!['Throw/range evidence']).toBe('missing');
+});
+
+it('uses the saved AV set-up: a bound LED screen reads measured viewer distance', async () => {
+  let scene = await savedScene();
+  expect((await edit(user, scene.id, [avOp(measuredSetup(scene, { screen: 'led-wall', viewer: 'viewer-eye' }))])).status).toBe(200);
+  scene = await getScene(user, scene.id);
+  const led = (await packageRows(scene)).rows.get('eq-led')!;
+  const d = Math.hypot(-6 - -6, 1.2 - 1.5, 1 - -3.9);
+  expect(led['Throw/range']).toBe('Viewer to screen centre');
+  expect(Number(led['Throw/range min (m)'])).toBeCloseTo(d, 6);
+  expect(led['Throw/range max (m)']).toBe(led['Throw/range min (m)']);
+  expect(led['Throw/range evidence']).toBe('measured');
+  // The projector has no lens binding here.
+  expect((await packageRows(scene)).rows.get('eq-projector')!['Throw/range evidence']).toBe('missing');
+});
+
+it('negative controls: stale, unbound and generated geometry never read measured', async () => {
+  let scene = await savedScene();
+  const setup = measuredSetup(scene, { screen: 'projection-screen', lens: 'projector-main' });
+  expect((await edit(user, scene.id, [avOp(setup)])).status).toBe(200);
+
+  // Stale: the screen is resized after its width was measured.
+  expect((await edit(user, scene.id, [{ type: 'resize', id: 'projection-screen', size: { width: 3, height: 1.8, depth: 0.05 } }])).status).toBe(200);
+  scene = await getScene(user, scene.id);
+  const stale = (await packageRows(scene)).rows.get('eq-projector')!;
+  expect(stale['Throw/range evidence']).toBe('assumed');
+  expect(stale['Throw/range min (m)']).toBe('3.6');
+  expect(stale['Throw/range basis']).toContain('Screen width: assumed (drawing)');
+  expect(stale['Unresolved questions']).toContain('Screen width (m) changed in the scene since it was measured; re-measure on site');
+
+  // Unbound: the lens binding is cleared; its throw-ratio evidence goes with it.
+  expect((await edit(user, scene.id, [avOp(bindAvObject(avOf(scene)!, scene, 'lens', null))])).status).toBe(200);
+  scene = await getScene(user, scene.id);
+  const unbound = (await packageRows(scene)).rows.get('eq-projector')!;
+  expect(unbound['Throw/range evidence']).toBe('missing');
+  expect(unbound['Unresolved questions']).toContain('Bind Main projector as the lens of a saved AV set-up');
+
+  // Generated: the screen becomes a generated mesh after a measured binding.
+  expect((await edit(user, scene.id, [avOp(measuredSetup(scene, { screen: 'projection-screen', lens: 'projector-main' }))])).status).toBe(200);
+  const meshKey = `users/${user.id}/models/screen.glb`;
+  await env.BUCKET.put(meshKey, new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+  scene = await getScene(user, scene.id);
+  expect((await writeScene(env, user.id, scene.id, { baseRevision: scene.revision, ops: [{ type: 'set asset', id: 'projection-screen', asset: meshKey }] }, 'test', 'generated asset')).status).toBe(200);
+  scene = await getScene(user, scene.id);
+  const generated = (await packageRows(scene)).rows.get('eq-projector')!;
+  expect(generated['Throw/range evidence']).toBe('assumed');
+  expect(generated['Throw/range basis']).toContain('Screen width: assumed (generated)');
+  expect(generated['Unresolved questions']).toContain('Screen width (m) comes from generated geometry; measure the real device on site');
+
+  // None of the three negative controls reads measured.
+  for (const row of [stale, unbound, generated]) expect(row['Throw/range evidence']).not.toBe('measured');
 });
