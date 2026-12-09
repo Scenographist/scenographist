@@ -118,8 +118,21 @@ returns `{ resync: true }`: re-read the scene with `get_scene`.
 
 Session-cookie routes only (a bearer token cannot mint another token):
 
-- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, allowSpending? }`
+- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, projectId?, access?: read|write, allowSpending? }`
   returns the token once; only its SHA-256 is stored.
+- Scope (#142, migration `0017_api_token_scopes.sql`):
+  - `access: "read"` can call only `list_scenes`, `get_scene`, `get_object`
+    and `changes_since`; `tools/list` offers only those, and any other tool
+    is a 403 tool error. A read token cannot have `allowSpending`.
+  - `access: "write"` is the default, so tokens created before the migration
+    keep exactly what they had.
+  - `projectId` limits the token to that project's scenes (404 elsewhere,
+    like another user's scene); `sceneId` still limits it to one scene, and
+    must belong to `projectId` when both are given.
+  - The grant is read from the token row on each request, so a changed grant
+    applies on the next call.
+  - The Live link panel in Settings offers Access (Read and edit / Read only)
+    and Scenes (All my scenes / one project).
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
 - `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;

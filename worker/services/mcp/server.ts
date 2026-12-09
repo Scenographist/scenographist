@@ -200,13 +200,45 @@ async function service<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A scene-limited token reaches only its scene; another user's scene is 404. */
-function checkSceneScope(caller: Caller, sceneId: string) {
+/** Tools a read-only token may call (#142). Everything else can change a scene. */
+export const READ_TOOLS: ReadonlySet<string> = new Set(["list_scenes", "get_scene", "get_object", "changes_since"]);
+
+/** What a token may do (#142): read or write, on all scenes, one project or one scene. */
+interface TokenGrant {
+  access: "read" | "write";
+  projectId: string | null;
+}
+const grants = new WeakMap<Caller, Promise<TokenGrant>>();
+/** Read per request from the token row, so a changed grant applies on the next call. */
+function tokenGrant(caller: Caller): Promise<TokenGrant> {
+  let grant = grants.get(caller);
+  if (!grant) {
+    grant = caller.env.DB.prepare("SELECT access, project_id FROM api_tokens WHERE id = ?")
+      .bind(caller.token.id)
+      .first<{ access: string; project_id: string | null }>()
+      // A missing row grants nothing that the bearer check did not already refuse.
+      .then((r) => ({ access: r?.access === "write" ? "write" : "read", projectId: r?.project_id ?? null }));
+    grants.set(caller, grant);
+  }
+  return grant;
+}
+
+/**
+ * A scene-limited token reaches only its scene, a project-limited token only
+ * that project's scenes; anything else is 404, like another user's scene.
+ */
+async function checkSceneScope(caller: Caller, sceneId: string) {
   if (caller.token.sceneId && caller.token.sceneId !== sceneId) throw new ToolError("Scene not found", { status: 404 });
+  const { projectId } = await tokenGrant(caller);
+  if (!projectId) return;
+  const inProject = await caller.env.DB.prepare("SELECT 1 AS ok FROM scenes WHERE id = ? AND user_id = ? AND project_id = ?")
+    .bind(sceneId, caller.userId, projectId)
+    .first();
+  if (!inProject) throw new ToolError("Scene not found", { status: 404 });
 }
 
 async function readScene(caller: Caller, sceneId: string): Promise<Scene> {
-  checkSceneScope(caller, sceneId);
+  await checkSceneScope(caller, sceneId);
   return service(() => readSceneSnapshot(caller.env, caller.userId, sceneId));
 }
 
@@ -336,13 +368,19 @@ async function commandResult(caller: Caller, sceneId: string, result: Awaited<Re
 }
 
 async function callTool(caller: Caller, name: string, args: Record<string, unknown>): Promise<unknown> {
+  const grant = await tokenGrant(caller);
+  if (grant.access === "read" && !READ_TOOLS.has(name))
+    throw new ToolError("This token is read-only. Create a write token in Live link to change scenes.", { status: 403 });
   if (name === "list_scenes") {
+    const binds: unknown[] = [caller.userId];
+    if (caller.token.sceneId) binds.push(caller.token.sceneId);
+    if (grant.projectId) binds.push(grant.projectId);
     const { results } = await caller.env.DB.prepare(
       `SELECT id, project_id, title, discipline, revision, updated_at FROM scenes
-        WHERE user_id = ? ${caller.token.sceneId ? "AND id = ?" : ""}
+        WHERE user_id = ? ${caller.token.sceneId ? "AND id = ?" : ""} ${grant.projectId ? "AND project_id = ?" : ""}
         ORDER BY updated_at DESC`,
     )
-      .bind(...[caller.userId, ...(caller.token.sceneId ? [caller.token.sceneId] : [])])
+      .bind(...binds)
       .all<Record<string, unknown>>();
     return {
       scenes: results.map((r) => ({
@@ -385,7 +423,7 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
     const baseRevision = int(args, "baseRevision");
     if (!Array.isArray(args.calls) || !args.calls.length || args.calls.length > 50)
       throw new RpcError(-32602, "calls must be an array of 1 to 50 scene tool calls");
-    checkSceneScope(caller, sceneId);
+    await checkSceneScope(caller, sceneId);
     const calls = parseCalls(args.calls);
     const scene = await readScene(caller, sceneId);
     // Both refusals carry the scene's current revision (#142), so a client can
@@ -426,7 +464,7 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
       throw new RpcError(-32602, "rows must be an array of non-negative integers");
     const proposal = await service(() => getProposal(caller.env, caller.userId, proposalId));
     if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
-    checkSceneScope(caller, proposal.sceneId);
+    await checkSceneScope(caller, proposal.sceneId);
     if (proposal.status === "applied" && proposal.commandId)
       return { applied: true, proposalId, status: "applied", commandId: proposal.commandId };
     if (proposal.status === "rejected")
@@ -444,7 +482,7 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
   if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const { sceneId: rawSceneId, ...input } = args;
   const sceneId = str({ sceneId: rawSceneId }, "sceneId");
-  checkSceneScope(caller, sceneId);
+  await checkSceneScope(caller, sceneId);
   return runCalls(caller, sceneId, parseCalls([{ tool: tool.name, input }]));
 }
 
@@ -496,9 +534,12 @@ export async function handleRpc(
       case "ping":
         result = {};
         break;
-      case "tools/list":
-        result = { tools: toolList() };
+      case "tools/list": {
+        // A read-only token is offered only the tools it may call.
+        const { access } = await tokenGrant(caller);
+        result = { tools: access === "read" ? toolList().filter((t) => READ_TOOLS.has(t.name)) : toolList() };
         break;
+      }
       case "tools/call": {
         const name = params.name;
         if (typeof name !== "string")

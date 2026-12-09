@@ -322,6 +322,68 @@ describe("stale and future revisions (#142)", () => {
   });
 });
 
+describe("token access and project scope (#142)", () => {
+  const projectOf = async (id: string) => ((await sceneJson(user, id)) as unknown as { projectId: string }).projectId;
+
+  it("lets a read token list and read, offers it only read tools and refuses every write", async () => {
+    const read = (await makeToken(user, "other", { access: "read", sceneId })).token;
+    const listed = (await (await rpc(read, "tools/list")).json()) as { result: { tools: { name: string }[] } };
+    expect(listed.result.tools.map((t) => t.name).sort()).toEqual(["changes_since", "get_object", "get_scene", "list_scenes"]);
+    expect((await call(read, "list_scenes", {})).result!.structuredContent.scenes.map((s: any) => s.id)).toEqual([sceneId]);
+    const before = await sceneJson(user);
+    expect((await call(read, "get_scene", { sceneId })).result!.structuredContent.revision).toBe(before.revision);
+    for (const [name, args] of [
+      ["submit_ops", { sceneId, baseRevision: before.revision, calls: [{ tool: "move", input: { id: "truss", position: { x: 1, y: 9, z: 0 } } }] }],
+      ["move", { sceneId, id: "truss", position: { x: 1, y: 9, z: 0 } }],
+      ["apply_proposal", { proposalId: "prop-x" }],
+    ] as const) {
+      const body = await call(read, name, args as Record<string, unknown>);
+      expect(body.result!.isError, name).toBe(true);
+      expect(body.result!.structuredContent.details.status, name).toBe(403);
+    }
+    expect(await sceneJson(user)).toEqual(before);
+  });
+
+  it("limits a project token to that project's scenes, for reads and writes", async () => {
+    const projectId = await projectOf(sceneId);
+    const elsewhere = await makeScene(user); // a second project of the same owner
+    const scoped = (await makeToken(user, "other", { projectId })).token;
+    expect((await call(scoped, "list_scenes", {})).result!.structuredContent.scenes.map((s: any) => s.id)).toEqual([sceneId]);
+    for (const name of ["get_scene", "changes_since"]) {
+      const body = await call(scoped, name, { sceneId: elsewhere, since: 0 });
+      expect(body.result!.structuredContent.details.status, name).toBe(404);
+    }
+    const blocked = await call(scoped, "move", { sceneId: elsewhere, id: "truss", position: { x: 1, y: 9, z: 0 } });
+    expect(blocked.result!.structuredContent.details.status).toBe(404);
+    const moved = await call(scoped, "move", { sceneId, id: "truss", position: { x: 1, y: 9, z: 0 } });
+    expect(moved.result!.isError).toBeUndefined();
+    expect((await sceneJson(user)).objects.find((o) => o.id === "truss")!.position.x).toBe(1);
+  });
+
+  it("validates the grant when the token is created and keeps old tokens as write tokens", async () => {
+    const projectId = await projectOf(sceneId);
+    const otherScene = await makeScene(other);
+    const otherProject = ((await getScene(other, otherScene)) as unknown as { projectId: string }).projectId;
+    const elsewhere = await makeScene(user);
+    const create = (body: Record<string, unknown>) =>
+      requestAs(user, "/api/tokens", json("POST", { label: "x", clientKind: "other", ...body }));
+    expect((await create({ projectId: otherProject })).status).toBe(404);
+    expect((await create({ projectId, sceneId: elsewhere })).status).toBe(400);
+    expect((await create({ access: "read", allowSpending: true })).status).toBe(400);
+    expect((await create({ access: "admin" })).status).toBe(400);
+    const listed = (await (await requestAs(user, "/api/tokens")).json()) as { access: string; projectId: string | null }[];
+    expect(listed.every((t) => t.access === "write" && t.projectId === null)).toBe(true);
+  });
+
+  it("applies a changed grant on the next call", async () => {
+    const { id, token: tok } = await makeToken(user, "other", { sceneId });
+    expect((await call(tok, "move", { sceneId, id: "truss", position: { x: 2, y: 9, z: 0 } })).result!.isError).toBeUndefined();
+    await env.DB.prepare("UPDATE api_tokens SET access = 'read' WHERE id = ?").bind(id).run();
+    const body = await call(tok, "move", { sceneId, id: "truss", position: { x: 3, y: 9, z: 0 } });
+    expect(body.result!.structuredContent.details.status).toBe(403);
+  });
+});
+
 describe("paid tools are two-step", () => {
   beforeEach(() => {
     (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
