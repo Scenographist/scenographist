@@ -102,6 +102,8 @@ interface Props {
   onDraw?: (draw: PlanDraw) => void;
   /** Opt-in preset polygon/route authoring on the existing ground plane. */
   onPlanPoint?: (point: {x:number;z:number}) => void;
+  /** Zone selection fallback on empty Plan ground; object picking and tools win. */
+  onPlanSelect?: (point: {x:number;z:number}) => void;
   /** Structure locked: no transform gizmos. */
   transformLocked?: boolean;
   extras?: ViewportExtras;
@@ -132,6 +134,7 @@ export function Viewport({
   drawKind = null,
   onDraw,
   onPlanPoint,
+  onPlanSelect,
   transformLocked = false,
   extras,
   cameraPose,
@@ -159,9 +162,9 @@ export function Viewport({
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
     baseFov = useRef(45),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onPick, onCamera, onDoubleSelect }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
@@ -811,6 +814,10 @@ export function Viewport({
         return;
       }
       if (node) latest.current.onSelect?.(node.userData.objectId, e.shiftKey);
+      else if (plan && tool === 'select' && !disabled) {
+        const p = ground(e);
+        if (p) latest.current.onPlanSelect?.({ x: p.x, z: p.z });
+      }
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);

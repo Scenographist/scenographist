@@ -34,6 +34,10 @@ import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 import {useExperienceTools} from '@/components/experience/experience-tools';
 import { AvInspector } from '@/components/experience/av-inspector';
+import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
+import { avOf } from '@shared/lens/experience/av-scene';
+import { JourneyRail } from '@/components/experience/journey-rail';
+import { journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone, type JourneySelection } from '@/components/experience/journey-selection';
 
 const toolKeys: Record<BlockoutKind, string> = {
   wall: "shift+w",
@@ -144,7 +148,27 @@ export function BlockoutWorkspace({
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const panelId = useId();
-  const experience=useExperienceTools(scene,disabled);
+  const plan = experienceOf(scene);
+  const [journey, setJourney] = useState<JourneySelection>(noJourneySelection);
+  const [avRequest, setAvRequest] = useState<{ key: number; returnFocus: HTMLElement | null }>();
+  const selectedJourney = plan ? reconcileJourneySelection(plan, journey) : noJourneySelection;
+  const experience=useExperienceTools(scene,disabled, selectedJourney);
+  useEffect(() => { setJourney(noJourneySelection); setAvRequest(undefined); }, [scene.id]);
+  const chooseZone = (id: string | null, routeId = selectedJourney.routeId) => { if (plan) setJourney(selectJourneyZone(plan, selectedJourney, id, routeId)); };
+  const selectObject = (id: string, extend: boolean) => {
+    onSelect(id, extend);
+    const av = avOf(scene);
+    const zone = plan?.zones.find(z => z.objectIds.includes(id))?.id ?? (av && [av.screenObjectId, av.lensObjectId, av.viewerObjectId].includes(id) ? av.zoneId : null);
+    if (zone) chooseZone(zone);
+  };
+  const moveStop = (stopId: string, delta: number) => {
+    const route = plan?.routes.find(r => r.stopIds.includes(stopId)); if (!route || !plan || experience.blocked) return;
+    const order = [...route.stopIds], i = order.indexOf(stopId), to = i + delta;
+    if (to < 0 || to >= order.length) return;
+    [order[i], order[to]] = [order[to], order[i]];
+    setJourney(selectJourneyStop(plan, stopId));
+    void experience.save(reorderExperienceStops(plan, route.id, order));
+  };
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
   useEffect(()=>{if(experience.drawing)setDrawKind(null);},[experience.drawing]);
   const settings = blockoutSettings(scene);
@@ -186,7 +210,7 @@ export function BlockoutWorkspace({
   const shared = {
     scene,
     selected,
-    onSelect,
+    onSelect: selectObject,
     onEdit,
     disabled,
     assetUrl,
@@ -200,7 +224,7 @@ export function BlockoutWorkspace({
     // which floats over the padding the studio keeps below this area.
     <div className="flex flex-col h-full overflow-y-auto">
       {experience.panel}
-      <AvInspector scene={scene} selected={selected} onSelect={id => onSelect(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} />
+      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
       <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
           role="toolbar"
@@ -243,7 +267,24 @@ export function BlockoutWorkspace({
             </Button>
           )}
         </div>
-        <ResizablePanelGroup direction="horizontal" className="flex-1">
+        {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
+          <JourneyRail plan={plan} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
+            onRoute={id => setJourney({ ...noJourneySelection, routeId: id })}
+            onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
+            onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}
+            busy={experience.busy} blocked={experience.blocked} status={experience.status} error={experience.error} undo={experience.undo} redo={experience.redo} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <p role="status" data-testid="journey-selection" className="border-b px-3 py-2 text-xs font-mono">
+              {selectedJourney.stopId ? `Stop ${plan.routes.find(r => r.id === selectedJourney.routeId)!.stopIds.indexOf(selectedJourney.stopId) + 1} · ` : ''}
+              {selectedJourney.zoneId ? `${plan.zones.find(z => z.id === selectedJourney.zoneId)?.name} selected · dashed outline and diagonals` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : 'Plan · select a zone or a numbered stop'}
+            </p>
+            <div className="relative min-h-[300px] flex-1">
+              <Viewport {...shared} view="plan" tool={drawKind || experience.drawing ? 'select' : tool} transformLocked={settings.structureLocked || experience.drawing} onPlanPoint={experience.onPlanPoint}
+                onPlanSelect={point => { const zone = journeyZoneAt(plan, point, selectedJourney.zoneId); if (zone) chooseZone(zone); }} drawKind={drawKind}
+                onDraw={draw => { onDismissRefused?.(); onEdit([drawToOp(scene, draw)]); }} />
+            </div>
+          </div>
+        </div> : <ResizablePanelGroup direction="horizontal" className="flex-1">
           <ResizablePanel id={`${panelId}-plan`} defaultSize={50} minSize={20}>
             <div className="relative h-full">
             <Viewport
@@ -320,7 +361,7 @@ export function BlockoutWorkspace({
           <ResizablePanel id={`${panelId}-perspective`} defaultSize={50} minSize={20}>
             <Viewport {...shared} tool={tool} />
           </ResizablePanel>
-        </ResizablePanelGroup>
+        </ResizablePanelGroup>}
       </div>
       <BlockoutFooter
         scene={scene}
