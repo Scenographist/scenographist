@@ -126,7 +126,7 @@ interface ViewpointRow {
   fov: number | null;
   sort_order: number;
 }
-interface CommentRow {
+export interface CommentRow {
   id: string;
   link_id: string;
   object_id: string | null;
@@ -168,7 +168,7 @@ const toDecision = (r: DecisionRow) => ({
 });
 
 /** Fields whose change makes a pin "out of date" against the latest take. */
-function objectChanged(a: SceneObject | undefined, b: SceneObject | undefined) {
+export function objectChanged(a: SceneObject | undefined, b: SceneObject | undefined) {
   if (!a || !b) return true;
   const pick = (o: SceneObject) =>
     JSON.stringify([o.kind, o.params, o.position, o.size, o.rotation, o.asset, o.material, o.status]);

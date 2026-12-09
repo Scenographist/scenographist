@@ -42,10 +42,45 @@ moves to Handed off without waiting for its next edit.
   one scene is affected, and failed jobs across several scenes to the queue
   filtered to failed. Up to four affected scenes are listed under each count,
   each a link to its scene.
+- Under the counts, an itemised list (#163), newest first, with a relative
+  time and one action per item: failed jobs "Open queue" (the queue filtered
+  to failed), live review links awaiting a decision and unresolved comments
+  "Open review", and decisions waiting on you "Open review" (changes
+  requested) or "Open in Studio" (approved). A fourth tile counts those
+  decisions: a scene's latest decision while it is on the scene's latest take,
+  dropping an approved scene once it is handed off. With no items the list
+  reads "Nothing waiting on you." Eight items show; "Show all n" lists the
+  rest. The server returns at most the newest 50 items of each kind
+  (`itemLimit`); each kind's count, and its per-scene counts, stay exact. A
+  kind with more than 50 has `truncated: true`, and the list says so above
+  the items ("Only the newest 50 of 73 failed jobs are listed."). Otherwise counts
+  equal the item totals by kind. Each kind's count and items come from one
+  statement (window `COUNT(*) OVER ()` beside `ROW_NUMBER()`, keeping the
+  newest 50 plus one row per scene for the breakdown), so a job failing
+  mid-request cannot split them. Item reads take only the columns the item
+  shows, and comment bodies, decision notes and job errors only up to the
+  140 characters the item text keeps.
+  `failedJobs` and its `failed_job` items include interrupted jobs (#159),
+  which can be retried, labelled "Job interrupted" and linked to
+  `/queue?status=interrupted`. Blocked and cancelled jobs are not listed,
+  nor legacy failed rows with error `Cancelled` (cancelled by the owner). Item
+  text uses `status_reason` when the column exists, falling back to `error`.
 - Filters by discipline, stage and handoff format with an "N of M scenes"
   count and Clear (`X`), and a card per scene with its footprint, object
   count, latest take, latest review decision, a five-step stage bar and the
-  handoff formats written ("Handed off · —" when none). A failed scene list
+  handoff formats written ("Handed off · —" when none). When the server
+  reports review status (#163) the card also reads "In review" (a live link
+  with no decision), the latest decision, or "No review link", with open and
+  out-of-date pin counts and the decider, decision time and note. Open pins
+  are counted in SQL; out of date reads, per distinct (take, scene, object)
+  of open object pins, only that object from the pin's take and from the
+  scene's latest take (`json_each` over the snapshot in D1), so no comment
+  bodies or whole snapshots are loaded. "Open review"
+  opens Studio's share sheet focused on its Review section (decisions and open
+  pins from `GET /api/scenes/:id/review`, refetched each time it opens,
+  `?review=1`); "Share a take" opens
+  the share sheet (`?share=1`). The title is then the Studio link, since links
+  cannot nest; without review status the whole card stays the link. A failed scene list
   retries with `R`. With no scenes, the five stages are listed in order.
 - Usage by scene, in credits, once #9's job columns exist.
 
@@ -53,8 +88,8 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene. |
-| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments }`; `null` where the feature is not deployed. |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
 
 ## Render queue (#14)

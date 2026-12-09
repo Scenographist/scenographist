@@ -308,12 +308,71 @@ export interface DashboardScene {
   /** Empty until handoff packages (#20) record formats. */
   handoffFormats: string[];
   updatedAt: string;
+  /**
+   * Review status (#163). Absent from older servers; null until review links
+   * (#19) exist.
+   */
+  review?: SceneReviewStatus | null;
+}
+/**
+ * "in_review": a live link (not revoked or expired) with no decision yet.
+ * "decided": no such link, but a reviewer decided. "no_link": neither.
+ */
+export type SceneReviewState = "in_review" | "decided" | "no_link";
+export interface SceneReviewStatus {
+  state: SceneReviewState;
+  /** The scene's latest decision, kept while a newer link is in review. */
+  decision: Exclude<ReviewDecision, "none"> | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  note: string | null;
+  /** Unresolved top-level review comments. */
+  openPins: number;
+  /** Open pins whose object changed in the latest take. */
+  outOfDatePins: number;
+}
+export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision";
+/** Where an item's action leads: Open queue, Open review or Open in Studio. */
+export type NeedsYouTarget = "queue" | "review" | "studio";
+export interface NeedsYouItem {
+  id: string;
+  kind: NeedsYouKind;
+  text: string;
+  sceneId: string | null;
+  sceneTitle: string | null;
+  /** ISO 8601. */
+  at: string;
+  target: NeedsYouTarget;
+  href: string;
+}
+/**
+ * One Needs you kind's count. count is exact; items of the kind are capped at
+ * NeedsYou.itemLimit (the newest). truncated is true when fewer items than
+ * count came back, and is absent from older servers.
+ */
+export interface NeedsYouCount<S = string> {
+  count: number;
+  scenes: { sceneId: S; title: string; count: number }[];
+  truncated?: boolean;
 }
 export interface NeedsYou {
   /** Null means "not available yet", distinct from zero. */
-  reviews: { count: number; scenes: { sceneId: string; title: string; count: number }[] } | null;
-  comments: { count: number; scenes: { sceneId: string; title: string; count: number }[] } | null;
-  failedJobs: { count: number; scenes: { sceneId: string | null; title: string | null; count: number }[] };
+  reviews: NeedsYouCount | null;
+  comments: NeedsYouCount | null;
+  failedJobs: { count: number; scenes: { sceneId: string | null; title: string | null; count: number }[]; truncated?: boolean };
+  /**
+   * Decisions the owner has not acted on (#163): the latest decision of a
+   * scene, on its latest take, unless an approved scene is already handed off.
+   * Absent from older servers.
+   */
+  decisions?: NeedsYouCount | null;
+  /**
+   * One entry per counted thing, newest first (#163), at most itemLimit per
+   * kind. Absent from older servers.
+   */
+  items?: NeedsYouItem[];
+  /** Most items returned per kind (50). Absent from older servers. */
+  itemLimit?: number;
 }
 export interface SceneUsage {
   sceneId: string;
