@@ -57,6 +57,17 @@ provider register or a missing adapter setting; image layout; split into parts.
 - **Public view:** no setting value, no setting or binding name, no provider id, and no user, prompt or error text.
 - **Admin view** (`evaluateCapabilities`, `CapabilityDetail`): adds `provider`, `requires` and `missing` as names only, never values.
 
+## Configured is not verified (admin view)
+
+`available` means a capability is allowed and its settings are present. It does not mean the provider has ever answered this deployment. The admin section adds billing evidence from the signed-event ledger (#199, `stripe_events`, kept 30 days):
+
+- `verifiedAt` on `billing.webhook` is when the newest signed Stripe event was verified and acted on here.
+- `verifiedAt` on `billing.checkout` is when the newest `checkout.session.completed` was verified and acted on here. A completed checkout is the only record that the secret key worked end to end.
+- `null`: none on record in the window. `unverified` lists these ids. The section is not degraded for it, because a quiet store is not a fault, but the operator must not read `available` as working.
+- Absent: not tracked. That covers every non-billing row, and billing when the ledger could not be read (`billingEvidenceRead: false`).
+
+Event ids, customers and amounts are never returned. Checking the live Stripe account itself remains an owner step.
+
 ## Not wired yet
 
 - **Admin panel: wired.** The operations overview has a `capabilities` section, "Environment readiness" in the console (`adminCapabilitySection`; `docs/super-admin.md`). It is the admin view, with setting names but never values. `disabled` never degrades the section, while `unconfigured` and `unavailable` do. If provider runs cannot be read, the section still reports settings states and says that provider failures are not shown. Acceptance against a real account's settings (for example live Stripe keys) is still open.

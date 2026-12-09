@@ -230,7 +230,7 @@ describe("mock receiver: checks and a deterministic hand-off", () => {
     expect(again.handoffDigest).toBe(first.handoffDigest);
     expect(first.handoffDigest).toBe(GOLDEN_HANDOFF_Z_UP_DIGEST);
     expect(canonicalJson(again.handoff)).toBe(canonicalJson(first.handoff));
-    expect(ledger.size).toBe(1);
+    expect(ledger.size).toBe(2); // the publication, and the first publication of this take and revision
     // The same take received for another frame is a new proposal, not a repeat.
     const other = await receivePublication(await delivered(), { ...receiver, frame: "y-up-right" }, ledger);
     expect(other.status).toBe("proposed");

@@ -4,7 +4,7 @@
  * footprint area, tallest point, element count and the Structure locked switch.
  * Nothing here calls a model or spends credits.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import {
   blockoutKinds,
@@ -33,6 +33,7 @@ import { formatArea, formatLength } from "@/lib/units";
 import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 import {useExperienceTools} from '@/components/experience/experience-tools';
+import { AvInspector } from '@/components/experience/av-inspector';
 
 const toolKeys: Record<BlockoutKind, string> = {
   wall: "shift+w",
@@ -142,6 +143,7 @@ export function BlockoutWorkspace({
   onNewScene?: () => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
+  const panelId = useId();
   const experience=useExperienceTools(scene,disabled);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
   useEffect(()=>{if(experience.drawing)setDrawKind(null);},[experience.drawing]);
@@ -198,6 +200,7 @@ export function BlockoutWorkspace({
     // which floats over the padding the studio keeps below this area.
     <div className="flex flex-col h-full overflow-y-auto">
       {experience.panel}
+      <AvInspector scene={scene} selected={selected} onSelect={id => onSelect(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} />
       <div className={`flex-1 flex ${experience.active ? 'min-h-[220px]' : 'min-h-0'}`}>
         <div
           role="toolbar"
@@ -241,7 +244,7 @@ export function BlockoutWorkspace({
           )}
         </div>
         <ResizablePanelGroup direction="horizontal" className="flex-1">
-          <ResizablePanel defaultSize={50} minSize={20}>
+          <ResizablePanel id={`${panelId}-plan`} defaultSize={50} minSize={20}>
             <div className="relative h-full">
             <Viewport
               {...shared}
@@ -313,8 +316,8 @@ export function BlockoutWorkspace({
             )}
             </div>
           </ResizablePanel>
-          <ResizableHandle withHandle />
-          <ResizablePanel defaultSize={50} minSize={20}>
+          <ResizableHandle withHandle aria-label="Resize plan and perspective" />
+          <ResizablePanel id={`${panelId}-perspective`} defaultSize={50} minSize={20}>
             <Viewport {...shared} tool={tool} />
           </ResizablePanel>
         </ResizablePanelGroup>

@@ -14,6 +14,7 @@ import { sceneRequest } from "./scene";
 import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
+import { describeUnitConflict, explicitUnitConflicts } from "../../shared/breakdown-units";
 export const BREAKDOWN_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 /**
  * Reads reference images with the brief. Workers AI takes images as data URIs
@@ -277,6 +278,13 @@ export async function runBreakdown(
         "Breakdown model returned invalid sizes or too many objects",
       );
     }
+    // Model output only: a designer's later edit is never checked against the brief.
+    const conflicts = explicitUnitConflicts(rows, breakdown.brief);
+    if (conflicts.length)
+      throw new ApiError(
+        502,
+        `Breakdown model sizes contradict units stated in the brief: ${conflicts.map(describeUnitConflict).join("; ")}`.slice(0, 1000),
+      );
     const accepted = await env.DB.prepare(
       "UPDATE breakdowns SET header=?,rows=?,status='draft',model_id=?,duration_ms=?,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status='working' AND updated_at=?",
     )

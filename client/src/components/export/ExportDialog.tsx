@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
 import {
@@ -66,12 +67,13 @@ interface ExportDialogProps {
 }
 
 export function ExportDialog(props: ExportDialogProps) {
+  const returnFocus = useDialogReturnFocus();
   // Closing or changing scenes starts a new handoff. Old requests may finish on
   // the server, but their callbacks cannot attach a package to the new dialog.
-  return <ExportSession key={JSON.stringify([props.scene.id, props.open])} {...props} />;
+  return <ExportSession key={JSON.stringify([props.scene.id, props.open])} {...props} returnFocus={returnFocus} />;
 }
 
-function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
+function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogProps & { returnFocus: ReturnType<typeof useDialogReturnFocus> }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [kind, setKind] = useState<PackKind | null>(null);
   const [target, setTarget] = useState<(typeof ENGINES)[number]["value"]>("godot4");
@@ -147,7 +149,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+      <DialogContent {...returnFocus} className="max-w-3xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>

@@ -1,11 +1,13 @@
 // Audit history (#129): GET /api/admin/audit with filters and cursor paging.
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { adminGet, isDenied, safeText, type AuditPage } from "./api";
 import { cell, head, LoadingState, RequestFailed, ScrollRegion, Timestamp } from "./parts";
+import { currentAdminError, useVerifiedAdminData } from "./verified-read";
+import { useShortcut } from "@/lib/shortcuts";
 
 type Filters = { actor: string; action: string; from: string; to: string };
 const noFilters: Filters = { actor: "", action: "", from: "", to: "" };
@@ -34,6 +36,9 @@ const field = "flex min-w-0 flex-col gap-1 text-[11px] text-muted-foreground";
 export function AuditView({ onDenied }: { onDenied: () => void }) {
   const [draft, setDraft] = useState<Filters>(noFilters);
   const [applied, setApplied] = useState<Filters>(noFilters);
+  const [filterError, setFilterError] = useState("");
+  const errorId = useId();
+  const actorInput = useRef<HTMLInputElement>(null), fromInput = useRef<HTMLInputElement>(null);
   const query = useInfiniteQuery<AuditPage>({
     queryKey: ["/api/admin/audit", applied],
     queryFn: ({ pageParam, signal }) => adminGet<AuditPage>(auditUrl(applied, pageParam as string | null), { signal }),
@@ -41,8 +46,17 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
     getNextPageParam: (last) => last.nextCursor || undefined,
     staleTime: 0,
   });
-  const { data, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = query;
+  const { isFetching, isFetchingNextPage, isFetchNextPageError, hasNextPage, fetchNextPage, refetch } = query;
+  const error = currentAdminError(query);
+  const data = useVerifiedAdminData(["/api/admin/audit", applied], query);
   const denied = isDenied(error);
+  const clear = () => { setDraft(noFilters); setApplied(noFilters); setFilterError(""); };
+  useShortcut({ id: "admin-audit-filters", label: "Focus audit filters", group: "Operations", key: "", enabled: () => !denied,
+    run: () => requestAnimationFrame(() => actorInput.current?.focus()) });
+  useShortcut({ id: "admin-audit-clear", label: "Clear audit filters", group: "Operations", key: "", enabled: () => !denied,
+    run: () => { clear(); requestAnimationFrame(() => actorInput.current?.focus()); } });
+  useShortcut({ id: "admin-audit-refresh", label: "Refresh audit history", group: "Operations", key: "", enabled: () => !denied && !isFetching,
+    run: () => { void refetch(); } });
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
@@ -53,16 +67,22 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
   const set = (key: keyof Filters) => (event: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: event.target.value }));
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (draft.from && draft.to && new Date(draft.from).getTime() >= new Date(draft.to).getTime()) {
+      setFilterError("From must be earlier than To. Correct the local-time range and apply again.");
+      fromInput.current?.focus();
+      return;
+    }
+    setFilterError("");
     setApplied(draft);
   };
-  const retry = () => void (data ? fetchNextPage() : refetch());
+  const retry = () => void (isFetchNextPageError ? fetchNextPage() : refetch());
   return (
     <div className="space-y-4">
       <h2 className="font-serif text-xl">Audit history</h2>
       <form onSubmit={submit} aria-label="Audit filters" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto_auto_auto_auto] xl:items-end">
         <label className={field}>
           Actor user id
-          <Input value={draft.actor} onChange={set("actor")} className="h-8 text-xs" autoComplete="off" spellCheck={false} />
+          <Input ref={actorInput} value={draft.actor} onChange={set("actor")} className="h-8 text-xs" autoComplete="off" spellCheck={false} />
         </label>
         <label className={field}>
           Action
@@ -70,11 +90,11 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
         </label>
         <label className={field}>
           From (local time)
-          <Input type="datetime-local" value={draft.from} onChange={set("from")} className="h-8 text-xs" />
+          <Input ref={fromInput} type="datetime-local" value={draft.from} onChange={set("from")} aria-invalid={!!filterError} aria-describedby={filterError ? errorId : undefined} className="h-8 text-xs" />
         </label>
         <label className={field}>
           To (local time)
-          <Input type="datetime-local" value={draft.to} onChange={set("to")} className="h-8 text-xs" />
+          <Input type="datetime-local" value={draft.to} onChange={set("to")} aria-invalid={!!filterError} aria-describedby={filterError ? errorId : undefined} className="h-8 text-xs" />
         </label>
         <Button type="submit" size="sm">
           Apply filters
@@ -83,14 +103,12 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => {
-            setDraft(noFilters);
-            setApplied(noFilters);
-          }}
+          onClick={clear}
         >
           Clear
         </Button>
       </form>
+      {filterError && <p id={errorId} role="alert" className="text-xs text-destructive">{filterError}</p>}
       {!data && !error && <LoadingState label="Loading audit history" />}
       {data && entries.length === 0 && !error && (
         <p className="rounded-md border p-4 text-xs text-muted-foreground" data-testid="admin-audit-empty">
@@ -128,7 +146,8 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
           </Table>
         </ScrollRegion>
       )}
-      {error && <RequestFailed what={data ? "More audit entries" : "The audit history"} error={error} onRetry={retry} retrying={isFetching} />}
+      {error && <RequestFailed what={isFetchNextPageError ? "More audit entries" : "The audit history"} error={error} onRetry={retry} retrying={isFetching} />}
+      {error && data && <p className="text-xs text-muted-foreground">Showing entries from the last successful load.</p>}
       {data && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-[11px] text-muted-foreground" data-testid="admin-audit-count">

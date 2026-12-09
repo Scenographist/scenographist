@@ -165,3 +165,26 @@ What this shows, as observations only:
   - *Acceptance:* the gap between the first editable frame and the last GLB byte shrinks from today's 1.7–2.2 s. Record `requestStart` first, so the cause is known before any change.
 
 #157 remains measurement-only. None of these changes is made by this record.
+
+## 2026-12-09 (third record): when the large GLB is requested
+
+This closes the open question in the second record's point 2. Again, this is **desktop Chromium on the local Wrangler asset server, not a phone measurement**, and no setting is changed.
+
+The harness now records the Resource Timing `startTime`, `responseStart` and `responseEnd` of every `/api/assets/` entry. For the entry that finished last, it also records `assetFetch`: when it was requested, how long after the first editable frame that was, and the first and last byte relative to the request.
+
+The run is [`2026-12-09-asset-fetch-desktop-constrained-4g.json`](2026-12-09-asset-fetch-desktop-constrained-4g.json): commit `1a3828b` (clean tree), constrained-4g, 3 samples, 0 page errors. The large asset is the same fixture (`49d6ae48…868b`).
+
+| Load | First editable (ms) | GLB requested (ms) | Requested after first editable (ms) | Last byte after request (ms) | Visible (ms) |
+| --- | --- | --- | --- | --- | --- |
+| cold | 2,339 / 2,293 / 2,341 | 2,497 / 2,408 / 2,499 | 159 / 115 / 159 | 15,410 / 15,447 / 15,439 | 18,847 / 18,898 / 18,922 |
+| warm | 1,415 / 1,338 / 1,402 | 3,359 / 3,038 / 3,206 | 1,944 / 1,700 / 1,805 | 235 / 196 / 198 | 4,467 / 4,126 / 4,287 |
+
+What this shows, as observations only:
+1. **On a warm load the gap before decode is almost all request delay.** Reading the 17.7 MB GLB from the disk cache takes 0.20–0.24 s. The fetch that delivers it is issued 1.7–1.9 s after the first editable frame. On a cold load the same fetch is issued 0.1–0.2 s after it.
+2. **Three `/api/assets/` entries per load.** Two start at about 1.0–1.1 s, and the third, the one that finishes last, at 2.4–3.4 s. On a cold load the later two join the first's in-flight cache entry: the TCP proxy still counts one transfer. This harness does not show which client code issues each request.
+
+**Candidate follow-up** (separate issue and owner decision; not made here). Issue the GLB fetch once, at the first request.
+- *Acceptance:* on this harness, warm "requested after first editable" is ≤ 200 ms (today 1.7–1.9 s), and there is one `/api/assets/` entry per GLB per load.
+- *First step:* instrument which component issues the later request.
+
+#157 remains measurement-only. Device rows (#147) are still required.

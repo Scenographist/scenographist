@@ -50,10 +50,11 @@ jobs:
           retention-days: 7
   studio-e2e:
     runs-on: ubuntu-latest
-    # Decoder lifecycle, LOD and 21-state accessibility coverage share one runner.
-    # Software Chromium measured 3.4 minutes for one passing compressed case.
-    # Keep all per-test timeouts/assertions; allow the complete suite to finish.
-    timeout-minutes: 15
+    # The 123-case suite exhausted 15 minutes with 76 cases completed and no
+    # assertion failure; one passing Draco/Basis case took 2.5 minutes.
+    # Include install/build time and software-renderer variance in this budget.
+    # Keep all per-test timeouts and assertions unchanged.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -153,6 +154,31 @@ jobs:
         with:
           name: receiving-blender
           path: receiving/
+          retention-days: 14
+
+  # Frozen-take publication readback (#145), offline: the local file drop for
+  # each synthetic take, read back with pygltflib against the frozen take, and
+  # the live scene edited after the freeze as a negative control. No editor.
+  publication-readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/receiving/publication-requirements.txt
+      - run: bash scripts/receiving/run_publication.sh publication
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publication-readback
+          path: publication/
           retention-days: 14
 
   sam3d-cpu:
