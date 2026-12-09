@@ -244,3 +244,17 @@ describe("ownership and reference resolution", () => {
     expect(files).toEqual([]);
   });
 });
+
+describe("saving a draft that holds a missing reference", () => {
+  it("still saves other edits and keeps the missing reference visible", async () => {
+    const keep = await uploadAsset(pngNamed("keep"));
+    const fileId = await uploadFile(pngNamed("doomed-later"));
+    const first = await put(body(0, "mut-two-refs-held", { references: [{ kind: "asset", key: keep }, { kind: "file", fileId }] }));
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" });
+    const draft = (await get()).draft!;
+    const edited = await put(body(draft.version, "mut-edit-brief", { brief: `${BRIEF} Edited.`, references: draft.references.map((r) => r.ref) }));
+    expect(edited.status).toBe(200);
+    expect(edited.body.draft.references.map((r: any) => r.status)).toEqual(["ready", "missing"]);
+  });
+});

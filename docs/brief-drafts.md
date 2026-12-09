@@ -73,6 +73,10 @@ are not breakdown references.
 On read, each reference reports `status: "ready"` with its `key`, or
 `"missing"` with `key: null` if the upload or file was deleted after saving.
 Missing references are shown, not silently dropped.
+A save may resend a reference the draft already holds even after it went
+missing, so other edits (and #146's `attachToDraft`) still save; it stays
+`missing`. Only references the stored draft already holds get this
+exception: a new reference must exist and pass every check.
 
 **Interrupted uploads.** A reference enters the draft only after its upload
 succeeded (#200 keeps receipts in the form; #191 covers the upload's uncertain
@@ -100,6 +104,26 @@ project design.
 - #146 (Drive import, S01): imported documents should land as project files and
   join a draft as `{ kind: "file", fileId }`. There is no third reference kind.
 
+## UI state checklist (for the First project UI, after sign-off)
+
+This maps the public design state IDs (`149.FP.{D|P}.{state}`, see
+`docs/design-flow-acceptance.md`) to the contract. The UI waits on owner
+sign-off of those frames, and the checklist doesn't stand in for them.
+
+| Design state | Contract condition | What the UI must do | Evidence today |
+| --- | --- | --- | --- |
+| `empty` | `GET` → 404, or a draft with `brief: ""` | Today's New scene sheet, unchanged; a first save uses `baseVersion: 0` | e2e: the empty-field body equals the sheet's own request |
+| `partial` | Draft saved, some fields or references absent | Reopen offers the draft; absent optional fields stay empty, not "unknown" | worker + e2e restart |
+| `saved` | `saveBriefDraft` → `saved` | Show saved state; keep `draft.version` as the next `baseVersion` | e2e restart (version 2, both references ready) |
+| `interrupted` | An upload failed or was uncertain; the draft holds only committed references | Keep the saved reference; offer to retry only the missing one (#200's in-form receipts) | e2e: second upload cut off, then retried after restart |
+| conflict (no frame ID) | `saveBriefDraft` → `conflict` with `current` | Keep the user's unsaved text and show the other tab's draft; never auto-overwrite | e2e stale tab |
+| uncertain save | `saveBriefDraft` → `uncertain` with `mutationId` | Retry with the **same** `mutationId` and `baseVersion` | e2e lost acknowledgement |
+| missing reference | reference `status: "missing"` | Show the reference as missing with a re-upload action; don't drop it silently | worker test |
+
+Still unverified for #134: the keyboard-only flow through these states. It
+extends `tests/e2e/keyboard-brief-to-review.spec.ts` once the UI exists.
+Physical keyboards and spoken AT belong to #147.
+
 ## Tests
 
 - `worker/test/brief-drafts.test.ts`, with synthetic PNG bytes and a local fake
@@ -107,3 +131,14 @@ project design.
   reopened after a restart and submitted to the breakdown, missing references,
   all-empty fields, ownership and resolution, and cleanup on project delete.
 - `client/src/lib/brief-draft-client.test.ts`.
+- `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
+  unchanged into real Chromium pages, against the disposable local Worker, D1
+  and R2. Four cases:
+  - a restart in the middle of a two-image draft with every optional field;
+  - empty fields compared byte for byte with the body today's New scene sheet
+    sends (the request is intercepted, so no model call);
+  - a stale tab;
+  - a lost acknowledgement after the Worker commits, for a save and for a
+    discard.
+  A "restart" is a new browser context restored from the persisted session
+  cookie only. It is not an OS-level browser kill.
