@@ -203,6 +203,17 @@ Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-bri
 - On iPhone and iPad over a LAN address, every step that edits or uses the camera is `blocked`: no secure context (section 4).
 - Step 3 needs camera permission. Deny it once, then allow it, and record both.
 
+### Field Mode device checks (#156)
+
+These checks were reported by Session 09 on 9 December. The first two depend on branch `claude/modest-lamport-tr0d0m` (head `7931134`, changing only `field-studio.tsx` and its spec). Until that branch merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
+
+| Check | On the device | Depends on |
+| --- | --- | --- |
+| Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | Session 09 branch (not merged) |
+| Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | Session 09 branch (not merged) |
+| Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. History-backed sheets or `CloseWatcher` are an owner design decision. Escape and Close already work | main |
+| Shell at 200% text | At 200% text in landscape (844×390 class): the app shell's top bar overflows. This belongs to the shell owner, not Field Mode; note whether it happens on the device | main |
+
 ## 9. Spoken assistive technology
 
 Record announcements only with the owner's approval. Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
