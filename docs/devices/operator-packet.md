@@ -1,0 +1,356 @@
+# Device-operator packet (#147, #157; spoken checks for #154, #156)
+
+This packet is a single, repeatable procedure for recording the Scenographist fixture on named hardware. It extends the [#176 checklist](../device-acceptance.md) and the [#157 route measurements](../measurements/route-measurements.md). It uses the same fixture bytes and the same wire-count method, so a phone row compares directly with the desktop rows.
+
+**Status, 9 December 2026: no physical device has been recorded.** The session that wrote this packet had no phone, tablet, GPU, display, attached computer or screen reader. Every number on this page comes from desktop Chromium on a software renderer (SwiftShader), some of it with device emulation. That is **not** device evidence for #147 or #157.
+
+Contents:
+1. [What you need](#1-what-you-need)
+2. [Fixture identity](#2-fixture-identity)
+3. [Set up the fixture and the wire counter](#3-set-up)
+4. [Origins and secure context per device](#4-origins-and-secure-context)
+5. [Open the collector](#5-open-the-collector)
+6. [Measurements: cold and warm repeats](#6-measurements)
+7. [Backgrounding](#7-backgrounding)
+8. [The brief-to-review path](#8-brief-to-review)
+9. [Spoken assistive technology](#9-spoken-assistive-technology)
+10. [Limitations per browser](#10-limitations-per-browser)
+11. [Record and validate](#11-record-and-validate)
+12. [Expected outcomes](#12-expected-outcomes)
+13. [Desktop validation of this packet](#13-desktop-validation-of-this-packet)
+14. [Cache revalidation: local vs deployed](#14-cache-revalidation-local-vs-deployed)
+
+## 1. What you need
+
+| Item | Why |
+| --- | --- |
+| One named Android phone with Chrome, one iPhone with Safari, one tablet with a pen | The #147 device slots |
+| A computer with Node 22 and a checkout of the commit under test | It runs the disposable local server, the fixture and the wire counter |
+| A Mac with Safari's Develop menu enabled, and a cable | Web Inspector for the iPhone and iPad (Settings › Apps › Safari › Advanced › Web Inspector on) |
+| `adb` and USB debugging on the Android phone | `adb reverse` and `chrome://inspect` |
+| The phone and the computer on the same Wi-Fi | iPhone and iPad reach the computer by LAN address |
+| The owner's approval to record spoken output | Section 9 |
+| For the complete #147 brief-to-review run on iPhone or iPad: an owner-approved HTTPS preview origin | Section 4 |
+
+Before you start, put each device in Do Not Disturb, sign it out of anything that could pop up personal notifications, and use only the fixture account. Take no screenshots or screen recordings of anything outside the fixture.
+
+## 2. Fixture identity
+
+The fixture is generated from `tests/e2e/measurement-fixtures.ts`, the same code as every #157 record since 9 December. `tests/e2e/device-fixture.ts` refuses to report a run whose bytes differ.
+
+| Fixture | Identity |
+| --- | --- |
+| Venue: a 40 × 30 m hall with 208 objects (walls, stage, 3 lighting bars of 8 fixtures, 160 seats, 12 stands, 4 towers) | SHA-256 of the object JSON `8d4c283cd80aff4d259641850a42ec8a823804b54f7769abaf4354f96c15c2a9` |
+| Large asset: a 980,000-triangle height-field GLB, 17,657,396 bytes | SHA-256 `49d6ae4874c5b90ac305105a1ccbd25bc421573177398f34a91834df2709868b` |
+| Field states: three boxes `Screen`, `Plinth`, `Assembly` | Generation-job rows written into the **local** D1 file: running 42%, failed, succeeded with a candidate. No provider is called and nothing is charged |
+| Files project | Holds the Files filter strip (#154) |
+
+The seeding script writes `test-results/device-fixture/manifest.json` (gitignored). It records the commit, the computed digests, the route of each scene, and the synthetic `@example.test` account. **The account and its password stay on the operator's computer.** Never copy them into the evidence record: the validator rejects email addresses.
+
+## 3. Set up
+
+Run each command from the repository root, on the computer.
+
+```bash
+git checkout <commit under test>
+```
+
+```bash
+npm ci
+```
+
+```bash
+npm run build
+```
+
+Terminal 1, the disposable local server. It has no AI binding, no secrets and no production data:
+
+```bash
+node scripts/e2e-server.mjs
+```
+
+Terminal 2, the fixture. It prints the routes and the digests; `matchesPinned` must be `true`:
+
+```bash
+node --import tsx tests/e2e/device-fixture.ts
+```
+
+Terminal 3, the wire counter. It forwards port 4190 to the server and counts every byte the server sends, WebSocket included. It logs counts only: no URLs, headers or bodies.
+
+```bash
+node scripts/device/lan-proxy.mjs
+```
+
+Read and reset the counter from the computer (its control port binds loopback only):
+
+```bash
+curl -s -X POST 127.0.0.1:4191/reset
+```
+
+```bash
+curl -s 127.0.0.1:4191/wire
+```
+
+Android only: forward the port over USB, so the phone opens `http://127.0.0.1:4190`, which is a secure context:
+
+```bash
+adb reverse tcp:4190 tcp:4190
+```
+
+## 4. Origins and secure context
+
+| Device | Origin | Secure context | What it supports |
+| --- | --- | --- | --- |
+| Android, Chrome | `http://127.0.0.1:4190` through `adb reverse` | Yes (`localhost`) | Every measurement and the full brief-to-review path |
+| iPhone / iPad, Safari | `http://<LAN address printed by the wire counter>:4190` | **No** | Measurements, backgrounding and spoken checks. **Not** the full brief-to-review path |
+| Any device | An owner-approved HTTPS preview origin | Yes | The full path. Wire bytes then come from the remote inspector, not the counter, and the large GLB has to be staged by the owner |
+| Desktop browser on the computer | `http://127.0.0.1:4190` | Yes | Everything |
+
+Why the LAN address is not enough on iOS: the client creates IDs with `crypto.randomUUID()` (Blockout adds, Files uploads, worlds, palette and part edits). Browsers expose it only in a secure context, so those edits fail over plain `http://<LAN address>`. Camera and microphone prompts also need a secure context. **Record steps that need edits on an iPhone or iPad as `blocked`, unless an HTTPS origin is available.** The next action is the owner's (section 11). Do not use a public tunnel: it would publish the fixture server.
+
+## 5. Open the collector
+
+`scripts/device/collector.js` is a same-origin snippet. It adds no code to the app and sends nothing anywhere.
+- It runs on `/api/health`, which loads no app assets, so a cold load stays cold.
+- It signs in with the fixture account through the API.
+- It opens the route in a full-screen same-origin frame and measures it there.
+- Results stay in the tab until you press **Copy JSON**.
+
+1. Open `<origin>/api/health` on the device.
+2. Attach the remote inspector:
+   - iPhone / iPad: on the Mac, Safari › Develop › *device* › the `/api/health` tab.
+   - Android: `chrome://inspect` on the computer › Inspect.
+3. Paste the whole of `scripts/device/collector.js` into its console. A status bar appears at the top of the device screen.
+4. Call `SGDevice.run(...)` as in section 6. Fill `email` and `password` from `manifest.json` in the console only.
+
+What it records per sample:
+
+| Field | Method |
+| --- | --- |
+| `firstEditable.ms` | From the frame's navigation start to the first frame after the viewport canvas exists and the object is reachable. There are two definitions. **`outliner-button`**: the editable object is an enabled outliner button. This is the harness definition, and desktop layouts reach it. **`scene-response+canvas`**: the scene API response has ended and a canvas is present. Phone layouts reach only this one, because they mount the outliner only behind the Outliner switch. Both are recorded when both occur; on desktop they fell in the same frame (section 13). |
+| `contentVisibleMs` | Large asset only. The viewport stats report at least 980,000 triangles. The collector presses **Dress**, as the harness does. Polled every 50 ms, so it is an upper bound. |
+| `orbit` | `requestAnimationFrame` deltas over 10 s while you drag one finger (or the pen) steadily across the viewport. `performed` is false if fewer than 3 moves arrived. |
+| `inputDelay` | Event Timing API: `processingStart − startTime` for events of 16 ms or more, plus first input. `supported: false` where the browser lacks it. |
+| `peakJsHeapBytes` | `performance.memory` every 250 ms. Chromium only. |
+| `resourceTiming*` | Per-category transfer and an inference of cache / revalidated / network. **It is not the authoritative wire figure**: it under-counts the large GLB (see the [route-measurements method](../measurements/route-measurements.md)). Use the wire counter or the inspector's network total. |
+
+## 6. Measurements
+
+**Repeat counts** for each route, `venue` and `largeAsset`:
+- **3 cold samples**, each after clearing site data;
+- then **5 warm samples**, in the same tab after the third cold one.
+
+Warm samples are separate reloads, not a continuation of a cold sample. Do the routes in this order: venue cold ×3, venue warm ×5, large asset cold ×3, large asset warm ×5.
+
+For each sample:
+
+1. **Cold only: clear site data.** This also signs the fixture account out; the collector signs back in through the API without loading any app asset.
+   - Android Chrome: in `chrome://inspect` DevTools, Application › Storage › **Clear site data**.
+   - iPhone / iPad Safari: Settings › Apps › Safari › Advanced › Website Data › delete the LAN-address entry. Then close the tab.
+   - Desktop: DevTools › Application › Clear site data.
+2. Open `<origin>/api/health` and paste the collector (cold samples only; for warm samples it is still there).
+3. On the computer, reset the counter: `curl -s -X POST 127.0.0.1:4191/reset`.
+4. In the console, start the sample (copy the scene routes from the manifest):
+
+   ```js
+   SGDevice.run({ route: '/studio/<venue id>', editable: 'Stage', label: 'venue', load: 'cold', sample: 1, email: '<manifest>', password: '<manifest>' })
+   ```
+
+   For the large asset, use `route: '/studio/<large asset id>', editable: 'Large grid', label: 'large asset', largeAsset: true`.
+5. When the status bar says **ORBIT NOW**, drag one finger steadily left and right across the middle of the viewport for the whole 10 s. Use the pen on the tablet.
+6. When it says **Done**, read the counter on the computer (`curl -s 127.0.0.1:4191/wire`). Write `downBytes` into the record's `wire` list with the same route, load and sample.
+7. **Memory**, where measurable, for one cold and one warm sample per route. Write it into `memory` with its source:
+   - Safari: Web Inspector › Timelines › Memory; record the peak.
+   - Chrome: DevTools › Memory, or `adb shell dumpsys meminfo com.android.chrome`; record the Total PSS.
+   - Leave `peakBytes` null, not zero, when you could not read it.
+
+After the last sample of a device, press **Copy JSON** and paste the `results` array into the record's `collected` list. Paste it unchanged.
+
+Network: record what you used, e.g. "home Wi-Fi, 5 GHz". To repeat the desktop `constrained-4g` profile on iOS, use Settings › Developer › Network Link Conditioner (it needs the Mac pairing); on Android Chrome, use DevTools network throttling. Name the profile in `network.profile`.
+
+## 7. Backgrounding
+
+Do this once with a 60 s return and once with a 10 min return, on the large-asset route while the GLB is still downloading. Take a cold load: clear site data first, as in section 6.
+
+1. On `/api/health` with the collector loaded:
+
+   ```js
+   SGDevice.background({ route: '/studio/<large asset id>', editable: 'Large grid', email: '<manifest>', password: '<manifest>' })
+   ```
+
+2. In the frame, open the outliner (on a phone, use the Outliner switch), select **Large grid**, and change its x position in the Inspector.
+3. While the GLB is still loading (the viewport stats do not yet show 980,212 tris), go to the home screen. Lock the device for the 10 min case.
+4. Return after the time. Do not reload anything.
+5. Press **Finish background**, then fill the record's `manual` fields:
+   - `outcome`, one of these:
+     - `live`: the scene is drawn and usable;
+     - `notice`: the "The 3D view stopped after a graphics reset." notice with **Restart 3D view**;
+     - `reload`: the page or the frame reloaded;
+     - `blank`: a blank canvas with no notice. **A blank canvas is a fail.**
+   - `editKept` and `selectionKept`: true or false.
+
+The collector logs automatically:
+- `visibilitychange`, `freeze`, `resume`, `pagehide` and `pageshow`, in the frame and in the collector page;
+- WebGL context loss and restore;
+- `online` / `offline`;
+- whether the frame reloaded, whether the graphics-reset notice or the Restart control is visible, and every GLB request since the page was hidden.
+
+If iOS evicts the whole tab, the collector is gone as well. Record that as `reload`.
+
+## 8. Brief to review
+
+Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-brief-to-review-task-per-device) on the fixture project. Record each step in `briefToReview` as `done`, `blocked` (with a reason), `defect` (with an issue link) or `not-run`. Include the fps from the viewport stats and any input delay the collector measured.
+- On iPhone and iPad over a LAN address, every step that edits or uses the camera is `blocked`: no secure context (section 4).
+- Step 3 needs camera permission. Deny it once, then allow it, and record both.
+
+## 9. Spoken assistive technology
+
+Record announcements only with the owner's approval. Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
+- iPhone / iPad: VoiceOver.
+- Android: TalkBack.
+
+Use the default verbosity. Swipe to each control, and write down **what you hear, as text**. Do not record audio or the screen. Record only the listed controls of the fixture pages, so nothing personal can be captured.
+
+| ID | Page (manifest route) | Control | DOM today (name, role, state) |
+| --- | --- | --- | --- |
+| `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | "File type" tablist, 320–390 px | All / Images / Docs / 3D & CAD, tab, selected when active, one of 4 |
+| `apps-category-all` · `-images` · `-videos` · `-cad` | `apps` | "App categories" group | All / Images / Videos / 3D & CAD, button, pressed when active |
+| `settings-section-account` · `-appearance` · `-behavior` · `-data` | `settings` | "Settings sections" navigation | Account / Appearance / Behavior / Data Controls, button, current page when active |
+| `field-chooser` | `fieldDirect` | Field actions › Select | Choose an object, dialog |
+| `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
+| `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |
+| `field-object-assembly` | `fieldDirect` | Choose an object | Assembly · candidates ready, button |
+
+For each filter, select it, then move away and back. Record both the selected and the unselected announcement in `heard`, separated by ` / `.
+
+Set `match` to one of these:
+- `exact`;
+- `equivalent`: the same name and state in the reader's own words, e.g. "3D and CAD, tab, selected, 4 of 4";
+- `different`;
+- `missing`: the state or the name was not spoken;
+- `not-run`.
+
+A `different` or `missing` result needs its own issue, linked from the record.
+
+The Field states need no provider. The `Screen` progress stays at 42% because nothing advances the seeded row.
+
+## 10. Limitations per browser
+
+The collector detects each capability at run time and reports it in `environment.supports` and the `supported` / `transferSizeExposed` flags. These are the expected gaps; trust the flags over this table.
+
+| Browser | Not measurable in the page | Use instead |
+| --- | --- | --- |
+| Safari, iOS / iPadOS (and every iOS browser, which all use WebKit) | JS heap (`performance.memory`); Long Tasks; Event Timing may be absent; Resource Timing transfer sizes may be zero; the WebGL renderer may be masked as "Apple GPU" | Web Inspector Timelines (memory, frames) and Network (transferred); the wire counter |
+| Chrome, Android | GPU and process memory | `dumpsys meminfo`; DevTools Memory |
+| Firefox, Android | JS heap | `about:memory` (record as manual) |
+| Any browser | OS-level suspension details, radio behaviour, thermal throttling | Note them in `limitations` |
+
+Wherever the collector reports `inputDelay.supported: false`, record the input delay as not measured, and note any visible lag by hand in `briefToReview`.
+
+## 11. Record and validate
+
+Copy [`evidence-template.json`](evidence-template.json) to `docs/devices/YYYY-MM-DD-<device>.json`, fill it in, and paste the collector results into `collected`.
+- `build.commit` is the commit under test.
+- `build.originKind` is `local-adb`, `local-lan`, `preview` or `production`. **Never put an IP address or hostname in the record**: the validator rejects IP addresses.
+- `blocked` takes one entry per blocked step, with `nextOwnerAction`. For an iPhone over the LAN, for example: "provide an approved HTTPS preview origin for steps 3–6".
+
+Validate while filling it in:
+
+```bash
+node scripts/device/evidence.mjs validate docs/devices/<file>.json --draft
+```
+
+Validate the final record (without `--draft`), then produce the summary table and the CSV for the device record:
+
+```bash
+node scripts/device/evidence.mjs validate docs/devices/<file>.json
+```
+
+```bash
+node scripts/device/evidence.mjs summary docs/devices/<file>.json
+```
+
+```bash
+node scripts/device/evidence.mjs csv docs/devices/<file>.json > docs/devices/<file>.csv
+```
+
+A final physical record must contain:
+- 3 cold and 5 warm complete samples per route;
+- a wire reading for each sample;
+- the 60 s and 10 min background records with their manual fields;
+- all six steps;
+- if a screen reader was approved, all 15 announcements.
+
+The validator also rejects email addresses, credential fields and IP addresses anywhere in the record. [`evidence-template.csv`](evidence-template.csv) holds the same columns, for anyone who records in a spreadsheet: one row per measurement, background run, step, announcement or blocked item, with the `kind` column saying which.
+
+## 12. Expected outcomes
+
+These come from desktop software runs (section 13), so they are **expectations, not budgets**. A device that differs is the finding.
+
+| Check | Expected |
+| --- | --- |
+| Fixture | `matchesPinned: true`; the record's digests equal section 2 |
+| First editable | Reached on every sample. Desktop layouts report `outliner-button`; phone layouts `scene-response+canvas` |
+| Cold wire, venue | About 1.0 MB through the counter (desktop 1.05 MB; phone layouts 1.01 MB) |
+| Cold wire, large asset | About 18.7 MB, with the GLB crossing the wire **once** |
+| Warm wire | Under 20 kB on either route. JS, CSS and fonts are **revalidated (304)**, not cache hits, on the local server (section 14) |
+| Large asset visible | The GLB is a disk-cache hit when warm; cold is dominated by the transfer |
+| Orbit | `performed: true`. No desktop number predicts a phone GPU |
+| Backgrounding | `live` or `notice`, with `editKept` and `selectionKept` true. `blank` fails (#188) |
+| Field states | All three names in section 9 are present before any AT check (the desktop validation asserts this) |
+
+## 13. Desktop validation of this packet
+
+`tests/e2e/device-packet.spec.ts` (opt-in) runs the packet end to end on desktop software:
+- the fixture with digest check;
+- the wire counter on loopback;
+- the collector, signing in from `/api/health`;
+- 3 cold and 5 warm samples per route on the desktop profile, and 1 + 1 on each emulated phone and tablet;
+- a scripted drag (mouse, or CDP touch);
+- the background watcher (a CDP freeze and a forced `WEBGL_lose_context`);
+- the validator;
+- the check that every section 9 name exists in today's DOM.
+
+```bash
+DEVICE_PACKET=1 npx playwright test tests/e2e/device-packet.spec.ts --trace off
+```
+
+```bash
+node --test scripts/device/*.test.mjs
+```
+
+DESKTOP_VALIDATION_RESULTS
+
+**What desktop software cannot validate.** Headless Chromium never reports a hidden page, and dispatches no `freeze`/`resume` for a CDP freeze. So the collector's visibility capture is untested until a real device runs section 7. Emulated touch on SwiftShader at phone pixel ratios renders at 4–8 fps; those orbit and input-delay figures describe the software renderer, not any phone. Safari behaviour cannot be exercised here at all: this container has Chromium only.
+
+## 14. Cache revalidation: local vs deployed
+
+Checked 9 December 2026 at commit `8e5c8cb`. Both checks are read-only: a GET, then a conditional GET with the returned ETag. The script is [`scripts/device/cache-headers.sh`](../../scripts/device/cache-headers.sh).
+
+**Local: measured.** Wrangler 4.171.1 Workers asset server, serving `dist/public` built from `8e5c8cb`. There is still no `_headers` file, and `wrangler.toml` `[assets]` sets no cache rule.
+
+| Path | Status | Cache-Control | ETag | Conditional GET | Body bytes on revalidation |
+| --- | --- | --- | --- | --- | --- |
+| `/` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/assets/index-D0SOWlbD.js` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/assets/studio-BP7zbG8-.js` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/assets/viewport-CB8T7jpa.js` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/assets/index-BjWjFAZW.css` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/assets/draco_decoder-C32yEggz.wasm` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/fonts/jetbrains-mono/italic-variable.ttf` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+| `/favicon.png` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
+
+So, locally, content-hashed `/assets/*` files are **revalidated on every ordinary read**: a 304 with no body, costing one round trip each. The browser confirms it: on every warm load in section 13, the collector classified each JS, CSS and font request as a revalidation, not a cache hit. This is unchanged since the [second #157 record](../measurements/route-measurements.md#2026-12-09-second-record-cache-headers-warm-revalidation-and-the-large-asset-decode-path).
+
+**Deployed: not measured. Blocked.**
+- This session's network policy refuses every candidate public host. Requests to the Pages and custom-domain names were rejected by the session proxy before reaching Cloudflare, so nothing about the deployed origin was observed.
+- The connected Cloudflare account does list a `scenographist-production` Worker, created 8 December 2026 at 20:47 UTC. That is later than `docs/deployment.md`'s "no public route" and the second #157 record's "no deployment exists". So a deployed surface probably exists, but its public hostname is not recorded in the repository. A read of the Worker's details was refused by this session's permission policy, and was not retried.
+- Cloudflare Pages (`cloudflare-pages/`) can apply cache rules that differ from Workers Static Assets. **The local result must not be read as the deployed result.**
+
+**Owner action:** run the same read-only check from any machine that can reach the deployed origin. It sends no cookies and makes no writes. Take the asset names from that deployment's `index.html`:
+
+```bash
+scripts/device/cache-headers.sh https://<deployed origin> / /assets/<index>.js /assets/<studio>.js /assets/<index>.css /fonts/jetbrains-mono/italic-variable.ttf
+```
+
+Then record the table and the origin kind on #157. Alternatively, allow that hostname in this environment's network settings, and a later session will run the check. The candidate follow-up in the second #157 record (`/assets/*` immutable, via `_headers` or the Pages equivalent) stays with its owner. It is not made here.

@@ -5,6 +5,8 @@ has been recorded yet.** Emulated and desktop-GPU runs do not count towards
 either issue, and a row without a named model, OS and browser version is not
 a record.
 
+**Operator packet:** [`devices/operator-packet.md`](devices/operator-packet.md) is the repeatable procedure for running this checklist. It covers the pinned fixture, the setup commands, the in-browser collector, the cold/warm repeat counts, backgrounding, spoken-AT checks, per-browser limits and a validated JSON/CSV evidence template.
+
 ## Devices
 
 The status of each device as of 9 December 2026, when this page was written:
@@ -80,12 +82,12 @@ only once its PR has merged, and record it as **not merged** otherwise.
 | Tasks (#178) | `tests/e2e/tasks-tablet.spec.ts` | Create a task with the software keyboard open, in portrait and landscape, at 768 and 844 px |
 | Apps and Settings (#180) | `tests/e2e/phone-strips.spec.ts` | VoiceOver and TalkBack reach every Apps category and Settings section |
 | Voice (#182) | `tests/e2e/touch-targets.spec.ts`, `client/src/pages/voice.test.tsx` | Deny the microphone in the real prompt: the inline message appears, the brief takes focus, and Enter on the software keyboard sends |
-| Studio (#188) | `tests/e2e/studio-a11y.spec.ts` | Background Studio for over 5 minutes, then return. A live view, or the "graphics were reset" notice with Restart 3D view, passes. A blank canvas fails |
+| Studio (#188) | `tests/e2e/studio-a11y.spec.ts` | Background Studio for over 5 minutes, then return. A live view, or the "The 3D view stopped after a graphics reset." notice with Restart 3D view, passes. A blank canvas fails |
 | Draw (#164) | — | Flick quickly, then tap Undo at once. Chromium emulation drops that tap as fling cancellation; record whether a real device does too |
 
 ## Record
 
-Add a dated file under `docs/devices/YYYY-MM-DD-<device>.md` that contains:
+Add a dated file under `docs/devices/YYYY-MM-DD-<device>.md`, with its validated `.json` evidence record (see the [operator packet](devices/operator-packet.md#11-record-and-validate)), that contains:
 - the device table row;
 - the build SHA;
 - the checklist results;
