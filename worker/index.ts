@@ -30,6 +30,7 @@ import projectRoutes from "./routes/projects";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
+import briefDraftRoutes from "./routes/briefDrafts";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
@@ -133,6 +134,7 @@ export function createApp(
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
+  app.route("/", briefDraftRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
   app.route("/", reviewRoutes);
