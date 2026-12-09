@@ -8,6 +8,7 @@ import { MAX_SPLAT_BYTES, SPLAT_EXTENSIONS } from "../../shared/world";
 import { ownedProject } from "./projects";
 import { projectFilePrefix } from "../services/projectFiles";
 import type { ProjectFile } from "../../shared/files";
+import { readProjectFileBody } from "../lib/projectFileBody";
 
 const assets = new Hono<AppEnv>();
 
@@ -197,11 +198,7 @@ assets.post("/api/projects/:id/files", async (c) => {
   await ownedProject(c.env.DB, projectId, userId);
   const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
   if (!ALLOWED_UPLOAD_TYPES.has(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
-  const declaredLength = Number(c.req.header("content-length") ?? "0");
-  if (declaredLength > MAX_UPLOAD_BYTES) throw new ApiError(413, `File exceeds the ${MAX_UPLOAD_BYTES / 1024 / 1024}MB limit`);
-  const body = await c.req.arrayBuffer();
-  if (body.byteLength === 0) throw badRequest("Empty upload");
-  if (body.byteLength > MAX_UPLOAD_BYTES) throw new ApiError(413, `File exceeds the ${MAX_UPLOAD_BYTES / 1024 / 1024}MB limit`);
+  const body = await readProjectFileBody(c.req.raw);
   const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
   const key = filePrefix(userId, projectId) + digest;

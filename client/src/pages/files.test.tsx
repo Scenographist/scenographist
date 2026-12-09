@@ -87,7 +87,7 @@ it("uploads with progress, then lists the file from the server", async () => {
   expect(screen.getByText("1.0 KB of 2.0 KB")).toBeTruthy();
   act(() => xhr.finish());
   expect(await screen.findByText("site.jpg")).toBeTruthy();
-  expect(screen.queryByTestId("upload-queue")).toBeNull();
+  await waitFor(() => expect(screen.queryByTestId("upload-queue")).toBeNull());
   expect(screen.getByTestId("files-summary").textContent).toContain("1 file · 2.0 KB");
 });
 
@@ -98,8 +98,8 @@ it("keeps a failed upload with Retry, and the retry sends the same file once", a
   await waitFor(() => expect(xhrs).toHaveLength(1));
   act(() => xhrs[0].fail());
   const item = await screen.findByTestId("upload-item");
-  expect(item.dataset.status).toBe("failed");
-  expect(within(item).getByText(/Connection lost\. Nothing was saved/)).toBeTruthy();
+  await waitFor(() => expect(item.dataset.status).toBe("failed"));
+  expect(within(item).getByText(/Connection lost\. The server may have received this file\. Retry is safe/)).toBeTruthy();
   fireEvent.click(within(item).getByTestId("button-retry-upload"));
   expect(xhrs).toHaveLength(2);
   expect(xhrs[1].body).toBe(xhrs[0].body);
@@ -108,13 +108,53 @@ it("keeps a failed upload with Retry, and the retry sends the same file once", a
   expect(stored).toHaveLength(1);
 });
 
-it("cancels an upload in flight without saving it", async () => {
+it("cancels a transfer and honestly reports the uncertain server outcome", async () => {
   renderFiles();
   await screen.findByTestId("files-empty");
   act(() => pick(photo()));
   await waitFor(() => expect(xhrs).toHaveLength(1));
   fireEvent.click(screen.getByTestId("button-cancel-upload"));
-  expect(screen.getByTestId("upload-item").dataset.status).toBe("cancelled");
+  await waitFor(() => expect(screen.getByTestId("upload-item").dataset.status).toBe("cancelled"));
+  expect(screen.getByText(/Transfer cancelled\. The server may have received this file/)).toBeTruthy();
+  expect(stored).toHaveLength(0);
+});
+
+it("reconciles a committed upload whose response was lost, then safely retries the original File", async () => {
+  renderFiles();
+  await screen.findByTestId("files-empty");
+  act(() => pick(photo()));
+  await waitFor(() => expect(xhrs).toHaveLength(1));
+  const first = xhrs[0];
+  const staleLoad = first.onload;
+  // The synthetic server commits, but the browser receives only a network error.
+  first.onload = null;
+  first.finish();
+  act(() => first.fail());
+  await waitFor(() => expect(screen.getByTestId("upload-item").dataset.status).toBe("failed"));
+  expect(await screen.findByTestId(`file-card-${stored[0].id}`)).toBeTruthy();
+  fireEvent.click(screen.getByTestId("button-retry-upload"));
+  expect(xhrs).toHaveLength(2);
+  expect(xhrs[1].body).toBe(first.body);
+  act(() => staleLoad?.());
+  expect(screen.getByTestId("upload-item").dataset.status).toBe("uploading");
+  act(() => xhrs[1].finish());
+  await waitFor(() => expect(screen.queryByTestId("upload-queue")).toBeNull());
+  expect(stored).toHaveLength(1);
+});
+
+it("aborts active transfers on unmount and ignores their late callbacks", async () => {
+  const view = renderFiles();
+  await screen.findByTestId("files-empty");
+  act(() => pick(photo()));
+  await waitFor(() => expect(xhrs).toHaveLength(1));
+  const abort = vi.spyOn(xhrs[0], "abort");
+  const lateProgress = xhrs[0].upload.onprogress;
+  view.unmount();
+  expect(abort).toHaveBeenCalledOnce();
+  expect(xhrs[0].onload).toBeNull();
+  expect(xhrs[0].upload.onprogress).toBeNull();
+  act(() => lateProgress?.({ loaded: 2048 }));
+  await Promise.resolve();
   expect(stored).toHaveLength(0);
 });
 
