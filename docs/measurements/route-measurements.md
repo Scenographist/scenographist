@@ -10,33 +10,7 @@ node scripts/route-measurements-table.mjs test-results/route-measurements/<times
 Optional settings:
 - `ROUTE_SAMPLES` (default 3).
 - `ROUTE_PROFILE`: `constrained-4g` (default) or `unthrottled`.
-- `PLAYWRIGHT_CHROMIUM_EXECURecorded 2026-12-09T10:47:37.831Z · commit `d76bc09d5201` · chromium 158.0.8127.36 · ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)
-Network: constrained-4g (170 ms RTT, 9 Mbit/s down, 1.5 Mbit/s up (CDP emulation)) · samples: 3 · Desktop Chromium (headless) with CDP network emulation. Not a phone or tablet measurement.
-
-| Route | Load | Wire bytes (median, range) | Bytes at first editable | First editable frame | Large asset visible | Peak JS heap |
-| --- | --- | --- | --- | --- | --- | --- |
-| Landing | cold | 441.1 kB (441.1 kB–441.2 kB) | n/a | n/a | n/a | 7.30 MB |
-| Landing | warm | 5.7 kB (5.7 kB–5.7 kB) | n/a | n/a | n/a | 10.76 MB |
-| Projects | cold | 438.0 kB (438.0 kB–438.0 kB) | n/a | n/a | n/a | 7.31 MB |
-| Projects | warm | 2.6 kB (2.6 kB–2.6 kB) | n/a | n/a | n/a | 11.21 MB |
-| Studio · venue (208 objects) | cold | 1.02 MB (1.02 MB–1.03 MB) | 1.02 MB | 3,114 ms (3,094 ms–3,356 ms) | n/a | 35.65 MB |
-| Studio · venue (208 objects) | warm | 12.4 kB (12.4 kB–15.7 kB) | 12.4 kB | 2,210 ms (2,020 ms–2,304 ms) | n/a | 65.05 MB |
-| Studio · large asset (980,000 tris GLB) | cold | 18.68 MB (18.68 MB–18.68 MB) | 5.02 MB | 2,333 ms (2,317 ms–2,461 ms) | 19,082 ms (18,975 ms–19,178 ms) | 22.33 MB |
-| Studio · large asset (980,000 tris GLB) | warm | 6.8 kB (6.7 kB–6.8 kB) | 6.8 kB | 1,410 ms (1,301 ms–1,594 ms) | 4,581 ms (4,028 ms–4,687 ms) | 25.07 MB |
-
-| Route | Orbit frames | p50 | p95 | max | > 50 ms | Resume: next frame | Resume: frozen edit visible |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Studio · venue (208 objects) | 427 | 33 ms | 50 ms | 50 ms | 8 | 44 ms | 95 ms |
-| Studio · large asset (980,000 tris GLB) | 369 | 67 ms | 100 ms | 117 ms | 278 | 23 ms | 83 ms |
-
-Cold transfer by category (first sample, Resource Timing):
-
-- Landing: document 0.9 kB (1), font 128.8 kB (2), js 287.9 kB (1), css 17.5 kB (1), api 3.1 kB (6), image 1.4 kB (1)
-- Projects: document 0.9 kB (1), font 128.8 kB (2), js 287.9 kB (1), css 17.5 kB (1), api 1.0 kB (2), image 1.4 kB (1)
-- Studio · venue (208 objects): document 0.9 kB (1), font 128.8 kB (2), js 864.2 kB (3), css 17.5 kB (1), api 8.9 kB (6), image 1.4 kB (1)
-- Studio · large asset (980,000 tris GLB): document 0.9 kB (1), font 128.8 kB (2), js 864.2 kB (3), css 17.5 kB (1), api 3.4 kB (6), image 1.4 kB (1), asset 0.3 kB (3)
-
-Unsupported: GPU memory and whole-process memory: not exposed to the page or via these CDP domains; only the JS heap is reported. Real mobile radio behaviour: CDP throttling shapes loopback traffic only; it does not model packet loss or radio wake-up. OS-level backgrounding (tab discard, iOS page suspension): CDP freeze is the closest desktop emulation. Frame times reflect the reported renderer; a software renderer (SwiftShader) is not representative of phone GPUs._PATH`: needed when the installed Playwright browser does not match the project's Playwright.
+- `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`: needed when the installed Playwright browser does not match the project's Playwright.
 
 ## Fixtures
 
@@ -54,6 +28,8 @@ Both fixtures are generated in `tests/e2e/measurement-fixtures.ts`. They are syn
 | First editable frame | `performance.now()` at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. |
 | Large asset visible | When the viewport stats show the GLB's triangles. Playwright polls for this, so it is an upper bound. |
 | Orbit | One sample: `requestAnimationFrame` deltas while dragging across the viewport, 120 moves 25 ms apart. |
+| Served (200 / 304 / cache) | CDP `Network.responseReceived` per request: a full 200 body, a 304 revalidation (empty body), or a disk or memory cache hit with no request. Also records the `Cache-Control` values the server sent. Added 9 December, second record. |
+| Decode window | Large-asset route only. From the last `/api/assets/` Resource Timing `responseEnd` to "large asset visible", plus the [Long Tasks API](https://w3c.github.io/longtasks/) entries (main-thread tasks over 50 ms) that overlap it. Added 9 December, second record. |
 | Peak JS heap | CDP `Performance.getMetrics` `JSHeapUsedSize`, sampled every 250 ms during each load. |
 | Background / resume | One sample. CDP `Page.setWebLifecycleState` freezes the page for 5 s while the API renames an object, then makes it active. Records the time to the next frame and to the renamed outliner entry. |
 
@@ -118,3 +94,74 @@ These are drafts, from this desktop run only. Re-base them on #147 device rows b
 - Warm Studio, wire bytes: **≤ 20 kB** (today about 12 kB).
 - Warm first editable frame: **no worse than today's median plus 20%** on the same machine and profile.
 - Generated assets: a per-object size cap, or a progressive or LOD path, for anything above about 5 MB. A 17.7 MB mesh costs about 16 s of transfer at 9 Mbit/s. This proposal belongs in its own issue.
+
+## 2026-12-09 (second record): cache headers, warm revalidation and the large-asset decode path
+
+This follows up on points 2 and 3 above. Like the first record, it is **desktop Chromium on the local Wrangler asset server, not a phone measurement**. It is not #147 device evidence, and it changes no distribution or cache setting.
+
+**Why it is local.** No deployment exists: `docs/deployment.md` lists no public route, and the public origin is empty. A deployed build's headers could not be read. Every header below comes from the local Workers asset server (`wrangler` 4.171.1, `miniflare` 5.20260815.0-alpha) serving `dist/public`, built from commit `6c7d324`. Before any `_headers` change is adopted, repeat the header check with a read-only `curl -sI` against the first deployed origin.
+
+### Cache headers on named hashed assets
+
+These are read-only GET requests, each followed by a conditional GET with the returned ETag:
+
+| Path | `Cache-Control` | Conditional GET |
+| --- | --- | --- |
+| `/assets/index-Bu3r5dyp.js` | `public, max-age=0, must-revalidate` | 304, 0-byte body |
+| `/assets/studio-Uij4pYWJ.js` | `public, max-age=0, must-revalidate` | 304, 0-byte body |
+| `/assets/index-7voqtsy2.css` | `public, max-age=0, must-revalidate` | 304, 0-byte body |
+| `/assets/draco_decoder-C32yEggz.wasm` | `public, max-age=0, must-revalidate` | 304, 0-byte body |
+| `/fonts/jetbrains-mono/italic-variable.ttf` | `public, max-age=0, must-revalidate` | 304, 0-byte body |
+| `/` (document) | `public, max-age=0, must-revalidate` | 304, 0-byte body |
+| `/api/assets/…` (the large GLB, Worker route) | `private, max-age=31536000, immutable` | not requested again (cache hit) |
+
+`dist/public` has no `_headers` file. `wrangler.toml` `[assets]` sets only `directory`, `binding` and `not_found_handling`. So these values are the asset server's defaults, even for content-hashed file names.
+
+### Harness: what each warm request did
+
+Two runs at commit `6c7d324` (clean tree), 3 samples each, on the same machine and renderer as the first record:
+- [`2026-12-09-revalidation-desktop-constrained-4g.json`](2026-12-09-revalidation-desktop-constrained-4g.json), SHA-256 `b4dee361…d10b`;
+- [`2026-12-09-revalidation-desktop-unthrottled.json`](2026-12-09-revalidation-desktop-unthrottled.json), SHA-256 `4224aab9…d671`.
+
+The fixtures are unchanged: venue SHA-256 as recorded in each report, and large asset `49d6ae48…868b` (17,657,396 bytes, 980,000 triangles).
+
+Warm loads, totals over the 3 samples. Each cell is network 200 / 304 revalidation / cache hit. Both profiles give identical counts:
+
+| Route | document | js | css | font | api | `/api/assets/` GLB |
+| --- | --- | --- | --- | --- | --- | --- |
+| Landing | 3 / 0 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 6 / 0 | 18 / 0 / 0 | n/a |
+| Projects | 3 / 0 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 6 / 0 | 6 / 0 / 0 | n/a |
+| Studio · venue | 3 / 0 / 0 | 0 / 9 / 0 | 0 / 3 / 0 | 0 / 6 / 0 | 18 / 0 / 0 | n/a |
+| Studio · large asset | 3 / 0 / 0 | 0 / 9 / 0 | 0 / 3 / 0 | 0 / 6 / 0 | 18–21 / 0 / 0 | 0 / 0 / 9 |
+
+Every hashed JS, CSS and font file is **revalidated (304) on every warm load; none is served from the cache**. This answers the open question in point 2 above: the roughly 300-byte entries are 304s. The GLB, served by the Worker with `immutable`, is a cache hit every time. Warm wire bytes (median) on Studio · venue are 12.8 kB on both profiles; constrained-4g warm first editable frame is 2,330 ms. Each revalidation costs a round trip (170 ms RTT on constrained-4g), and a lazily imported chunk is requested only after the module that imports it has been revalidated.
+
+On a cold load of the large-asset route, the GLB shows 1 network 200 and 2 cache entries per sample. These are the same in-flight-join entries described under "Wire bytes"; the TCP proxy confirms one 17.7 MB transfer.
+
+### Large-asset decode path
+
+The window runs from the GLB's last byte (Resource Timing `responseEnd`) to the triangles being visible. Main-thread Long Tasks inside that window are from the Long Tasks API. Per sample:
+
+| Profile | Load | Window (ms) | Long-task time (ms) | Longest task (ms) | Last GLB byte (ms) | Visible (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| constrained-4g | cold | 876 / 1,126 / 1,056 | 800 / 1,100 / 1,028 | 129 / 198 / 182 | 18,005 / 18,070 / 18,086 | median 19,142 |
+| constrained-4g | warm | 736 / 877 / 829 | 661 / 812 / 761 | 185 / 185 / 157 | 3,420 / 3,536 / 3,570 | median 4,399 |
+| unthrottled | cold | 796 / 873 / 711 | 739 / 805 / 637 | 138 / 142 / 146 | 2,549 / 2,867 / 2,943 | median 3,654 |
+| unthrottled | warm | 923 / 834 / 781 | 855 / 773 / 719 | 180 / 161 / 195 | 2,322 / 2,563 / 2,534 | median 3,315 |
+
+What this shows, as observations only:
+1. **Decode and upload take about 0.7–1.1 s and do not depend on the network.** The window is the same on both profiles and on cold and warm loads. 90–98% of it is main-thread long tasks of up to about 200 ms each. That is long enough to drop frames and delay input while the asset appears.
+2. **On a warm load, the time before decode is spent before the GLB's last byte, not in transfer.** The GLB is a cache hit, yet its `responseEnd` comes 2.3–3.6 s after navigation, 1.7–2.2 s after the first editable frame. That includes the delay before the request starts and the disk-cache read of 17.7 MB. This harness does not separate the two: Resource Timing `requestStart` for a cache hit is not recorded.
+3. **Software renderer.** These are SwiftShader numbers. Device rows (#147) are needed before any decode or upload budget is set.
+
+### Candidate follow-ups (not made here; each needs its own issue and owner decision)
+
+- **Immutable hashed assets.** Add a `dist/public/_headers` rule: `/assets/*` → `Cache-Control: public, max-age=31536000, immutable`. Leave the document and `/fonts/*` (which are not content-hashed) as they are.
+  - *Acceptance:* on this harness and profile, warm Studio · venue shows **0 revalidations** for `/assets/*` (js and css columns 0 / 0 / n). Warm wire bytes fall below today's 12.8 kB median, and the warm first-editable median improves on 2,330 ms at constrained-4g.
+  - The same `curl -sI` check must pass on the first deployed origin.
+- **Decode off the main thread.** Move GLB parsing and geometry building to a worker, or split them into frames.
+  - *Acceptance:* longest long task inside the decode window **≤ 50 ms** (today 129–198 ms) on this harness and fixture, with "large asset visible" no worse than today's median plus 10%.
+- **Earlier GLB request** on warm loads.
+  - *Acceptance:* the gap between the first editable frame and the last GLB byte shrinks from today's 1.7–2.2 s. Record `requestStart` first, so the cause is known before any change.
+
+#157 remains measurement-only. None of these changes is made by this record.
