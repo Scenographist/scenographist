@@ -108,6 +108,7 @@ function setup(drive = fakeDrive(folder())) {
       ownerId: owner.id,
       projectId,
       connectionId: "conn_synthetic",
+      connection: { revokedAt: null, expiresAt: null },
       exchangeId: `ex_synthetic_${++n}`,
       client: drive.client,
       sink: projectFileSink(env, owner.id),
