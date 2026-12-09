@@ -73,7 +73,7 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
       <Button className="lg:hidden" variant="outline" size="sm" aria-label="Move selected stop later" disabled={blocked || index < 0 || index >= (route?.stopIds.length ?? 0) - 1} onClick={() => move(1)}>Later</Button>
       <Button variant="outline" size="sm" aria-label="Undo journey edit" disabled={!undo} onClick={undo}>Undo</Button>
       <Button variant="outline" size="sm" aria-label="Redo journey edit" disabled={!redo} onClick={redo}>Redo</Button>
-      <Button variant="outline" size="sm" aria-label="Inspect selected zone AV" className="h-auto min-h-9 whitespace-normal lg:w-full" disabled={!selection.zoneId} onClick={e => onInspect(e.currentTarget)}>Inspect AV</Button>
+      <Button variant="outline" size="sm" aria-label="Inspect selected zone AV" className="h-auto min-h-9 whitespace-normal lg:w-full" disabled={!selection.zoneId} onClick={e => onInspect(e.currentTarget)}>Inspect selected zone AV</Button>
     </div>
     <p role="status" className="mt-2" data-testid="journey-save-status">{busy ? 'Saving planning edit…' : status}</p>
     {error && <p role="alert">{error}</p>}
