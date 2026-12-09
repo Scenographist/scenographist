@@ -12,8 +12,16 @@
  *   the same patterns before showing any server text.
  */
 
-/** Version 2: per-provider status, sourceAsOf, retry aggregates, stale API figures as null. */
-export const ADMIN_CONTRACT_VERSION = 2;
+/**
+ * Version 2: per-provider status, sourceAsOf, retry aggregates, stale API figures as null.
+ * Version 3 (restored after the #166 merge): queue workloads add
+ * blockedLast24h / interruptedLast24h / cancelledLast24h (#159 statuses;
+ * blocked and interrupted are null for exports, whose cancellations come from
+ * #160's cancelled_at), interrupted jobs degrade the queue section, and an
+ * owner-cancelled export counts as cancelled, never as failed (exports
+ * section cancelledLast24h; the incident drill-down reports 'cancelled').
+ */
+export const ADMIN_CONTRACT_VERSION = 3;
 
 /** What a matched span is replaced with on readback. */
 export const REDACTED = "[redacted]";

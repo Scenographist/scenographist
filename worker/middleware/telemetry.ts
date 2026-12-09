@@ -13,6 +13,15 @@
  * failures: telemetry writes do not block responses. The D1 flag stops collection without a deploy;
  * TELEMETRY=off is an additional environment hard-off.
  *
+ * Writes are coalesced per isolate (restored after the #166 merge): a request
+ * only adds to an in-memory buffer, and at most one D1 batch is in flight per
+ * binding, carrying everything that arrived while the previous one ran. The D1
+ * write rate is bounded by D1's own latency, not by the request rate, so a
+ * flood of anonymous 401s or 429s adds to counters in memory instead of
+ * issuing one upsert each. Each batch keeps at most ERROR_SAMPLES_PER_FLUSH
+ * new 5xx samples; the rest of a burst is counted in the rollup only. Every
+ * statement still carries the D1 kill-switch condition.
+ *
  * Durations are wall-clock milliseconds as the Worker sees them; the Workers
  * clock only advances across I/O, so pure CPU time reads as zero.
  */
@@ -46,6 +55,107 @@ export const minuteOf = (ms: number) => new Date(ms).toISOString().slice(0, 16);
 
 const pending = new Set<Promise<void>>();
 let lastPruneAt = 0;
+
+/** New 5xx samples kept per flush; the rest of a burst is counted in the rollup only. */
+export const ERROR_SAMPLES_PER_FLUSH = 20;
+/** Batches one flush may run back to back before leaving the rest to the next request's flush. */
+const MAX_FLUSH_ROUNDS = 8;
+
+interface RollupCell {
+  minute: string;
+  route: string;
+  statusClass: string;
+  count: number;
+  totalMs: number;
+  maxMs: number;
+}
+interface ErrorSample {
+  correlationId: string;
+  at: string;
+  route: string;
+  status: number;
+  durationMs: number;
+  jobId: string | null;
+  exportId: string | null;
+}
+interface TelemetryBuffer {
+  rollups: Map<string, RollupCell>;
+  auth: Map<string, { minute: string; kind: string; count: number }>;
+  errors: ErrorSample[];
+  flushing: boolean;
+}
+
+/** One buffer per D1 binding (one per isolate in production). */
+const buffers = new WeakMap<D1Database, TelemetryBuffer>();
+function bufferFor(env: Env): TelemetryBuffer {
+  let buffer = buffers.get(env.DB);
+  if (!buffer) {
+    buffer = { rollups: new Map(), auth: new Map(), errors: [], flushing: false };
+    buffers.set(env.DB, buffer);
+  }
+  return buffer;
+}
+const isEmpty = (b: TelemetryBuffer) => !b.rollups.size && !b.auth.size && !b.errors.length;
+
+/** Write what is buffered, one batch at a time, until the buffer is empty. */
+async function drain(env: Env, buffer: TelemetryBuffer): Promise<void> {
+  try {
+    for (let round = 0; round < MAX_FLUSH_ROUNDS && !isEmpty(buffer); round++) {
+      const rollups = [...buffer.rollups.values()];
+      const auth = [...buffer.auth.values()];
+      const errors = buffer.errors;
+      buffer.rollups = new Map();
+      buffer.auth = new Map();
+      buffer.errors = [];
+      try {
+        const statements = [
+          ...rollups.map((r) =>
+            env.DB.prepare(
+              `INSERT INTO request_rollups (minute, route, status_class, count, total_ms, max_ms)
+               SELECT ?, ?, ?, ?, ?, ? WHERE ${enabledSql}
+               ON CONFLICT (minute, route, status_class) DO UPDATE SET
+                 count = count + excluded.count,
+                 total_ms = total_ms + excluded.total_ms,
+                 max_ms = MAX(max_ms, excluded.max_ms)`,
+            ).bind(r.minute, r.route, r.statusClass, r.count, r.totalMs, r.maxMs),
+          ),
+          ...auth.map((e) =>
+            env.DB.prepare(
+              `INSERT INTO auth_events (minute, kind, count) SELECT ?, ?, ? WHERE ${enabledSql}
+               ON CONFLICT (minute, kind) DO UPDATE SET count = count + excluded.count`,
+            ).bind(e.minute, e.kind, e.count),
+          ),
+          ...errors.map((e) =>
+            env.DB.prepare(
+              `INSERT INTO request_errors
+                 (correlation_id, at, route, status, duration_ms, job_id, export_id)
+               SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${enabledSql}
+               ON CONFLICT(correlation_id) DO UPDATE SET at=excluded.at,route=excluded.route,status=excluded.status,
+                 duration_ms=excluded.duration_ms,job_id=excluded.job_id,export_id=excluded.export_id`,
+            ).bind(e.correlationId, e.at, e.route, e.status, e.durationMs, e.jobId, e.exportId),
+          ),
+        ];
+        if (errors.length) statements.push(trimErrorsStatement(env));
+        await env.DB.batch(statements);
+        await pruneIfDue(env, Date.now());
+      } catch {
+        console.warn("Telemetry write failed");
+      }
+    }
+  } finally {
+    // Set synchronously after the last emptiness check: anything recorded from
+    // now on starts the next flush itself.
+    buffer.flushing = false;
+  }
+}
+
+/** Start a flush for this request unless one is already running for the binding. */
+function scheduleFlush(c: Context<AppEnv>, buffer: TelemetryBuffer): void {
+  if (buffer.flushing) return;
+  buffer.flushing = true;
+  const env = c.env;
+  background(c, () => drain(env, buffer));
+}
 
 /**
  * Run a telemetry write after the response. Failures are swallowed here, so
@@ -114,16 +224,13 @@ export type AuthEventKind =
 /** Count one sign-in outcome or rate-limit refusal. No identifier is stored. */
 export function recordAuthEvent(c: Context<AppEnv>, kind: AuthEventKind): void {
   if (!telemetryEnabled(c.env)) return;
-  const env=c.env;
   const minute = minuteOf(Date.now());
-  background(c, () =>
-    env.DB.prepare(
-      `INSERT INTO auth_events (minute, kind, count) SELECT ?, ?, 1 WHERE ${enabledSql}
-       ON CONFLICT (minute, kind) DO UPDATE SET count = count + 1`,
-    )
-      .bind(minute, kind)
-      .run(),
-  );
+  const buffer = bufferFor(c.env);
+  const key = `${minute}\u0000${kind}`;
+  const cell = buffer.auth.get(key);
+  if (cell) cell.count++;
+  else buffer.auth.set(key, { minute, kind, count: 1 });
+  scheduleFlush(c, buffer);
 }
 
 /* ---------------------------------------------------------------------------
@@ -216,40 +323,27 @@ export const telemetry = createMiddleware<AppEnv>(async (c, next) => {
   const incident = c.get("incident");
   const jobId = incident?.jobId; // Explicit server context only; never inspect path parameters.
   const exportId = incident?.exportId;
-  const env=c.env;
-
-  background(c, async () => {
-    const statements = [
-      env.DB.prepare(
-        `INSERT INTO request_rollups (minute, route, status_class, count, total_ms, max_ms)
-         SELECT ?, ?, ?, 1, ?, ? WHERE ${enabledSql}
-         ON CONFLICT (minute, route, status_class) DO UPDATE SET
-           count = count + 1,
-           total_ms = total_ms + excluded.total_ms,
-           max_ms = MAX(max_ms, excluded.max_ms)`,
-      ).bind(minuteOf(nowMs), route, statusClass(status), durationMs, durationMs),
-    ];
-    if (status >= 500) {
-      statements.push(
-        env.DB.prepare(
-          `INSERT INTO request_errors
-             (correlation_id, at, route, status, duration_ms, job_id, export_id)
-           SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${enabledSql}
-           ON CONFLICT(correlation_id) DO UPDATE SET at=excluded.at,route=excluded.route,status=excluded.status,
-             duration_ms=excluded.duration_ms,job_id=excluded.job_id,export_id=excluded.export_id`,
-        ).bind(
-          correlationId,
-          new Date(nowMs).toISOString(),
-          route,
-          status,
-          durationMs,
-          jobId ?? null,
-          exportId ?? null,
-        ),
-        trimErrorsStatement(env),
-      );
-    }
-    await env.DB.batch(statements);
-    await pruneIfDue(env, nowMs);
-  });
+  const buffer = bufferFor(c.env);
+  const minute = minuteOf(nowMs);
+  const cls = statusClass(status);
+  const key = `${minute}\u0000${route}\u0000${cls}`;
+  const cell = buffer.rollups.get(key);
+  if (cell) {
+    cell.count++;
+    cell.totalMs += durationMs;
+    cell.maxMs = Math.max(cell.maxMs, durationMs);
+  } else {
+    buffer.rollups.set(key, { minute, route, statusClass: cls, count: 1, totalMs: durationMs, maxMs: durationMs });
+  }
+  if (status >= 500 && buffer.errors.length < ERROR_SAMPLES_PER_FLUSH)
+    buffer.errors.push({
+      correlationId,
+      at: new Date(nowMs).toISOString(),
+      route,
+      status,
+      durationMs,
+      jobId: jobId ?? null,
+      exportId: exportId ?? null,
+    });
+  scheduleFlush(c, buffer);
 });

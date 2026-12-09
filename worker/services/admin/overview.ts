@@ -229,6 +229,19 @@ export interface Workload {
   failedLast24h: number;
   succeededLast24h: number;
   /**
+   * #159 stopped statuses (migration 0014), reached in the last 24 hours.
+   * They are terminal and never counted as queued, running, failed or
+   * succeeded. Null for a workload that has no such status: exports have no
+   * blocked or interrupted state. An export cancelled by its owner (#160,
+   * migration 0015) keeps status 'failed' with cancelled_at set; it is counted
+   * as cancelled, never as failed. Interrupted jobs are work lost mid-flight
+   * and degrade the queue section; cancelled work is an owner's choice and
+   * blocked jobs never started, so both are reported but do not.
+   */
+  blockedLast24h: number | null;
+  interruptedLast24h: number | null;
+  cancelledLast24h: number | null;
+  /**
    * Retry continuations created in the last 24 hours (generation_jobs rows
    * with retry_of set, migration 0012). Null for a workload whose retries are
    * not recorded in D1 (exports retry as queue messages only).
@@ -244,36 +257,60 @@ interface WorkloadRow {
   oldest: number | null;
   failed: number | null;
   succeeded: number | null;
+  blocked: number | null;
+  interrupted: number | null;
+  cancelled: number | null;
   retried: number | null;
   awaiting: number | null;
   newest: number | null;
 }
 
 /**
- * `finished` is the SQL expression for when a row reached its final status.
- * `retries` says whether the table records retry continuations (retry_of).
+ * The status an export package is reported with. #160 (migration 0015) keeps
+ * an owner-cancelled package at status 'failed' and sets cancelled_at; the
+ * product API reports it as 'cancelled' (routes/exports.ts), and so does every
+ * admin read.
+ */
+export const EXPORT_STATUS_SQL = "(CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' ELSE status END)";
+
+type Stopped = "blocked" | "interrupted" | "cancelled";
+
+/**
+ * `status` is the SQL expression for a row's reported status, `finished` for
+ * when it reached it. `retries` says whether the table records retry
+ * continuations (retry_of). `stopped` lists which of #159's stopped statuses
+ * the workload can reach: all three for generation_jobs (migration 0014),
+ * only 'cancelled' for export_packages (migration 0015).
  * Returns the newest update time alongside, for the section's sourceAsOf.
  */
 async function workload(
   env: Env,
   name: Workload["workload"],
   table: "generation_jobs" | "export_packages",
+  status: string,
   finished: string,
   retries: boolean,
+  stopped: readonly Stopped[],
   nowMs: number,
 ): Promise<{ workload: Workload; newest: string | null }> {
   const dayAgo = seconds(nowMs) - DAY_SECONDS;
   const retryColumns = retries
     ? `SUM(retry_of IS NOT NULL AND unixepoch(created_at) >= ?1) AS retried,
-            SUM(retry_of IS NOT NULL AND status = 'queued') AS awaiting,`
+            SUM(retry_of IS NOT NULL AND ${status} = 'queued') AS awaiting,`
     : "NULL AS retried, NULL AS awaiting,";
+  const stoppedColumns = (["blocked", "interrupted", "cancelled"] as const)
+    .map((s) =>
+      stopped.includes(s) ? `SUM(${status} = '${s}' AND unixepoch(${finished}) >= ?1) AS ${s},` : `NULL AS ${s},`,
+    )
+    .join("\n            ");
   const row = await env.DB.prepare(
-    `SELECT SUM(status = 'queued') AS queued,
-            SUM(status = 'running') AS running,
-            MIN(CASE WHEN status = 'queued' THEN unixepoch(created_at) END) AS oldest,
-            SUM(status = 'failed' AND unixepoch(${finished}) >= ?1) AS failed,
-            SUM(status = 'succeeded' AND unixepoch(${finished}) >= ?1) AS succeeded,
+    `SELECT SUM(${status} = 'queued') AS queued,
+            SUM(${status} = 'running') AS running,
+            MIN(CASE WHEN ${status} = 'queued' THEN unixepoch(created_at) END) AS oldest,
+            SUM(${status} = 'failed' AND unixepoch(${finished}) >= ?1) AS failed,
+            SUM(${status} = 'succeeded' AND unixepoch(${finished}) >= ?1) AS succeeded,
             ${retryColumns}
+            ${stoppedColumns}
             MAX(unixepoch(updated_at)) AS newest
        FROM ${table}`,
   )
@@ -290,6 +327,9 @@ async function workload(
           : Math.max(0, seconds(nowMs) - row.oldest),
       failedLast24h: row?.failed ?? 0,
       succeededLast24h: row?.succeeded ?? 0,
+      blockedLast24h: stopped.includes("blocked") ? (row?.blocked ?? 0) : null,
+      interruptedLast24h: stopped.includes("interrupted") ? (row?.interrupted ?? 0) : null,
+      cancelledLast24h: stopped.includes("cancelled") ? (row?.cancelled ?? 0) : null,
       retriedLast24h: retries ? (row?.retried ?? 0) : null,
       awaitingRetry: retries ? (row?.awaiting ?? 0) : null,
     },
@@ -298,9 +338,11 @@ async function workload(
 }
 
 const generationWorkload = (env: Env, nowMs: number) =>
-  workload(env, "generation", "generation_jobs", "COALESCE(finished_at, updated_at)", true, nowMs);
+  workload(env, "generation", "generation_jobs", "status", "COALESCE(finished_at, updated_at)", true,
+    ["blocked", "interrupted", "cancelled"], nowMs);
 const exportWorkload = (env: Env, nowMs: number) =>
-  workload(env, "export", "export_packages", "updated_at", false, nowMs);
+  workload(env, "export", "export_packages", EXPORT_STATUS_SQL, "COALESCE(cancelled_at, updated_at)", false,
+    ["cancelled"], nowMs);
 
 const stale = (w: Workload) =>
   w.oldestQueuedSeconds !== null && w.oldestQueuedSeconds > STALE_QUEUE_SECONDS;
@@ -309,11 +351,16 @@ async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads
   const loaded = await Promise.all([generationWorkload(env, nowMs), exportWorkload(env, nowMs)]);
   const workloads = loaded.map((l) => l.workload);
   const lagging = workloads.filter(stale).map((w) => w.workload);
-  return {
-    data: { workloads },
-    degraded: lagging.length
+  const interrupted = workloads.filter((w) => (w.interruptedLast24h ?? 0) > 0);
+  const reasons = [
+    lagging.length
       ? `oldest queued ${lagging.join(" and ")} work has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
       : null,
+    ...interrupted.map((w) => `${w.interruptedLast24h} ${w.workload} job(s) interrupted in the last 24 hours`),
+  ].filter((r): r is string => r !== null);
+  return {
+    data: { workloads },
+    degraded: reasons.length ? reasons.join("; ") : null,
     sourceAsOf: newestOf(...loaded.map((l) => l.newest)),
   };
 }
@@ -506,6 +553,8 @@ async function storageSection(env: Env, nowMs: number): Promise<Loaded<{ d1: Pro
 export interface ExportsData {
   failedLast24h: number;
   succeededLast24h: number;
+  /** Packages cancelled by their owner in the last 24 hours (#160); not failures. */
+  cancelledLast24h: number;
   queued: number;
   oldestQueuedSeconds: number | null;
   recentFailures: { packageId: string; kind: string; at: string }[];
@@ -513,10 +562,11 @@ export interface ExportsData {
 
 async function exportsSection(env: Env, nowMs: number): Promise<Loaded<ExportsData>> {
   const { workload: totals, newest } = await exportWorkload(env, nowMs);
-  // The newest failures of the last seven days, by opaque package id.
+  // The newest failures of the last seven days, by opaque package id. An
+  // owner-cancelled package (cancelled_at set, #160) is not a failure.
   const { results } = await env.DB.prepare(
     `SELECT id, kind, updated_at FROM export_packages
-      WHERE status = 'failed' AND unixepoch(updated_at) >= ?
+      WHERE status = 'failed' AND cancelled_at IS NULL AND unixepoch(updated_at) >= ?
       ORDER BY unixepoch(updated_at) DESC, id DESC LIMIT 10`,
   )
     .bind(seconds(nowMs) - 7 * DAY_SECONDS)
@@ -525,6 +575,7 @@ async function exportsSection(env: Env, nowMs: number): Promise<Loaded<ExportsDa
     data: {
       failedLast24h: totals.failedLast24h,
       succeededLast24h: totals.succeededLast24h,
+      cancelledLast24h: totals.cancelledLast24h ?? 0,
       queued: totals.queued,
       oldestQueuedSeconds: totals.oldestQueuedSeconds,
       recentFailures: results.map((r) => ({
@@ -707,7 +758,7 @@ export async function findIncident(env: Env, correlationId: string) {
         .first<NonNullable<Linked>>()
     : null;
   const exported: Linked = row.export_id
-    ? await env.DB.prepare("SELECT id, kind, status FROM export_packages WHERE id = ?")
+    ? await env.DB.prepare(`SELECT id, kind, ${EXPORT_STATUS_SQL} AS status FROM export_packages WHERE id = ?`)
         .bind(row.export_id)
         .first<NonNullable<Linked>>()
     : null;

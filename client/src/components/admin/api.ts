@@ -38,6 +38,10 @@ export interface QueueData {
     oldestQueuedSeconds: number | null;
     failedLast24h: number;
     succeededLast24h: number;
+    /** #159 statuses (contract v3). Null when the workload has no such status. */
+    blockedLast24h?: number | null;
+    interruptedLast24h?: number | null;
+    cancelledLast24h?: number | null;
     /** Null when the workload's retries are not recorded (exports). */
     retriedLast24h?: number | null;
     awaitingRetry?: number | null;
@@ -75,6 +79,8 @@ export interface StorageData {
 export interface ExportsData {
   failedLast24h: number;
   succeededLast24h: number;
+  /** Owner-cancelled packages (contract v3); not failures. */
+  cancelledLast24h?: number;
   queued: number;
   oldestQueuedSeconds: number | null;
   recentFailures: { packageId: string; kind: string; at: string }[];
