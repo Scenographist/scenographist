@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
@@ -51,6 +51,24 @@ export function Outliner({
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
+  const filterInput = useRef<HTMLInputElement>(null);
+  // Canvas and inspector selection must remain reachable in this keyboard list.
+  // Do not move focus: a pointer pick must not interrupt an inspector edit.
+  useEffect(() => {
+    const byId = new Map(scene.objects.map((o) => [o.id, o]));
+    const ancestors = new Set<string>();
+    for (const id of selected) {
+      let parent = byId.get(id)?.parentId;
+      while (parent && !ancestors.has(parent)) {
+        ancestors.add(parent);
+        parent = byId.get(parent)?.parentId;
+      }
+    }
+    setCollapsed((current) => {
+      if (!Array.from(ancestors).some((id) => current.has(id))) return current;
+      return new Set(Array.from(current).filter((id) => !ancestors.has(id)));
+    });
+  }, [selected, scene.objects]);
   const dressing = mode === "Dress";
   const needle = filter.trim().toLowerCase();
   // A match keeps its ancestors so it stays reachable in the tree.
@@ -102,6 +120,7 @@ export function Outliner({
     >
       {header}
       <input
+        ref={filterInput}
         type="search"
         aria-label="Filter objects"
         placeholder="Filter objects"
@@ -112,6 +131,11 @@ export function Outliner({
       {shown && shown.size === 0 && (
         <p role="status" className="mb-3 text-muted-foreground">
           No objects match “{filter.trim()}”.
+        </p>
+      )}
+      {shown && selected.some((id) => !shown.has(id)) && (
+        <p role="status" className="mb-3">
+          Selection hidden by filter. <button type="button" className="min-h-6 underline" onClick={() => { setFilter(""); filterInput.current?.focus(); }}>Show selected objects</button>
         </p>
       )}
       {(["set", "props", "people", "lights", "cameras", "world"] as const).map((group) => {
@@ -150,7 +174,7 @@ export function Outliner({
                   style={{ paddingLeft: depth * 16 + 4 }}
                 >
                   {hasChildren ? (
-                    <button aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
+                    <button className="inline-flex h-6 w-6 shrink-0 items-center justify-center" aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
                       onClick={() => setCollapsed((current) => {
                         const next = new Set(current);
                         if (next.has(o.id)) next.delete(o.id); else next.add(o.id);
@@ -161,6 +185,7 @@ export function Outliner({
                   ) : <span className="w-3 shrink-0" />}
                   <button
                     aria-label={stateLabel ? `${name} · ${stateLabel}` : name}
+                    aria-pressed={selected.includes(o.id)}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
                     onDoubleClick={() => o.kind !== "part" && onIsolate?.(o.id)}
@@ -206,7 +231,7 @@ export function Outliner({
             <h3 className="uppercase tracking-wider text-muted-foreground mb-2">
               {group} <span aria-label={`${objects.length} objects`}>{objects.length}</span>
             </h3>
-            <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>
+            {objects.length > 0 && <div role="tree" aria-label={`${group} objects`}>{rows(null, 0)}</div>}
             {!objects.length && (
               <span className="text-muted-foreground" data-testid={group === "world" ? "world-empty" : undefined}>
                 {group === "world"

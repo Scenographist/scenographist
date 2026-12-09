@@ -20,6 +20,25 @@ const scene: Scene = {
 };
 afterEach(cleanup);
 
+it("reveals externally selected descendants without taking focus or discarding an active filter", () => {
+  const props = { scene, onSelect: vi.fn(), onEdit: vi.fn(), disabled: false };
+  const { rerender } = render(<Outliner {...props} selected={[]} />);
+  const filter = screen.getByLabelText('Filter objects');
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse root' }));
+  filter.focus();
+  rerender(<Outliner {...props} selected={['grandchild']} />);
+  expect(screen.getByRole('button', { name: 'grandchild' }).getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(filter);
+  fireEvent.change(filter, { target: { value: 'other' } });
+  expect(screen.queryByRole('button', { name: 'grandchild' })).toBeNull();
+  expect((filter as HTMLInputElement).value).toBe('other');
+  const reveal = screen.getByRole('button', { name: 'Show selected objects' });
+  reveal.focus();
+  fireEvent.click(reveal);
+  expect(document.activeElement).toBe(filter);
+  expect(screen.getByRole('button', { name: 'grandchild' }).getAttribute('aria-pressed')).toBe('true');
+});
+
 it("renders arbitrary hierarchy depth, collapse and shared multi-selection", () => {
   const onSelect = vi.fn(), onEdit = vi.fn();
   render(<Outliner scene={scene} selected={["child"]} onSelect={onSelect} onEdit={onEdit} disabled={false} />);

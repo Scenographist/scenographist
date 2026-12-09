@@ -1063,11 +1063,11 @@ export function Viewport({
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[160px] overflow-hidden" aria-label="Scene viewport">
+    <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1}>
       <div ref={host} className="absolute inset-0" />
       <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
         {(["width", "depth", "height"] as const).map((axis) => (
-          <span key={axis} data-dimension={axis} aria-label={`Selection ${axis}`}
+          <span key={axis} data-dimension={axis} role="group" aria-label={`Selection ${axis}`}
             className="absolute left-0 top-0 bg-background/80 px-1 text-[11px] font-mono text-emerald-200"
             style={{ display: "none" }} />
         ))}
@@ -1126,7 +1126,10 @@ export function Viewport({
           <button
             type="button"
             className="inline-flex h-9 items-center rounded-sm border px-3 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
-            onClick={() => {
+            onClick={(event) => {
+              // The recovery control disappears on restart; keep a stable focus
+              // destination so Tab continues through this viewport's controls.
+              event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
               setContextLost(false);
               setRendererGeneration((generation) => generation + 1);
             }}

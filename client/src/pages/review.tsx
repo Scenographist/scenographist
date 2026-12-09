@@ -9,6 +9,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import {
   Drawer,
   DrawerContent,
+  DrawerDescription,
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
@@ -595,6 +596,7 @@ function ReviewView({
               <DrawerTitle className="flex-1 text-sm">{panelTitle}</DrawerTitle>
               {filterToggle}
             </DrawerHeader>
+            <DrawerDescription className="sr-only">Comments on this saved take.</DrawerDescription>
             <div className="overflow-y-auto">{threadList}</div>
           </DrawerContent>
         </Drawer>
