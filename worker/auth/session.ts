@@ -8,7 +8,7 @@
 import type { Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv, SessionAuth, SessionUser } from "../env";
-import { toSessionUser, type UserRow } from "../db/rows";
+import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 
 export const SESSION_COOKIE = "scenographist_session";
 
@@ -80,7 +80,8 @@ export async function getSession(
 
   const row = await c.env.DB.prepare(
     `SELECT u.*, s.expires_at AS session_expires_at,
-            s.auth_method AS session_auth_method, s.auth_subject AS session_auth_subject
+            s.auth_method AS session_auth_method, s.auth_subject AS session_auth_subject,
+            ${PRIVILEGED_COLUMN}
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.id = ?`,
@@ -91,6 +92,7 @@ export async function getSession(
         session_expires_at: number;
         session_auth_method: string | null;
         session_auth_subject: string | null;
+        privileged: number;
       }
     >();
 
@@ -102,7 +104,7 @@ export async function getSession(
   }
 
   return {
-    user: toSessionUser(row),
+    user: redactPrivileged(toSessionUser(row), row.privileged),
     auth: { method: row.session_auth_method, subject: row.session_auth_subject },
   };
 }

@@ -9,9 +9,9 @@
  * with a password is later linked to Google while the password still works.
  */
 import type { Env, SessionAuth } from "../../env";
-import { ApiError, badRequest, notFound } from "../../lib/errors";
+import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
-import { auditStatement, conditionalAuditStatement, writeAudit } from "./audit";
+import { conditionalAuditStatement, writeAudit } from "./audit";
 
 /**
  * True only when all of these hold, evaluated on every request so a
@@ -123,8 +123,32 @@ export async function listGrants(env: Env) {
 
 interface Actor {
   userId: string;
+  /** The Google subject the actor's session was authenticated as. */
+  googleSub: string;
   correlationId?: string;
 }
+
+/**
+ * The actor still holds a usable grant bound to the subject their session was
+ * authenticated as. requireSuperAdmin checked this before the handler ran; it
+ * is repeated *inside* each mutating statement (ported from #165) so that an
+ * actor revoked between that check and the write cannot grant or revoke. The
+ * database triggers in 0013_admin.sql enforce the same rule for any writer.
+ */
+const ACTOR_AUTHORIZED = `EXISTS (
+  SELECT 1 FROM admin_grants ag JOIN users au ON au.id = ag.user_id
+   WHERE ag.user_id = ? AND ag.google_sub = ? AND ag.revoked_at IS NULL
+     AND au.google_id = ag.google_sub)`;
+
+async function actorAuthorized(env: Env, actor: Actor): Promise<boolean> {
+  const row = await env.DB.prepare(`SELECT ${ACTOR_AUTHORIZED} AS ok`)
+    .bind(actor.userId, actor.googleSub)
+    .first<{ ok: number }>();
+  return !!row?.ok;
+}
+
+/** The actor lost authority mid-request: refuse it as the gate would have. */
+const actorRevoked = () => forbidden("Super admin access required");
 
 /**
  * Grant admin to an existing user. The target must already have a linked
@@ -164,13 +188,17 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
     throw await refuse(new ApiError(409, "This user already has an active grant"), target.id);
 
   const at = now();
+  let inserted: D1Result;
   try {
-    await env.DB.batch([
+    // The subject is read from the user row in the same statement, and the
+    // insert happens only while the actor is still authorized.
+    [inserted] = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      ).bind(secureId(), target.id, target.google_id, actor.userId, at, reason),
-      auditStatement(
+         SELECT ?, u.id, u.google_id, ?, ?, ? FROM users u
+          WHERE u.id = ? AND u.google_id IS NOT NULL AND ${ACTOR_AUTHORIZED}`,
+      ).bind(secureId(), actor.userId, at, reason, target.id, actor.userId, actor.googleSub),
+      conditionalAuditStatement(
         env.DB,
         {
           actorUserId: actor.userId,
@@ -180,6 +208,8 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
           outcome: "success",
           correlationId: actor.correlationId,
         },
+        "changes() > 0",
+        [],
         at,
       ),
     ]);
@@ -188,6 +218,14 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
     if (/UNIQUE/i.test(String((err as Error)?.message)))
       throw await refuse(new ApiError(409, "This user already has an active grant"), target.id);
     throw err;
+  }
+  if (!inserted.meta.changes) {
+    if (!(await actorAuthorized(env, actor))) throw await refuse(actorRevoked(), target.id);
+    // The target lost its Google identity between the read and the write.
+    throw await refuse(
+      badRequest("The user must exist and have a linked Google identity"),
+      target.id,
+    );
   }
   return toGrant({
     user_id: target.id,
@@ -222,8 +260,9 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
       `UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
         WHERE user_id = ? AND revoked_at IS NULL
           AND EXISTS (SELECT 1 FROM ${USABLE_GRANT} AND g.user_id <> ?)
+          AND ${ACTOR_AUTHORIZED}
         RETURNING ${GRANT_COLUMNS}`,
-    ).bind(at, actor.userId, reason, targetUserId, targetUserId),
+    ).bind(at, actor.userId, reason, targetUserId, targetUserId, actor.userId, actor.googleSub),
     conditionalAuditStatement(
       env.DB,
       {
@@ -248,6 +287,7 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
     .bind(targetUserId)
     .first();
   if (!active) throw notFound("No active grant for this user");
+  const authorized = await actorAuthorized(env, actor);
   await writeAudit(env, {
     actorUserId: actor.userId,
     action: "admin.revoke",
@@ -256,5 +296,6 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
     outcome: "refused",
     correlationId: actor.correlationId,
   });
+  if (!authorized) throw actorRevoked();
   throw new ApiError(409, "The last usable grant cannot be revoked");
 }

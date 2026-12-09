@@ -4,7 +4,7 @@ import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { createSession, destroySession, getSession } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
-import { toSessionUser, type UserRow } from "../db/rows";
+import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
@@ -86,9 +86,9 @@ auth.post("/api/auth/login", async (c) => {
   }
   const { email, password } = parsed.data;
 
-  const row = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?")
+  const row = await c.env.DB.prepare(`SELECT u.*, ${PRIVILEGED_COLUMN} FROM users u WHERE u.email = ?`)
     .bind(email.toLowerCase())
-    .first<UserRow>();
+    .first<UserRow & { privileged: number }>();
 
   // Same message whether the account is missing or the password is wrong, so
   // the endpoint cannot be used to enumerate registered emails.
@@ -117,7 +117,7 @@ auth.post("/api/auth/login", async (c) => {
 
   await createSession(c, row.id, "password");
   recordAuthEvent(c, "signin.success.password");
-  return c.json(toSessionUser(row));
+  return c.json(redactPrivileged(toSessionUser(row), row.privileged));
 });
 
 /**
@@ -166,14 +166,21 @@ auth.get("/api/auth/google", async (c) => {
   return c.redirect(url.toString());
 });
 
-interface GoogleUserInfo {
-  sub: string;
-  email?: string;
-  email_verified?: boolean;
-  given_name?: string;
-  family_name?: string;
-  picture?: string;
-}
+/**
+ * Google's userinfo answer, validated rather than cast (ported from #165).
+ * `sub` is the stable identity every grant binds to, so it must be a
+ * non-empty printable-ASCII string within the column's 255-character limit.
+ * `email_verified` is read as verified only when it is the boolean `true`; a
+ * string "true" or any other value counts as unverified.
+ */
+const googleProfileSchema = z.object({
+  sub: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/),
+  email: z.string().optional(),
+  email_verified: z.unknown().optional(),
+  given_name: z.string().optional(),
+  family_name: z.string().optional(),
+  picture: z.string().optional(),
+});
 
 auth.get("/api/auth/google/callback", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
@@ -217,11 +224,13 @@ auth.get("/api/auth/google/callback", async (c) => {
   });
   if (!profileRes.ok) return failed();
 
-  const profile = (await profileRes.json()) as GoogleUserInfo;
-  if (!profile.sub) return failed();
+  const parsedProfile = googleProfileSchema.safeParse(await profileRes.json().catch(() => null));
+  if (!parsedProfile.success) return failed();
+  const profile = parsedProfile.data;
+  const verified = profile.email_verified === true;
   // Only link by email when Google says it verified it; otherwise an
   // unverified address could be used to claim an existing account.
-  const email = profile.email_verified ? profile.email?.toLowerCase() ?? null : null;
+  const email = verified ? profile.email?.toLowerCase() ?? null : null;
 
   let user = await c.env.DB.prepare("SELECT * FROM users WHERE google_id = ?")
     .bind(profile.sub)
@@ -272,7 +281,7 @@ auth.get("/api/auth/google/callback", async (c) => {
   // First-operator bootstrap (#126): this callback is the only place it can
   // happen, and only for an address Google reports as verified. A failure
   // here must not block the sign-in, and nothing about the address is logged.
-  if (profile.email_verified === true && profile.email) {
+  if (verified && profile.email) {
     try {
       await bootstrapSuperAdmin(c.env, {
         userId: user.id,

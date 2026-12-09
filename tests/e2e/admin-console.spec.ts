@@ -62,7 +62,10 @@ async function seedOperator(context: BrowserContext, baseURL: string) {
   await localD1([
     `INSERT INTO users (id, email, google_id, auth_provider) VALUES (${q(operator.id)}, ${q(`${operator.id}@example.test`)}, ${q(operator.sub)}, 'google')`,
     `INSERT INTO users (id, email, google_id, auth_provider) VALUES (${q(target.id)}, ${q(`${target.id}@example.test`)}, ${q(target.sub)}, 'google')`,
-    `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason) VALUES (${q(`e2e-grant-${run}`)}, ${q(operator.id)}, ${q(operator.sub)}, NULL, ${q(new Date().toISOString())}, 'e2e seeded operator')`,
+    // The first seed stands in for the bootstrap; a later one in the same
+    // database (a retry) is issued by an existing usable grant, because the
+    // migration's triggers allow one bootstrap only.
+    `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason) VALUES (${q(`e2e-grant-${run}`)}, ${q(operator.id)}, ${q(operator.sub)}, (SELECT g.user_id FROM admin_grants g JOIN users u ON u.id = g.user_id WHERE g.revoked_at IS NULL AND u.google_id = g.google_sub LIMIT 1), ${q(new Date().toISOString())}, 'e2e seeded operator')`,
     `INSERT INTO sessions (id, user_id, expires_at, auth_method, auth_subject) VALUES (${q(sessionId)}, ${q(operator.id)}, ${expires}, 'google', ${q(operator.sub)})`,
   ].join('; '));
   const { hostname } = new URL(baseURL);

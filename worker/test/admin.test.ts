@@ -14,6 +14,7 @@ import {
   googleSessionFor,
   json,
   makeSuperAdmin,
+  migrationTrigger,
   registerUser,
   request,
   requestAs,
@@ -23,6 +24,10 @@ import {
   type TestUser,
 } from "./helpers";
 import { createScene } from "./scene-fixtures";
+import { Hono } from "hono";
+import type { AppEnv } from "../env";
+import { bearerAuth } from "../auth/bearer";
+import { grantAdmin, revokeAdmin } from "../services/admin/grants";
 
 type TestEnv = typeof env;
 
@@ -570,9 +575,9 @@ describe("first-operator bootstrap", () => {
     const earlier = await googleSessionFor(await registerUser("earlier@example.test"), "sub-earlier");
     await env.DB.prepare(
       `INSERT INTO admin_grants (id, user_id, google_sub, granted_at, reason, revoked_at, revoked_by, revoke_reason)
-       VALUES ('g-old', ?, 'sub-earlier', '2026-01-01T00:00:00.000Z', 'old', '2026-01-02T00:00:00.000Z', 'x', 'gone')`,
+       VALUES ('g-old', ?, 'sub-earlier', '2026-01-01T00:00:00.000Z', 'old', '2026-01-02T00:00:00.000Z', ?, 'gone')`,
     )
-      .bind(earlier.id)
+      .bind(earlier.id, earlier.id)
       .run();
 
     const operator = await googleSignIn(testEnv, { sub: "sub-operator", email: OPERATOR, email_verified: true });
@@ -1420,6 +1425,316 @@ describe("operations overview", () => {
       for (const text of forbiddenStrings)
         expect(response.text.includes(text), `${response.path} leaked ${text.slice(0, 12)}…`).toBe(false);
       walk(JSON.parse(response.text), response.path);
+    }
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * Safeguards ported from #165 (see docs/super-admin.md, "Ported from #165")
+ * ------------------------------------------------------------------------ */
+
+describe("grant invariants enforced by the database", () => {
+  const usable = (sub: string) =>
+    env.DB.prepare(
+      `SELECT g.id FROM admin_grants g JOIN users u ON u.id = g.user_id
+        WHERE g.google_sub = ? AND g.revoked_at IS NULL AND u.google_id = g.google_sub`,
+    )
+      .bind(sub)
+      .first<{ id: string }>();
+  const insertGrant = (userId: string, sub: string, grantedBy: string | null) =>
+    env.DB.prepare(
+      `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+       VALUES (?, ?, ?, ?, ?, 'raw insert')`,
+    )
+      .bind(crypto.randomUUID(), userId, sub, grantedBy, new Date().toISOString())
+      .run();
+  const revokeRaw = (grantId: string, by: string | null, reason: string | null = "raw revoke") =>
+    env.DB.prepare(
+      "UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ? WHERE id = ?",
+    )
+      .bind(new Date().toISOString(), by, reason, grantId)
+      .run();
+
+  it("allows one bootstrap ever, bound to the user's own subject, issued and revoked only by usable grants", async () => {
+    const first = await googleSessionFor(await registerUser("first@example.test"), "sub-first");
+    const second = await googleSessionFor(await registerUser("second@example.test"), "sub-second");
+    const third = await googleSessionFor(await registerUser("third@example.test"), "sub-third");
+    const ordinary = await registerUser("ordinary@example.test");
+
+    // The subject must be the one the user holds now.
+    await expect(insertGrant(first.id, "sub-someone-else", null)).rejects.toThrow(/subject does not match/);
+    await expect(insertGrant(ordinary.id, "sub-ordinary", null)).rejects.toThrow(/subject does not match/);
+    // A reason is required at the database as well as in the API.
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO admin_grants (id, user_id, google_sub, granted_at, reason) VALUES ('x', ?, 'sub-first', 'now', '   ')",
+      )
+        .bind(first.id)
+        .run(),
+    ).rejects.toThrow(/CHECK/);
+
+    await insertGrant(first.id, "sub-first", null); // the bootstrap
+    const firstGrant = (await usable("sub-first"))!.id;
+    // A second unissued grant is refused, whoever it is for.
+    await expect(insertGrant(second.id, "sub-second", null)).rejects.toThrow(/bootstrap is closed/);
+    // An issuer without a usable grant is refused.
+    await expect(insertGrant(second.id, "sub-second", ordinary.id)).rejects.toThrow(/issuer has no usable grant/);
+    await insertGrant(second.id, "sub-second", first.id);
+    const secondGrant = (await usable("sub-second"))!.id;
+
+    // Revocation needs a revoker who holds a usable grant, and a reason.
+    await expect(revokeRaw(secondGrant, ordinary.id)).rejects.toThrow(/revoker has no usable grant/);
+    await expect(revokeRaw(secondGrant, null)).rejects.toThrow(/immutable except for one revocation|revoker has no usable grant/);
+    await expect(revokeRaw(secondGrant, first.id, " ")).rejects.toThrow(/immutable except for one revocation/);
+    await revokeRaw(secondGrant, first.id);
+
+    // A revocation is final and the original columns never change.
+    await expect(
+      env.DB.prepare("UPDATE admin_grants SET revoked_at = NULL WHERE id = ?")
+        .bind(secondGrant)
+        .run(),
+    ).rejects.toThrow(/immutable except for one revocation/);
+    await expect(
+      env.DB.prepare("UPDATE admin_grants SET reason = 'rewritten' WHERE id = ?").bind(firstGrant).run(),
+    ).rejects.toThrow(/SQLITE_CONSTRAINT_TRIGGER/);
+    await expect(
+      env.DB.prepare("UPDATE admin_grants SET user_id = ?, revoked_at = 'now', revoked_by = ?, revoke_reason = 'r' WHERE id = ?")
+        .bind(third.id, first.id, firstGrant)
+        .run(),
+    ).rejects.toThrow(/SQLITE_CONSTRAINT_TRIGGER/);
+    expect(
+      await env.DB.prepare("SELECT user_id, reason, revoked_at FROM admin_grants WHERE id = ?").bind(firstGrant).first(),
+    ).toEqual({ user_id: first.id, reason: "raw insert", revoked_at: null });
+
+    // The last usable grant cannot be revoked, not even by its holder.
+    await expect(revokeRaw(firstGrant, first.id)).rejects.toThrow(/admin_last_usable_grant/);
+
+    // History is permanent, and so are the accounts it names.
+    await expect(env.DB.prepare("DELETE FROM admin_grants").run()).rejects.toThrow(/history is permanent/);
+    await expect(env.DB.prepare("DELETE FROM users WHERE id = ?").bind(second.id).run()).rejects.toThrow(/FOREIGN KEY/);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants")).toBe(2);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE revoked_at IS NULL")).toBe(1);
+  });
+
+  it("follows the documented manual recovery and leaves every trigger in place", async () => {
+    // The only admin's Google identity changed: their grant is no longer usable.
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    await env.DB.prepare("UPDATE users SET google_id = 'sub-admin-new' WHERE id = ?").bind(admin.id).run();
+    const restored = await googleSessionFor(admin, "sub-admin-new");
+    expect((await requestAs(restored, "/api/admin/overview")).status).toBe(403);
+
+    const relaxed = ["admin_grants_bootstrap_once", "admin_grants_revoker", "admin_grants_last_usable"];
+    const triggers = () =>
+      count("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'admin_grants_%'");
+    const before = await triggers();
+    expect(before).toBe(7);
+    // The statements docs/super-admin.md gives, with the trigger text read from
+    // the migration exactly as the procedure says to copy it.
+    await env.DB.batch([
+      ...relaxed.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
+      env.DB.prepare(
+        `UPDATE admin_grants SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), revoked_by = user_id,
+                revoke_reason = 'manual recovery' WHERE user_id = ? AND revoked_at IS NULL`,
+      ).bind(admin.id),
+      env.DB.prepare(
+        `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+           SELECT lower(hex(randomblob(16))), id, google_id, NULL,
+                  strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'manual recovery: TICKET-1'
+             FROM users WHERE id = ? AND google_id IS NOT NULL`,
+      ).bind(admin.id),
+      env.DB.prepare(
+        `INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome)
+           VALUES (lower(hex(randomblob(16))), strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL,
+                   'admin.grant', ?, 'manual recovery: TICKET-1', 'success')`,
+      ).bind(admin.id),
+      ...relaxed.map((name) => env.DB.prepare(migrationTrigger(name))),
+    ]);
+    expect(await triggers()).toBe(before);
+    expect((await requestAs(restored, "/api/admin/overview")).status).toBe(200);
+    // And they are enforcing again.
+    const other = await googleSessionFor(await registerUser("other@example.test"), "sub-other");
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO admin_grants (id, user_id, google_sub, granted_at, reason) VALUES ('again', ?, 'sub-other', 'now', 'r')",
+      )
+        .bind(other.id)
+        .run(),
+    ).rejects.toThrow(/bootstrap is closed/);
+  });
+});
+
+describe("actor authority inside each mutation", () => {
+  it("refuses a grant or revocation from an actor revoked after the gate let the request in", async () => {
+    const a = await makeSuperAdmin(await registerUser("a@example.test"), "sub-a");
+    const b = await makeSuperAdmin(await registerUser("b@example.test"), "sub-b");
+    const c = await makeSuperAdmin(await registerUser("c@example.test"), "sub-c");
+    const target = await googleSessionFor(await registerUser("target@example.test"), "sub-target");
+    // b revokes a. a's request has already passed requireSuperAdmin, so the
+    // services are called directly, exactly as the route handler would.
+    expect((await requestAs(b, `/api/admin/grants/${a.id}/revoke`, json("POST", { reason: "rotation" }))).status).toBe(200);
+    const stale = { userId: a.id, googleSub: "sub-a", correlationId: "in-flight" };
+
+    await expect(grantAdmin(env, stale, target.id, "late grant")).rejects.toMatchObject({ status: 403 });
+    await expect(revokeAdmin(env, stale, c.id, "late revoke")).rejects.toMatchObject({ status: 403 });
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE user_id = ?", target.id)).toBe(0);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL", c.id)).toBe(1);
+    expect(
+      (await env.DB.prepare("SELECT action, outcome FROM admin_audit WHERE correlation_id = 'in-flight' ORDER BY action").all())
+        .results,
+    ).toEqual([
+      { action: "admin.grant", outcome: "refused" },
+      { action: "admin.revoke", outcome: "refused" },
+    ]);
+
+    // A session subject other than the grant's is no authority either.
+    const wrongSubject = { userId: b.id, googleSub: "sub-not-b" };
+    await expect(grantAdmin(env, wrongSubject, target.id, "wrong subject")).rejects.toMatchObject({ status: 403 });
+    // The same actor with the right subject succeeds.
+    expect((await grantAdmin(env, { userId: b.id, googleSub: "sub-b" }, target.id, "on call")).userId).toBe(target.id);
+  });
+
+  it("serializes concurrent cross-revocations and leaves exactly one usable grant", async () => {
+    const a = await makeSuperAdmin(await registerUser("a@example.test"), "sub-a");
+    const b = await makeSuperAdmin(await registerUser("b@example.test"), "sub-b");
+    const results = await Promise.all([
+      requestAs(a, `/api/admin/grants/${b.id}/revoke`, json("POST", { reason: "cross" })),
+      requestAs(b, `/api/admin/grants/${a.id}/revoke`, json("POST", { reason: "cross" })),
+    ]);
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+    expect(statuses.filter((s) => s === 403 || s === 409)).toHaveLength(1);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE revoked_at IS NULL")).toBe(1);
+  });
+
+  it("serializes concurrent self-revocations and duplicate grants", async () => {
+    const a = await makeSuperAdmin(await registerUser("a@example.test"), "sub-a");
+    const b = await makeSuperAdmin(await registerUser("b@example.test"), "sub-b");
+    const self = await Promise.all([
+      requestAs(a, `/api/admin/grants/${a.id}/revoke`, json("POST", { reason: "leaving" })),
+      requestAs(b, `/api/admin/grants/${b.id}/revoke`, json("POST", { reason: "leaving" })),
+    ]);
+    expect(self.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE revoked_at IS NULL")).toBe(1);
+
+    const remaining = self[0].status === 200 ? b : a;
+    const target = await googleSessionFor(await registerUser("target@example.test"), "sub-target");
+    const dup = await Promise.all(
+      [1, 2].map(() => requestAs(remaining, "/api/admin/grants", json("POST", { userId: target.id, reason: "dup" }))),
+    );
+    expect(dup.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants WHERE user_id = ? AND revoked_at IS NULL", target.id)).toBe(1);
+  });
+});
+
+describe("admin boundary hardening from #165", () => {
+  it("refuses an admin cookie that arrives with an Authorization header", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const token = (await (await requestAs(admin, "/api/tokens", json("POST", { label: "tool", clientKind: "other" }))).json()) as {
+      token: string;
+    };
+    for (const authorization of [`Bearer ${token.token}`, "Basic eDp5"])
+      expect((await requestAs(admin, "/api/admin/overview", { headers: { Authorization: authorization } })).status).toBe(403);
+    expect((await requestAs(admin, "/api/admin/overview")).status).toBe(200);
+  });
+
+  it("classifies percent-encoded admin paths exactly as it routes them", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const ordinary = await registerUser("ordinary@example.test");
+    for (const path of ["/api/%61dmin/overview", "/ap%69/admin/overview", "/api/admin/%6Fverview"]) {
+      expect((await request(path)).status, `anonymous ${path}`).toBe(401);
+      expect((await requestAs(ordinary, path)).status, `ordinary ${path}`).toBe(403);
+      expect((await requestAs(admin, path)).status, `admin ${path}`).toBe(200);
+    }
+  });
+
+  it("requires a well-formed Google subject and a boolean email_verified", async () => {
+    const testEnv = await googleEnv();
+    for (const sub of ["", "has space", "x".repeat(256)]) {
+      const res = await googleCallback(testEnv, { sub, email: OPERATOR, email_verified: true });
+      expect(res.headers.get("location"), JSON.stringify(sub)).toBe("/login?error=google_failed");
+    }
+    // A string "true" is not verification: no bootstrap, and no linking by address.
+    const password = await registerUser(OPERATOR);
+    const stringly = await googleSignIn(testEnv, {
+      sub: "sub-stringly",
+      email: OPERATOR,
+      email_verified: "true" as unknown as boolean,
+    });
+    expect(stringly.id).not.toBe(password.id);
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants")).toBe(0);
+  });
+});
+
+describe("privileged identity redaction", () => {
+  const profileFields = (user: Record<string, unknown>) => ({
+    email: user.email,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    profileImageUrl: user.profileImageUrl,
+  });
+  const redacted = { email: null, firstName: null, lastName: null, profileImageUrl: null };
+
+  it("hides a privileged account's profile from account, MCP and take responses, also after revocation", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const passwordSession = await registerUser("delegate@example.test");
+    await env.DB.prepare("UPDATE users SET first_name = 'Private', last_name = 'Person', profile_image_url = 'https://img.example.test/a.png' WHERE id = ?")
+      .bind(passwordSession.id)
+      .run();
+    const delegate = await googleSessionFor(passwordSession, "sub-delegate");
+    const ordinary = await registerUser("ordinary@example.test");
+
+    // Before any grant the delegate's own profile is returned as usual.
+    const plain = (await (await requestAs(delegate, "/api/auth/user")).json()) as Record<string, unknown>;
+    expect(plain.email).toBe("delegate@example.test");
+
+    expect((await requestAs(admin, "/api/admin/grants", json("POST", { userId: delegate.id, reason: "cover" }))).status).toBe(201);
+    expect((await requestAs(admin, `/api/admin/grants/${delegate.id}/revoke`, json("POST", { reason: "done" }))).status).toBe(200);
+
+    // Google session, password session and password login: all redacted.
+    for (const session of [delegate, passwordSession]) {
+      const account = (await (await requestAs(session, "/api/auth/user")).json()) as Record<string, unknown>;
+      expect(profileFields(account)).toEqual(redacted);
+      expect(account.isSuperAdmin).toBe(false);
+    }
+    const login = await request("/api/auth/login", json("POST", { email: "delegate@example.test", password: "test-password-123" }));
+    expect(login.status).toBe(200);
+    const loginText = await login.text();
+    expect(loginText).not.toContain("delegate@example.test");
+    expect(loginText).not.toContain("Private");
+
+    // An MCP token's user context is redacted the same way.
+    const mcp = new Hono<AppEnv>();
+    mcp.use("/whoami", bearerAuth);
+    mcp.get("/whoami", (c) => c.json(c.get("user")));
+    const tokenOf = async (owner: TestUser) =>
+      ((await (await requestAs(owner, "/api/tokens", json("POST", { label: "tool", clientKind: "other" }))).json()) as { token: string }).token;
+    const whoami = async (owner: TestUser) =>
+      (await (
+        await mcp.fetch(new Request("https://example.com/whoami", { headers: { Authorization: `Bearer ${await tokenOf(owner)}` } }), env)
+      ).json()) as Record<string, unknown>;
+    expect(profileFields(await whoami(delegate))).toEqual(redacted);
+    expect(profileFields(await whoami(admin))).toEqual(redacted);
+    // An ordinary account keeps its profile in every context.
+    expect((await whoami(ordinary)).email).toBe("ordinary@example.test");
+    expect(((await (await requestAs(ordinary, "/api/auth/user")).json()) as { email: string }).email).toBe("ordinary@example.test");
+
+    // Take author metadata uses a neutral label for a privileged account.
+    for (const [owner, expected] of [
+      [delegate, "Operator"],
+      [ordinary, "ordinary@example.test"],
+    ] as const) {
+      const scene = await createScene(owner);
+      const created = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json("POST", {}));
+      expect(created.status).toBe(201);
+      const takeId = ((await created.json()) as { id: string }).id;
+      const listed = (await (await requestAs(owner, `/api/scenes/${scene.id}/takes`)).json()) as
+        | { author: string }[]
+        | { takes: { author: string }[] };
+      const items = Array.isArray(listed) ? listed : listed.takes;
+      expect(items.length).toBeGreaterThan(0);
+      for (const item of items) expect(item.author).toBe(expected);
+      const one = await requestAs(owner, `/api/takes/${takeId}`);
+      expect(((await one.json()) as { author: string }).author).toBe(expected);
     }
   });
 });

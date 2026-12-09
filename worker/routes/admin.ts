@@ -5,7 +5,7 @@
  *
  * Reads write no audit row; grants and revocations always do.
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { badRequest, notFound } from "../lib/errors";
@@ -14,6 +14,17 @@ import { grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 
 const admin = new Hono<AppEnv>();
+
+/**
+ * The acting admin: user id plus the Google subject this session was
+ * authenticated as, so each mutation can recheck the actor's grant inside
+ * its own statement (requireSuperAdmin has already required both).
+ */
+const actorOf = (c: Context<AppEnv>) => ({
+  userId: c.get("userId"),
+  googleSub: c.get("sessionAuth")?.subject ?? "",
+  correlationId: c.get("correlationId"),
+});
 
 /**
  * Text shaped like an email address: an "@" followed by a domain name. The
@@ -71,7 +82,7 @@ admin.post("/api/admin/grants", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const grant = await grantAdmin(
     c.env,
-    { userId: c.get("userId"), correlationId: c.get("correlationId") },
+    actorOf(c),
     parsed.data.userId,
     parsed.data.reason,
   );
@@ -83,7 +94,7 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const grant = await revokeAdmin(
     c.env,
-    { userId: c.get("userId"), correlationId: c.get("correlationId") },
+    actorOf(c),
     c.req.param("userId"),
     parsed.data.reason,
   );

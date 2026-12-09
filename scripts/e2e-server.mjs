@@ -27,6 +27,8 @@ config = config
 await writeFile(configPath, config);
 const wrangler = join(root, 'node_modules/wrangler/bin/wrangler.js');
 const environment = { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: join(temporary, 'logs') };
+// The first-operator bootstrap digest never reaches a local Worker (#126/#165).
+delete environment.SUPER_ADMIN_BOOTSTRAP_SHA256;
 const migrate = spawn(process.execPath, [wrangler, 'd1', 'migrations', 'apply', 'scenographist', '--local', '--config', configPath, '--persist-to', statePath], { cwd: root, env: environment, stdio: 'inherit' });
 const migrationCode = await new Promise((resolve) => migrate.once('exit', resolve));
 if (migrationCode !== 0) { await rm(temporary, { recursive: true, force: true }); process.exit(1); }
