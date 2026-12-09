@@ -5,7 +5,8 @@ import { env } from 'cloudflare:test';
 import golden from '../../tests/fixtures/experience/power-av-schedule.csv?raw';
 import '../../shared/lens/experience/registration';
 import type { Scene } from '../../shared/scene';
-import { experienceOp } from '../../shared/lens/experience/saved';
+import { analyzeExperience } from '../../shared/lens/experience/analysis';
+import { experienceOp, savedExperienceSchema } from '../../shared/lens/experience/saved';
 import { POWER_AV_HEADER, powerAvScheduleCsv, type AvSetup } from '../../shared/lens/experience/power-av';
 import { powerAvObjectInputs, powerAvPlan, powerAvScene, powerAvSetup } from '../../tests/fixtures/experience/power-av';
 import { savedPreset } from '../../tests/fixtures/experience/saved-preset';
@@ -221,4 +222,28 @@ it('negative controls: stale, unbound and generated geometry never read measured
 
   // None of the three negative controls reads measured.
   for (const row of [stale, unbound, generated]) expect(row['Throw/range evidence']).not.toBe('measured');
+});
+
+it('lists a power point entered with an existing kind, but its supply capacity has no column (#47 b)', () => {
+  // #47 asks for "power points" in this schedule; the saved schema has no power-point kind.
+  // The closest supported entry is an `installation` row on a drawn floor box, capacity in notes.
+  const scene = structuredClone(powerAvScene());
+  scene.objects.push({ ...scene.objects.find((o) => o.id === 'media-server')!, id: 'floor-box-1', name: 'Floor box FB-1', position: { x: 2, y: 0, z: 1 }, size: { width: 0.3, height: 0.1, depth: 0.3 } });
+  const plan = powerAvPlan(scene);
+  plan.equipment.push({ id: 'eq-power-fb1', objectId: 'floor-box-1', zoneId: 'zone-entry', kind: 'installation', ratedWatts: null, powerSource: 'unknown', notes: 'Power point: 16 A single-phase supply (synthetic)' });
+  scene.settings['lens-experience'] = savedExperienceSchema.parse(plan);
+  const row = byDevice(powerAvScheduleCsv(scene, SOURCE, powerAvSetup())).get('eq-power-fb1')!;
+  // Location, zone and grid set-out come through like any device.
+  expect(row).toMatchObject({ Device: 'Floor box FB-1', Kind: 'installation', 'Zone ID': 'zone-entry', 'X (m)': '2', 'Z (m)': '1', 'Location evidence': 'assumed', 'Throw/range evidence': 'not applicable', Notes: 'Power point: 16 A single-phase supply (synthetic)' });
+  // But "Rated power (W)" is a load: the supply has no capacity column, and the row asks for a draw rating it does not have.
+  expect(row['Rated power (W)']).toBe('');
+  expect(row['Power evidence']).toBe('missing');
+  expect(row['Unresolved questions']).toBe('Rated power (W) for Floor box FB-1 is unknown: supply the manufacturer rating or an owner estimate');
+  // Nothing in the schedule distinguishes the supply from a device that draws power.
+  expect(POWER_AV_HEADER.some((h) => /supply|capacity|circuit|outlet|power point/i.test(h))).toBe(false);
+  // Putting the 16 A x 230 V capacity in "Rated power (W)" instead would be counted as load.
+  const before = analyzeExperience(plan, scene).indicativePower.knownRatedWatts;
+  plan.equipment.at(-1)!.ratedWatts = 3680;
+  plan.equipment.at(-1)!.powerSource = 'owner-estimate';
+  expect(analyzeExperience(plan, scene).indicativePower.knownRatedWatts).toBe(before + 3680);
 });
