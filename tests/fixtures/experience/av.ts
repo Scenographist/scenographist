@@ -6,6 +6,7 @@ export function avObjects(): SceneObject[] {
     { id: 'screen', name: 'Fixture screen', position: { x: 0, y: 2, z: 0 }, size: { width: 4, depth: .1, height: 2.25 } },
     { id: 'lens', name: 'Fixture lens', position: { x: 0, y: 2, z: 7 }, size: { width: .2, depth: .2, height: .2 } },
     { id: 'viewer', name: 'Fixture viewer', position: { x: 0, y: 1.2, z: 6 }, size: { width: .2, depth: .2, height: .2 } },
+    { id: 'unknown-lens', name: 'Lens without optical data', position: { x: -3, y: 2, z: 7 }, size: { width: .2, depth: .2, height: .2 } },
   ].map(o => ({ ...o, parentId: null, group: 'props', role: '', kind: 'volume', params: {}, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false, provenance: 'exact' }));
 }
 export function avScene(): Scene {

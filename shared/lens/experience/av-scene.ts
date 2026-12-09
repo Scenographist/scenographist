@@ -41,6 +41,8 @@ function objectValues(object: SceneObject) {
 export function bindAvObject(raw: SavedAv, scene: Pick<Scene, 'objects'>, role: AvRole, objectId: string | null): SavedAv {
   const next = structuredClone(raw), object = scene.objects.find(o => o.id === objectId);
   if (objectId && !object) throw new Error('Selected AV object no longer exists');
+  // Optical evidence belongs to the selected device, not the previous position.
+  if (role === 'lens' && next.lensObjectId !== objectId) next.input.lensThrowRatio = { state: 'missing' };
   next[binding[role]] = objectId;
   const values = object && objectValues(object);
   for (const key of fields[role]) {
@@ -52,6 +54,7 @@ export function bindAvObject(raw: SavedAv, scene: Pick<Scene, 'objects'>, role: 
 /** Resolve against the current scene, never a stale saved dimension or generated measurement. */
 export function resolveAvInput(raw: SavedAv, scene: Pick<Scene, 'objects'>): AvInspectorInput {
   const input = structuredClone(raw.input);
+  if (!scene.objects.some(o => o.id === raw.lensObjectId)) input.lensThrowRatio = { state: 'missing' };
   for (const role of ['screen', 'lens', 'viewer'] as const) {
     const object = scene.objects.find(o => o.id === raw[binding[role]]);
     for (const key of fields[role]) {
