@@ -1,0 +1,22 @@
+{
+  "issue": 142,
+  "kind": "local synthetic client check, not production",
+  "date": "2026-12-09",
+  "client": "Claude Code 2.1.340 (`claude mcp add --transport http`, then `claude mcp get`; no model call)",
+  "server": "wrangler dev --local on main dcd087e plus the #142 revision change; synthetic account designer@example.test, one synthetic scene, one scene-scoped token",
+  "redaction": "Authorization header replaced before logging; response bodies truncated to 120-300 characters",
+  "connected": [
+    { "method": "POST", "rpc": "server/discover", "mcpProtocolHeader": "2026-07-28", "status": 400, "response": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Unsupported MCP protocol version\"}}" },
+    { "method": "POST", "rpc": "initialize", "protocolVersion": "2025-11-25", "mcpProtocolHeader": null, "status": 200, "negotiated": "2025-06-18" },
+    { "method": "POST", "rpc": "notifications/initialized", "mcpProtocolHeader": "2025-06-18", "status": 202 },
+    { "method": "GET", "mcpProtocolHeader": "2025-06-18", "status": 405 },
+    { "method": "POST", "rpc": "tools/list", "mcpProtocolHeader": "2025-06-18", "status": 200, "firstTool": "list_scenes" }
+  ],
+  "clientStatusConnected": "√ Connected",
+  "afterRevocation": [
+    { "method": "POST", "rpc": "server/discover", "mcpProtocolHeader": "2026-07-28", "status": 401, "response": "{\"error\":\"Invalid or revoked token\"}" },
+    { "method": "POST", "rpc": "initialize", "status": 401, "response": "{\"error\":\"Invalid or revoked token\"}" }
+  ],
+  "clientStatusRevoked": "× Failed to connect",
+  "notCovered": "A model-driven tools/call of list_scenes and get_scene in a recorded Claude Code session; OAuth clients; production"
+}

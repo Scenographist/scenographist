@@ -1,0 +1,61 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { queryClient } from "@/lib/queryClient";
+import VoicePage from "./voice";
+
+// #155: refusing the microphone must leave a usable typed path.
+class RefusedRecognition {
+  continuous = false;
+  interimResults = false;
+  onerror: ((e: { error: string }) => void) | null = null;
+  onend: (() => void) | null = null;
+  onresult: unknown = null;
+  start() {
+    queueMicrotask(() => {
+      this.onerror?.({ error: "not-allowed" });
+      this.onend?.();
+    });
+  }
+  stop() {}
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+});
+
+const renderVoice = () => render(<QueryClientProvider client={queryClient}><VoicePage /></QueryClientProvider>);
+
+it("explains a refused microphone, focuses the brief, and sends what is typed with Enter", async () => {
+  (window as unknown as Record<string, unknown>).webkitSpeechRecognition = RefusedRecognition;
+  const fetch = vi.fn(async () => Response.json({ id: "p1", title: "A raked stage" }, { status: 201 }));
+  vi.stubGlobal("fetch", fetch);
+  renderVoice();
+  const mic = screen.getByRole("button", { name: "Start voice input" });
+  await act(async () => fireEvent.click(mic));
+  expect((await screen.findByTestId("voice-mic-problem")).textContent).toMatch(/Microphone access was refused\. Type your brief/);
+  const brief = screen.getByRole("textbox", { name: "Scene brief" });
+  expect(document.activeElement).toBe(brief);
+  expect(mic.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.change(brief, { target: { value: "A raked stage with a central stair" } });
+  // Shift+Enter is a new line, not a send.
+  fireEvent.keyDown(brief, { key: "Enter", shiftKey: true });
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.keyDown(brief, { key: "Enter" });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect([url, init.method, JSON.parse(String(init.body)).title]).toEqual(["/api/projects", "POST", "A raked stage with a central stair"]);
+});
+
+it("offers typing, not an alert, when the browser has no speech input", async () => {
+  const alert = vi.fn();
+  vi.stubGlobal("alert", alert);
+  renderVoice();
+  fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+  expect(screen.getByTestId("voice-mic-problem").textContent).toMatch(/isn't available in this browser\. Type your brief/);
+  expect(alert).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Scene brief" }));
+  expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
+});

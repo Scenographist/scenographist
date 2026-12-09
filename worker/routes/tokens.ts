@@ -10,7 +10,7 @@ import { parseBody } from "./projects";
 import { hashToken } from "../auth/session";
 import { randomToken } from "../auth/oauth";
 import { id as prefixedId, now } from "../lib/ids";
-import { notFound } from "../lib/errors";
+import { badRequest, notFound } from "../lib/errors";
 import {
   applyProposal,
   listProposals,
@@ -24,6 +24,10 @@ const createTokenSchema = z
     label: z.string().trim().min(1).max(100),
     clientKind: z.enum(["blender", "unreal", "unity", "other"]),
     sceneId: z.string().min(1).max(200).nullable().optional(),
+    /** #142: limit the token to one project's scenes. */
+    projectId: z.string().min(1).max(200).nullable().optional(),
+    /** #142: "read" can only list and read scenes. Defaults to "write", as before. */
+    access: z.enum(["read", "write"]).optional(),
     /** Lets the token itself confirm calls that spend credits (apply_proposal). */
     allowSpending: z.boolean().optional(),
   })
@@ -37,6 +41,8 @@ interface TokenRow {
   label: string;
   client_kind: string;
   scene_id: string | null;
+  project_id: string | null;
+  access: "read" | "write";
   allow_spending: number;
   created_at: string;
   last_used_at: string | null;
@@ -47,6 +53,8 @@ const toToken = (r: TokenRow) => ({
   label: r.label,
   clientKind: r.client_kind,
   sceneId: r.scene_id,
+  projectId: r.project_id,
+  access: r.access,
   allowSpending: r.allow_spending === 1,
   createdAt: r.created_at,
   lastUsedAt: r.last_used_at,
@@ -59,19 +67,35 @@ tokens.post("/api/tokens", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), createTokenSchema);
   const userId = c.get("userId");
   if (body.sceneId) await ownedScene(c.env.DB, body.sceneId, userId);
+  if (body.projectId) {
+    const project = await c.env.DB.prepare("SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ?")
+      .bind(body.projectId, userId)
+      .first();
+    if (!project) throw notFound("Project not found");
+    if (body.sceneId) {
+      const inProject = await c.env.DB.prepare("SELECT 1 AS ok FROM scenes WHERE id = ? AND project_id = ?")
+        .bind(body.sceneId, body.projectId)
+        .first();
+      if (!inProject) throw badRequest("The scene is not in that project");
+    }
+  }
+  // Spending is a write; a read token cannot confirm paid calls.
+  if (body.access === "read" && body.allowSpending) throw badRequest("A read-only token cannot spend credits");
   const secret = `sgt_${randomToken()}`;
   const row: TokenRow = {
     id: prefixedId("tok"),
     label: body.label,
     client_kind: body.clientKind,
     scene_id: body.sceneId ?? null,
+    project_id: body.projectId ?? null,
+    access: body.access ?? "write",
     allow_spending: body.allowSpending ? 1 : 0,
     created_at: now(),
     last_used_at: null,
     revoked_at: null,
   };
   await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, allow_spending, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
     .bind(
       row.id,
@@ -80,6 +104,8 @@ tokens.post("/api/tokens", async (c) => {
       row.label,
       row.client_kind,
       row.scene_id,
+      row.project_id,
+      row.access,
       row.allow_spending,
       row.created_at,
     )
@@ -90,7 +116,7 @@ tokens.post("/api/tokens", async (c) => {
 
 tokens.get("/api/tokens", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT id, label, client_kind, scene_id, allow_spending, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
+    "SELECT id, label, client_kind, scene_id, project_id, access, allow_spending, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
   )
     .bind(c.get("userId"))
     .all<TokenRow>();

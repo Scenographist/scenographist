@@ -71,6 +71,10 @@ names and schemas are equal. Six MCP tools sit beside them:
   registry calls as one batch. When an object a call targets changed in the log
   since `baseRevision` (the log's object filter), nothing is applied, the
   result is a conflict naming the objects and the Live link tab lists it.
+  The conflict's `details` carry `baseRevision` and `currentRevision` (#142),
+  and the message names the current revision; re-read with `changes_since`
+  from `baseRevision` or `get_scene`, then resubmit. A `baseRevision` ahead of
+  the scene is refused the same way.
 - `apply_proposal` `{ proposalId, rows? }`: the second step of a paid call.
 
 Every call runs through `applyCommand` in `worker/services/sceneCommands.ts`
@@ -114,8 +118,21 @@ returns `{ resync: true }`: re-read the scene with `get_scene`.
 
 Session-cookie routes only (a bearer token cannot mint another token):
 
-- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, allowSpending? }`
+- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, projectId?, access?: read|write, allowSpending? }`
   returns the token once; only its SHA-256 is stored.
+- Scope (#142, migration `0017_api_token_scopes.sql`):
+  - `access: "read"` can call only `list_scenes`, `get_scene`, `get_object`
+    and `changes_since`; `tools/list` offers only those, and any other tool
+    is a 403 tool error. A read token cannot have `allowSpending`.
+  - `access: "write"` is the default, so tokens created before the migration
+    keep exactly what they had.
+  - `projectId` limits the token to that project's scenes (404 elsewhere,
+    like another user's scene); `sceneId` still limits it to one scene, and
+    must belong to `projectId` when both are given.
+  - The grant is read from the token row on each request, so a changed grant
+    applies on the next call.
+  - The Live link panel in Settings offers Access (Read and edit / Read only)
+    and Scenes (All my scenes / one project).
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
 - `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;
@@ -156,6 +173,34 @@ clients, with tests for owner isolation/revocation/cost-before-apply/conflicts.
 Native remote connectors needing OAuth discovery remain an engineering follow-up
 plus receiving-client verification; no installed Blender/Unreal/Unity/Claude
 connection is claimed from an HTTP fixture test.
+
+## Claude Code client check (#142, local, 2026-12-09)
+
+A real Claude Code client, version 2.1.340, was pointed at a disposable local
+Worker (`wrangler dev --local`, main `dcd087e` plus the #142 revision change)
+with a synthetic account, one synthetic scene and a scene-scoped token:
+`claude mcp add --transport http … --header "Authorization: Bearer …"`, then
+`claude mcp get`. That command performs the connection handshake without a
+model call. A logging relay in front of the Worker recorded the exchange
+(`docs/evidence/mcp-claude-code-local.json`, token redacted):
+
+| Step | Request | Answer |
+| --- | --- | --- |
+| 1 | `server/discover` with `MCP-Protocol-Version: 2026-07-28` | 400, JSON-RPC -32600 "Unsupported MCP protocol version" |
+| 2 | `initialize`, `protocolVersion: 2025-11-25`, no version header | 200, server negotiates `2025-06-18` |
+| 3 | `notifications/initialized` | 202 |
+| 4 | `GET` (server stream) | 405 |
+| 5 | `tools/list` | 200 |
+| 6 | Token revoked in the app, then `claude mcp get` again | `server/discover` and `initialize` both 401, client reports "Failed to connect" |
+
+So the client falls back from its 2026-07-28 discovery probe to the
+implemented revision, and revocation takes effect on the next call.
+
+Not shown here, and still required by #142's first acceptance item: a
+*recorded Claude Code session* in which the model calls `list_scenes` and
+`get_scene`. That needs a signed-in Claude Code with model access, so it is
+left to the owner (steps in the issue). Nothing here is evidence for
+claude.ai connectors (OAuth), production, Blender, Unreal or Unity.
 
 ## Browser evidence for activity and synchronization
 
