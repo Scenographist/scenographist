@@ -2,10 +2,16 @@
 
 ## Measures
 
-`worker/services/recovery/consistency.ts` builds a read-only `RecoveryReport`
-for the operations overview (#128) to display. It is not wired to a route here:
-the admin overview is in review (#166), and the section is added there once that
-lineage merges.
+`worker/services/recovery/consistency.ts` builds a read-only `RecoveryReport`.
+Super admins read it at `GET /api/admin/recovery`. It comes in the overview's
+section envelope (`status`, `asOf`, `sourceAsOf`, `reason`, `data`), and the
+console shows it as the "Recovery check" panel on the Operations overview.
+
+- **On demand.** It runs only when an admin presses Run check, never with the 60 s refresh, because it heads and lists R2 objects.
+- **`degraded`** when a row names a missing object or an object has no owning row.
+- **Partial checks.** A bound that cut a check short is stated in `reason` ("partial check: …") and marked "partial" on the figure, never reported as a full pass.
+- **`unavailable`** (`source query failed`, no `data`) when D1 or R2 cannot be read.
+- **Dead letters** show as "not observable here", not 0.
 
 | Measure | Source | Notes |
 | --- | --- | --- |

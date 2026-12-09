@@ -1,8 +1,8 @@
 /** #131: read-only recovery measures over synthetic D1 rows and R2 objects. */
 import { env } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
-import { ownerOfKey, recoveryReport } from "../services/recovery/consistency";
+import { beforeEach, describe, expect, it } from "vitest";
+import { json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ownerOfKey, recoveryReport, recoverySection } from "../services/recovery/consistency";
 
 let user: TestUser;
 let sceneId: string;
@@ -104,4 +104,46 @@ it("reports project files whose project is gone or belongs to someone else (#152
   expect(report.orphans.orphanedObjects).toBe(2);
   expect(report.orphans.orphanedOwners.sort()).toEqual(["deleted-project", live].sort());
   expect(JSON.stringify(report)).not.toContain(user.id);
+});
+
+describe("admin read model: GET /api/admin/recovery", () => {
+  it("is served to a super admin only, ok on a consistent store", async () => {
+    const admin = await makeSuperAdmin(await registerUser("recovery-admin@example.test"), "sub-recovery-admin");
+    await env.BUCKET.put(`users/${user.id}/models/job-ok.glb`, new Uint8Array([1]));
+    await job("job-ok", "succeeded", [`users/${user.id}/models/job-ok.glb`], { finishedAt: new Date().toISOString() });
+    expect((await requestAs(user, "/api/admin/recovery")).status).toBe(403);
+    const res = await requestAs(admin, "/api/admin/recovery");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { status: string; reason: string | null; sourceAsOf: string; data: { missing: unknown[] } };
+    expect(body).toMatchObject({ status: "ok", reason: null });
+    expect(body.sourceAsOf).toEqual(expect.any(String));
+    expect(body.data.missing).toHaveLength(2);
+  });
+
+  it("degrades on missing or orphaned objects and names them by id only", async () => {
+    await job("job-lost", "succeeded", [`users/${user.id}/models/job-lost.glb`], { finishedAt: new Date().toISOString() });
+    await env.BUCKET.put(`users/${user.id}/models/job-gone.glb`, new Uint8Array([1]));
+    const section = await recoverySection(env);
+    expect(section.status).toBe("degraded");
+    expect(section.reason).toBe("1 row(s) name an object R2 no longer holds; 1 object(s) have no owning row");
+    const text = JSON.stringify(section);
+    for (const leak of ["users/", user.id, "synthetic", "recovery@example.test"]) expect(text).not.toContain(leak);
+    expect(text).toContain("job-lost");
+  });
+
+  it("says a bound cut the check short instead of reporting a full pass", async () => {
+    for (let i = 0; i < 3; i++) {
+      await env.BUCKET.put(`users/${user.id}/models/job-${i}.glb`, new Uint8Array([1]));
+      await job(`job-${i}`, "succeeded", [`users/${user.id}/models/job-${i}.glb`]);
+    }
+    const section = await recoverySection(env, { rowLimit: 2, listLimit: 2 });
+    expect(section.status).toBe("ok");
+    expect(section.reason).toBe("partial check: bound reached for generation_jobs, R2 listing");
+  });
+
+  it("is unavailable with no figures when the store cannot be read", async () => {
+    const broken = { ...env, DB: { prepare: () => { throw new Error("synthetic D1 outage users/secret-key"); } } } as unknown as typeof env;
+    const section = await recoverySection(broken);
+    expect(section).toEqual({ status: "unavailable", asOf: expect.any(String), sourceAsOf: null, reason: "source query failed" });
+  });
 });

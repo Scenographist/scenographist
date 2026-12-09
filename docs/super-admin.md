@@ -533,6 +533,9 @@ Notes on individual numbers:
   Tool errors returned inside a 200 JSON-RPC response are not counted. It is
   `null` when telemetry is off or empty.
 
+`GET /api/admin/recovery` (#131) returns the read-only recovery report in the
+same section envelope, on demand only; see `docs/recovery-drills.md`.
+
 `GET /api/admin/incidents/:correlationId` returns one sampled 5xx request with
 the job or export it concerned, by id, kind and status only; 404 when the id
 was not sampled (a 4xx, or older than the newest 500).

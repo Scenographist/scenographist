@@ -44,6 +44,7 @@ const sha256 = hashToken;
 /** Every admin route, including paths no handler serves. */
 const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] = [
   { method: "GET", path: "/api/admin/overview" },
+  { method: "GET", path: "/api/admin/recovery" },
   { method: "GET", path: "/api/admin/incidents/some-correlation-id" },
   { method: "GET", path: "/api/admin/audit" },
   { method: "GET", path: "/api/admin/grants" },
@@ -1616,6 +1617,7 @@ describe("operations overview", () => {
     };
     const responses = [
       await call("/api/admin/overview"),
+      await call("/api/admin/recovery"),
       await call("/api/admin/incidents/corr-job"),
       await call("/api/admin/incidents/corr-export"),
       await call("/api/admin/incidents/corr-unknown"),
@@ -1627,7 +1629,7 @@ describe("operations overview", () => {
       await call("/api/admin/audit"),
       await call("/api/admin/not-a-route"),
     ];
-    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 404, 201, 400, 200, 409, 200, 200, 404]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 200, 404, 201, 400, 200, 409, 200, 200, 404]);
 
     const forbiddenStrings = [
       ...Object.values(PRIVATE),
