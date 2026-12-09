@@ -508,7 +508,7 @@ describe("image to layout on SAM 3D", () => {
     expect(calls.retried).toBe(1);
   });
 
-  it("cancels: the row fails, the host job is cancelled and nothing is proposed", async () => {
+  it("cancels idempotently: the row is cancelled, the host job is cancelled and nothing is proposed", async () => {
     configure();
     status = { id: "rp-1", status: "IN_PROGRESS" };
     const { jobId } = (await (await start()).json()) as { jobId: string };
@@ -530,12 +530,12 @@ describe("image to layout on SAM 3D", () => {
     expect(res.status).toBe(200);
     expect(runpod.at(-1)!.path).toBe("/cancel/rp-1");
     expect(await row(jobId)).toMatchObject({
-      status: "failed",
-      error: "Cancelled",
+      status: "cancelled",
+      status_reason: "Cancelled by the owner",
     });
     status = { id: "rp-1", status: "COMPLETED", output: hostFixture };
     await poll(jobId);
-    expect(await row(jobId)).toMatchObject({ status: "failed" });
+    expect(await row(jobId)).toMatchObject({ status: "cancelled" });
     expect(
       (
         await requestAs(
@@ -544,7 +544,7 @@ describe("image to layout on SAM 3D", () => {
           { method: "POST" },
         )
       ).status,
-    ).toBe(409);
+    ).toBe(200);
   });
 });
 
@@ -667,8 +667,8 @@ describe("SAM 3D deployment boundary regressions", () => {
     const { jobId } = (await (await start()).json()) as { jobId: string };
     runStatus = 503;
     expect((await run(sent[0])).retried).toBe(0);
-    expect(await row(jobId)).toMatchObject({ status: "failed" });
-    expect(String((await row(jobId))!.error)).toMatch(/outcome is unknown/);
+    expect(await row(jobId)).toMatchObject({ status: "interrupted", status_reason: expect.stringMatching(/unknown/) });
+    expect(String((await row(jobId))!.status_reason)).toMatch(/outcome is unknown/);
     expect(runpod.filter((call) => call.path === "/run")).toHaveLength(1);
     await run(sent[0]);
     expect(runpod.filter((call) => call.path === "/run")).toHaveLength(1);
@@ -707,8 +707,8 @@ describe("SAM 3D deployment boundary regressions", () => {
     release();
     expect(await pending).toBe("skipped");
     expect(await row(jobId)).toMatchObject({
-      status: "failed",
-      error: "Cancelled",
+      status: "cancelled",
+      status_reason: "Cancelled by the owner",
     });
     expect(runpod.filter((call) => call.path === "/run")).toHaveLength(1);
     expect(runpod.some((call) => call.path === "/cancel/rp-1")).toBe(true);
@@ -733,8 +733,8 @@ describe("SAM 3D deployment boundary regressions", () => {
     // Simulate the dispatch claim followed by a process interruption before /run.
     await env.DB.prepare("UPDATE generation_jobs SET status = 'running' WHERE id = ?").bind(jobId).run();
     await poll(jobId);
-    expect(await row(jobId)).toMatchObject({ status: "failed" });
-    expect(String((await row(jobId))!.error)).toMatch(/Submission interrupted/);
+    expect(await row(jobId)).toMatchObject({ status: "interrupted" });
+    expect(String((await row(jobId))!.status_reason)).toMatch(/Submission interrupted/);
     expect(runpod).toHaveLength(0);
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {

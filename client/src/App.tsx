@@ -175,19 +175,20 @@ function AuthenticatedApp() {
               <AppClock />
               <CommandPalette />
               {headerActions.rightElement || (
-                <Link href="/projects/new">
-                  <Button
-                    variant="outline"
-                    size="default"
-                    className="gap-2 rounded-md h-9 w-9 sm:w-auto sm:px-3"
-                    data-testid="button-new-scene-header"
-                  >
-                    <PenLine className="h-4 w-4 shrink-0" />
+                <Button
+                  asChild
+                  variant="outline"
+                  size="default"
+                  className="gap-2 rounded-md h-9 w-9 sm:w-auto sm:px-3"
+                  data-testid="button-new-scene-header"
+                >
+                  <Link href="/projects/new" aria-label="New scene">
+                    <PenLine className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="hidden sm:inline text-sm">
                       New scene
                     </span>
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               )}
             </div>
           </header>

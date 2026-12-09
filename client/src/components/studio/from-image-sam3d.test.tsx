@@ -56,3 +56,11 @@ it("cancels a running layout job", async () => {
   await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Cancelled/));
   expect(calls).toContain("POST /api/scenes/scene/image-layouts/job-1/cancel");
 });
+
+it.each(["blocked", "interrupted", "cancelled"])("stops polling a %s layout and shows its reason", async status => {
+  mount(() => Response.json({ status, error: `Recorded ${status} reason`, objects: [] }));
+  await screen.findByText("Estimate · 16 credits");
+  fireEvent.click(screen.getByText("Make blockout"));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining(`Recorded ${status} reason`));
+  expect(screen.queryByText("Cancel job")).toBeNull();
+});

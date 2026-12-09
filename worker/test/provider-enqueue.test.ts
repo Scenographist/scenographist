@@ -152,13 +152,13 @@ it("retains a next alarm across repeated Queue errors and ends a bounded recover
   await runDurableObjectAlarm(stub(job.id));
   expect(
     await env.DB.prepare(
-      "SELECT status,error FROM generation_jobs WHERE id = ?",
+      "SELECT status,status_reason FROM generation_jobs WHERE id = ?",
     )
       .bind(job.id)
       .first(),
   ).toMatchObject({
-    status: "failed",
-    error: expect.stringMatching(/recovery budget/),
+    status: "interrupted",
+    status_reason: expect.stringMatching(/recovery budget/),
   });
   expect(await runDurableObjectAlarm(stub(job.id))).toBe(false);
   expect(start).not.toHaveBeenCalled();

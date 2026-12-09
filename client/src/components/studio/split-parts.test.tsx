@@ -53,6 +53,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it.each(["blocked", "interrupted", "cancelled"] as const)("shows a %s split reason and the exact retry rule", async status => {
+  mount(estimate(), [[{ id: "stopped", status, progress: 0, error: null, reason: `Recorded ${status}` }]]);
+  expect(await screen.findByTestId("split-stopped")).toHaveProperty("textContent", expect.stringContaining(`Recorded ${status}`));
+  expect(screen.queryByRole("button", { name: "Retry split" }) !== null).toBe(status === "interrupted");
+});
+
 describe("Split into parts", () => {
   it("shows the cost before the run and sends the chosen detail", async () => {
     const calls = mount(estimate(), [

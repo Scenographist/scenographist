@@ -19,6 +19,7 @@ import { assertProvider } from "../services/providers";
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
+import { stopJob } from "../services/jobs";
 import {
   adapterConfig,
   adapterProblem,
@@ -144,9 +145,7 @@ export class GenerationJob implements DurableObject {
       return Response.json({ ok: false }, { status: 409 });
     }
 
-    // The route already updated the row: the image-layout and parts routes mark
-    // it failed ("Cancelled"); POST /api/jobs/:id/cancel (#159) marks it
-    // cancelled with a status_reason.
+    // Every owner cancellation route has already applied #159's terminal CAS.
     if (url.pathname === "/cancel" && request.method === "POST") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       await this.state.storage.deleteAlarm();
@@ -210,8 +209,9 @@ export class GenerationJob implements DurableObject {
         .bind(job.jobId)
         .first<{ status: string }>();
       if (row?.status === "running")
-        await this.fail(
+        await this.stop(
           job,
+          "interrupted",
           "Submission interrupted; inspect the provider before retrying",
         );
       else
@@ -226,8 +226,9 @@ export class GenerationJob implements DurableObject {
       return;
     }
     if (job.pollInFlight) {
-      await this.fail(
+      await this.stop(
         job,
+        "interrupted",
         "Processing interrupted; inspect the provider before retrying",
       );
       return;
@@ -241,8 +242,9 @@ export class GenerationJob implements DurableObject {
       )
         throw new Error("Recorded quote changed");
     } catch {
-      await this.fail(
+      await this.stop(
         job,
+        "blocked",
         "Provider clearance or recorded price is unavailable",
       );
       return;
@@ -253,7 +255,7 @@ export class GenerationJob implements DurableObject {
         ? (this.env[adapter.secret] as string)
         : undefined;
     if (!adapter || !key) {
-      await this.fail(job, "Generation is not configured for this provider");
+      await this.stop(job, "blocked", "Generation is not configured for this provider");
       return;
     }
 
@@ -266,7 +268,7 @@ export class GenerationJob implements DurableObject {
       result = await adapter.poll(key, job, adapterConfig(this.env, adapter));
     } catch (error) {
       if (error instanceof SubmissionUnknown) {
-        await this.fail(job, error.message);
+        await this.stop(job, "interrupted", error.message);
         return;
       }
       // A transient provider error shouldn't kill the job; re-arm and try again
@@ -285,6 +287,11 @@ export class GenerationJob implements DurableObject {
       !active ||
       (active.status !== "queued" && active.status !== "running")
     ) {
+      if (active?.status === "cancelled" && result.next) {
+        await this.env.DB.prepare("UPDATE generation_jobs SET provider_job_id = ? WHERE id = ? AND user_id = ? AND status = 'cancelled'")
+          .bind(result.next.taskId, job.jobId, job.userId).run();
+        await this.stopRemote({ ...job, ...result.next });
+      }
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return;
@@ -311,7 +318,7 @@ export class GenerationJob implements DurableObject {
       job.taskId = result.next.taskId;
       job.stage = result.next.stage;
       await this.env.DB.prepare(
-        "UPDATE generation_jobs SET provider_job_id = ?, updated_at = ? WHERE id = ?",
+        "UPDATE generation_jobs SET provider_job_id = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running','cancelled')",
       )
         .bind(job.taskId, new Date().toISOString(), job.jobId)
         .run();
@@ -322,12 +329,12 @@ export class GenerationJob implements DurableObject {
         : 0;
     if (progress !== job.progress) {
       job.progress = progress;
-      await this.env.DB.prepare(
-        "UPDATE generation_jobs SET progress = ?, updated_at = ? WHERE id = ?",
+      const updated = await this.env.DB.prepare(
+        "UPDATE generation_jobs SET progress = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running')",
       )
         .bind(progress, new Date().toISOString(), job.jobId)
         .run();
-      await this.notify(job, "running", progress);
+      if (updated.meta.changes) await this.notify(job, "running", progress);
     }
     await this.reschedule(job);
   }
@@ -376,8 +383,9 @@ export class GenerationJob implements DurableObject {
       stage: "submitting",
     };
     if (++pending.attempts > MAX_ENQUEUE_ATTEMPTS) {
-      await this.fail(
+      await this.stop(
         context,
+        "interrupted",
         "Job could not be dispatched within the recovery budget",
       );
       return;
@@ -424,6 +432,7 @@ export class GenerationJob implements DurableObject {
       .bind(job.jobId)
       .first<{ status: string }>();
     if (!row || (row.status !== "running" && row.status !== "queued")) {
+      if (row?.status === "cancelled") await this.stopRemote(job);
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return;
@@ -431,7 +440,7 @@ export class GenerationJob implements DurableObject {
     const attempts = job.attempts + 1;
 
     if (attempts >= MAX_ATTEMPTS) {
-      await this.fail(job, "Generation timed out");
+      await this.stop(job, "interrupted", "Generation timed out; inspect the provider before retrying");
       return;
     }
 
@@ -604,6 +613,18 @@ export class GenerationJob implements DurableObject {
     await adapter
       ?.failed?.(this.env, job, message)
       .catch((e) => console.error(`Job ${job.jobId} failure hook failed:`, e));
+  }
+
+  private async stop(job: JobState, status: "blocked" | "interrupted", reason: string) {
+    const changed = await stopJob(this.env, job.userId, job.jobId, status, reason);
+    await this.state.storage.deleteAlarm();
+    await this.state.storage.deleteAll();
+    if (changed) {
+      await this.stopRemote(job);
+      await this.notify(job, status, job.progress ?? 0, reason);
+      await findAdapter(job.kind, job.provider)?.failed?.(this.env, job, reason)
+        .catch(() => console.error(`Job ${job.jobId} stopped-state hook failed`));
+    }
   }
 
   /** Tell open editors of the job's scene; never fails the job. */

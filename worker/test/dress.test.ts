@@ -327,12 +327,12 @@ it("requires a fresh quote when the recorded price changes before submission",as
   restore.push(()=>{price.credits=old;});price.credits=old+1;
   const submit=vi.spyOn(fake,"start");
   await run(sent[0]);expect(submit).not.toHaveBeenCalled();
-  expect((await jobRows()).find(row=>row.id===job.id)).toMatchObject({status:"failed",error:expect.stringMatching(/quote.*changed/i)});
+  expect((await jobRows()).find(row=>row.id===job.id)).toMatchObject({status:"blocked",status_reason:expect.stringMatching(/quote.*changed/i),cost_credits:null});
 });
 it("does not enter a potentially paid next-stage poll after its quote changes",async()=>{
   const job=await (await dressOne("deck")).json() as GenerationJob;await run(sent[0]);
   const price=priceFor("object","tripo","draft"),old=price.credits;
   restore.push(()=>{price.credits=old;});price.credits=old+1;
   await complete(job.id);expect(fake.polls).toBe(0);
-  expect((await jobRows()).find(row=>row.id===job.id)).toMatchObject({status:"failed"});
+  expect((await jobRows()).find(row=>row.id===job.id)).toMatchObject({status:"blocked",status_reason:expect.stringMatching(/price/)});
 });

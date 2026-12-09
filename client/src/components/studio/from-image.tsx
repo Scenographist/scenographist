@@ -107,8 +107,8 @@ export function FromImage({ scene }: { scene: Scene }) {
       if (body.status === "succeeded") {
         setChecked(new Set(body.objects.filter((o) => o.state !== "refused").map((o) => o.sourceId)));
         setState({ step: "done", preview, jobId, objects: body.objects });
-      } else if (body.status === "failed")
-        setState({ step: "failed", preview, message: body.error ?? "The layout job failed." });
+      } else if (["failed", "blocked", "interrupted", "cancelled"].includes(body.status))
+        setState({ step: "failed", preview, message: body.error ?? `The layout job ${body.status}.` });
       else setTimeout(poll, 2000);
     };
     void poll();

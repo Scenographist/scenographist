@@ -134,6 +134,7 @@ generation.get("/api/generate/jobs/:id", async (c) => {
       refined_prompt: string | null;
       r2_key: string | null;
       error: string | null;
+      status_reason?: string | null;
       created_at: string;
       updated_at: string;
     }>();
@@ -147,6 +148,8 @@ generation.get("/api/generate/jobs/:id", async (c) => {
     prompt: row.refined_prompt,
     url: row.r2_key ? `/api/assets/${row.r2_key}` : null,
     error: row.error,
+    ...(row.status === "blocked" || row.status === "interrupted" || row.status === "cancelled"
+      ? { reason: row.status_reason ?? null } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });

@@ -291,10 +291,10 @@ describe("split into parts", () => {
     await run(sent[0]);
     const cancel = await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" });
     expect(cancel.status).toBe(200);
-    expect(await row(job.id)).toMatchObject({ status: "failed", error: "Cancelled" });
+    expect(await row(job.id)).toMatchObject({ status: "cancelled", status_reason: "Cancelled by the owner" });
     await poll(job.id);
     expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
-    expect((await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" })).status).toBe(409);
+    expect((await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" })).status).toBe(200);
     expect((await requestAs(other, `/api/scenes/${scene.id}/objects/chair/split/${job.id}/cancel`, { method: "POST" })).status).toBe(404);
   });
 

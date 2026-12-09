@@ -133,18 +133,47 @@ those three statuses, so other rows answer exactly as before.
   stopped task is the provider's. Because of that, the dashboard usage sum and
   Dress's `creditsSpent` still count a cancelled job that had already been
   claimed; reconcile those against the provider's invoices.
-- Nothing in this change sets `blocked` or `interrupted` yet; the queue
-  filters, labels (warning intent), reasons and retry rules are ready for the
-  code paths that will.
+- `blocked` is terminal when an enqueued job loses provider permission,
+  configuration or its recorded price. Dispatch is refused before the provider
+  call. A queued job releases its estimate; an already submitted job retains
+  its quote for reconciliation. Fix the prerequisite and request a new quoted
+  generation rather than retrying the blocked row.
+- `interrupted` is terminal when submission/polling may have been interrupted,
+  the enqueue/retry budget is exhausted, or generation times out. Reasons are
+  recorded in `status_reason`. Unknown paid outcomes are never automatically
+  replayed. Inspect the provider before manually retrying: the previous task
+  might still incur a charge. Explicit transient pre-acceptance rejections may
+  retry within the existing bounded queue budget.
+- Both the scene-scoped image-layout and split cancellation endpoints now use
+  the common owner-only, idempotent cancellation service, while preserving their
+  `{cancelled: true}` response and checking the scene/object/kind before mutation.
+  Stopped layouts cease polling and split controls show the reason.
+- A provider stage returned after cancellation is recorded for reconciliation
+  and stopped best effort. Conditional progress and terminal writes cannot
+  revive cancellation; a late completion cannot invoke its scene application
+  hook. Already copied output bytes may remain under the job's private R2 prefix;
+  their presence is not a succeeded job or an applied scene result.
 - Queue UI: the status filter lists the new statuses; rows and the detail
   panel show the reason. The detail panel has a "Cancel job" button for queued
   or running jobs (a plain button in the Tab order, no shortcut key) that
-  opens a confirmation with "Keep job" and "Cancel job".
+  opens a confirmation with "Keep job" and "Cancel job". The confirmation starts
+  on Keep job; Escape dismisses only the confirmation and restores its opener.
+  Tab/Enter confirmation is covered in Chromium at 390 and 1280 pixels using
+  synthetic local D1 jobs; this is not physical phone/assistive-technology evidence.
+- Retry accepts only failed or interrupted rows with a complete stored request
+  and no successor. Queued, running, succeeded, blocked and cancelled return 409.
+  Provider gates and the current quote are revalidated before a new row is made.
+  Concurrent retries share one continuation through `retry_of`; successful work
+  uses the separate Regenerate action when another candidate is desired. Historical
+  `failed` rows with the exact old `Cancelled` marker also refuse retry; their
+  stored values are preserved without a backfill migration.
 
 ## Seams
 
-This work does not alter `generation_jobs`, `worker/queue.ts` or
-`worker/durable/GenerationJob.ts`. Every column #9 adds (`kind`, `scene_id`,
+The original #14 read adapter probes optional columns. #159 adds the migration
+`0014_job_cancel_statuses.sql` and updates the queue/coordinator lifecycle. Apply
+that existing migration before deploying the new Worker; this follow-up adds no
+new migration. Every column #9 adds (`kind`, `scene_id`,
 `object_id`, `quality`, `cost_credits`, `superseded_by`, `progress`,
 `triangle_count`, `bbox_*`, `started_at`, `finished_at`, `request_json`,
 `output_keys`) is probed with `pragma_table_info` before it is read. Missing
@@ -169,3 +198,21 @@ Migration numbers: `0004_scene_stage.sql` shares its number with #9's
 name, so both apply; the stage migration only adds a column and an index to
 `scenes` and does not depend on their order. It is not renamed, because a
 database that already applied it under this name would try to apply it again.
+
+
+## #159 validation and rollback
+
+Focused Worker fixtures exercise simultaneous cancels, duplicate queue delivery,
+pre-call cancellation/quote release, in-flight submission refusal/acceptance,
+unknown outcomes, persisted poll interruption, late paid-stage identities and
+completion storage races. Provider adapters are recorded: none of these checks
+claims real cancellation/refunds at a paid provider. The browser fixture inserts
+synthetic rows only into the disposable `--local` E2E D1 and sends no generation
+messages; it verifies authentication, confirmation, persisted reasons and filters.
+
+Keep migration 0014 and its existing row values during rollback. An older Worker
+that predates stopped-state retry guards must not serve generation/retry writes:
+its retry logic may accept statuses it does not understand. Use a compatible
+Worker or disable those writes while rolling back. Never make a cancelled row
+retryable by rewriting it to queued/failed as a rollback shortcut. Owner review,
+migration application and deployment remain separate from local/CI evidence.
