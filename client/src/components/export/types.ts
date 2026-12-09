@@ -86,3 +86,34 @@ export function curlFor(origin: string, sceneId: string, body: unknown) {
     `  -d '${JSON.stringify(body).replace(/'/g, "'\\''")}'`,
   ].join(" \\\n");
 }
+
+/** GET /api/exports/:id/readiness (#140), mirroring worker/services/export/readiness.ts. */
+export type ReadinessFileState = "ready" | "expired" | "failed" | "cancelled" | "pending";
+export interface PackageReadiness {
+  id: string;
+  kind: PackKind;
+  status: PackageStatus["status"];
+  ready: boolean;
+  blockers: string[];
+  createdAt: string;
+  source: {
+    sceneId: string;
+    sceneTitle: string;
+    revision: number;
+    take: { id: string; number: number | null; name: string | null; revision: number; available: boolean } | null;
+  };
+  destination: { pack: PackKind; target: string | null; formats: string[]; options: Record<string, unknown> };
+  units: { scene: string; display: "metric" | "imperial" };
+  counts: { files: number; exact: number; visualOnly: number; ready: number; expired: number; failed: number; cancelled: number; pending: number };
+  objects: { drawn: number; exact: number; proxies: { id: string; name: string; reason: string }[] };
+  assumptions: string[];
+  files: {
+    path: string;
+    writer: string;
+    fidelity: "exact" | "visual_only";
+    units: string;
+    state: ReadinessFileState;
+    detail: string | null;
+    sizeBytes: number | null;
+  }[];
+}
