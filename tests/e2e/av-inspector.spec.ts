@@ -152,3 +152,73 @@ test('a measured fit survives reload, is withdrawn after a direct rebind and ret
   await open(); await expectMeasuredFit();
   expect(errors).toEqual([]);
 });
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`plan selection follows the selected screen's evidence and units through take restore at ${viewport.width}px`, async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize(viewport); await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fixtureOwner(context, `av-selected-evidence-${viewport.width}`);
+  const api = context.request;
+  const project = await (await api.post('/api/projects', { data: { title: 'Synthetic selected AV evidence', category: 'stage-design', chatType: 'concept' } })).json();
+  const initial = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'AV selected evidence', bounds: { width: 20, depth: 20, height: 8 } } })).json() as Scene;
+  const read = async () => await (await api.get(`/api/scenes/${initial.id}`)).json() as Scene;
+  const ops = async (list: unknown[]) => {
+    const response = await api.post(`/api/scenes/${initial.id}/ops`, { data: { baseRevision: (await read()).revision, ops: list } });
+    expect(response.status()).toBe(200);
+  };
+  // A second, larger screen that was never surveyed.
+  const [screenObject] = avObjects();
+  const { provenance, ...second } = { ...screenObject, id: 'second-screen', name: 'Unsurveyed screen', position: { x: 6, y: 2, z: 0 }, size: { width: 5, depth: .1, height: 2.8125 } };
+  await ops([...avObjects().map(({ provenance, ...object }) => ({ type: 'add', object })), { type: 'add', object: second }, experienceOp(savedPreset(initial))]);
+  const measured = avSetup(await read());
+  await ops([{ type: 'set scene setting', key: AV_KEY, value: measured }]);
+  const take = await (await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Surveyed screen' } })).json() as { id: string };
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  const dialog = page.getByRole('dialog', { name: 'AV inspector', exact: true });
+  const open = async () => { await page.goto(`/studio/${initial.id}`); await page.getByText('AV inspector · evidence and geometry', { exact: true }).click(); await expect(dialog).toBeVisible(); };
+  const width = page.getByTestId('av-throwDistanceMinM');
+
+  await open();
+  // Select the surveyed screen in plan; elevation follows, and its evidence is measured.
+  const plan = page.getByRole('button', { name: 'Select Screen Fixture screen in plan', exact: true });
+  await plan.focus(); await page.keyboard.press('Enter');
+  await expect(plan).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Select Screen Fixture screen in elevation', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Screen width evidence', { exact: true })).toHaveValue('measured');
+  await expect(width).toContainText(`· measured${(4 * 1.5).toFixed(3)} m`);
+  await expect(page.getByTestId('av-lensWithinThrowRange')).toContainText('· measuredYes');
+
+  // Choose the other screen: its drawing dimensions are assumptions, not the survey of the first.
+  await page.getByLabel('Screen object', { exact: true }).selectOption('second-screen');
+  await expect(page.getByLabel('Screen width evidence', { exact: true })).toHaveValue('assumed');
+  await expect(width).toContainText(`· assumed${(5 * 1.5).toFixed(3)} m`);
+  await expect(page.getByTestId('av-lensWithinThrowRange')).not.toContainText('· measured');
+  const secondPlan = page.getByRole('button', { name: 'Select Screen Unsurveyed screen in plan', exact: true });
+  await secondPlan.focus(); await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Select Screen Unsurveyed screen in elevation', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Save AV setup', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('AV setup saved');
+  expect((await read()).settings[AV_KEY]).toMatchObject({ screenObjectId: 'second-screen', evidenceObjectIds: { screen: 'second-screen' } });
+
+  // Reload keeps the selected screen's assumed evidence; restoring the take brings the survey back.
+  await page.reload(); await page.getByText('AV inspector · evidence and geometry', { exact: true }).click();
+  await expect(page.getByLabel('Screen object', { exact: true })).toHaveValue('second-screen');
+  await expect(width).toContainText('· assumed7.500 m');
+  expect((await api.post(`/api/takes/${take.id}/restore`, { data: {} })).status()).toBe(200);
+  await open();
+  await expect(page.getByLabel('Screen object', { exact: true })).toHaveValue('screen');
+  await expect(page.getByLabel('Screen width evidence', { exact: true })).toHaveValue('measured');
+  await expect(width).toContainText('· measured6.000 m');
+
+  // Display units follow the preference; the saved payload stays canonical metres.
+  if (viewport.width === 1440) {
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByLabel('Display units', { exact: true }).selectOption('imperial');
+    await page.getByRole('button', { name: 'AV inspector · evidence and geometry', exact: true }).click();
+    await expect(width).toContainText(`· measured19' 8 1/4"`);
+    expect((await read()).settings[AV_KEY]).toEqual(measured);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByLabel('Display units', { exact: true }).selectOption('metric');
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
