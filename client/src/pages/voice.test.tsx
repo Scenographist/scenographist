@@ -59,3 +59,22 @@ it("offers typing, not an alert, when the browser has no speech input", async ()
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Scene brief" }));
   expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
 });
+
+it("ignores late speech callbacks after offering the typed fallback", async () => {
+  let recognition: RefusedRecognition;
+  class DeferredRecognition extends RefusedRecognition {
+    constructor() { super(); recognition = this; }
+    start() { this.onerror?.({ error: "not-allowed" }); }
+  }
+  (window as unknown as Record<string, unknown>).webkitSpeechRecognition = DeferredRecognition;
+  renderVoice();
+  fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+  const brief = screen.getByRole("textbox", { name: "Scene brief" }) as HTMLTextAreaElement;
+  fireEvent.change(brief, { target: { value: "A typed scene after refusal" } });
+  act(() => recognition!.onend?.());
+  expect(brief.value).toBe("A typed scene after refusal");
+  act(() => (recognition!.onresult as (e: unknown) => void)({
+    resultIndex: 0, results: [Object.assign([{ transcript: "Stale speech" }], { isFinal: true })],
+  }));
+  expect(brief.value).toBe("A typed scene after refusal");
+});
