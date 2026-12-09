@@ -29,6 +29,7 @@ test("local child does not inherit provider or Cloudflare API credentials", () =
   const env = localEnvironment({
     PATH: "/bin",
     SESSION_SECRET: "PRIVATE",
+    ADMIN_BOOTSTRAP_EMAIL_SHA256: "PRIVATE",
     MESHY_API_KEY: "PRIVATE",
     TRIPO_API_KEY: "PRIVATE",
     SAM3D_API_KEY: "PRIVATE",

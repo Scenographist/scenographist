@@ -144,7 +144,9 @@ export class GenerationJob implements DurableObject {
       return Response.json({ ok: false }, { status: 409 });
     }
 
-    // The row was already marked failed ("Cancelled") by the route.
+    // The route already updated the row: the image-layout and parts routes mark
+    // it failed ("Cancelled"); POST /api/jobs/:id/cancel (#159) marks it
+    // cancelled with a status_reason.
     if (url.pathname === "/cancel" && request.method === "POST") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       await this.state.storage.deleteAlarm();

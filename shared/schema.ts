@@ -336,7 +336,9 @@ export interface JobChild {
   objectName: string | null;
   provider: string | null;
   quality: string | null;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
+  /** Why a blocked, interrupted or cancelled job stopped (#159); absent for other statuses. */
+  reason?: string | null;
   progress: number | null;
   durationMs: number | null;
   cost: number | null;

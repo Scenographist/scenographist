@@ -75,6 +75,7 @@ export interface Inspection {
 }
 export const SECRET_NAMES = [
   "SESSION_SECRET",
+  "ADMIN_BOOTSTRAP_EMAIL_SHA256",
   "GOOGLE_CLIENT_SECRET",
   "X_CLIENT_SECRET",
   "STRIPE_SECRET_KEY",

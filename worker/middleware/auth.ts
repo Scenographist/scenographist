@@ -11,6 +11,7 @@
 import { createMiddleware } from "hono/factory";
 import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
+import { isAdminPath, requireSuperAdmin } from "./admin";
 import { bearerAuth } from "../auth/bearer";
 import { reviewLinkAuth } from "../review/auth";
 import { getSessionUser } from "../auth/session";
@@ -65,7 +66,9 @@ export function authenticatorFor(pathname: string) {
 }
 
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
-  const pathname = new URL(c.req.url).pathname;
+  // Use the same canonical path as Hono, including decoded static segments.
+  const pathname = c.req.path;
+  if (isAdminPath(pathname)) return requireSuperAdmin(c, next);
   if (PUBLIC_PATHS.has(pathname)) {
     return next();
   }
