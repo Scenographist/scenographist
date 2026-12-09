@@ -51,7 +51,33 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 3. Imports the export into an **empty** second state directory and copies each manifest object.
 4. Starts the restored Worker, signs in with the seeded credentials, reopens the scene and downloads the asset.
 
-It passes when revision, title, object asset and asset bytes match. `--skip-r2` is the negative control: restoring D1 alone must fail on the asset check (404).
+It passes when revision, title, object asset and asset bytes match **and every
+referenced object in the manifest comes back byte-identical**. The record's
+`status` tells the outcomes apart, and the exit status follows it:
+
+| `status` | Meaning | Exit |
+| --- | --- | --- |
+| `complete` | The known scene reopened, and every manifest object was restored with the same SHA-256. | 0 |
+| `incomplete` | The restore ran, but `affected` names each scene object (or job) whose object is `missing in source`, `not restored` or has `bytes differ`. The known scene may still reopen (`knownSceneReopened`). | 1 |
+| `failed` | The drill could not finish; the last step says why. | 1 |
+| (usage) | An unsupported or remote flag was given; nothing was created. | 2 |
+
+The manifest maps each R2 key to the scene object or generation job that
+references it. A key the source no longer holds is recorded as missing in the
+source and the drill goes on, instead of stopping at the export step. Ids are
+written as `sha256:<first 12 hex of SHA-256(id)>`, so an operator with access to
+the database can match an affected scene or object to its row and reopen it.
+Objects under `users/` that nothing references (orphans, see the Measures
+table) are counted in `unreferencedObjects` and are not restored.
+
+`--skip-r2` is the negative control: restoring D1 alone must end `incomplete`,
+name the known scene's object as `not restored`, and fail the asset check (404).
+
+`--with-faults` is a local rehearsal of a damaged source. Before the export it
+adds a second object whose asset blob is then deleted, an orphan object under
+`models/` with no job row, and a scan upload that declares 1024 bytes, sends
+512 and drops the connection. It must end `incomplete` and name only the
+object with the lost blob; the interrupted upload must leave no stored object.
 
 The executable is **local-only**. It rejects `--remote`, `--env`, unknown or
 incomplete flags before creating state. `--help` performs no drill. Both Workers

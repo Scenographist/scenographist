@@ -26,7 +26,7 @@ test("remote, target-changing and malformed arguments fail before any drill or r
 });
 
 test("help performs no restore and legitimate local options remain supported", async () => {
-  assert.deepEqual(parseRestoreArgs(["--record", "result.json", "--skip-r2"]), { recordPath: "result.json", skipR2: true, help: false });
+  assert.deepEqual(parseRestoreArgs(["--record", "result.json", "--skip-r2"]), { recordPath: "result.json", skipR2: true, help: false, withFaults: false });
   const result = await promisify(execFile)(process.execPath, ["--import", "tsx", "scripts/drills/restore-local.ts", "--help"]);
   assert.match(result.stdout, /Local-only disposable restore drill/);
   assert.doesNotMatch(result.stdout, /Prepare source|RESTORE DRILL/);
