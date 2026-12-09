@@ -55,7 +55,7 @@ it("covers each compatibility group and every recording reaches its authored ver
 });
 
 it("names a corrupted expectation instead of passing it", () => {
-  const fixture = cases.find((c) => c.id === "units-centimetres-unconverted-no-venue")!;
+  const fixture = cases.find((c) => c.id === "ambiguous-approximate")!;
   const result = evaluateBreakdownRecording(fixture, fixture.labels);
   expect(compatibilityMismatches(result, { ...fixture.expected, dimensionallyConsistent: true })).toEqual([
     "dimensionallyConsistent: expected true, got false",
@@ -68,6 +68,7 @@ it.each(cases)("$group/$id through the breakdown route: $note", async (fixture) 
   const { app, state } = recorded([fixture.response]);
   const response = await call(app, "/api/breakdowns", json("POST", body(fixture)));
   const { expected } = fixture;
+  const offline = evaluateBreakdownRecording(fixture, fixture.labels);
   if (expected.inputValid === false) {
     // Refused at the boundary: no row, no model call, nothing to retry or charge.
     expect(response.status).toBe(400);
@@ -80,10 +81,9 @@ it.each(cases)("$group/$id through the breakdown route: $note", async (fixture) 
     expect(response.status).toBe(201);
     const breakdown = (await response.json()) as Breakdown;
     expect(breakdown.status).toBe("draft");
-    for (const row of breakdown.rows) {
-      expect(row.assumed).toBe(false);
+    expect(breakdown.rows.filter((row) => row.assumed)).toHaveLength(expected.assumedRows ?? 0);
+    for (const row of breakdown.rows.filter((row) => !row.assumed))
       expect(fixture.brief.slice(row.source!.start, row.source!.end)).toBe(row.sourcePhrase);
-    }
     // Canonical metres are stored as returned; display units never rewrite them.
     expect(breakdown.rows.map((r) => r.size)).toEqual((fixture.response as { rows: { size: unknown }[] }).rows.map((r) => r.size));
     const confirm = await call(createApp(), `/api/breakdowns/${breakdown.id}/confirm`, json("POST", {}));
@@ -92,14 +92,18 @@ it.each(cases)("$group/$id through the breakdown route: $note", async (fixture) 
     expect(scene.objects).toHaveLength(fixture.expectedObjectCount);
     expect(validateScene(scene)).toEqual([]);
     if (fixture.fixedDimensions) expect(scene.bounds).toEqual(fixture.fixedDimensions);
-    // A unit error that fits the space is only caught by the authored labels:
-    // the route still drafts it, so a designer must inspect dimensions.
-    expect(expected.dimensionallyConsistent === false).toBe(fixture.id.includes("unconverted") || fixture.id.includes("off-by-ten") || fixture.id.includes("in-bounds"));
+    // Only prose that cannot establish a unit or an axis reaches a draft with a
+    // wrong size; the authored labels catch it and a designer must inspect it.
+    expect(offline.unitConflicts).toEqual([]);
+    if (expected.dimensionallyConsistent === false) expect(fixture.id.startsWith("ambiguous-")).toBe(true);
     return;
   }
   const error = (await response.json()) as { error: string; details: { breakdownId: string } };
   expect(response.status).toBe(expected.structuredValid === false ? 502 : fixture.response && (fixture.response as { missing?: string[] }).missing?.length ? 422 : 502);
   expect(error.error.length).toBeGreaterThan(0);
+  // The route and the offline evaluator agree on an explicit-unit contradiction.
+  expect(error.error.startsWith("Breakdown model sizes contradict units stated in the brief: ")).toBe(offline.unitConflicts.length > 0);
+  if (offline.unitConflicts.length) expect(error.error).toContain(offline.unitConflicts[0]);
   expect(await stored(error.details.breakdownId)).toMatchObject({ status: "failed", rows: "[]", error: error.error });
   expect(await count("scenes")).toBe(0);
 });
@@ -109,6 +113,22 @@ it("names the missing venue information it was given and drafts nothing", async 
   const response = await call(recorded([fixture.response]).app, "/api/breakdowns", json("POST", body(fixture)));
   expect(response.status).toBe(422);
   expect(((await response.json()) as { error: string }).error).toBe("Brief is missing: venue dimensions");
+});
+
+it("names the explicit unit a model size contradicts and keeps a designer's later edit", async () => {
+  const fixture = cases.find((c) => c.id === "units-mixed-axis-in-bounds")!;
+  const failed = await call(recorded([fixture.response]).app, "/api/breakdowns", json("POST", body(fixture)));
+  expect(failed.status).toBe(502);
+  expect(((await failed.json()) as { error: string }).error).toBe(
+    'Breakdown model sizes contradict units stated in the brief: Bench depth is 4.5 m but the brief states "45 cm deep" (0.45 m): off by a factor of ten',
+  );
+  // A correct draft, then a deliberate designer change away from the brief, is not refused.
+  const good = cases.find((c) => c.id === "units-centimetres")!;
+  const draft = (await (await call(recorded([good.response]).app, "/api/breakdowns", json("POST", body(good)))).json()) as Breakdown;
+  const rows = draft.rows.map(({ source, assumed, ...row }, i) => (i === 0 ? { ...row, size: { ...row.size, depth: 0.6 } } : row));
+  const patched = await call(createApp(), `/api/breakdowns/${draft.id}`, json("PATCH", { rows }));
+  expect(patched.status).toBe(200);
+  expect(((await patched.json()) as Breakdown).rows[0].size.depth).toBe(0.6);
 });
 
 it("never retries a too-short brief through the model", async () => {

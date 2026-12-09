@@ -1,6 +1,7 @@
 /** Offline, authored-label evaluation. Never invokes an AI binding. */
 import { createBreakdownSchema, modelBreakdownSchema, normalizeBreakdownRows, layoutBreakdown } from "./breakdown";
 import { validateScene } from "./scene";
+import { describeUnitConflict, explicitUnitConflicts } from "./breakdown-units";
 
 export interface ExpectedBreakdownElement {
   element: string;
@@ -31,6 +32,8 @@ export interface BreakdownEvaluation {
   dimensionallyConsistent: boolean | null;
   verifiedSources: number;
   assumedRows: number;
+  /** Sizes that contradict a dimension the brief states with an explicit unit. */
+  unitConflicts: string[];
   objectCount: number;
   violations: ReturnType<typeof validateScene>;
   error: string | null;
@@ -42,7 +45,7 @@ export function evaluateBreakdownRecording(fixture: BreakdownRecording, labels?:
     id: fixture.id, inputValid: false, structuredValid: false, acceptedByValidator: false,
     geometryValid: null, labelsComplete: false, dimensionsMatchLabels: null,
     quantitiesMatchLabels: null, materialsMatchLabels: null, dimensionallyConsistent: null,
-    verifiedSources: 0, assumedRows: 0, objectCount: 0, violations: [], error: null,
+    verifiedSources: 0, assumedRows: 0, unitConflicts: [], objectCount: 0, violations: [], error: null,
     limitation: fixture.limitation,
   };
   try {
@@ -54,6 +57,8 @@ export function evaluateBreakdownRecording(fixture: BreakdownRecording, labels?:
     result.structuredValid = true;
     if (parsed.missing.length || !parsed.rows.length) throw new Error("Brief lacks objects or spatial details");
     const rows = normalizeBreakdownRows(parsed.rows, fixture.brief, input.fixedDimensions);
+    result.unitConflicts = explicitUnitConflicts(rows, fixture.brief).map(describeUnitConflict);
+    if (result.unitConflicts.length) throw new Error(result.unitConflicts.join("; "));
     result.acceptedByValidator = true;
     result.verifiedSources = rows.filter(row => !row.assumed).length;
     result.assumedRows = rows.filter(row => row.assumed).length;
