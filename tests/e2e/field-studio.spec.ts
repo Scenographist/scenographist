@@ -190,3 +190,151 @@ test('unsaved or missing comment targets fail closed, and DOM generation-state n
   const share=page.getByRole('dialog',{name:'Share for review'});await expect(share.getByTestId('share-create')).toBeDisabled();await expect(share.getByRole('region',{name:'Comment target'})).toContainText('not available');
   await close(page);await expect(action(page,'Comment')).toBeFocused();expect((await f.read()).objects).toEqual(f.scene.objects);
 });
+
+// Session 09 extension (#156): the secondary sheet across rotation, large text,
+// and the full Studio round trip. Chromium emulation only; no spoken AT claim.
+const tris = async (page: Page) => Number((await page.getByLabel('Scene viewport').getByText(/fps · [\d,]+ tris/).first().textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? -1);
+async function fits(page: Page, width: number, height: number, minimum = .6) {
+  const canvas = page.getByTestId('field-viewport').locator('canvas');
+  await expect.poll(async () => {
+    const [rendered, area] = await Promise.all([canvas.boundingBox(), page.getByTestId('field-viewport').boundingBox()]);
+    return !!rendered && !!area && Math.abs(rendered.height-area.height)<1 && Math.abs(rendered.width-area.width)<1
+      && rendered.y+rendered.height<=height && rendered.x+rendered.width<=width && rendered.height/height>=minimum;
+  }).toBe(true);
+  return (await canvas.boundingBox())!;
+}
+const noAxeViolations = async (page: Page, info: Parameters<Parameters<typeof test>[2]>[1], state: string) => {
+  const result = await new AxeBuilder({ page }).analyze();
+  await info.attach(`axe-${state}`, { body: JSON.stringify(result), contentType: 'application/json' });
+  expect(result.violations.map(v => ({ id: v.id, targets: v.nodes.map(n => n.target) }))).toEqual([]);
+};
+
+for (const input of ['touch', 'keyboard'] as const) test(`${input}: More stays open with the selection and an uncommitted inspector draft across 390×844 → 844×390 → 390×844; Escape returns focus`, async ({ browser }, info) => {
+  test.setTimeout(120_000);
+  const touch = input === 'touch';
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();const f = await fixture(context);const errors: string[] = [];page.on('pageerror', e => errors.push(e.message));
+    const press = async (control: Locator) => touch ? await control.tap() : await key(control);
+    await page.goto(`/studio/${f.scene.id}`);
+    const entry = page.getByRole('button', { name: 'Field mode', exact: true });await expect(entry).toBeEnabled();
+    if (touch) await entry.tap(); else await page.locator('body').press('Shift+B');
+    await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+    if (touch) await action(page, 'Select').tap(); else await page.locator('body').press('q');
+    await press(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
+    await expect(action(page, 'Select')).toBeFocused();await expect(page.getByTestId('field-selection')).toContainText('Screen');
+    if (touch) await action(page, 'More').tap(); else await page.locator('body').press('Shift+M');
+    const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
+    // Reduced motion: the sheet has no running animation longer than a frame.
+    expect(await more.evaluate(el => el.getAnimations({ subtree: true }).every(a => Number(a.effect?.getComputedTiming().duration ?? 0) <= 1))).toBe(true);
+    const x = more.getByLabel('position x', { exact: true });
+    if (touch) await x.tap(); else await x.focus();
+    await page.keyboard.press('ControlOrMeta+a');await page.keyboard.type('4');
+    const revision = (await f.read()).revision;
+    const record = [];
+    for (const [width, height] of [[844, 390], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(more).toBeVisible();await expect(x).toBeFocused();await expect(x).toHaveValue('4');await expect(x).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId('field-selection')).toContainText('Screen');
+      const sheet = (await more.boundingBox())!;
+      expect(sheet.x).toBeGreaterThanOrEqual(0);expect(sheet.x + sheet.width).toBeLessThanOrEqual(width + .5);expect(sheet.y + sheet.height).toBeLessThanOrEqual(height + .5);
+      const close = more.getByRole('button', { name: 'Close', exact: true });await expect(close).toBeInViewport({ ratio: 1 });
+      const c = (await close.boundingBox())!;expect(Math.min(c.width, c.height)).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await noAxeViolations(page, info, `${input}-more-open-${width}x${height}`);
+      record.push({ width, height, sheet });
+    }
+    // The draft was not committed by the resize; Tab commits it to the real scene.
+    expect((await f.read()).revision).toBe(revision);
+    await page.keyboard.press('Tab');
+    await expect.poll(async () => (await f.read()).objects.find(o => o.id === 'Screen')!.position.x).toBe(4);
+    if (touch) await more.getByRole('button', { name: 'Close', exact: true }).tap();
+    else { await expect.poll(() => more.evaluate(el => el.contains(document.activeElement))).toBe(true);await page.keyboard.press('Escape'); }
+    await expect(more).toHaveCount(0);await expect(action(page, 'More')).toBeFocused();
+    await expect(page.getByTestId('field-selection')).toContainText('Screen');
+    const box = await fits(page, 390, 844);
+    // Landscape keeps every primary action and its keyboard equivalent; each
+    // sheet closes back to the control that opened it.
+    await page.setViewportSize({ width: 844, height: 390 });const landscape = await fits(page, 844, 390);
+    for (const [name, shortcut, title] of [['Select', 'q', 'Choose an object'], ['Measure', 'm', 'Measure scene distance'], ['More', 'Shift+M', 'More tools']] as const) {
+      if (touch) await action(page, name).tap(); else await page.locator('body').press(shortcut);
+      const dialog = page.getByRole('dialog', { name: title });await expect(dialog).toBeVisible();
+      if (touch) await dialog.getByRole('button', { name: 'Close', exact: true }).tap(); else await close(page);
+      await expect(dialog).toHaveCount(0);await expect(action(page, name)).toBeFocused();
+    }
+    await expect(page.getByTestId('field-selection')).toContainText('Screen');
+    await page.setViewportSize({ width: 390, height: 844 });await fits(page, 390, 844);
+    const screen = (await f.read()).objects.find(o => o.id === 'Screen')!;
+    expect((await f.read()).objects.map(o => o.id === 'Screen' ? { ...o, position: { ...o.position, x: 3 } } : o)).toEqual(f.scene.objects);
+    expect(screen.position.x).toBe(4);expect(errors).toEqual([]);
+    await info.attach(`${input}-rotation`, { body: JSON.stringify({ record, portraitCanvas: box, landscapeCanvas: landscape, browser: browser.version(), device: 'Chromium emulation; no physical device or spoken AT' }), contentType: 'application/json' });
+  } finally { await context.close(); }
+});
+
+test('enlarged text in 844×390 keeps the field canvas at least half the field width and every action reachable', async ({ browser }, info) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();const f = await fixture(context);
+    // Text-only enlargement as a browser's font-size preference applies it (rem),
+    // not page zoom. 200% is the WCAG 1.4.4 resize-text level.
+    await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
+    await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+    const record = [];
+    for (const [width, height] of [[390, 844], [844, 390], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+      const canvas = page.getByTestId('field-viewport').locator('canvas'), field = page.getByTestId('studio-field-mode');
+      await expect.poll(async () => {
+        const [rendered, area, section] = await Promise.all([canvas.boundingBox(), page.getByTestId('field-viewport').boundingBox(), field.boundingBox()]);
+        // Height is not compared: Viewport keeps its own 160 px minimum.
+        return !!rendered && !!area && !!section && Math.abs(rendered.width-area.width)<1
+          && area.height > 0 && rendered.width >= section.width/2 - 1;
+      }).toBe(true);
+      expect(await field.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      for (const name of ['Select', 'Measure', 'Comment', 'More']) {
+        const button = action(page, name);await button.scrollIntoViewIfNeeded();await expect(button).toBeInViewport({ ratio: 1 });
+        const b = (await button.boundingBox())!;expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44);
+        expect(await button.evaluate(el => { const content = [...el.childNodes].reduce((w, n) => { const r = document.createRange();r.selectNodeContents(n);return Math.max(w, r.getBoundingClientRect().width); }, 0);return content <= el.clientWidth + 1; })).toBe(true);
+        if (await button.isEnabled()) expect(await button.evaluate(el => { const r = el.getBoundingClientRect();const hit = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);return !!hit && (hit === el || el.contains(hit)); })).toBe(true);
+      }
+      await noAxeViolations(page, info, `large-text-${width}x${height}`);
+      record.push({ width, height, canvas: await canvas.boundingBox(), field: await field.boundingBox() });
+      await info.attach(`large-text-${width}x${height}`, { body: await page.screenshot(), contentType: 'image/png' });
+    }
+    await action(page, 'More').tap();const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
+    await more.getByRole('button', { name: 'Close', exact: true }).tap();await expect(action(page, 'More')).toBeFocused();
+    expect((await f.read()).objects).toEqual(f.scene.objects);
+    await info.attach('large-text-measurements', { body: JSON.stringify({ record, note: 'App shell header/sidebar overflow at 200% is outside field mode and not asserted here' }), contentType: 'application/json' });
+  } finally { await context.close(); }
+});
+
+test('field ↔ full Studio round trip keeps the selection, and the free viewport regains its transform controls', async ({ page, context }) => {
+  test.setTimeout(120_000);await page.setViewportSize({ width: 390, height: 844 });await page.emulateMedia({ reducedMotion: 'reduce' });
+  const f = await fixture(context);
+  await page.goto(`/studio/${f.scene.id}`);await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeEnabled();
+  await page.locator('body').press('Shift+B');await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+  await page.locator('body').press('q');await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
+  await expect(page.getByTestId('field-selection')).toContainText('Screen');
+  await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  // The field canvas is read-only: no transform gizmo with a selection.
+  await page.locator('body').press('m');await close(page);await expect.poll(() => tris(page)).toBeGreaterThan(0);const plain = await tris(page);
+  await page.locator('body').press('q');await close(page);await expect.poll(() => tris(page)).toBe(plain);
+  // W is a free-viewport tool: it leaves field mode for full Studio with Move.
+  await page.locator('body').press('w');await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/field=1/);
+  await expect(page.getByRole('button', { name: /^move W$/i })).toBeVisible();
+  await expect.poll(() => tris(page)).toBeGreaterThan(plain);
+  await page.locator('body').press('i');await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Screen');
+  await page.locator('body').press('Shift+B');await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('button', { name: 'Full Studio', exact: true })).toBeFocused();
+  await expect(page.getByTestId('field-selection')).toContainText('Screen');await expect.poll(() => tris(page)).toBe(plain);
+  await page.locator('body').press('Shift+B');await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
+  // Full Studio returns to the Inspector panel chosen before; V shows the viewport.
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Screen');await page.locator('body').press('v');
+  await expect.poll(() => tris(page)).toBeGreaterThan(0);const gizmo = await tris(page);
+  // In full Studio, Measure hides the gizmo and Select brings it back.
+  await page.locator('body').press('m');await expect.poll(() => tris(page)).toBeLessThan(gizmo);
+  await page.locator('body').press('q');await expect.poll(() => tris(page)).toBe(gizmo);
+  await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);
+  expect((await f.read()).objects).toEqual(f.scene.objects);
+});
