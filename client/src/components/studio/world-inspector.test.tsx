@@ -450,3 +450,63 @@ it("keeps keyboard focus on the exposure slider when exposure changes", () => {
   expect(document.activeElement).toBe(slider);
   expect(slider.value).toBe("0.5");
 });
+
+it("restores the World API ground offset with Align ground after a user edit, and hides it without one (#162)", () => {
+  // The user has moved the ground to 0.3 m; the provider said −0.42 m.
+  let ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", groundOffset: 0.3, providerGroundOffset: -0.42 }));
+  expect(screen.getByTestId("world-align-ground").textContent).toContain("-0.42");
+  const align = screen.getByRole("button", { name: "Align ground to floor deck" }) as HTMLButtonElement;
+  expect(align.disabled).toBe(false);
+  expect(align.tabIndex).not.toBe(-1);
+  fireEvent.click(align);
+  expect(ops).toHaveLength(1);
+  expect(lastParams(ops)).toMatchObject({ groundOffset: -0.42, providerGroundOffset: -0.42 });
+  cleanup();
+  ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz", groundOffset: -0.42, providerGroundOffset: -0.42 }));
+  expect((screen.getByRole("button", { name: "Align ground to floor deck" }) as HTMLButtonElement).disabled).toBe(true);
+  cleanup();
+  // No provider value (a scan, or a world saved before #162): no button. A
+  // scan stored over a generated world with a stale provider value: no button.
+  for (const params of [
+    { groundOffset: 0.3 },
+    { groundOffset: 0.3, providerGroundOffset: null },
+    { source: "scan" as const, groundOffset: 0.3, providerGroundOffset: -0.42 },
+  ]) {
+    mount(world({ state: "succeeded", splatKey: "users/u/w.spz", ...params }));
+    expect(screen.queryByRole("button", { name: "Align ground to floor deck" })).toBeNull();
+    expect(screen.queryByTestId("world-align-ground")).toBeNull();
+    cleanup();
+  }
+});
+
+it("edits yaw by field and quarter-turn buttons without adding a shortcut key (#162)", () => {
+  let commands: { id: string; key: string }[] = [];
+  function Probe() {
+    commands = useShortcuts();
+    return null;
+  }
+  render(<Probe />);
+  const ops = mount(world({ state: "succeeded", splatKey: "users/u/w.spz" }));
+  const yaw = screen.getByLabelText("Yaw") as HTMLInputElement;
+  expect(yaw.value).toBe("0");
+  fireEvent.change(yaw, { target: { value: "400" } });
+  fireEvent.blur(yaw);
+  expect(screen.getByRole("alert").textContent).toMatch(/between -360° and 360°/);
+  expect(ops).toHaveLength(0);
+  fireEvent.change(yaw, { target: { value: "90" } });
+  fireEvent.keyDown(yaw, { key: "Enter" });
+  fireEvent.blur(yaw);
+  expect(ops).toHaveLength(1);
+  expect(lastParams(ops).yaw).toBe(90);
+  fireEvent.change(yaw, { target: { value: "270" } });
+  fireEvent.blur(yaw);
+  expect(lastParams(ops).yaw).toBe(-90);
+  const left = screen.getByRole("button", { name: "Turn world 90° anticlockwise" }) as HTMLButtonElement;
+  const right = screen.getByRole("button", { name: "Turn world 90° clockwise" }) as HTMLButtonElement;
+  expect(left.tabIndex).not.toBe(-1);
+  fireEvent.click(left);
+  expect(lastParams(ops).yaw).toBe(90);
+  fireEvent.click(right);
+  expect(lastParams(ops).yaw).toBe(-90);
+  expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual([",", ".", "k", "shift+l"]);
+});

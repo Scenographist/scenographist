@@ -245,3 +245,53 @@ it("applies the documented metric ground alignment before optional renderer-axis
     }
   }
 });
+
+it("keeps the splat and the collider aligned at yaw 90°: a ray to a collider face hits the splat's point (#162)", async () => {
+  // Fixture from #162: provider ground offset −0.42 m, rotated 90°.
+  const collider = new THREE.Group();
+  // A 2 m raw-frame box; its +X face is at raw x = 1.
+  collider.add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshBasicMaterial()));
+  const parseAsync = vi.fn(async () => ({ scene: collider }));
+  for (const flipY of [true, false]) {
+    const c = context(); c.options.loader = { parseAsync } as unknown as GLTFLoader;
+    const o = object(`yaw-${flipY}`);
+    o.params = { ...o.params, metricScale: 1.5, groundOffset: -0.42, providerGroundOffset: -0.42, yaw: 90, flipY, showCollider: true, colliderKey: "users/u/collider.glb" };
+    c.root.position.y = o.size.height / 2;
+    const dispose = mountWorld(c.root, o, c.options);
+    await vi.waitFor(() => expect(spark.splats.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(collider.parent).not.toBeNull());
+    const splat = spark.splats.at(-1) as unknown as THREE.Group;
+    // The splat and the collider share one placement frame.
+    expect(splat.parent).toBe(collider.parent);
+    // A splat point that lies on the collider's +X face, in raw file coordinates.
+    const marker = new THREE.Object3D(); marker.position.set(1, 0.25, -0.5); splat.add(marker);
+    c.options.world.updateMatrixWorld(true);
+    const target = marker.getWorldPosition(new THREE.Vector3());
+    // Independently: raw → flip (180° about X) → yaw 90° about +Y → scale → ground.
+    const expected = new THREE.Vector3(1, 0.25, -0.5);
+    if (flipY) expected.applyAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+    expected.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2).multiplyScalar(1.5);
+    expected.y += flipY ? -0.42 : 0.42;
+    expect(target.distanceTo(expected)).toBeLessThan(1e-9);
+    // After yaw 90° the raw +X face points to scene −Z: cast toward it from outside.
+    const face = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+    expect(face.z).toBeCloseTo(-1);
+    const origin = target.clone().addScaledVector(face, 10);
+    const hits = new THREE.Raycaster(origin, face.clone().negate()).intersectObject(collider, true);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].point.distanceTo(target)).toBeLessThan(1e-6);
+    dispose();
+  }
+});
+
+it("places a world with no yaw exactly as before (#162)", () => {
+  const o = object("no-yaw");
+  o.params = { ...o.params, groundOffset: 0.3 };
+  const a = worldFrameGroup(o);
+  o.params = { ...o.params, yaw: 0 };
+  const b = worldFrameGroup(o);
+  a.updateMatrixWorld(true); b.updateMatrixWorld(true);
+  const legacy = new THREE.Group(); legacy.position.y = -o.size.height / 2 + 0.3; legacy.rotation.x = Math.PI; legacy.updateMatrixWorld(true);
+  expect(a.matrixWorld.equals(legacy.matrixWorld)).toBe(true);
+  expect(b.matrixWorld.equals(legacy.matrixWorld)).toBe(true);
+});

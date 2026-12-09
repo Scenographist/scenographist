@@ -224,6 +224,19 @@ async function referenceImage(env: Env, userId: string, key: string) {
   return `data:${type};base64,${btoa(binary)}`;
 }
 
+/**
+ * #159: a job cancelled while the consumer held its claim keeps its quote
+ * until the consumer knows no provider call was made (or the provider
+ * refused it); then the quote is released, as for a queued cancel.
+ */
+async function releaseCancelledQuote(env: Env, jobId: string) {
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET cost_credits = NULL WHERE id = ? AND status = 'cancelled' AND provider_job_id IS NULL",
+  )
+    .bind(jobId)
+    .run();
+}
+
 export async function startJob(
   job: GenerationMessage,
   env: Env,
@@ -342,6 +355,7 @@ export async function startJob(
     )
       .bind(job.jobId, job.userId)
       .run();
+    await releaseCancelledQuote(env, job.jobId);
     throw error;
   }
   const stillActive = await env.DB.prepare(
@@ -349,7 +363,11 @@ export async function startJob(
   )
     .bind(job.jobId, job.userId)
     .first<{ status: string }>();
-  if (stillActive?.status !== "running") return "skipped";
+  if (stillActive?.status !== "running") {
+    // Cancelled after the claim but before any provider call: nothing started.
+    await releaseCancelledQuote(env, job.jobId);
+    return "skipped";
+  }
   let task: Awaited<ReturnType<typeof adapter.start>>;
   try {
     task = await adapter.start(key, input, adapterConfig(env, adapter));
@@ -392,6 +410,9 @@ export async function startJob(
     )
       .bind(job.jobId)
       .run();
+    // The provider explicitly refused the submission: a job cancelled
+    // meanwhile never started.
+    await releaseCancelledQuote(env, job.jobId);
     throw error;
   }
 
@@ -403,7 +424,14 @@ export async function startJob(
     .run();
 
   if (!started.meta.changes) {
-    // Cancel may have arrived while /run was in flight.
+    // Cancel may have arrived while /run was in flight. The provider accepted
+    // the task, so record it on the cancelled row (its quote is kept) for
+    // reconciliation, then ask the provider to stop it, best effort.
+    await env.DB.prepare(
+      "UPDATE generation_jobs SET provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ? AND status = 'cancelled' AND provider_job_id IS NULL",
+    )
+      .bind(provider, task.taskId, time, time, job.jobId)
+      .run();
     await adapter
       .cancel?.(key, task, adapterConfig(env, adapter))
       .catch(() => undefined);

@@ -625,6 +625,9 @@ export const worldlabsWorld: ProviderAdapter = {
           scale !== null && scale > 0 && scale <= 100000 ? scale : null,
         groundOffset:
           offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+        // Kept apart from the editable groundOffset for "Align ground" (#162).
+        providerGroundOffset:
+          offset !== null && Math.abs(offset) <= 1000 ? offset : null,
         flipY: true,
       },
       job.quality ?? "draft",

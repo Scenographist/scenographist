@@ -1,9 +1,9 @@
 # Experiential and exhibition/event workflows (#47)
 
-## Proposed product decision — owner approval pending
+## Recorded product decision — optional presets
 
-Recommend **optional presets with shared planning capabilities**, rather than
-immediately adding discipline values. Experiential design emphasizes a sequenced
+The owner approved **optional presets with shared planning capabilities** on
+8 December 2026 (#47, comment7532272081), preserving existing discipline values. Experiential design emphasizes a sequenced
 visitor journey, interactions and audiovisual zones; exhibition/event planning
 emphasizes stands, exhibitors, venue grids, graphics and equipment handoff. They
 share geometry and equipment, but deserve different defaults and navigation.
@@ -17,16 +17,11 @@ They should not be conflated with stage rigging or certified crowd simulation.
 | Exports | New default-pack mapping and connector/client updates | Add schedule contributors when a plan exists; existing packs stay compatible |
 | Future extension | Clear identity but more enums/migrations and overlapping lens code | Capability modules remain reusable if dedicated disciplines are later approved |
 
-No scene setting or new discipline is registered by this foundation. The portable
-version-1 data can be saved as a future `lens-experience` setting or adopted by new
-disciplines after that decision. No D1 migration or existing-scene rewrite is
-needed for these pure modules. UI/persistence integration awaits the owner choice
-recorded in #47; this is not a claim that dedicated workflows have shipped.
-
-The additive [computational geometry modules](experience-geometry.md) extend this
-foundation with route topology, concave venue containment/union utilization and
-explicit-input flat AV calculations. They preserve these schemas and handoffs;
-the same owner architecture decision remains pending.
+The portable foundation remains reusable. #133 now registers the opt-in
+`lens-experience` setting and Plan authoring through existing operations. No D1
+migration, automatic activation or existing-scene rewrite is needed. See
+[the saved contract and validation](experience-presets.md). The four professional
+packs are tracked separately in #140; #47 remains the product tracker.
 
 ## Implemented reusable modules
 
@@ -101,31 +96,14 @@ Their route length is 12 m; zone areas are 16/32/16 m²; known equipment rating 
 600 W with two unknown items and one owner estimate. Geometric values are
 test oracles, and time values are explicitly assumptions. No paid requests.
 
-After owner approval: register the optional setting through the existing
-registrations, add scene-rule reference checks, use ordinary scene operations
-for undo/history/live sync, render polygon/route overlays through viewport-bridge,
-and add panels using existing inputs/tables/provenance/cost states. Existing
-export contributors can then package these same functions. Native scene saving,
-editing, preset selection and integrated export UI remain outstanding; there is
-no hidden activation or breaking schema change in this deliverable.
+## Integrated preset contract
 
-## Proposed integration contract (owner decision still pending)
-
-For either architecture, keep the current scene object registry and use the
-portable plan's profile to select journey or exhibition defaults. With optional
-presets, project creation keeps an explicitly chosen supported discipline; it
-must not infer a discipline from a project title or silently rewrite old scenes.
-The proposed versioned setting would be opt-in on existing scenes, validated
-against object IDs and changed through ordinary operations so revisions, undo,
-permissions and live sync remain shared. Export contributors can package the
-same deterministic schedules only when a plan exists. This proposal does not
-register that setting, add a creation option, migrate documents or activate a
-lens before the owner chooses scope.
-
-A dedicated-discipline decision would additionally require the enum/API and all
-exhaustive consumers, project navigation/category/default-pack mappings, legacy
-scene reassignment policy and connector compatibility to be approved together.
-The present modules and handoff functions are reusable under either decision.
+The approved optional preset is implemented by #133 using shared registrations,
+scene-rule reference checks, ordinary operations/history/takes and viewport-bridge
+overlays. See [experience-presets.md](experience-presets.md) for stable route/zone
+IDs, venue warnings, undo/reload behavior, export compatibility and rollback limits.
+All five disciplines remain unchanged. Professional packs and AV evidence remain
+with #140/#135; do not infer that they are complete from preset persistence.
 
 The original two profile fixtures now emit 16 files. The independent geometry
 corpus retains its five original cases, adds one material-hierarchy fixture and

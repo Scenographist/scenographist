@@ -32,7 +32,7 @@ export interface JobFixture {
   sceneId?: string | null;
   objectId?: string | null;
   kind?: string;
-  status?: "queued" | "running" | "succeeded" | "failed";
+  status?: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
   provider?: string | null;
   quality?: string | null;
   cost?: number | null;
@@ -45,6 +45,7 @@ export interface JobFixture {
   outputs?: string[];
   r2Key?: string | null;
   triangles?: number | null;
+  providerJobId?: string | null;
 }
 export async function insertJobRow(j: JobFixture) {
   const created = j.createdAt ?? new Date().toISOString();
@@ -60,4 +61,6 @@ export async function insertJobRow(j: JobFixture) {
       j.request === undefined ? null : JSON.stringify(j.request), JSON.stringify(j.outputs ?? []), j.triangles ?? null,
     )
     .run();
+  if (j.providerJobId)
+    await env.DB.prepare("UPDATE generation_jobs SET provider_job_id = ? WHERE id = ?").bind(j.providerJobId, j.id).run();
 }

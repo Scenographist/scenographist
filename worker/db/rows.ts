@@ -354,6 +354,8 @@ export interface JobRow {
   output_keys: string;
   created_at: string;
   updated_at: string;
+  /** #159: why a blocked, interrupted or cancelled job stopped. */
+  status_reason?: string | null;
 }
 const assetUrl = (key: string | null) =>
   key ? `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}` : null;
@@ -388,8 +390,11 @@ export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
     finishedAt: row.finished_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
   };
 }
+/** #159 statuses that carry a reason; other rows answer exactly as before. */
+const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
 
 export interface TakeRow {
   id: string;

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { CommandPalette } from "@/components/command-palette";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
+import { Toaster } from "@/components/ui/toaster";
 import RenderQueue from "./render-queue";
 
 // cmdk measures its list; jsdom has neither API.
@@ -426,4 +427,122 @@ it("leaves Enter to the Retry button inside a row instead of opening the job", a
   retry.focus();
   expect(fireEvent.keyDown(retry, { key: "Enter" })).toBe(true);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+/** Scenes without a retryable job start collapsed: expand Lobby, then open the row. */
+async function openCollapsed(text: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Toggle Lobby" }));
+  fireEvent.click((await screen.findByText(text)).closest("tr")!);
+}
+
+it("#159: the status filter offers blocked, interrupted and cancelled, and stopped jobs show their reason", async () => {
+  serve({
+    "/api/jobs/tree": tree([
+      group("s1", "Lobby", [
+        job({ id: "stop-0001", objectName: "Sofa", status: "cancelled", reason: "Cancelled by the owner" }),
+        job({ id: "stop-0002", objectName: "Lamp", status: "blocked", reason: "Provider disabled" }),
+        job({ id: "stop-0003", objectName: "Desk", status: "interrupted", reason: "Worker restarted", retryCost: 3 }),
+      ]),
+    ]),
+  });
+  withClient(<RenderQueue />);
+  const filter = screen.getByLabelText("Filter by status") as HTMLSelectElement;
+  const values = Array.from(filter.options).map((o) => o.value);
+  expect(values).toEqual(["", "queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"]);
+  expect(await screen.findByText("Cancelled by the owner")).toBeTruthy();
+  expect(screen.getByText("Provider disabled")).toBeTruthy();
+  // Only the interrupted job is retryable; blocked and cancelled are not.
+  const rows = screen.getAllByRole("row").filter((r) => r.textContent?.includes("stop-000"));
+  const retryIn = (name: string) => within(rows.find((r) => r.textContent?.includes(name))!).queryByRole("button", { name: "Retry" });
+  expect(retryIn("Desk")).toBeTruthy();
+  expect(retryIn("Sofa")).toBeNull();
+  expect(retryIn("Lamp")).toBeNull();
+  expect(screen.getByRole("button", { name: /Retry all eligible · 1/ })).toBeTruthy();
+});
+
+it("#159: a cancelled job's detail shows the reason and says it cannot be retried, with no Cancel", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "stop-0001", objectName: "Sofa", status: "cancelled", reason: "No longer needed" })])]),
+    "/api/generate/jobs/stop-0001/detail": detail({ id: "stop-0001" }),
+  });
+  withClient(<RenderQueue />);
+  await openCollapsed("stop-000");
+  const panel = await screen.findByRole("dialog");
+  expect(within(panel).getByTestId("job-reason").textContent).toBe("No longer needed");
+  expect(within(panel).getByText("A cancelled job cannot be retried.")).toBeTruthy();
+  expect(within(panel).queryByRole("button", { name: "Cancel job" })).toBeNull();
+  expect(within(panel).queryByRole("button", { name: /^Retry/ })).toBeNull();
+});
+
+it("#159: Cancel in the detail panel is a keyboard-reachable button that asks for confirmation before cancelling", async () => {
+  const cancelled: string[] = [];
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "queu-0001", objectName: "Sofa", status: "queued" })])], { active: false }),
+    "/api/generate/jobs/queu-0001/detail": detail({ id: "queu-0001" }),
+    "/api/jobs/queu-0001/cancel": (init?: RequestInit) => {
+      cancelled.push(init?.method ?? "GET");
+      return { id: "queu-0001", status: "cancelled", reason: "Cancelled by the owner" };
+    },
+  });
+  withClient(<RenderQueue />);
+  await openCollapsed("queu-000");
+  const panel = await screen.findByRole("dialog");
+  const button = within(panel).getByRole("button", { name: "Cancel job" }) as HTMLButtonElement;
+  // A native, enabled button with no negative tabindex is in the Tab order.
+  expect(button.tagName).toBe("BUTTON");
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute("tabindex")).not.toBe("-1");
+  button.focus();
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  const confirm = await screen.findByRole("alertdialog");
+  expect(within(confirm).getByText("Cancel Sofa?")).toBeTruthy();
+  expect(cancelled).toEqual([]);
+  // Keep job closes the confirmation without a request.
+  fireEvent.click(within(confirm).getByRole("button", { name: "Keep job" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(cancelled).toEqual([]);
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel job" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel job" }));
+  await waitFor(() => expect(cancelled).toEqual(["POST"]));
+  expect(calls.some((c) => c.url === "/api/jobs/queu-0001/cancel" && c.method === "POST")).toBe(true);
+});
+
+it("#159: a refused cancel shows a destructive \"Cancel refused\" toast with the server message", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "queu-0002", objectName: "Desk", status: "queued" })])], { active: false }),
+    "/api/generate/jobs/queu-0002/detail": detail({ id: "queu-0002" }),
+    "/api/jobs/queu-0002/cancel": () =>
+      new Response(JSON.stringify({ error: "A succeeded job cannot be cancelled" }), { status: 409 }),
+  });
+  withClient(
+    <>
+      <RenderQueue />
+      <Toaster />
+    </>,
+  );
+  await openCollapsed("queu-000");
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel job" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel job" }));
+  const title = await screen.findByText("Cancel refused");
+  expect(screen.queryByText("Retry refused")).toBeNull();
+  const toast = title.closest("li")!;
+  expect(toast.className.split(" ")).toContain("destructive");
+  expect(toast.textContent).toContain("A succeeded job cannot be cancelled");
+  expect(calls.some((c) => c.url === "/api/jobs/queu-0002/cancel" && c.method === "POST")).toBe(true);
+});
+
+it("#159: a running job in the detail panel offers Cancel; a succeeded one does not", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "runn-0001", status: "running" }), job({ id: "done-0001", objectName: "Lamp", status: "succeeded" })])]),
+    "/api/generate/jobs/runn-0001/detail": detail({ id: "runn-0001" }),
+    "/api/generate/jobs/done-0001/detail": detail({ id: "done-0001" }),
+  });
+  withClient(<RenderQueue />);
+  await openCollapsed("runn-000");
+  expect(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel job" })).toBeTruthy();
+  cleanup();
+  withClient(<RenderQueue />);
+  await openCollapsed("done-000");
+  expect(within(await screen.findByRole("dialog")).queryByRole("button", { name: "Cancel job" })).toBeNull();
 });

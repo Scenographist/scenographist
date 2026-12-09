@@ -135,6 +135,8 @@ Two path prefixes use a different authenticator, listed in `AUTHENTICATORS` in `
 
 ## Authorization
 
+`/api/admin` and descendants require an active D1 grant and a Google-authenticated session bound to that grant's subject. Password sessions for the same account, MCP tokens and review links cannot confer platform authority. Grants and revocations are audited; see [super admin](docs/super-admin.md) for the contract, migration and the separate owner-only bootstrap.
+
 Every user-owned table carries a `user_id` foreign key, and every query filters on it. Reading or mutating another user's record returns **404, not 403**, so endpoints cannot be used to confirm which ids exist.
 
 ## Rate Limiting

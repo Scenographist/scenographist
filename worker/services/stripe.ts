@@ -19,6 +19,8 @@ export interface StripeSubscription {
 export interface StripeEvent {
   id: string;
   type: string;
+  /** Unix seconds when Stripe created the event; orders subscription changes. */
+  created?: number;
   data: { object: Record<string, unknown> };
 }
 
@@ -58,16 +60,16 @@ export async function verifyWebhookSignature(
   secret: string,
   toleranceSeconds = 300,
 ): Promise<StripeEvent> {
-  const parts = new Map(
-    header.split(",").map((part) => {
-      const [key, ...rest] = part.trim().split("=");
-      return [key, rest.join("=")] as const;
-    }),
-  );
-
-  const timestamp = parts.get("t");
-  const signature = parts.get("v1");
-  if (!timestamp || !signature) {
+  // A header can carry several v1 signatures while a webhook secret is being
+  // rolled; any one that matches is enough, as in Stripe's own libraries.
+  let timestamp: string | undefined;
+  const signatures: string[] = [];
+  for (const part of header.split(",")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === "t") timestamp = rest.join("=");
+    else if (key === "v1") signatures.push(rest.join("="));
+  }
+  if (!timestamp || !signatures.length) {
     throw new ApiError(400, "Invalid signature header");
   }
 
@@ -92,7 +94,7 @@ export async function verifyWebhookSignature(
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 
-  if (!timingSafeEqual(expected, signature)) {
+  if (!signatures.some((signature) => timingSafeEqual(expected, signature))) {
     throw new ApiError(400, "Signature mismatch");
   }
 

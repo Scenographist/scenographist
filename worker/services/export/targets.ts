@@ -14,9 +14,12 @@ export interface ExportTarget {
   /** Writer ids that produce this target's files (Built in only). */
   writers?: string[];
   reason?: string;
+  /** Optional preset files must not change existing package manifests. */
+  requiresExperience?: boolean;
 }
 
 export const EXPORT_TARGETS: ExportTarget[] = [
+  ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-experience`,pack,label:"Saved experience plan (JSON)",status:"Built in" as const,writers:["experience-plan"],requiresExperience:true,reason:"Authored metre geometry and stable ordered IDs; professional packs are tracked in #140."})),
   ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-materials`,pack,label:"Scene material assignments (JSON)",status:"Built in" as const,writers:["scene-materials"],reason:"Palette IDs, owner names and inherited part assignments. Provider texture files are unchanged."})),
   { id: "previs-usd", pack: "previs", label: "USD scene (layout and asset layers)", status: "Built in", writers: ["usd-previs"], reason: "Written with the shared USD writer (#15): centimetres, Y up." },
   { id: "previs-models", pack: "previs", label: "Generated meshes (GLB)", status: "Built in", writers: ["models"] },

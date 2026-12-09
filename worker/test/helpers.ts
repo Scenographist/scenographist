@@ -74,6 +74,7 @@ export async function resetDatabase(): Promise<void> {
     "tasks",
     "sprints",
     "projects",
+    "stripe_events",
     "sessions",
     "users",
   ];

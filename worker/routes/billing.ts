@@ -151,10 +151,32 @@ billing.post("/api/stripe/webhook", async (c) => {
   // signature was computed over.
   const payload = await c.req.text();
   const event = await verifyWebhookSignature(payload, signature, secret);
+  if (typeof event?.id !== "string" || typeof event.type !== "string") throw badRequest("Invalid event");
+
+  // A redelivered or replayed event (same id) has already been acted on.
+  const seen = await c.env.DB.prepare("SELECT 1 AS ok FROM stripe_events WHERE id = ?").bind(event.id).first();
+  if (seen) return c.json({ received: true, duplicate: true });
 
   await handleEvent(c.env.DB, event);
+  // Recorded after handling: if handling fails, Stripe's retry runs it again.
+  // Two concurrent deliveries can both handle it; the subscription_event_at
+  // guard makes that harmless.
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT OR IGNORE INTO stripe_events (id, type, created, processed_at) VALUES (?, ?, ?, ?)").bind(
+      event.id,
+      event.type,
+      Number.isSafeInteger(event.created) ? event.created : null,
+      now(),
+    ),
+    c.env.DB.prepare("DELETE FROM stripe_events WHERE processed_at < ?").bind(
+      new Date(Date.now() - STRIPE_EVENT_RETENTION_DAYS * 86_400_000).toISOString(),
+    ),
+  ]);
   return c.json({ received: true });
 });
+
+/** Stripe retries for up to three days; replays within this window are ignored. */
+export const STRIPE_EVENT_RETENTION_DAYS = 30;
 
 async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
   switch (event.type) {
@@ -189,7 +211,7 @@ async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
       const active = subscription.status === "active" || subscription.status === "trialing";
       const tier = active ? tierFromLookupKey(lookupKey) : "concept";
 
-      await updateSubscription(db, subscription, tier);
+      await updateSubscription(db, subscription, tier, event.created);
       break;
     }
 
@@ -198,7 +220,7 @@ async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
         customer?: string;
         metadata?: { userId?: string };
       };
-      await updateSubscription(db, { ...subscription, status: "canceled" }, "concept");
+      await updateSubscription(db, { ...subscription, status: "canceled" }, "concept", event.created);
       break;
     }
 
@@ -213,32 +235,33 @@ async function updateSubscription(
   db: D1Database,
   subscription: { customer?: string; status?: string; metadata?: { userId?: string } },
   tier: "concept" | "studio" | "production",
+  created?: number,
 ): Promise<void> {
   const { customer, status, metadata } = subscription;
 
   // Prefer the customer id, falling back to the userId carried in metadata for
   // the window before checkout.session.completed has linked the two.
-  if (customer) {
-    const result = await db
-      .prepare(
-        "UPDATE users SET subscription_tier = ?, subscription_status = ?, updated_at = ? WHERE stripe_customer_id = ?",
-      )
-      .bind(tier, status ?? null, now(), customer)
-      .run();
-    if (result.meta.changes) return;
-  }
-
-  if (metadata?.userId) {
-    await db
-      .prepare(
-        "UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), subscription_tier = ?, subscription_status = ?, updated_at = ? WHERE id = ?",
-      )
-      .bind(customer ?? null, tier, status ?? null, now(), metadata.userId)
-      .run();
+  let user = customer
+    ? await db.prepare("SELECT id FROM users WHERE stripe_customer_id = ?").bind(customer).first<{ id: string }>()
+    : null;
+  if (!user && metadata?.userId)
+    user = await db.prepare("SELECT id FROM users WHERE id = ?").bind(metadata.userId).first<{ id: string }>();
+  if (!user) {
+    console.error("Subscription event could not be attributed to a user", { status });
     return;
   }
 
-  console.error("Subscription event could not be attributed to a user", { customer, status });
+  // An event older than the newest one already applied is stale: Stripe does
+  // not deliver in order, and applying it would revert a newer plan.
+  const at = Number.isSafeInteger(created) ? (created as number) : null;
+  await db
+    .prepare(
+      `UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), subscription_tier = ?,
+         subscription_status = ?, subscription_event_at = COALESCE(?, subscription_event_at), updated_at = ?
+       WHERE id = ? AND (? IS NULL OR subscription_event_at IS NULL OR subscription_event_at <= ?)`,
+    )
+    .bind(customer ?? null, tier, status ?? null, at, now(), user.id, at, at)
+    .run();
 }
 
 export default billing;
