@@ -32,7 +32,10 @@ export interface Drawing {
   shapes: Shape[];
   mark: Mark;
   units?: DisplayUnits;
+  /** Smallest sheet to use (#160); a larger one is used when the drawing does not fit. */
+  paper?: PaperSize;
 }
+export type PaperSize = "A4" | "A3" | "A2" | "A1" | "A0";
 const sheets = [
   { name: "A4", w: 297, h: 210 },
   { name: "A3", w: 420, h: 297 },
@@ -59,13 +62,14 @@ export function extent(shapes: Shape[]) {
  * Page layout in millimetres. Picks the smallest ISO landscape sheet that
  * holds the drawing at scale; beyond A0 the sheet grows to fit (no tiling).
  */
-export function layout(shapes: Shape[], scale: number) {
+export function layout(shapes: Shape[], scale: number, paper?: PaperSize) {
   const e = extent(shapes);
   const wMm = ((e.maxX - e.minX) * 1000) / scale,
     hMm = ((e.maxY - e.minY) * 1000) / scale;
   const needW = wMm + 2 * MARGIN,
     needH = hMm + 2 * MARGIN + TITLE + BAR;
-  const sheet = sheets.find((s) => s.w >= needW && s.h >= needH) ?? {
+  const from = paper ? Math.max(0, sheets.findIndex((s) => s.name === paper)) : 0;
+  const sheet = sheets.slice(from).find((s) => s.w >= needW && s.h >= needH) ?? {
     name: "custom",
     w: Math.ceil(needW),
     h: Math.ceil(needH),
@@ -126,7 +130,7 @@ export async function drawingPdf(d: Drawing): Promise<Uint8Array> {
   doc.setCreator("Scenographist");
   const font = await doc.embedFont(StandardFonts.Helvetica),
     bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const { sheet, toPage } = layout(d.shapes, d.scale);
+  const { sheet, toPage } = layout(d.shapes, d.scale, d.paper);
   const page = doc.addPage([sheet.w * MM, sheet.h * MM]);
   for (const s of d.shapes) {
     if (s.type === "text") {

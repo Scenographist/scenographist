@@ -7,6 +7,7 @@
 import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import { drawnObjects, quaternion, rotationMatrix } from "./geometry";
+import { fileStem } from "./paths";
 
 function unitCube() {
   const faces: { n: [number, number, number]; c: [number, number, number][] }[] = [
@@ -64,7 +65,7 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
         materialId: surfaceMaterial(scene,o)?.id ?? null,
         materialName: surfaceMaterial(scene,o)?.name ?? null,
         // A generated object is drawn here as a grey box at its measured size.
-        ...(o.asset ? { asset: `models/${o.id}.glb` } : {}),
+        ...(o.asset ? { asset: `models/${fileStem(o.id)}.glb` } : {}),
       },
     })),
     meshes: [
