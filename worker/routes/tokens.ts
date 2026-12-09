@@ -126,6 +126,12 @@ tokens.post("/api/tokens", async (c) => {
   return c.json({ ...toToken(row), token: secret }, 201);
 });
 
+/**
+ * Tokens with what the Connect directory (#141) shows per connection: the
+ * last time a tool call through it reached a scene (scene_links.last_seen_at;
+ * last_used_at is touched by any authenticated request, even a refused one)
+ * and how many scenes hold a refused conflict.
+ */
 tokens.get("/api/tokens", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.allow_spending,
@@ -133,12 +139,16 @@ tokens.get("/api/tokens", async (c) => {
             CASE WHEN t.oauth_client_id IS NULL THEN t.expires_at
                  ELSE COALESCE((SELECT MAX(r.expires_at) FROM oauth_refresh_tokens r
                                  WHERE r.token_id = t.id AND r.used_at IS NULL), t.expires_at)
-            END AS expires_at
+            END AS expires_at,
+            (SELECT MAX(l.last_seen_at) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id) AS last_exchange_at,
+            (SELECT COUNT(*) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id AND l.conflicts <> '[]') AS conflict_scenes
        FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
   )
     .bind(c.get("userId"))
-    .all<TokenRow>();
-  return c.json(results.map(toToken));
+    .all<TokenRow & { last_exchange_at: string | null; conflict_scenes: number }>();
+  return c.json(
+    results.map((r) => ({ ...toToken(r), lastExchangeAt: r.last_exchange_at, conflictScenes: r.conflict_scenes })),
+  );
 });
 
 tokens.delete("/api/tokens/:id", async (c) => {

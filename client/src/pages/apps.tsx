@@ -3,6 +3,7 @@ import { Search, LayoutGrid, Image as ImageIcon, Video, Box, ExternalLink } from
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConnectDirectory } from "@/components/connect/directory";
 
 const categories = [
   { id: "all", name: "All", icon: LayoutGrid },
@@ -39,6 +40,9 @@ export default function AppsPage() {
             />
           </div>
         </div>
+
+        {/* Connect directory (#141): real connectors and Live link connections. */}
+        <ConnectDirectory />
 
         {/* Featured Hero */}
         <div className="relative overflow-hidden rounded-md bg-card border lg:aspect-[21/9] flex items-center p-4 md:p-12 group transition-colors" data-testid="featured-integration">
