@@ -35,13 +35,13 @@ const category = (url: string, initiator: string) => {
   if (/\.(png|jpe?g|webp|avif|svg|gif|ico)$/.test(path)) return 'image';
   return 'other';
 };
-type Entry = { url: string; initiator: string; transferSize: number; encodedBodySize: number; responseEnd: number; deliveryType: string | null };
+type Entry = { url: string; initiator: string; transferSize: number; encodedBodySize: number; startTime: number; responseStart: number; responseEnd: number; deliveryType: string | null };
 /** Every navigation and resource entry so far; same-origin, so transferSize is exposed. */
 const readEntries = (page: Page) =>
   page.evaluate(() =>
     (performance.getEntriesByType('navigation') as PerformanceResourceTiming[])
       .concat(performance.getEntriesByType('resource') as PerformanceResourceTiming[])
-      .map((e) => ({ url: e.name, initiator: e.initiatorType, transferSize: e.transferSize, encodedBodySize: e.encodedBodySize, responseEnd: e.responseEnd, deliveryType: (e as PerformanceResourceTiming & { deliveryType?: string }).deliveryType ?? null })),
+      .map((e) => ({ url: e.name, initiator: e.initiatorType, transferSize: e.transferSize, encodedBodySize: e.encodedBodySize, startTime: e.startTime, responseStart: e.responseStart, responseEnd: e.responseEnd, deliveryType: (e as PerformanceResourceTiming & { deliveryType?: string }).deliveryType ?? null })),
   );
 /**
  * Bytes on the wire per category from Resource Timing transferSize (headers
@@ -204,15 +204,23 @@ async function loadOnce(page: Page, spec: RouteSpec, net: Awaited<ReturnType<typ
   const responses = served(net.takeResponses());
   const entries = await readEntries(page);
   const settled = transfer(entries), atEditable = transfer(entries, firstEditableMs ?? Infinity);
-  const assetRequests = entries.filter((e) => category(e.url, e.initiator) === 'asset').map((e) => ({ transferSize: e.transferSize, encodedBodySize: e.encodedBodySize, deliveryType: e.deliveryType, responseEndMs: Math.round(e.responseEnd) }));
+  const assetRequests = entries.filter((e) => category(e.url, e.initiator) === 'asset').map((e) => ({ transferSize: e.transferSize, encodedBodySize: e.encodedBodySize, deliveryType: e.deliveryType, startMs: Math.round(e.startTime), responseStartMs: Math.round(e.responseStart), responseEndMs: Math.round(e.responseEnd) }));
   // Decode path: from the last asset byte to the triangles being visible, and
   // the main-thread Long Tasks (Long Tasks API, >50 ms) inside that window.
   const assetEnd = assetRequests.length ? Math.max(...assetRequests.map((a) => a.responseEndMs)) : null;
+  // The fetch that delivered last: when the app asked for it, and when its first byte came back.
+  const lastAsset = assetRequests.find((a) => a.responseEndMs === assetEnd);
   const longTasks = await page.evaluate(() => (window as unknown as { __longTasks?: { start: number; duration: number }[] }).__longTasks ?? []);
   const decode = spec.settle && assetEnd !== null && typeof visible === 'number'
     ? (() => {
         const inside = longTasks.filter((t) => t.start + t.duration > assetEnd && t.start < visible);
-        return { assetResponseEndMs: assetEnd, contentVisibleMs: Math.round(visible), windowMs: Math.round(visible - assetEnd), longTasks: inside.length, longTaskMs: Math.round(inside.reduce((n, t) => n + t.duration, 0)), longestTaskMs: Math.round(Math.max(0, ...inside.map((t) => t.duration))) };
+        const fetch = lastAsset && {
+          requestedMs: lastAsset.startMs,
+          requestedAfterFirstEditableMs: firstEditableMs === null ? null : Math.round(lastAsset.startMs - firstEditableMs),
+          firstByteAfterRequestMs: lastAsset.responseStartMs - lastAsset.startMs,
+          lastByteAfterRequestMs: lastAsset.responseEndMs - lastAsset.startMs,
+        };
+        return { assetFetch: fetch, assetResponseEndMs: assetEnd, contentVisibleMs: Math.round(visible), windowMs: Math.round(visible - assetEnd), longTasks: inside.length, longTaskMs: Math.round(inside.reduce((n, t) => n + t.duration, 0)), longestTaskMs: Math.round(Math.max(0, ...inside.map((t) => t.duration))) };
       })()
     : null;
   return { ...timing, served: responses, decode, wireBytesAtFirstEditable: wireAtEditable, wireBytesSettled: wire.read(), assetRequests, firstEditableMs, contentVisibleMs: typeof visible === 'number' ? visible : null, bytesAtFirstEditable: spec.editableName ? total(atEditable) : null, bytesSettled: total(settled), transfer: settled, ...heap };
@@ -354,6 +362,7 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       firstEditableMs: 'performance.now() at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. Studio routes only.',
       orbit: 'One sample: requestAnimationFrame deltas while dragging across the viewport for 120 moves 25 ms apart, after the settle step.',
       served: 'Per category from CDP Network.responseReceived: network200 (full body), revalidated304 (conditional request, empty body), fromCache (disk or memory cache, no request), and the Cache-Control values the server sent.',
+      assetFetch: 'Large-asset route only, from Resource Timing on the /api/assets/ entry that finished last: startTime (when the app issued the fetch), its offset from the first editable frame, and responseStart / responseEnd relative to it (first and last byte, from the network or the disk cache).',
       decode: 'Large-asset route only: windowMs from the last /api/assets/ responseEnd to contentVisibleMs, and the Long Tasks API entries (main-thread tasks over 50 ms) overlapping that window.',
       heap: 'Peak CDP Performance.getMetrics JSHeapUsedSize, sampled every 250 ms during each load.',
       backgroundResume: 'One sample: CDP Page.setWebLifecycleState frozen for 5 s while the API renames an object, then active; time to next frame and to the renamed outliner entry.',
