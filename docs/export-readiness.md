@@ -43,6 +43,7 @@ A mesh writer (`models`, `models-fbx`, `models-usdz` or `engine-lods`) is always
 | `stage-mvr` | millimetres, Z up |
 | `glb-engine`, `engine-collision`, `engine-manifest` | metres, Y up |
 | `schedule` | metres |
+| `experience-plan` | metres, X/Z plan (Y up) |
 | `build-sheet-cut-lists` | millimetres |
 | `stage-drawings`, `film-plan`, `film-shotlist` | the scene's display units (metres, or feet and inches) |
 | `models`, `models-fbx`, `models-usdz`, `engine-lods` | as generated, not rescaled |
