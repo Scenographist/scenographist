@@ -75,3 +75,18 @@ under #148 after #168. Deleting and re-adding a World in separate transactions
 does not preserve its removed provider baseline; restoring a take does. These
 limits are not hidden by the yaw fixtures. Leave #12 open and leave merging,
 deployment, provider calls and first-party account choices to the owner.
+
+## World job and asset lifecycle (#12)
+
+`worker/test/world-lifecycle.test.ts` runs a World job against synthetic World API and CDN doubles and local R2. It makes no provider call, upload or hardware claim.
+
+| Case | Job row | Node `state` and keys | R2 under the job folder |
+| --- | --- | --- | --- |
+| Splat only (no collider or mesh URL) | `succeeded`, `output_keys` = `[splat]` | `succeeded`; `colliderKey` and `meshKey` are `null`, and the inspector says "This world has no collider mesh." | `splat.spz` only |
+| Full result | `succeeded`, `[splat, collider, mesh]` | all three keys are set | after a fresh scene read, every key serves the provider bytes byte-for-byte; the splat also serves a 206 range |
+| Collider transfer cut off (Content-Length longer than the body) | `failed`, "Could not store the generated files", `output_keys` = `[]`, `r2_key` `null` | `failed`; no key is set | the splat copied before the failure **stays in R2**, but no row or node names it. That is a storage leak, not a ready report. |
+| Repeated completion (second alarm or redelivered queue message) | unchanged | unchanged, with no new scene revision | unchanged; no second provider call |
+| Retry after failure (From blockout, Final) | the old row stays `failed` with `superseded_by`; the new row has `retry_of`, the same quality and `cost_credits` (124), and an identical `request_json`; a second retry returns 409 | only the retry's keys become ready | the failed job's folder stays empty |
+
+- **Layout:** retry resends the layout recorded at request time ("Terrace deck (platform) at 0, 0.5, 2; 8 × 4 × 1."), even after the box has moved.
+- **Provenance:** every state stays "visual only". `world-inspector.test.tsx` already shows the baked-lighting note in every state.
