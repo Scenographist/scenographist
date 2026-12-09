@@ -1,64 +1,114 @@
-# Experience Studio acceptance matrix (#136)
+# Experience Studio acceptance (#136)
 
-Refs #136, #133, #135 and #149. This prepares acceptance; it does not implement
-the plan-first workspace. Two gates are closed:
+Refs #136, #133, #135, #149. The owner-assigned implementation reuses the merged
+#133 preset and #224 AV inspector. The code prerequisite is on main. The private
+`149.ES.{D|P}.{state}` artboards are produced; owner design sign-off remains
+separate from functional/browser evidence. Private references and captures are
+not published with this document.
 
-1. **AV code on main.** #201 (`f808f92`) merged into
-   `codex/s03-135-av-integration-base`, not `main`. Landing PR #224 (head
-   `68d39a6`) forward-ports its three commits, including
-   `shared/lens/experience/av-scene.ts` and
-   `client/src/components/experience/av-inspector.tsx`. That gate closes when the
-   owner merges #224. #136 must not re-implement it.
-2. **Design sign-off.** The Experience Studio frames `149.ES.{D|P}.{state}` are
-   produced (#215) but not signed off by the owner.
+## Workspace and identity
 
-## Fixture
+An opted-in Experience/Exhibition plan opens a plan-first Blockout workspace:
+numbered journey rail, native orthographic Plan and the existing AV inspector.
+Desktop places the rail beside the Plan; phone stacks it above the Plan with a
+scrollable stop list. The Plan retains at least 300 CSS px. Scenes without the
+preset retain the existing Plan/perspective layout. The existing discipline,
+scene, take, object, waypoint, segment and stop identities are unchanged.
 
-#133's "three-room" fixture (an entry, an immersive room and an exit; two zones;
-one route; one segment leaving the venue) is
-`tests/fixtures/experience/saved-preset.ts`. No new fixture is needed. Its
-properties are already pinned:
+Selection is ephemeral UI state, keyed by stable stop/zone/route/segment IDs;
+it does not write a scene operation or invent a geometry anchor for a visit.
+A stop selects its zone. Picking empty Plan ground inside a zone selects a
+visit; actual object picking, drawing and measurement retain their priority.
+Objects assigned to a zone, including the saved AV source objects, can also
+select that zone. Named zone buttons provide a keyboard alternative to picking.
+Selection is stated in text, pressed state, a check and an outline; the Plan
+uses a dashed edge and vertex/diagonal pattern rather than colour alone.
 
-| Property | Value | Pinned by |
-| --- | --- | --- |
-| Zones | `zone-entry` (Entry), `zone-immersive-exit` (Immersive room / Exit) | `worker/test/experience-presets.test.ts` |
-| Route | `route-journey`, stops `stop-arrival`, `stop-immersive`, `stop-return` | same; `worker/test/review-stops.test.ts` |
-| Revisit | `stop-return` revisits `zone-entry` | `experience-tools.test.tsx` "distinguishes repeated visits" |
-| Venue exit | segment `across-notch` (index 1) leaves the concave venue | `experience-presets.test.ts` `routeVenueViolations` |
+These explicit interaction defaults implement the owner's current functional
+assignment; the corresponding artboard decisions remain reviewable:
 
-## Matrix
+- **D1 — revisits:** picking the currently selected visit's zone retains that
+  exact visit. Otherwise choose the first matching visit on the active route,
+  falling back to the first route visiting the zone. No group selection of all
+  revisits, and no array-index identity.
+- **D2 — keyboard:** Tab reaches native controls; Up/Down and Home/End on a stop
+  move focus and selection. Alt+Up/Down moves that exact visit; named move
+  buttons provide the same action. These are local sortable-widget keys, not
+  global letter bindings. Selection/move/undo/redo/AV actions also use the
+  shared command registry. Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z within a stop use the
+  existing planning history, without intercepting input editing elsewhere.
+- **D3 — unvisited zone:** keep the zone selected, clear the stop and say that
+  the zone has no route visit. Do not manufacture a stop or silently append it.
+- **D4 — venue exit:** select the actual route/segment ID and clear stop/zone
+  selection. Visit order is separate from route geometry, so no two adjacent
+  stops are inferred from the segment's point index. The warning is a geometric
+  containment check, not safety/accessibility approval.
 
-"Covered" means there is a test on main today. "Gap" is work for #136 once the gates open.
+## AV association and evidence
 
-| #136 acceptance / design state | Covered today | Gap for #136 |
-| --- | --- | --- |
-| Keyboard reorder changes the saved order (`149.ES.*.keyboard-selection`) | `experience-tools.test.tsx`: "Move … earlier" button reorders paired `stopIds`/`zoneIds` and keeps waypoint and segment ids; `experience-presets.test.ts`: order survives D1 reload, undo/redo and take restore | Reorder from the numbered journey rail with the signed control (e.g. Alt+↑/↓ or move buttons); an e2e that reorders with the keyboard alone, saves, reopens and undoes |
-| Selecting a stop selects its zone, and the reverse (`149.ES.*.plan`, `keyboard-selection`) | **Nothing.** No selection model links stops and zones | A pure selection model plus UI. Needs decisions D1–D3 below |
-| Selection shown without relying on colour | — | Visible text or shape state on the selected rail row and zone outline; checked with axe plus a forced-colours screenshot |
-| Linked AV inspector | Blocked until #224 merges (gate 1) | Selecting a zone shows its AV inspector inputs (measured, assumed, missing) |
-| Venue exit identifies the segment (`149.ES.*.outside-venue`) | `routeVenueViolations` names `across-notch` | Rail and plan show which segment and why, as text |
-| Missing lens blocks dependent AV results (`149.ES.*.missing-lens`) | `av-inspector` tests in #224, not yet on main | Re-verify once gate 1 closes |
-| Saving and acknowledgement (`149.ES.*.saving`) | Stale-undo refusal and failed-draft retry in `experience-tools.test.tsx` | Saving state on the rail, without losing the selection |
-| Empty (`149.ES.*.empty`) | `newExperience` gives an empty plan | Empty rail copy and the first action, per the frame |
-| Existing takes, undo and scene ids preserved | `experience-presets.test.ts` | Re-run with the new workspace mounted |
-| axe at 1440 and 390 px | — | `tests/e2e` axe at both sizes with the fixture loaded |
+**Inspect selected zone AV** opens the existing inspector, retaining unsaved
+AV drafts and returning focus to the invoking control. It shows the selected
+zone/visit and explicitly identifies the zone the current AV inputs describe.
+Selecting a stop never silently reassigns or saves AV evidence. **Use selected
+journey zone for AV** stages only the zone/route association; the existing
+**Save AV setup** still performs the acknowledged revision-checked write.
+Changing the inspector's zone also selects its journey visit.
 
-## Design decisions for the owner (by public case ID)
+The current schema stores one AV setup, not a per-zone equipment catalogue.
+Other zones are not given copies of its optical evidence. Missing lens results
+remain blocked/null; measured/assumed/missing labels, generated-source limits,
+canonical metres/degrees and lens-identity invalidation remain #135's contract.
+No inferred projector specification, eye height or geometry/provenance upgrade
+is introduced.
 
-These change the selection model, so they belong to sign-off, not engineering:
+## Writes, history and failure
 
-- **D1, `149.ES.*.plan` / `keyboard-selection`: selecting a revisited zone.**
-  Entry has two stops (`stop-arrival`, `stop-return`). Does selecting the zone
-  select the first stop, every stop in that zone, or none, with the rail
-  listing both?
-- **D2, `149.ES.*.keyboard-selection`: keyboard scope.** Do arrow keys move the
-  selection along the rail (stop order) or between zones on the plan, and
-  which key moves a stop rather than the selection?
-- **D3, `149.ES.*.plan`: a zone with no stop.** Selecting a zone that no route
-  visits: is the rail selection cleared, or does the rail show "not on any
-  route"?
-- **D4, `149.ES.*.outside-venue`: which items the venue-exit warning selects.**
-  Selecting it: does it select the segment, or both stops it joins?
+Reorder calls the existing `reorderExperienceStops` and `useExperienceTools`
+write path. Paired `stopIds`/`zoneIds` move together; waypoint IDs, segment IDs,
+route points and scene objects stay unchanged. The rail announces saving only
+while the real write is pending and saved only after acknowledgment. Refusal
+keeps canonical order, selection and the server reason for an explicit retry.
+An intervening scene revision disables local planning history; a late response
+cannot overwrite a newer cached scene. Reload starts a new local history and
+reads the saved order. Existing take creation, immutable snapshots and restore
+remain authoritative; there is no new history store or D1 migration.
 
-Once the gates open and these are answered, #136 can reuse `reorderExperienceStops`
-(#185), `experienceOf` and the AV inspector (#179/#201) without new storage.
+## Fixture and verification
+
+The existing `tests/fixtures/experience/saved-preset.ts` is reused unchanged:
+Entry and Immersive room / Exit, route `route-journey`, stops `stop-arrival`,
+`stop-immersive`, `stop-return`, with the Entry revisit and the `across-notch`
+segment leaving the concave venue. Existing AV object fixtures provide explicit
+synthetic inputs, not a measured venue or equipment recommendation.
+
+| Requirement / design state | Regression coverage |
+| --- | --- |
+| Stop ↔ zone, revisits, unvisited and deleted selection | `journey-selection.test.ts`, `journey-workspace.test.tsx`; actual Plan ground picks in `experience-journey.spec.ts` |
+| Keyboard order, saving, focus and refusal | Workspace tests; real delayed write, native Alt+Up and existing planning Undo/Redo in browser |
+| Reload and unchanged IDs/takes/geometry | Browser reads actual local D1 operations, reopens, checks frozen take and restores its existing ID; existing preset Worker/browser suites retained |
+| AV context, explicit association, reverse selection and missing lens | Workspace/browser tests plus unchanged `av-inspector` suite |
+| Empty and stale-history protection | Existing preset/tools tests; rail empty guidance; take-restore browser case |
+| Selection without colour | Pressed state/text/check/pattern plus forced-colours capture at both widths |
+| axe 1440×900 and 390×844 | Every default whole-page axe rule, plus isolated workspace/AV-dialog scans; raw results/captures stay private |
+
+The reviewed #252/#253 work was merged into helper branches after their parent
+landed, so it is reused through a separate dependency landing on current main.
+That supplies the existing shell landmark correction and full-suite CI budget;
+this feature diff does not duplicate those implementations. Full-page default
+axe scans use no rule exclusions. The focused Experience Studio CI job runs
+the two new workflows for prompt diagnostics; the complete browser CI suite
+still runs and remains required. Both publish scalar diagnostics only.
+
+```sh
+npm run check
+npm run test:client -- client/src/components/experience client/src/components/studio/studio-states.test.tsx --maxWorkers=2
+npm run test:worker -- worker/test/experience-presets.test.ts worker/test/av-scene.test.ts worker/test/review-stops.test.ts --maxWorkers=2
+SCENOGRAPHIST_E2E_PORT=50620 npm run test:e2e -- tests/e2e/experience-journey.spec.ts tests/e2e/experience-presets.spec.ts tests/e2e/av-inspector.spec.ts --trace on
+```
+
+Production changes, merges and design approval belong to the owner. Synthetic
+Chromium/axe checks are not physical VoiceOver/TalkBack, pen or software-keyboard
+acceptance; device evidence remains #147. Rollback is the previous client build,
+retaining the already-merged nullable preset/AV registrations to read saved data.
+
+Whole-page default axe reproduced two pre-existing Studio semantics defects: an outliner heading-level skip and an unfocusable scrollable scene summary. The outliner receives a hidden parent h2 while retaining original h3 group names/assertions; the existing named summary becomes keyboard-focusable with visible focus. No visual layout or object hierarchy is changed.

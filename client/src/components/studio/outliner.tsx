@@ -119,6 +119,7 @@ export function Outliner({
       className="p-3 overflow-auto h-full font-mono text-xs"
     >
       {header}
+      <h2 className="sr-only">Scene objects</h2>
       <input
         ref={filterInput}
         type="search"
