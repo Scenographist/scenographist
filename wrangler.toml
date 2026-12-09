@@ -3,6 +3,9 @@ main = "worker/index.ts"
 compatibility_date = "2026-08-01"
 compatibility_flags = ["nodejs_compat"]
 
+[triggers]
+crons = ["17 * * * *"]
+
 # The Vite client build. Workers Static Assets serves these directly from the
 # edge; only requests that miss a static file reach the Worker (see run_worker_first).
 [assets]
@@ -129,6 +132,9 @@ workers_dev = false
 preview_urls = false
 routes = []
 
+[env.preview.triggers]
+crons = ["17 * * * *"]
+
 [env.preview.vars]
 ENVIRONMENT = "production"
 PUBLIC_ORIGIN = ""
@@ -213,6 +219,9 @@ account_id = "00000000000000000000000000000000"
 workers_dev = false
 preview_urls = false
 routes = []
+
+[env.production.triggers]
+crons = ["17 * * * *"]
 
 [env.production.vars]
 ENVIRONMENT = "production"

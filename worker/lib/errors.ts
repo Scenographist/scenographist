@@ -7,6 +7,7 @@
  * detail goes to the log.
  */
 import type { Context } from "hono";
+import { routeGroup } from "./telemetry-dimensions";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export class ApiError extends Error {
@@ -36,6 +37,13 @@ export const serviceUnavailable = (message: string) => new ApiError(503, message
 export const isJsonRpcPath = (pathname: string) =>
   pathname === "/api/mcp" || pathname.startsWith("/api/mcp/");
 
+/** JSON-RPC defines error.data as a server-defined extension point. */
+export function correlateRpcError<T extends object>(error: T, correlationId: string) {
+  const data: unknown = "data" in error ? error.data : undefined;
+  return {...error,data:{...(data && typeof data === "object" && !Array.isArray(data)
+    ? data : {...(data === undefined ? {} : {details:data})}),correlationId}};
+}
+
 /**
  * Terminal error handler. Known ApiErrors keep their status and message;
  * everything else becomes an opaque 500.
@@ -52,6 +60,6 @@ export function onError(err: Error, c: Context): Response {
     );
   }
 
-  console.error("Unhandled error:", correlationId ?? "-", err.stack || err.message);
+  console.error("Unhandled API error", {correlationId:correlationId ?? null,routeGroup:routeGroup(c.req.path)});
   return c.json({ error: "Internal server error", ...trace }, 500);
 }
