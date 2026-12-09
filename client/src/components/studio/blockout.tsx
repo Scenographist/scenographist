@@ -148,6 +148,7 @@ export function BlockoutWorkspace({
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const panelId = useId();
+  const objectToolsDetails = useRef<HTMLDetailsElement>(null);
   const plan = experienceOf(scene);
   const [journey, setJourney] = useState<JourneySelection>(noJourneySelection);
   const [avRequest, setAvRequest] = useState<{ key: number; returnFocus: HTMLElement | null }>();
@@ -169,6 +170,7 @@ export function BlockoutWorkspace({
     setJourney(selectJourneyStop(plan, stopId));
     void experience.save(reorderExperienceStops(plan, route.id, order));
   };
+  useEffect(() => { if (drawKind && objectToolsDetails.current) objectToolsDetails.current.open = true; }, [drawKind, !!plan]);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
   useEffect(()=>{if(experience.drawing)setDrawKind(null);},[experience.drawing]);
   const settings = blockoutSettings(scene);
@@ -197,6 +199,8 @@ export function BlockoutWorkspace({
           run: () => {cancelPlanning.current();setDrawKind((k) => (k === kind ? null : kind));},
         }),
       ),
+      registerShortcut({ id: "blockout-object-tools", label: "Blockout: open object drawing tools", key: "", enabled: () => !!objectToolsDetails.current,
+        run: () => { if (objectToolsDetails.current) { objectToolsDetails.current.open = true; requestAnimationFrame(() => objectToolsDetails.current?.querySelector('button')?.focus()); } } }),
       registerShortcut({
         id: "blockout-tool-none",
         label: "Blockout: stop drawing",
@@ -217,15 +221,7 @@ export function BlockoutWorkspace({
     transformLocked: settings.structureLocked,
     extras: planExtras,
   };
-  const empty = elementCount(scene.objects) === 0;
-  return (
-    // Always scrolls: content taller than this box (a wrapped footer at narrow
-    // widths, the experience panel) must not spill under the command rail,
-    // which floats over the padding the studio keeps below this area.
-    <div className="flex flex-col h-full overflow-y-auto">
-      {experience.panel}
-      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
-      <div className={`flex ${experience.active ? 'flex-none min-h-[220px] lg:flex-1' : 'flex-1 min-h-0'}`}>
+  const objectTools = (
         <div
           role="toolbar"
           aria-orientation="vertical"
@@ -267,14 +263,21 @@ export function BlockoutWorkspace({
             </Button>
           )}
         </div>
+  );
+  const empty = elementCount(scene.objects) === 0;
+  return (
+    // Always scrolls: content taller than this box (a wrapped footer at narrow
+    // widths, the experience panel) must not spill under the command rail,
+    // which floats over the padding the studio keeps below this area.
+    <div className="flex flex-col h-full overflow-y-auto">
+      {experience.panel}
+      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
+      <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'flex-1 min-h-0'}`}>
+        {!plan && objectTools}
         {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
-          <JourneyRail plan={plan} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
-            onRoute={id => setJourney({ ...noJourneySelection, routeId: id })}
-            onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
-            onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}
-            busy={experience.busy} blocked={experience.blocked} status={experience.status} error={experience.error} undo={experience.undo} redo={experience.redo} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <p role="status" data-testid="journey-selection" className="border-b px-3 py-2 text-xs font-mono">
+          <div className="flex min-w-0 flex-1 flex-col lg:order-last">
+            <p role="status" data-testid="journey-selection" className="line-clamp-2 break-words border-b px-3 py-2 text-xs font-mono">
+              {drawKind && `Drawing ${drawKind} · Escape returns to zone selection. `}
               {selectedJourney.stopId ? `Stop ${plan.routes.find(r => r.id === selectedJourney.routeId)!.stopIds.indexOf(selectedJourney.stopId) + 1} · ` : ''}
               {selectedJourney.zoneId ? `${plan.zones.find(z => z.id === selectedJourney.zoneId)?.name} selected · dashed outline and diagonals` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : 'Plan · select a zone or a numbered stop'}
             </p>
@@ -284,6 +287,11 @@ export function BlockoutWorkspace({
                 onDraw={draw => { onDismissRefused?.(); onEdit([drawToOp(scene, draw)]); }} />
             </div>
           </div>
+          <JourneyRail plan={plan} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
+            onRoute={id => setJourney({ ...noJourneySelection, routeId: id })}
+            onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
+            onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}
+            busy={experience.busy} blocked={experience.blocked} status={experience.status} error={experience.error} undo={experience.undo} redo={experience.redo} />
         </div> : <ResizablePanelGroup direction="horizontal" className="flex-1">
           <ResizablePanel id={`${panelId}-plan`} defaultSize={50} minSize={20}>
             <div className="relative h-full">
@@ -363,6 +371,10 @@ export function BlockoutWorkspace({
           </ResizablePanel>
         </ResizablePanelGroup>}
       </div>
+      {plan && <details ref={objectToolsDetails} className="shrink-0 border-t px-3 py-2 text-xs font-mono">
+        <summary className="cursor-pointer focus-visible:outline focus-visible:outline-2">Object drawing tools{drawKind && ` · ${drawKind}`}</summary>
+        <div className="max-h-64 overflow-y-auto">{objectTools}</div>
+      </details>}
       <BlockoutFooter
         scene={scene}
         disabled={disabled}

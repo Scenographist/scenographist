@@ -40,6 +40,24 @@ for (const width of [1440,390]) test(`linked journey selection, keyboard order, 
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`/studio/${initial.id}`);await expect(page.getByTestId('journey-rail')).toBeVisible();
   await expect.poll(()=>order(page)).toEqual(plan.routes[0].stopIds);
+  const initialCanvas=page.getByLabel('Scene viewport',{exact:true}).first().locator('canvas');
+  await expect(page.getByRole('button',{name:/^Expand dock/})).toBeVisible();
+  await page.evaluate(async()=>{await document.fonts.ready;await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));});
+  const visiblePlan=await initialCanvas.evaluate(canvas=>{
+    let top=Math.max(0,canvas.getBoundingClientRect().top),bottom=Math.min(innerHeight,canvas.getBoundingClientRect().bottom);
+    for(let parent=canvas.parentElement;parent;parent=parent.parentElement){
+      if(/auto|scroll|hidden|clip/.test(getComputedStyle(parent).overflowY)){const rect=parent.getBoundingClientRect();top=Math.max(top,rect.top);bottom=Math.min(bottom,rect.bottom);}
+    }
+    return Math.max(0,bottom-top);
+  });
+  expect(visiblePlan,'Plan must be visible before scrolling or selecting a stop').toBeGreaterThanOrEqual(200);
+  const presentationRevision=(await read()).revision;
+  await page.getByRole('button',{name:/^Blockout/}).focus();await page.keyboard.press('`');
+  await expect(page.getByRole('region',{name:'Scene dock contents',exact:true})).toBeVisible();
+  await page.keyboard.press('`');await expect(page.getByRole('region',{name:'Scene dock contents',exact:true})).toHaveCount(0);
+  expect((await read()).revision).toBe(presentationRevision);
+  await activate(page,'stop-arrival');await page.keyboard.press('ArrowRight');await expect(stop(page,'stop-immersive')).toHaveAttribute('aria-pressed','true');
+  await page.keyboard.press('End');await expect(stop(page,'stop-return')).toHaveAttribute('aria-pressed','true');
   await activate(page,'stop-return');await expect(page.getByTestId('journey-selection')).toContainText('Stop 3 · Entry selected');
   await expect(stop(page,'stop-return')).toContainText('Selected');
   // Native rendered Plan ground picking, not a synthetic DOM callback.

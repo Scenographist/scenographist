@@ -10,8 +10,12 @@ not published with this document.
 
 An opted-in Experience/Exhibition plan opens a plan-first Blockout workspace:
 numbered journey rail, native orthographic Plan and the existing AV inspector.
-Desktop places the rail beside the Plan; phone stacks it above the Plan with a
-scrollable stop list. The Plan retains at least 300 CSS px. Scenes without the
+Desktop places the rail beside the Plan; phone starts with the Plan and a
+compact horizontal stop rail below it. Object drawing tools remain available in
+a secondary disclosure and through their existing keyboard commands. The
+secondary dock starts collapsed for untouched preset workspaces; explicit dock
+choices and the legacy non-preset default are preserved. The Plan retains at least 300 CSS px, with at least 200 px actually visible
+through all scrolling/clipping ancestors before the user scrolls. Scenes without the
 preset retain the existing Plan/perspective layout. The existing discipline,
 scene, take, object, waypoint, segment and stop identities are unchanged.
 
@@ -31,7 +35,7 @@ assignment; the corresponding artboard decisions remain reviewable:
   exact visit. Otherwise choose the first matching visit on the active route,
   falling back to the first route visiting the zone. No group selection of all
   revisits, and no array-index identity.
-- **D2 — keyboard:** Tab reaches native controls; Up/Down and Home/End on a stop
+- **D2 — keyboard:** Tab reaches native controls; Arrow keys and Home/End on a stop
   move focus and selection. Alt+Up/Down moves that exact visit; named move
   buttons provide the same action. These are local sortable-widget keys, not
   global letter bindings. Selection/move/undo/redo/AV actions also use the
