@@ -41,8 +41,8 @@ const sections = () => ({
   }),
   queue: ok({
     workloads: [
-      { workload: "generation", queued: 7, running: 2, oldestQueuedSeconds: 185, failedLast24h: 4, succeededLast24h: 312, retriedLast24h: 3, awaitingRetry: 1 },
-      { workload: "export", queued: 0, running: 0, oldestQueuedSeconds: null, failedLast24h: 0, succeededLast24h: 28, retriedLast24h: null, awaitingRetry: null },
+      { workload: "generation", queued: 7, running: 2, oldestQueuedSeconds: 185, failedLast24h: 4, succeededLast24h: 312, interruptedLast24h: 1, cancelledLast24h: 2, blockedLast24h: 0, retriedLast24h: 3, awaitingRetry: 1 },
+      { workload: "export", queued: 0, running: 0, oldestQueuedSeconds: null, failedLast24h: 0, succeededLast24h: 28, interruptedLast24h: null, cancelledLast24h: 3, blockedLast24h: null, retriedLast24h: null, awaitingRetry: null },
     ],
   }),
   providers: ok({
@@ -57,6 +57,7 @@ const sections = () => ({
   exports: ok({
     failedLast24h: 2,
     succeededLast24h: 28,
+    cancelledLast24h: 3,
     queued: 1,
     oldestQueuedSeconds: 42,
     recentFailures: [{ packageId: "pkg-777", kind: "ifc", at: "2026-12-08T08:15:00.000Z" }],
@@ -81,7 +82,7 @@ const sections = () => ({
 });
 type Sections = ReturnType<typeof sections>;
 const overview = (over: Partial<Record<keyof Sections, unknown>> = {}) =>
-  Response.json({ contractVersion: 2, generatedAt: ago(), sections: { ...sections(), ...over } }, { headers: { "x-correlation-id": "corr-overview" } });
+  Response.json({ contractVersion: 3, generatedAt: ago(), sections: { ...sections(), ...over } }, { headers: { "x-correlation-id": "corr-overview" } });
 const unavailable = (reason: string) => ({ status: "unavailable", asOf: ago(), reason });
 
 let adminCalls: string[] = [];
@@ -288,17 +289,20 @@ describe("overview", () => {
 
     const queue = within(await card("queue")).getByRole("table", { name: "Queue workloads" });
     expect(within(queue).getAllByRole("columnheader").map(text)).toEqual([
-      "Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h", "Retried, 24 h", "Awaiting retry",
+      "Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h",
+      "Interrupted, 24 h", "Cancelled, 24 h", "Blocked, 24 h", "Retried, 24 h", "Awaiting retry",
     ]);
-    expect(text(within(queue).getAllByRole("row")[1])).toBe("generation723 min 5 s431231");
+    expect(text(within(queue).getAllByRole("row")[1])).toBe("generation723 min 5 s431212031");
     // A null is said in words, a real zero stays a zero.
-    expect(text(within(queue).getAllByRole("row")[2])).toBe("export00nothing queued028not recordednot recorded");
+    expect(text(within(queue).getAllByRole("row")[2])).toBe("export00nothing queued028not tracked3not trackednot recordednot recorded");
     expect(text(await card("usage"))).toContain("Credits spent, 24 h940 credits");
     expect(text(await card("usage"))).toContain("Studio plan70 users");
     expect(text(await card("storage"))).toContain("D1 databasereachable");
     expect(text(await card("storage"))).toContain("D1 database latency12 ms");
     expect(text(await card("storage"))).toContain("R2 storage latencynot measured");
     expect(text(await card("exports"))).toContain("Oldest queued42 s");
+    // Owner-cancelled packages are their own figure, not failures (contract v3).
+    expect(text(await card("exports"))).toContain("Cancelled3 in 24 h");
     expect(text(await card("auth"))).toContain("Failed sign-ins6 in 24 h");
     expect(text(await card("connectors"))).toContain("MCP errorsnot measured");
     expect(text(await card("providers"))).toContain("sam3dnot configured");
@@ -439,10 +443,10 @@ describe("overview", () => {
   });
 
   it("says which contract version the server sent when it is newer than the console", async () => {
-    serve(() => Response.json({ contractVersion: 3, generatedAt: ago(), sections: sections() }));
+    serve(() => Response.json({ contractVersion: 4, generatedAt: ago(), sections: sections() }));
     open("/admin");
     await card("api");
-    expect(text(screen.getByTestId("admin-contract-notice"))).toContain("contract version 3");
+    expect(text(screen.getByTestId("admin-contract-notice"))).toContain("contract version 4");
     cleanup();
     queryClient.clear();
     serve(() => overview());
