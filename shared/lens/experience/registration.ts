@@ -1,5 +1,7 @@
 import { registerSceneRule, registerSceneSetting } from '../../scene';
 import { EXPERIENCE_KEY, savedExperienceSchema, validateSavedExperience } from './saved';
+import { AV_KEY, savedAvSchema } from './av-scene';
+registerSceneSetting(AV_KEY, savedAvSchema.nullable());
 registerSceneSetting(EXPERIENCE_KEY, savedExperienceSchema.nullable());
 registerSceneRule(EXPERIENCE_KEY, scene => {
     const value = scene.settings[EXPERIENCE_KEY];
