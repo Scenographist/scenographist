@@ -760,6 +760,71 @@ describe("admin hardening", () => {
         reason,
       ).not.toBe(400);
   });
+
+  it("refuses reasons carrying storage keys, tokens or signed URLs, and redacts them on readback", async () => {
+    const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
+    const second = await googleSessionFor(await registerUser("second@example.test"), "sub-second");
+    // Synthetic values in the codebase's real key layouts (worker/routes/exports.ts,
+    // worker/routes/assets.ts, worker/durable/GenerationJob.ts).
+    const refused: [string, RegExp][] = [
+      [`see users/${second.id}/models/job-1a2b3c4d.glb`, /storage key or file path/],
+      [`package users/${second.id}/exports/pkg-0001/`, /storage key or file path/],
+      ["broken exports/pkg-0001/manifest.json", /storage key or file path/],
+      ["layout at /tmp/job-77/layout.json", /storage key or file path/],
+      ["scenes/scene-1234/graph.json was wrong", /storage key or file path/],
+      ["leaked Bearer sgt_AbCdEf0123456789ghIJkl", /token, session value or secret/],
+      ["token sgt_ZyXwVu9876543210tsRQpo", /token, session value or secret/],
+      ["session=6f1d2c3b4a59687766554433", /token, session value or secret/],
+      ["hash 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", /token, session value or secret/],
+      ["key Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZg", /token, session value or secret/],
+      ["https://files.example.test/obj?X-Amz-Signature=abc123", /URL with a query string/],
+    ];
+    for (const [reason, message] of refused) {
+      const res = await requestAs(admin, "/api/admin/grants", json("POST", { userId: second.id, reason }));
+      expect(res.status, reason).toBe(400);
+      expect(((await res.json()) as { error: string }).error, reason).toMatch(message);
+      const revoke = await requestAs(admin, `/api/admin/grants/${admin.id}/revoke`, json("POST", { reason }));
+      expect(revoke.status, reason).toBe(400);
+    }
+    expect(await count("SELECT COUNT(*) AS n FROM admin_grants")).toBe(1);
+    expect(await auditRows()).toBe(0);
+
+    // Plain prose, user ids, dates, doc paths and "@handles" are accepted.
+    for (const reason of [
+      "paged @oncall",
+      `cover for ${admin.id} during rotation 2026-12-09`,
+      "per docs/super-admin.md recovery section",
+      "Ticket-OPS-2026-12-09-rotation",
+    ]) {
+      const res = await requestAs(admin, "/api/admin/grants", json("POST", { userId: second.id, reason }));
+      expect(res.status, reason).toBe(201);
+      expect(((await res.json()) as { grant: { reason: string } }).grant.reason).toBe(reason);
+      expect((await requestAs(admin, `/api/admin/grants/${second.id}/revoke`, json("POST", { reason }))).status).toBe(200);
+    }
+
+    // Rows written before the check, or by the recovery SQL, are redacted on the way out.
+    const legacy = `legacy users/${second.id}/models/job-9.glb for ops@example.test via https://x.example.test/a?sig=1`;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
+         VALUES ('legacy-grant', ?, 'sub-second', ?, ?, ?)`,
+      ).bind(second.id, admin.id, new Date().toISOString(), legacy),
+      env.DB.prepare(
+        `INSERT INTO admin_audit (id, at, actor_user_id, action, target, reason, outcome)
+         VALUES ('legacy-audit', ?, ?, 'admin.grant', ?, ?, 'success')`,
+      ).bind(new Date().toISOString(), admin.id, second.id, legacy),
+    ]);
+    const grants = (await (await requestAs(admin, "/api/admin/grants")).json()) as { grants: { reason: string }[] };
+    const audit = (await (await requestAs(admin, "/api/admin/audit")).json()) as { entries: { id: string; reason: string }[] };
+    const redacted = "legacy [redacted] for [redacted] via [redacted]";
+    expect(grants.grants.find((g) => g.reason.startsWith("legacy"))!.reason).toBe(redacted);
+    expect(audit.entries.find((e) => e.id === "legacy-audit")!.reason).toBe(redacted);
+    for (const text of [JSON.stringify(grants), JSON.stringify(audit)]) {
+      expect(text).not.toContain("models/job-9.glb");
+      expect(text).not.toContain("ops@example.test");
+      expect(text).not.toContain("sig=1");
+    }
+  });
 });
 
 describe("Google sign-in linking", () => {
@@ -795,10 +860,11 @@ describe("Google sign-in linking", () => {
  * ------------------------------------------------------------------------ */
 
 type Overview = {
+  contractVersion: number;
   generatedAt: string;
   sections: Record<
     "api" | "queue" | "providers" | "usage" | "storage" | "exports" | "auth" | "connectors",
-    { status: string; asOf: string; reason: string | null; data?: any }
+    { status: string; asOf: string; sourceAsOf: string | null; reason: string | null; data?: any }
   >;
 };
 const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors"];
@@ -905,6 +971,16 @@ async function seedPlatform(now: number, admin: TestUser) {
     job("job-failed-tripo", "failed", "tripo", 5, iso(3 * HOUR), iso(3 * HOUR)),
     job("job-failed-old", "failed", "worldlabs", 124, iso(2 * DAY), iso(2 * DAY)),
     job("job-ok-ancient", "succeeded", "meshy", 30, iso(40 * DAY), iso(40 * DAY)),
+  ]);
+  // Retry chains (migration 0012): the fresh queued job is a retry of the
+  // failed tripo job (still awaiting its run); the succeeded meshy job is a
+  // retry of the old worldlabs failure; the ancient one retried long ago.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE generation_jobs SET retry_of = 'job-failed-tripo' WHERE id = 'job-queued-fresh'"),
+    env.DB.prepare("UPDATE generation_jobs SET superseded_by = 'job-queued-fresh' WHERE id = 'job-failed-tripo'"),
+    env.DB.prepare("UPDATE generation_jobs SET retry_of = 'job-failed-old' WHERE id = 'job-ok-meshy'"),
+    env.DB.prepare("UPDATE generation_jobs SET superseded_by = 'job-ok-meshy' WHERE id = 'job-failed-old'"),
+    env.DB.prepare("UPDATE generation_jobs SET retry_of = 'job-long-gone' WHERE id = 'job-ok-ancient'"),
   ]);
 
   const exported = (id: string, kind: string, status: string, createdAt: string, updatedAt: string) =>
@@ -1048,9 +1124,24 @@ describe("operations overview", () => {
     } as TestEnv;
     const overview = await overviewWith(admin, configured);
     const s = overview.sections;
+    expect(overview.contractVersion).toBe(2);
     expect(overview.generatedAt).toBe(new Date(now).toISOString());
     expect(Object.keys(s).sort()).toEqual([...SECTION_NAMES].sort());
     for (const name of SECTION_NAMES) expect(s[name as keyof typeof s].asOf).toBe(new Date(now).toISOString());
+    // sourceAsOf: the newest timestamp in each section's own data, not query time.
+    const second = (agoMs: number) => new Date(Math.floor((now - agoMs) / 1000) * 1000).toISOString();
+    const minuteStart = (agoMs: number) => `${new Date(now - agoMs).toISOString().slice(0, 16)}:00.000Z`;
+    expect(s.api.sourceAsOf).toBe(minuteStart(5 * MINUTE));
+    expect(s.auth.sourceAsOf).toBe(minuteStart(HOUR));
+    // The queued retry and the running export were both last touched a minute ago.
+    expect(s.queue.sourceAsOf).toBe(second(MINUTE));
+    expect(s.exports.sourceAsOf).toBe(second(MINUTE));
+    expect(s.providers.sourceAsOf).toBe(second(MINUTE));
+    expect(s.storage.sourceAsOf).toBe(new Date(now).toISOString());
+    // Rows written during setup (registration, token creation) carry the
+    // database clock, so these two are checked to the second's neighbourhood.
+    for (const name of ["usage", "connectors"] as const)
+      expect(Math.abs(Date.parse(s[name].sourceAsOf!) - now), name).toBeLessThan(10_000);
 
     expect(s.api.status).toBe("degraded");
     expect(s.api.reason).toMatch(/3 server error/);
@@ -1077,25 +1168,38 @@ describe("operations overview", () => {
     expect(s.queue.status).toBe("degraded");
     expect(s.queue.data).toEqual({
       workloads: [
-        { workload: "generation", queued: 2, running: 1, oldestQueuedSeconds: 1200, failedLast24h: 1, succeededLast24h: 2 },
-        { workload: "export", queued: 1, running: 1, oldestQueuedSeconds: 900, failedLast24h: 1, succeededLast24h: 1 },
+        // Retries: two continuations created in the day (the queued one and the
+        // succeeded meshy job), one of them still queued; the 40-day-old one
+        // is outside the window.
+        { workload: "generation", queued: 2, running: 1, oldestQueuedSeconds: 1200, failedLast24h: 1, succeededLast24h: 2, retriedLast24h: 2, awaitingRetry: 1 },
+        // Export retries are queue-message retries, not recorded in D1: null, not 0.
+        { workload: "export", queued: 1, running: 1, oldestQueuedSeconds: 900, failedLast24h: 1, succeededLast24h: 1, retriedLast24h: null, awaitingRetry: null },
       ],
     });
 
     expect(s.providers.status).toBe("degraded");
     const byId = Object.fromEntries((s.providers.data.providers as any[]).map((p) => [p.id, p]));
     expect(Object.keys(byId).sort()).toEqual(["meshy", "sam3d", "tripo", "workersai", "workersai-vision", "worldlabs"]);
-    expect(byId.meshy).toEqual({ id: "meshy", configured: true, reason: null, failedLast24h: 0, succeededLast24h: 1 });
-    expect(byId.tripo).toEqual({ id: "tripo", configured: true, reason: null, failedLast24h: 1, succeededLast24h: 1 });
-    // Its secret is absent: reported as not configured, not as healthy or zeroed away.
+    expect(byId.meshy).toEqual({ id: "meshy", status: "ok", configured: true, reason: null, failedLast24h: 0, succeededLast24h: 1 });
+    expect(byId.tripo).toEqual({ id: "tripo", status: "ok", configured: true, reason: null, failedLast24h: 1, succeededLast24h: 1 });
+    // Its secret is absent: its own status is unavailable, with the reason and
+    // no outcome counts at all (null, not 0), so it cannot read as a healthy idle provider.
     expect(byId.worldlabs).toEqual({
       id: "worldlabs",
+      status: "unavailable",
       configured: false,
       reason: "not configured",
-      failedLast24h: 0,
-      succeededLast24h: 0,
+      failedLast24h: null,
+      succeededLast24h: null,
     });
-    expect(byId.sam3d).toMatchObject({ configured: false, reason: "not configured" });
+    expect(byId.sam3d).toEqual({
+      id: "sam3d",
+      status: "unavailable",
+      configured: false,
+      reason: "not configured",
+      failedLast24h: null,
+      succeededLast24h: null,
+    });
 
     expect(s.usage).toMatchObject({ status: "ok", reason: null });
     expect(s.usage.data).toEqual({
@@ -1231,8 +1335,16 @@ describe("operations overview", () => {
       token("tok-in-24h", inside(DAY)),
       token("tok-out-24h", outside(DAY)),
     ]);
+    // Retries count by the continuation's creation: just inside the day
+    // counts, just outside does not; the queued one is also awaiting its run.
+    await env.DB.batch([
+      env.DB.prepare("UPDATE generation_jobs SET retry_of = 'j-finished-out-24h' WHERE id = 'j-created-in-24h'"),
+      env.DB.prepare("UPDATE generation_jobs SET retry_of = 'j-out-30d' WHERE id = 'j-created-before-finished-in'"),
+      env.DB.prepare("UPDATE generation_jobs SET retry_of = 'j-in-30d' WHERE id = 'j-queued-12m'"),
+    ]);
 
-    const s = (await overviewWith(admin)).sections;
+    const configured = { ...env, MESHY_API_KEY: "boundary-key", TRIPO_API_KEY: "boundary-key" } as TestEnv;
+    const s = (await overviewWith(admin, configured)).sections;
 
     expect(s.api.data).toMatchObject({ requests: 3, errors5xx: 0 });
     expect(s.api.data.recentErrors.map((e: { correlationId: string }) => e.correlationId)).toEqual(["err-in-24h"]);
@@ -1241,14 +1353,15 @@ describe("operations overview", () => {
     expect(s.queue.status).toBe("degraded");
     expect(s.queue.reason).toBe("oldest queued generation work has waited over 10 minutes");
     expect(s.queue.data.workloads).toEqual([
-      { workload: "generation", queued: 1, running: 0, oldestQueuedSeconds: 720, failedLast24h: 0, succeededLast24h: 2 },
-      { workload: "export", queued: 1, running: 0, oldestQueuedSeconds: 600, failedLast24h: 1, succeededLast24h: 0 },
+      { workload: "generation", queued: 1, running: 0, oldestQueuedSeconds: 720, failedLast24h: 0, succeededLast24h: 2, retriedLast24h: 2, awaitingRetry: 1 },
+      { workload: "export", queued: 1, running: 0, oldestQueuedSeconds: 600, failedLast24h: 1, succeededLast24h: 0, retriedLast24h: null, awaitingRetry: null },
     ]);
 
     const byId = Object.fromEntries((s.providers.data.providers as any[]).map((p) => [p.id, p]));
     expect(byId.meshy).toMatchObject({ failedLast24h: 0, succeededLast24h: 2 });
-    expect(byId.tripo).toMatchObject({ failedLast24h: 0, succeededLast24h: 0 });
-    expect(byId.worldlabs).toMatchObject({ failedLast24h: 0, succeededLast24h: 0 });
+    expect(byId.tripo).toMatchObject({ status: "ok", failedLast24h: 0, succeededLast24h: 0 });
+    // Its secret is not set: no counts, whatever the jobs say.
+    expect(byId.worldlabs).toMatchObject({ status: "unavailable", failedLast24h: null, succeededLast24h: null });
 
     expect(s.usage.data).toMatchObject({
       newUsers7d: 1,
@@ -1311,6 +1424,7 @@ describe("operations overview", () => {
     expect(empty.api).toEqual({
       status: "unavailable",
       asOf: new Date(now).toISOString(),
+      sourceAsOf: null,
       reason: "no request telemetry recorded yet",
     });
     expect(empty.auth).toMatchObject({ status: "unavailable", reason: "no sign-in telemetry recorded yet" });
@@ -1318,6 +1432,44 @@ describe("operations overview", () => {
     expect(empty.connectors.data.mcpErrorsLast24h).toBeNull();
     expect(empty.usage.data.users).toBe(3);
     expect(empty.queue.data.workloads).toHaveLength(2);
+  });
+
+  it("tells stale collection from a measured zero: no rollup inside the window reads degraded with null figures", async () => {
+    // Telemetry is on, but the newest rollup is two hours old.
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM request_rollups"),
+      env.DB.prepare(
+        "INSERT INTO request_rollups (minute, route, status_class, count, total_ms, max_ms) VALUES (?, '/api/projects', '2xx', 4, 40, 10)",
+      ).bind(new Date(now - 2 * HOUR).toISOString().slice(0, 16)),
+    ]);
+    const api = (await overviewWith(admin)).sections.api;
+    expect(api.status).toBe("degraded");
+    expect(api.reason).toBe("no telemetry in the last 60 minutes");
+    expect(api.asOf).toBe(new Date(now).toISOString());
+    expect(api.sourceAsOf).toBe(`${new Date(now - 2 * HOUR).toISOString().slice(0, 16)}:00.000Z`);
+    expect(api.data).toMatchObject({
+      windowMinutes: 60,
+      requests: null,
+      errors5xx: null,
+      errors4xx: null,
+      p50Ms: null,
+      maxMs: null,
+      byRoute: null,
+    });
+    // The 24-hour error sample is its own source and still loads.
+    expect(api.data.recentErrors.map((e: { correlationId: string }) => e.correlationId)).toContain("corr-job");
+
+    // A rollup inside the window makes a zero a measurement again.
+    await env.DB.prepare(
+      "INSERT INTO request_rollups (minute, route, status_class, count, total_ms, max_ms) VALUES (?, '/api/projects', '4xx', 1, 5, 5)",
+    )
+      .bind(new Date(now - 30 * MINUTE).toISOString().slice(0, 16))
+      .run();
+    const fresh = (await overviewWith(admin)).sections.api;
+    expect(fresh).toMatchObject({ status: "ok", reason: null });
+    // (The first overview request above is itself counted, as a 2xx.)
+    expect(fresh.data).toMatchObject({ errors5xx: 0, errors4xx: 1 });
+    expect(fresh.data.requests).toBeGreaterThanOrEqual(1);
   });
 
   it("isolates a failing source to its own sections", async () => {

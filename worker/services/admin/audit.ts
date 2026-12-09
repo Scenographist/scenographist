@@ -5,6 +5,7 @@
  */
 import type { Env } from "../../env";
 import { secureId, now } from "../../lib/ids";
+import { redactPrivate } from "../../../shared/admin";
 
 export type AuditAction =
   | "admin.bootstrap"
@@ -129,8 +130,10 @@ export async function listAudit(env: Env, filters: AuditFilters) {
       at: r.at,
       actorUserId: r.actor_user_id,
       action: r.action,
-      target: r.target,
-      reason: r.reason,
+      // Defense in depth: rows written before the input check, or by the
+      // manual recovery SQL, are redacted on the way out (shared/admin.ts).
+      target: redactPrivate(r.target),
+      reason: redactPrivate(r.reason),
       outcome: r.outcome,
       correlationId: r.correlation_id,
     })),

@@ -41,15 +41,15 @@ const sections = () => ({
   }),
   queue: ok({
     workloads: [
-      { workload: "generation", queued: 7, running: 2, oldestQueuedSeconds: 185, failedLast24h: 4, succeededLast24h: 312 },
-      { workload: "export", queued: 0, running: 0, oldestQueuedSeconds: null, failedLast24h: 0, succeededLast24h: 28 },
+      { workload: "generation", queued: 7, running: 2, oldestQueuedSeconds: 185, failedLast24h: 4, succeededLast24h: 312, retriedLast24h: 3, awaitingRetry: 1 },
+      { workload: "export", queued: 0, running: 0, oldestQueuedSeconds: null, failedLast24h: 0, succeededLast24h: 28, retriedLast24h: null, awaitingRetry: null },
     ],
   }),
   providers: ok({
     providers: [
-      { id: "meshy", configured: true, reason: null, failedLast24h: 1, succeededLast24h: 120 },
+      { id: "meshy", status: "ok", configured: true, reason: null, failedLast24h: 1, succeededLast24h: 120 },
       // An address must never reach the screen, whatever a field carries.
-      { id: "sam3d", configured: false, reason: "API key missing; ask ops-contact@example.test", failedLast24h: 0, succeededLast24h: 0 },
+      { id: "sam3d", status: "unavailable", configured: false, reason: "API key missing; ask ops-contact@example.test", failedLast24h: null, succeededLast24h: null },
     ],
   }),
   usage: ok({ users: 512, newUsers7d: 19, scenes: 2048, jobsLast24h: 316, creditsLast24h: 940, creditsLast30d: 21500, tiers: { concept: 430, studio: 70, production: 12 } }),
@@ -66,7 +66,7 @@ const sections = () => ({
 });
 type Sections = ReturnType<typeof sections>;
 const overview = (over: Partial<Record<keyof Sections, unknown>> = {}) =>
-  Response.json({ generatedAt: ago(), sections: { ...sections(), ...over } }, { headers: { "x-correlation-id": "corr-overview" } });
+  Response.json({ contractVersion: 2, generatedAt: ago(), sections: { ...sections(), ...over } }, { headers: { "x-correlation-id": "corr-overview" } });
 const unavailable = (reason: string) => ({ status: "unavailable", asOf: ago(), reason });
 
 let adminCalls: string[] = [];
@@ -225,9 +225,12 @@ describe("overview", () => {
     expect(region.getAttribute("tabindex")).toBe("0");
 
     const queue = within(await card("queue")).getByRole("table", { name: "Queue workloads" });
-    expect(text(within(queue).getAllByRole("row")[1])).toBe("generation723 min 5 s4312");
+    expect(within(queue).getAllByRole("columnheader").map(text)).toEqual([
+      "Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h", "Retried, 24 h", "Awaiting retry",
+    ]);
+    expect(text(within(queue).getAllByRole("row")[1])).toBe("generation723 min 5 s431231");
     // A null is said in words, a real zero stays a zero.
-    expect(text(within(queue).getAllByRole("row")[2])).toBe("export00nothing queued028");
+    expect(text(within(queue).getAllByRole("row")[2])).toBe("export00nothing queued028not recordednot recorded");
     expect(text(await card("usage"))).toContain("Credits spent, 24 h940 credits");
     expect(text(await card("usage"))).toContain("Studio plan70 users");
     expect(text(await card("storage"))).toContain("D1 databasereachable");
@@ -272,14 +275,81 @@ describe("overview", () => {
     const table = within(await card("providers")).getByRole("table", { name: "Provider configuration" });
     const rows = within(table).getAllByRole("row");
     const configured = rows.find((r) => text(r).startsWith("meshy"))!;
-    expect(text(configured)).toBe("meshyconfigurednone1120");
+    expect(text(configured)).toBe("meshyconfiguredoknone1120");
     const unconfigured = rows.find((r) => text(r).startsWith("sam3d"))!;
     const cells = within(unconfigured).getAllByRole("cell").map(text);
     expect(cells[1]).toBe("not configured");
-    expect(cells[3]).toBe("not configured");
+    expect(cells[2]).toBe("unavailable");
     expect(cells[4]).toBe("not configured");
+    expect(cells[5]).toBe("not configured");
     // No figure at all past the provider id (whose own name carries a digit).
     expect(cells.slice(1).join(" ")).not.toMatch(/\d/);
+  });
+
+  it("shows each provider's own status, and unavailable for an unconfigured one from an older server", async () => {
+    serve(() =>
+      overview({
+        providers: ok({
+          providers: [
+            { id: "meshy", status: "degraded", configured: true, reason: "failed more jobs than it completed in the last 24 hours", failedLast24h: 9, succeededLast24h: 2 },
+            { id: "tripo", status: "ok", configured: true, reason: null, failedLast24h: 0, succeededLast24h: 0 },
+            // Contract v1: no per-provider status and zero counts.
+            { id: "worldlabs", configured: false, reason: "not configured", failedLast24h: 0, succeededLast24h: 0 },
+          ],
+        }),
+      }),
+    );
+    open("/admin");
+    const table = within(await card("providers")).getByRole("table", { name: "Provider configuration" });
+    expect(within(table).getAllByRole("columnheader").map(text)).toEqual(["Provider", "Configured", "Status", "Note", "Failed, 24 h", "Succeeded, 24 h"]);
+    const statuses = within(table).getAllByTestId("provider-status").map((el) => [text(el), el.getAttribute("data-status")]);
+    expect(statuses).toEqual([
+      ["degraded", "degraded"],
+      ["ok", "ok"],
+      ["unavailable", "unavailable"],
+    ]);
+    const worldlabs = within(table).getAllByRole("row").find((r) => text(r).startsWith("worldlabs"))!;
+    // The v1 zeros are not shown as counts.
+    expect(within(worldlabs).getAllByRole("cell").map(text).slice(4)).toEqual(["not configured", "not configured"]);
+    // A configured idle provider keeps its measured zeros.
+    expect(text(within(table).getAllByRole("row").find((r) => text(r).startsWith("tripo"))!)).toBe("tripoconfiguredoknone00");
+  });
+
+  it("shows stale API collection as not measured, not as zero", async () => {
+    serve(() =>
+      overview({
+        api: {
+          status: "degraded",
+          asOf: ago(),
+          sourceAsOf: ago(2 * 60 * 60_000 + 60_000),
+          reason: "no telemetry in the last 60 minutes",
+          data: { windowMinutes: 60, requests: null, errors5xx: null, errors4xx: null, p50Ms: null, maxMs: null, byRoute: null, recentErrors: [] },
+        },
+      }),
+    );
+    open("/admin");
+    const api = await card("api");
+    expect(text(within(api).getByTestId("section-status"))).toBe("degraded");
+    expect(text(within(api).getByTestId("section-reason"))).toBe("Reason: no telemetry in the last 60 minutes");
+    expect(text(within(api).getByTestId("section-source"))).toMatch(/^ · newest data 2 h ago \(/);
+    expect(text(api)).toContain("Requestsnot measured");
+    expect(text(api)).toContain("5xx errorsnot measured");
+    expect(text(api)).toContain("4xx errorsnot measured");
+    expect(text(api)).toContain("Requests by route: not reported.");
+    expect(text(api)).not.toContain("No requests in the last 60 min.");
+  });
+
+  it("says which contract version the server sent when it is newer than the console", async () => {
+    serve(() => Response.json({ contractVersion: 3, generatedAt: ago(), sections: sections() }));
+    open("/admin");
+    await card("api");
+    expect(text(screen.getByTestId("admin-contract-notice"))).toContain("contract version 3");
+    cleanup();
+    queryClient.clear();
+    serve(() => overview());
+    open("/admin");
+    await card("api");
+    expect(screen.queryByTestId("admin-contract-notice")).toBeNull();
   });
 
   it("never renders an address, even when a field carries one", async () => {
@@ -290,6 +360,9 @@ describe("overview", () => {
     expect(text(screen.getByTestId("admin-page"))).not.toContain("@");
     expect(safeText("mail a.b+c@example.test now")).toBe("mail [withheld] now");
     expect(safeText("GET /api/users/:id")).toBe("GET /api/users/:id");
+    // The server's private-shape detector applies on screen too.
+    expect(safeText("see users/u-1/models/job-1.glb and https://x.example.test/a?sig=1")).toBe("see [redacted] and [redacted]");
+    expect(safeText("paged @oncall")).toBe("paged @oncall");
   });
 
   it("partially unavailable: the section shows its reason and no figures, the others keep theirs", async () => {

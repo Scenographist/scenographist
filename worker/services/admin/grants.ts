@@ -12,6 +12,7 @@ import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
 import { conditionalAuditStatement, writeAudit } from "./audit";
+import { redactPrivate } from "../../../shared/admin";
 
 /**
  * True only when all of these hold, evaluated on every request so a
@@ -109,7 +110,8 @@ const toGrant = (r: GrantRow) => ({
   grantedBy: r.granted_by,
   revokedAt: r.revoked_at,
   revokedBy: r.revoked_by,
-  reason: r.reason,
+  // Redacted on readback as well as refused at input (shared/admin.ts).
+  reason: redactPrivate(r.reason),
 });
 
 const GRANT_COLUMNS = "user_id, granted_at, granted_by, revoked_at, revoked_by, reason";

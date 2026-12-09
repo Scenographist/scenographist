@@ -178,15 +178,53 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
   request gets 403 also when the target does not exist, has no Google
   identity, already holds a grant or holds none to revoke (instead of the
   400, 409 or 404 an authorized actor would get).
-- `reason` is required, trimmed, 1 to 500 characters, and must not contain
-  an email address: text with an `@` followed by a domain name (for example
-  `name@example.test`, or `@ example.test`) is refused with 400 and nothing is
-  written. Refer to people by user id. An `@` not followed by a domain
-  (`@oncall`) is ordinary text.
+- `reason` is required, trimmed, 1 to 500 characters, and must not carry a
+  private shape (see "Private shapes in free text" below). Such a reason is
+  refused with 400 and nothing is written. Refer to people by user id and to
+  jobs and exports by id. An `@` not followed by a domain (`@oncall`) and
+  plain prose are ordinary text.
 - `GET /api/admin/grants` lists every grant, active and revoked, by user id.
 
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
+
+### Private shapes in free text
+
+Grant and revoke reasons are the only free text the admin API writes, and they
+land in an append-only trail. One detector, `shared/admin.ts`
+(`findPrivateShape`, `redactPrivate`), defines what they must not contain. It
+is applied twice:
+
+1. **At input.** `POST /api/admin/grants` and `POST
+   /api/admin/grants/:userId/revoke` answer 400 with a message naming the
+   shape, and write no grant and no audit row.
+2. **On readback.** `GET /api/admin/audit` (`reason` and `target`) and every
+   grant in `GET /api/admin/grants` and the grant/revoke responses (`reason`)
+   replace each matching span with `[redacted]`. This covers rows written
+   before the input check existed and rows written by hand (the manual
+   recovery SQL). The console also passes all server text through the same
+   detector before showing it.
+
+| Shape | Matches | Example (synthetic) |
+| --- | --- | --- |
+| email | an `@` followed by a dot-separated domain, with or without a local part or spaces | `ops@example.test`, `lead @ example.test` |
+| object key | a known R2 prefix (`users`, `exports`, `scenes`, `projects`, `layouts`, `models`, `worlds`, `lods`, `takes`, `thumbnails`, `uploads`, `assets`, `cut-lists`) followed by a segment and then `/` or a file extension; or any path of two or more segments ending in a file extension with a segment that carries a digit | `users/<id>/models/job-1.glb`, `users/<id>/exports/pkg-1/`, `exports/pkg-1/manifest.json`, `scenes/scene-12/graph.json` |
+| token | `Bearer <value with a digit>`, MCP tokens (`sgt_...`), `session=`, `token=`, `secret=`, `api_key=`, `password=` and similar with a value of 8+ characters carrying a digit, hex runs of 32+, and base64/base64url runs with a 20+ character piece mixing letters and digits | `sgt_AbCd0123...`, a SHA-256 hex digest |
+| URL with query | any `scheme://...?...` | a signed download URL |
+
+The object-key patterns follow the Worker's real key layouts:
+`users/<userId>/models/<jobId>.<ext>` (generation results and thumbnails),
+`users/<userId>/layouts/<jobId>/...`, `users/<userId>/worlds/<objectId>/<jobId>/...`
+and `users/<userId>/worlds/scans/<id>.spz`, `users/<userId>/exports/<packageId>/...`
+(handoff packages), `users/<userId>/<YYYY-MM-DD>/<assetId>.<ext>` (uploads), and
+the package-internal `models/<objectId>.glb` and `cut-lists/<objectId>.csv`.
+
+Kept readable on purpose: user ids (UUIDs, whose hyphen-separated pieces are
+at most 12 characters), dates and ticket references such as
+`Ticket-OPS-2026-12-09-rotation`, route patterns (`/api/admin/grants/:userId/revoke`),
+paths without an id segment (`docs/super-admin.md`), `@oncall` and plain prose.
+The detector errs towards refusing: a reason refused by mistake can be
+reworded, a leaked key cannot be taken back.
 
 ### Invariants the database enforces
 
@@ -359,15 +397,50 @@ p50 2 ms with telemetry and 2 ms without; p95 4 ms and 4 ms; means 2.56 ms and
 
 ## Operations overview (#128)
 
-`GET /api/admin/overview` returns eight sections. Each has `status`, `asOf`
-and `reason`, and is computed independently: a section whose source fails is
-`unavailable` with a reason while the others load. A source that is missing is
-never shown as zero; `unavailable` sections carry no `data`.
+`GET /api/admin/overview` returns a `contractVersion` (currently **2**) and
+eight sections. Each has `status`, `asOf`, `sourceAsOf` and `reason`, and is
+computed independently: a section whose source fails is `unavailable` with a
+reason while the others load. A source that is missing is never shown as
+zero; `unavailable` sections carry no `data`. The full shape is under
+"Response contract" below.
+
+### Freshness
+
+- `asOf` is when the section was **computed** (query time). It says nothing
+  about whether the underlying data is current.
+- `sourceAsOf` is the **newest timestamp in the data the section read**, or
+  `null` when that source holds no rows (and on every `unavailable` section
+  whose source could not be read):
+
+  | Section | `sourceAsOf` |
+  | --- | --- |
+  | `api` | start of the newest `request_rollups` minute |
+  | `queue` | newest `updated_at` of any generation job or export package |
+  | `providers` | newest completion (or update) of any job that names a provider |
+  | `usage` | newest `created_at` among users, scenes and generation jobs |
+  | `storage` | query time: the probes are live measurements |
+  | `exports` | newest `updated_at` of any export package |
+  | `auth` | start of the newest `auth_events` minute |
+  | `connectors` | newest creation, use or revocation of an MCP token |
+
+  Timestamps are whole seconds (or whole minutes for rollups), UTC, ISO 8601.
+- **Stale collection is not a measured zero.** When telemetry is on and rollups
+  exist but none falls inside the 60-minute window, the `api` section is
+  `degraded` with reason `no telemetry in the last 60 minutes`, and
+  `requests`, `errors5xx`, `errors4xx`, `p50Ms`, `maxMs` and `byRoute` are
+  `null`, not `0` or `[]`. `recentErrors` (its own 24-hour sample) still
+  loads. A `0` in a fresh `api` section is a measurement: at least one rollup
+  was written inside the window. (Every admin request is itself recorded, so
+  on a live deployment a stale `api` section means the collector has stopped
+  writing.)
+- The console marks a section `stale` when `asOf` is over 5 minutes old (a
+  refresh failed), and shows `sourceAsOf` as "newest data ... ago" beside it.
 
 | Section | Source | `degraded` when |
 | --- | --- | --- |
 | `api` | `request_rollups`, last 60 minutes; `recentErrors` is the newest 10 samples of the last 24 hours | any 5xx in the window |
-| `queue` | `generation_jobs` and `export_packages` by status | the oldest queued item of either workload has waited over 10 minutes |
+| `api` (stale) | as above | no rollup inside the window while telemetry is on (figures `null`) |
+| `queue` | `generation_jobs` and `export_packages` by status; generation retry chains (`retry_of`) | the oldest queued item of either workload has waited over 10 minutes |
 | `providers` | provider register, adapter registry, presence of each adapter's secrets, job outcomes of the last 24 hours | any registered provider is not configured, or one failed more jobs than it completed |
 | `usage` | `users`, `scenes`, `generation_jobs` | never |
 | `storage` | a `SELECT 1` on D1 and a `head` of a key that never exists on R2 | either probe fails |
@@ -384,8 +457,22 @@ Notes on individual numbers:
   the average duration of the route and status group in which the middle
   request falls. `maxMs` and `avgMs` are exact.
 - A provider is `configured` when every secret and binding its adapters need is
-  present. An unconfigured provider reads `configured: false` with reason
-  `not configured`; neither the variable names nor any value are returned.
+  present. Each provider row carries its own `status`: an unconfigured provider
+  is `unavailable` with reason `not configured` and `failedLast24h` /
+  `succeededLast24h` of `null` (not `0`: it ran nothing because it cannot
+  run); a configured one is `degraded` (reason `failed more jobs than it
+  completed in the last 24 hours`) when its failures in the last 24 hours
+  outnumber its completions, otherwise `ok`. Neither the variable names nor
+  any value are returned.
+- Queue retries (generation only). A retry creates a new job row whose
+  `retry_of` names the failed job (migration `0012_job_retry_idempotency.sql`,
+  one continuation per failed job) and marks the old row `superseded_by`.
+  `retriedLast24h` counts continuations **created** in the last 24 hours;
+  `awaitingRetry` counts continuations still `queued` (a retry was requested
+  and has not started). Both are exact, platform-wide counts with no ids.
+  Exports retry only as queue-message redeliveries, which D1 does not record,
+  so both fields are `null` on the `export` workload, not `0`. Queue-level
+  redeliveries of a generation start (`message.retry`) are not counted either.
 - `usage.credits*` sum the quotes recorded on job rows created in the window,
   the same rule as the owner's own usage report.
 - `auth.rateLimitedLast24h` counts refusals by the sign-in limiter only.
@@ -396,6 +483,101 @@ Notes on individual numbers:
 `GET /api/admin/incidents/:correlationId` returns one sampled 5xx request with
 the job or export it concerned, by id, kind and status only; 404 when the id
 was not sampled (a 4xx, or older than the newest 500).
+
+### Response contract
+
+For the console (#129). `contractVersion` is `ADMIN_CONTRACT_VERSION` in
+`shared/admin.ts`; the console's copy of these types is
+`client/src/components/admin/api.ts`. Version history:
+
+- **1** (no `contractVersion` field): sections with `status`, `asOf`,
+  `reason`, `data`.
+- **2**: adds `contractVersion`, `sourceAsOf` on every section, `status` on
+  each provider row, `retriedLast24h` and `awaitingRetry` on each queue
+  workload; unconfigured providers' counts and stale `api` window figures
+  become `null`. A version-1 reader that treats `null` as "not reported" keeps
+  working; the console says so when a server reports a version newer than
+  the one it reads.
+
+```ts
+type Status = "ok" | "degraded" | "unavailable";
+type Section<T> = {
+  status: Status;
+  asOf: string;               // ISO, query time
+  sourceAsOf: string | null;  // ISO, newest source timestamp; null = no rows / unreadable
+  reason: string | null;      // null when ok
+  data?: T;                   // absent when unavailable
+};
+
+GET /api/admin/overview -> {
+  contractVersion: 2;
+  generatedAt: string;
+  sections: {
+    api: Section<{
+      windowMinutes: number;                    // 60
+      requests: number | null;                  // null = stale collection
+      errors5xx: number | null;
+      errors4xx: number | null;
+      p50Ms: number | null;                     // approximate; null = no samples
+      maxMs: number | null;
+      byRoute: { route: string; requests: number; errors5xx: number; avgMs: number }[] | null; // top 20
+      recentErrors: { correlationId: string; route: string; status: number; at: string }[];  // newest 10, 24 h
+    }>;
+    queue: Section<{ workloads: {
+      workload: "generation" | "export";
+      queued: number; running: number;
+      oldestQueuedSeconds: number | null;       // null = nothing queued
+      failedLast24h: number; succeededLast24h: number;
+      retriedLast24h: number | null;            // null = not recorded (export)
+      awaitingRetry: number | null;             // null = not recorded (export)
+    }[] }>;
+    providers: Section<{ providers: {
+      id: string;
+      status: Status;                           // unavailable = not configured
+      configured: boolean;
+      reason: string | null;                    // "not configured" | degradation | null
+      failedLast24h: number | null;             // null when not configured
+      succeededLast24h: number | null;
+    }[] }>;
+    usage: Section<{
+      users: number; newUsers7d: number; scenes: number; jobsLast24h: number;
+      creditsLast24h: number; creditsLast30d: number;
+      tiers: { concept: number; studio: number; production: number };
+    }>;
+    storage: Section<{ d1: Probe; r2: Probe }>;   // Probe = { ok: boolean; latencyMs: number | null }
+    exports: Section<{
+      failedLast24h: number; succeededLast24h: number; queued: number;
+      oldestQueuedSeconds: number | null;
+      recentFailures: { packageId: string; kind: string; at: string }[]; // newest 10, 7 days
+    }>;
+    auth: Section<{ signInsLast24h: number; failedSignInsLast24h: number; rateLimitedLast24h: number; activeSessions: number }>;
+    connectors: Section<{ activeTokens: number; revokedTokens: number; tokensUsedLast24h: number; mcpErrorsLast24h: number | null }>;
+  };
+}
+
+GET /api/admin/incidents/:correlationId -> {
+  correlationId: string; route: string; status: number; at: string; durationMs: number;
+  job: { id: string; kind: string; status: string } | null;
+  export: { id: string; kind: string; status: string } | null;
+} | 404
+
+GET /api/admin/audit?actor=&action=&from=&to=&cursor= -> {
+  entries: { id: string; at: string; actorUserId: string | null; action: string;
+             target: string | null; reason: string | null;   // private shapes redacted
+             outcome: "success" | "refused" | "denied"; correlationId: string | null }[];
+  nextCursor: string | null;
+}
+
+GET /api/admin/grants -> { grants: Grant[] }
+POST /api/admin/grants { userId, reason } -> 201 { grant: Grant }
+POST /api/admin/grants/:userId/revoke { reason } -> { grant: Grant }
+type Grant = { userId: string; grantedAt: string; grantedBy: string | null;
+               revokedAt: string | null; revokedBy: string | null;
+               reason: string | null };                       // private shapes redacted
+```
+
+Errors are `{ "error": string, "correlationId": string }` with the status
+codes listed under "Granting and revoking".
 
 ## What the console never shows
 

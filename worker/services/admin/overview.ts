@@ -6,6 +6,11 @@
  * source that is missing (telemetry switched off, nothing recorded yet) is
  * reported as unavailable, never as zero.
  *
+ * Freshness: `asOf` is query time; `sourceAsOf` is the newest timestamp in the
+ * rows a section read. The API section reports stale collection (no rollup in
+ * the window) as degraded with null figures, not as a measured zero. The
+ * response carries ADMIN_CONTRACT_VERSION; docs/super-admin.md has the shape.
+ *
  * Privacy: sections return counts, durations, route patterns, provider ids
  * and opaque job/export ids only. No query here selects an address, a name, a
  * prompt, a title, an R2 key, a comment, a token hash or a secret value.
@@ -18,32 +23,59 @@ import type { Env } from "../../env";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
 import { minuteOf, telemetryEnabled } from "../../middleware/telemetry";
+import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 
 export type SectionStatus = "ok" | "degraded" | "unavailable";
 export interface Section<T> {
   status: SectionStatus;
+  /** When this section was computed (query time). */
   asOf: string;
+  /**
+   * The newest timestamp in the data the section was computed from (latest
+   * rollup minute, latest auth event, latest job or export update...), or null
+   * when the source holds no rows. Compare with asOf to tell a measured zero
+   * from a source that has stopped being written.
+   */
+  sourceAsOf: string | null;
   reason: string | null;
   data?: T;
 }
 
 /** What a section's loader returns: data with an optional degradation, or a missing source. */
-type Loaded<T> = { data: T; degraded?: string | null } | { unavailable: string };
+type Loaded<T> =
+  | { data: T; degraded?: string | null; sourceAsOf: string | null }
+  | { unavailable: string; sourceAsOf?: string | null };
 
 async function section<T>(name: string, load: () => Promise<Loaded<T>>): Promise<Section<T>> {
   try {
     const result = await load();
     const asOf = new Date().toISOString();
-    if ("unavailable" in result) return { status: "unavailable", asOf, reason: result.unavailable };
+    const sourceAsOf = result.sourceAsOf ?? null;
+    if ("unavailable" in result)
+      return { status: "unavailable", asOf, sourceAsOf, reason: result.unavailable };
     return result.degraded
-      ? { status: "degraded", asOf, reason: result.degraded, data: result.data }
-      : { status: "ok", asOf, reason: null, data: result.data };
+      ? { status: "degraded", asOf, sourceAsOf, reason: result.degraded, data: result.data }
+      : { status: "ok", asOf, sourceAsOf, reason: null, data: result.data };
   } catch (err) {
     // The detail goes to the log; the response only says the source failed.
     console.error(`Admin overview section ${name} failed:`, (err as Error)?.message ?? "unknown");
-    return { status: "unavailable", asOf: new Date().toISOString(), reason: "source query failed" };
+    return {
+      status: "unavailable",
+      asOf: new Date().toISOString(),
+      sourceAsOf: null,
+      reason: "source query failed",
+    };
   }
 }
+
+/** Unix seconds (from SQL unixepoch) as an ISO string, or null. */
+const fromEpoch = (value: number | null | undefined) =>
+  value === null || value === undefined ? null : new Date(value * 1000).toISOString();
+/** A rollup minute ("YYYY-MM-DDTHH:MM", UTC) as an ISO string. */
+const fromMinute = (minute: string | null | undefined) => (minute ? `${minute}:00.000Z` : null);
+/** The newest of several ISO timestamps, or null when none is present. */
+const newestOf = (...values: (string | null)[]) =>
+  values.filter((v): v is string => v !== null).sort().pop() ?? null;
 
 export const API_WINDOW_MINUTES = 60;
 /** A queued job older than this marks its section degraded. */
@@ -59,21 +91,63 @@ const TELEMETRY_OFF = "telemetry is switched off";
 
 export interface ApiData {
   windowMinutes: number;
-  requests: number;
-  errors5xx: number;
-  errors4xx: number;
+  /**
+   * The window figures are null (not 0) when no rollup was written inside the
+   * window: collection has stopped, so a zero would not be a measurement.
+   */
+  requests: number | null;
+  errors5xx: number | null;
+  errors4xx: number | null;
   p50Ms: number | null;
   maxMs: number | null;
-  byRoute: { route: string; requests: number; errors5xx: number; avgMs: number }[];
+  byRoute: { route: string; requests: number; errors5xx: number; avgMs: number }[] | null;
   recentErrors: { correlationId: string; route: string; status: number; at: string }[];
+}
+
+type RecentError = ApiData["recentErrors"][number];
+
+async function recentErrors(env: Env, nowMs: number): Promise<RecentError[]> {
+  const { results: errors } = await env.DB.prepare(
+    `SELECT correlation_id, route, status, at FROM request_errors
+      WHERE at >= ? ORDER BY at DESC LIMIT 10`,
+  )
+    .bind(new Date(nowMs - DAY_SECONDS * 1000).toISOString())
+    .all<{ correlation_id: string; route: string; status: number; at: string }>();
+  return errors.map((e) => ({
+    correlationId: e.correlation_id,
+    route: e.route,
+    status: e.status,
+    at: e.at,
+  }));
 }
 
 async function apiSection(env: Env, nowMs: number): Promise<Loaded<ApiData>> {
   if (!telemetryEnabled(env)) return { unavailable: TELEMETRY_OFF };
-  const any = await env.DB.prepare("SELECT 1 AS ok FROM request_rollups LIMIT 1").first();
-  if (!any) return { unavailable: "no request telemetry recorded yet" };
+  const newest = await env.DB.prepare("SELECT MAX(minute) AS minute FROM request_rollups").first<{
+    minute: string | null;
+  }>();
+  if (!newest?.minute) return { unavailable: "no request telemetry recorded yet" };
+  const sourceAsOf = fromMinute(newest.minute);
 
   const since = minuteOf(nowMs - API_WINDOW_MINUTES * 60 * 1000);
+  if (newest.minute <= since) {
+    // Telemetry is on but nothing has been written inside the window: the
+    // collector is stale, so the window figures are unknown, not zero.
+    return {
+      data: {
+        windowMinutes: API_WINDOW_MINUTES,
+        requests: null,
+        errors5xx: null,
+        errors4xx: null,
+        p50Ms: null,
+        maxMs: null,
+        byRoute: null,
+        recentErrors: await recentErrors(env, nowMs),
+      },
+      degraded: `no telemetry in the last ${API_WINDOW_MINUTES} minutes`,
+      sourceAsOf,
+    };
+  }
   const { results: rows } = await env.DB.prepare(
     `SELECT route, status_class, SUM(count) AS count, SUM(total_ms) AS total_ms, MAX(max_ms) AS max_ms
        FROM request_rollups WHERE minute > ? GROUP BY route, status_class`,
@@ -115,13 +189,6 @@ async function apiSection(env: Env, nowMs: number): Promise<Loaded<ApiData>> {
     }
   }
 
-  const { results: errors } = await env.DB.prepare(
-    `SELECT correlation_id, route, status, at FROM request_errors
-      WHERE at >= ? ORDER BY at DESC LIMIT 10`,
-  )
-    .bind(new Date(nowMs - DAY_SECONDS * 1000).toISOString())
-    .all<{ correlation_id: string; route: string; status: number; at: string }>();
-
   return {
     data: {
       windowMinutes: API_WINDOW_MINUTES,
@@ -139,14 +206,10 @@ async function apiSection(env: Env, nowMs: number): Promise<Loaded<ApiData>> {
         }))
         .sort((a, b) => b.requests - a.requests || a.route.localeCompare(b.route))
         .slice(0, 20),
-      recentErrors: errors.map((e) => ({
-        correlationId: e.correlation_id,
-        route: e.route,
-        status: e.status,
-        at: e.at,
-      })),
+      recentErrors: await recentErrors(env, nowMs),
     },
     degraded: errors5xx > 0 ? `${errors5xx} server error(s) in the last ${API_WINDOW_MINUTES} minutes` : null,
+    sourceAsOf,
   };
 }
 
@@ -161,6 +224,14 @@ export interface Workload {
   oldestQueuedSeconds: number | null;
   failedLast24h: number;
   succeededLast24h: number;
+  /**
+   * Retry continuations created in the last 24 hours (generation_jobs rows
+   * with retry_of set, migration 0012). Null for a workload whose retries are
+   * not recorded in D1 (exports retry as queue messages only).
+   */
+  retriedLast24h: number | null;
+  /** Retry continuations still queued: a retry was requested and has not started. Null as above. */
+  awaitingRetry: number | null;
 }
 
 interface WorkloadRow {
@@ -169,56 +240,77 @@ interface WorkloadRow {
   oldest: number | null;
   failed: number | null;
   succeeded: number | null;
+  retried: number | null;
+  awaiting: number | null;
+  newest: number | null;
 }
 
-/** `finished` is the SQL expression for when a row reached its final status. */
+/**
+ * `finished` is the SQL expression for when a row reached its final status.
+ * `retries` says whether the table records retry continuations (retry_of).
+ * Returns the newest update time alongside, for the section's sourceAsOf.
+ */
 async function workload(
   env: Env,
   name: Workload["workload"],
   table: "generation_jobs" | "export_packages",
   finished: string,
+  retries: boolean,
   nowMs: number,
-): Promise<Workload> {
+): Promise<{ workload: Workload; newest: string | null }> {
   const dayAgo = seconds(nowMs) - DAY_SECONDS;
+  const retryColumns = retries
+    ? `SUM(retry_of IS NOT NULL AND unixepoch(created_at) >= ?1) AS retried,
+            SUM(retry_of IS NOT NULL AND status = 'queued') AS awaiting,`
+    : "NULL AS retried, NULL AS awaiting,";
   const row = await env.DB.prepare(
     `SELECT SUM(status = 'queued') AS queued,
             SUM(status = 'running') AS running,
             MIN(CASE WHEN status = 'queued' THEN unixepoch(created_at) END) AS oldest,
             SUM(status = 'failed' AND unixepoch(${finished}) >= ?1) AS failed,
-            SUM(status = 'succeeded' AND unixepoch(${finished}) >= ?1) AS succeeded
+            SUM(status = 'succeeded' AND unixepoch(${finished}) >= ?1) AS succeeded,
+            ${retryColumns}
+            MAX(unixepoch(updated_at)) AS newest
        FROM ${table}`,
   )
     .bind(dayAgo)
     .first<WorkloadRow>();
   return {
-    workload: name,
-    queued: row?.queued ?? 0,
-    running: row?.running ?? 0,
-    oldestQueuedSeconds:
-      row?.oldest === null || row?.oldest === undefined
-        ? null
-        : Math.max(0, seconds(nowMs) - row.oldest),
-    failedLast24h: row?.failed ?? 0,
-    succeededLast24h: row?.succeeded ?? 0,
+    workload: {
+      workload: name,
+      queued: row?.queued ?? 0,
+      running: row?.running ?? 0,
+      oldestQueuedSeconds:
+        row?.oldest === null || row?.oldest === undefined
+          ? null
+          : Math.max(0, seconds(nowMs) - row.oldest),
+      failedLast24h: row?.failed ?? 0,
+      succeededLast24h: row?.succeeded ?? 0,
+      retriedLast24h: retries ? (row?.retried ?? 0) : null,
+      awaitingRetry: retries ? (row?.awaiting ?? 0) : null,
+    },
+    newest: fromEpoch(row?.newest),
   };
 }
 
 const generationWorkload = (env: Env, nowMs: number) =>
-  workload(env, "generation", "generation_jobs", "COALESCE(finished_at, updated_at)", nowMs);
+  workload(env, "generation", "generation_jobs", "COALESCE(finished_at, updated_at)", true, nowMs);
 const exportWorkload = (env: Env, nowMs: number) =>
-  workload(env, "export", "export_packages", "updated_at", nowMs);
+  workload(env, "export", "export_packages", "updated_at", false, nowMs);
 
 const stale = (w: Workload) =>
   w.oldestQueuedSeconds !== null && w.oldestQueuedSeconds > STALE_QUEUE_SECONDS;
 
 async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads: Workload[] }>> {
-  const workloads = await Promise.all([generationWorkload(env, nowMs), exportWorkload(env, nowMs)]);
+  const loaded = await Promise.all([generationWorkload(env, nowMs), exportWorkload(env, nowMs)]);
+  const workloads = loaded.map((l) => l.workload);
   const lagging = workloads.filter(stale).map((w) => w.workload);
   return {
     data: { workloads },
     degraded: lagging.length
       ? `oldest queued ${lagging.join(" and ")} work has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
       : null,
+    sourceAsOf: newestOf(...loaded.map((l) => l.newest)),
   };
 }
 
@@ -228,10 +320,18 @@ async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads
 
 export interface ProviderStatus {
   id: string;
+  /**
+   * unavailable: the provider cannot run here (a secret or binding is
+   * absent), reason "not configured", and no outcome counts.
+   * degraded: configured, but it failed more jobs than it completed in the
+   * last 24 hours. ok: configured otherwise.
+   */
+  status: SectionStatus;
   configured: boolean;
   reason: string | null;
-  failedLast24h: number;
-  succeededLast24h: number;
+  /** Null, not 0, when the provider is not configured. */
+  failedLast24h: number | null;
+  succeededLast24h: number | null;
 }
 
 /**
@@ -262,19 +362,35 @@ async function providersSection(
     .bind(seconds(nowMs) - DAY_SECONDS)
     .all<{ provider: string; failed: number; succeeded: number }>();
   const outcomes = new Map(results.map((r) => [r.provider, r]));
+  const newest = await env.DB.prepare(
+    `SELECT MAX(unixepoch(COALESCE(finished_at, updated_at))) AS newest
+       FROM generation_jobs WHERE provider IS NOT NULL`,
+  ).first<{ newest: number | null }>();
 
   const list = Object.keys(providers).map((id): ProviderStatus => {
-    const configured = providerConfigured(env, id);
+    if (!providerConfigured(env, id))
+      return {
+        id,
+        status: "unavailable",
+        configured: false,
+        reason: "not configured",
+        failedLast24h: null,
+        succeededLast24h: null,
+      };
+    const failed = outcomes.get(id)?.failed ?? 0;
+    const succeeded = outcomes.get(id)?.succeeded ?? 0;
+    const failing = failed > succeeded;
     return {
       id,
-      configured,
-      reason: configured ? null : "not configured",
-      failedLast24h: outcomes.get(id)?.failed ?? 0,
-      succeededLast24h: outcomes.get(id)?.succeeded ?? 0,
+      status: failing ? "degraded" : "ok",
+      configured: true,
+      reason: failing ? "failed more jobs than it completed in the last 24 hours" : null,
+      failedLast24h: failed,
+      succeededLast24h: succeeded,
     };
   });
-  const unconfigured = list.filter((p) => !p.configured).length;
-  const failing = list.filter((p) => p.failedLast24h > p.succeededLast24h).length;
+  const unconfigured = list.filter((p) => p.status === "unavailable").length;
+  const failing = list.filter((p) => p.status === "degraded").length;
   return {
     data: { providers: list },
     degraded: unconfigured
@@ -282,6 +398,7 @@ async function providersSection(
       : failing
         ? `${failing} provider(s) failed more jobs than they completed in the last 24 hours`
         : null,
+    sourceAsOf: fromEpoch(newest?.newest),
   };
 }
 
@@ -304,29 +421,32 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
   const [users, scenes, jobs] = await env.DB.batch<Record<string, number | null>>([
     env.DB.prepare(
       `SELECT COUNT(*) AS users,
+              MAX(unixepoch(created_at)) AS newest,
               SUM(unixepoch(created_at) >= ?) AS new_users,
               SUM(subscription_tier = 'concept') AS concept,
               SUM(subscription_tier = 'studio') AS studio,
               SUM(subscription_tier = 'production') AS production
          FROM users`,
     ).bind(nowSeconds - 7 * DAY_SECONDS),
-    env.DB.prepare("SELECT COUNT(*) AS scenes FROM scenes"),
+    env.DB.prepare("SELECT COUNT(*) AS scenes, MAX(unixepoch(created_at)) AS newest FROM scenes"),
     // Credits sum every quote recorded on a job row created in the window,
     // the same rule the owner's own usage report applies.
     env.DB.prepare(
       `SELECT SUM(unixepoch(created_at) >= ?1) AS jobs_day,
               SUM(CASE WHEN unixepoch(created_at) >= ?1 THEN cost_credits END) AS credits_day,
-              SUM(CASE WHEN unixepoch(created_at) >= ?2 THEN cost_credits END) AS credits_month
+              SUM(CASE WHEN unixepoch(created_at) >= ?2 THEN cost_credits END) AS credits_month,
+              MAX(unixepoch(created_at)) AS newest
          FROM generation_jobs`,
     ).bind(nowSeconds - DAY_SECONDS, nowSeconds - 30 * DAY_SECONDS),
   ]);
   const u = users.results[0] ?? {};
+  const sc = scenes.results[0] ?? {};
   const j = jobs.results[0] ?? {};
   return {
     data: {
       users: u.users ?? 0,
       newUsers7d: u.new_users ?? 0,
-      scenes: scenes.results[0]?.scenes ?? 0,
+      scenes: sc.scenes ?? 0,
       jobsLast24h: j.jobs_day ?? 0,
       creditsLast24h: j.credits_day ?? 0,
       creditsLast30d: j.credits_month ?? 0,
@@ -336,6 +456,7 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
         production: u.production ?? 0,
       },
     },
+    sourceAsOf: newestOf(fromEpoch(u.newest), fromEpoch(sc.newest), fromEpoch(j.newest)),
   };
 }
 
@@ -358,7 +479,7 @@ async function probe(run: () => Promise<unknown>): Promise<Probe> {
   }
 }
 
-async function storageSection(env: Env): Promise<Loaded<{ d1: Probe; r2: Probe }>> {
+async function storageSection(env: Env, nowMs: number): Promise<Loaded<{ d1: Probe; r2: Probe }>> {
   const [d1, r2] = await Promise.all([
     probe(() => env.DB.prepare("SELECT 1").first()),
     // A head of a key that never exists: exercises the bucket, reads no object
@@ -369,6 +490,8 @@ async function storageSection(env: Env): Promise<Loaded<{ d1: Probe; r2: Probe }
   return {
     data: { d1, r2 },
     degraded: failed.length ? `${failed.join(" and ")} probe failed` : null,
+    // The probes are live measurements: the source is as fresh as the request.
+    sourceAsOf: new Date(nowMs).toISOString(),
   };
 }
 
@@ -385,7 +508,7 @@ export interface ExportsData {
 }
 
 async function exportsSection(env: Env, nowMs: number): Promise<Loaded<ExportsData>> {
-  const totals = await exportWorkload(env, nowMs);
+  const { workload: totals, newest } = await exportWorkload(env, nowMs);
   // The newest failures of the last seven days, by opaque package id.
   const { results } = await env.DB.prepare(
     `SELECT id, kind, updated_at FROM export_packages
@@ -411,6 +534,7 @@ async function exportsSection(env: Env, nowMs: number): Promise<Loaded<ExportsDa
       : stale(totals)
         ? `oldest queued export has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
         : null,
+    sourceAsOf: newest,
   };
 }
 
@@ -433,8 +557,10 @@ export interface AuthData {
 
 async function authSection(env: Env, nowMs: number): Promise<Loaded<AuthData>> {
   if (!telemetryEnabled(env)) return { unavailable: TELEMETRY_OFF };
-  const any = await env.DB.prepare("SELECT 1 AS ok FROM auth_events LIMIT 1").first();
-  if (!any) return { unavailable: "no sign-in telemetry recorded yet" };
+  const newest = await env.DB.prepare("SELECT MAX(minute) AS minute FROM auth_events").first<{
+    minute: string | null;
+  }>();
+  if (!newest?.minute) return { unavailable: "no sign-in telemetry recorded yet" };
 
   const events = await env.DB.prepare(
     `SELECT SUM(CASE WHEN kind LIKE 'signin.success.%' THEN count END) AS ok,
@@ -461,6 +587,7 @@ async function authSection(env: Env, nowMs: number): Promise<Loaded<AuthData>> {
       : data.failedSignInsLast24h >= 10 && data.failedSignInsLast24h > data.signInsLast24h
         ? "failed sign-ins outnumber successful ones in the last 24 hours"
         : null,
+    sourceAsOf: fromMinute(newest.minute),
   };
 }
 
@@ -480,11 +607,13 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
   const tokens = await env.DB.prepare(
     `SELECT SUM(revoked_at IS NULL) AS active,
             SUM(revoked_at IS NOT NULL) AS revoked,
-            SUM(revoked_at IS NULL AND unixepoch(last_used_at) >= ?) AS used
+            SUM(revoked_at IS NULL AND unixepoch(last_used_at) >= ?) AS used,
+            MAX(MAX(unixepoch(created_at), COALESCE(unixepoch(last_used_at), 0),
+                    COALESCE(unixepoch(revoked_at), 0))) AS newest
        FROM api_tokens`,
   )
     .bind(seconds(nowMs) - DAY_SECONDS)
-    .first<{ active: number | null; revoked: number | null; used: number | null }>();
+    .first<{ active: number | null; revoked: number | null; used: number | null; newest: number | null }>();
 
   let mcpErrors: number | null = null;
   let mcpServerErrors = 0;
@@ -511,6 +640,7 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
     degraded: mcpServerErrors
       ? `${mcpServerErrors} MCP server error(s) in the last 24 hours`
       : null,
+    sourceAsOf: fromEpoch(tokens?.newest),
   };
 }
 
@@ -525,12 +655,13 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       section("queue", () => queueSection(env, nowMs)),
       section("providers", () => providersSection(env, nowMs)),
       section("usage", () => usageSection(env, nowMs)),
-      section("storage", () => storageSection(env)),
+      section("storage", () => storageSection(env, nowMs)),
       section("exports", () => exportsSection(env, nowMs)),
       section("auth", () => authSection(env, nowMs)),
       section("connectors", () => connectorsSection(env, nowMs)),
     ]);
   return {
+    contractVersion: ADMIN_CONTRACT_VERSION,
     generatedAt: new Date(nowMs).toISOString(),
     sections: {
       api,

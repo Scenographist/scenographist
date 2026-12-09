@@ -1,12 +1,19 @@
 // Operations console (#129): the response shapes of /api/admin/* and the one
 // fetch helper every console view uses. The server decides access; this file
-// only classifies its answers.
+// only classifies its answers. The full contract is documented in
+// docs/super-admin.md ("Response contract").
+import { ADMIN_CONTRACT_VERSION, redactPrivate } from "@shared/admin";
+
+/** The overview contract version this console was written against. */
+export const SUPPORTED_CONTRACT_VERSION = ADMIN_CONTRACT_VERSION;
 
 export type SectionStatus = "ok" | "degraded" | "unavailable";
 
 export interface SectionEnvelope<T> {
   status: SectionStatus;
   asOf: string;
+  /** Newest timestamp in the section's source data (contract v2); null when the source holds none. */
+  sourceAsOf?: string | null;
   reason: string | null;
   /** Omitted when the section is unavailable. */
   data?: T;
@@ -14,12 +21,13 @@ export interface SectionEnvelope<T> {
 
 export interface ApiData {
   windowMinutes: number;
-  requests: number;
-  errors5xx: number;
-  errors4xx: number;
+  /** Null when no telemetry was written inside the window (stale collection), never a zero. */
+  requests: number | null;
+  errors5xx: number | null;
+  errors4xx: number | null;
   p50Ms: number | null;
   maxMs: number | null;
-  byRoute: { route: string; requests: number; errors5xx: number; avgMs: number }[];
+  byRoute: { route: string; requests: number; errors5xx: number; avgMs: number }[] | null;
   recentErrors: { correlationId: string; route: string; status: number; at: string }[];
 }
 export interface QueueData {
@@ -30,10 +38,22 @@ export interface QueueData {
     oldestQueuedSeconds: number | null;
     failedLast24h: number;
     succeededLast24h: number;
+    /** Null when the workload's retries are not recorded (exports). */
+    retriedLast24h?: number | null;
+    awaitingRetry?: number | null;
   }[];
 }
 export interface ProvidersData {
-  providers: { id: string; configured: boolean; reason: string | null; failedLast24h: number; succeededLast24h: number }[];
+  providers: {
+    id: string;
+    /** Per-provider status (contract v2): unavailable when not configured. */
+    status?: SectionStatus;
+    configured: boolean;
+    reason: string | null;
+    /** Null, not 0, when the provider is not configured. */
+    failedLast24h: number | null;
+    succeededLast24h: number | null;
+  }[];
 }
 export interface UsageData {
   users: number;
@@ -73,6 +93,7 @@ export interface ConnectorsData {
 }
 
 export interface Overview {
+  contractVersion?: number;
   generatedAt: string;
   sections: {
     api?: SectionEnvelope<ApiData>;
@@ -184,12 +205,14 @@ export function isSuperAdmin(user: unknown): boolean {
 const EMAIL = /[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+/g;
 /**
  * Server text as the console may show it. The contract carries user ids, never
- * addresses; anything shaped like an address is withheld all the same.
+ * addresses; anything shaped like an address is withheld all the same, and
+ * any other private shape (storage key, token, signed URL) is redacted with
+ * the server's own detector.
  */
 export function safeText(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value !== "string") return "";
-  return value.replace(EMAIL, "[withheld]");
+  return redactPrivate(value.replace(EMAIL, "[withheld]"));
 }
 
 /** A count with thousands separators, or null when the server sent no finite number. */

@@ -12,6 +12,7 @@ import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
+import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 
 const admin = new Hono<AppEnv>();
 
@@ -27,19 +28,20 @@ const actorOf = (c: Context<AppEnv>) => ({
 });
 
 /**
- * Text shaped like an email address: an "@" followed by a domain name. The
- * audit trail identifies people by user id only, so a reason that would put
- * an address into it is refused.
+ * A grant or revoke reason is free text written into the append-only trail,
+ * so it is refused (400, nothing written) when it carries a private shape:
+ * an email address, a storage key or id-bearing file path, a token, session
+ * value or secret, or a URL with a query string. One detector, shared with the
+ * readback redaction and the console: shared/admin.ts.
  */
-export const ADDRESS_SHAPED = /@\s*[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+/;
-
 const reason = z
   .string()
   .trim()
   .min(1, "A reason is required")
   .max(500, "The reason must be 500 characters or fewer")
-  .refine((text) => !ADDRESS_SHAPED.test(text), {
-    message: "The reason must not contain an email address; refer to people by user id",
+  .superRefine((text, ctx) => {
+    const shape = findPrivateShape(text);
+    if (shape) ctx.addIssue({ code: "custom", message: privateShapeMessage(shape) });
   });
 const grantSchema = z.object({ userId: z.string().min(1).max(100), reason }).strict();
 const revokeSchema = z.object({ reason }).strict();

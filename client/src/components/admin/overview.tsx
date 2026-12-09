@@ -19,6 +19,7 @@ import {
   safeText,
   SECTION_KEYS,
   STALE_AFTER_MS,
+  SUPPORTED_CONTRACT_VERSION,
   type ApiData,
   type AuthData,
   type ConnectorsData,
@@ -120,6 +121,12 @@ function SectionCard<T>({
       <p className="mt-1 text-[11px] text-muted-foreground" data-testid="section-freshness">
         {section ? <TimeAgo iso={section.asOf} now={now} prefix="as of " /> : "no report"}
         {stale ? " · older than 5 min, figures may be out of date" : ""}
+        {section && typeof section.sourceAsOf === "string" ? (
+          <span data-testid="section-source">
+            {" · "}
+            <TimeAgo iso={section.sourceAsOf} now={now} prefix="newest data " />
+          </span>
+        ) : null}
       </p>
       {reason && (
         <p className="mt-2 text-xs" data-testid="section-reason">
@@ -178,9 +185,10 @@ function ApiSection({ data }: { data: ApiData }) {
   return (
     <>
       <Figures>
-        <Figure label="Requests" value={count(data.requests)} unit={span ? `in ${span} min` : undefined} />
-        <Figure label="5xx errors" value={count(data.errors5xx)} unit={span ? `in ${span} min` : undefined} />
-        <Figure label="4xx errors" value={count(data.errors4xx)} unit={span ? `in ${span} min` : undefined} />
+        {/* Null means no telemetry was written in the window: not measured, not zero. */}
+        <Figure label="Requests" value={count(data.requests)} unit={span ? `in ${span} min` : undefined} absent="not measured" />
+        <Figure label="5xx errors" value={count(data.errors5xx)} unit={span ? `in ${span} min` : undefined} absent="not measured" />
+        <Figure label="4xx errors" value={count(data.errors4xx)} unit={span ? `in ${span} min` : undefined} absent="not measured" />
         <Figure label="Median duration" value={ms(data.p50Ms)} unit="ms" absent="no samples" />
         <Figure label="Slowest request" value={ms(data.maxMs)} unit="ms" absent="no samples" />
       </Figures>
@@ -225,7 +233,7 @@ function QueueSection({ data }: { data: QueueData }) {
   return (
     <DataTable
       label="Queue workloads"
-      columns={["Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h"]}
+      columns={["Workload", "Queued", "Running", "Oldest queued", "Failed, 24 h", "Succeeded, 24 h", "Retried, 24 h", "Awaiting retry"]}
       empty="No workloads reported."
       rows={
         workloads &&
@@ -236,6 +244,9 @@ function QueueSection({ data }: { data: QueueData }) {
           or(seconds(w.oldestQueuedSeconds), "nothing queued"),
           or(count(w.failedLast24h)),
           or(count(w.succeededLast24h)),
+          // Null: this workload's retries are not recorded, which is not zero.
+          or(count(w.retriedLast24h), "not recorded"),
+          or(count(w.awaitingRetry), "not recorded"),
         ])
       }
     />
@@ -247,7 +258,7 @@ function ProvidersSection({ data }: { data: ProvidersData }) {
   return (
     <DataTable
       label="Provider configuration"
-      columns={["Provider", "Configured", "Note", "Failed, 24 h", "Succeeded, 24 h"]}
+      columns={["Provider", "Configured", "Status", "Note", "Failed, 24 h", "Succeeded, 24 h"]}
       empty="No providers reported."
       rows={
         providers &&
@@ -256,9 +267,14 @@ function ProvidersSection({ data }: { data: ProvidersData }) {
           const notConfigured = p.configured === false;
           const counted = (value: unknown) =>
             notConfigured ? <span className="text-muted-foreground">not configured</span> : or(count(value));
+          // The provider's own status (contract v2); an unconfigured provider is unavailable whatever older servers sent.
+          const status = notConfigured ? "unavailable" : STATUSES.includes(p.status as string) ? (p.status as string) : null;
           return [
             safeText(p.id),
             p.configured === true ? "configured" : notConfigured ? "not configured" : or(null),
+            <span key="status" data-testid="provider-status" data-status={status ?? "unknown"}>
+              {or(status)}
+            </span>,
             safeText(p.reason) || <span className="text-muted-foreground">none</span>,
             counted(p.failedLast24h),
             counted(p.succeededLast24h),
@@ -446,6 +462,8 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
     </SectionCard>
   );
   const updated = formatAbsolute(data?.generatedAt);
+  const version = data?.contractVersion;
+  const newerContract = typeof version === "number" && version > SUPPORTED_CONTRACT_VERSION;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -469,6 +487,11 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
         </>
       )}
       {!data && !error && <LoadingState label="Loading operations overview" />}
+      {newerContract && (
+        <p className="text-xs text-muted-foreground" data-testid="admin-contract-notice">
+          The server reports overview contract version {version}; this console reads version {SUPPORTED_CONTRACT_VERSION}. Fields it does not know are not shown.
+        </p>
+      )}
       {data && (
         <>
           <IncidentLookup />
