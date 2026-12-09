@@ -20,6 +20,7 @@
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
  *   POST /api/review/:token/comments         pin or reply      (comment links)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
+ *   POST /api/review/:token/comments/:cid/reopen                (comment links)
  *   POST /api/review/:token/decision         approve / request changes
  *   GET  /api/review/:token/live             reviewer WebSocket (presence)
  *
@@ -687,6 +688,23 @@ review.post("/api/review/:token/comments/:cid/resolve", async (c) => {
     "UPDATE review_comments SET resolved_at = COALESCE(resolved_at, ?) WHERE id = ? AND link_id = ? AND parent_id IS NULL",
   )
     .bind(new Date().toISOString(), c.req.param("cid"), link.id)
+    .run();
+  if (!result.meta.changes) throw notFound("Thread not found");
+  const threads = await threadsForLink(c.env, link);
+  await broadcast(c.env, ctx, { type: "comments", threads });
+  return c.json({ threads });
+});
+
+// Reopen clears resolved_at so the thread counts as open again; resolving it
+// later stamps a fresh time through the COALESCE above. Same permission,
+// lookup and broadcast as resolve.
+review.post("/api/review/:token/comments/:cid/reopen", async (c) => {
+  const { ctx, link } = await loadLink(c);
+  requireComment(ctx);
+  const result = await c.env.DB.prepare(
+    "UPDATE review_comments SET resolved_at = NULL WHERE id = ? AND link_id = ? AND parent_id IS NULL",
+  )
+    .bind(c.req.param("cid"), link.id)
     .run();
   if (!result.meta.changes) throw notFound("Thread not found");
   const threads = await threadsForLink(c.env, link);
