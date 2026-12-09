@@ -202,6 +202,53 @@ describe("access denied", () => {
 });
 
 describe("overview", () => {
+  it("recovery check: runs only when asked, then shows counts, partial bounds and sample ids", async () => {
+    const report = {
+      status: "degraded",
+      asOf: ago(),
+      sourceAsOf: ago(),
+      reason: "1 row(s) name an object R2 no longer holds; partial check: bound reached for R2 listing",
+      data: {
+        generatedAt: ago(),
+        retries: { continuationsLast24h: 2, failedLast24h: 5 },
+        deadLetters: { observable: false, reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard." },
+        missing: [
+          { source: "generation_jobs", rowsChecked: 200, rowsWithMissingObjects: 1, sample: ["job-lost"], truncated: false },
+          { source: "export_files", rowsChecked: 3, rowsWithMissingObjects: 0, sample: [], truncated: false },
+        ],
+        orphans: { objectsListed: 5000, orphanedObjects: 0, orphanedOwners: [], truncated: true },
+      },
+    };
+    serve((url) => (url.pathname === "/api/admin/recovery" ? Response.json(report) : overview()));
+    open("/admin");
+    const panel = await screen.findByTestId("admin-recovery");
+    expect(panel.dataset.status).toBe("not-run");
+    expect(adminCalls.filter((c) => c.startsWith("/api/admin/recovery"))).toHaveLength(0);
+    fireEvent.click(within(panel).getByTestId("button-recovery-run"));
+    await waitFor(() => expect(panel.dataset.status).toBe("degraded"));
+    expect(adminCalls.filter((c) => c.startsWith("/api/admin/recovery"))).toHaveLength(1);
+    const figures = figuresText(panel);
+    expect(figures).toContain("Generation outputs missing1 of 200 checked");
+    expect(figures).toContain("Objects with no row0 of 5,000 listed, partial");
+    expect(figures).toContain("Dead lettersnot observable here");
+    expect(text(within(panel).getByTestId("recovery-reason"))).toContain("partial check");
+    expect(text(within(panel).getByTestId("recovery-sample"))).toContain("job-lost");
+  });
+
+  it("recovery check: an unavailable report shows its reason and no figures", async () => {
+    serve((url) =>
+      url.pathname === "/api/admin/recovery"
+        ? Response.json({ status: "unavailable", asOf: ago(), sourceAsOf: null, reason: "source query failed" })
+        : overview(),
+    );
+    open("/admin");
+    const panel = await screen.findByTestId("admin-recovery");
+    fireEvent.click(within(panel).getByTestId("button-recovery-run"));
+    await waitFor(() => expect(panel.dataset.status).toBe("unavailable"));
+    expect(text(within(panel).getByTestId("recovery-reason"))).toContain("source query failed");
+    expect(panel.querySelector("dl")).toBeNull();
+  });
+
   it("shows a loading state before the first response", async () => {
     serve(() => new Promise<Response>(() => {}));
     open("/admin");

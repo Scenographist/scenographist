@@ -36,6 +36,7 @@ import {
   type UsageData,
 } from "./api";
 import { incidentReturn } from "./incident";
+import { RecoveryCheck } from "./recovery";
 import {
   cell,
   Figure,
@@ -556,6 +557,7 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
             {card("connectors", (d) => <ConnectorsSection data={d} />)}
             {card("capabilities", (d) => <CapabilitiesSection data={d} now={now} />)}
           </div>
+          <RecoveryCheck />
         </>
       )}
     </div>
