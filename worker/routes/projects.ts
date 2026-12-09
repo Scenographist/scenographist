@@ -1,3 +1,4 @@
+import { deleteProjectFiles } from "../services/projectFiles";
 import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -211,6 +212,7 @@ projects.delete("/api/projects/:id", async (c) => {
     const res = await sceneRequest(c.env,c.get("userId"),scene.id,"/delete","DELETE");
     if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
   }
+  await deleteProjectFiles(c.env, c.get("userId"), c.req.param("id"));
   const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
     .bind(c.req.param("id"), c.get("userId"))
     .run();

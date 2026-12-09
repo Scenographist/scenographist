@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "wouter";
 import {
   Search,
   Upload,
+  Camera,
   FolderOpen,
   FileImage,
-  FileVideo,
   File,
   FileText,
   MoreHorizontal,
@@ -12,14 +14,15 @@ import {
   List,
   Download,
   Trash2,
-  Share2,
   Eye,
-  Clock,
   HardDrive,
+  RotateCw,
+  X,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,261 +30,518 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDistanceToNow } from "date-fns";
+import { useToast } from "@/hooks/use-toast";
+import type { Project } from "@shared/schema";
+import { MAX_PROJECT_FILE_BYTES, type ProjectFile } from "@shared/files";
 
-type FileType = "image" | "video" | "document" | "cad" | "folder";
+type FileKind = "image" | "document" | "cad";
+type ViewMode = "grid" | "list";
+type FilterType = "all" | "images" | "documents" | "cad";
 
-interface FileItem {
-  id: string;
-  name: string;
-  type: FileType;
-  size: string;
-  modified: Date;
-  projectName?: string;
-}
-
-const mockFiles: FileItem[] = [
-  { id: "1", name: "Theater Stage Render v2.png", type: "image", size: "4.2 MB", modified: new Date(2026, 0, 17), projectName: "Theater Production" },
-  { id: "2", name: "Film Set Concept.mp4", type: "video", size: "128 MB", modified: new Date(2026, 0, 16), projectName: "Sci-Fi Movie" },
-  { id: "3", name: "Interior Design Brief.pdf", type: "document", size: "1.8 MB", modified: new Date(2026, 0, 15), projectName: "Modern Loft" },
-  { id: "4", name: "Stage Layout.dwg", type: "cad", size: "12.4 MB", modified: new Date(2026, 0, 14), projectName: "Theater Production" },
-  { id: "5", name: "Lighting Setup.png", type: "image", size: "2.1 MB", modified: new Date(2026, 0, 13) },
-  { id: "6", name: "Production Notes.docx", type: "document", size: "245 KB", modified: new Date(2026, 0, 12) },
-  { id: "7", name: "Set Construction Plans", type: "folder", size: "24 files", modified: new Date(2026, 0, 11) },
-  { id: "8", name: "Reference Images", type: "folder", size: "156 files", modified: new Date(2026, 0, 10) },
-];
-
-const fileTypeIcons: Record<FileType, React.ComponentType<{ className?: string }>> = {
+const kindIcons: Record<FileKind, React.ComponentType<{ className?: string }>> = {
   image: FileImage,
-  video: FileVideo,
   document: FileText,
   cad: File,
-  folder: FolderOpen,
 };
 
-const fileTypeColors: Record<FileType, string> = {
-  image: "text-blue-500",
-  video: "text-purple-500",
-  document: "text-orange-500",
-  cad: "text-green-500",
-  folder: "text-yellow-500",
+/** The Worker accepts these types; browsers often report "" for .stl and .glb. */
+const TYPES_BY_EXTENSION: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  pdf: "application/pdf",
+  stl: "model/stl",
+  glb: "model/gltf-binary",
 };
+const ACCEPTED = new Set(Object.values(TYPES_BY_EXTENSION));
+const PICKER_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,application/pdf,.stl,.glb";
 
-type ViewMode = "grid" | "list";
-type FilterType = "all" | "images" | "videos" | "documents" | "cad";
+export function uploadContentType(file: { name: string; type: string }): string | null {
+  if (ACCEPTED.has(file.type)) return file.type;
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return TYPES_BY_EXTENSION[extension] ?? null;
+}
+
+function kindOf(contentType: string): FileKind {
+  if (contentType.startsWith("image/")) return "image";
+  if (contentType === "application/pdf") return "document";
+  return "cad";
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+interface PendingUpload {
+  key: string;
+  file: File;
+  projectId: string;
+  loaded: number;
+  status: "uploading" | "failed" | "cancelled";
+  error?: string;
+}
+
+const LAST_PROJECT = "scenographist:files:project";
+
+function initialProject(): string | null {
+  const fromUrl = new URLSearchParams(window.location.search).get("project");
+  if (fromUrl) return fromUrl;
+  try {
+    return window.localStorage.getItem(LAST_PROJECT);
+  } catch {
+    return null;
+  }
+}
 
 export default function FilesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [filterType, setFilterType] = useState<FilterType>("all");
+  const [chosen, setChosen] = useState<string | null>(initialProject);
+  const [uploads, setUploads] = useState<PendingUpload[]>([]);
+  const requests = useRef(new Map<string, XMLHttpRequest>());
+  const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
 
-  const filteredFiles = mockFiles.filter((file) => {
-    const matchesSearch = file.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesFilter = filterType === "all" || 
-      (filterType === "images" && file.type === "image") ||
-      (filterType === "videos" && file.type === "video") ||
-      (filterType === "documents" && file.type === "document") ||
-      (filterType === "cad" && file.type === "cad");
-    return matchesSearch && matchesFilter;
-  });
+  const projectsQuery = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const projects = projectsQuery.data ?? [];
+  // A remembered project that no longer exists falls back to the most recent one.
+  const projectId = projects.some((p) => p.id === chosen) ? chosen : (projects[0]?.id ?? null);
+  const project = projects.find((p) => p.id === projectId);
+
+  useEffect(() => {
+    if (!projectId) return;
+    try {
+      window.localStorage.setItem(LAST_PROJECT, projectId);
+    } catch {
+      // Private browsing: the choice just isn't remembered.
+    }
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("project") !== projectId) {
+      url.searchParams.set("project", projectId);
+      window.history.replaceState(window.history.state, "", url);
+    }
+  }, [projectId]);
+
+  useEffect(() => () => requests.current.forEach((xhr) => xhr.abort()), []);
+
+  const filesKey = ["/api/projects", projectId ?? "", "files"];
+  const filesQuery = useQuery<ProjectFile[]>({ queryKey: filesKey, enabled: !!projectId });
+  const files = filesQuery.data ?? [];
+
+  const filteredFiles = useMemo(
+    () =>
+      files.filter((file) => {
+        const kind = kindOf(file.contentType);
+        const matchesSearch = file.name.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchesFilter =
+          filterType === "all" ||
+          (filterType === "images" && kind === "image") ||
+          (filterType === "documents" && kind === "document") ||
+          (filterType === "cad" && kind === "cad");
+        return matchesSearch && matchesFilter;
+      }),
+    [files, searchQuery, filterType],
+  );
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+
+  const patch = (key: string, change: Partial<PendingUpload>) =>
+    setUploads((list) => list.map((u) => (u.key === key ? { ...u, ...change } : u)));
+
+  const start = (pending: PendingUpload) => {
+    const { file, key } = pending;
+    const contentType = uploadContentType(file);
+    if (!contentType) {
+      patch(key, { status: "failed", error: "This type can't be uploaded. Use PNG, JPEG, WebP, GIF, PDF, STL or GLB." });
+      return;
+    }
+    if (file.size > MAX_PROJECT_FILE_BYTES) {
+      patch(key, { status: "failed", error: `Larger than ${MAX_PROJECT_FILE_BYTES / 1024 / 1024} MB.` });
+      return;
+    }
+    if (file.size === 0) {
+      patch(key, { status: "failed", error: "The file is empty." });
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    requests.current.set(key, xhr);
+    patch(key, { status: "uploading", loaded: 0, error: undefined });
+    xhr.open("POST", `/api/projects/${pending.projectId}/files`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
+    xhr.upload.onprogress = (e) => patch(key, { loaded: e.loaded });
+    xhr.onload = () => {
+      requests.current.delete(key);
+      if (xhr.status === 200 || xhr.status === 201) {
+        setUploads((list) => list.filter((u) => u.key !== key));
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", pending.projectId, "files"] });
+        if (xhr.status === 200) toast({ title: "Already in this project", description: file.name });
+        return;
+      }
+      let message = `Upload failed (${xhr.status}).`;
+      try {
+        message = (JSON.parse(xhr.responseText) as { message?: string }).message ?? message;
+      } catch {
+        // Keep the status message.
+      }
+      patch(key, { status: "failed", error: message });
+    };
+    xhr.onerror = () => {
+      requests.current.delete(key);
+      patch(key, { status: "failed", error: "Connection lost. Nothing was saved; retry to send it again." });
+    };
+    xhr.onabort = () => {
+      requests.current.delete(key);
+      patch(key, { status: "cancelled", error: "Cancelled. Nothing was saved." });
+    };
+    xhr.send(file);
+  };
+
+  const addFiles = (list: FileList | null) => {
+    if (!list || !projectId) return;
+    const added = Array.from(list).map((file) => ({
+      key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      file,
+      projectId,
+      loaded: 0,
+      status: "uploading" as const,
+    }));
+    setUploads((current) => [...current, ...added]);
+    // Each upload starts after it is in state, so progress patches find it.
+    queueMicrotask(() => added.forEach(start));
+  };
+
+  const cancel = (key: string) => requests.current.get(key)?.abort();
+  const retry = (upload: PendingUpload) => start(upload);
+  const dismiss = (key: string) => setUploads((list) => list.filter((u) => u.key !== key));
+
+  const remove = async (file: ProjectFile) => {
+    if (!window.confirm(`Delete ${file.name}? This can't be undone.`)) return;
+    const res = await fetch(file.url, { method: "DELETE", credentials: "include" });
+    if (res.ok || res.status === 404) {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", file.projectId, "files"] });
+      toast({ title: "File deleted", description: file.name });
+    } else {
+      toast({ title: "Could not delete the file", description: `${res.status}. Try again.`, variant: "destructive" });
+    }
+  };
+
+  const actions = (file: ProjectFile) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-9 w-9 rounded-full shrink-0"
+          aria-label={`Actions for ${file.name}`}
+          data-testid={`button-file-actions-${file.id}`}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem asChild className="gap-2">
+          <a href={file.url} target="_blank" rel="noopener noreferrer">
+            <Eye className="h-4 w-4" />
+            Open
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild className="gap-2">
+          <a href={`${file.url}?download=1`} download={file.name}>
+            <Download className="h-4 w-4" />
+            Download
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="gap-2 text-destructive"
+          onSelect={() => void remove(file)}
+          data-testid={`button-delete-file-${file.id}`}
+        >
+          <Trash2 className="h-4 w-4" />
+          Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const noProjects = projectsQuery.isSuccess && projects.length === 0;
 
   return (
     <div className="flex flex-col h-full bg-background overflow-auto">
-      <div className="p-6 max-w-6xl mx-auto w-full space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
+      <div className="p-4 sm:p-6 max-w-6xl mx-auto w-full space-y-4 sm:space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight">Files</h1>
-            <p className="text-sm text-muted-foreground">
-              Manage your project files and assets
-            </p>
+            <p className="text-sm text-muted-foreground">Photographs, plans and models for a project</p>
           </div>
-          <Button className="gap-2 rounded-full" data-testid="button-upload">
-            <Upload className="h-4 w-4" />
-            Upload
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              className="gap-2 rounded-full h-10"
+              disabled={!projectId}
+              onClick={() => cameraInput.current?.click()}
+              data-testid="button-take-photo"
+            >
+              <Camera className="h-4 w-4" />
+              Take photo
+            </Button>
+            <Button
+              className="gap-2 rounded-full h-10"
+              disabled={!projectId}
+              onClick={() => fileInput.current?.click()}
+              data-testid="button-upload"
+            >
+              <Upload className="h-4 w-4" />
+              Upload
+            </Button>
+          </div>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            accept={PICKER_ACCEPT}
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            data-testid="input-upload-files"
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={cameraInput}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            data-testid="input-take-photo"
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search files..."
-              className="pl-9 rounded-full"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              data-testid="input-search-files"
-            />
-          </div>
-          
-          <div className="flex items-center gap-2">
-            <Tabs value={filterType} onValueChange={(v) => setFilterType(v as FilterType)}>
-              <TabsList className="rounded-full">
-                <TabsTrigger value="all" className="rounded-full text-xs" data-testid="tab-all">All</TabsTrigger>
-                <TabsTrigger value="images" className="rounded-full text-xs" data-testid="tab-images">Images</TabsTrigger>
-                <TabsTrigger value="videos" className="rounded-full text-xs" data-testid="tab-videos">Videos</TabsTrigger>
-                <TabsTrigger value="documents" className="rounded-full text-xs" data-testid="tab-documents">Docs</TabsTrigger>
-                <TabsTrigger value="cad" className="rounded-full text-xs" data-testid="tab-cad">3D & CAD</TabsTrigger>
-              </TabsList>
-            </Tabs>
-            
-            <div className="flex items-center border rounded-full p-0.5">
-              <Button
-                variant={viewMode === "grid" ? "secondary" : "ghost"}
-                size="icon"
-                className="h-8 w-8 rounded-full"
-                onClick={() => setViewMode("grid")}
-                data-testid="button-view-grid"
-              >
-                <Grid className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={viewMode === "list" ? "secondary" : "ghost"}
-                size="icon"
-                className="h-8 w-8 rounded-full"
-                onClick={() => setViewMode("list")}
-                data-testid="button-view-list"
-              >
-                <List className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 py-2 border-b text-sm text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <HardDrive className="h-4 w-4" />
-            <span>Storage: 2.4 GB of 10 GB used</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4" />
-            <span>Last synced: Just now</span>
-          </div>
-        </div>
-
-        {filteredFiles.length === 0 ? (
-          <div className="py-16 text-center space-y-3">
-            <div className="w-16 h-16 rounded-2xl bg-muted mx-auto flex items-center justify-center">
-              <FolderOpen className="h-8 w-8 text-muted-foreground" />
-            </div>
-            <p className="text-muted-foreground font-medium">No files found</p>
-            <p className="text-xs text-muted-foreground/60">
-              Try adjusting your search or filter criteria
-            </p>
-          </div>
-        ) : viewMode === "grid" ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-            {filteredFiles.map((file) => {
-              const Icon = fileTypeIcons[file.type];
-              const iconColor = fileTypeColors[file.type];
-              return (
-                <div
-                  key={file.id}
-                  className="group relative border rounded-2xl p-4 hover:border-primary/30 hover:bg-muted/30 transition-colors cursor-pointer"
-                  data-testid={`file-card-${file.id}`}
-                >
-                  <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem className="gap-2">
-                          <Eye className="h-4 w-4" />
-                          Preview
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="gap-2">
-                          <Download className="h-4 w-4" />
-                          Download
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="gap-2">
-                          <Share2 className="h-4 w-4" />
-                          Share
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem className="gap-2 text-destructive">
-                          <Trash2 className="h-4 w-4" />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                  
-                  <div className="flex flex-col items-center text-center space-y-3">
-                    <div className={`w-12 h-12 rounded-xl bg-muted flex items-center justify-center ${iconColor}`}>
-                      <Icon className="h-6 w-6" />
-                    </div>
-                    <div className="w-full space-y-1">
-                      <p className="text-sm font-medium truncate">{file.name}</p>
-                      <p className="text-xs text-muted-foreground">{file.size}</p>
-                    </div>
-                    {file.projectName && (
-                      <Badge variant="outline" className="text-[10px] rounded-full">
-                        {file.projectName}
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+        {noProjects ? (
+          <div className="py-16 text-center space-y-3" data-testid="files-no-projects">
+            <FolderOpen className="h-8 w-8 text-muted-foreground mx-auto" />
+            <p className="font-medium">Files belong to a project</p>
+            <p className="text-sm text-muted-foreground">Create a project, then add its photographs and plans here.</p>
+            <Button asChild variant="outline" className="rounded-full">
+              <Link href="/projects">Go to projects</Link>
+            </Button>
           </div>
         ) : (
-          <div className="border rounded-2xl divide-y">
-            {filteredFiles.map((file) => {
-              const Icon = fileTypeIcons[file.type];
-              const iconColor = fileTypeColors[file.type];
-              return (
-                <div
-                  key={file.id}
-                  className="flex items-center gap-4 p-4 hover:bg-muted/30 transition-colors cursor-pointer"
-                  data-testid={`file-row-${file.id}`}
-                >
-                  <div className={`w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0 ${iconColor}`}>
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{file.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {file.size} • {formatDistanceToNow(file.modified, { addSuffix: true })}
-                    </p>
-                  </div>
-                  {file.projectName && (
-                    <Badge variant="outline" className="text-[10px] rounded-full shrink-0">
-                      {file.projectName}
-                    </Badge>
-                  )}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full shrink-0">
-                        <MoreHorizontal className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem className="gap-2">
-                        <Eye className="h-4 w-4" />
-                        Preview
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="gap-2">
-                        <Download className="h-4 w-4" />
-                        Download
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="gap-2">
-                        <Share2 className="h-4 w-4" />
-                        Share
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem className="gap-2 text-destructive">
-                        <Trash2 className="h-4 w-4" />
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+          <>
+            <div className="flex flex-col gap-3">
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground sm:max-w-xs">
+                Project
+                <Select value={projectId ?? undefined} onValueChange={setChosen}>
+                  <SelectTrigger className="h-10" data-testid="select-files-project" aria-label="Project">
+                    <SelectValue placeholder={projectsQuery.isLoading ? "Loading projects…" : "Choose a project"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0 sm:max-w-72">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search files"
+                    aria-label="Search files"
+                    className="pl-9 rounded-full h-10"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    data-testid="input-search-files"
+                  />
                 </div>
-              );
-            })}
-          </div>
+                <div className="flex items-center border rounded-full p-0.5 shrink-0" role="group" aria-label="View">
+                  <Button
+                    variant={viewMode === "grid" ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-9 w-9 rounded-full"
+                    aria-label="Grid view"
+                    aria-pressed={viewMode === "grid"}
+                    onClick={() => setViewMode("grid")}
+                    data-testid="button-view-grid"
+                  >
+                    <Grid className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant={viewMode === "list" ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-9 w-9 rounded-full"
+                    aria-label="List view"
+                    aria-pressed={viewMode === "list"}
+                    onClick={() => setViewMode("list")}
+                    data-testid="button-view-list"
+                  >
+                    <List className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+              <Tabs value={filterType} onValueChange={(v) => setFilterType(v as FilterType)}>
+                {/* Four equal columns fit a 320 px screen, so no filter is ever off-screen (#154). */}
+                <TabsList className="grid w-full grid-cols-4 h-10 rounded-full sm:inline-grid sm:w-auto">
+                  <TabsTrigger value="all" className="rounded-full text-xs h-8" data-testid="tab-all">All</TabsTrigger>
+                  <TabsTrigger value="images" className="rounded-full text-xs h-8" data-testid="tab-images">Images</TabsTrigger>
+                  <TabsTrigger value="documents" className="rounded-full text-xs h-8" data-testid="tab-documents">Docs</TabsTrigger>
+                  <TabsTrigger value="cad" className="rounded-full text-xs h-8" data-testid="tab-cad">3D & CAD</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+
+            {uploads.length > 0 && (
+              <ul className="border rounded-2xl divide-y" aria-label="Uploads" data-testid="upload-queue">
+                {uploads.map((u) => (
+                  <li key={u.key} className="flex items-center gap-3 p-3" data-testid="upload-item" data-status={u.status}>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <p className="text-sm truncate">{u.file.name}</p>
+                      {u.status === "uploading" ? (
+                        <>
+                          <Progress
+                            value={u.file.size ? Math.round((u.loaded / u.file.size) * 100) : 0}
+                            aria-label={`Uploading ${u.file.name}`}
+                            className="h-1.5"
+                          />
+                          <p className="text-xs text-muted-foreground" aria-live="polite">
+                            {formatBytes(u.loaded)} of {formatBytes(u.file.size)}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-destructive" role="status">{u.error}</p>
+                      )}
+                    </div>
+                    {u.status === "uploading" ? (
+                      <Button variant="outline" size="sm" className="h-9" onClick={() => cancel(u.key)} data-testid="button-cancel-upload">
+                        Cancel
+                      </Button>
+                    ) : (
+                      <>
+                        <Button variant="outline" size="sm" className="h-9 gap-1" onClick={() => retry(u)} data-testid="button-retry-upload">
+                          <RotateCw className="h-3.5 w-3.5" />
+                          Retry
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-9 w-9"
+                          aria-label={`Dismiss ${u.file.name}`}
+                          onClick={() => dismiss(u.key)}
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="flex items-center gap-2 py-2 border-b text-sm text-muted-foreground" data-testid="files-summary">
+              <HardDrive className="h-4 w-4" />
+              <span>
+                {project ? `${files.length} ${files.length === 1 ? "file" : "files"} · ${formatBytes(totalBytes)}` : "No project chosen"}
+              </span>
+            </div>
+
+            {filesQuery.isLoading || projectsQuery.isLoading ? (
+              <div className="space-y-2" aria-busy="true">
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+              </div>
+            ) : filesQuery.isError ? (
+              <div className="py-12 text-center space-y-3" role="alert">
+                <p className="font-medium">Files could not be loaded</p>
+                <Button variant="outline" className="rounded-full" onClick={() => filesQuery.refetch()}>
+                  Try again
+                </Button>
+              </div>
+            ) : files.length === 0 ? (
+              <div className="py-16 text-center space-y-3" data-testid="files-empty">
+                <div className="w-16 h-16 rounded-2xl bg-muted mx-auto flex items-center justify-center">
+                  <FolderOpen className="h-8 w-8 text-muted-foreground" />
+                </div>
+                <p className="font-medium">No files in this project yet</p>
+                <p className="text-xs text-muted-foreground">Upload a site photograph, a plan or a model.</p>
+              </div>
+            ) : filteredFiles.length === 0 ? (
+              <div className="py-16 text-center space-y-2">
+                <p className="font-medium">No matching files</p>
+                <p className="text-xs text-muted-foreground">Try another search or filter.</p>
+              </div>
+            ) : viewMode === "grid" ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                {filteredFiles.map((file) => {
+                  const Icon = kindIcons[kindOf(file.contentType)];
+                  return (
+                    <div key={file.id} className="relative border rounded-2xl p-3 sm:p-4" data-testid={`file-card-${file.id}`}>
+                      <div className="absolute top-1 right-1">{actions(file)}</div>
+                      <div className="flex flex-col items-center text-center space-y-3">
+                        {kindOf(file.contentType) === "image" ? (
+                          <img src={file.url} alt="" loading="lazy" className="w-16 h-16 rounded-xl object-cover bg-muted" />
+                        ) : (
+                          <div className="w-12 h-12 rounded-xl bg-muted flex items-center justify-center text-muted-foreground">
+                            <Icon className="h-6 w-6" />
+                          </div>
+                        )}
+                        <div className="w-full space-y-1">
+                          <p className="text-sm font-medium truncate" title={file.name}>{file.name}</p>
+                          <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="border rounded-2xl divide-y">
+                {filteredFiles.map((file) => {
+                  const Icon = kindIcons[kindOf(file.contentType)];
+                  return (
+                    <div key={file.id} className="flex items-center gap-3 p-3" data-testid={`file-row-${file.id}`}>
+                      <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0 text-muted-foreground">
+                        <Icon className="h-5 w-5" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate">{file.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatBytes(file.size)} · {formatDistanceToNow(new Date(file.createdAt), { addSuffix: true })}
+                        </p>
+                      </div>
+                      {actions(file)}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
