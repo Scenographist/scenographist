@@ -418,7 +418,6 @@ function BreakdownFlow({
     setUploading(true);
     setError("");
     try {
-      const keys: string[] = [];
       if (files.reduce((total, file) => total + file.size, 0) > MAX_REFERENCE_TOTAL_BYTES)
         throw new Error("Reference images must total at most 15 MB");
       for (const file of files) {
@@ -435,9 +434,13 @@ function BreakdownFlow({
           body: file,
         });
         if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
-        keys.push((await res.json()).key);
+        const receipt = await res.json();
+        if (typeof receipt?.key !== "string" || !receipt.key.trim())
+          throw new Error("Upload failed: missing asset receipt");
+        // Keep each acknowledged upload if a later file is interrupted, so
+        // retrying that file does not discard or upload its siblings again.
+        setReferences((values) => [...values, receipt.key]);
       }
-      setReferences((values) => [...values, ...keys]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
     } finally {

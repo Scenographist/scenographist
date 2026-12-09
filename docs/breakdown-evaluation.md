@@ -166,3 +166,40 @@ renderer before asset assignment, explicitly labels that observation point, and
 retains every render/reload/error/disposal assertion and the existing timeouts.
 All five decoder cases pass locally (30.3 s). This is a test-diagnostic ordering
 repair, not a production decoder change or a physical-device performance claim.
+
+## Separate readiness gates, 2026-12-09 (#6 / #134)
+
+These gates are independent. Passing an offline fixture or reading a known quote
+does not satisfy any deployment or live-provider gate.
+
+| Gate | Evidence | Remaining requirement |
+| --- | --- | --- |
+| Model and permissions | Read-only account model search, including deprecated models, again omitted the exact configured `@cf/meta/llama-3.1-8b-instruct`. Its only matching result was `@cf/meta/llama-3.1-8b-instruct-fp8`, with planned deprecation `2026-11-20`. Mistral's configured vision model was listed. The official schema and model-card sources linked above still document vision input and Apache 2.0 respectively. | Owner selects and authorizes an available text model after verifying its schema, terms and price. Vision remains unconfirmed in the provider register; a listing or open licence is not account permission. No model was replaced or enabled. |
+| Binding and environment | Root `wrangler.toml` declares AI; its named preview and production profiles omit it. `localConfiguration()` explicitly removes AI. The fresh script-list read found a Scenographist-named script in the connected account, superseding the earlier absence observation above. Its deployed bindings, origin and account were **not** verified as the intended preview environment. | Owner-configured target environment with the correct binding and access. Neither a script name nor a local fake binding proves this gate. |
+| Quote | `breakdownPrice()` and the API/DOM regressions exercise the existing internal 1-credit text quote and conditional 2-credit vision quote. References remain stored-only while vision is unconfirmed. Unavailable quote reads disable paid actions and offer retry. | Any replacement model needs a separately verified product/provider quote. Existing product-credit rows are not measured token costs, permission or availability. No price changed. |
+| Live validation | CI uses authored recordings or fake bindings. The Worker test setup rejects accidental live AI calls. The seven-discipline offline evaluation reports zero live calls and null provider latency/failure rate. | Owner-authorized preview inference for actual dimensional interpretation, reference understanding, long-context quality, latency, failures and recovery. No paid request or owner-controlled test environment was used for this validation. |
+
+The partial-upload regression first failed with `Reference images · 0/6` after
+the first upload succeeded and the second was interrupted. The form now keeps
+each acknowledged asset key immediately and rejects malformed receipts. Retrying
+only the missing image preserves both keys without uploading the first again.
+The Chromium regression uses real local R2 upload/readback for these receipts,
+interrupts the second request **before** the Worker receives it, and submits the
+resulting keys to an explicitly recorded model response. This establishes
+in-form recovery; it does not establish browser-crash draft recovery, multipart
+resumption, or idempotency after a lost acknowledgement. Generic `/api/assets`
+uploads still allocate new keys per successful POST.
+
+#134 remains dependent on the saved experience contract (#133 / PR #185), the
+approved First Project artboards (#149), and the project upload path (#152 /
+PRs #173 and #191). At this audit they are not all available on main; #149's
+latest handoff says the artboards have not been produced. No private designs
+are published. The optional fields and server-side pre-run draft integration
+are not implemented or claimed by this fix. In particular, #152's project-file
+receipt `{projectId,id,url}` cannot be passed as a breakdown R2 key: a future
+integration must resolve it server-side after ownership verification or retain
+the generic reference contract, including its six-file, type/signature and
+5 MiB/file, 15 MiB/total limits. Existing submitted breakdown persistence,
+retry/confirmation and server draft autosave from merged PRs #25, #39, #65, #86
+and #106 are reused. The all-empty optional-fields compatibility and interrupted
+two-reference **server draft** acceptance checks remain open for #134.

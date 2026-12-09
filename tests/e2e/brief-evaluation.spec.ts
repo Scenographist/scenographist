@@ -2,6 +2,55 @@ import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
 
+test('an interrupted second reference preserves the first R2 receipt and retries only the missing image', async ({ page, context }, testInfo) => {
+  await fixtureOwner(context, 'workspace-ui');
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Reference recovery', category: 'stage-design', chatType: 'concept' } })).json();
+  const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Reference recovery' } })).json();
+  const receipts: string[] = [];
+  let attempts = 0;
+  await page.route('**/api/assets', async route => {
+    attempts++;
+    if (attempts === 2) return route.abort('connectionreset'); // Before the second write reaches the Worker.
+    const response = await route.fetch(); // Real local owner-scoped upload and R2 receipt.
+    expect(response.status()).toBe(201);
+    receipts.push((await response.json()).key);
+    await route.fulfill({ response });
+  });
+  let submitted: { referenceKeys: string[] } | undefined;
+  await page.route('**/api/breakdowns', async route => {
+    submitted = route.request().postDataJSON();
+    // Authored failure recording: no AI binding or provider request.
+    await route.fulfill({ status: 503, json: { error: 'Recorded model unavailable' } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`/studio/${scene.id}`);
+  await page.getByRole('button', { name: '+ New scene N', exact: true }).click();
+  await page.getByLabel('Design brief or script page').fill(cases[0].brief);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  const first = { name: 'first.png', mimeType: 'image/png', buffer: png };
+  const second = { name: 'second.png', mimeType: 'image/png', buffer: png };
+  await page.getByLabel('Reference images').setInputFiles([first, second]);
+  await expect(page.getByRole('alert')).toContainText('Failed to fetch');
+  await expect(page.locator('label').filter({ has: page.getByLabel('Reference images') })).toContainText('1/6');
+  await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(1);
+  await testInfo.attach('reference-receipt-retained-after-interruption', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.getByLabel('Reference images').setInputFiles(second);
+  await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(2);
+  for (const key of receipts) {
+    const read = await context.request.get(`/api/assets/${key}`);
+    expect(read.ok()).toBe(true);
+    expect(await read.body()).toEqual(png);
+  }
+  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
+  await expect(start).toBeEnabled();
+  await start.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => submitted?.referenceKeys).toEqual(receipts);
+  expect(new Set(receipts).size).toBe(2);
+  expect(attempts).toBe(3);
+});
+
 test('brief references and keyboard attribution remain usable at desktop, tablet and phone sizes', async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
   await fixtureOwner(context,'workspace-ui');
