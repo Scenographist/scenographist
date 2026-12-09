@@ -17,8 +17,10 @@ const pointerless = async (page: import('@playwright/test').Page) => {
 const pointerCount = (page: import('@playwright/test').Page) =>
   page.evaluate(() => (window as unknown as { pointerEvents: number }).pointerEvents);
 
-test('a brief becomes a scene, a shared take and a pinned review comment with the keyboard alone', async ({ page, context, browser, baseURL }) => {
-  await fixtureOwner(context, 'keyboard-brief-to-review');
+for (const motion of ['no-preference', 'reduce'] as const) test.describe(`motion ${motion}`, () => {
+test.use({ reducedMotion: motion });
+test(`a brief becomes a scene, a shared take and a pinned review comment with the keyboard alone (${motion} motion)`, async ({ page, context, browser, baseURL }) => {
+  await fixtureOwner(context, `keyboard-brief-to-review-${motion}`);
   await pointerless(page);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -71,6 +73,10 @@ test('a brief becomes a scene, a shared take and a pinned review comment with th
   await page.locator('body').press('ControlOrMeta+Shift+s');
   const sheet = page.getByRole('dialog', { name: 'Share for review' });
   await expect(sheet).toBeVisible();
+  // With reduced motion the sheet appears without its slide animation.
+  const slide = await sheet.evaluate((el) => parseFloat(getComputedStyle(el).animationDuration) * 1000);
+  if (motion === 'reduce') expect(slide).toBeLessThan(1);
+  else expect(slide).toBeGreaterThan(100);
   await sheet.getByTestId('share-access').focus();
   await page.keyboard.press('Enter');
   await page.getByRole('option', { name: 'Comment and decide' }).press('Enter');
@@ -83,7 +89,7 @@ test('a brief becomes a scene, a shared take and a pinned review comment with th
   expect(errors).toEqual([]);
 
   // 6. The reviewer, also by keyboard: name, pin a comment on the object, approve.
-  const reviewer = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+  const reviewer = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, reducedMotion: motion });
   try {
     const review = await reviewer.newPage();
     await pointerless(review);
@@ -120,4 +126,5 @@ test('a brief becomes a scene, a shared take and a pinned review comment with th
   } finally {
     await reviewer.close();
   }
+});
 });
