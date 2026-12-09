@@ -3,7 +3,9 @@ import { fixtureOwner } from './fixture-auth';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
 
 test('an interrupted second reference preserves the first R2 receipt and retries only the missing image', async ({ page, context }, testInfo) => {
-  await fixtureOwner(context, 'workspace-ui');
+  // Keep this additional upload/readback traffic out of the existing workspace
+  // cases' per-owner rate budget; retain normal registration pacing and limits.
+  await fixtureOwner(context, 'brief-reference-recovery');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Reference recovery', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Reference recovery' } })).json();
   const receipts: string[] = [];
