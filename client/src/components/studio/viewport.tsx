@@ -172,7 +172,12 @@ export function Viewport({
       top: number;
       snap: string;
     } | null>(null),
-    [metrePixels, setMetrePixels] = useState(0);
+    [metrePixels, setMetrePixels] = useState(0),
+    // A lost WebGL context (GPU reset, memory pressure, a backgrounded tab on a
+    // phone) leaves the outliner and inspector working; restoring it, by the
+    // browser or by the user, rebuilds the renderer (#137).
+    [contextLost, setContextLost] = useState(false),
+    [rendererGeneration, setRendererGeneration] = useState(0);
   const plan = view === "plan";
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
@@ -189,6 +194,18 @@ export function Viewport({
     }
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
+    const onContextLost = (event: Event) => {
+      // preventDefault lets the browser offer a restore.
+      event.preventDefault();
+      setContextLost(true);
+    };
+    const onContextRestored = () => {
+      setContextLost(false);
+      setRendererGeneration((generation) => generation + 1);
+    };
+    renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+    renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
+    setContextLost(false);
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
     const unregisterRenderer=viewportBridge.registerRenderer(renderer);
@@ -197,6 +214,9 @@ export function Viewport({
     const cache = createModelCache(createStudioGLTFLoader(renderer));
     modelCache.current = cache;
     return () => {
+      // Our own teardown below forces a context loss; that is not a fault.
+      renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
+      renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
       unregisterRenderer();
       rendererRef.current = undefined;
       modelCache.current = undefined;
@@ -205,7 +225,7 @@ export function Viewport({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [scene.id, view, !!onReady]);
+  }, [scene.id, view, !!onReady, rendererGeneration]);
   useEffect(() => {
     const container = host.current;
     const renderer = rendererRef.current;
@@ -997,6 +1017,7 @@ export function Viewport({
       disposeObject(world, true);
     };
   }, [
+    rendererGeneration,
     scene.id,
     sceneContent,
     !!onReady,
@@ -1077,6 +1098,29 @@ export function Viewport({
         >
           {error}
         </p>
+      )}
+      {contextLost && !error && (
+        <div
+          role="alert"
+          className="absolute top-4 left-4 right-4 z-10 space-y-2 bg-background p-4 border text-sm"
+          data-testid="viewport-context-lost"
+        >
+          <p>
+            The 3D view stopped because the device's graphics were reset. The outliner and inspector
+            still edit the scene, and nothing has been lost.
+          </p>
+          <button
+            type="button"
+            className="inline-flex h-9 items-center rounded-sm border px-3 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={() => {
+              setContextLost(false);
+              setRendererGeneration((generation) => generation + 1);
+            }}
+            data-testid="button-restart-viewport"
+          >
+            Restart 3D view
+          </button>
+        </div>
       )}
       <div className="absolute bottom-3 left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1">
         <p>{stats}</p>
