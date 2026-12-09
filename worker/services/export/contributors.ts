@@ -5,6 +5,7 @@
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { analyzeExperience } from '../../../shared/lens/experience/analysis';
+import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
 import { graphicsScheduleCsv, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
@@ -473,7 +474,7 @@ registerFileContributor({
  * #140's Experience/Exhibition packs from the saved preset (owner decision on
  * #47): stand drawing PDF, graphics schedule CSV and visitor route sheet CSV.
  * Each states the frozen source (take and scene revision). The power/AV
- * schedule waits for the AV evidence model.
+ * schedule is the separate experience-power-av contributor below.
  */
 const EXPERIENCE_PACKS = [
   { path: 'experience/stand-drawing.pdf', fidelity: (s: Scene) => fidelityOfMark(provenanceMark(standObjects(s, experienceOf(s)!))) },
@@ -511,5 +512,29 @@ registerFileContributor({
   async write(path, scene, _extra, ctx) {
     // The source is read again at write time, from the package's frozen options.
     return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+  },
+});
+/**
+ * Power/AV schedule (#140). One row per relevant saved device. Throw/range uses
+ * the #135 AV evidence model; the saved scene binding (#201) is not on main, so
+ * no AV set-up is passed yet and every throw/range row states what is missing.
+ */
+const POWER_AV_PATH = 'experience/power-av-schedule.csv';
+registerFileContributor({
+  id: 'experience-power-av',
+  packs: ['previs', 'stage', 'engine', 'bim'],
+  async load(ctx) {
+    if (!ctx.scene || !experienceOf(ctx.scene)) return {};
+    return { bytes: size(powerAvScheduleCsv(ctx.scene, await packSource(ctx))) };
+  },
+  plan(scene, extra) {
+    const plan = experienceOf(scene);
+    if (!plan) return [];
+    const ids = new Set(relevantDevices(plan).map((e) => e.objectId));
+    return [{ path: POWER_AV_PATH, writer: 'experience-power-av', estimatedBytes: (extra as { bytes?: number } | undefined)?.bytes ?? 4096, fidelity: fidelityOf(scene.objects.filter((o) => ids.has(o.id))) }];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== POWER_AV_PATH) throw new Error(`experience-power-av does not write ${path}`);
+    return powerAvScheduleCsv(scene, await packSource({ ...ctx, scene }));
   },
 });

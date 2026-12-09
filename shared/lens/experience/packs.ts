@@ -7,7 +7,7 @@
  * - graphics schedule CSV: one row per graphic surface;
  * - visitor route sheet CSV: one row per ordered stop, in saved order.
  *
- * The power/AV schedule is not here: it waits for the AV evidence model.
+ * The power/AV schedule is in power-av.ts.
  * Everything is in metres in the scene's centred X/Z frame, Y up. These are
  * planning documents, not fabrication, structural, fire or access approvals.
  */
@@ -38,12 +38,12 @@ export const sourceText = (s: PackSource) =>
 // Numbers keep six decimals; a nonzero value below that is never written as 0.
 const guard = (v: string) => (/^[\s]*[=+@-]/.test(v) ? `'${v}` : v);
 const quote = (v: string) => `"${v.replace(/"/g, '""')}"`;
-type Cell = { id: string } | string | number | null;
+export type Cell = { id: string } | string | number | null;
 const cell = (v: Cell) =>
   v === null ? '""' : typeof v === "number" ? (v !== 0 && Math.abs(v) < 1e-6 ? String(v) : String(Number(v.toFixed(6)))) : typeof v === "string" ? quote(guard(v)) : quote(v.id);
-const csv = (header: string[], rows: Cell[][]) =>
+export const csv = (header: string[], rows: Cell[][]) =>
   [header.map((h) => quote(h)).join(","), ...rows.map((r) => r.map(cell).join(","))].join("\r\n") + "\r\n";
-const id = (v: string) => ({ id: v });
+export const id = (v: string) => ({ id: v });
 
 // ---- Venue grid ----
 /** Grid lines are indexed from the saved origin: C0/R0 pass through it, C1 is one spacing east (+X), R1 one spacing south (+Z). */
