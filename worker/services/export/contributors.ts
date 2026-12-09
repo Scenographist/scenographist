@@ -6,6 +6,7 @@ import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
+import { avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
@@ -516,16 +517,20 @@ registerFileContributor({
 });
 /**
  * Power/AV schedule (#140). One row per relevant saved device. Throw/range uses
- * the #135 AV evidence model; the saved scene binding (#201) is not on main, so
- * no AV set-up is passed yet and every throw/range row states what is missing.
+ * the saved AV set-up (#135, av-scene.ts), resolved against the snapshot's
+ * current geometry so stale, unbound or generated inputs never read measured.
  */
+const savedAvSetup = (scene: Scene) => {
+  const saved = avOf(scene);
+  return saved ? { ...saved, input: resolveAvInput(saved, scene) } : null;
+};
 const POWER_AV_PATH = 'experience/power-av-schedule.csv';
 registerFileContributor({
   id: 'experience-power-av',
   packs: ['previs', 'stage', 'engine', 'bim'],
   async load(ctx) {
     if (!ctx.scene || !experienceOf(ctx.scene)) return {};
-    return { bytes: size(powerAvScheduleCsv(ctx.scene, await packSource(ctx))) };
+    return { bytes: size(powerAvScheduleCsv(ctx.scene, await packSource(ctx), savedAvSetup(ctx.scene))) };
   },
   plan(scene, extra) {
     const plan = experienceOf(scene);
@@ -535,6 +540,6 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     if (path !== POWER_AV_PATH) throw new Error(`experience-power-av does not write ${path}`);
-    return powerAvScheduleCsv(scene, await packSource({ ...ctx, scene }));
+    return powerAvScheduleCsv(scene, await packSource({ ...ctx, scene }), savedAvSetup(scene));
   },
 });

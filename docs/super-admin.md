@@ -46,8 +46,9 @@ Consequences worth knowing:
   routes on (`c.req.path`), so `/api/%61dmin/...` is the admin path to the
   authenticator as well as to the router.
 - `GET /api/auth/user` returns `isSuperAdmin`, true only for a session that
-  passes the check above. It is a display hint for the client; the server
-  never trusts it.
+  passes the check above, and false for any request carrying an
+  `Authorization` header (the gate refuses that request, so the flag does
+  too). It is a display hint for the client; the server never trusts it.
 
 The gate is mounted once in `worker/index.ts`
 (`app.use("/api/admin/*", requireSuperAdmin)`, directly after `requireAuth`),
@@ -402,6 +403,22 @@ uses the existing console/overview implementation from PR166.
   requests are counted as HTTP failures. Streaming success bodies are preserved.
   Error preparation is bounded to 64 KiB; malformed/oversized errors receive a
   generic correlated envelope at their original status. HEAD has no body.
+- **Coalescing.** A request only adds to an in-memory buffer per isolate (per
+  D1 binding); one flush at a time writes it, one D1 batch after another,
+  each carrying everything that arrived while the previous one ran. A flush
+  runs in the `waitUntil` of the request that started it and stops after 8
+  batches, so that invocation makes at most 8 write batches plus the hourly
+  prune batch; D1 counts a `batch()` as one query against its per-invocation
+  limit ([D1 limits](https://developers.cloudflare.com/d1/platform/limits/)).
+  Before its 8th batch the flush hands the buffer over: a request recorded
+  while that batch is in flight starts the next flush in its own invocation,
+  so for that moment two batches can be in flight. Nothing is left waiting for
+  a later request. The D1 write rate is bounded by D1's latency, not by the
+  request rate, so a flood of anonymous 401s or 429s adds to counters in
+  memory instead of issuing one upsert each. A batch keeps at most 20 new 5xx
+  samples; the rest of a burst is counted in the rollup only. Every statement
+  still carries the D1 kill-switch condition. Buffered counts are lost if the
+  isolate is evicted, or the `waitUntil` cancelled, before their batch runs.
 - **Failure.** Writes use `waitUntil` and never await D1 on the response path.
   Storage failures produce no raw exception/content log and do not change the
   response. The test-only `flushTelemetry` hook drains requests made without a
@@ -450,7 +467,7 @@ cold-start or physical-device performance. The committed evidence report is
 
 ## Operations overview (#128)
 
-`GET /api/admin/overview` returns a `contractVersion` (currently **2**) and
+`GET /api/admin/overview` returns a `contractVersion` (currently **3**) and
 nine sections. Each has `status`, `asOf`, `sourceAsOf` and `reason`, and is
 computed independently: a section whose source fails is `unavailable` with a
 reason while the others load. A source that is missing is never shown as
@@ -494,11 +511,11 @@ zero; `unavailable` sections carry no `data`. The full shape is under
 | --- | --- | --- |
 | `api` | `request_rollups`, last 60 minutes; `recentErrors` is the newest 10 samples of the last 24 hours | any 5xx in the window |
 | `api` (stale) | as above | no rollup inside the window while telemetry is on (figures `null`) |
-| `queue` | `generation_jobs` and `export_packages` by status; generation retry chains (`retry_of`) | the oldest queued item of either workload has waited over 10 minutes |
+| `queue` | `generation_jobs` and `export_packages` by status; generation retry chains (`retry_of`) | the oldest queued item of either workload has waited over 10 minutes, or any generation job was interrupted in the last 24 hours |
 | `providers` | provider register, adapter registry, presence of each adapter's secrets, job outcomes of the last 24 hours | any registered provider is not configured, or one failed more jobs than it completed |
 | `usage` | `users`, `scenes`, `generation_jobs` | never |
 | `storage` | a `SELECT 1` on D1 and a `head` of a key that never exists on R2 | either probe fails |
-| `exports` | `export_packages`; `recentFailures` is the newest 10 of the last 7 days | any export failed in the last 24 hours, or the oldest queued export has waited over 10 minutes |
+| `exports` | `export_packages`; `recentFailures` is the newest 10 failures (owner-cancelled packages excluded) of the last 7 days | any export failed (not cancelled) in the last 24 hours, or the oldest queued export has waited over 10 minutes |
 | `auth` | `auth_events` and unexpired `sessions` | any sign-in attempt was rate limited in the last 24 hours, or at least 10 failed sign-ins outnumber the successful ones |
 | `connectors` | `api_tokens`; MCP errors from `request_rollups` | any 5xx on `/api/mcp` in the last 24 hours |
 | `capabilities` | the #132 inventory (`docs/capabilities.md`): settings and bindings present, provider register, price table, finished `generation_jobs` of the last 30 minutes | any capability is `unconfigured` here or `unavailable` (provider failing), or provider runs could not be read. `disabled` (a product decision) never degrades it |
@@ -528,6 +545,20 @@ Notes on individual numbers:
   Exports retry only as queue-message redeliveries, which D1 does not record,
   so both fields are `null` on the `export` workload, not `0`. Queue-level
   redeliveries of a generation start (`message.retry`) are not counted either.
+- Stopped statuses (contract 3). `blockedLast24h`, `interruptedLast24h` and
+  `cancelledLast24h` count #159's terminal statuses (migration 0014) reached
+  in the last 24 hours; they are never counted as queued, running, failed or
+  succeeded. An `interrupted` job is work lost mid-flight and degrades the
+  `queue` section (reason `N generation job(s) interrupted in the last 24
+  hours`); `blocked` jobs never started and `cancelled` ones were their
+  owner's choice, so both are reported without degrading it. Exports have no
+  blocked or interrupted state (`null`). An export cancelled by its owner
+  (#160, migration 0015) keeps status `failed` with `cancelled_at` set; every
+  admin read reports it as `cancelled`, as the product API does: it counts in
+  `cancelledLast24h` (queue workload and `exports` section), never in
+  `failedLast24h`, is not listed in `recentFailures`, does not degrade the
+  `exports` section, and the incident drill-down gives its status as
+  `cancelled`.
 - `usage.credits*` sum the quotes recorded on job rows created in the window,
   the same rule as the owner's own usage report.
 - `auth.rateLimitedLast24h` counts refusals by the sign-in limiter only.
@@ -556,6 +587,13 @@ For the console (#129). `contractVersion` is `ADMIN_CONTRACT_VERSION` in
   become `null`. A version-1 reader that treats `null` as "not reported" keeps
   working; the console says so when a server reports a version newer than
   the one it reads.
+- **3** (from the unpushed review fixes `d798402`): each queue workload adds
+  `blockedLast24h`, `interruptedLast24h`, `cancelledLast24h` (`null` where
+  the workload has no such status); `exports` adds `cancelledLast24h`; an
+  owner-cancelled export is no longer counted in `failedLast24h` or listed in
+  `recentFailures`; interrupted generation jobs degrade `queue`. A version-2
+  reader keeps working but its export failure counts were inflated by
+  cancellations.
 
 ```ts
 type Status = "ok" | "degraded" | "unavailable";
@@ -568,7 +606,7 @@ type Section<T> = {
 };
 
 GET /api/admin/overview -> {
-  contractVersion: 2;
+  contractVersion: 3;
   generatedAt: string;
   sections: {
     api: Section<{
@@ -585,7 +623,10 @@ GET /api/admin/overview -> {
       workload: "generation" | "export";
       queued: number; running: number;
       oldestQueuedSeconds: number | null;       // null = nothing queued
-      failedLast24h: number; succeededLast24h: number;
+      failedLast24h: number; succeededLast24h: number;  // export: cancelled packages excluded
+      blockedLast24h: number | null;            // null = no such status (export)
+      interruptedLast24h: number | null;        // null = no such status (export)
+      cancelledLast24h: number | null;
       retriedLast24h: number | null;            // null = not recorded (export)
       awaitingRetry: number | null;             // null = not recorded (export)
     }[] }>;
@@ -604,7 +645,7 @@ GET /api/admin/overview -> {
     }>;
     storage: Section<{ d1: Probe; r2: Probe }>;   // Probe = { ok: boolean; latencyMs: number | null }
     exports: Section<{
-      failedLast24h: number; succeededLast24h: number; queued: number;
+      failedLast24h: number; succeededLast24h: number; cancelledLast24h: number; queued: number;
       oldestQueuedSeconds: number | null;
       recentFailures: { packageId: string; kind: string; at: string }[]; // newest 10, 7 days
     }>;
@@ -624,7 +665,7 @@ GET /api/admin/overview -> {
 GET /api/admin/incidents/:correlationId -> {
   correlationId: string; route: string; status: number; at: string; durationMs: number;
   job: { id: string; kind: string; status: string } | null;
-  export: { id: string; kind: string; status: string } | null;
+  export: { id: string; kind: string; status: string } | null;  // status "cancelled" when cancelled_at is set
 } | 404
 
 GET /api/admin/audit?actor=&action=&from=&to=&cursor= -> {
@@ -742,6 +783,44 @@ Deliberately not ported:
   would break the console and the overview.
 - **A Workers AI stub in `worker/test/setup.ts`.** Unrelated to admin
   authorization; the test pool already runs with `remoteBindings: false`.
+
+## Restored from the unpushed review fixes
+
+An audit of main against #166's pre-merge head (`9f06fdb`, `42de899`), the
+hand-resolved merge commits (`c642eb2`, `c12d2f1`, `ae2d108`) and the later
+review-fix commit `d798402` found four safeguards missing from main. None of
+them was lost in the merge: all four exist only in `d798402` (and its
+predecessor `69bae90`), which was committed on the local #165-foundation line
+of `feat/super-admin-monitoring` and never pushed. The pushed branch ended at
+`ae2d108`, which is what #166 merged, and `d798402` is not an ancestor of
+main. They are applied here to main's code as it now stands, keeping #172's
+deliberate telemetry choices (bounded inbound `cf-ray`, closed route groups,
+JSON-RPC `error.data`, the D1 kill switch). No schema change was needed, so
+no migration was added.
+
+- **`isSuperAdmin` false with an `Authorization` header.** `/api/auth/user`
+  reported `true` for an admin cookie sent with `Authorization: Bearer …`
+  while `/api/admin/overview` refused the same request (403). The flag now
+  applies the gate's header rule (`worker/routes/auth.ts`).
+- **Owner-cancelled exports are not failures.** An export with `cancelled_at`
+  set (status kept `failed`, #160) was counted in `failedLast24h`, listed in
+  `recentFailures`, degraded the `exports` section and showed as `failed` in
+  the incident drill-down. It is now `cancelled` everywhere
+  (`EXPORT_STATUS_SQL` in `worker/services/admin/overview.ts`).
+- **Generation blocked / interrupted / cancelled counted separately.** The
+  queue workloads counted only queued, running, failed and succeeded, so #159's
+  statuses vanished and interrupted jobs never degraded the queue. They are
+  now separate counts; interrupted degrades `queue`. Contract version 3; the
+  console shows the new columns and the exports `Cancelled` figure.
+- **Telemetry writes coalesced.** Main issued one `DB.batch` per request,
+  anonymous or not; writes are now coalesced as described under "Request
+  telemetry", without changing route groups, `cf-ray` handling or the RPC
+  error shape.
+
+Each has a test in `worker/test/admin-safeguards.test.ts` that fails with the
+change reverted; existing expectations in `worker/test/admin.test.ts`,
+`client/src/pages/admin.test.tsx` and `tests/e2e/admin-console.spec.ts` were
+updated for contract version 3.
 
 ## Release and rollback
 

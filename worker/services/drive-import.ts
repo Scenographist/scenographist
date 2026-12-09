@@ -24,7 +24,7 @@
  */
 import { CONNECT_CONTRACT, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
 import type { Env } from "../env";
-import { putProjectFile } from "./projectFiles";
+import { projectFilePrefix, putProjectFile } from "./projectFiles";
 
 /** The only Drive scope the import will ever request (per-file access to picked files). */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -79,6 +79,12 @@ export interface DriveFileMeta {
   headRevisionId?: string;
   /** Bytes, binary files only (a decimal string). */
   size?: string;
+  /**
+   * SHA-256 of the content, hex, binary files only (Drive v3 `sha256Checksum`).
+   * It is also the project file id those bytes would get, so an unchanged
+   * revision can be checked against Files without downloading it again.
+   */
+  sha256Checksum?: string;
 }
 
 /**
@@ -104,6 +110,8 @@ export interface ProjectFileSink {
     bytes: Uint8Array;
     source: SourceVersion;
   }): Promise<{ fileId: string }>;
+  /** Whether the project still holds this file (the user may have deleted it). */
+  has(input: { ownerId: string; projectId: string; fileId: string }): Promise<boolean>;
 }
 
 export type Refusal = { ok: false; error: ExchangeErrorCode; status: number };
@@ -226,7 +234,14 @@ export async function importSelectedFile(
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
 
   const last = lastImport(input.previous, fileId);
-  if (last && last.versionId === source.versionId) return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
+  if (last && last.versionId === source.versionId) {
+    // Unchanged in Drive, but the copy may have been deleted from project
+    // Files since: then import it again. Only downloaded files carry a
+    // checksum; an exported Doc or Sheet stays unchanged until it is edited.
+    const expected = !type.exportAs && /^[0-9a-f]{64}$/i.test(file.sha256Checksum ?? "") ? file.sha256Checksum!.toLowerCase() : null;
+    if (!expected || (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected })))
+      return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
+  }
 
   const bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
   if (bytes.byteLength > MAX_IMPORT_BYTES)
@@ -260,6 +275,10 @@ export function projectFileSink(env: Env, userId: string): ProjectFileSink {
         name: input.name,
       });
       return { fileId: file.id };
+    },
+    async has(input) {
+      if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
+      return (await env.BUCKET.head(`${projectFilePrefix(userId, input.projectId)}${input.fileId}`)) !== null;
     },
   };
 }

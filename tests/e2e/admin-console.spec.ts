@@ -107,9 +107,9 @@ test('a granted operator sees the console, grants and revokes through the UI, an
     await expect(page.getByTestId(`admin-section-${id}`)).toBeVisible();
   await expect(page.getByTestId('admin-denied')).toHaveCount(0);
   await expect(page.getByTestId('link-operations')).toBeVisible();
-  // Contract v2: versioned, and each provider row carries its own status.
+  // Contract v3: versioned, and each provider row carries its own status.
   const contract = await (await context.request.get('/api/admin/overview')).json();
-  expect(contract.contractVersion).toBe(2);
+  expect(contract.contractVersion).toBe(3);
   const providerStatuses = page.getByTestId('admin-section-providers').getByTestId('provider-status');
   await expect(providerStatuses.first()).toBeVisible();
   expect(await providerStatuses.count()).toBe(contract.sections.providers.data.providers.length);

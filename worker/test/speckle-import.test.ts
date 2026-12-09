@@ -283,7 +283,7 @@ describe("refusals", () => {
 
   it("refuses oversized sources and patches", async () => {
     const huge = { ...V1, closure: [...V1.closure, ...Array.from({ length: MAX_CLOSURE_OBJECTS }, (_, i) => ({ id: `pad${i}`, speckle_type: "Base" }))] };
-    expect(await previewSpeckleImport(select(V1.info.id), ctx(emptyScene(), fakeClient([huge]).client))).toMatchObject({ status: 413, reason: "too_large", detail: { limit: "closure_objects" } });
+    expect(await previewSpeckleImport(select(V1.info.id), ctx(emptyScene(), fakeClient([huge]).client))).toMatchObject({ status: 413, reason: "too_large", error: "too_large", detail: { limit: "closure_objects" } });
 
     const grid = (id: string, shift: number, count: number): Version => {
       const root = { id: `root${id}`, speckle_type: "Speckle.Core.Models.Collection", units: "mm", elements: [] as unknown[] };
@@ -306,7 +306,7 @@ describe("refusals", () => {
     if (ra.status !== "applied") throw new Error(String(ra.status));
     // Every element moved: unlock + remove + add each is over one scene batch.
     expect(await previewSpeckleImport(select(b.info.id, { originOffset: offset }), ctx(ra.next, fakeClient([b]).client))).toMatchObject({
-      status: 413, reason: "patch_too_large", detail: { max: MAX_IMPORT_OPS },
+      status: 413, reason: "patch_too_large", error: "too_large", detail: { max: MAX_IMPORT_OPS },
     });
   });
 

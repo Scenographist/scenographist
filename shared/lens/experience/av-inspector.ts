@@ -9,7 +9,7 @@
  */
 import { z } from "zod";
 import type { Vec3 } from "../geometry";
-import { projectionGeometry, viewingAnalysis } from "./audiovisual";
+import { projectionGeometry, surfaceGeometry, viewingAnalysis } from "./audiovisual";
 
 export const EVIDENCE_STATES = ["measured", "assumed", "missing"] as const;
 export type EvidenceState = (typeof EVIDENCE_STATES)[number];
@@ -47,6 +47,9 @@ const evidenced = <T extends z.ZodTypeAny>(value: T) =>
       .strict()
       .refine((v) => !(v.source === "generated" && v.state === "measured"), {
         message: "A generated value cannot be labelled measured",
+      })
+      .refine((v) => !(v.source === "estimate" && v.state === "measured"), {
+        message: "An estimate cannot be labelled measured",
       }),
     z.object({ state: z.literal("missing") }).strict(),
   ]);
@@ -113,6 +116,7 @@ export interface AvInputRow {
   state: EvidenceState;
   source: (typeof INPUT_SOURCES)[number] | null;
   reference: string | null;
+  value: ValueOf<AvInputId> | null;
 }
 
 export function inspectAv(raw: AvInspectorInput) {
@@ -220,12 +224,10 @@ export function inspectAv(raw: AvInspectorInput) {
     "screenTopCeilingClearanceM",
     "Ceiling above screen top",
     "m",
-    ["ceilingHeightM", "screenHeightM", "screenPlacement"],
+    ["ceilingHeightM", "screenWidthM", "screenHeightM", "screenPlacement"],
     () =>
-      v("ceilingHeightM") -
-      v("screenPlacement").position.y -
-      v("screenHeightM") / 2,
-    "Assumes an unrotated or yaw-only screen; a tilted screen's top edge is lower.",
+      v("ceilingHeightM") - Math.max(...surfaceGeometry(surface()).corners.map(p => p.y)),
+    "Vertical clearance to the highest corner of the assigned flat screen; negative means above the ceiling. Not rigging or structural clearance approval.",
   );
   add(
     "viewerDistanceM",
@@ -273,6 +275,7 @@ export function inspectAv(raw: AvInspectorInput) {
       state: e.state,
       source: e.state === "missing" ? null : e.source,
       reference: e.state === "missing" ? null : e.reference,
+      value: e.state === "missing" ? null : e.value,
     };
   });
   const blocked = results.filter((r) => r.evidence === "blocked");
