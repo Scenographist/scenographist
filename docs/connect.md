@@ -38,3 +38,25 @@ Each unrevoked token from `GET /api/tokens` is a connection showing:
 
 Artboards from #149 haven't landed. The layout uses the existing shell and
 tokens and should be reconciled with them when they do.
+
+## Exchange contract for versioned connectors (`scenographist.connect/v1`)
+
+`shared/connect-contract.ts` is the boundary that Speckle import (#143), published takes (#145) and Drive import (#146) build on. The named fixture is `docs/contracts/connect.v1.fixture.json` (`connect-v1-synthetic`, all synthetic), and `worker/test/connect-contract.test.ts` checks it.
+
+| Concern | Contract |
+| --- | --- |
+| Selected version | `SourceVersion`: the source system's immutable `versionId`, with host, project and model where they apply. "Latest" is never accepted; the refusal code is `version_not_selected`. |
+| Scope | `{ projectId, sceneId \| null }`. |
+| Ownership | The signed-in owner of the project. Any other project or scene is a 404 `not_owner`, so ids don't leak. Receipts are listed only to their `ownerId`. |
+| Import preview | `ImportPreview` is built before any write. It holds the base revision, the source units with their factor to metres, the origin offset (kept, never zeroed), counts of added/changed/removed/unchanged, source ids, `alreadyApplied` and an expiry. Applying it after the scene has moved gives `preview_stale`. |
+| Receipt | One `ExchangeReceipt` per exchange: `applied`, `unchanged` (the same version re-applied, no new revision) or `refused` (with a stable `error`). For #145, `target` names the receiving application and its version. |
+| Revocation | `canExchange` is false once `revokedAt` or `expiresAt` has passed. The next attempt is `connection_revoked`. Past receipts and the last exchange stay visible. |
+| Last successful exchange | The newest receipt that was not refused (`lastSuccessfulExchange`). For MCP tokens it is `lastExchangeAt` from `GET /api/tokens`. |
+
+The existing MCP list and revoke behaviour is the baseline. `connectionFromToken` maps a token row onto the same `Connection` shape, and the test confirms that revoking it from the list blocks its next MCP request.
+
+Refusal codes: `not_owner` 404, `connection_revoked` 401, `version_not_selected` 400, `unsupported_units` 422, `preview_stale` 409, `source_unavailable` 502.
+
+Versioning rules: adding an optional field stays in v1. Changing or removing a field's meaning needs `connect/v2`.
+
+Speckle is now listed under **Venue input**, coming in, to match #143's read-only import. It was previously listed as an outbound handoff.

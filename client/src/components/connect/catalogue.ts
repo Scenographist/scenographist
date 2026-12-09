@@ -2,7 +2,8 @@
  * Connect directory catalogue (#141). Each connector states how data moves,
  * so the directory never calls a file export "live":
  *  - live:      changes flow while both sides are open (the MCP endpoint, #142)
- *  - versioned: explicit, numbered exchanges (Drive import #146, Speckle #143)
+ *  - versioned: explicit, numbered exchanges (Drive import #146, Speckle #143);
+ *              their shared boundary is shared/connect-contract.ts (connect/v1)
  *  - files:     a one-off file package; nothing updates afterwards
  * Availability is what this build actually does, not what is planned.
  */
@@ -75,6 +76,16 @@ export const CONNECTORS: Connector[] = [
     issue: 146,
   },
   {
+    id: "speckle",
+    name: "Speckle",
+    group: "venue",
+    direction: "in",
+    mode: "versioned",
+    data: "A selected Revit or Rhino model version, read only, with units, coordinates and source ids",
+    availability: "planned",
+    issue: 143,
+  },
+  {
     id: "mcp",
     name: "MCP clients",
     group: "automation",
@@ -104,16 +115,6 @@ export const CONNECTORS: Connector[] = [
     data: "Previs, stage, engine (UE5, Unity 6, Godot 4) and BIM packages",
     availability: "available",
     href: "/studio",
-  },
-  {
-    id: "speckle",
-    name: "Speckle",
-    group: "handoff",
-    direction: "out",
-    mode: "versioned",
-    data: "Scene versions published to a Speckle project",
-    availability: "planned",
-    issue: 143,
   },
   {
     id: "frozen-takes",
