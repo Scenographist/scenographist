@@ -335,6 +335,9 @@ describe("comments and decisions", () => {
     const owned = async () => ((await (await requestAs(owner, `/api/scenes/${scene.id}/review`)).json()) as any).threads;
     const resolve = () => request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
     const reopen = () => request(`/api/review/${token}/comments/${id}/reopen`, { method: "POST" });
+    const before = (await owned())[0];
+    expect(before.createdAt).toBeTruthy();
+    expect(typeof before.pinNumber).toBe("number");
     expect((await resolve()).status).toBe(200);
     const first = (await owned())[0].resolvedAt as string;
     expect(first).toBeTruthy();
@@ -350,6 +353,9 @@ describe("comments and decisions", () => {
     expect(threads).toHaveLength(1);
     expect(threads[0].id).toBe(id);
     expect(Date.parse(threads[0].resolvedAt)).toBeGreaterThan(Date.parse(first));
+    // The cycle never touches when the thread was written or its pin.
+    expect(threads[0].createdAt).toBe(before.createdAt);
+    expect(threads[0].pinNumber).toBe(before.pinNumber);
     // Replies are not threads: reopen on a reply id is a 404.
     const reply = (await (
       await request(`/api/review/${token}/comments`, json("POST", { authorName: "Bo", body: "Agreed", parentId: id }))
@@ -364,6 +370,18 @@ describe("comments and decisions", () => {
     const { id } = (await (await request(`/api/review/${token}/comments`, pin())).json()) as { id: string };
     await request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
     expect((await request(`/api/review/${view.token}/comments/${id}/reopen`, { method: "POST" })).status).toBe(403);
+    const owned = (await (await requestAs(owner, `/api/scenes/${scene.id}/review`)).json()) as any;
+    expect(owned.threads.find((t: any) => t.id === id).resolvedAt).toBeTruthy();
+  });
+
+  it("refuses reopen on a revoked comment link and leaves the thread resolved", async () => {
+    await addObjects([object("a")]);
+    const { token, link: l } = await link();
+    const { id } = (await (await request(`/api/review/${token}/comments`, pin())).json()) as { id: string };
+    expect((await request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" })).status).toBe(200);
+    expect((await requestAs(owner, `/api/review-links/${l.id}`, { method: "DELETE" })).status).toBe(204);
+    const refused = await request(`/api/review/${token}/comments/${id}/reopen`, { method: "POST" });
+    expect(refused.status).toBe(410);
     const owned = (await (await requestAs(owner, `/api/scenes/${scene.id}/review`)).json()) as any;
     expect(owned.threads.find((t: any) => t.id === id).resolvedAt).toBeTruthy();
   });

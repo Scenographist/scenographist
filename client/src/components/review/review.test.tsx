@@ -384,29 +384,42 @@ it("reopens a resolved thread from the thread list", async () => {
   render(<ReviewPage token="t" />);
   expect(await screen.findByRole("heading", { name: "Comments · 0 open" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Show resolved" }));
-  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  expect(screen.queryByRole("button", { name: /^Resolve comment/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Reopen comment/ }));
   expect(await screen.findByRole("heading", { name: "Comments · 1 open" })).toBeTruthy();
   expect(posts).toEqual(["/api/review/t/comments/c/reopen"]);
-  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Resolve comment/ })).toBeTruthy();
 });
 
 it("relabels a failed Reopen Retry and explains the failure on that thread", async () => {
   serve("comment", [pin("a", 1), pin("c", 2, { resolvedAt: "2026-12-05T10:00:00Z" })], () => respond(503, { error: "Review store unavailable" }));
   render(<ReviewPage token="t" />);
   fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
-  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Reopen comment/ }));
   const inline = await screen.findByTestId("thread-write-error");
   expect(inline.textContent).toBe("Not reopened · Review store unavailable.");
   expect(inline.closest("article")!.textContent).toContain("Note 2");
   // The resolved thread's content is faded, but the error and Retry are not.
   expect(inline.closest("article")!.querySelector(".opacity-60")!.textContent).toContain("Note 2");
   expect(inline.closest(".opacity-60")).toBeNull();
-  const retry = await screen.findByRole("button", { name: "Retry" });
+  const retry = await screen.findByRole("button", { name: "Retry reopening comment 2" });
   expect((retry as HTMLButtonElement).disabled).toBe(false);
   expect(retry.closest(".opacity-60")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
+});
+
+it("names each thread's Reopen and Resolve by its pin for screen readers", async () => {
+  serve("comment", [
+    pin("a", 1),
+    pin("b", 2),
+    pin("c", 3, { resolvedAt: "2026-12-05T10:00:00Z" }),
+    pin("d", 4, { resolvedAt: "2026-12-05T10:00:00Z" }),
+  ]);
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  expect(screen.getAllByRole("button", { name: /^Resolve comment/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Resolve comment 1", "Resolve comment 2"]);
+  expect(screen.getAllByRole("button", { name: /^Reopen comment/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Reopen comment 3", "Reopen comment 4"]);
 });
 
 it("offers no Reopen on a view-only link", async () => {
@@ -414,5 +427,5 @@ it("offers no Reopen on a view-only link", async () => {
   render(<ReviewPage token="t" />);
   fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
   expect(screen.getByText("Note 1")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
 });
