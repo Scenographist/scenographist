@@ -236,3 +236,30 @@ it('places plan and elevation markers by hand-checked scale after the scene dime
   expect(ex).toBe(181); expect(ey).toBeCloseTo(111.6, 9);
   expect(marker('elevation', 'Screen', 'Fixture screen')).toEqual([160, 106]);
 });
+it('blocks throw after the lens binding is removed and needs a fresh ratio when it is restored, in either display unit (#135)', () => {
+  const seed = avScene(); seed.settings = applyOps(seed, [avOp(avSetup(seed))]).settings;
+  const row = (id: string) => screen.getByTestId(`av-${id}`).textContent!;
+  try {
+    for (const units of ['metric', 'imperial'] as const) {
+      setDisplayUnits(units); cleanup();
+      render(<AvInspector scene={seed} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} />);
+      fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+      expect(row('throwDistanceMinM')).toBe(`Throw distance, shortest · measured${units === 'metric' ? '6.000 m' : formatLengthIn(6, 'imperial', 3)}`);
+      // 35. Removing the lens after a result was computed blocks it and names the missing input.
+      fireEvent.change(screen.getByLabelText('Projector lens object'), { target: { value: '' } });
+      expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Lens throw ratio');
+      expect(row('lensNormalDistanceM')).toContain('Blocked: missing Lens throw ratio, Lens position');
+      expect(screen.getByRole('list', { name: 'Unresolved AV questions' }).textContent).toContain('Lens position (m) is missing');
+      // 36. Restoring the same lens does not resurrect the ratio; re-entering it returns the result in the display unit.
+      fireEvent.change(screen.getByLabelText('Projector lens object'), { target: { value: 'lens' } });
+      expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Lens throw ratio');
+      fireEvent.change(screen.getByLabelText('Lens minimum ratio'), { target: { value: '1.5' } });
+      fireEvent.change(screen.getByLabelText('Lens maximum ratio'), { target: { value: '2' } });
+      expect(row('throwDistanceMinM')).toBe(`Throw distance, shortest · assumed${units === 'metric' ? '6.000 m' : formatLengthIn(6, 'imperial', 3)}`);
+      expect(row('throwDistanceMaxM')).toContain(units === 'metric' ? '8.000 m' : formatLengthIn(8, 'imperial', 3));
+      // Inputs stay canonical metres whatever the display unit.
+      expect((screen.getByLabelText('Lens position evidence') as HTMLSelectElement).value).toBe('assumed');
+      expect(screen.getByRole('status').textContent).toBe('AV changes are not saved');
+    }
+  } finally { setDisplayUnits('metric'); }
+});
