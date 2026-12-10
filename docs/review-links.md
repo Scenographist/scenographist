@@ -38,7 +38,7 @@ return 410; none returns scene data or assets.
 | `POST comments/:id/resolve` | RL_REVIEW_STRICT | Resolve a thread (keeps the first resolve time). Comment links only. |
 | `POST comments/:id/reopen` | RL_REVIEW_STRICT | Reopen a resolved thread (clears `resolvedAt`; a later resolve stamps a new time) and broadcasts the threads to live viewers like resolve. Comment links only (403 on view links); an unknown token, another link's thread or a reply id is 404. Reopening a thread that is already open answers 200 and broadcasts again (idempotent); a revoked or expired link is refused by the review middleware first (410). |
 | `POST decision` | RL_REVIEW | `{decision: approved\|changes_requested, note, reviewerName}`; a request for changes without a non-empty note is 400. Comment links only. |
-| `GET live` | RL_REVIEW | Reviewer WebSocket (`?name=`, `?grant=`). |
+| `GET live` | RL_REVIEW | Reviewer WebSocket (`?name=`, `?grant=`). An upgrade on a revoked, expired or unknown link is accepted and closed at once with 4403 and the refusal message, because browsers report a refused handshake only as 1006, like a dropped connection, and the page would keep reconnecting. A plain request is still 410 or 404. |
 
 Review requests never spend RL_DEFAULT. The review limiters key by link id plus
 `cf-connecting-ip`, so reviewers behind one address share a link's budget but not
@@ -280,122 +280,97 @@ link left to post to. Covered by `tests/e2e/review-compare-submit.spec.ts`.
 Unsent text lives only in the open page. A comparison adds no history entry,
 so browser Back from a review (comparing or not) leaves it without a prompt and
 discards an unsent or refused comment; nothing is stored, and Forward reopens an
-empty form. Whether to warn or keep the text is an open product decision.
+empty form. The owner chose to keep this behaviour (2026-12-10, #138).
 
-## Proposal, not implemented: retrying a comment whose acknowledgement was lost
+## Retrying a comment whose acknowledgement was lost (#138)
 
-Today `POST /api/review/:token/comments` has no operation identity. If the
-Worker stores a comment and the response is lost, the page lists the stored
-comment (from the live frame) but the form still offers Retry, and Retry
-stores a second identical comment. A minimal transport-retry contract, for
-owner approval of the schema and the product behaviour:
+If the Worker stores a comment and the response is lost, the page lists the
+stored comment (from the live frame) and the form still offers Retry. Retry
+must not store a second copy. The owner chose this contract on 2026-12-10
+(recorded on #138); it covers new comments and replies.
 
-- **One identity per intentional submission.** The form creates an
-  `operationId` (a random UUID) when the reviewer submits, keeps it across
-  Retry of *that* submission, and discards it once the comment is acknowledged,
-  the text is cleared, or the target is explicitly changed. A new submission,
-  even of identical text, gets a new id, so legitimate duplicates stay possible.
-- **Request.** `commentSchema` gains optional `operationId` (UUID). Absent, the
-  route behaves exactly as today, so older clients are unaffected.
-- **Replay.** The Worker looks up `(link_id, operation_id)`. Found with the same
-  author, body, parent, object/anchor and stop, it returns the stored comment
-  (`{ id, pinNumber, threads, replayed: true }`, 200) without inserting or
-  allocating a pin number. Found with a different payload, it answers 409.
-  Not found, it inserts as today (201). Lease, revocation, expiry and the
-  comment-access check run first, so a revoked link still gets 410 before any
-  lookup.
-- **Storage.** A new nullable column and a partial unique index, in a new
-  migration:
+- **One key per intentional submission.** The form mints a random UUID when
+  the reviewer submits and sends it as the `Idempotency-Key` request header
+  (`client/src/components/review/submission-key.ts`). A Retry of the same text
+  to the same target reuses it. Editing the text, or explicitly retargeting
+  the unsent comment to another stop, is a new submission with a new key.
+  The key is released once the comment is acknowledged or the text is
+  cleared, so a deliberate repeat of the same words is a second comment.
+- **After a lost acknowledgement** the form keeps its text and Retry. Retry
+  replays harmlessly (200) and clears the form, as a first success does.
+- **Header, optional.** `[A-Za-z0-9_-]{8,100}`; any other value is 400 and
+  nothing is stored. Without the header the route is today's, 201.
+- **Order of checks.** The review middleware's link, lease, revocation and
+  expiry checks (410) and the comment-access check (403) run before the key is
+  looked up, so a revoked link refuses a retry even if the first attempt was
+  stored.
+- **Replay.** A stored comment with the same `(link_id, operation_id)` and the
+  same author, body, parent, object, anchor and stop is answered with
+  `{ id, pinNumber, threads, replayed: true }` (200). Nothing is inserted and
+  no pin number is allocated. The threads are broadcast again, as Reopen does,
+  so a viewer that missed the first frame converges.
+- **Different content under one key** answers 409 `{ error, details: { id } }`
+  and stores nothing. The shipped form never sends this (it mints a new key on
+  an edit); the 409 guards against client bugs.
+- **Storage.** Migration `0021_review_comment_operations.sql`:
   `ALTER TABLE review_comments ADD COLUMN operation_id TEXT;`
   `CREATE UNIQUE INDEX idx_review_comments_operation ON review_comments (link_id, operation_id) WHERE operation_id IS NOT NULL;`
-  The insert would use the index (`INSERT … ON CONFLICT DO NOTHING`, then read
-  back) so two concurrent retries cannot both insert. Existing rows stay NULL;
-  a previous Worker ignores the column, so rollback is the previous build.
-- **Out of scope for this proposal.** Offline queuing, replies and
-  resolve/reopen (already idempotent), and how long ids are kept.
-
-### Compatibility and outcomes, checked against the current route and schema
-
-Checked read-only against `worker/routes/review.ts` (`commentSchema`, `POST
-comments`, `threadsForLink`) and migrations `0007_review.sql` and
-`0020_review_comment_stops.sql`. No open pull request adds a migration or
-changes the review route, so the change would be `0021_review_comment_operations.sql`.
-
-- **List ordering.** Both thread lists read `ORDER BY created_at` (per link and,
-  for the owner, per scene). A replay inserts nothing and returns the stored row
-  with its original `created_at` and `pin_number`, so ordering and pin numbers
-  do not change. Pin numbers are still `MAX(pin_number) + 1` per link, computed
-  before the insert; a replay or a conflicting insert discards the number it
-  computed. (Two *different* comments posted at the same instant can already
-  share a pin number today; that race is unchanged and separate.)
-- **Older clients.** No `operationId`: the insert path is byte-for-byte today's,
-  201, so a page opened before a deploy keeps working.
-- **Older Workers.** `commentSchema` is `.strict()`, so a Worker without the
-  field answers 400 to a page that sends it in the body. The page and the
-  Worker ship as one Worker with `[assets]`, and `docs/deployment.md` orders a
-  release as migrate, then deploy; a rollback restores Worker code only. So the
-  mixed pairs are:
-
-  | Page | Worker | Body field `operationId` | Header `Idempotency-Key` |
-  | --- | --- | --- | --- |
-  | old | new (migrated) | works, no replay (today's behaviour) | same |
-  | new | new (migrated) | replay works | same |
-  | new, left open | rolled back | **every comment 400** until reload | works, no replay (today's behaviour) |
-  | any | new, migration not applied (wrong order) | 500 on the insert | 500 on the insert |
-
-  The header column is the only transport that keeps every mixed pair working
-  without a two-step release; the body field needs a first release that only
-  tolerates the field, then the release that uses it. The last row is avoided
-  by the documented order (migrate first) and is the same for both.
-- **Concurrent retries.** The insert names the partial index's conflict target,
+  Keys are kept for the life of the comment row; existing rows stay NULL.
+- **Concurrent retries.** A keyed insert names the partial index,
   `INSERT … ON CONFLICT (link_id, operation_id) WHERE operation_id IS NOT NULL
   DO NOTHING` (SQLite needs the `WHERE` to match a partial index; `INSERT OR
   IGNORE` would also hide foreign-key and NOT NULL errors). When nothing was
-  inserted, it reads the winner back and answers as a replay.
+  inserted, the Worker reads the winner back and answers as a replay.
+- **Out of scope.** Offline queuing; resolve and reopen (already idempotent);
+  decisions.
 
 | Request | Response |
 | --- | --- |
-| First attempt with a new `operationId` | 201 `{id, pinNumber, threads}`; broadcast as today |
-| Unchanged retry (same id, same author, body, stop/object/anchor, parent) | 200 `{id, pinNumber, threads, replayed: true}`; no row, no new pin; threads broadcast again (as Reopen does) |
-| Edited retry with the same id | 409 `{error, details: {id}}`, nothing stored; the stored comment stays listed. The shipped form avoids this by minting a new id when the text or target changes (below) |
+| First attempt with a new key | 201 `{id, pinNumber, threads}`; broadcast as before |
+| Unchanged retry (same key, author, body, stop/object/anchor, parent) | 200 `{id, pinNumber, threads, replayed: true}`; no row, no new pin; threads broadcast again |
+| Same key, different content | 409 `{error, details: {id}}`, nothing stored; the stored comment stays listed |
 | Two identical retries in flight | One 201 and one 200 `replayed`, in either order; one row |
-| Retry after the link is revoked or expired | 410 from the review middleware before any lookup, even if the first attempt was stored; the page closes in place |
-| A deliberately identical new comment | New submission, new id: 201 and a second row. The Worker never compares content across ids |
+| Retry after the link is revoked or expired | 410 from the review middleware before any lookup; the page closes in place |
+| View-only link | 403 before any lookup |
+| A deliberately identical new comment | New submission, new key: 201 and a second row. The Worker never compares content across keys |
+| No header (a page opened before the release) | Today's insert, 201 |
+| Malformed header | 400, nothing stored |
+
+**Ordering.** Both thread lists read `ORDER BY created_at`. A replay returns
+the stored row with its original `created_at` and `pin_number`, so ordering
+and pin numbers do not change. Pin numbers are still `MAX(pin_number) + 1` per
+link, computed before the insert; a conflicting insert discards the number it
+computed. (Two *different* comments posted at the same instant can already
+share a pin number; that race is unchanged and separate.)
+
+**Rollout.** The page and the Worker ship as one Worker with `[assets]`, and
+`docs/deployment.md` orders a release as migrate, then deploy; a rollback
+restores Worker code only.
+
+| Page | Worker | Result |
+| --- | --- | --- |
+| old (no header) | new, migrated | today's behaviour, 201 |
+| new | new, migrated | replay works |
+| new, left open | rolled back to a Worker without this change | the header is ignored: today's behaviour, no replay |
+| new | new, migration **not** applied (wrong order) | keyed comments fail with 500; requests without the header still work. Avoided by migrating first |
+
+Rolling the Worker back leaves the column and index in place; an older Worker
+neither reads nor writes them, and its inserts leave `operation_id` NULL.
 
 **After the link expires.** A retry gets 410 before any lookup and the open
 page closes in place (the comment form unmounts with its text and Retry). A
 fresh page load on the same link shows only "This review link can't be
 opened", with no form, so no Retry is offered for a comment the reviewer
 cannot confirm. Whether the earlier attempt was stored is then visible only to
-the owner. Today's behaviour, verified in `review-stop-submit.spec.ts` and
-`review-compare-submit.spec.ts`; the proposal does not change it.
+the owner (`review-stop-submit.spec.ts`, `review-compare-submit.spec.ts`).
 
-**Tests to add once approved** (none ship before the migration is approved):
+**Tests.**
 
-| Layer | Case |
-| --- | --- |
-| Worker | first attempt 201; unchanged retry 200 `replayed` with no new row or pin; edited retry 409; two concurrent identical retries give one row; identical text with a new id gives two rows; revoked/expired link 410 before lookup; request without an id unchanged; view link 403 |
-| Worker | list order and pin numbers identical before and after a replay |
-| Browser | lost acknowledgement then Retry stores one comment and the form clears; refused (503) then Retry still one comment; a second identical comment after success is a second thread |
-| Rollout | page with the id against a Worker without it (per the chosen transport); Worker before migration refused by the deploy order check |
+| Layer | File | Cases |
+| --- | --- | --- |
+| Worker | `worker/test/review-comment-operations.test.ts` | no key unchanged; unchanged retry 200 `replayed` with no new row or pin, then a new key gets the next pin; edited body, author, object, anchor or parent under one key 409; reply replay; keys scoped per link; two concurrent identical retries one row; a repeat that loses the insert race replays the winner; malformed key 400; view link 403 and revoked link 410 before lookup; replay broadcasts the threads again |
+| Client | `client/src/components/review/stop-comment.test.tsx` | one key across Retry; new key on an edit, an explicit retarget, after an acknowledgement, and after clearing the text |
+| Browser | `tests/e2e/review-comment-retry.spec.ts` | lost acknowledgement then Retry stores one comment, sends the same key and clears the form; refused (503) then Retry one comment, then the same words again are a second thread with a new key; a reply retried after a lost acknowledgement is stored once |
 
-**Choices left to the owner before implementation:**
-
-0. Transport: an `Idempotency-Key` request header (recommended: older Workers
-   ignore it, so a rollback degrades to today's behaviour instead of refusing
-   comments, and it ships in one release) or the `operationId` body field (needs
-   a release that tolerates the field before one that sends it). The rest of
-   the protocol is the same either way. **This is the choice that unblocks
-   shipping under mixed clients and Workers.**
-1. Approve migration `0021` (nullable `operation_id`, partial unique index on
-   `(link_id, operation_id)`), with ids kept for the life of the comment row.
-2. Edited retry: the form mints a new id when the text or target changes after
-   a refusal (recommended: an edit is a new intention, and the 409 above stays a
-   guard against client bugs), or it keeps the id and shows the 409.
-3. Whether a replay re-broadcasts the threads (recommended, matching Reopen) or
-   stays silent.
-4. Whether replies (`parentId`) take part now or later. The same column and
-   index cover them; only the reply form would need to send an id.
-5. After a lost acknowledgement, once the live frame lists the stored comment:
-   whether the form clears itself or keeps offering Retry (which would then
-   replay harmlessly). This is the user-visible change and needs product sign-off.
+Browser Back with an unsent comment is unchanged (discarded, no prompt), as
+the owner chose on 2026-12-10.

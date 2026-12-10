@@ -18,7 +18,8 @@
  *   GET  /api/review/:token                  take snapshot (counts a visit)
  *   GET  /api/review/:token/comments         threads, with "out of date" pins
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
- *   POST /api/review/:token/comments         pin or reply      (comment links)
+ *   POST /api/review/:token/comments         pin or reply      (comment links;
+ *                                            Idempotency-Key replays, #138)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
  *   POST /api/review/:token/comments/:cid/reopen                (comment links)
  *   POST /api/review/:token/decision         approve / request changes
@@ -143,6 +144,8 @@ export interface CommentRow {
   take_id?: string | null;
   /** #138; null for pins made before stops, and for replies. */
   stop_id?: string | null;
+  /** #138: the submission's Idempotency-Key; null when the page sent none. */
+  operation_id?: string | null;
   author_name: string;
   body: string;
   resolved_at: string | null;
@@ -650,10 +653,55 @@ review.get("/api/review/:token/assets/*", async (c) => {
   return new Response(object.body, { headers });
 });
 
+/**
+ * #138: an optional `Idempotency-Key` header names one submission, so a Retry
+ * after a lost acknowledgement answers with the stored comment instead of
+ * storing a second one. The page mints a key per submission and keeps it across
+ * Retry; an edit or a retarget is a new submission with a new key.
+ */
+const operationKey = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);
+type CommentBody = z.infer<typeof commentSchema>;
+/** The stored form of a submission, as the insert below writes it. */
+function sameSubmission(row: CommentRow, body: CommentBody) {
+  const reply = !!body.parentId;
+  return (
+    row.author_name === body.authorName &&
+    row.body === body.body &&
+    (row.parent_id ?? null) === (body.parentId ?? null) &&
+    (row.object_id ?? null) === (reply ? null : (body.objectId ?? null)) &&
+    (row.anchor_x ?? null) === (reply ? null : (body.anchor?.x ?? null)) &&
+    (row.anchor_y ?? null) === (reply ? null : (body.anchor?.y ?? null)) &&
+    (row.anchor_z ?? null) === (reply ? null : (body.anchor?.z ?? null)) &&
+    (row.stop_id ?? null) === (reply ? null : (body.stopId ?? null))
+  );
+}
+async function replay(c: Context<AppEnv>, ctx: ReviewContext, link: ReviewLinkRow, row: CommentRow, body: CommentBody) {
+  if (!sameSubmission(row, body))
+    throw new ApiError(409, "This retry does not match the comment it repeats. Post it as a new comment.", { id: row.id });
+  const threads = await threadsForLink(c.env, link);
+  // Like Reopen: a repeat broadcasts again so a viewer that missed the first
+  // frame converges on the same list.
+  await broadcast(c.env, ctx, { type: "comments", threads });
+  return c.json({ id: row.id, pinNumber: row.pin_number, threads, replayed: true }, 200);
+}
+const byOperation = (env: Env, linkId: string, key: string) =>
+  env.DB.prepare("SELECT * FROM review_comments WHERE link_id = ? AND operation_id = ?")
+    .bind(linkId, key)
+    .first<CommentRow>();
+
 review.post("/api/review/:token/comments", async (c) => {
   const { ctx, link } = await loadLink(c);
   requireComment(ctx);
   const body = await parseBody(c, commentSchema);
+  const header = c.req.header("Idempotency-Key");
+  let key: string | null = null;
+  if (header !== undefined) {
+    const parsed = operationKey.safeParse(header);
+    if (!parsed.success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+    key = parsed.data;
+    const stored = await byOperation(c.env, link.id, key);
+    if (stored) return replay(c, ctx, link, stored, body);
+  }
   const snapshot = (await linkTake(c.env, link)).scene;
   let pin: number | null = null;
   if (body.parentId) {
@@ -676,10 +724,17 @@ review.post("/api/review/:token/comments", async (c) => {
     pin = (max?.n ?? 0) + 1;
   }
   const commentId = newId("cmt");
-  await c.env.DB.prepare(
-    `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
-       pin_number, parent_id, stop_id, author_name, body, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  // Without a key the insert is unchanged. With one, a concurrent repeat that
+  // lost the race inserts nothing and answers as a replay of the winner.
+  const inserted = await c.env.DB.prepare(
+    key
+      ? `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
+           pin_number, parent_id, stop_id, author_name, body, created_at, operation_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (link_id, operation_id) WHERE operation_id IS NOT NULL DO NOTHING`
+      : `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
+           pin_number, parent_id, stop_id, author_name, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       commentId,
@@ -697,8 +752,13 @@ review.post("/api/review/:token/comments", async (c) => {
       body.authorName,
       body.body,
       new Date().toISOString(),
+      ...(key ? [key] : []),
     )
     .run();
+  if (key && !inserted.meta.changes) {
+    const winner = await byOperation(c.env, link.id, key);
+    if (winner) return replay(c, ctx, link, winner, body);
+  }
   const threads = await threadsForLink(c.env, link);
   await broadcast(c.env, ctx, { type: "comments", threads });
   return c.json({ id: commentId, pinNumber: pin, threads }, 201);

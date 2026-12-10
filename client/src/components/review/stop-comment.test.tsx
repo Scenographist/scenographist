@@ -116,7 +116,7 @@ it("keeps a refused comment on its own stop when the walkthrough selection moves
   const { reviewStops } = await import("@shared/review-stops");
   const { StopComment } = await import("./stop-comment");
   const stops = reviewStops(scene);
-  const onPost = vi.fn<(stopId: string, body: string) => Promise<void>>()
+  const onPost = vi.fn<(stopId: string, body: string, key: string) => Promise<void>>()
     .mockRejectedValueOnce(new Error("Synthetic refusal"))
     .mockResolvedValueOnce(undefined);
   const view = (selectedId: string) => <StopComment stops={stops} disabled={false} onPost={onPost} selectedId={selectedId} />;
@@ -124,13 +124,48 @@ it("keeps a refused comment on its own stop when the walkthrough selection moves
   fireEvent.change(screen.getByLabelText("Comment on journey stop"), { target: { value: "Written for stop two" } });
   fireEvent.click(screen.getByRole("button", { name: "Comment on stop" }));
   await screen.findByRole("button", { name: "Retry" });
-  expect(onPost).toHaveBeenLastCalledWith("stop-immersive", "Written for stop two");
+  expect(onPost).toHaveBeenLastCalledWith("stop-immersive", "Written for stop two", expect.any(String));
   // The walkthrough moves to stop three; the unsent comment stays on stop two.
   rerender(view("stop-return"));
   expect((screen.getByLabelText("Journey stop to comment on") as HTMLSelectElement).value).toBe("stop-immersive");
   expect(screen.getByRole("status").textContent).toBe("Not posted · Retry posts to Stop 2 · Immersive room / Exit");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(onPost).toHaveBeenLastCalledWith("stop-immersive", "Written for stop two"));
+  await waitFor(() => expect(onPost).toHaveBeenLastCalledWith("stop-immersive", "Written for stop two", onPost.mock.calls[0][2]));
   // Once sent, the form follows the walkthrough again.
   await waitFor(() => expect((screen.getByLabelText("Journey stop to comment on") as HTMLSelectElement).value).toBe("stop-return"));
+});
+
+it("keeps one Idempotency-Key across Retry and mints a new one for an edit, a retarget or a new comment (#138)", async () => {
+  const { reviewStops } = await import("@shared/review-stops");
+  const { StopComment } = await import("./stop-comment");
+  const stops = reviewStops(scene);
+  const onPost = vi.fn<(stopId: string, body: string, key: string) => Promise<void>>().mockRejectedValue(new Error("Synthetic refusal"));
+  render(<StopComment stops={stops} disabled={false} onPost={onPost} />);
+  const text = screen.getByLabelText("Comment on journey stop");
+  const send = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^(Comment on stop|Retry)$/ }));
+    await screen.findByRole("button", { name: "Retry" });
+    return onPost.mock.calls.at(-1)![2];
+  };
+  fireEvent.change(text, { target: { value: "Too dark" } });
+  const first = await send();
+  expect(await send()).toBe(first); // unchanged Retry
+  fireEvent.change(text, { target: { value: "Too dark here" } });
+  const edited = await send();
+  expect(edited).not.toBe(first); // an edit is a new submission
+  fireEvent.change(screen.getByLabelText("Journey stop to comment on"), { target: { value: "stop-return" } });
+  const moved = await send();
+  expect(moved).not.toBe(edited); // so is an explicit retarget
+  // Acknowledged: the same words again are a deliberate second comment.
+  onPost.mockResolvedValueOnce(undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", { name: "Comment on stop" });
+  expect(onPost.mock.calls.at(-1)![2]).toBe(moved);
+  fireEvent.change(text, { target: { value: "Too dark here" } });
+  expect(await send()).not.toBe(moved);
+  // Clearing the text releases the key too.
+  const before = onPost.mock.calls.at(-1)![2];
+  fireEvent.change(text, { target: { value: "" } });
+  fireEvent.change(text, { target: { value: "Too dark here" } });
+  expect(await send()).not.toBe(before);
 });

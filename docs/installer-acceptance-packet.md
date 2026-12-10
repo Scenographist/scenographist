@@ -6,7 +6,7 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 
 | Source | Test |
 | --- | --- |
-| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
+| Three-room frozen take, as of main `dbc3604` | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
 | Power point stored as installation + notes | `worker/test/experience-power-point.test.ts` (#293, merged) |
 | World placement | `worker/test/world-export-placement.test.ts` (#268, merged), probed with scale 1.7, ground −0.42 m and yaw 30° |
 
@@ -14,11 +14,11 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 
 | Question | Decision | Where |
 | --- | --- | --- |
-| §1 Schedule `Y (m)` | **B.** Append `Bottom (m)` (= Y − height/2) as the last column of both the graphics and the Power/AV schedule. Earlier columns keep their positions; packages already written are unchanged. | This PR (#298) |
+| §1 Schedule `Y (m)` | **B.** Append `Bottom (m)` (= Y − height/2) as the last column of both the graphics and the Power/AV schedule. Earlier columns keep their positions; packages already written are unchanged. | #298 (merged) |
 | §2 Power point | **(i)** Keep installation + notes. No schema change. | Nothing to change (#293) |
-| §3 World placement | **C.** One readiness assumption names each world exported unplaced, with the values not applied. No file-format change. | Separate PR |
+| §3 World placement | **C.** One readiness assumption names each world exported unplaced, with the values not applied. No file-format change. | #317 (merged) |
 | Installer sheet disclosure | **(a)** Take number + Stop ID only, as today. | Nothing to change |
-| Expired per-file link | Keep the 404 (with the message from #307). | Nothing to change |
+| Expired per-file link | Keep the 404, with the message from #307 (merged). | Nothing to change |
 | Per-file download names | Keep bare file names. | Nothing to change |
 | Failed file writes | Keep re-export; no automatic retry of a writer failure. | Nothing to change |
 
@@ -34,7 +34,7 @@ This is the convention the current files follow.
   The bytes are identical whether they come from the ZIP (`/api/exports/:id/archive`), from a single file link (`/api/exports/:id/files/<path>`) or from storage. Switching the scene's display units to feet and inches changes only the drawings: the CSVs stay in metres, as `experience-power-point.test.ts` checks.
 - **`Y (m)` is the centre of the object's box, not its bottom.** Both schedules now end with `Bottom (m)` = `Y (m)` − height / 2, so the bottom is read directly. Top = `Y (m)` + `Height (m)` / 2 in the graphics schedule. The Power/AV schedule has no height column; its `Bottom (m)` comes from the drawn box, not a site measurement. Example: the graphic reads `Y 1.2`, `Height 2.4` and `Bottom 0`, so it stands on the floor and its top is at 2.4 m. Packages written before this change have no `Bottom (m)` column; for those, work it out from Y and Height as above.
 - **An empty `Rated power (W)` with `Power evidence` `missing` means nobody has supplied a rating.** It does not mean 0 W, and it is not a measurement. Such a row adds no watts to the indicative load (it is counted as an unknown item instead), and `Unresolved questions` says what to supply. For a power point stored as `installation` + notes, the supply (amps, volts, phases) is only the free text in `Notes`. No column carries it, and nothing checks it against the load. Read it as an owner note, not a rated capacity.
-- **A raw World export has no placement transform.** `previs/world/<id>.ply` is the scan exactly as captured: not rescaled, not rotated and not grounded. The scale, ground offset and yaw set in Studio are written to no file, and the engine manifest does not list the world at all. To line the scan up with `scene.usda`, re-apply those values by hand from the Studio settings.
+- **A raw World export has no placement transform.** `previs/world/<id>.ply` is the scan exactly as captured: not rescaled, not rotated and not grounded. The scale, ground offset and yaw set in Studio are written to no file, and the engine manifest does not list the world at all. Since #317, the package readiness assumptions name each value that is not applied, for example "World Terrace scan is exported unplaced (previs/world/scan.ply): scale ×1.7, ground −0.42 m and yaw 30° are not applied". To line the scan up with `scene.usda`, re-apply those values by hand.
 
 ## 1. Schedule `Y (m)`: what the number means isn't shown
 
@@ -79,7 +79,7 @@ Here is what the draft looks like next to the frozen take. In the draft only, I 
 With placement set to scale 1.7, ground −0.42 m and yaw 30°, the previs package contains `previs/layout.usda`, `previs/plan.pdf`, `previs/scene.usda` and `previs/world/scan.ply`:
 
 - **Plate row:** `writer world-splat`, `fidelity visual_only`, `units "as captured (not rescaled)"`, `state ready`.
-- **Readiness:** reads ready. Its only assumption is "1 object is still blockout and will export as grey boxes". Nothing says the world is not placed.
+- **Readiness:** reads ready. Its only assumption is "1 object is still blockout and will export as grey boxes". Before #317, nothing said the world was not placed; readiness now adds the line quoted in "Using the files as they ship today".
 - **Engine package:** `scene.glb`, `collision.glb` and `manifest.json`. The manifest lists objects `["deck"]` only, because the world is excluded by `drawnObjects`.
 - **No file** contains `metricScale`, `groundOffset`, `flipY`, `yaw`, `metric_scale` or `ground_plane`. A receiver that loads `scan.ply` next to `scene.usda` sees the raw capture: unscaled, not rotated, and not grounded.
 
@@ -89,7 +89,7 @@ With placement set to scale 1.7, ground −0.42 m and yaw 30°, the previs packa
 | B. A USD `Xform` that references the plate | Changes `scene.usda`. Needs a receiver round trip (Blender, #148), which the owner approves. | A usd-core readback of the transform, plus a dated receiver record. |
 | **C. Say "not placed" in readiness — chosen** | Add one readiness assumption string. Revert by deleting it. | The readiness test shows the assumption whenever a world has a non-identity placement. |
 
-What already exists for each option, on main `1d0bc38`:
+What already existed for each option, on main `1d0bc38` before the decisions:
 
 - **One source for the transform.** `worldFrame()` (`shared/world.ts`) turns the stored params into scale, ground offset, flipX (π when `flipY`) and yaw in radians. Any option can write that one result, so the exported values can't drift from what Studio shows.
 - **A. Sidecar.** The previs pack has no JSON manifest to extend: it is USD layers, PDFs and the copied plate (`copies("world-splat", ["previs"])`). A sidecar would be the first JSON file in that pack. `engine/manifest.json` is the only JSON manifest, but it belongs to the engine pack, which never contains the plate. It also lists only `drawnObjects`, and those exclude `world`.

@@ -221,6 +221,37 @@ test('revoking the compared link in place keeps the refused comment, and an expl
   } finally { await reviewer.close(); await second.close(); }
 });
 
+test('revoking the compared link before its live socket connects still closes the comparison and keeps the unsent comment', async ({ context, browser, baseURL }) => {
+  // CI run 48519120391: the revocation landed before the comparison's socket
+  // connected. The refused handshake looked like a dropped connection (1006),
+  // so the page reconnected every 2 s and the comparison never closed. Hold
+  // that handshake until after the revocation to make the order certain.
+  const f = await fixture(context, 'compare-submit-revoke-early');
+  const reviewer = await browser.newContext({ baseURL }), second = await browser.newContext({ baseURL });
+  try {
+    const r = await open(reviewer, f.source.path);
+    const revisedToken = f.revised.path.split('/').pop()!;
+    let attempts = 0, release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await r.page.routeWebSocket(new RegExp(`/api/review/${revisedToken}/live`), async ws => {
+      if (++attempts === 1) await held;
+      ws.connectToServer();
+    });
+    await r.stop.selectOption('stop-immersive');
+    await r.text.fill('Unsent while the comparison is revoked');
+    await compareByPointer(r.page, f.revised.path);
+    expect((await context.request.delete(`/api/review-links/${f.revised.link.id}`)).status()).toBe(204);
+    release();
+    await expect(r.comparison).toHaveCount(0);
+    await expect(r.page.getByRole('alert').filter({ hasText: /revoked/i })).toBeVisible();
+    expect(attempts).toBe(1);
+    await expect(r.text).toHaveValue('Unsent while the comparison is revoked');
+    await expect(r.stop).toHaveValue('stop-immersive');
+    expect(await stored(second, f.source.token)).toEqual([]);
+    expect(r.navigations()).toBe(1);
+  } finally { await reviewer.close(); await second.close(); }
+});
+
 test('the source link expiring in place closes the page with the refused comment unsent', async ({ context, browser, baseURL }) => {
   test.setTimeout(90_000);
   const f = await fixture(context, 'compare-submit-expiry', 20 / 3600);

@@ -28,7 +28,7 @@ nullable column). Rolling back the Worker leaves both unused.
 
 Without `STRIPE_SECRET_KEY`, `/api/stripe/products`, checkout and the portal
 answer 503. The landing page, Settings and the post-sign-in checkout runner then
-say "Payment is unavailable: billing is not set up yet". Settings paid-plan
+say "Payment is unavailable: billing is not set up yet. Nothing was charged." (`BILLING_UNAVAILABLE_MESSAGE`, `client/src/lib/plan-checkout.ts`). Settings paid-plan
 buttons stay disabled. Landing links still lead through sign-in, preserving
 #123's plan-intent flow; the post-sign-in runner refuses to start checkout when
 products are unavailable. No checkout request is sent.
