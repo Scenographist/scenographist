@@ -215,6 +215,7 @@ test("scalar durations, counts, skips and shard identity are reported for baseli
     interrupted: 0,
     unknown: 0,
     notRun: 0,
+    expectedFailed: 0,
   });
   assert.equal(summary.outcome, "passed");
   assert.deepEqual(summary.files, [
@@ -354,4 +355,27 @@ test("a cancelled run reads as incomplete, never as a pass with skips", () => {
     suites: [{ specs: [{ file: "a.spec.ts", tests: [{ results: [{ status: "failed" }] }, { results: [] }] }] }],
   });
   assert.equal(failed.outcome, "failed");
+});
+
+test("test.fail() that fails is expected, not a failure, and one that passes is", () => {
+  // Shape of a local Playwright 1.65 run with one test.fail() (stats unexpected 0),
+  // as in confirm-refusal.spec.ts on main.
+  const report = (knownBugStatus, unexpected) => ({
+    stats: { duration: 500, expected: 2 - unexpected, unexpected, flaky: 0, skipped: 0 },
+    suites: [{ specs: [
+      { file: "x.spec.ts", line: 2, column: 5, tests: [{ expectedStatus: "passed", status: "expected", results: [{ status: "passed", duration: 10 }] }] },
+      { file: "x.spec.ts", line: 3, column: 6, tests: [{ expectedStatus: "failed", status: unexpected ? "unexpected" : "expected", results: [{ status: knownBugStatus, duration: 10, errors: [{}] }] }] },
+    ] }],
+  });
+  const asExpected = publicDiagnostics(report("failed", 0));
+  assert.equal(asExpected.outcome, "passed");
+  assert.equal(asExpected.counts.expectedFailed, 1);
+  assert.equal(asExpected.counts.failed, 0);
+  assert.deepEqual(asExpected.failures, []);
+  assert.equal(summaryLine("studio-e2e 2/2", asExpected), "| studio-e2e 2/2 | passed | 2 | 1 (+1 expected to fail) | 0 | 0 | 0 | 0 | 0.0 min |\n");
+  // The bug got fixed but the marker stayed: Playwright reports it unexpected, and so do we.
+  const fixedUnmarked = publicDiagnostics(report("passed", 1));
+  assert.equal(fixedUnmarked.outcome, "failed");
+  assert.equal(fixedUnmarked.counts.failed, 1);
+  assert.equal(fixedUnmarked.counts.expectedFailed, 0);
 });

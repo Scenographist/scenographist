@@ -2,7 +2,7 @@ import { readFile, mkdir, writeFile, stat, appendFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const VERSION = 3;
+export const VERSION = 4;
 const statuses = new Set([
   "passed",
   "failed",
@@ -60,6 +60,7 @@ export function publicDiagnostics(report) {
     interrupted: 0,
     unknown: 0,
     notRun: 0,
+    expectedFailed: 0,
   };
   let visited = 0;
   function walk(suites, depth = 0) {
@@ -81,6 +82,8 @@ export function publicDiagnostics(report) {
           };
           entry.tests++;
           let final = "unknown";
+          // test.fail(): Playwright expects a failure, and a pass is the surprise.
+          const expectsFailure = test?.expectedStatus === "failed";
           for (const result of results) {
             counts.results++;
             if (count(result?.retry) > 0) counts.retries++;
@@ -90,7 +93,8 @@ export function publicDiagnostics(report) {
             if (
               result &&
               result.status !== "passed" &&
-              result.status !== "skipped"
+              result.status !== "skipped" &&
+              !(expectsFailure && result.status === "failed")
             )
               failures.push({
                 file,
@@ -105,8 +109,10 @@ export function publicDiagnostics(report) {
           }
           // A test with no result never ran (after --max-failures or a cancelled
           // job). Playwright's own stats count these as skipped; keep them apart.
-          if (results.length) counts[final]++;
-          else counts.notRun++;
+          if (!results.length) counts.notRun++;
+          else if (expectsFailure && final === "failed") counts.expectedFailed++;
+          else if (expectsFailure && final === "passed") counts.failed++;
+          else counts[final]++;
           if (final === "skipped") entry.skipped++;
           files.set(file, entry);
         }
@@ -193,7 +199,8 @@ export function summaryLine(label, summary) {
       /^[a-z-]{1,40}$/.test(summary?.reason ?? "") ? summary.reason : "unknown"
     }) | | | | | | | |\n`;
   const c = summary.counts;
-  return `| ${label} | ${summary.outcome} | ${c.tests} | ${c.passed} | ${
+  const passed = c.expectedFailed ? `${c.passed} (+${c.expectedFailed} expected to fail)` : c.passed;
+  return `| ${label} | ${summary.outcome} | ${c.tests} | ${passed} | ${
     c.skipped
   } | ${c.failed + c.timedOut + c.unknown} | ${c.interrupted + c.notRun} | ${
     summary.stats.flaky
