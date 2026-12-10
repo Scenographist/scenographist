@@ -40,11 +40,25 @@ and `record.json`. The artifact holds only evidence:
   add-on's tag, commit and archive hash.
 
 The BlenderDMX clone, add-on archive and Blender user directory stay on the
-runner, because they are rebuilt from the pinned commit. The job checks the
-staged files against the manifest before upload, and the follow-on job
-`receiving-blender-artifact` reads the
-artifact back and checks it against the manifest:
-`python scripts/receiving/stage_evidence.py verify <unzipped artifact>`.
+runner, because they are rebuilt from the pinned commit. Absolute runner paths
+in the staged logs and records are replaced by `<receiving>`, `<checkout>` and
+`<home>`; the manifest lists the files rewritten.
+
+The job checks the staged files against the manifest before upload, and the
+follow-on job `receiving-blender-artifact` reads the artifact back and checks
+it again: `python scripts/receiving/stage_evidence.py verify <unzipped artifact>`.
+`verify` refuses:
+- a missing, extra or changed file;
+- a listed path outside the allowlist, or one that leaves the directory;
+- an allowlist or contract that differs from the script's;
+- a home or temp directory path left in a `.json` or `.log` file;
+- under GitHub Actions, a manifest that does not name this run's commit, run
+  id and PR head. Its log line reads `run: sha …, head …, run … (matches this
+  run)`. Outside Actions, `"run": null` is accepted; a manifest with no `run`
+  field at all is refused.
+
+`python scripts/receiving/stage_evidence.py self-test` runs each refusal on
+synthetic files.
 
 The scene contains the #140 three-object fixture:
 
