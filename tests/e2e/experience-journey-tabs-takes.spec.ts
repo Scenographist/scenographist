@@ -72,7 +72,8 @@ for (const width of [1440, 390]) test(`second-tab rail reorder of a revisit, ren
   const row = sheet.getByRole('listitem').filter({ has: page.locator(`[data-take-row="${take.id}"]`) });
   // The original take is current (no later take), so the UI refuses restoring it onto itself; save a later take first.
   await expect(row.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled();
-  await page.keyboard.press('Escape');
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
   expect((await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Immersive AV take' } })).status()).toBe(201);
   await page.getByRole('button', { name: /^Takes/ }).first().click(); await expect(sheet).toBeVisible();
   await row.getByRole('button', { name: 'Restore', exact: true }).click();

@@ -87,7 +87,11 @@ for (const width of [1440, 390]) test(`enter Plan from a saved take, leave Block
   const second = await hold(page, s.id); await page.keyboard.press('Alt+ArrowUp'); await second.sent;
   await page.reload(); second.release();
   // The take link is still in the URL, so the Takes sheet reopens on reload; close it to return to the Plan.
-  await expect(sheet).toBeVisible(); await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
+  // Press Escape only once the reopened sheet has taken focus: right after a reload the
+  // page is busy and an Escape sent the instant the sheet paints can land before it is ready.
+  await expect(sheet).toBeVisible();
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
   await expect.poll(() => order(page)).toEqual((experienceOf(await s.read())!.routes[0].stopIds));
   const acknowledged = experienceOf(await s.read())!.routes[0].stopIds;
   await expect(page.getByRole('button', { name: 'Undo journey edit', exact: true })).toBeDisabled();
