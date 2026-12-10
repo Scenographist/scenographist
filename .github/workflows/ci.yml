@@ -84,6 +84,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test scripts/e2e-diagnostics.test.mjs
+      - run: node --test scripts/device/evidence.test.mjs
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs
