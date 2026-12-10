@@ -165,7 +165,6 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       await c.req.json().catch(() => null),
       patchBreakdownSchema,
     );
-    assertUnchanged(current, body.expectedUpdatedAt);
     let rows = current.rows;
     if (body.rows)
       try {
@@ -180,12 +179,22 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
           e instanceof Error ? e.message : "Invalid rows",
         );
       }
+    const header = body.header ?? current.header;
+    // An edit that leaves the draft as it is writes nothing and keeps updatedAt:
+    // another tab's review stays valid, and a retried edit that already landed
+    // (its stamp now old) succeeds instead of reading as a conflict.
+    if (
+      JSON.stringify(rows) === JSON.stringify(current.rows) &&
+      JSON.stringify(header) === JSON.stringify(current.header)
+    )
+      return c.json(response(current));
+    assertUnchanged(current, body.expectedUpdatedAt);
     const update = await c.env.DB.prepare(
       "UPDATE breakdowns SET rows=?,header=?,updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
     )
       .bind(
         JSON.stringify(rows),
-        JSON.stringify(body.header ?? current.header),
+        JSON.stringify(header),
         nextStamp(current.updatedAt),
         current.id,
         c.get("userId"),

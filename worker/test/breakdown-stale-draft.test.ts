@@ -77,7 +77,7 @@ it("keeps every edit's updatedAt distinct, and clients that send no stamp behave
   const first = await draft();
   let last = first.updatedAt;
   for (let i = 0; i < 5; i++) {
-    const res = await call(`/api/breakdowns/${first.id}`, json("PATCH", { rows: editable(first, 1 + (i % 2)), expectedUpdatedAt: last }));
+    const res = await call(`/api/breakdowns/${first.id}`, json("PATCH", { rows: editable(first, 2 + (i % 2)), expectedUpdatedAt: last }));
     expect(res.status).toBe(200);
     const next = ((await res.json()) as Breakdown).updatedAt;
     expect(Date.parse(next)).toBeGreaterThan(Date.parse(last));
@@ -87,4 +87,30 @@ it("keeps every edit's updatedAt distinct, and clients that send no stamp behave
   expect((await call(`/api/breakdowns/${first.id}/confirm`, json("POST", {}))).status).toBe(200);
   for (const bad of [{ expectedUpdatedAt: 1 }, { expectedUpdatedAt: "x".repeat(41) }, { other: true }])
     expect((await call(`/api/breakdowns/${first.id}/confirm`, json("POST", bad))).status).toBe(400);
+});
+
+it("an edit that changes nothing writes nothing and keeps updatedAt, so other reviews stay valid and a landed retry succeeds", async () => {
+  const reviewed = await draft();
+  // Tab B saves the draft as it is, with and without a stamp: nothing moves.
+  for (const body of [{ rows: editable(reviewed), header: reviewed.header, expectedUpdatedAt: reviewed.updatedAt }, { rows: editable(reviewed) }, {}]) {
+    const res = await call(`/api/breakdowns/${reviewed.id}`, json("PATCH", body));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Breakdown).updatedAt).toBe(reviewed.updatedAt);
+  }
+  // Tab A edits; its acknowledgement is lost, and it resends the same edit with
+  // the stamp it had. The edit already landed, so the retry succeeds unchanged.
+  const edited = (await (await call(`/api/breakdowns/${reviewed.id}`, json("PATCH", { rows: editable(reviewed, 2), expectedUpdatedAt: reviewed.updatedAt }))).json()) as Breakdown;
+  expect(edited.updatedAt).not.toBe(reviewed.updatedAt);
+  const resent = await call(`/api/breakdowns/${reviewed.id}`, json("PATCH", { rows: editable(reviewed, 2), expectedUpdatedAt: reviewed.updatedAt }));
+  expect(resent.status).toBe(200);
+  expect(await resent.json()).toMatchObject({ rows: edited.rows, updatedAt: edited.updatedAt });
+  // A different edit on that stale stamp still refuses, and a changed header alone counts as a change.
+  const stale = await call(`/api/breakdowns/${reviewed.id}`, json("PATCH", { rows: editable(reviewed, 3), expectedUpdatedAt: reviewed.updatedAt }));
+  expect(stale.status).toBe(409);
+  const header = { ...edited.header, mood: `${edited.header.mood} (B)` };
+  const renamed = (await (await call(`/api/breakdowns/${reviewed.id}`, json("PATCH", { header, expectedUpdatedAt: edited.updatedAt }))).json()) as Breakdown;
+  expect(renamed.updatedAt).not.toBe(edited.updatedAt);
+  // The confirm reviewed at the unchanged stamp is still accepted.
+  expect((await call(`/api/breakdowns/${reviewed.id}/confirm`, json("POST", { expectedUpdatedAt: renamed.updatedAt }))).status).toBe(200);
+  expect(await scenes()).toBe(1);
 });
