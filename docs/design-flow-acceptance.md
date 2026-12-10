@@ -65,6 +65,10 @@ verify prototype interactions or prove physical-device behaviour. Those require
 separate observed evidence. CI exercises only authored synthetic inventories;
 private files and screenshots must never be uploaded as CI artifacts.
 
+Check IDs are stable. A check's description is shared by every flow that lists
+its ID, so it must not name one flow's objects alone. The validator compares
+IDs only: rewording a description never changes coverage or a private row.
+
 ## Implementation acceptance
 
 - #134: keyboard completion and reopening preserve every optional field and
