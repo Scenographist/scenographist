@@ -4,8 +4,8 @@
   "operatorRole": "owner | delegated tester (a role, never a name)",
   "build": {
     "commit": "full SHA of the tested build",
-    "originKind": "local-adb | local-lan | preview | production",
-    "secureContext": null
+    "originKind": "local-adb | local-lan | preview | production | local-loopback",
+    "secureContext": "true or false, as the collector reported in environment.secureContext"
   },
   "fixture": {
     "venueSha256": "8d4c283cd80aff4d259641850a42ec8a823804b54f7769abaf4354f96c15c2a9",
@@ -29,6 +29,35 @@
     "kind": "wifi | cellular | loopback",
     "profile": "e.g. home Wi-Fi 5 GHz, or the Network Link Conditioner / DevTools profile name"
   },
+  "units": {
+    "durations": "ms",
+    "bytes": "bytes",
+    "memory": "bytes",
+    "frameTimes": "ms",
+    "timestamps": "UTC ISO 8601 from the device clock"
+  },
+  "clock": {
+    "timeZone": "from the collector environment, e.g. Europe/London",
+    "utcOffsetMinutes": null,
+    "deviceClockOffsetSeconds": null,
+    "clockNote": "device clock minus a reference clock, if checked; null when not checked"
+  },
+  "permissions": [
+    {
+      "name": "camera",
+      "prompt": "shown | not-shown | unavailable",
+      "afterDeny": "what the page did after Deny",
+      "afterAllow": "what the page did after Allow",
+      "note": ""
+    },
+    {
+      "name": "microphone",
+      "prompt": "shown | not-shown | unavailable",
+      "afterDeny": "",
+      "afterAllow": "",
+      "note": ""
+    }
+  ],
   "assistiveTechnology": {
     "name": "VoiceOver | TalkBack | none",
     "version": "",

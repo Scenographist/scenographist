@@ -5,10 +5,16 @@
 //   node scripts/device/evidence.mjs summary  <record.json>
 //   node scripts/device/evidence.mjs csv      <record.json>        > record.csv
 //   node scripts/device/evidence.mjs from-harness <route-measurements report.json> > record.json
+//   node scripts/device/evidence.mjs join <record.json> <collector-copy.json>... [--write]
+//
+// `join` adds each pasted collector copy's results to the record's `collected`
+// list, skipping results already present. A copy holds every result of its tab,
+// so copying after each sample and joining every copy is safe; this is how a
+// partly recorded run resumes.
 //
 // `--draft` turns missing repeats, steps and announcements into warnings, for a
 // record that is still being filled in. A final record must validate without it.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 export const SCHEMA = 'scenographist.device-evidence/1';
 export const PINNED = {
@@ -36,6 +42,17 @@ export const ANNOUNCEMENTS = [
   { id: 'field-object-plinth', issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Plinth · failed, button' },
   { id: 'field-object-assembly', issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Assembly · candidates ready, button' },
 ];
+/** The only units a record may use; a record states them so a reader never has to guess. */
+export const UNITS = { durations: 'ms', bytes: 'bytes', memory: 'bytes', frameTimes: 'ms', timestamps: 'UTC ISO 8601 from the device clock' };
+export const PERMISSIONS = ['camera', 'microphone'];
+const PROMPTS = ['shown', 'not-shown', 'unavailable'];
+/** Renderers and user agents that mean "this row came from software, not the named device". */
+const SOFTWARE_RENDERER = /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Microsoft Basic Render|Mesa OffScreen/i;
+const HEADLESS = /HeadlessChrome/;
+const COLLECTOR = 'scenographist.device-collector/1';
+/** Steps that cannot be done without a secure context (camera; Files upload uses crypto.randomUUID). */
+const SECURE_STEPS = [3, 5];
+const sampleKey = (c) => `${c.kind}|${c.recordedAt}|${c.route}|${c.load ?? ''}|${c.sample ?? ''}`;
 const MATCH = ['exact', 'equivalent', 'different', 'missing', 'not-run'];
 const STATUS = ['done', 'blocked', 'defect', 'not-run'];
 const OUTCOMES = ['live', 'notice', 'reload', 'blank'];
@@ -89,9 +106,52 @@ export function validate(record, { draft = false } = {}) {
   need(record.fixture?.venueSha256 === PINNED.venueSha256, 'fixture.venueSha256 differs from the pinned #157 venue');
   need(record.fixture?.largeAssetSha256 === PINNED.largeAssetSha256, 'fixture.largeAssetSha256 differs from the pinned #157 large asset');
 
+  // Provenance: a physical record must hold only rows the device collector took on real hardware.
+  const collected = record.collected ?? [];
+  if (d.physical) for (const c of collected) {
+    const where = `${c.kind} ${c.label ?? c.route ?? ''} ${c.load ?? ''} ${c.sample ?? ''}`.replace(/\s+/g, ' ').trim();
+    const env = c.environment;
+    need(c.collector === COLLECTOR && !!env, `${where}: not a ${COLLECTOR} row (a harness or hand-made row cannot be physical evidence)`);
+    if (env && SOFTWARE_RENDERER.test(`${env.renderer ?? ''} ${env.vendor ?? ''}`)) need(false, `${where}: software renderer "${env.renderer}" in a record labelled physical`);
+    if (env && HEADLESS.test(env.userAgent ?? '')) need(false, `${where}: headless browser in a record labelled physical`);
+  }
+
+  // Secure context, as the collector observed it on the device.
+  const contexts = [...new Set(collected.map((c) => c.environment?.secureContext).filter((v) => typeof v === 'boolean'))];
+  const origin = record.build?.originKind;
+  if (contexts.includes(false) && ['local-adb', 'local-loopback', 'preview', 'production'].includes(origin)) need(false, `secure context: the collector saw a non-secure page, but originKind ${origin} should be secure`);
+  if (contexts.includes(true) && origin === 'local-lan') need(false, 'secure context: originKind local-lan is plain http, but the collector saw a secure page');
+  if (d.physical) need(typeof record.build?.secureContext === 'boolean', 'build.secureContext must be true or false, as the collector reported it');
+  if (typeof record.build?.secureContext === 'boolean' && contexts.length) need(contexts.length === 1 && contexts[0] === record.build.secureContext, `build.secureContext (${record.build.secureContext}) differs from what the collector saw (${contexts.join(', ')})`);
+  if (contexts.includes(false)) for (const s of record.briefToReview ?? []) if (SECURE_STEPS.includes(s.step)) need(s.status !== 'done', `briefToReview step ${s.step}: cannot be done in a non-secure context (record it blocked)`);
+
+  // Clock and units.
+  if (record.units !== undefined || d.physical) later(JSON.stringify(record.units) === JSON.stringify(UNITS), `units must be exactly ${JSON.stringify(UNITS)}`);
+  const clock = record.clock ?? {};
+  if (d.physical) later(typeof clock.timeZone === 'string' && clock.timeZone !== '' && Number.isInteger(clock.utcOffsetMinutes), 'clock.timeZone and clock.utcOffsetMinutes are required (the collector reports both)');
+  if (clock.deviceClockOffsetSeconds !== undefined && clock.deviceClockOffsetSeconds !== null) need(typeof clock.deviceClockOffsetSeconds === 'number', 'clock.deviceClockOffsetSeconds must be a number of seconds or null');
+  const day = 24 * 3600e3, recordedMs = Date.parse(record.recordedAt);
+  for (const c of collected) if (c.recordedAt && Math.abs(Date.parse(c.recordedAt) - recordedMs) > 2 * day) warnings.push(`${c.kind} ${c.route ?? ''} ${c.load ?? ''} ${c.sample ?? ''}: recorded more than 2 days from recordedAt; check the device clock`);
+
+  // Permission prompts (camera for step 3, microphone for the voice brief).
+  const perms = record.permissions ?? [];
+  if (d.physical) for (const name of PERMISSIONS) later(perms.some((p) => p.name === name), `permissions: ${name} prompt behaviour missing`);
+  for (const p of perms) {
+    need(PERMISSIONS.includes(p.name), `permissions: ${p.name} is not one of ${PERMISSIONS.join(', ')}`);
+    need(PROMPTS.includes(p.prompt), `permissions ${p.name}: prompt must be ${PROMPTS.join(', ')}`);
+    if (p.prompt === 'shown') need(!!p.afterDeny && !!p.afterAllow, `permissions ${p.name}: record what happened after Deny and after Allow`);
+    if (p.prompt === 'shown' && contexts.includes(false) && !contexts.includes(true)) need(false, `permissions ${p.name}: a prompt cannot be shown in a non-secure context`);
+  }
+
   const measured = rows(record);
+  const seen = new Map();
+  for (const r of measured.filter((x) => x.ok)) { const k = `${r.route} ${r.load} #${r.sample}`; seen.set(k, (seen.get(k) ?? 0) + 1); }
+  for (const [k, n] of seen) if (n > 1) need(false, `${k}: ${n} complete rows; each sample counts once (remove repeated pastes, or renumber a re-run)`);
+  const wireSeen = new Map();
+  for (const w of record.wire ?? []) { const k = `${w.route} ${w.load} #${w.sample}`; wireSeen.set(k, (wireSeen.get(k) ?? 0) + 1); }
+  for (const [k, n] of wireSeen) if (n > 1) need(false, `wire ${k}: ${n} readings; keep one per sample`);
   for (const route of ROUTES) for (const load of ['cold', 'warm']) {
-    const ok = measured.filter((r) => r.route === route && r.load === load && r.ok);
+    const ok = [...new Map(measured.filter((r) => r.route === route && r.load === load && r.ok).map((r) => [r.sample, r])).values()];
     const msg = `${route} ${load}: ${ok.length} complete sample(s), ${REPEATS[load]} required`;
     if (d.physical) later(ok.length >= REPEATS[load] || (record.blocked ?? []).some((b) => String(b.step).includes(route)), msg);
     else need(ok.length >= 1, msg, true);
@@ -190,11 +250,29 @@ export function fromHarness(report) {
   };
 }
 
+/** Add collector results to a record, skipping any already present. Returns the counts. */
+export function join(record, copies) {
+  record.collected ??= [];
+  const have = new Set(record.collected.map(sampleKey));
+  let added = 0, skipped = 0;
+  for (const copy of copies) for (const r of copy.results ?? (Array.isArray(copy) ? copy : [])) {
+    const k = sampleKey(r);
+    if (have.has(k)) { skipped++; continue; }
+    have.add(k); record.collected.push(r); added++;
+  }
+  return { added, skipped };
+}
+
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  const [cmd, file] = process.argv.slice(2);
-  if (!cmd || !file) { console.error('usage: evidence.mjs validate|summary|csv|from-harness <file.json> [--draft]'); process.exit(2); }
+  const [cmd, file, ...rest] = process.argv.slice(2);
+  if (!cmd || !file) { console.error('usage: evidence.mjs validate|summary|csv|from-harness <file.json> [--draft] | join <record.json> <copy.json>... [--write]'); process.exit(2); }
   const data = JSON.parse(readFileSync(file, 'utf8'));
-  if (cmd === 'validate') {
+  if (cmd === 'join') {
+    const copies = rest.filter((a) => !a.startsWith('--')).map((f) => JSON.parse(readFileSync(f, 'utf8')));
+    const { added, skipped } = join(data, copies);
+    if (rest.includes('--write')) writeFileSync(file, JSON.stringify(data, null, 2) + '\n'); else console.log(JSON.stringify(data, null, 2));
+    console.error(`joined: ${added} added, ${skipped} already present`);
+  } else if (cmd === 'validate') {
     const { errors, warnings, rows: r } = validate(data, { draft: process.argv.includes('--draft') });
     for (const w of warnings) console.log(`warning: ${w}`);
     for (const e of errors) console.log(`ERROR: ${e}`);

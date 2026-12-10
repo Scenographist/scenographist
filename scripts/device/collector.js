@@ -31,12 +31,25 @@
   'use strict';
   if (window.SGDevice) { window.SGDevice.show(); return; }
   var VERSION = 'scenographist.device-collector/1';
+  // Results are also kept in this origin's localStorage, so a reloaded or discarded
+  // tab loses nothing: paste the collector again and it restores them. clear() empties both.
+  var STORE = 'scenographist.device-collector.results';
   var results = [];
+  try { var kept = JSON.parse(localStorage.getItem(STORE) || '[]'); if (Array.isArray(kept)) results = kept; } catch (e) { /* storage unavailable: memory only */ }
+  function save() { try { localStorage.setItem(STORE, JSON.stringify(results)); return true; } catch (e) { return false; } }
   var frame = null, panel = null, text = null, statusLine = null, bgState = null;
 
   function now(win) { return win.performance.now(); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-  function nextFrame(win) { return new Promise(function (r) { win.requestAnimationFrame(function () { r(now(win)); }); }); }
+  /** Stop a sample whose frame was closed or replaced (Close frame, a second run), instead of waiting out timeoutMs. */
+  function guard(win) { if (win !== window && (!frame || frame.contentWindow !== win)) throw new Error('interrupted: the measured frame was closed or replaced; re-run this sample with the same number'); }
+  function nextFrame(win) {
+    return new Promise(function (r, j) {
+      var done = false;
+      win.requestAnimationFrame(function () { done = true; r(now(win)); });
+      if (win !== window) var iv = setInterval(function () { if (done) return clearInterval(iv); try { guard(win); } catch (e) { clearInterval(iv); j(e); } }, 500);
+    });
+  }
   function q(sorted, p) { return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null; }
   function round(x) { return x === null || x === undefined ? null : Math.round(x * 10) / 10; }
 
@@ -83,6 +96,8 @@
     return {
       userAgent: navigator.userAgent, viewport: innerWidth + 'x' + innerHeight, devicePixelRatio: devicePixelRatio,
       secureContext: !!window.isSecureContext, webgl: gl ? (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl') : null,
+      timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })(),
+      utcOffsetMinutes: -new Date().getTimezoneOffset(),
       renderer: renderer, vendor: vendor, effectiveType: c.effectiveType || null, downlinkMbps: c.downlink || null, rttMs: c.rtt || null,
       supports: {
         eventTiming: !!(window.PerformanceObserver && PerformanceObserver.supportedEntryTypes && PerformanceObserver.supportedEntryTypes.indexOf('event') >= 0),
@@ -214,6 +229,7 @@
     (function step(t) { if (!running) return; frames.push(t - last); last = t; win.requestAnimationFrame(step); })(last);
     await sleep(seconds * 1000);
     running = false;
+    guard(win);
     win.document.removeEventListener('pointermove', count, true);
     win.document.removeEventListener('touchmove', count, true);
     var f = frames.slice(1).sort(function (a, b) { return a - b; });
@@ -236,6 +252,7 @@
       var outliner = null, fallback = null, start = Date.now(), firstHit = null;
       while (!(outliner !== null && fallback !== null) && Date.now() - start < o.timeoutMs) {
         // No outliner tree mounted (phone layouts): stop 2 s after the fallback; otherwise allow 20 s.
+        guard(win);
         if (firstHit !== null && Date.now() - firstHit > (win.document.querySelector('[role="treeitem"]') ? 20000 : 2000)) break;
         var doc = win.document, canvas = viewportCanvas(doc);
         var outlinerNow = outliner === null && !!canvas && !!o.editable && !!editableButton(doc, o.editable);
@@ -259,7 +276,7 @@
         if (dress) dress.click();
         status('Waiting for the large asset (' + o.minTriangles.toLocaleString() + ' triangles)…');
         var visible = null; start = Date.now();
-        while (visible === null && Date.now() - start < o.timeoutMs) { if (triangles(win.document) >= o.minTriangles) visible = await nextFrame(win); else await sleep(50); }
+        while (visible === null && Date.now() - start < o.timeoutMs) { guard(win); if (triangles(win.document) >= o.minTriangles) visible = await nextFrame(win); else await sleep(50); }
         record.contentVisibleMs = round(visible);
         record.contentVisibleMethod = 'viewport stats report >= ' + o.minTriangles + ' triangles (polled every 50 ms: an upper bound)';
         record.assetRequests = assetRequests(win);
@@ -277,7 +294,7 @@
       record.ok = false; record.error = String(e && e.message || e);
       status('FAILED: ' + record.error);
     }
-    results.push(record); render();
+    results.push(record); save(); render();
     return record;
   }
 
@@ -320,11 +337,13 @@
       assetRequestsTotal: assetRequests(w),
     } : { framePresent: false };
     r.manual = { editKept: null, selectionKept: null, outcome: null, note: 'Operator fills: live | notice | reload | blank, and whether the edit and selection survived.' };
-    results.push(r); bgState = null; render();
+    results.push(r); save(); bgState = null; render();
     status('Background record saved. Fill the manual fields in the evidence file.');
     return r;
   }
 
-  window.SGDevice = { version: VERSION, run: run, background: background, finish: finish, copy: copy, show: function () { ui(); render(); }, close: close, results: results, environment: environment };
-  ui(); status('SGDevice ready. Call SGDevice.run({...}) from the console.');
+  function clear() { results.length = 0; try { localStorage.removeItem(STORE); } catch (e) { /* nothing kept */ } render(); status('Cleared all results on this device.'); }
+
+  window.SGDevice = { version: VERSION, run: run, background: background, finish: finish, copy: copy, show: function () { ui(); render(); }, close: close, clear: clear, results: results, environment: environment };
+  ui(); status(results.length ? 'SGDevice ready. Restored ' + results.length + ' result(s) from before the reload; Copy JSON includes them.' : 'SGDevice ready. Call SGDevice.run({...}) from the console.');
 })();
