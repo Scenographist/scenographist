@@ -2,7 +2,7 @@ import { readFile, mkdir, writeFile, stat, appendFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const VERSION = 2;
+export const VERSION = 3;
 const statuses = new Set([
   "passed",
   "failed",
@@ -59,6 +59,7 @@ export function publicDiagnostics(report) {
     skipped: 0,
     interrupted: 0,
     unknown: 0,
+    notRun: 0,
   };
   let visited = 0;
   function walk(suites, depth = 0) {
@@ -102,8 +103,10 @@ export function publicDiagnostics(report) {
                 ),
               });
           }
-          // A test with no result never ran (for example after --max-failures).
+          // A test with no result never ran (after --max-failures or a cancelled
+          // job). Playwright's own stats count these as skipped; keep them apart.
           if (results.length) counts[final]++;
+          else counts.notRun++;
           if (final === "skipped") entry.skipped++;
           files.set(file, entry);
         }
@@ -113,14 +116,25 @@ export function publicDiagnostics(report) {
   }
   walk(report?.suites);
   const stats = report?.stats;
+  const unexpected = count(stats?.unexpected);
+  // One word for the run, so a cancelled or truncated run never reads as a pass.
+  const outcome =
+    counts.failed + counts.timedOut + counts.unknown > 0 || unexpected > 0
+      ? "failed"
+      : counts.interrupted + counts.notRun > 0
+        ? "incomplete"
+        : counts.tests === 0
+          ? "empty"
+          : "passed";
   return {
     version: VERSION,
     available: true,
+    outcome,
     shard: shardOf(report?.config?.shard),
     durationMs: millis(stats?.duration),
     stats: {
       expected: count(stats?.expected),
-      unexpected: count(stats?.unexpected),
+      unexpected,
       flaky: count(stats?.flaky),
       skipped: count(stats?.skipped),
     },
@@ -175,16 +189,18 @@ const minutes = (ms) => (ms === null ? "n/a" : `${(ms / 60_000).toFixed(1)} min`
 export function summaryLine(label, summary) {
   if (!/^[A-Za-z0-9 ._/()-]{1,64}$/.test(label)) label = "browser suite";
   if (!summary?.available)
-    return `| ${label} | diagnostics unavailable (${
+    return `| ${label} | unavailable (${
       /^[a-z-]{1,40}$/.test(summary?.reason ?? "") ? summary.reason : "unknown"
-    }) | | | | | |\n`;
+    }) | | | | | | | |\n`;
   const c = summary.counts;
-  return `| ${label} | ${c.tests} | ${c.passed} | ${c.skipped} | ${
-    c.failed + c.timedOut + c.interrupted + c.unknown
-  } | ${summary.stats.flaky} | ${minutes(summary.durationMs)} |\n`;
+  return `| ${label} | ${summary.outcome} | ${c.tests} | ${c.passed} | ${
+    c.skipped
+  } | ${c.failed + c.timedOut + c.unknown} | ${c.interrupted + c.notRun} | ${
+    summary.stats.flaky
+  } | ${minutes(summary.durationMs)} |\n`;
 }
 export const summaryHeader =
-  "| Suite | Tests | Passed | Skipped | Failed | Flaky | Duration |\n|---|---|---|---|---|---|---|\n";
+  "| Suite | Outcome | Tests | Passed | Skipped | Failed | Interrupted or not run | Flaky | Duration |\n|---|---|---|---|---|---|---|---|---|\n";
 
 if (
   process.argv[1] &&

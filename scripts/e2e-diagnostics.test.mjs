@@ -214,7 +214,9 @@ test("scalar durations, counts, skips and shard identity are reported for baseli
     skipped: 1,
     interrupted: 0,
     unknown: 0,
+    notRun: 0,
   });
+  assert.equal(summary.outcome, "passed");
   assert.deepEqual(summary.files, [
     { file: "a.spec.ts", tests: 2, skipped: 0, durationMs: 2200 },
     { file: "b.spec.ts", tests: 1, skipped: 1, durationMs: 0 },
@@ -233,7 +235,7 @@ test("scalar durations, counts, skips and shard identity are reported for baseli
   assert.equal(JSON.stringify(summary).includes("PRIVATE"), false);
   assert.equal(
     summaryLine("studio-e2e 2/2", summary),
-    "| studio-e2e 2/2 | 3 | 2 | 1 | 0 | 1 | 1.0 min |\n",
+    "| studio-e2e 2/2 | passed | 3 | 2 | 1 | 0 | 0 | 1 | 1.0 min |\n",
   );
 });
 
@@ -248,7 +250,7 @@ test("absent diagnostics never read as a successful zero", async () => {
   assert.equal(empty.counts.tests, 0);
   assert.equal(
     summaryLine("experience", empty),
-    "| experience | 0 | 0 | 0 | 0 | 0 | 0.0 min |\n",
+    "| experience | empty | 0 | 0 | 0 | 0 | 0 | 0 | 0.0 min |\n",
   );
   // Missing duration, shard or unrun tests stay null/uncounted, not zero.
   const partial = publicDiagnostics(
@@ -263,6 +265,8 @@ test("absent diagnostics never read as a successful zero", async () => {
   assert.equal(partial.counts.tests, 1);
   assert.equal(partial.counts.results, 0);
   assert.equal(partial.counts.passed + partial.counts.unknown, 0);
+  assert.equal(partial.counts.notRun, 1);
+  assert.equal(partial.outcome, "incomplete");
   assert.match(summaryLine("x", partial), /\| n\/a \|$/m);
   // A missing report is unavailable, with the reason and no numbers at all.
   const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
@@ -275,11 +279,11 @@ test("absent diagnostics never read as a successful zero", async () => {
     assert.equal("counts" in summary || "durationMs" in summary, false);
     assert.equal(
       summaryLine("experience", summary),
-      "| experience | diagnostics unavailable (missing-or-invalid-report) | | | | | |\n",
+      "| experience | unavailable (missing-or-invalid-report) | | | | | | | |\n",
     );
     assert.equal(
       summaryLine("<img src=x>", { available: false, reason: "<b>" }),
-      "| browser suite | diagnostics unavailable (unknown) | | | | | |\n",
+      "| browser suite | unavailable (unknown) | | | | | | | |\n",
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -309,4 +313,45 @@ test("unsafe durations and file names cannot enter per-file baselines", () => {
     { file: "ok.spec.ts", tests: 1, skipped: 0, durationMs: 0 },
     { file: "unknown-test", tests: 1, skipped: 0, durationMs: 0 },
   ]);
+});
+
+test("a cancelled run reads as incomplete, never as a pass with skips", () => {
+  // Shape of a real report after SIGINT mid-run (Playwright 1.65): two passed,
+  // one interrupted, ten never started, and stats that count all eleven as
+  // skipped with nothing unexpected.
+  const notStarted = Array.from({ length: 10 }, () => ({ results: [] }));
+  const summary = publicDiagnostics({
+    stats: { duration: 44_943, expected: 2, unexpected: 0, flaky: 0, skipped: 11 },
+    suites: [
+      {
+        specs: [
+          {
+            file: "gltf-decoders.spec.ts",
+            line: 46,
+            column: 40,
+            tests: [
+              { results: [{ status: "passed", duration: 6400 }] },
+              { results: [{ status: "passed", duration: 6000 }] },
+              { results: [{ status: "interrupted", duration: 3400 }] },
+            ],
+          },
+          { file: "large-scene-recovery.spec.ts", tests: notStarted },
+        ],
+      },
+    ],
+  });
+  assert.equal(summary.outcome, "incomplete");
+  assert.equal(summary.counts.interrupted, 1);
+  assert.equal(summary.counts.notRun, 10);
+  assert.equal(summary.counts.skipped, 0);
+  assert.equal(
+    summaryLine("studio-e2e 1/2", summary),
+    "| studio-e2e 1/2 | incomplete | 13 | 2 | 0 | 0 | 11 | 0 | 0.7 min |\n",
+  );
+  // A failure outranks an interruption.
+  const failed = publicDiagnostics({
+    stats: { expected: 0, unexpected: 1, flaky: 0, skipped: 0 },
+    suites: [{ specs: [{ file: "a.spec.ts", tests: [{ results: [{ status: "failed" }] }, { results: [] }] }] }],
+  });
+  assert.equal(failed.outcome, "failed");
 });
