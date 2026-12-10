@@ -9,7 +9,9 @@ commit, and is rebuilt from them.
   python stage_evidence.py stage <receiving dir> <evidence dir>
       Copy the allowlisted files into <evidence dir>, and write manifest.json
       with each file's size and SHA-256. The manifest also gives the pinned
-      add-on (tag, commit, archive SHA-256) and what was left out. Files that
+      add-on (tag, commit, archive SHA-256), what was left out, the time it
+      was staged, and the commit and run that produced it (from the GitHub
+      Actions environment; null when run locally). Files that
       a failed run never wrote are simply absent, so a failure's logs and
       partial records are still kept.
   python stage_evidence.py verify <dir>
@@ -18,7 +20,9 @@ commit, and is rebuilt from them.
 """
 import fnmatch
 import hashlib
+import datetime
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -38,6 +42,27 @@ ALLOW = [
 ADDON = "blenderdmx/blender_dmx-*.zip"
 CLONE = "blenderdmx/blender-dmx"
 MANIFEST = "manifest.json"
+# Set by GitHub Actions in every step; absent in a local run, where "run" is null.
+RUN_ENV = {
+    "repository": "GITHUB_REPOSITORY",
+    "sha": "GITHUB_SHA",
+    "ref": "GITHUB_REF",
+    "workflow": "GITHUB_WORKFLOW",
+    "job": "GITHUB_JOB",
+    "runId": "GITHUB_RUN_ID",
+    "runAttempt": "GITHUB_RUN_ATTEMPT",
+    "runnerOs": "RUNNER_OS",
+}
+
+
+def run_provenance():
+    """The commit and run that produced the evidence, from the Actions environment."""
+    run = {k: os.environ[v] for k, v in RUN_ENV.items() if os.environ.get(v)}
+    if not run.get("sha"):
+        return None
+    if run.get("repository") and run.get("runId"):
+        run["url"] = f"https://github.com/{run['repository']}/actions/runs/{run['runId']}"
+    return run
 
 
 def sha256(path: Path) -> str:
@@ -106,6 +131,8 @@ def stage(src: Path, dst: Path) -> int:
             receivers[key] = [seen[k] for k in sorted(seen)]
     manifest = {
         "contract": "scenographist.receiving-evidence/v1",
+        "stagedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "run": run_provenance(),
         "allow": ALLOW,
         "addon": addon(src),
         "receivers": receivers,
