@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Scene } from '@shared/scene';
 import type { ExperiencePlan } from '@shared/lens/experience/schema';
@@ -26,30 +26,44 @@ type History = {
     future: (ExperiencePlan | null)[];
 };
 const copy = <T,>(value: T): T => structuredClone(value);
+/** Pending/outcome of planning writes per scene. It outlives the Blockout
+ * workspace: leaving for Dress and returning mid-save must keep the rail
+ * blocked (one revision-checked write at a time) and still show the outcome. */
+type WriteState = { busy: boolean; status: string; error: string };
+const idleWrite: WriteState = { busy: false, status: '', error: '' };
+const planningWrites = new Map<string, WriteState>(), writeListeners = new Set<() => void>();
+const writeOf = (sceneId: string) => planningWrites.get(sceneId) ?? idleWrite;
+function setWrite(sceneId: string, patch: Partial<WriteState>) {
+    planningWrites.set(sceneId, { ...writeOf(sceneId), ...patch });
+    writeListeners.forEach(listener => listener());
+}
+const subscribeWrites = (listener: () => void) => { writeListeners.add(listener); return () => { writeListeners.delete(listener); }; };
 const field = 'rounded border bg-background px-2 py-1 text-xs min-w-0';
 /** Same revision-checked scene operation as other lenses. History restores only
  * this setting and refuses to overwrite an intervening edit/take/socket change. */
 export function useExperienceTools(scene: Scene, disabled: boolean, selection?: JourneySelection) {
-    const client = useQueryClient(), [busy, setBusy] = useState(false), lock = useRef(false);
+    const client = useQueryClient(), sceneId = scene.id;
+    const { busy, status, error } = useSyncExternalStore(subscribeWrites, () => writeOf(sceneId));
     const activeId = useRef(scene.id);
     activeId.current = scene.id;
-    const [status, setStatus] = useState(''), [error, setError] = useState(''), [draft, setDraft] = useState<Draft | null>(null);
+    const setError = (value: string) => setWrite(sceneId, { error: value });
+    const [draft, setDraft] = useState<Draft | null>(null);
     const [history, setHistory] = useState<History>({ revision: scene.revision, past: [], future: [] });
     const [name, setName] = useState(''), [width, setWidth] = useState('1');
     const [x, setX] = useState('0'), [z, setZ] = useState('0');
     const plan = experienceOf(scene), blocked = disabled || busy;
-    useEffect(() => { setDraft(null); setError(''); setHistory({ revision: scene.revision, past: [], future: [] }); }, [scene.id]);
+    // No error reset here: this also runs on remount, and an outcome that arrived
+    // while Blockout was closed must still be shown. Write state is per scene.
+    useEffect(() => { setDraft(null); setHistory({ revision: scene.revision, past: [], future: [] }); }, [scene.id]);
     async function save(next: ExperiencePlan | null, direction?: 'undo' | 'redo') {
-        if (blocked || lock.current)
+        if (blocked || writeOf(scene.id).busy)
             return;
         if (direction && history.revision !== scene.revision) {
             setError('Scene changed; this planning history cannot overwrite newer edits.');
             return;
         }
-        lock.current = true;
-        setBusy(true);
-        setStatus('');
-        setError('');
+        const id = scene.id;
+        setWrite(id, { busy: true, status: '', error: '' });
         try {
             if (next)
                 validateSavedExperience(next, scene);
@@ -61,22 +75,18 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
                     direction === 'redo' ? { revision: after.revision, past: [...h.past, old].slice(-20), future: h.future.slice(0, -1) } :
                         { revision: after.revision, past: [...(h.revision === scene.revision ? h.past : []), old].slice(-20), future: [] });
             client.setQueryData<Scene>(['/api/scenes', scene.id], current => current && current.revision > after.revision ? current : after);
+            setWrite(id, { status: 'Planning edit saved' });
             if (activeId.current === scene.id) {
                 setDraft(null);
                 setName('');
-                setStatus('Planning edit saved');
             }
         }
         catch (e) {
-            if (activeId.current === scene.id) {
-                setError(e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.');
-                setStatus('Planning edit not saved');
-            }
+            setWrite(id, { error: e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.', status: 'Planning edit not saved' });
             await client.invalidateQueries({ queryKey: ['/api/scenes', scene.id] });
         }
         finally {
-            lock.current = false;
-            setBusy(false);
+            setWrite(id, { busy: false });
         }
     }
     const addPoint = (p: Point) => {
