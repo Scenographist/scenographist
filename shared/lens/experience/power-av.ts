@@ -44,6 +44,8 @@ export const POWER_AV_HEADER = [
   "Rated power (W)", "Power evidence", "Power basis",
   "Throw/range", "Throw/range min (m)", "Throw/range max (m)", "Throw/range evidence", "Throw/range basis", "Within throw range",
   "Unresolved questions", "Notes", "Source",
+  // Appended (owner decision, #140): Y (m) is the box centre; bottom = Y - drawn height/2. Kept last so earlier columns keep their positions.
+  "Bottom (m)",
 ];
 
 /** Visual-only, imported-asset or part geometry anywhere up the parent chain. */
@@ -178,7 +180,7 @@ export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSe
       o.position.x, o.position.y, o.position.z, set.ref, set.dx, set.dz,
       "assumed", generated ? "generated geometry (visual only, asset or part); not a site measurement" : "scene drawing; not a site measurement",
       e.ratedWatts, power, e.ratedWatts === null ? null : POWER_BASIS[e.powerSource],
-      ...range, questions.join(" | ") || null, e.notes || null, sourceText(source),
+      ...range, questions.join(" | ") || null, e.notes || null, sourceText(source), o.position.y - o.size.height / 2,
     ];
   });
   return csv(POWER_AV_HEADER, rows);

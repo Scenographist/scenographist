@@ -16,6 +16,7 @@ import { mvrWarnings } from "../../../shared/export/mvr";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
 import { fileStem } from "./paths";
+import type { WorldParams } from "../../../shared/world";
 
 /** Writers that copy generated or provider meshes: always visual only. */
 const MESH_WRITERS = new Set(["models", "models-fbx", "models-usdz", "engine-lods"]);
@@ -40,6 +41,33 @@ export function blockoutWarning(scene: Scene, kind?:PackKind): string | null {
   if(kind==='bim')return `${n} ${n===1?'object is':'objects are'} still blockout; IFC uses supported authored parametric bodies or labelled bounding-box proxies.`;
   const preview=objects.some(o=>effectiveMaterialKey(scene,o)!==null);
   return `${n} ${n === 1 ? "object is" : "objects are"} still blockout and will export as ${preview?'layout boxes with scene material previews':'grey boxes'}`;
+}
+
+const num = (v: number) => String(Math.round(v * 1000) / 1000).replace("-", "\u2212");
+
+/**
+ * Owner decision (#148 option C): a copied world plate is the raw capture, so
+ * readiness names every placement value Studio applies that the file does not
+ * carry. The values are the stored params `worldFrame()` reads.
+ */
+export function worldPlacementWarnings(scene: Scene, files: PlannedFile[]): string[] {
+  const out: string[] = [];
+  for (const f of files.filter((x) => x.writer === "world-splat")) {
+    const o = scene.objects.find((x) => x.kind === "world" && f.path.startsWith(`previs/world/${fileStem(x.id)}.`));
+    if (!o) continue;
+    const p = o.params as Partial<WorldParams>;
+    const scale = p.metricScale ?? 1, ground = p.groundOffset ?? 0, yaw = p.yaw ?? 0, flip = p.flipY ?? true;
+    const parts = [
+      scale !== 1 && `scale \u00d7${num(scale)}`,
+      ground !== 0 && `ground ${num(ground)} m`,
+      yaw !== 0 && `yaw ${num(yaw)}\u00b0`,
+      flip && "upright flip (180\u00b0 about X)",
+    ].filter((x): x is string => !!x);
+    if (!parts.length) continue;
+    const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+    out.push(`World ${o.name} is exported unplaced (${f.path}): ${list} ${parts.length === 1 ? "is" : "are"} not applied`);
+  }
+  return out;
 }
 
 export function planPackage(
@@ -69,6 +97,7 @@ export function planPackage(
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);
   }
   if (files.some((f) => f.writer === "stage-mvr")) warnings.push(...mvrWarnings(scene));
+  warnings.push(...worldPlacementWarnings(scene, files));
   if(files.some(f=>f.writer==='ifc'))warnings.push(...ifcWarnings(scene));
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const blockout = blockoutWarning(scene,kind);
