@@ -77,6 +77,13 @@ With placement set to scale 1.7, ground −0.42 m and yaw 30°, the previs packa
 | B. A USD `Xform` that references the plate | Changes `scene.usda`. Needs a receiver round trip (Blender, #148), which the owner approves. | A usd-core readback of the transform, plus a dated receiver record. |
 | C. Say "not placed" in readiness | Add one readiness assumption string. Revert by deleting it. | The readiness test shows the assumption whenever a world has a non-identity placement. |
 
+What already exists for each option, on main `1d0bc38`:
+
+- **One source for the transform.** `worldFrame()` (`shared/world.ts`) turns the stored params into scale, ground offset, flipX (π when `flipY`) and yaw in radians. Any option can write that one result, so the exported values can't drift from what Studio shows.
+- **A. Sidecar.** The previs pack has no JSON manifest to extend: it is USD layers, PDFs and the copied plate (`copies("world-splat", ["previs"])`). A sidecar would be the first JSON file in that pack. `engine/manifest.json` is the only JSON manifest, but it belongs to the engine pack, which never contains the plate. It also lists only `drawnObjects`, and those exclude `world`.
+- **B. USD `Xform`.** `usda.ts` writes Xforms for drawn objects only. Referencing a `.ply` or `.spz` from USD needs a plugin on the receiver's side, so this option depends on a receiver record (#148, S06's owners). It is the least reversible of the three.
+- **C. Readiness.** Per-file readiness units already read `as captured (not rescaled)` for `world-splat`. That covers scale, but not yaw, the upright flip or ground offset. Package assumptions are the existing place for a sentence such as "World <name> is exported unplaced: scale ×1.7, ground −0.42 m, yaw 30° not applied". This option is the smallest, needs no format change and works with every receiver.
+
 ## Other owner gates, unchanged
 
 - Comment disclosure (#140 comment 7562070948): options (a), (b) or (c), plus an optional Take ID column.
