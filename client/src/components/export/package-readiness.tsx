@@ -11,6 +11,20 @@ const STATE_LABEL = {
   pending: "not written yet",
 } as const;
 
+/** A readiness report with the fields the panel reads; an older Worker may return less. */
+export const isReadiness = (r: unknown): r is PackageReadiness =>
+  !!r && typeof r === "object" && "source" in r && "counts" in r && Array.isArray((r as PackageReadiness).files);
+
+/** The frozen source of a package, as the panel and the download status name it. */
+export function sourceLabel(r: PackageReadiness) {
+  const take = r.source.take;
+  return take
+    ? take.available
+      ? `Take ${take.number} “${take.name}”, scene revision ${take.revision}`
+      : `Deleted take, frozen at scene revision ${take.revision}`
+    : `${r.source.sceneTitle}, scene revision ${r.source.revision}`;
+}
+
 /**
  * Package readiness (#140): what a receiver gets from one finished package.
  * Read only; every count is the package manifest's. Shown once the package
@@ -22,8 +36,10 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
   });
   if (q.isPending)
     return <p className="text-xs text-muted-foreground">Checking readiness…</p>;
+  // A failed refresh keeps the last report on screen, so the package stays identified.
+  const stale = q.isError && isReadiness(q.data);
   // A response without the readiness fields (an older Worker) is a failed read, not a crash.
-  if (q.isError || !q.data?.source || !q.data.counts)
+  if (!stale && (q.isError || !isReadiness(q.data)))
     return (
       // Not an alert: the files above stay downloadable whatever this read does.
       <div
@@ -44,8 +60,7 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
         </Button>
       </div>
     );
-  const r = q.data;
-  const take = r.source.take;
+  const r = q.data as PackageReadiness;
   const pack =
     PACKS.find((p) => p.kind === r.destination.pack)?.title ??
     r.destination.pack;
@@ -62,6 +77,14 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
       >
         {r.ready ? "Ready to hand off" : "Not ready to hand off"}
       </p>
+      {stale && (
+        <p className="text-muted-foreground" data-testid="readiness-stale">
+          Could not refresh readiness: {(q.error as Error).message}. Showing the last report.{" "}
+          <Button variant="ghost" size="sm" className="h-auto px-1 py-0" onClick={() => q.refetch()}>
+            Retry
+          </Button>
+        </p>
+      )}
       {r.blockers.length > 0 && (
         <ul
           className="list-disc pl-4 text-destructive"
@@ -74,13 +97,7 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
       )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
         <dt className="text-muted-foreground">Source</dt>
-        <dd data-testid="readiness-source">
-          {take
-            ? take.available
-              ? `Take ${take.number} “${take.name}”, scene revision ${take.revision}`
-              : `Deleted take, frozen at scene revision ${take.revision}`
-            : `${r.source.sceneTitle}, scene revision ${r.source.revision}`}
-        </dd>
+        <dd data-testid="readiness-source">{sourceLabel(r)}</dd>
         <dt className="text-muted-foreground">Destination</dt>
         <dd>
           {pack}

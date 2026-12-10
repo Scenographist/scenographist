@@ -299,3 +299,208 @@ No code-level unit loss or double conversion was found:
 Tests: `worker/test/breakdown-units.test.ts`, `breakdown-compatibility.test.ts`
 and `breakdown-oracle.test.ts`. With only the `runBreakdown` check removed, 7
 route tests fail (201 instead of 502); with it, they pass.
+
+## Owner preview check for the live-call criterion, 2026-12-09 (#6)
+
+The remaining #6 criterion needs a live call on a deployed preview. The call must return
+either rows that meet the schema conditions or the 502/503 failure, and never
+invalid rows. No session has run it: it needs an owner-nominated preview with
+the AI binding the owner configured. Each create is **one model call at the quoted price** (1 credit for text).
+The sequence below makes exactly **two**: one structured case and one refusal case.
+It never retries, changes the model or binding, or touches production.
+
+Every field it records already exists on each run:
+- **`modelId`** is set when the run is claimed;
+- **`durationMs`** is set on success and on failure. It is Worker wall time for the run. It starts just before the run is claimed (`runBreakdown`) and stops at the final `draft`/`failed` write. It therefore includes the claim write, reference re-validation, any vision image reads, the provider call and output validation. It is neither provider latency alone nor the end-to-end request: authentication, the `working` insert and the HTTP response are outside it;
+- **`status` and `error`** give the outcome: `draft`, or `failed` with the named reason.
+
+The provider call count is not exposed by the API. The recipe records the
+number of create requests it sends instead.
+
+Run it from the repository root, so the checked-in cases are read rather than retyped. It needs `curl` and `jq`, and an account on the
+preview that the owner chose for this. The password is read without echo and is
+never written to the log. The log holds no brief text, rows or cookies; only the
+fields named here.
+
+**Identifying the preview before any paid call.** `/api/health` cannot do it.
+The preview deliberately runs with `ENVIRONMENT="production"` so that cookies
+are Secure ([deployment.md](deployment.md)), so health answers `production` on
+the preview and on production alike. The block therefore takes the target from
+the owner's reviewed preview intent, not from a typed URL. Before it signs in
+or quotes, the block stops unless all three gates pass:
+1. `deployment/preview.local.json` has `"target": "preview"`; its `publicOrigin` is the origin used.
+2. The read-only preflight passes for that intent with `--capabilities breakdown --online`.
+   Without an approved AI binding and provider clearance it reports "The required AI
+   binding is missing" and "Provider register clearance is unconfirmed or blocked";
+   named environments omit AI until the owner approves it. It needs the owner's
+   read-scoped token, as in [deployment.md](deployment.md).
+3. The existing GET-only smoke passes for that origin.
+
+The whole block runs in a subshell with `set -euo pipefail`, so a failed gate
+ends it with nothing signed in, quoted or run.
+
+```bash
+( set -euo pipefail
+INTENT=deployment/preview.local.json   # the owner's reviewed preview intent
+stop() { echo "Stopped before any model call: $1" >&2; exit 1; }
+[ "$(jq -r .target "$INTENT")" = preview ] || stop "the intent is not a preview intent"
+ORIGIN=$(jq -r .publicOrigin "$INTENT")
+npm run -s preflight -- --target preview --intent "$INTENT" --capabilities breakdown --online --json \
+  | jq -e '.ok == true' >/dev/null || stop "preflight does not pass for breakdown on $ORIGIN"
+npm run -s smoke:deployment -- "$ORIGIN" production >/dev/null || stop "GET-only smoke failed for $ORIGIN"
+WORK=$(mktemp -d); OUT="breakdown-preview-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
+curl -fsS "$ORIGIN/api/health" | jq -c --arg origin "$ORIGIN" '{step:"health",origin:$origin,environment,timestamp}' | tee -a "$OUT"
+read -rp 'Email: ' EMAIL; read -rsp 'Password: ' PASSWORD; echo
+jq -n --arg email "$EMAIL" --arg password "$PASSWORD" '{email:$email,password:$password}' \
+  | curl -fsS -c "$WORK/jar" -H 'Content-Type: application/json' --data @- "$ORIGIN/api/auth/login" >/dev/null
+unset PASSWORD
+curl -fsS -b "$WORK/jar" "$ORIGIN/api/breakdowns/price?references=0" | jq -c '{step:"quote",state,credits,unit,model}' | tee -a "$OUT"
+PROJECT=$(curl -fsS -b "$WORK/jar" -H 'Content-Type: application/json' \
+  -d '{"title":"Breakdown preview check","category":"stage-design","chatType":"concept"}' "$ORIGIN/api/projects" | jq -r .id)
+run() { # label, case file, case id: one create request, so one model call
+  jq -c --arg p "$PROJECT" --arg id "$3" '.[] | select(.id==$id)
+    | {projectId:$p, brief, discipline, fixedDimensions} | with_entries(select(.value!=null))' "$2" > "$WORK/body.json"
+  CODE=$(curl -sS -o "$WORK/created.json" -w '%{http_code}' -b "$WORK/jar" \
+    -H 'Content-Type: application/json' --data @"$WORK/body.json" "$ORIGIN/api/breakdowns")
+  ID=$(jq -r '.id // .details.breakdownId // empty' "$WORK/created.json")
+  if [ -z "$ID" ]; then jq -c --arg l "$1" --arg c "$CODE" '{step:$l,http:($c|tonumber),creates:1,error,reason:.details.reason}' "$WORK/created.json" | tee -a "$OUT"; return; fi
+  curl -fsS -b "$WORK/jar" "$ORIGIN/api/breakdowns/$ID" | jq -c --arg l "$1" --arg c "$CODE" '{
+    step:$l, http:($c|tonumber), creates:1, id, status, modelId, durationMs, error, quotedCredits,
+    rows:(.rows|length),
+    rowsValid:(if .status=="draft" then (.rows|length>0) and all(.rows[];
+      (.element|length>0) and (.type|IN("set","prop","light","people")) and .quantity>=1
+      and .size.width>0 and .size.depth>0 and .size.height>0 and (.material|type=="string")
+      and ((.source!=null and .assumed==false) or (.source==null and .assumed==true))) else null end)}' | tee -a "$OUT"
+}
+run structured evals/breakdown/cases.json theatre
+run refusal evals/breakdown/compatibility.json venue-no-place-or-objects
+rm -rf "$WORK" )
+```
+
+Attach the `.jsonl` file to #6.
+
+**Record before the owner approves the spend.** The live run is the only paid step, so the owner first records, on #6:
+- the reviewed intent (`target`, `publicOrigin`);
+- the preflight JSON with `ok:true` for `breakdown`;
+- the confirmed `workersai` register row and the approved binding;
+- the approved model id and the approved quote (1 credit per create, 2 creates);
+- the account used.
+
+**Minimum sanitized evidence.** The log keeps only these fields:
+
+| Field | Why it is needed | Never recorded |
+|---|---|---|
+| `health.origin`, `environment`, `timestamp` | ties the log to the intent's origin and a time | hostnames other than the intent's origin |
+| `quote.state`, `credits`, `unit`, `model` | the price and model shown before any call | prices from anywhere but the quote |
+| per run: `http`, `creates`, `id`, `status`, `error`, `reason` | the outcome and that one create was sent | request bodies, brief text |
+| per run: `modelId`, `durationMs`, `quotedCredits` | which model ran, Worker run time, the stored quote | provider request ids, tokens |
+| per run: `rows`, `rowsValid` | the count and the schema verdict | row contents, source phrases |
+
+Email, password and the session cookie stay in the shell and the temporary jar, which is deleted.
+
+The expected outcomes:
+
+| Step | Accepted (meets the criterion) | Fails the criterion |
+|---|---|---|
+| gates | the intent is `preview`, preflight `ok` with `breakdown`, smoke passes | any gate fails: the block stops with "Stopped before any model call", and no log line, sign-in or quote |
+| `health` | `origin` is the intent's `publicOrigin`; `environment` is `production`, which the preview sets by design | `origin` differs from the intent: discard the log |
+| `quote` | `state:"known"`, `credits:1` and `model` is the configured `@cf/meta/llama-3.1-8b-instruct`, before any create. The credit amount stays provisional while the `workersai` register row is unconfirmed (`worker/services/pricing.ts`) | not known, or another model: stop; the sheet would not start either |
+| a run with `reason:"binding_missing"` | never accepted | the preview has no AI binding: the gate result above, not a model answer |
+| `structured` (`theatre`: two platforms and four chorus markers, explicit metres) | `http:201`, `status:"draft"`, `rowsValid:true`, `error:null`; or `http:502`/`503` with `status:"failed"` and a named `error` | `http:201` with `rowsValid:false`, or a `draft` with `error` set |
+| `refusal` (`venue-no-place-or-objects`: no place, objects or sizes) | `http:422` `"Brief is missing: …"`, or `502`/`503`, with `status:"failed"` | a `draft` with `rowsValid:false` |
+
+For both runs, `modelId` is the configured model and `durationMs` is a positive
+integer. A `draft` for the refusal case with `rowsValid:true` meets the criterion
+but is a quality finding to record, not a pass of the refusal path.
+**What `rowsValid:true` proves:** every row has the #6 shape:
+- an element;
+- a type from the four;
+- quantity ≥ 1;
+- positive metric sizes;
+- a material string;
+- a verified source phrase, or the assumed tag.
+
+It does not prove that sizes, quantities or materials are right for the brief. That is the label comparison in `breakdown-oracle.test.ts` and the offline recordings, and it is not part of this check. The structured case
+also has an authored label: six objects. A different count is a quality
+observation, not a schema failure.
+
+**Offline evidence vs a live run.** `modelId` cannot tell them apart, because
+recorded runs store the configured id too.
+
+| | Offline (already in CI) | Live (this check) |
+|---|---|---|
+| Where | `npm run test:worker` and the e2e Worker, which has no AI binding. The test setup rejects accidental AI calls | The intent's `publicOrigin`, after the three gates pass. `health.environment` reads `production` there and does not identify it |
+| Response source | Recordings whose `responseOrigin` says "not a live model result" | The deployed binding's model |
+| Without a binding | Local `POST /api/breakdowns` → `503` with `details.reason:"binding_missing"`, and no run is stored or quoted | The preflight gate stops before this. If it is reached anyway, the preview has no binding: a gate result, not a pass |
+| Binding present, provider error (quota, disabled model) | Not reachable offline; the injected-model tests record it | `503` "Breakdown model is unavailable; retry the brief", `status:"failed"`, one quote: not a pass, retry later |
+| `durationMs` | Milliseconds | Typically seconds; supporting evidence only |
+
+**Dry run (no model call), 2026-12-10.** The block was run twice against the local
+e2e Worker (`SCENOGRAPHIST_E2E_PORT=4290 node scripts/e2e-server.mjs`, no AI binding), using throwaway intents and a throwaway account.
+
+1. **Verbatim, gates in force.**
+   - With an intent whose `target` is `production`, the block printed "Stopped before any model call: the intent is not a preview intent".
+   - With a `preview` intent pointing at the local origin, the preflight gate stopped it: "Stopped before any model call: preflight does not pass for breakdown on http://127.0.0.1:4290". Offline, the preflight reports "The required AI binding is missing" and "Provider register clearance is unconfirmed or blocked".
+   - Both exited with status 1 and created no log, sign-in or quote.
+2. **Gates stubbed, to exercise the steps after them.** Only the preflight line was replaced with `true`, and the smoke's expected environment was set to `development`. Results:
+   - `health`: `origin` is the intent's origin, `environment:"development"`;
+   - `quote`: `known`, 1 credit, the configured model;
+   - both runs: `http:503`, `creates:1`, `error:"Brief breakdown is not configured on this deployment; no run was started"`, `reason:"binding_missing"`. No run was stored or quoted (`worker/test/breakdown-binding.test.ts`).
+
+   The log held only those fields; neither the password nor the session cookie appeared in it.
+
+   The `rowsValid` filter was applied separately, to a draft seeded from the recorded `theatre` response: `rows:2`, `rowsValid:true`.
+
+`worker/test/breakdown-preview-recipe.test.ts` replays the same sequence with
+the two recorded responses, and fixes the accepted fields and outcomes above.
+
+## #6 acceptance evidence on main, 2026-12-10
+
+Each row cites tests on main at `1d0bc38`. One exception: the header entry's Back/Forward behaviour is in #299, which is not merged. Suites: worker `npm run test:worker`, client `npm run test:client`, browser `npm run test:e2e`. The browser runs on the offline e2e Worker, using recordings with no AI binding. "Owner" marks the parts software cannot close.
+
+| #6 criterion | Evidence | Status |
+|---|---|---|
+| Recorded Stage brief → valid rows (element, type, quantity ≥ 1, sizes > 0 m, material, source or assumed) | `breakdown.test.ts` "creates recorded structured rows without scene objects…"; `breakdown-compatibility.test.ts` (every recording reaches its verdict offline); `breakdown-preview-recipe.test.ts` (201 draft, `rowsValid`) | Met offline |
+| Live preview call returns valid rows or 502/503, never invalid rows | Recipe and gates above; dry run shows the gates stop before any call, and the post-gate steps log only the listed fields | **Owner**: two paid calls once the preflight passes with an approved AI binding and provider clearance |
+| Source phrases verbatim; invented or omitted → assumed; hover highlights | `breakdown-evaluation.test.ts` "marks invented source attribution assumed…"; `breakdown.test.ts` "normalizes source phrases…"; `new-scene.test.tsx` "keeps source attribution highlighted for keyboard focus…"; `brief-evaluation.spec.ts` keyboard attribution at three widths | Met |
+| "+ New scene" opens the sheet on Brief; Advanced; "Create empty scene" | `breakdown-to-studio.spec.ts` "the header New scene opens the sheet…"; `new-scene-entry.spec.ts` in #299 (one sheet per entry, no reopen on Back/Forward, no late open) | Met; history fix in #299 |
+| Prefilled entry (#13) lands on Breakdown and starts one call; no objects before Confirm | `new-scene-recorded.test.tsx` "…starts exactly once after the quote returns" and "…creates no scene before confirmation"; `new-scene.test.tsx` "waits for a refreshed quote before auto-starting…" | Met |
+| Five disciplines; no fixed dimensions needed; header editable | `new-scene.test.tsx` "summarises unit types, discipline, dimensions and the header on Confirm"; `brief-draft-recovery.spec.ts` "every optional field empty submits the exact body" | Met |
+| Edits persist across reload; summary reflects them; metres with one decimal | `breakdown.test.ts` "persists edits… and recomputes summary"; `breakdown-to-studio.spec.ts` size and quantity reload ("4 elements · footprint 10.0 m × 8.0 m · height 4.0 m") | Met |
+| Too-short brief → failed state naming what is missing; nothing confirmed or created | `breakdown.test.ts` "rejects… short briefs"; `breakdown-compatibility.test.ts` "never retries a too-short brief…", "names the missing venue information… and drafts nothing"; `new-scene.test.tsx` "prechecks a short brief…" | Met |
+| Model or schema failure → 502/503 and failed state, no fallback; working → draft/failed | `breakdown.test.ts` "records model and schema failures without fallback"; `breakdown-model.test.ts`; `breakdown-runs.test.ts` "marks an interrupted model run failed…"; `new-scene-recorded.test.tsx` polling working → draft and → failed | Met |
+| Cost line on Step 1 and Confirm; unavailable, never invented; #9 price | `new-scene.test.tsx` "shows the price before the call…", "requires a known price…"; `new-scene-recorded.test.tsx` unavailable quote; `breakdown-runs.test.ts` "prices a breakdown from the price table before any model call"; `brief-evaluation.spec.ts` "price failure blocks model actions" | Met in software; the credit amount is an owner pricing decision |
+| Draft blockout (⌘↵): one `box` per unit, blockout, exact size and material, discipline, server "exact", client provenance refused | `breakdown.test.ts` "…confirms an exact batch", "…refuses client provenance"; `breakdown-confirm-integrity.test.ts` edited quantity → distinct objects read back after reload; `breakdown-designer-readback.test.ts`; `breakdown-to-studio.spec.ts` ⌘/Ctrl+Enter and Studio inspector | Met |
+| Out-of-footprint or overlapping positions corrected or rejected; refused confirm writes nothing | `breakdown.test.ts` "refuses a packed layout outside fixed bounds without creating a scene"; `breakdown-evaluation.test.ts` "never accepts model positions"; `breakdown-confirm-integrity.test.ts` venue refusal with no writes, then one corrected confirm | Met |
+| 401 / 404 / seventh reference / foreign key refused | `breakdown.test.ts` "scopes reads, edits and confirmation…", "rejects unknown input, seventh reference, foreign reference…"; `breakdown-references.test.ts` | Met |
+
+**Single create, one quote, no partial writes.**
+- `breakdown-compatibility.test.ts`: simultaneous retries reach the model once, and each run keeps one quote.
+- `breakdown-confirm-integrity.test.ts`: a lost acknowledgement and a concurrent confirm both return the one scene with the same object ids.
+- `breakdown-runs.test.ts`: an interrupted confirmation rolls back to draft when no objects were written, and finishes when they were.
+- A deleted scene is not rebuilt. Confirming again returns 409 "…It is not rebuilt; start a new breakdown from the brief."
+
+**Long and international names.**
+- `breakdown-confirm-integrity.test.ts` confirms twelve units of a 200-character element.
+- Astral, combining and ZWJ-joined characters at the trim boundary stay whole, because trimming uses graphemes.
+- One-, two- and three-digit unit numbers stay distinct.
+
+**Scene construction never rejects a valid row.** An offline grid probe found no counterexample in about 2,000 cases.
+- Inputs:
+  - each axis from 0.01 m to 2.4 m;
+  - grids up to 13 × 9 units;
+  - venues both free and exactly the packed size.
+- Each case ran normalize → layout → `validateScene`.
+
+The probe was not committed. The cases above already cover these boundaries.
+
+**Owner gates, outside software.**
+1. The paid preview check: two model calls, run only after the gates above pass. Gate 2 cannot pass until the owner:
+   - confirms the `workersai` register row in `docs/providers.md` and `worker/services/providers.ts`. Cloudflare's Workers AI service terms are still unread there, and `docs/deployment.md` still lists the configured Llama 3.1 8B id's availability as unresolved;
+   - approves an AI binding for the preview.
+
+   Until the row is confirmed, the 1-credit breakdown quote is provisional (`worker/services/pricing.ts`). A preview without the binding now refuses breakdowns up front, with `binding_missing`, instead of storing failed runs.
+2. The Workers AI model and the deployed AI binding.
+3. Whether a confirmed breakdown whose scene was deleted should ever be rebuilt (today: 409, no rebuild).
+4. Repeated-source attribution UX.
+5. The Claude Design prompt 2 artboards.

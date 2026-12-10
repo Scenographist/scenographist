@@ -1,0 +1,178 @@
+{
+ "date": "2026-12-09",
+ "evidence": "file validity only: no IFC receiving application was run; not a receiver pass under #148",
+ "parser": "IfcOpenShell 0.9.0.post1",
+ "python": "3.13.18",
+ "stages": [
+  "scene (scene-snapshot.json)",
+  "writer (IFC entities, no kernel)",
+  "kernel (IfcOpenShell world tessellation)",
+  "receiver (not run)"
+ ],
+ "fixture": {
+  "scene": "validation-reference",
+  "revision": 7,
+  "sceneSha256": "411f17b34e8725a0adc7f18a03b9f7a54a66c32f8f905be7365bfa7e8f443a9d",
+  "ifcSha256": "92102703a5b606044144b7ee3821e982a36ddf87926d06f8b767f902e47d5898",
+  "plannedFidelity": [
+   "visual_only"
+  ]
+ },
+ "tolerance_m": 0.001,
+ "units": {
+  "length": [
+   [
+    null,
+    "METRE"
+   ]
+  ],
+  "planeAngle": [
+   [
+    null,
+    "RADIAN"
+   ]
+  ],
+  "storeyIsWorldZUp": true
+ },
+ "schemaErrors": 0,
+ "file": "ok",
+ "firstDifference": null,
+ "objects": [
+  {
+   "object": "deck",
+   "kind": "box",
+   "category": "authored",
+   "receiver": "not run",
+   "globalId": "3njiZQjEHy7_eJtVYHDU69",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 0.0,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 12.8,
+   "firstDifference": null
+  },
+  {
+   "object": "flat",
+   "kind": "box",
+   "category": "authored",
+   "receiver": "not run",
+   "globalId": "1hVRsmql7l8yLAcTQtn7D9",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 1.77e-12,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.9,
+   "firstDifference": null
+  },
+  {
+   "object": "chair",
+   "kind": "box",
+   "category": "proxy: generated",
+   "receiver": "not run",
+   "globalId": "0ZgYQOWxoaxaKh5u_n3gzL",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 5.55e-17,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.225,
+   "firstDifference": null
+  },
+  {
+   "object": "lx1",
+   "kind": "lighting_position",
+   "category": "proxy: unsupported kind",
+   "receiver": "not run",
+   "globalId": "2EMRZE_cV3MCKZij_Za2Wr",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 2.4e-12,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.1,
+   "firstDifference": null
+  },
+  {
+   "object": "f1",
+   "kind": "fixture",
+   "category": "proxy: unsupported kind",
+   "receiver": "not run",
+   "globalId": "03sIi6dz2IZMMxH_PYw1Kf",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 4.84e-13,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.036,
+   "firstDifference": null
+  },
+  {
+   "object": "f2",
+   "kind": "fixture",
+   "category": "proxy: unsupported kind",
+   "receiver": "not run",
+   "globalId": "02sIbp38lLG_J3Qzs1OoSb",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 4.84e-13,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.036,
+   "firstDifference": null
+  },
+  {
+   "object": "cam",
+   "kind": "camera",
+   "category": "proxy: unsupported kind",
+   "receiver": "not run",
+   "globalId": "3W8AVEkKVZF7eZSqz4$9nf",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 2.22e-16,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.045,
+   "firstDifference": null
+  },
+  {
+   "object": "chair-copy",
+   "kind": "box",
+   "category": "proxy: generated",
+   "receiver": "not run",
+   "globalId": "2mebq_XQnkAKQhC$gkrT$X",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 5.55e-17,
+   "vertices": 8,
+   "triangles": 12,
+   "volume_m3": 0.225,
+   "firstDifference": null
+  },
+  {
+   "object": "wedge",
+   "kind": "ramp",
+   "category": "authored",
+   "receiver": "not run",
+   "globalId": "1ddLW5ZIWzYiPg0jP6wl5v",
+   "writer": "ok",
+   "kernel": "ok",
+   "maxVertexError_m": 0.0,
+   "vertices": 6,
+   "triangles": 8,
+   "volume_m3": 6.0,
+   "firstDifference": null
+  },
+  {
+   "object": "hidden",
+   "kind": "box",
+   "category": "omitted",
+   "receiver": "not run",
+   "writer": "ok: not written",
+   "firstDifference": null,
+   "reason": "hidden"
+  }
+ ],
+ "controls": {}
+}

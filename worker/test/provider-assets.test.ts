@@ -11,6 +11,18 @@ import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { packGlb } from "../services/export/glb";
 import { gzipSync, gunzipSync } from "fflate";
 afterEach(() => vi.restoreAllMocks());
+it("synthetic SPZ bytes stay identical across clock changes and retain their point count", () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 9));
+  const first = providerSpz(7);
+  clock.mockReturnValue(Date.UTC(2026, 11, 10));
+  const later = providerSpz(7);
+  expect(later).toEqual(first);
+  expect(new DataView(first.buffer, first.byteOffset, first.byteLength).getUint32(4, true)).toBe(0);
+  const raw = gunzipSync(first), header = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  expect(header.getUint32(0, true)).toBe(0x5053474e);
+  expect(header.getUint32(8, true)).toBe(7);
+  expect(raw.byteLength).toBe(16 + 19 * 7);
+});
 async function validate(bytes: Uint8Array, format: string, fragmented = false) {
   const body = fragmented
     ? new ReadableStream<Uint8Array>({

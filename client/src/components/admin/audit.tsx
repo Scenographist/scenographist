@@ -1,6 +1,7 @@
 // Audit history (#129): GET /api/admin/audit with filters and cursor paging.
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useLocation, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -19,6 +20,34 @@ function toIso(local: string): string {
   return Number.isNaN(t) ? "" : new Date(t).toISOString();
 }
 
+/** An ISO instant as a datetime-local value in this browser's time zone. */
+function toLocal(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t), two = (n: number) => String(n).padStart(2, "0");
+  const base = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.getSeconds() ? `${base}:${two(d.getSeconds())}` : base;
+}
+
+/**
+ * Applied filters live in the page address (/admin/audit?actor=…&action=…&from=…&to=…)
+ * so Back/Forward, reload and a copied link return to the same filtered history.
+ * Times are UTC instants in the address and local times in the form.
+ */
+export function filtersFromSearch(search: string): Filters {
+  const params = new URLSearchParams(search);
+  return {
+    actor: params.get("actor")?.trim() ?? "",
+    action: params.get("action")?.trim() ?? "",
+    from: toLocal(params.get("from") ?? ""),
+    to: toLocal(params.get("to") ?? ""),
+  };
+}
+
+export function auditPageHref(filters: Filters): string {
+  return auditUrl(filters, null).replace("/api/admin/audit", "/admin/audit");
+}
+
 export function auditUrl(filters: Filters, cursor: string | null): string {
   const params = new URLSearchParams();
   if (filters.actor.trim()) params.set("actor", filters.actor.trim());
@@ -34,8 +63,16 @@ const none = <span className="text-muted-foreground">none</span>;
 const field = "flex min-w-0 flex-col gap-1 text-[11px] text-muted-foreground";
 
 export function AuditView({ onDenied }: { onDenied: () => void }) {
-  const [draft, setDraft] = useState<Filters>(noFilters);
-  const [applied, setApplied] = useState<Filters>(noFilters);
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  const applied = useMemo(() => filtersFromSearch(search), [search]);
+  const [draft, setDraft] = useState<Filters>(applied);
+  // Back/Forward and links change the applied filters; the form follows them.
+  useEffect(() => setDraft(applied), [applied]);
+  const apply = (next: Filters) => {
+    const href = auditPageHref(next);
+    if (href !== auditPageHref(applied)) navigate(href);
+  };
   const [filterError, setFilterError] = useState("");
   const errorId = useId();
   const actorInput = useRef<HTMLInputElement>(null), fromInput = useRef<HTMLInputElement>(null);
@@ -50,7 +87,7 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
   const error = currentAdminError(query);
   const data = useVerifiedAdminData(["/api/admin/audit", applied], query);
   const denied = isDenied(error);
-  const clear = () => { setDraft(noFilters); setApplied(noFilters); setFilterError(""); };
+  const clear = () => { setDraft(noFilters); apply(noFilters); setFilterError(""); };
   useShortcut({ id: "admin-audit-filters", label: "Focus audit filters", group: "Operations", key: "", enabled: () => !denied,
     run: () => requestAnimationFrame(() => actorInput.current?.focus()) });
   useShortcut({ id: "admin-audit-clear", label: "Clear audit filters", group: "Operations", key: "", enabled: () => !denied,
@@ -73,7 +110,7 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
       return;
     }
     setFilterError("");
-    setApplied(draft);
+    apply(draft);
   };
   const retry = () => void (isFetchNextPageError ? fetchNextPage() : refetch());
   return (

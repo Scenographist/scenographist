@@ -1,10 +1,10 @@
 # Frozen-take publication, v1 (#145)
 
 A one-way, versioned hand-off of a **take** (#10) to a receiving editor. It is
-an offline contract and a local mock receiver only. This change adds **no**
-route, connector, token kind, UI or editor add-on, and it does **not** satisfy
-#145's acceptance. That still needs a named editor and version, and readback
-evidence from it (see [Acceptance procedure](#real-editor-acceptance-procedure)).
+an offline contract and a local mock receiver only. It adds **no** route,
+connector, token kind, UI or editor add-on. #145's measurable acceptance
+(transforms and material assignments in the named editor and version) is
+recorded under [Acceptance](#acceptance-blender-531-local-file-drop-10-december).
 
 | Piece | Where |
 | --- | --- |
@@ -88,6 +88,22 @@ The placements are identical: the difference is a preview colour.
   overwrite the file and the ZIP. `worker/test/export-stored-bytes.test.ts`
   shows both the overwrite on the old code and the fix, and that the #145 seal
   over the surviving R2 bytes gives the stored digest.
+
+**Exporting the same take again gives the same publication.**
+`run_stored_publication.sh` exports take A a second time, after the live scene
+has changed and take B is frozen. That second export is a new package, but it
+has:
+- the same take id, number and revision;
+- the same four files and the same ZIP bytes;
+- the same sealed publication id and digest;
+- the same local receipt, with `target: null`.
+
+What exists today for a user:
+- **An API call only.** A take-scoped engine export is
+  `POST /api/scenes/:id/exports` with `options.takeId`. The Export dialog sends
+  no `takeId`, and the MCP server has no export or publish tool.
+- **Offline sealing.** Sealing, and the receipt above, happen offline in
+  `scripts/receiving/` (`publication-fixture.ts --stored`).
 
 **There is no publication publisher yet:**
 - no route;
@@ -213,12 +229,17 @@ checker uses no Scenographist code:
   returned id, location, rotation matrix, scale, material and proxy flag, plus
   every discrepancy. Tolerances are 1 mm, 0.01° (the angle between the
   rotations, not Euler triples), 1e-4 for scale and 1e-6 for linear colour.
+  The angle is atan2(sin, cos) of the relative rotation. Before that it was the
+  arccosine of the trace, which turns the ~1e-7 float32 noise of a
+  receiver's stored matrices into up to 0.02°. Blender's first readback
+  therefore failed four objects that are correct to 0.00001°.
 
 | Run | What it checks |
 | --- | --- |
 | GLB, Y up and Z up, `--self-test` | No discrepancy. Swapped materials on the same-size twins, a 2 mm move, a 0.1° turn, a missing node and a flipped byte are each caught |
 | `--returned handoff-*.json` | The mock receiver's plan matches the independent expectation |
 | `--expect live --negative` | Built from the scene as edited after the freeze, it must disagree: the moved and resized chair, the swapped bindings, the 10° turn and the added riser |
+| `--blender`: `blender_publication_readback.py`, then `--returned`, Z up, `--self-test` | The #148 receiver (bpy 5.3.1, local file import, default glTF options) places the same objects with the same materials. The material is read per face, from each polygon's slot. An object whose faces carry more than one material, or none, is returned as a list and flagged |
 
 `variants.json` covers what `frozen-take.json` and #174 do not:
 - two same-size, same-name chairs told apart only by id and material;
@@ -226,21 +247,105 @@ checker uses no Scenographist code:
 - a proxy marked only by `visual only` provenance, with no asset;
 - a live edit after the freeze that swaps the twins' materials.
 
-## Real-editor acceptance procedure
+## Receiver evidence: Blender 5.3.1 (#148), 9 December
 
-This is open. Blender is approved as a *receiver* for #144/#148 only, and that
-does not extend to #145.
+Record: [`receiving/2026-12-09-publication-blender.json`](receiving/2026-12-09-publication-blender.json).
+Blender 5.3.1, `bpy` build `6dba84d904e6`, imported each drop's
+`engine/scene.glb` with its default glTF options, from a local file. It
+returned **0 discrepancies** in each of three runs:
 
-**Owner inputs still needed:**
+| Drop | Objects | Worst returned against expected |
+| --- | --- | --- |
+| `frozen-take.json`, Node render | oak chair (rotated Y 30°, Z 10°; 0.9 × 1.2 × 0.9), steel plinth, steel statue proxy | 2e-8 m; under 0.00001°; scale 1e-7 |
+| `variants.json`, Node render | oak and steel same-size twins; felt panel with nonuniform scale (0.4 × 0.08 × 2.2) at X 20°, Y −35°, Z 50°; scan proxy | 2e-8 m; 0.00001°; scale 1e-7 |
+| Stored retrieval (`run_stored_publication.sh`): two frozen takes' engine packages, rendered in workerd, stored in R2, downloaded through `GET /api/exports/:id/archive`, then sealed | A: oak chair (same rotation and size), steel plinth, felt panel at X 20°/Y −35°/Z 50°. B: materials swapped, panel at Z 60°, a riser added | 0 discrepant in both; digest, file hashes and ZIP-to-file-list verified |
 
-1. The editor and exact version, for example Blender 5.3.1 (the `bpy` wheel
-   CI already uses), or an Unreal version on a machine you provide.
-2. File drop or add-on. If an add-on, which one, and whether it may run an
-   editor MCP server. The default is a file drop with no editor MCP.
-3. Whether the readback screenshots may be public. They show only the
-   synthetic fixture, but #145 asks that private work stay out of the repo.
+- **Faces.** Every one of each object's 12 triangles carries the object's
+  frozen material.
+- **Proxies.** Both proxies come back as proxies.
+- **Two materials.** In Scenographist, a material is bound per object. The
+  take's two materials are therefore on two objects, and on one object only
+  if it is split into parts.
+- **Where the first discrepancy was.** The pygltflib readback of the same
+  bytes shows the writer is exact (0° to the expected rotation), so the
+  checker's angle metric was the only discrepancy (above). There is neither
+  a writer nor a receiver defect.
+- **Stored retrieval, reproducibly.** Run
+  `bash scripts/receiving/run_stored_publication.sh <out> [--blender]`
+  (CI: `publication-readback`, with `--blender`):
+  1. `worker/receiver/stored-drop.drop.ts` runs in the local workers pool,
+     through `vitest.receiver.config.ts`; the worker suite never includes it.
+     It builds an oak chair (rotated, nonuniform), a steel plinth and a felt
+     panel rotated about all three axes. It freezes take A and builds its
+     engine package through the real routes and queue handler, then reads
+     `GET /api/exports/:id` and `GET /api/exports/:id/archive`. Take B
+     swaps the chair's and plinth's materials, turns the panel and adds a
+     riser. workerd cannot write to the host, so the bytes leave through
+     `toMatchFileSnapshot -u` into the gitignored `worker/receiver/.out/`.
+  2. `stored_drop.py` reads each ZIP with Python's `zipfile`. Its entries
+     must be exactly the listed files, at the listed sizes.
+  3. `publication-fixture.ts --stored` seals each take from the retrieved
+     bytes, never re-rendering them.
+  4. `check_publication.py` and Blender compare transforms and per-face
+     materials with the take.
 
-**Minimum procedure, once those are named:**
+  Generated user, take and package ids change every run. Nothing is pinned
+  to them: identity is the scene's own object and material ids, and each
+  sealed manifest names its own take. **Negative controls:**
+  - take A's file list against take B's ZIP disagrees;
+  - take A's sealed manifest with take B's retrieved files is refused with
+    "does not match its listed size and SHA-256".
+
+On 9 December this was receiver evidence only. The owner's decision below
+makes the same procedure #145's acceptance run.
+
+## Acceptance: Blender 5.3.1, local file drop, 10 December
+
+**Owner decision (10 December):** "#145 screenshot: none; Blender local file
+drop accepted."
+
+- **Editor:** Blender 5.3.1, `bpy` build `6dba84d904e6`, the #148 receiver.
+- **Method:** a local file drop. Blender's own glTF importer, with default
+  options, opens `files/engine/scene.glb` from disk. There is no add-on, no
+  editor MCP server and no upload.
+- **Screenshots:** none. The dated record and the comparison output are the
+  evidence.
+
+Record: [`receiving/2026-12-10-publication-acceptance.json`](receiving/2026-12-10-publication-acceptance.json),
+run on `main` `4c5716a` after #278 merged:
+
+| Run | Archive entry imported | Objects | Worst rotation | Worst scale | Materials |
+| --- | --- | --- | --- | --- | --- |
+| `frozen-take` | `<out>/frozen-take/files/engine/scene.glb`, same SHA-256 as on 9 December | 3, all nonuniform | 4.8e-6° | 8.3e-8 | 3/3 |
+| `variants` | `<out>/variants/files/engine/scene.glb`, same SHA-256 | 4, all nonuniform | 7.7e-6° | 7.2e-8 | 4/4 |
+| Stored take A | `engine/scene.glb` from `GET /api/exports/:id/archive`, equal to the ZIP entry | 3 | 3.6e-6° | 8.3e-8 | 3/3, 12/12 faces each |
+| Stored take B | the same route, after a material swap and a turn | 4 | 1.0e-5° | 8.3e-8 | 4/4, 12/12 faces each |
+
+The tolerances are 1 mm, 0.01° and 1e-4 scale. Every run reports 0
+discrepancies.
+
+**Negative controls, all caught.** In each run the self-test catches:
+- swapped materials;
+- a 2 mm move;
+- a 0.1° turn;
+- a missing node;
+- a flipped GLB byte.
+
+Other drops are refused:
+- with `files/materials.json` removed, the drop is refused before import;
+- take A's file list against take B's ZIP disagrees;
+- take A's manifest with take B's files is refused on size and SHA-256.
+
+Blender is the only **real receiver** evidence. The `pygltflib` readback and
+the mock receiver are **parser** evidence.
+
+**Not decided by this acceptance.** These stay with the owner:
+- the server-side publisher (route, stored manifest, `frozen-takes` receipt
+  row; see [above](#where-the-bytes-persist-and-retries));
+- setting a receipt's `target` (still `null`);
+- any add-on, other editor or other receiver.
+
+## Real-editor procedure (for another editor or version)
 
 1. Generate the drop and the offline baseline:
    `bash scripts/receiving/run_publication.sh out`. Every comparison must
@@ -267,6 +372,7 @@ does not extend to #145.
    - the publication id and digest, and which runtime rendered them
      (`runtime.json`);
    - the comparison JSON;
-   - the screenshots, kept outside the public repo if the owner says so.
+   - screenshots only if the owner asks for them (none for Blender 5.3.1).
 
-   Only then may a receipt carry `target: { application, version }`.
+   A receipt's `target: { application, version }` still needs the
+   owner-gated publisher above.

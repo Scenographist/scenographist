@@ -92,6 +92,11 @@ synthetic inputs, not a measured venue or equipment recommendation.
 | Keyboard order, saving, focus and refusal | Workspace tests; real delayed write, native Alt+Up and existing planning Undo/Redo in browser |
 | Reload and unchanged IDs/takes/geometry | Browser reads actual local D1 operations, reopens, checks frozen take and restores its existing ID; existing preset Worker/browser suites retained |
 | AV context, explicit association, reverse selection and missing lens | Workspace/browser tests plus unchanged `av-inspector` suite |
+| Repeated visit, reorder beside another selection, later rename/removal | `experience-journey-integrity.spec.ts` at both widths: Alt+Arrow on a focused Entry revisit while another visit is selected moves and selects that exact visit; Undo/Redo/reload keep identity, zone pairing and focus; a later external rename keeps the selected visit and disables stale local history; removing a visited zone without its visits is refused (`Missing route zone`); removing it with its visits clears that selection; restoring the older take reselects the surviving visit by ID. Default axe on each state |
+| Stale AV zone/route after removal | The AV setup is not reassigned. The journey context names `a missing zone (<id>)` and the Zone/Route selects show a disabled `Missing zone · <id>` / `Missing route · <id>` instead of *no zone*/*None*, beside #135's `Selected zone is missing` question (`av-inspector.test.tsx`, integrity spec) |
+| Saved take → Plan, mode switch and reload during a pending save | `experience-journey-sessions.spec.ts` at both widths: open `?take=<id>`, restore that older take from the Takes sheet, close it and reorder. While the write is held, Blockout → Dress → Blockout keeps "Saving planning edit…" and blocks a second move; exactly one write leaves the page at the restored revision and is acknowledged. Reloading during a held write shows the server's last acknowledged order (the take link reopens the Takes sheet, as before). Pending/outcome state is per scene and outlives the Blockout workspace (`experience-tools.tsx`; `experience-tools.test.tsx` also covers a refusal arriving while Blockout is closed) |
+| Two editing tabs | Same spec: tab A has the immersive visit selected, its AV set to that zone and a reorder held at revision N; tab B renames Entry and removes that visit and zone. Tab A's write is refused by the existing revision check (`Scene revision changed`, "Planning edit not saved"), shows tab B's order, clears the vanished selection and disables stale Undo; its next move uses the new revision, keeps focus and reaches tab B. AV names the removed zone as missing |
+| Keyboard-only D1–D4 at 320×568 | `experience-journey-min-viewport.spec.ts`: Tab/arrows/End/Alt+Up/Ctrl+Z, named zone buttons, unvisited zone, AV focus return and the venue warning. Every focused control is on screen and not covered (`elementFromPoint`), with no horizontal overflow and default axe on each state |
 | Empty and stale-history protection | Existing preset/tools tests; rail empty guidance; take-restore browser case |
 | Selection without colour | Pressed state/text/check/pattern plus forced-colours capture at both widths |
 | axe 1440×900 and 390×844 | Every default whole-page axe rule, plus isolated workspace/AV-dialog scans; raw results/captures stay private |
@@ -109,7 +114,7 @@ still runs and remains required. Both publish scalar diagnostics only.
 npm run check
 npm run test:client -- client/src/components/experience client/src/components/studio/studio-states.test.tsx --maxWorkers=2
 npm run test:worker -- worker/test/experience-presets.test.ts worker/test/av-scene.test.ts worker/test/review-stops.test.ts --maxWorkers=2
-SCENOGRAPHIST_E2E_PORT=50620 npm run test:e2e -- tests/e2e/experience-journey.spec.ts tests/e2e/experience-presets.spec.ts tests/e2e/av-inspector.spec.ts --trace on
+SCENOGRAPHIST_E2E_PORT=50620 npm run test:e2e -- tests/e2e/experience-journey.spec.ts tests/e2e/experience-journey-integrity.spec.ts tests/e2e/experience-journey-sessions.spec.ts tests/e2e/experience-journey-min-viewport.spec.ts tests/e2e/experience-presets.spec.ts tests/e2e/av-inspector.spec.ts --trace on
 ```
 
 Production changes, merges and design approval belong to the owner. Synthetic
@@ -118,3 +123,26 @@ acceptance; device evidence remains #147. Rollback is the previous client build,
 retaining the already-merged nullable preset/AV registrations to read saved data.
 
 Whole-page default axe reproduced two pre-existing Studio semantics defects: an outliner heading-level skip and an unfocusable scrollable scene summary. The outliner receives a hidden parent h2 while retaining original h3 group names/assertions; the existing named summary becomes keyboard-focusable with visible focus. No visual layout or object hierarchy is changed.
+
+## Owner interaction checks (unsigned)
+
+The defaults below are implemented and tested; none is design approval. Each
+check is a keyboard-only pass on the three-room fixture (Entry, Immersive
+room / Exit, Entry revisit) at 1440×900, 390×844 and 320×568, with the answer
+the owner should confirm or replace.
+
+| ID | Do this | Current result to accept or change |
+| --- | --- | --- |
+| D1-a | Select stop 3 (Entry revisit), open *Zones and venue checks*, press Entry | Stop 3 stays selected; Entry is pressed and says *Selected zone* |
+| D1-b | Select stop 2, then press Entry | Stop 1 (first Entry visit on the active route) is selected, not both Entry visits |
+| D1-c | Pick Entry on the Plan canvas with stop 3 selected | Stop 3 stays selected (same rule as D1-a) |
+| D2-a | Tab to a stop; press ArrowRight, Home, End | Focus and selection move together; the saved order does not change |
+| D2-b | With stop 2 selected, Tab to stop 3 (not selected) and press Alt+Up | Stop 3 moves earlier and becomes the single selected, focused stop. Confirm that moving a visit should also select it |
+| D2-c | Press Alt+Up again before *Planning edit saved* appears, or leave for Dress and return | The second move is ignored while the first save is pending; *Saving planning edit…* stays visible. Confirm "ignore" over queueing the move |
+| D2-d | Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z on a stop | Planning history undo/redo; focus stays on the same visit. After a reload, a take restore or another tab's edit, Undo is off |
+| D3 | Press a zone that no route visits | The zone stays selected, no stop is selected, the rail says *Selected zone has no visit on a route.*; AV context says its inputs belong to the saved zone |
+| D4 | Press *Outside venue: … segment across-notch* | The segment is selected and stop/zone selection is cleared; no adjacent stops are inferred |
+| T-1 | Open a take link (`?take=`), restore that older take, close the sheet | The rail shows the take's order; Undo is off. Reloading the same URL reopens the Takes sheet |
+| T-2 | In a second tab, remove the zone/visit selected in the first tab | The first tab's pending reorder is refused (*Scene revision changed*), shows the other tab's order and clears that selection. Confirm the wording and that no automatic retry is wanted |
+| AV-1 | Remove the zone the saved AV setup uses | The inspector names *a missing zone (id)* and does not reassign AV evidence; choosing a zone stays an explicit save |
+| L-1 | Full Studio at 844×390 landscape | **Open finding, not a journey change:** Studio chrome leaves the Plan no visible height and the focused first stop is drawn under the *Viewport* tab. Decide whether short landscape is supported in full Studio or routed to Field mode |

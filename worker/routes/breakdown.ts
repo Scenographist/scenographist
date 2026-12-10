@@ -13,7 +13,7 @@ import { validateScene, type Scene } from "../../shared/scene";
 import { parseBody, ownedProject } from "./projects";
 import { createScene } from "./scenes";
 import { sceneRequest, writeScene } from "../services/scene";
-import { ApiError } from "../lib/errors";
+import { ApiError, capabilityRefused } from "../lib/errors";
 import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import {
   runBreakdown,
@@ -50,6 +50,20 @@ const response = (b: Breakdown) => ({
 });
 export function createBreakdownRoutes(model?: BreakdownModel) {
   const routes = new Hono<AppEnv>();
+  /**
+   * A deployment without the AI binding cannot run a breakdown (named
+   * environments omit it until the owner approves one). Refuse before a run is
+   * stored or quoted, with the reason GET /api/capabilities already reports,
+   * instead of a failed run that says to retry. An injected model (tests) runs.
+   */
+  const assertModel = (env: AppEnv["Bindings"]) => {
+    if (!model && !env.AI)
+      throw capabilityRefused(
+        "Brief breakdown is not configured on this deployment; no run was started",
+        "analysis.breakdown",
+        "binding_missing",
+      );
+  };
   /** Price before any call: ?references=n prices a brief with n reference images. */
   routes.get("/api/breakdowns/price", (c) => {
     const n = Number(c.req.query("references") ?? 0);
@@ -64,6 +78,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       ),
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
+    assertModel(c.env);
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
     const id = `breakdown-${crypto.randomUUID()}`,
       time = new Date().toISOString();
@@ -105,6 +120,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       current = await readBreakdown(c.env, c.req.param("id"), userId);
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
+    assertModel(c.env);
     const claimed = await c.env.DB.prepare(
       "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
     )
@@ -172,6 +188,12 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       userId = c.get("userId");
     if (current.status === "confirmed" && current.sceneId)
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
+    // Its scene was deleted after confirmation (scene_id is cleared). It is never rebuilt.
+    if (current.status === "confirmed")
+      throw new ApiError(
+        409,
+        "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.",
+      );
     if (current.status !== "draft")
       throw new ApiError(409, "Breakdown must be a draft before confirmation");
     let layout;

@@ -145,6 +145,18 @@ it("retries a failed export with the chosen package and options", async () => {
 });
 
 const file = (path: string, status: string, error: string | null = null) => ({ path, writer: "w", fidelity: "exact", sizeBytes: status === "succeeded" ? 10 : null, status, error, url: status === "succeeded" ? `/api/exports/package-1/files/${path}` : null });
+/** A readiness report for one package: every file ready unless named in `expired`. */
+const readinessOf = (id: string, paths: string[], expired: string[] = []) => ({
+  id, kind: "stage", status: "succeeded", ready: expired.length === 0, createdAt: "2026-12-09T00:00:00Z",
+  blockers: expired.length ? [`${expired.length} written file is no longer stored (link expired).`] : [],
+  source: { sceneId: "scene-1", sceneTitle: "Orbital Opera", revision: 3, take: { id: "take-2", number: 2, name: "Frozen pass", revision: 3, available: true } },
+  destination: { pack: "stage", target: null, formats: [], options: {} },
+  units: { scene: "metres, Y up", display: "metric" },
+  counts: { files: paths.length, exact: paths.length, visualOnly: 0, ready: paths.length - expired.length, expired: expired.length, failed: 0, cancelled: 0, pending: 0 },
+  objects: { drawn: 1, exact: 1, proxies: [] },
+  assumptions: [],
+  files: paths.map((path) => ({ path, writer: "w", fidelity: "exact", units: "metres", state: expired.includes(path) ? "expired" : "ready", detail: null, sizeBytes: 10 })),
+});
 
 it("shows how many files are written while a package runs, then the written total", async () => {
   let reads = 0;
@@ -288,6 +300,7 @@ it("offers one Download ZIP for a succeeded package beside the per-file links", 
     if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
     if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
     if (url.endsWith("/archive")) return new Response(new Uint8Array([0x50, 0x4b]), { headers: { "Content-Type": "application/zip" } });
+    if (url.endsWith("/readiness")) return Response.json(readinessOf("package-1", ["stage/a.dxf", "stage/b.csv"]));
     return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
   });
   const clicked: string[] = [];
@@ -305,6 +318,11 @@ it("offers one Download ZIP for a succeeded package beside the per-file links", 
     await waitFor(() => expect(clicked).toEqual(["/api/exports/package-1/archive"]));
     expect(calls).toContain("/api/exports/package-1/archive");
     expect(screen.queryByRole("alert")).toBeNull();
+    // It says the download started, for which package, and claims nothing about it finishing.
+    const started = await screen.findByTestId("export-zip-started");
+    expect(started.getAttribute("role")).toBe("status");
+    expect(started.textContent).toContain("Started the ZIP download of package package-1 (Take 2 “Frozen pass”, scene revision 3)");
+    expect(started.textContent).toContain("Your browser shows whether it finishes");
   } finally {
     click.mockRestore();
   }
@@ -346,6 +364,7 @@ it('preflights ZIP metadata with HEAD and starts only one native download', asyn
     if (url.endsWith('/exports/plan')) return Response.json(stagePlan);
     if (url.endsWith('/exports')) return Response.json({ id: 'package-1' });
     if (url.endsWith('/archive')) { archiveCalls.push(init ?? {}); return new Response(null, { status: 200 }); }
+    if (url.endsWith('/readiness')) return Response.json(readinessOf('package-1', ['stage/a.dxf']));
     return Response.json({ id: 'package-1', status: 'succeeded', error: null, files: [file('stage/a.dxf', 'succeeded')] });
   });
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -357,4 +376,280 @@ it('preflights ZIP metadata with HEAD and starts only one native download', asyn
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(archiveCalls).toEqual([{ method: 'HEAD', credentials: 'include' }]);
   } finally { click.mockRestore(); }
+});
+
+it("names expired files instead of starting a ZIP that would be cut short, and does not offer a retry that cannot succeed (#140)", async () => {
+  // The archive preflight checks metadata only; readiness knows a stored file has gone.
+  const archiveCalls: RequestInit[] = [];
+  let readinessReads = 0;
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-a" });
+    if (url.endsWith("/archive")) { archiveCalls.push(init ?? {}); return new Response(null, { status: 200 }); }
+    if (url.endsWith("/readiness")) {
+      readinessReads++;
+      return Response.json({
+        id: "package-a", kind: "stage", status: "succeeded", ready: false, createdAt: "2026-12-09T00:00:00Z",
+        blockers: ["1 written file is no longer stored (link expired)."],
+        source: { sceneId: "scene-1", sceneTitle: "Orbital Opera", revision: 3, take: null },
+        destination: { pack: "stage", target: null, formats: [], options: {} },
+        units: { scene: "metres, Y up", display: "metric" },
+        counts: { files: 2, exact: 1, visualOnly: 1, ready: 1, expired: 1, failed: 0, cancelled: 0, pending: 0 },
+        objects: { drawn: 2, exact: 1, proxies: [] },
+        assumptions: [],
+        files: [
+          { path: "stage/a.dxf", writer: "dxf-stage", fidelity: "exact", units: "metres", state: "ready", detail: null, sizeBytes: 10 },
+          { path: "stage/b.csv", writer: "csv-stage", fidelity: "visual_only", units: "metres", state: "expired", detail: "Written, but the stored file is no longer available; the download link has expired. Export again.", sizeBytes: 10 },
+        ],
+      });
+    }
+    return Response.json({ id: "package-a", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+  });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByTestId("pack-stage"));
+    await screen.findByTestId("export-file-tree");
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await screen.findByTestId("readiness");
+    const before = readinessReads;
+    fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+    const alert = await screen.findByTestId("export-zip-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("1 written file is no longer stored (link expired) in package package-a: stage/b.csv");
+    expect(alert.textContent).toContain("cannot be downloaded whole");
+    // Readiness was read again at the click, not taken from the panel's earlier read.
+    expect(readinessReads).toBeGreaterThan(before);
+    expect(archiveCalls).toEqual([{ method: "HEAD", credentials: "include" }]);
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry ZIP" })).toBeNull();
+    expect((screen.getByTestId("export-zip") as HTMLButtonElement).disabled).toBe(true);
+    // The panel names the same file.
+    expect(screen.getByTestId("readiness-counts").textContent).toContain("1 link expired");
+  } finally {
+    click.mockRestore();
+  }
+});
+
+it("does not offer a per-file link that readiness found expired, and keeps the other files linked (#140)", async () => {
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    if (url.endsWith("/readiness")) return Response.json(readinessOf("package-1", ["stage/a.dxf", "stage/b.csv"], ["stage/b.csv"]));
+    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  await screen.findByTestId("readiness");
+  // The status list says succeeded for both; readiness knows b's stored file has gone.
+  await waitFor(() => expect(screen.queryByRole("link", { name: "stage/b.csv" })).toBeNull());
+  expect(screen.getByRole("link", { name: "stage/a.dxf" }).getAttribute("href")).toBe("/api/exports/package-1/files/stage/a.dxf");
+  const row = screen.getByText("stage/b.csv", { selector: "li > span" }).closest("li")!;
+  expect(row.getAttribute("data-state")).toBe("expired");
+  expect(row.textContent).toContain("link expired");
+  expect(row.textContent).not.toContain("succeeded");
+});
+
+/** Steps the dialog to a succeeded package and returns once its readiness panel shows. */
+async function toPackage() {
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  await screen.findByTestId("readiness");
+}
+
+it("does not start an unchecked ZIP when the readiness check fails briefly, keeps A on screen and retries the same package (#140)", async () => {
+  const paths = ["stage/a.dxf", "stage/b.csv"];
+  let readinessReads = 0;
+  const archiveCalls: string[] = [];
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-a" });
+    if (url.endsWith("/archive")) { archiveCalls.push(`${init?.method ?? "GET"} ${url}`); return new Response(null, { status: 200 }); }
+    // The panel's read succeeds; the read at the click fails once, then recovers.
+    if (url.endsWith("/readiness")) return ++readinessReads === 2 ? Response.json({ error: "Service unavailable" }, { status: 503 }) : Response.json(readinessOf("package-a", paths));
+    return Response.json({ id: "package-a", status: "succeeded", error: null, files: paths.map((p) => file(p, "succeeded")) });
+  });
+  const clicked: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.getAttribute("href")!);
+  });
+  try {
+    await toPackage();
+    fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
+    const alert = await screen.findByTestId("export-zip-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("Could not confirm that every file of package package-a is still stored (503:");
+    expect(alert.textContent).toContain("Nothing was downloaded; Retry ZIP checks again.");
+    expect(clicked).toEqual([]);
+    expect(screen.queryByTestId("export-zip-started")).toBeNull();
+    // The panel keeps the last report, so A stays identified, and says it is not fresh.
+    expect(screen.getByTestId("readiness-source").textContent).toBe("Take 2 “Frozen pass”, scene revision 3");
+    expect(screen.getByTestId("readiness-stale").textContent).toContain("Could not refresh readiness: 503:");
+    expect(screen.queryByTestId("readiness-error")).toBeNull();
+    // Retry ZIP checks again and starts the same package's download, once.
+    const retry = screen.getByRole("button", { name: "Retry ZIP" });
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(retry);
+    await waitFor(() => expect(clicked).toEqual(["/api/exports/package-a/archive"]));
+    expect(archiveCalls).toEqual(["HEAD /api/exports/package-a/archive", "HEAD /api/exports/package-a/archive"]);
+    expect((await screen.findByTestId("export-zip-started")).textContent).toContain("package package-a (Take 2 “Frozen pass”, scene revision 3)");
+    expect(screen.queryByTestId("export-zip-error")).toBeNull();
+    expect(screen.queryByTestId("readiness-stale")).toBeNull();
+  } finally {
+    click.mockRestore();
+  }
+});
+
+it("refuses the ZIP when a file expires between the panel's read and the click, and updates the panel (#140)", async () => {
+  const paths = ["stage/a.dxf", "stage/b.csv"];
+  let readinessReads = 0;
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-a" });
+    if (url.endsWith("/archive")) return new Response(null, { status: 200 });
+    if (url.endsWith("/readiness")) return Response.json(readinessOf("package-a", paths, ++readinessReads === 1 ? [] : ["stage/b.csv"]));
+    return Response.json({ id: "package-a", status: "succeeded", error: null, files: paths.map((p) => file(p, "succeeded")) });
+  });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    await toPackage();
+    expect(screen.getByTestId("readiness-counts").textContent).not.toContain("expired");
+    fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
+    expect((await screen.findByTestId("export-zip-error")).textContent).toContain("no longer stored (link expired) in package package-a: stage/b.csv");
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("export-zip-started")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("readiness-counts").textContent).toContain("1 link expired"));
+    expect(screen.getByTestId("readiness-source").textContent).toBe("Take 2 “Frozen pass”, scene revision 3");
+    // The click's fresh report also takes the expired file out of the file list's links (#307).
+    expect(screen.queryByRole("link", { name: "stage/b.csv" })).toBeNull();
+    expect(screen.getByRole("link", { name: "stage/a.dxf" })).toBeTruthy();
+    expect(screen.getByText("stage/b.csv", { selector: "li > span" }).closest("li")!.getAttribute("data-state")).toBe("expired");
+    expect((screen.getByTestId("export-zip") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Retry ZIP" })).toBeNull();
+  } finally {
+    click.mockRestore();
+  }
+});
+
+/** A readiness response held open until the test releases it. */
+function deferred() {
+  let release!: (r: Response) => void;
+  const promise = new Promise<Response>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+/** Package A's and B's server, with A's readiness held at the ZIP click until released. */
+function abServer(held: ReturnType<typeof deferred>, opts: { expiredAtClick?: boolean } = {}) {
+  const paths = ["stage/a.dxf", "stage/b.csv"];
+  const created: string[] = [];
+  const archive: string[] = [];
+  const reads: Record<string, number> = {};
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) { const id = created.length ? "package-b" : "package-a"; created.push(id); return Response.json({ id }); }
+    const id = /package-[ab]/.exec(url)?.[0] ?? "";
+    if (url.endsWith("/archive")) { archive.push(`${init?.method ?? "GET"} ${url}`); return new Response(null, { status: 200 }); }
+    if (url.endsWith("/readiness")) {
+      reads[id] = (reads[id] ?? 0) + 1;
+      if (id === "package-a" && reads[id] === 2) return held.promise;
+      return Response.json(readinessOf(id, paths, opts.expiredAtClick && id === "package-a" && reads[id] > 1 ? ["stage/b.csv"] : []));
+    }
+    return Response.json({ id, status: "succeeded", error: null, files: paths.map((p) => file(p, "succeeded")) });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  return { created, archive, reads, ready: (id: string) => Response.json(readinessOf(id, paths)) };
+}
+function renderDialog(open = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  const ui = (o: boolean) => (
+    <QueryClientProvider client={client}>
+      <ExportDialog scene={scene} open={o} onOpenChange={() => {}} />
+    </QueryClientProvider>
+  );
+  const r = render(ui(open));
+  return { rerender: (o: boolean) => r.rerender(ui(o)) };
+}
+const anchors = () => {
+  const clicked: string[] = [];
+  const spy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.getAttribute("href")!);
+  });
+  return { clicked, restore: () => spy.mockRestore() };
+};
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+it("a double activation while readiness is pending starts one check and one download (#140)", async () => {
+  const held = deferred();
+  const server = abServer(held);
+  const a = anchors();
+  try {
+    renderDialog();
+    await toPackage();
+    const button = screen.getByTestId("export-zip") as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(server.reads["package-a"]).toBe(2));
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe("Preparing ZIP…");
+    fireEvent.click(button);
+    held.release(server.ready("package-a"));
+    await waitFor(() => expect(a.clicked).toEqual(["/api/exports/package-a/archive"]));
+    await settle();
+    expect(server.archive).toEqual(["HEAD /api/exports/package-a/archive"]);
+    expect(server.reads["package-a"]).toBe(2);
+    expect(a.clicked).toHaveLength(1);
+  } finally {
+    a.restore();
+  }
+});
+
+it("Back and Export to package B while A's check is pending: A's download never starts and B shows no A status (#140)", async () => {
+  const held = deferred();
+  const server = abServer(held);
+  const a = anchors();
+  try {
+    renderDialog();
+    await toPackage();
+    fireEvent.click(screen.getByTestId("export-zip"));
+    await waitFor(() => expect(server.reads["package-a"]).toBe(2));
+    // The user moves on to a new package before A's check answers.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+    await waitFor(() => expect(screen.getByTestId("export-status").textContent).toContain("Package package-b"));
+    held.release(server.ready("package-a"));
+    await settle();
+    expect(a.clicked).toEqual([]);
+    expect(screen.queryByTestId("export-zip-started")).toBeNull();
+    expect(screen.queryByTestId("export-zip-error")).toBeNull();
+    // B's own button is idle and downloads B.
+    const button = await screen.findByRole("button", { name: "Download ZIP" });
+    fireEvent.click(button);
+    await waitFor(() => expect(a.clicked).toEqual(["/api/exports/package-b/archive"]));
+    expect((await screen.findByTestId("export-zip-started")).textContent).toContain("package package-b");
+  } finally {
+    a.restore();
+  }
+});
+
+it("closing the dialog while A's check is pending starts nothing later, and reopening starts clean (#140)", async () => {
+  const held = deferred();
+  const server = abServer(held);
+  const a = anchors();
+  try {
+    const d = renderDialog();
+    await toPackage();
+    fireEvent.click(screen.getByTestId("export-zip"));
+    await waitFor(() => expect(server.reads["package-a"]).toBe(2));
+    d.rerender(false);
+    held.release(server.ready("package-a"));
+    await settle();
+    expect(a.clicked).toEqual([]);
+    d.rerender(true);
+    await screen.findByTestId("pack-stage");
+    expect(screen.queryByTestId("export-zip-started")).toBeNull();
+    expect(screen.queryByTestId("export-zip-error")).toBeNull();
+    expect(server.archive).toEqual(["HEAD /api/exports/package-a/archive"]);
+  } finally {
+    a.restore();
+  }
 });

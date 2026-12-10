@@ -156,12 +156,25 @@ export function sourceFor(file: DriveFileMeta): SourceVersion {
   };
 }
 
-/** The newest applied import of a file: the version and time the UI shows. */
+/**
+ * The version and time the UI shows for a file: the version of the newest
+ * applied import, and when that version was first imported. Receipts are
+ * ordered by `at` (when each import started), not by when they finished, so a
+ * slow refresh of an older revision never hides a newer one. Two overlapping
+ * refreshes of the same version both apply (neither saw the other's receipt);
+ * the time shown stays the first one's, as for a sequential re-import.
+ */
 export function lastImport(receipts: ExchangeReceipt[], fileId: string) {
-  const r = receipts
+  const applied = receipts
     .filter((x) => x.connector === "google-drive" && x.status === "applied" && x.source.modelId === fileId)
-    .sort((a, b) => b.at.localeCompare(a.at))[0];
-  return r ? { versionId: r.source.versionId, importedAt: r.at, exchangeId: r.exchangeId } : null;
+    .sort((a, b) => b.at.localeCompare(a.at));
+  if (!applied.length) return null;
+  let first = applied[0];
+  for (const r of applied.slice(1)) {
+    if (r.source.versionId !== first.source.versionId) break;
+    first = r;
+  }
+  return { versionId: first.source.versionId, importedAt: first.at, exchangeId: first.exchangeId };
 }
 
 export interface ImportInput {
@@ -179,7 +192,12 @@ export interface ImportInput {
   exchangeId: string;
   client: DriveClient;
   sink: ProjectFileSink;
-  /** Earlier receipts for this connection, newest last or in any order. */
+  /**
+   * Earlier receipts for this connection, in any order. Read before the
+   * download and again after it, so pass the live list (or a store view) that
+   * other imports append to: an overlapping refresh of the same version is
+   * then `unchanged` instead of a second `applied`.
+   */
   previous: ExchangeReceipt[];
   now?: Date;
 }
@@ -240,19 +258,47 @@ export async function importSelectedFile(
   if (file.size && Number(file.size) > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
 
-  const last = lastImport(input.previous, fileId);
-  if (last && last.versionId === source.versionId) {
-    // Unchanged in Drive, but the copy may have been deleted from project
-    // Files since: then import it again. Only downloaded files carry a
-    // checksum; an exported Doc or Sheet stays unchanged until it is edited.
+  // This version is already imported: unchanged. The copy may have been
+  // deleted from project Files since; then import it again. Only downloaded
+  // files carry a checksum; an exported Doc or Sheet stays unchanged until it
+  // is edited.
+  // Returns null when this version must be imported, otherwise the stored
+  // project file id when it is known (a checksum confirmed by `has`).
+  const alreadyImported = async (): Promise<{ stored: string | null } | null> => {
+    const last = lastImport(input.previous, fileId);
+    if (!last || last.versionId !== source.versionId || last.exchangeId === input.exchangeId) return null;
     const expected = !type.exportAs && /^[0-9a-f]{64}$/i.test(file.sha256Checksum ?? "") ? file.sha256Checksum!.toLowerCase() : null;
-    if (!expected || (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected })))
-      return { ok: true, reference: null, name: null, receipt: receipt({ status: "unchanged" }) };
-  }
+    if (!expected) return { stored: null };
+    return (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected })) ? { stored: expected } : null;
+  };
+  // An unchanged import still gives back the stored file's reference when it is
+  // known, so a draft attach that was interrupted after the file was stored
+  // completes on the next pick (attaching an existing reference is a no-op).
+  const unchanged = ({ stored }: { stored: string | null }) => ({
+    ok: true as const,
+    reference: stored ? { kind: "file" as const, fileId: stored } : null,
+    name: stored ? file.name.slice(0, 200) : null,
+    receipt: receipt({ status: "unchanged" }),
+  });
+  const before = await alreadyImported();
+  if (before) return unchanged(before);
 
-  const bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
+  // A download or export that fails after metadata is still an exchange: a
+  // refused source_unavailable receipt, nothing written, so the last import
+  // and the last successful exchange stay where they were and a retry is safe.
+  let bytes: Uint8Array;
+  try {
+    bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
+  } catch {
+    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "source_unavailable" }) };
+  }
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+  // Checked again after the download: an overlapping refresh of the same
+  // version may have been applied meanwhile (`previous` is read live). Then
+  // this one is unchanged and writes nothing, whichever started first.
+  const after = await alreadyImported();
+  if (after) return unchanged(after);
   const name = file.name.slice(0, 200);
   const { fileId: stored } = await input.sink.put({
     ownerId: input.ownerId,

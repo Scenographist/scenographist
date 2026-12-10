@@ -48,13 +48,27 @@ jobs:
           name: khronos-validation
           path: test-results/export-validation/*report.json
           retention-days: 7
-  studio-e2e:
+  studio-e2e-shard:
     runs-on: ubuntu-latest
-    # The 123-case suite exhausted 15 minutes with 76 cases completed and no
-    # assertion failure; one passing Draco/Basis case took 2.5 minutes.
-    # Include install/build time and software-renderer variance in this budget.
-    # Keep all per-test timeouts and assertions unchanged.
-    timeout-minutes: 25
+    # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
+    # 25-minute budget on main, so it runs as two Playwright shards in
+    # parallel. Each shard has a 35-minute budget (owner-approved headroom for
+    # install/build time and software-renderer variance), one worker and every
+    # per-test timeout and assertion unchanged.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    # Playwright splits by test count and puts the heavy default-worker files
+    # first, so an even split left shard 1 at 17.6-20.3 min and shard 2 at
+    # 11.3-13.0 min. 40:60 moves the boundary only; replaying six measured
+    # runs puts the slower shard at 13.8-16.4 min. Each shard first proves the
+    # split is an exact partition of Playwright's discovery with unchanged
+    # per-test timeouts and skips; an ignored weight warns and falls back to
+    # Playwright's even split.
+    env:
+      PWTEST_SHARD_WEIGHTS: '40:60'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,17 +76,28 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --test scripts/e2e-shards.test.mjs && node scripts/e2e-shards.mjs 2
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --summary "studio-e2e ${{ matrix.shard }}/2"
         if: always()
+      # Scalar counts and durations only, kept on success too for baselines.
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: studio-e2e-results
+          name: studio-e2e-results-${{ matrix.shard }}
           # Raw JSON can embed base64 images; publish scalar diagnostics only.
           path: test-results/public-summary.json
           retention-days: 7
+
+  # Keeps the existing `studio-e2e` check name: passes only when both shards pass.
+  studio-e2e:
+    runs-on: ubuntu-latest
+    needs: studio-e2e-shard
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.studio-e2e-shard.result }}" = success
 
   cad-readback:
     runs-on: ubuntu-latest
@@ -149,19 +174,47 @@ jobs:
       - run: bash scripts/receiving/run.sh export-fixtures receiving
       # #144: BlenderDMX 2.3.2 (owner-approved MVR receiver) imports the oriented rigs.
       - run: bash scripts/receiving/run_blenderdmx.sh receiving/blenderdmx
+      # Upload only the evidence: inputs, readbacks, per-rig logs and records,
+      # with manifest.json (sizes, SHA-256, the pinned add-on's tag, commit and
+      # archive hash). The BlenderDMX clone, add-on archive and Blender user
+      # directory stay on the runner. On failure, whatever was written is kept.
+      - run: python scripts/receiving/stage_evidence.py stage receiving receiving-evidence
+        if: always()
+      - run: python scripts/receiving/stage_evidence.py verify receiving-evidence
+        if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: receiving-blender
-          path: receiving/
+          path: receiving-evidence/
           retention-days: 14
+
+  # Read the uploaded receiving-blender artifact back (a download in the job
+  # that uploaded it is not supported) and check its bytes against the
+  # manifest it carries.
+  receiving-blender-artifact:
+    needs: receiving-blender
+    if: always() && needs.receiving-blender.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/receiving/stage_evidence.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: receiving-blender
+          path: receiving-uploaded
+      - run: python3 scripts/receiving/stage_evidence.py verify receiving-uploaded
 
   # Frozen-take publication readback (#145), offline: the local file drop for
   # each synthetic take, read back with pygltflib against the frozen take, and
-  # the live scene edited after the freeze as a negative control. No editor.
+  # the live scene edited after the freeze as a negative control. With
+  # --blender, bpy 5.3.1 (the #148 receiver) imports the same GLB. No editor publish.
   publication-readback:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -172,8 +225,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install -r scripts/receiving/publication-requirements.txt
-      - run: bash scripts/receiving/run_publication.sh publication
+      - run: python -m pip install -r scripts/receiving/publication-requirements.txt -r scripts/receiving/requirements.txt
+      # --blender: the same drops imported by bpy 5.3.1, the #148 receiver (file import only).
+      - run: bash scripts/receiving/run_publication.sh publication --blender
+      # The same check on bytes a frozen take's engine package returns through its archive route.
+      - run: bash scripts/receiving/run_stored_publication.sh publication/stored --blender
       - uses: actions/upload-artifact@v4
         if: always()
         with:

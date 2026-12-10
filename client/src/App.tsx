@@ -68,10 +68,13 @@ export function useAppContext() {
 function NewSceneRoute() {
   useEffect(() => {
     // The sheet mounts after the router; open on the next tick so it is listening.
-    const timer = setTimeout(() => openNewScene(), 0);
-    return () => clearTimeout(timer);
+    // The Redirect below unmounts this route at once, so the timer must not be
+    // cleared on unmount, or the sheet never opens.
+    setTimeout(() => openNewScene(), 0);
   }, []);
-  return <Redirect to="/dashboard" />;
+  // Replace, so /projects/new leaves no history entry: Back returns to the page
+  // the user came from instead of reopening the sheet (or looping on it).
+  return <Redirect to="/dashboard" replace />;
 }
 
 function Router() {

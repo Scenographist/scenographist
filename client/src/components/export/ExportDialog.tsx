@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
@@ -16,7 +16,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
-import { PackageReadinessPanel } from "./package-readiness";
+import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
   PACKS,
@@ -27,8 +27,16 @@ import {
   type PackOptions,
   type PackKind,
   type PackagePlan,
+  type PackageReadiness,
   type PackageStatus,
 } from "./types";
+
+/** A ZIP that cannot be whole because written files are no longer stored; retrying cannot help. */
+class ExpiredFilesError extends Error {}
+/** The ZIP's package is no longer the one on screen (Back, a new package, the dialog closed). */
+class StaleZipError extends Error {}
+/** What the dialog can say about a ZIP once the browser has it: started, never finished. */
+type ZipStarted = { packageId: string; source: string };
 
 /** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
 export function progressLine(status: PackageStatus) {
@@ -109,6 +117,15 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       return s === "succeeded" || s === "failed" || s === "cancelled" ? false : 1500;
     },
   });
+  // The readiness panel fetches this report; the file list only reads it, so a
+  // file the report found expired stops being a link to a bare 404 (#140).
+  const readiness = useQuery<PackageReadiness>({
+    queryKey: ["/api/exports", packageId, "readiness"],
+    enabled: false,
+  });
+  const expiredPaths = new Set(
+    isReadiness(readiness.data) ? readiness.data.files.filter((f) => f.state === "expired").map((f) => f.path) : [],
+  );
   const cancel = useMutation({
     mutationFn: async () => (await apiRequest("POST", `/api/exports/${packageId}/cancel`, {})).json(),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/exports", packageId] }),
@@ -129,24 +146,71 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
   const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
   // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
   const packageError = cancelled ? null : status.data?.error;
+  // The only package whose ZIP may start: the one shown at step 3 of an open
+  // dialog. Back, a new package or closing clears it, and a check still in
+  // flight for the old package then starts nothing and reports nothing.
+  const zipTarget = useRef<string | null>(null);
+  // One activation, one check: set before the button can re-render as disabled.
+  const zipBusy = useRef<string | null>(null);
   const zip = useMutation({
     // Check owner/status/manifest limits without starting a discarded download.
     // The native download streams and validates R2 files on its single GET;
     // later storage or connection failures belong to the browser download.
     // Once metadata is accepted, the browser streams the
     // download itself rather than holding a package of up to 4 GiB in memory.
-    mutationFn: async () => {
-      const url = `/api/exports/${packageId}/archive`;
+    mutationFn: async (id: string): Promise<ZipStarted> => {
+      const live = () => {
+        if (zipTarget.current !== id) throw new StaleZipError();
+      };
+      const url = `/api/exports/${id}/archive`;
       const res = await fetch(url, { method: "HEAD", credentials: "include" });
+      live();
       if (!res.ok) throw new Error(await errorText(res));
+      // HEAD checks metadata only. Readiness checks that every written file is
+      // still stored, so an expired file is named here instead of surfacing as
+      // a truncated browser download. Without that check nothing starts.
+      let readiness: unknown;
+      try {
+        readiness = await queryClient.fetchQuery({ queryKey: ["/api/exports", id, "readiness"], staleTime: 0 });
+      } catch (error) {
+        live();
+        throw new Error(`Could not confirm that every file of package ${id} is still stored (${(error as Error).message}). Nothing was downloaded; Retry ZIP checks again.`);
+      }
+      live();
+      if (!isReadiness(readiness))
+        throw new Error(`Could not confirm that every file of package ${id} is still stored (the server did not return a readiness report). Nothing was downloaded; Retry ZIP checks again.`);
+      const expired = readiness.files.filter((f) => f.state === "expired").map((f) => f.path);
+      if (expired.length)
+        throw new ExpiredFilesError(
+          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package from the current scene.`,
+        );
       const a = document.createElement("a");
       a.href = url;
       a.download = "";
       document.body.appendChild(a);
       a.click();
       a.remove();
+      return { packageId: id, source: sourceLabel(readiness) };
+    },
+    onSettled: (_data, _error, id) => {
+      if (zipBusy.current === id) zipBusy.current = null;
     },
   });
+  const { reset: resetZip } = zip;
+  useEffect(() => {
+    zipTarget.current = open && step === 3 ? packageId : null;
+    zipBusy.current = null;
+    resetZip();
+    return () => {
+      zipTarget.current = null;
+    };
+  }, [open, step, packageId, resetZip]);
+  const startZip = () => {
+    if (!packageId || zipBusy.current === packageId) return;
+    zipBusy.current = packageId;
+    zip.mutate(packageId);
+  };
+  const zipError = zip.error instanceof StaleZipError ? null : zip.error;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -347,22 +411,25 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   </div>
                 )}
                 <ul className="font-mono text-xs space-y-0.5">
-                  {status.data?.files.map((f) => (
-                    <li key={f.path} className="flex justify-between gap-2">
-                      {f.url ? (
+                  {status.data?.files.map((f) => {
+                    const expired = expiredPaths.has(f.path);
+                    return (
+                    <li key={f.path} className="flex justify-between gap-2" data-state={expired ? "expired" : f.status}>
+                      {f.url && !expired ? (
                         <a className="underline" href={f.url}>
                           {f.path}
                         </a>
                       ) : (
                         <span>{f.path}</span>
                       )}
-                      <span className={`inline-flex flex-wrap items-center justify-end gap-1 ${f.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
-                        {f.status === "failed" ? f.error : f.status}
-                        {f.sizeBytes && f.status === "succeeded" ? ` · ${formatBytes(f.sizeBytes)}` : ""}
+                      <span className={`inline-flex flex-wrap items-center justify-end gap-1 ${f.status === "failed" || expired ? "text-destructive" : "text-muted-foreground"}`}>
+                        {f.status === "failed" ? f.error : expired ? "link expired" : f.status}
+                        {f.sizeBytes && f.status === "succeeded" && !expired ? ` · ${formatBytes(f.sizeBytes)}` : ""}
                         <ProvenanceTag value={f.fidelity === "exact" ? "exact" : "visual only"} />
                       </span>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
                 {packageId && status.data && !running && <PackageReadinessPanel packageId={packageId} />}
                 {cancelled && (
@@ -371,9 +438,15 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     this pack and its options.
                   </p>
                 )}
-                {zip.isError && (
+                {zip.isSuccess && (
+                  <p role="status" className="text-sm" data-testid="export-zip-started">
+                    Started the ZIP download of package {zip.data.packageId} ({zip.data.source}). Your browser shows
+                    whether it finishes; if it stops early, use Download ZIP again.
+                  </p>
+                )}
+                {zipError && (
                   <p role="alert" className="text-sm text-destructive" data-testid="export-zip-error">
-                    Could not download the ZIP: {(zip.error as Error).message}
+                    Could not download the ZIP: {zipError.message}
                   </p>
                 )}
                 {cancel.isError && (
@@ -387,8 +460,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     </Button>
                   )}
                   {status.data?.status === "succeeded" && status.data.files.length > 0 && (
-                    <Button disabled={zip.isPending} onClick={() => zip.mutate()} data-testid="export-zip">
-                      {zip.isPending ? "Preparing ZIP…" : zip.isError ? "Retry ZIP" : "Download ZIP"}
+                    <Button disabled={zip.isPending || zipError instanceof ExpiredFilesError} onClick={startZip} data-testid="export-zip">
+                      {zip.isPending ? "Preparing ZIP…" : zipError && !(zipError instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
                   )}
                   {cancelled && (

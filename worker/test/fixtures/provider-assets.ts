@@ -33,5 +33,7 @@ export function providerSpz(points = 1) {
   view.setUint32(4, 2, true);
   view.setUint32(8, points, true);
   raw[13] = 12;
-  return gzipSync(raw);
+  // Fixtures are compared with stored bytes after async jobs/reopening. Do not
+  // let gzip's default wall-clock mtime change their identity between calls.
+  return gzipSync(raw, { mtime: 0 });
 }

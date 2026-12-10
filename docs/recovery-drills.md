@@ -51,7 +51,61 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 3. Imports the export into an **empty** second state directory and copies each manifest object.
 4. Starts the restored Worker, signs in with the seeded credentials, reopens the scene and downloads the asset.
 
-It passes when revision, title, object asset and asset bytes match. `--skip-r2` is the negative control: restoring D1 alone must fail on the asset check (404).
+It passes when revision, title, object asset and asset bytes match **and every
+referenced object in the manifest comes back byte-identical**. The record's
+`status` tells the outcomes apart, and the exit status follows it (records also carry it as `exit`):
+
+| `status` | Meaning | Exit |
+| --- | --- | --- |
+| `complete` | The known scene reopened, and every manifest object was restored with the same SHA-256. | 0 |
+| `incomplete` | The restore ran, but `affected` names each scene object (or job) whose object is `missing in source`, `not restored` or has `bytes differ`. The known scene may still reopen (`knownSceneReopened`). | 1 |
+| `failed` | The drill could not finish, or an object could not be read for a reason other than "the specified key does not exist"; the last step says why. A failed read is never reported as a lost object. | 1 |
+| (usage) | An unsupported or remote flag was given; nothing was created. | 2 |
+
+The manifest maps each R2 key to the scene object or generation job that
+references it. A key the source no longer holds is recorded as missing in the
+source and the drill goes on, instead of stopping at the export step. Ids are
+written as `sha256:<first 12 hex of SHA-256(id)>`, so an operator with access to
+the database can match an affected scene or object to its row and reopen it.
+Objects under `users/` that nothing references (orphans, see the Measures
+table) are counted in `unreferencedObjects` and are not restored.
+
+**Preflight.** Before any restore command writes, `scripts/drills/restore-preflight.ts`
+checks the source and target and refuses (exit 3, `status: "refused"`) unless:
+
+| Check | Refusal code |
+| --- | --- |
+| The target is not production and is a different environment | `target_is_production`, `same_environment` |
+| No binding is missing, shared with the source or reused in the target: Worker, D1 database, R2 bucket, Queue, DLQ | `shared_binding` |
+| The backup manifest is `scenographist.restore-backup/v1`, names this source and was taken with this export (SHA-256) | `unknown_manifest`, `manifest_source_mismatch`, `export_mismatch` |
+| The backup finished: `complete: true` and every counted object present | `backup_incomplete` |
+| The target is empty (no user tables, no objects) | `target_not_empty` |
+| No earlier run into this target is recorded in its `restore-journal.json` | `interrupted_run` (started, never finished: use a new empty target), `repeated_run` (finished: verify instead) |
+| The target's state is known: a readable journal with a known phase, and counted tables and objects | `unknown_target_state` (never read as empty) |
+
+Objects already missing in the source are a warning (`objects_missing_in_source`);
+the restore goes on and reports them. The local drill fills the endpoints with
+disposable local ids, one per binding; a staging operator fills the same shapes
+from the owner-approved resource map. Every drill ends by running the preflight
+again on its own restored target, which must be refused (`Repeat refused`).
+`--interrupt-after-d1` stops after the D1 import, as a lost session would,
+shows the rerun on that target refused as `interrupted_run`, and then does what
+the refusal says: the preflight passes on a new empty target, which is restored,
+verified and reopened. The abandoned target is left for the owner to discard.
+
+`--skip-r2` is the negative control: restoring D1 alone must end `incomplete`,
+name the known scene's object as `not restored`, and fail the asset check (404).
+
+`--with-faults` is a local rehearsal of a damaged source. Before the export it
+adds a second object whose asset blob is then deleted, a healthy asset shared by
+two more objects, an orphan object under `models/` with no job row, and a scan
+upload that declares 1024 bytes, sends 512 and drops the connection. The
+manifest must hold three keys for the four referencing objects, the shared key
+once with both owners. The run must end `incomplete` and name only the object
+with the lost blob; both objects of the shared asset must reopen with its bytes;
+the interrupted upload must leave no stored object.
+
+`--keep-backup <dir>` keeps the disposable export, manifest, endpoint intents, target states and journal, so the [staging handoff](staging-restore-handoff.md#7-local-dry-run-of-this-handoff-10-december-2026) commands can be run against a real known-scene backup. Its contents are synthetic but include raw keys: keep it in scratch space.
 
 The executable is **local-only**. It rejects `--remote`, `--env`, unknown or
 incomplete flags before creating state. `--help` performs no drill. Both Workers
@@ -60,7 +114,10 @@ an existing localhost response cannot be mistaken for the disposable Worker.
 The record's environment remains local even if remote credentials are present
 in the caller's shell; `prepareLocal` removes those credentials and bindings.
 
-Staging is a separate owner operation, not a `--remote` mode of this script.
+Staging is a separate owner operation, not a `--remote` mode of this script. The
+step-by-step operator script is [staging-restore-handoff.md](staging-restore-handoff.md);
+`scripts/drills/restore-preflight-cli.ts` runs this preflight offline on the
+reviewed deployment intent files.
 Before any drill, verify the deployed source/restore Worker binding identities,
 separate D1 databases, private R2 buckets, queues/DLQs and DO namespaces against
 an owner-approved resource map. A preview name alone does not prove isolation.
@@ -132,3 +189,38 @@ Primary references checked 9 December 2026:
 [Queues at-least-once delivery](https://developers.cloudflare.com/queues/reference/delivery-guarantees/),
 [Wrangler R2 local object commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/).
 CLI flags were also checked against installed Wrangler 4.171.1.
+
+## Restore rehearsal with a damaged source (S01, 9–10 December 2026)
+
+**This is a local rehearsal, not the required staging restore.** It shows what an
+operator will see; the separate staging restore under "Exact outstanding
+dependencies" and the [staging handoff](staging-restore-handoff.md) are still owed.
+
+Records, all at commit `f6d763c49c2642db52e544dad0f4c4788ae9820f`, disposable local state and synthetic data:
+
+| Run | Command | Status, exit | What the operator sees |
+| --- | --- | --- | --- |
+| [Combined](evidence/recovery-drills/2026-12-10-s01-rehearsal-combined.json) | `restore-local.ts --with-faults --interrupt-after-d1 --record …` | `incomplete`, 1 | Manifest: 3 keys for 4 objects, the shared asset once with 2 owners. Preflight passes with `objects_missing_in_source`; interrupted after D1; rerun refused (`interrupted_run`, `target_not_empty`); a new empty target passes and is restored; only the lost-asset object is `affected` (`missing in source`); the known scene and both shared-asset objects reopen with matching bytes; repeat refused. |
+| [Clean source](evidence/recovery-drills/2026-12-10-s01-rehearsal-complete.json) | `restore-local.ts --record …` | `complete`, 0 | Every referenced object restored with matching SHA-256; known scene reopened; repeat refused. |
+| [Damaged source](evidence/recovery-drills/2026-12-10-s01-rehearsal-withfaults.json) | `restore-local.ts --with-faults --record …` | `incomplete`, 1 | As the combined run, without the interruption. |
+| [Interrupted run](evidence/recovery-drills/2026-12-10-s01-rehearsal-interruptafterd1.json) | `restore-local.ts --interrupt-after-d1 --record …` | `complete`, 0 | Rerun on the interrupted target refused; resumed into a new target, which completes. |
+| [Negative control](evidence/recovery-drills/2026-12-10-s01-rehearsal-skipr2.json) | `restore-local.ts --skip-r2 --record …` | `incomplete`, 1 | The known scene's object is `not restored`; the asset check fails (404). |
+
+Gaps found by these rehearsals, fixed in the verifier:
+
+- Before 9 December the damaged-source run stopped at the manifest step with
+  `Drill aborted: wrangler r2 object failed` and named no scene or object, and a
+  restore missing any object other than the known asset still reported PASSED.
+- On 10 December the combined run reported the healthy shared asset as `not
+  restored` on both its objects, while the same restored Worker served it with
+  matching bytes. The read had failed with `EISDIR`: a scratch file name collided
+  with an environment folder, and any failed read was counted as a lost object.
+  Reads now tell R2's "the specified key does not exist" apart from every other
+  failure (which ends the drill `failed`), and scratch files have their own folders.
+
+Superseded 9 December records, kept as they were merged with #283 (before the
+shared asset and the resume into a new target):
+[clean](evidence/recovery-drills/2026-12-09-s01-rehearsal-complete.json),
+[damaged](evidence/recovery-drills/2026-12-09-s01-rehearsal-withfaults.json),
+[negative control](evidence/recovery-drills/2026-12-09-s01-rehearsal-skipr2.json),
+[interrupted, refused with exit 3](evidence/recovery-drills/2026-12-09-s01-rehearsal-interruptafterd1.json).
