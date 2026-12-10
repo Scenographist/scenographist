@@ -297,7 +297,7 @@ export function mvrWarnings(scene: Scene) {
   const fixtures = scene.objects.filter((o) => o.kind === "fixture" && o.visible);
   if (!fixtures.length) return [];
   return [
-    "MVR uses generic visual-only GDTF bodies and synthetic dimmer/pan/tilt modes, not manufacturer-verified profiles or hardware patch definitions.",
+    "MVR uses generic visual-only GDTF bodies, not manufacturer-verified profiles or hardware patch definitions. Each fixture type has one channel layout (dimmer; dimmer, pan, tilt for a moving head): a fixture's Mode names that layout and does not change its channels.",
     "MVR preserves mounting rotation and a separate focus target; importer focus/fixture replacement behaviour needs application verification.",
     "MVR rig export omits scenery, truss geometry, photometric calibration, cues, protocols and rigging certification. Source provenance in UserData may be discarded by other applications.",
     ...(scene.objects.some((o) => o.kind === "fixture" && !o.visible) ? ["Hidden fixtures are omitted from the MVR rig."] : []),

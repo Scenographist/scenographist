@@ -158,15 +158,17 @@ This note does not choose between nested and flat.
 
 The probes are receiver evidence only.
 
-## Owner decisions
+## Owner decisions (10 December)
 
-1. **Contract.** State the single-layout contract where the export is
-   described, or make per-mode channel layouts a writer feature (fixture
-   schema, GDTF writer, patch checks).
-2. **Support label.** Whether "several modes in one profile" becomes a
-   receiver support label.
-3. **Replaced fixtures.** Whether a replaced fixture should keep its
-   predecessor's identity, or stay a new fixture as now. If it stays new, the
-   operator advice above is how to avoid the doubled patch.
-4. **Defaults.** The nested or flat default, and every receiver support label.
-   Both stay with the owner.
+1. **Contract: keep one layout per type, and state it.** The MVR plan
+   warning now says so (`shared/export/mvr.ts`). Per-mode channel layouts are
+   not planned.
+2. **Replaced fixtures: document only.** A replacement stays a new fixture
+   with a new UUID. The operator advice above avoids the doubled patch.
+3. **Nested or flat: nested stays the default,** and BlenderDMX gets a
+   report about nested GroupObject transforms and FocusPoint lookup. The
+   draft is [`blenderdmx-report-draft.md`](blenderdmx-report-draft.md), for
+   the owner to file upstream.
+
+Still open: whether "several modes in one profile" becomes a receiver support
+label, and every other receiver support label.
