@@ -393,6 +393,35 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
   });
 
+  it("an attach loaded before a discard and saved after it: refused, reloaded, and the fresh draft holds only the reference", async () => {
+    const { importFile } = setup();
+    const r = await importFile("synthetic-selected-png-0001");
+    if (!r.ok) throw new Error(r.error);
+    const seeded = await requestAs(owner, `/api/projects/${projectId}/brief-draft`, json("PUT", {
+      baseVersion: 0, mutationId: "synthetic-seed-0001", brief: "Synthetic text the user then discards", discipline: null, references: [], fields: {},
+    }));
+    expect(seeded.status).toBe(201);
+    const loaded = await readDraft();
+    // The attach has loaded that draft; the user discards it before the attach's save arrives.
+    let discardedFirst = false;
+    const delayed = fetcherFor(owner, async (init) => {
+      if (init.method === "PUT" && !discardedFirst) {
+        discardedFirst = true;
+        const del = await requestAs(owner, `/api/projects/${projectId}/brief-draft?version=${loaded.version}`, { method: "DELETE" });
+        expect(del.status).toBe(204);
+      }
+    });
+    const attached = await attachToDraft(projectId, r.reference!, delayed);
+    expect(discardedFirst).toBe(true);
+    expect(attached.kind).toBe("saved");
+    const fresh = await readDraft();
+    // The save on the discarded version was refused; the reload found no draft, so the
+    // retry created one. The discarded brief text is not revived; only the reference is kept.
+    expect(fresh.brief).toBe("");
+    expect(fresh.references.map((x) => [x.ref, x.status])).toEqual([[r.reference, "ready"]]);
+    expect(await fileIds()).toEqual([r.reference!.fileId]);
+  });
+
   it("a delayed attach of project A's file to project B is refused; B's draft and A's file are untouched", async () => {
     const { importFile } = setup();
     const a = await importFile("synthetic-selected-png-0001");
@@ -406,6 +435,15 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     expect(await fileIds()).toEqual([a.reference!.fileId]);
     const bFiles = (await (await requestAs(owner, `/api/projects/${projectB}/files`)).json()) as { files?: unknown[] } | unknown[];
     expect(Array.isArray(bFiles) ? bFiles : bFiles.files ?? []).toEqual([]);
+    // Back in project A: a re-pick of the same version is unchanged, returns the stored
+    // reference, and the attach completes once in A's draft.
+    const again = await importFile("synthetic-selected-png-0001");
+    if (!again.ok) throw new Error(again.error);
+    expect(again.receipt.status).toBe("unchanged");
+    expect(again.reference).toEqual(a.reference);
+    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("saved");
+    expect((await readDraft()).references.map((x) => [x.ref, x.status])).toEqual([[a.reference, "ready"]]);
+    expect(await fileIds()).toEqual([a.reference!.fileId]);
   });
 
   it("keeps the user's own uploads and leaves an unrelated project file alone", async () => {

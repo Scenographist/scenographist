@@ -15,6 +15,7 @@ from pxr import Sdf, Usd, UsdGeom
 from core import Suite, load, require
 from documents import snapshot, manifests, csv_checks, all_pdfs, scale_pdf
 from geometry import glb, dxf, usd, usd_errors, usdz
+from experience import experience_csv_checks
 
 root = Path(sys.argv[1]) / "contracts"
 suite = Suite()
@@ -23,6 +24,7 @@ suite.run("Scene JSON schema, hierarchy, materials, shots and canonical metres",
 suite.run("Actual contributor manifest sizes, references and material metadata", lambda: manifests(root,scene))
 suite.run("CSV independent parsing, quoting, grouping, Unicode and professional units", lambda: csv_checks(root))
 suite.run("PDF all production writers, pages, fonts, provenance, table and shot pagination", lambda: all_pdfs(root))
+suite.run("CSV installer schedules (#140/#47): stored scene values, Bottom (m), evidence, stop order, notes",lambda: experience_csv_checks(root))
 for units in ["metric","imperial"]:
     suite.run(f"PDF physical geometry and {units} scale bar", lambda u=units: scale_pdf(root/f"scale-{u}.pdf",u))
 suite.run("GLB decoded triangles, volume, normals, world poses, materials and bounds", lambda: glb(root/"engine/scene.glb",scene))
@@ -61,6 +63,34 @@ with tempfile.TemporaryDirectory() as tmp:
     with (root/"bim/schedule.csv").open(newline="") as stream:
         wrong_units=stream.read().replace("0.500,0.500,0.900","500.000,500.000,900.000")
     suite.run("Reject CSV dimension unit drift",lambda:csv_checks(root,wrong_units),rejects=True)
+    # Installer schedules: each corruption is a well-formed CSV (except the quote/line-ending cases) and must be refused.
+    import csv as csvlib
+    from io import StringIO
+    def rows(name):
+        with (root/"experience"/name).open(newline="",encoding="utf-8") as stream:return list(csvlib.reader(stream,strict=True))
+    def write(table):
+        out=StringIO();csvlib.writer(out,quoting=csvlib.QUOTE_ALL,lineterminator="\r\n").writerows(table);return out.getvalue()
+    def edit(name,change):
+        table=rows(name);change(table);return write(table)
+    def bump_bottom(t):t[1][-1]=str(float(t[1][-1])+1)
+    def zero_rating(t):
+        h=t[0];row=next(r for r in t if r[h.index("Power evidence")]=="missing");row[h.index("Rated power (W)")]="0"
+    def drop_bottom(t):
+        for r in t:r.pop()
+    def swap_stops(t):t[1],t[2]=t[2],t[1]
+    with (root/"experience/graphics-schedule.csv").open(newline="",encoding="utf-8") as stream:graphics=stream.read()
+    with (root/"experience/visitor-route.csv").open(newline="",encoding="utf-8") as stream:route=stream.read()
+    for label,name,corrupt in [
+        ("graphic Bottom (m) not centre minus half-height","graphics-schedule.csv",edit("graphics-schedule.csv",bump_bottom)),
+        ("missing rating written as 0 W","power-av-schedule.csv",edit("power-av-schedule.csv",zero_rating)),
+        ("Bottom (m) column dropped","power-av-schedule.csv",edit("power-av-schedule.csv",drop_bottom)),
+        ("route stops reordered","visitor-route.csv",edit("visitor-route.csv",swap_stops)),
+        ("unescaped quote in notes","graphics-schedule.csv",graphics.replace('""lit""','"lit"',1)),
+        ("LF line endings","visitor-route.csv",route.replace("\r\n","\n")),
+    ]:
+        suite.run("Reject installer CSV "+label,lambda n=name,c=corrupt:experience_csv_checks(root,{n:c}),rejects=True)
+    # The rewrite itself is neutral: an unchanged table written the same way still passes.
+    suite.run("Installer CSV rewrite control (unchanged rows, QUOTE_ALL)",lambda:experience_csv_checks(root,{n:write(rows(n)) for n in ["graphics-schedule.csv","power-av-schedule.csv","visitor-route.csv"]}))
     reader=PdfReader(root/"scale-metric.pdf",strict=True)
     page=reader.pages[0]
     contents=page.get_contents().get_data()

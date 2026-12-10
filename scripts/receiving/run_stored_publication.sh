@@ -55,3 +55,15 @@ pub() { python -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["pub
 first=$(pub "$out/a/drop/publication.json"); again=$(pub "$out/again/drop/publication.json")
 [ "$first" = "$again" ] || { echo "FAIL take a exported again seals as $again, not $first"; exit 1; }
 echo "take a exported again seals to the same publication: $first"
+# #316: take a published through the route. Its drop is checked as served, and it
+# must be the publication the host sealed from take a's stored bytes.
+check "$out/published/drop" "$out/a-fixture.json" "$out/published-glb.json" --frame z-up-right --self-test
+if [ "$blender" = "--blender" ]; then
+  python "$here/blender_publication_readback.py" -- "$out/published/drop/files/engine/scene.glb" "$out/published-blender.json"
+  check "$out/published/drop" "$out/a-fixture.json" "$out/published-blender-check.json" --frame z-up-right --returned "$out/published-blender.json" --self-test
+fi
+routed=$(pub "$out/published/drop/publication.json")
+[ "$routed" = "$first" ] || { echo "FAIL the route published take a as $routed, not $first"; exit 1; }
+python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["connector"]=="frozen-takes" and r["target"] is None and r["status"]=="applied", r' "$out/published/drop/receipt.json" \
+  || { echo "FAIL the route's receipt is not one frozen-takes receipt with no target"; exit 1; }
+echo "take a published through the route is the same publication: $routed; receipt frozen-takes, target null"

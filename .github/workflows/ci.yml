@@ -235,7 +235,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install -r scripts/receiving/requirements.txt
+      # Hash-locked (the inputs are requirements.txt; regenerate with the command in the lock).
+      - run: python -m pip install --require-hashes -r scripts/receiving/requirements.lock
       - run: bash scripts/receiving/run.sh export-fixtures receiving
       # #144: BlenderDMX 2.3.2 (owner-approved MVR receiver) imports the oriented rigs.
       - run: bash scripts/receiving/run_blenderdmx.sh receiving/blenderdmx
@@ -292,7 +293,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install -r scripts/receiving/publication-requirements.txt -r scripts/receiving/requirements.txt
+      - run: python -m pip install --require-hashes -r scripts/receiving/publication.lock
       # --blender: the same drops imported by bpy 5.3.1, the #148 receiver (file import only).
       - run: bash scripts/receiving/run_publication.sh publication --blender
       # The same check on bytes a frozen take's engine package returns through its archive route.

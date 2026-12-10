@@ -6,7 +6,7 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 
 | Source | Test |
 | --- | --- |
-| Three-room frozen take, as of main `dbc3604` | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
+| Three-room frozen take, re-run on main `9698583` | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
 | Power point stored as installation + notes | `worker/test/experience-power-point.test.ts` (#293, merged) |
 | World placement | `worker/test/world-export-placement.test.ts` (#268, merged), probed with scale 1.7, ground −0.42 m and yaw 30° |
 
@@ -22,6 +22,21 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 | Per-file download names | Keep bare file names. | Nothing to change |
 | Failed file writes | Keep re-export; no automatic retry of a writer failure. | Nothing to change |
 
+## #140 acceptance rows and their evidence
+
+Each row of the #140 acceptance checklist has a test on main `9698583`. The boxes on the issue are left for the owner to tick.
+
+| #140 acceptance row | Test on main |
+| --- | --- |
+| The view's counts match the package manifest. | `export-readiness.test.ts`, "matches the manifest counts and keeps the generated mesh a visual proxy" |
+| A generated mesh is listed as a visual proxy and never as exact. | the same test, plus "never reports a mesh writer exact, even if a row claims it"; `experience-closure.test.ts` lists the generated chair as the only proxy |
+| The visitor route sheet lists zones in the same ordered ids as the saved route. | `experience-packs.test.ts`, "lists route-sheet stops in the same ordered stop and zone ids as the saved route"; `experience-installer-rooms.test.ts` holds that order in the frozen take after the draft is reordered |
+| The graphics schedule CSV has one row per graphic surface and parses with a standard CSV reader. | `experience-packs.test.ts`, "writes one graphics-schedule row per graphic surface that parses with a standard CSV reader". It reads the file with the worker's own `parseCsv`, not an independent parser; the `export-parsers` CI job does not read the experience CSVs |
+| Every power/AV schedule row carries an evidence state; none defaults to measured. | `experience-power-av.test.ts`, "writes one row per relevant saved device with explicit units and evidence", "never shows stale, generated or unbound geometry as measured" and its negative controls |
+| The stand drawing PDF states its units and the revision of the source take. | `experience-packs.test.ts`, "states units and the source take revision on the stand drawing PDF" |
+
+All of this is parser-level proof on synthetic fixtures. No installer, spreadsheet application or receiving app has opened these files.
+
 ## Using the files as they ship today
 
 This is the convention the current files follow.
@@ -36,7 +51,9 @@ This is the convention the current files follow.
 - **An empty `Rated power (W)` with `Power evidence` `missing` means nobody has supplied a rating.** It does not mean 0 W, and it is not a measurement. Such a row adds no watts to the indicative load (it is counted as an unknown item instead), and `Unresolved questions` says what to supply. For a power point stored as `installation` + notes, the supply (amps, volts, phases) is only the free text in `Notes`. No column carries it, and nothing checks it against the load. Read it as an owner note, not a rated capacity.
 - **A raw World export has no placement transform.** `previs/world/<id>.ply` is the scan exactly as captured: not rescaled, not rotated and not grounded. The scale, ground offset and yaw set in Studio are written to no file, and the engine manifest does not list the world at all. Since #317, the package readiness assumptions name each value that is not applied, for example "World Terrace scan is exported unplaced (previs/world/scan.ply): scale ×1.7, ground −0.42 m and yaw 30° are not applied". To line the scan up with `scene.usda`, re-apply those values by hand.
 
-## 1. Schedule `Y (m)`: what the number means isn't shown
+## 1. Schedule `Y (m)`: what the number meant before `Bottom (m)` (settled: option B)
+
+This section records the comparison made before #298. Packages written since then end with `Bottom (m)`.
 
 Frozen take `take 2 "Install pass", scene revision 3`. These are the exact rows, with columns trimmed:
 
@@ -47,12 +64,12 @@ power-av.csv  "e-speaker", …,"Audio speaker","audio","zone-2",…,          X 
 power-av.csv  "e-stand",   …,"Display stand","installation","zone-2",…,   X 5, Y 0.5,Z -3,"C5/R-3",…
 ```
 
-The graphic panel is 2.4 m tall and sits on the floor, and its `Y (m)` reads `1.2`. The screen is 2 m tall and its `Y (m)` reads `1`. The value is the **centre of the box**, but neither the header nor the notes say so. An installer reading `Y 1.2` could take it as the panel's bottom edge, 1.2 m above the floor. The panel would then be fixed 1.2 m too high, with its top at 3.6 m instead of 2.4 m.
+The graphic panel is 2.4 m tall and sits on the floor, and its `Y (m)` reads `1.2`. The screen is 2 m tall and its `Y (m)` reads `1`. The value is the **centre of the box**, but before #298 neither the header nor the notes said so. An installer reading `Y 1.2` could take it as the panel's bottom edge, 1.2 m above the floor. The panel would then be fixed 1.2 m too high, with its top at 3.6 m instead of 2.4 m.
 
 | Option (#140 comment 7567158672, #149) | Minimum reversible path | Evidence after approval |
 | --- | --- | --- |
 | A. Rename the header to `Y centre (m)` in both CSVs | Change one header string each in `GRAPHICS_HEADER` and `POWER_AV_HEADER`. The values don't change. Revert by restoring the strings. | A header readback test. Frozen packages written before the change keep their old header, because packages already written are never rewritten. |
-| **B. Add a `Bottom (m)` column (= Y − height/2) — chosen** | Append one column at the end of each header, so existing columns keep their positions. Revert by dropping the column. | These rows would read `0` for the graphic, screen, speaker and stand. Also an `export-parsers` readback. |
+| **B. Add a `Bottom (m)` column (= Y − height/2) — chosen** | Append one column at the end of each header, so existing columns keep their positions. Revert by dropping the column. | Shipped: these rows now read `0` for the graphic, screen, speaker and stand (`experience-installer-rooms.test.ts`). |
 | C. Keep it as is and document it | Add one line in `docs/handoff-packages.md`. | None in the files themselves. The ambiguity stays in the package. |
 
 ## 2. Power evidence that isn't available

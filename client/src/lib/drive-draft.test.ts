@@ -51,6 +51,17 @@ describe("attachToDraft", () => {
     expect(await attachToDraft("p1", ref, fetcher, 2)).toEqual({ kind: "gave-up", reason: "conflict" });
   });
 
+  it("never reports saved without an acknowledged save: two lost responses reload, and an applied save reads as already", async () => {
+    const lost = () => { throw new Error("network down"); };
+    const applied = { ...draft(2), references: [{ ref, status: "ready", key: "k" }] };
+    const { fetcher, seen } = scripted([() => reply(200, draft(1)), lost, lost, () => reply(200, applied)]);
+    expect((await attachToDraft("p1", ref, fetcher)).kind).toBe("already");
+    expect(seen).toHaveLength(4);
+    // Nothing ever acknowledged: the result is gave-up, not saved.
+    const never = scripted([() => reply(200, draft(1)), lost, lost, () => reply(200, draft(1)), lost, () => reply(503, { error: "busy" })]);
+    expect(await attachToDraft("p1", ref, never.fetcher, 2)).toEqual({ kind: "gave-up", reason: "uncertain" });
+  });
+
   it("passes a refusal through", async () => {
     const { fetcher } = scripted([() => reply(200, draft(1)), () => reply(400, { error: "Only PNG, JPEG or WebP images" })]);
     expect(await attachToDraft("p1", ref, fetcher)).toEqual({ kind: "refused", status: 400, error: "Only PNG, JPEG or WebP images" });
