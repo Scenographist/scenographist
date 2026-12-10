@@ -12,6 +12,11 @@ One JSON object per project in R2 at
 The draft sits beside the project's Files prefix (`…/files/`) but outside it, so
 Files never lists it. Deleting the project deletes it.
 
+Discarding a draft does not remove the object: it replaces it with a
+content-free marker (`discarded: true`, the next version, no brief, fields or
+references). Reads treat the marker as no draft (404), and deleting the project
+removes it too.
+
 ## Routes
 
 All three routes check project ownership first. Another user's project answers
@@ -43,10 +48,24 @@ The PUT body (`putBriefDraftSchema` in `shared/brief-draft.ts`):
 - **Simultaneous saves.** Two saves from the same version both pass the version
   check. The write itself is a conditional R2 put on the read's etag (or "no
   object yet"), so exactly one lands and the other gets 409.
+- **Discard racing a save.** A discard is a conditional write of the marker on
+  the etag it read, like a save. If a save from the same version lands between
+  the discard's read and its write, the discard is refused with 409 and the
+  current draft. An acknowledged save is never removed by a discard that
+  started earlier. (R2 has no conditional delete, which is why there is a
+  marker.)
+- **Discard, then a fresh draft.** Versions keep counting through a discard: a
+  draft created after discarding version 1 is version 3, not 1. A tab still
+  holding the discarded draft's version 1 therefore gets 409 for a save or a
+  discard. Clients use the `version` the server returns and never assume a
+  fresh draft is version 1.
 - **Lost acknowledgement.** If a save landed but its response was lost, the
   client retries with the same `mutationId` and `baseVersion`. The stored
-  draft is then at `baseVersion + 1` with that `mutationId`, so the server
-  answers 200 with `replayed: true` and writes nothing. An uncertain discard
+  draft then carries that `mutationId` and was written from that
+  `baseVersion`, so the server answers 200 with `replayed: true` and writes
+  nothing. A save that was refused (400, for example a reference that fails the
+  breakdown's checks) stored nothing, so the corrected save with the same
+  `mutationId` is a first write. An uncertain discard
   can simply be retried: a missing draft answers 204.
 - `client/src/lib/brief-draft-client.ts` returns `saved`, `conflict`,
   `uncertain` (network loss or 5xx: retry with the returned `mutationId`) or
@@ -130,6 +149,9 @@ Physical keyboards and spoken AT belong to #147.
   model: lost acknowledgement, stale tab, simultaneous saves, two references
   reopened after a restart and submitted to the breakdown, missing references,
   all-empty fields, ownership and resolution, and cleanup on project delete.
+- `worker/test/brief-draft-lifecycle.test.ts`: a discard racing a save from
+  the same version, a stale tab after a discard and a fresh draft, and a
+  refused save followed by a valid retry.
 - `client/src/lib/brief-draft-client.test.ts`.
 - `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
   unchanged into real Chromium pages, against the disposable local Worker, D1

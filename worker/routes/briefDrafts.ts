@@ -30,6 +30,15 @@ import {
 interface StoredDraft extends Omit<PutBriefDraft, "baseVersion"> {
   version: number;
   updatedAt: string;
+  /** The `baseVersion` this write was made from (absent on drafts saved before it was kept). */
+  base?: number;
+  /**
+   * A discard leaves this content-free marker instead of removing the object,
+   * so a discard is a compare-and-set like a save and versions keep counting:
+   * a tab still holding a discarded draft's version can never match a fresh
+   * draft. Reads treat it as no draft. Deleting the project removes it.
+   */
+  discarded?: true;
 }
 
 /** POST /api/assets keys: users/{uid}/{YYYY-MM-DD}/asset-{id}.{ext}. */
@@ -51,6 +60,8 @@ async function readDraft(env: Env, key: string) {
   if (!object) return null;
   return { etag: object.etag, stored: (await object.json()) as StoredDraft };
 }
+/** The stored draft, unless there is none or it was discarded. */
+const live = (read: Awaited<ReturnType<typeof readDraft>>) => (read && !read.stored.discarded ? read.stored : null);
 
 async function toDraft(env: Env, userId: string, projectId: string, s: StoredDraft): Promise<BriefDraft> {
   const references: BriefDraftReference[] = await Promise.all(
@@ -86,10 +97,10 @@ drafts.get("/api/projects/:id/brief-draft", async (c) => {
   const userId = c.get("userId"),
     projectId = c.req.param("id");
   await ownedProject(c.env.DB, projectId, userId);
-  const current = await readDraft(c.env, briefDraftKey(userId, projectId));
+  const current = live(await readDraft(c.env, briefDraftKey(userId, projectId)));
   if (!current) throw notFound("No draft for this project");
   c.header("Cache-Control", "private, no-store");
-  return c.json(await toDraft(c.env, userId, projectId, current.stored));
+  return c.json(await toDraft(c.env, userId, projectId, current));
 });
 
 drafts.put("/api/projects/:id/brief-draft", async (c) => {
@@ -98,16 +109,17 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
   await ownedProject(c.env.DB, projectId, userId);
   const body = await parseBody(await c.req.json().catch(() => null), putBriefDraftSchema);
   const key = briefDraftKey(userId, projectId);
-  const current = await readDraft(c.env, key);
+  const current = await readDraft(c.env, key), stored = live(current);
 
   // A retry of a write whose response was lost: same mutation, already applied.
-  const replay = (s: StoredDraft | undefined) =>
-    s && s.mutationId === body.mutationId && s.version === body.baseVersion + 1;
-  if (current && replay(current.stored)) {
-    return c.json({ draft: await toDraft(c.env, userId, projectId, current.stored), replayed: true });
+  const replay = (s: StoredDraft | null) =>
+    !!s && s.mutationId === body.mutationId && (s.base ?? s.version - 1) === body.baseVersion;
+  if (replay(stored)) {
+    return c.json({ draft: await toDraft(c.env, userId, projectId, stored!), replayed: true });
   }
-  if ((current?.stored.version ?? 0) !== body.baseVersion) {
-    throw conflict(current ? await toDraft(c.env, userId, projectId, current.stored) : null);
+  // No draft (never saved, or discarded) is version 0 to the client.
+  if ((stored?.version ?? 0) !== body.baseVersion) {
+    throw conflict(stored ? await toDraft(c.env, userId, projectId, stored) : null);
   }
 
   // Ownership, type, size, uniqueness and signature, exactly as a breakdown
@@ -117,7 +129,7 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
   // A reference the draft already held whose upload or file was deleted since
   // is kept as "missing" rather than blocking every later save. New references,
   // and held ones that still exist, pass the breakdown's checks as before.
-  const held = new Set((current?.stored.references ?? []).map((ref) => JSON.stringify(ref)));
+  const held = new Set((stored?.references ?? []).map((ref) => JSON.stringify(ref)));
   const present = await Promise.all(
     body.references.map(async (ref, i) => !held.has(JSON.stringify(ref)) || !!(await c.env.BUCKET.head(keys[i]))),
   );
@@ -127,7 +139,9 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
   const next: StoredDraft = {
     ...content,
     fields: normalizeFields(body.fields),
-    version: baseVersion + 1,
+    // After a discard the count continues from the marker, not from 1.
+    version: (current?.stored.version ?? 0) + 1,
+    base: baseVersion,
     updatedAt: now(),
   };
   // The version check above and this conditional put make the write atomic:
@@ -137,12 +151,11 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
     onlyIf: current ? { etagMatches: current.etag } : { etagDoesNotMatch: "*" },
   });
   if (!written) {
-    const raced = await readDraft(c.env, key);
-    if (raced && replay(raced.stored))
-      return c.json({ draft: await toDraft(c.env, userId, projectId, raced.stored), replayed: true });
-    throw conflict(raced ? await toDraft(c.env, userId, projectId, raced.stored) : null);
+    const raced = live(await readDraft(c.env, key));
+    if (replay(raced)) return c.json({ draft: await toDraft(c.env, userId, projectId, raced!), replayed: true });
+    throw conflict(raced ? await toDraft(c.env, userId, projectId, raced) : null);
   }
-  return c.json({ draft: await toDraft(c.env, userId, projectId, next), replayed: false }, current ? 200 : 201);
+  return c.json({ draft: await toDraft(c.env, userId, projectId, next), replayed: false }, stored ? 200 : 201);
 });
 
 drafts.delete("/api/projects/:id/brief-draft", async (c) => {
@@ -152,11 +165,25 @@ drafts.delete("/api/projects/:id/brief-draft", async (c) => {
   const version = Number(c.req.query("version"));
   if (!Number.isSafeInteger(version) || version < 1) throw badRequest("version: the draft version you are discarding");
   const key = briefDraftKey(userId, projectId);
-  const current = await readDraft(c.env, key);
+  const current = await readDraft(c.env, key), stored = live(current);
   // Already gone (a retried discard, or another tab's): nothing to do.
-  if (!current) return c.body(null, 204);
-  if (current.stored.version !== version) throw conflict(await toDraft(c.env, userId, projectId, current.stored));
-  await c.env.BUCKET.delete(key);
+  if (!stored) return c.body(null, 204);
+  if (stored.version !== version) throw conflict(await toDraft(c.env, userId, projectId, stored));
+  // R2 has no conditional delete, so the discard is a conditional write of the
+  // marker on the etag just read: a save that landed in between wins, and this
+  // discard is refused instead of removing an acknowledged save.
+  const marker: StoredDraft = {
+    discarded: true, version: stored.version + 1, mutationId: "", updatedAt: now(),
+    brief: "", discipline: null, references: [], fields: {},
+  };
+  const written = await c.env.BUCKET.put(key, JSON.stringify(marker), {
+    httpMetadata: { contentType: "application/json" },
+    onlyIf: { etagMatches: current!.etag },
+  });
+  if (!written) {
+    const raced = live(await readDraft(c.env, key));
+    if (raced) throw conflict(await toDraft(c.env, userId, projectId, raced));
+  }
   return c.body(null, 204);
 });
 
