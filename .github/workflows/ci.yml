@@ -163,12 +163,27 @@ jobs:
       - run: bash scripts/receiving/run.sh export-fixtures receiving
       # #144: BlenderDMX 2.3.2 (owner-approved MVR receiver) imports the oriented rigs.
       - run: bash scripts/receiving/run_blenderdmx.sh receiving/blenderdmx
+      # Upload only the evidence: inputs, readbacks, per-rig logs and records,
+      # with manifest.json (sizes, SHA-256, the pinned add-on's tag, commit and
+      # archive hash). The BlenderDMX clone, add-on archive and Blender user
+      # directory stay on the runner. On failure, whatever was written is kept.
+      - run: python scripts/receiving/stage_evidence.py stage receiving receiving-evidence
+        if: always()
       - uses: actions/upload-artifact@v4
+        id: evidence
         if: always()
         with:
           name: receiving-blender
-          path: receiving/
+          path: receiving-evidence/
           retention-days: 14
+      # Read the uploaded artifact back and check it against the manifest.
+      - uses: actions/download-artifact@v4
+        if: always() && steps.evidence.outcome == 'success'
+        with:
+          name: receiving-blender
+          path: receiving-uploaded
+      - run: python scripts/receiving/stage_evidence.py verify receiving-uploaded
+        if: always() && steps.evidence.outcome == 'success'
 
   # Frozen-take publication readback (#145), offline: the local file drop for
   # each synthetic take, read back with pygltflib against the frozen take, and
