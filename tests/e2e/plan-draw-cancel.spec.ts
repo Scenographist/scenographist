@@ -6,6 +6,8 @@ import type { Scene, SceneObjectInput } from '../../shared/scene';
 // (a cancelled pointer, a lost capture, a touch the browser takes back), a
 // tool switch or a scene refresh mid-outline. None may leave a live outline
 // that a later release completes, a stale size readout, or navigation off.
+// Desktop Chromium only: synthetic PointerEvents and CDP touch emulation. This
+// is not device evidence; the physical-touch checks are rows for #147.
 
 const BOUNDS = { width: 24, depth: 18, height: 12 };
 const box = (id: string): SceneObjectInput => ({
@@ -101,7 +103,7 @@ for (const type of ['pointercancel', 'lostpointercapture'] as const) {
   });
 }
 
-test('a touch outline the browser cancels adds nothing; the next touch outline adds one', async ({ page, context }) => {
+test('an emulated (CDP) touch outline the browser cancels adds nothing; the next touch outline adds one', async ({ page, context }) => {
   const scene = await create(context);
   await open(page, scene);
   const cdp = await context.newCDPSession(page);

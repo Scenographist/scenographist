@@ -8,6 +8,7 @@ import type { Scene, SceneObjectInput } from '../../shared/scene';
 // Escape during a drag is not a cancel today (the release commits); the
 // supported way to back out is to drag back, or edit the inspector field,
 // where Escape restores the saved value.
+// Desktop Chromium with synthetic PointerEvents: not device evidence (#147).
 
 const BOUNDS = { width: 24, depth: 18, height: 12 };
 const box = (id: string, x: number): SceneObjectInput => ({
