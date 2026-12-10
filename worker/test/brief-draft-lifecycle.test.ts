@@ -102,3 +102,53 @@ describe("a refused save followed by a valid retry", () => {
     expect((await get()).draft).toMatchObject({ version: 2, references: [{ status: "ready", key }], fields: { audience: "Synthetic audience", units: "m" } });
   });
 });
+
+describe("a draft stored before the discard marker, carried forward", () => {
+  const key = () => `users/${owner.id}/projects/${projectId}/brief-draft.json`;
+  const raw = async () => (await env.BUCKET.get(key()))?.json<Record<string, unknown>>() ?? null;
+
+  it("reads, replays, discards and re-creates without losing or reviving content", async () => {
+    // Exactly what the previous Worker wrote: no `base`, no `discarded`.
+    await env.BUCKET.put(key(), JSON.stringify({
+      mutationId: "mut-legacy-save", brief: "Legacy brief", discipline: "stage", references: [],
+      fields: { audience: "Legacy audience" }, version: 4, updatedAt: "2026-12-01T00:00:00.000Z",
+    }));
+    expect((await get()).draft).toMatchObject({ version: 4, brief: "Legacy brief", fields: { audience: "Legacy audience" } });
+    // A retry of the save that wrote it (from version 3) still replays.
+    expect((await put(body(3, "mut-legacy-save", { brief: "Legacy brief" }))).body).toMatchObject({ replayed: true, draft: { version: 4 } });
+    // An acknowledged edit, then a stale discard and a stale save from version 4.
+    const edit = await put(body(4, "mut-after-legacy", { brief: "Edited after the upgrade" }));
+    expect(edit).toMatchObject({ status: 200, body: { draft: { version: 5 } } });
+    expect(await raw()).toMatchObject({ base: 4, version: 5 });
+    expect(await discard(4)).toBe(409);
+    expect((await put(body(4, "mut-stale-legacy", { brief: "Stale" }))).status).toBe(409);
+    expect((await get()).draft).toMatchObject({ version: 5, brief: "Edited after the upgrade" });
+    // The discard keeps no draft content, only the count.
+    expect(await discard(5)).toBe(204);
+    expect(await raw()).toEqual({ discarded: true, version: 6, mutationId: "", updatedAt: expect.any(String), brief: "", discipline: null, references: [], fields: {} });
+    expect((await get()).status).toBe(404);
+    expect(await discard(5)).toBe(204); // a retried discard
+    const again = await put(body(0, "mut-recreate-after", { brief: "Fresh" }));
+    expect(again).toMatchObject({ status: 201, body: { replayed: false, draft: { version: 7, brief: "Fresh" } } });
+    expect((await get()).draft).not.toHaveProperty("discarded");
+    // Deleting the project removes the draft object entirely.
+    expect((await requestAs(owner, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBeLessThan(300);
+    expect(await env.BUCKET.head(key())).toBeNull();
+  });
+
+  it("keeps a discard and a stale tab in one project away from a second project's draft", async () => {
+    const res = await requestAs(owner, "/api/projects", json("POST", { title: "Second synthetic hall", category: "stage-design", chatType: "concept" }));
+    const second = ((await res.json()) as { id: string }).id;
+    const at = (p: string) => `/api/projects/${p}/brief-draft`;
+    expect((await put(body(0, "mut-first-project", { brief: "First project draft" }))).status).toBe(201);
+    expect(await discard(1)).toBe(204);
+    // The second project's first draft is also version 1; the first project's
+    // stale tab (version 1) must not reach it, and the discarded text never shows there.
+    expect((await requestAs(owner, at(second), json("PUT", body(0, "mut-second-project", { brief: "Second project draft" })))).status).toBe(201);
+    expect((await put(body(1, "mut-stale-first", { brief: "Stale first project text" }))).status).toBe(409);
+    expect(await discard(1)).toBe(204); // already discarded here; nothing else touched
+    const other = (await (await requestAs(owner, at(second))).json()) as BriefDraft;
+    expect(other).toMatchObject({ projectId: second, version: 1, brief: "Second project draft" });
+    expect((await get()).status).toBe(404);
+  });
+});

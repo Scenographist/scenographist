@@ -150,17 +150,21 @@ Physical keyboards and spoken AT belong to #147.
   reopened after a restart and submitted to the breakdown, missing references,
   all-empty fields, ownership and resolution, and cleanup on project delete.
 - `worker/test/brief-draft-lifecycle.test.ts`: a discard racing a save from
-  the same version, a stale tab after a discard and a fresh draft, and a
-  refused save followed by a valid retry.
+  the same version, a stale tab after a discard and a fresh draft, a refused
+  save followed by a valid retry, a draft stored by the previous Worker (no
+  `base`) carried through replay, discard and re-create with the marker holding
+  no content, and a discard and stale tab kept away from a second project.
 - `client/src/lib/brief-draft-client.test.ts`.
 - `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
   unchanged into real Chromium pages, against the disposable local Worker, D1
-  and R2. Four cases:
+  and R2. Six cases, among them:
   - a restart in the middle of a two-image draft with every optional field;
   - empty fields compared byte for byte with the body today's New scene sheet
     sends (the request is intercepted, so no model call);
   - a stale tab;
   - a lost acknowledgement after the Worker commits, for a save and for a
     discard.
+  - after a lost acknowledgement, a discard and a fresh draft, a stale tab can
+    neither erase the acknowledged edit nor reach the second project's draft.
   A "restart" is a new browser context restored from the persisted session
   cookie only. It is not an OS-level browser kill.
