@@ -160,9 +160,13 @@ The probes are receiver evidence only.
 
 ## Owner decisions (10 December)
 
-1. **Contract: keep one layout per type, and state it.** The MVR plan
-   warning now says so (`shared/export/mvr.ts`). Per-mode channel layouts are
-   not planned.
+1. **Contract: keep one layout per type, and state it.** This note states
+   it (see "What Scenographist supports" above). The MVR plan warning is unchanged: it is
+   written into every `rig.mvr` as a `<Warning>`, so new wording would change
+   the export bytes of every existing scene and break the byte-identical
+   golden in `worker/test/experience-presets.test.ts`. Changing the in-archive
+   wording needs its own decision, with that golden's owner. Per-mode channel
+   layouts are not planned.
 2. **Replaced fixtures: document only.** A replacement stays a new fixture
    with a new UUID. The operator advice above avoids the doubled patch.
 3. **Nested or flat: nested stays the default,** and BlenderDMX gets a
