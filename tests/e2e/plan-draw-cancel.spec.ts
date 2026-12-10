@@ -155,3 +155,67 @@ test('a tool switch or a scene refresh mid-outline ends it without an edit or a 
 });
 
 const rev = async (context: BrowserContext, scene: Scene) => (await saved(context, scene)).revision;
+
+/** The saved scene as stored: bytes, not just a revision number. */
+const bytes = async (context: BrowserContext, scene: Scene) => (await context.request.get(`/api/scenes/${scene.id}`)).text();
+
+test('Escape mid-outline (the Blockout stop-drawing key) drops the draft and leaves the saved scene byte-identical', async ({ page, context }) => {
+  const scene = await create(context);
+  await open(page, scene);
+  const before = await bytes(context, scene);
+  await outline(page, -6, -5, -3, -2);
+  await page.keyboard.press('Escape');
+  const volume = page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i });
+  await expect(volume).toHaveAttribute('aria-pressed', 'false');
+  await expect(readout(page)).toHaveCount(0);
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  expect(await bytes(context, scene)).toBe(before);
+  // The tool comes back from its button and draws exactly once.
+  await volume.click();
+  await expect(volume).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(300);
+  await drawOnce(page, context, scene);
+});
+
+test('a viewport resize with the pointer still down keeps the outline anchored and commits it once', async ({ page, context }) => {
+  const scene = await create(context);
+  await open(page, scene);
+  const before = (await saved(context, scene)).revision;
+  const a = await at(page, 3, 2);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width - 160, height: size.height - 80 });
+  await page.waitForTimeout(300);
+  // The plan re-fits; aim for (6, 5) in the resized view.
+  const b = await at(page, 6, 5);
+  for (let i = 1; i <= 8; i++) await page.mouse.move(a.x + ((b.x - a.x) * i) / 8, a.y + ((b.y - a.y) * i) / 8);
+  await page.mouse.move(b.x, b.y);
+  await expect(readout(page)).toHaveText(/3\.0 m × 3\.0 m/);
+  await page.mouse.up();
+  await expect.poll(() => rev(context, scene)).toBe(before + 1);
+  expect(volumes(await saved(context, scene))).toEqual([{ x: 4.5, z: 3.5, w: 3, d: 3 }]);
+  await expect(readout(page)).toHaveCount(0);
+});
+
+test('moving keyboard focus mid-outline does not cancel the pointer: one commit, then the next draw works', async ({ page, context }) => {
+  const scene = await create(context);
+  await open(page, scene);
+  const before = (await saved(context, scene)).revision;
+  await outline(page, 3, 2, 6, 5);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(readout(page)).toHaveText(/3\.0 m × 3\.0 m/);
+  await page.mouse.up();
+  await expect.poll(() => rev(context, scene)).toBe(before + 1);
+  expect(volumes(await saved(context, scene))).toEqual([{ x: 4.5, z: 3.5, w: 3, d: 3 }]);
+  await expect(readout(page)).toHaveCount(0);
+  // The added volume is in the outliner and the next draw is a fresh one.
+  await expect(page.getByRole('button', { name: /^Volume 1$/ })).toBeVisible();
+  const second = await outline(page, -6, -5, -3, -2);
+  await page.mouse.up();
+  await expect.poll(() => rev(context, scene)).toBe(before + 2);
+  expect(volumes(await saved(context, scene))).toContainEqual({ x: -4.5, z: -3.5, w: 3, d: 3 });
+  void second;
+});
