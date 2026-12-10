@@ -200,3 +200,48 @@ for (const mode of ['rotate', 'scale'] as const) {
     await expect(history.locator('li')).toHaveCount(2);
   });
 }
+
+test('a tilted object keeps its stored axes through a small turn and a click without moving; a one-pixel move still commits', async ({ page, context }) => {
+  const scene = await create(context);
+  // Nearly upside down and slightly tilted: its 180° twin is (−5, 175, 5).
+  const tilt = { x: 175, y: 5, z: -175 };
+  const set = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [
+    { type: 'move', id: 'Target', position: { x: 0, y: 1.2, z: 0 } }, { type: 'rotate', id: 'Target', rotation: tilt }] } });
+  expect(set.status()).toBe(200);
+  await open(page, scene);
+  await page.getByRole('button', { name: /^rotate /i }).click();
+  await page.waitForTimeout(300);
+  const before = await rev(context, scene);
+  // Press and release the ring without moving: nothing to save.
+  const ring = await handleOf(page, 'rotate');
+  await page.mouse.click(ring.x, ring.y);
+  await page.waitForTimeout(800);
+  expect(await rev(context, scene)).toBe(before);
+  // A small turn about the vertical is saved near the stored triple, not as
+  // its 180° twin.
+  await page.mouse.move(ring.x, ring.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 3; i++) await page.mouse.move(ring.x + 2 * i, ring.y + i);
+  await page.mouse.up();
+  await expect.poll(() => rev(context, scene)).toBe(before + 1);
+  const turned = target(await saved(context, scene));
+  const near = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  expect(near(turned.rotation.x, tilt.x)).toBeLessThan(15);
+  expect(near(turned.rotation.z, tilt.z)).toBeLessThan(15);
+  expect(turned.rotation).not.toEqual(tilt);
+  await expect.poll(async () => Math.abs((await inspector(page, 'rotation x')) - turned.rotation.x)).toBeLessThan(0.005);
+
+  // Move: a one-pixel drag is a real edit and leaves the rotation alone.
+  await page.getByRole('button', { name: 'move W', exact: true }).click();
+  await page.waitForTimeout(300);
+  const c = await screenOf(page, { x: 0, y: 1.2, z: 0 });
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + 1, c.y);
+  await page.mouse.up();
+  await expect.poll(() => rev(context, scene)).toBe(before + 2);
+  const moved = target(await saved(context, scene));
+  expect(moved.position).not.toEqual(turned.position);
+  expect(moved.rotation).toEqual(turned.rotation);
+  expect(moved.size).toEqual(turned.size);
+});

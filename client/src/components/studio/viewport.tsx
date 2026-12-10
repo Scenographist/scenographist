@@ -25,7 +25,7 @@ import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
-import { canonicalRotation } from "@/lib/rotation";
+import { canonicalRotation, rotationAngle } from "@/lib/rotation";
 import {
   useViewportBridge,
   viewportBridge,
@@ -649,11 +649,14 @@ export function Viewport({
               {
                 type: "rotate",
                 id: object.id,
-                rotation: canonicalRotation({
-                  x: THREE.MathUtils.radToDeg(e.x),
-                  y: THREE.MathUtils.radToDeg(e.y),
-                  z: THREE.MathUtils.radToDeg(e.z),
-                }),
+                rotation: canonicalRotation(
+                  {
+                    x: THREE.MathUtils.radToDeg(e.x),
+                    y: THREE.MathUtils.radToDeg(e.y),
+                    z: THREE.MathUtils.radToDeg(e.z),
+                  },
+                  object.rotation,
+                ),
               },
             );
           }
@@ -682,7 +685,8 @@ export function Viewport({
         const changed = ops.filter((op) => {
           const object = chosen.find((o) => o.id === (op as { id: string }).id)!;
           if (op.type === "move") return !same(op.position, object.position);
-          if (op.type === "rotate") return !same(op.rotation, object.rotation);
+          // Compare orientations: the same rotation can be written two ways.
+          if (op.type === "rotate") return rotationAngle(op.rotation, object.rotation) > 1e-6;
           if (op.type === "resize") return !same(op.size, object.size);
           return true;
         });
