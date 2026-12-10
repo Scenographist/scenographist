@@ -55,7 +55,7 @@ def main() -> int:
     drop = json.loads(source.read_text())
     fails: list[str] = []
     unpacked = {}
-    for key in ("a", "b"):
+    for key in ("a", "b", "again"):
         t = drop[key]
         files = entries(t["archive"])
         unpacked[key] = files
@@ -74,6 +74,17 @@ def main() -> int:
             "liveAfterFreeze": {"revision": t["take"]["sceneRevision"], "objectPatches": {}, "addedObjectId": "none"},
         }, indent=1) + "\n")
         print(f"take {key}: {len(files)} ZIP entries match the package's file list" if not fails else f"take {key}: see failures")
+    # Take A exported again after the live edits: same take, same files, byte for byte.
+    if drop["again"]["take"] != drop["a"]["take"]:
+        fails.append("take a exported again names a different take")
+    if drop["again"]["packageId"] == drop["a"]["packageId"]:
+        fails.append("take a exported again reused the first package")
+    differ = sorted(set(unpacked["a"]) ^ set(unpacked["again"])) + sorted(
+        p for p in unpacked["a"] if p in unpacked["again"] and unpacked["a"][p] != unpacked["again"][p])
+    if differ:
+        fails.append(f"take a exported again differs from the first export: {differ}")
+    else:
+        print(f"take a exported again (new package): same take, {len(unpacked['a'])} identical files")
     crossed = disagreements(drop["a"]["package"], unpacked["b"])
     if crossed:
         print(f"negative control: take a's file list against take b's ZIP disagrees ({len(crossed)}), e.g. {crossed[0]}")
