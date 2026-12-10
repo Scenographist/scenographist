@@ -6,9 +6,23 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 
 | Source | Test |
 | --- | --- |
-| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298) |
+| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298): both tests, including archive, file-link and readiness egress |
 | Power point stored as installation + notes | `worker/test/experience-power-point.test.ts` (#293, merged) |
 | World placement | `worker/test/world-export-placement.test.ts` (#268, merged), probed with scale 1.7, ground −0.42 m and yaw 30° |
+
+## Using the files as they ship today
+
+This is the convention the current files follow. It holds until the owner picks one of the options below.
+
+- **Units.** Every length is in metres, with Y up and X/Z the plan. Headers carry their unit: `(m)`, `(m2)`, `(s)`, `(deg)`, `(W)`. The package readiness report states the same units for each file:
+  - `experience/visitor-route.csv`: metres, square metres and seconds;
+  - `experience/graphics-schedule.csv`: metres and degrees;
+  - `experience/power-av-schedule.csv`: metres and watts.
+
+  The bytes are identical whether they come from the ZIP (`/api/exports/:id/archive`), from a single file link (`/api/exports/:id/files/<path>`) or from storage. Switching the scene's display units to feet and inches changes only the drawings: the CSVs stay in metres, as `experience-power-point.test.ts` checks.
+- **`Y (m)` is the centre of the object's box, not its bottom.** Bottom = `Y (m)` − `Height (m)` / 2, and top = `Y (m)` + `Height (m)` / 2. The graphics schedule has a `Height (m)` column. The Power/AV schedule has none, so for a device take its height from the scene. Example: the graphic reads `Y 1.2` and `Height 2.4`, so its bottom is at 0 m (it stands on the floor) and its top is at 2.4 m.
+- **An empty `Rated power (W)` with `Power evidence` `missing` means nobody has supplied a rating.** It does not mean 0 W, and it is not a measurement. Such a row adds no watts to the indicative load (it is counted as an unknown item instead), and `Unresolved questions` says what to supply. For a power point stored as `installation` + notes, the supply (amps, volts, phases) is only the free text in `Notes`. No column carries it, and nothing checks it against the load. Read it as an owner note, not a rated capacity.
+- **A raw World export has no placement transform.** `previs/world/<id>.ply` is the scan exactly as captured: not rescaled, not rotated and not grounded. The scale, ground offset and yaw set in Studio are written to no file, and the engine manifest does not list the world at all. To line the scan up with `scene.usda`, re-apply those values by hand from the Studio settings.
 
 ## 1. Schedule `Y (m)`: what the number means isn't shown
 

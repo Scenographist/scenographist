@@ -114,6 +114,29 @@ function changed(a: Row[], b: Row[], key: string, ignore: string[] = ["Source"])
   return out;
 }
 
+/** Entries of a store-only ZIP, read from its central directory (no Scenographist code). */
+function unzip(zip: Uint8Array): Map<string, Uint8Array> {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  let eocd = zip.length - 22;
+  while (eocd >= 0 && view.getUint32(eocd, true) !== 0x06054b50) eocd--;
+  if (eocd < 0) throw new Error("No end of central directory: the archive is incomplete");
+  const count = view.getUint16(eocd + 10, true);
+  let p = view.getUint32(eocd + 16, true);
+  const out = new Map<string, Uint8Array>();
+  for (let i = 0; i < count; i++) {
+    if (view.getUint32(p, true) !== 0x02014b50) throw new Error("Bad central directory entry");
+    if (view.getUint16(p + 10, true) !== 0) throw new Error("Not a stored entry");
+    const size = view.getUint32(p + 20, true);
+    const nameLength = view.getUint16(p + 28, true), extra = view.getUint16(p + 30, true), comment = view.getUint16(p + 32, true);
+    const local = view.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(zip.subarray(p + 46, p + 46 + nameLength));
+    const dataStart = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    out.set(name, zip.slice(dataStart, dataStart + size));
+    p += 46 + nameLength + extra + comment;
+  }
+  return out;
+}
+
 describe("three rooms: route, graphics and Power/AV schedules together (#140, #47)", () => {
   it("agree on rooms and source, hold the frozen take against a changed draft, and join to it by stable ids", async () => {
     const frozen = scene;
@@ -206,5 +229,43 @@ describe("three rooms: route, graphics and Power/AV schedules together (#140, #4
     // Rooms still agree across the draft's files.
     const draftRooms = new Map(d.route.map((x) => [x["Zone ID"], x.Zone]));
     for (const x of [...d.graphics, ...d.av]) expect(x.Zone).toBe(draftRooms.get(x["Zone ID"]));
+  });
+
+  it("reaches the installer unchanged through the archive, each file link and readiness, in the units the packet states", async () => {
+    const takeRes = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Install pass" }));
+    expect(takeRes.status).toBe(201);
+    const take = (await takeRes.json()) as { id: string };
+    const id = await exportPack({ takeId: take.id });
+    const files = await stored(id);
+    // Normal egress: the raw archive URL and each per-file link carry the stored bytes.
+    const zipRes = await requestAs(user, `/api/exports/${id}/archive`);
+    expect(zipRes.status).toBe(200);
+    const zip = unzip(new Uint8Array(await zipRes.arrayBuffer()));
+    for (const [k, path] of Object.entries(FILES) as [keyof typeof FILES, string][]) {
+      expect(zip.get(path), path).toEqual(files[k]);
+      const link = await requestAs(user, `/api/exports/${id}/files/${path}`);
+      expect(link.status, path).toBe(200);
+      expect(new Uint8Array(await link.arrayBuffer()), path).toEqual(files[k]);
+    }
+    // Readiness names the same units the headers write, per file.
+    const r = (await (await requestAs(user, `/api/exports/${id}/readiness`)).json()) as PackageReadiness;
+    expect(r.units.display).toBe("metric");
+    const units = Object.fromEntries(r.files.map((f) => [f.path, f.units]));
+    expect(units).toMatchObject({
+      [FILES.route]: "metres, square metres and seconds",
+      [FILES.graphics]: "metres and degrees",
+      [FILES.av]: "metres and watts",
+    });
+    const suffixes = (header: string[]) => [...new Set(header.flatMap((h) => h.match(/\((m|m2|s|deg|W)\)$/)?.[1] ?? []))].sort();
+    expect(suffixes(ROUTE_HEADER)).toEqual(["m", "m2", "s"]);
+    expect(suffixes(GRAPHICS_HEADER)).toEqual(["deg", "m"]);
+    expect(suffixes(POWER_AV_HEADER)).toEqual(["W", "m"]);
+    // The packet's usage note: Y (m) is the box centre, so bottom = Y - Height/2.
+    const p = read(files);
+    const graphic = p.graphics.find((x) => x["Surface ID"] === "e-graphic")!;
+    expect([graphic["Y (m)"], graphic["Height (m)"], Number(graphic["Y (m)"]) - Number(graphic["Height (m)"]) / 2]).toEqual(["1.2", "2.4", 0]);
+    expect(p.av.map((x) => [x["Device ID"], x["Y (m)"], x["Rated power (W)"], x["Power evidence"]])).toEqual([
+      ["e-screen", "1", "", "missing"], ["e-speaker", "0.5", "", "missing"], ["e-stand", "0.5", "", "missing"],
+    ]);
   });
 });
