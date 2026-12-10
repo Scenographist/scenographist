@@ -114,15 +114,30 @@ deployed telemetry freshness and physical assistive technology.
 
 ## Staging check (owner-approved operator)
 
-`admin-staging-dryrun.spec.ts` runs these steps locally with no mocked route and
-attaches the evidence fields as JSON. On staging, an approved operator records
-the same fields by hand. Use synthetic or non-customer records only; record
-user ids, never email addresses, tokens or screenshots of private data.
+**Where.** The repository has no separate staging environment: the supported
+non-production target is the persistent **preview** Worker (`[env.preview]` in
+`wrangler.toml`). On 10 December 2026 it is not provisioned: placeholder
+account id, empty `PUBLIC_ORIGIN`, no route. Its origin comes only from the
+owner-approved steps in [deployment.md](deployment.md#preview-deployment)
+(preflight, deploy, `npm run smoke:deployment -- https://OWNER_APPROVED_PREVIEW_ORIGIN production`).
+The first operator is created and checked with independent sessions as in
+[super-admin.md](super-admin.md#bootstrap-the-first-operator). Run this check
+only after both, on that origin.
 
-Roles: **A** an account with an active #126 grant, signed in with Google;
-**B** an ordinary signed-in account with no grant. Fields per step: date/time
-(UTC), build or commit shown by the deployment, role, address, `/api/admin/*`
-method and status (DevTools Network), what is shown, where keyboard focus is.
+`admin-staging-dryrun.spec.ts` runs these steps locally with no mocked route and
+attaches the evidence fields as JSON. On preview, an approved operator records
+the same fields by hand. Use synthetic or non-customer records only.
+
+Roles (record roles, never identities): **A** an account with an active #126
+grant, signed in with Google; **B** an ordinary account signed in with no
+grant. Fields per step: date/time (UTC), deployed Worker version or commit,
+role, address, `/api/admin/*` method and status (DevTools Network), what is
+shown, where keyboard focus is, axe violation count where run.
+
+Sanitized evidence: user ids and correlation ids as shown by the console, the
+count line, method/status pairs and axe counts. Do not export a HAR or copy
+request headers (they carry the session cookie); do not record email
+addresses, tokens or screenshots of non-synthetic records.
 
 | # | Role | Action | Expected |
 | --- | --- | --- | --- |
@@ -137,6 +152,13 @@ method and status (DevTools Network), what is shown, where keyboard focus is.
 
 Stop and report if any figure appears in an unavailable section, if B sees any
 record, or if a request other than GET is sent.
+
+| Evidence | Local synthetic (this repository) | Preview, owner-approved operator |
+| --- | --- | --- |
+| #126 gate, #128 contract, UI states, keyboard, axe at 1440/390 | yes: local Worker/D1, seeded sessions, fixture responses | repeat steps 1–7 |
+| Real Google OAuth sign-in and grant bound to that subject | no: sessions are seeded rows | yes |
+| Deployed telemetry freshness and real recent errors | no: seeded `request_errors`, fixture sections | yes |
+| Physical assistive technology, real devices | no | owner or device session |
 
 ## Reproduction
 
