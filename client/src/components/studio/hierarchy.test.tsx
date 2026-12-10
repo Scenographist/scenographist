@@ -294,3 +294,47 @@ it("separates object and state words in the DOM as well as visually", () => {
     expect(button.textContent?.replace(/\s+/g, " ").trim()).toBe(name.replace(" · ", " "));
   }
 });
+
+it("keeps one separator, a matching name and the focused row through names and status changes", () => {
+  // Punctuation, a blank fallback, a name containing a status word and a
+  // right-to-left name with a numeric suffix.
+  const names = { bar: "Bar counter.", table: " ", stool: "failed stool", lamp: "طاولة 2" };
+  const objects = Object.entries(names).map(([id, name]) => ({ ...object(id, null), name }));
+  const props = { selected: ["stool"], onSelect: vi.fn(), onEdit: vi.fn(), disabled: false, mode: "Dress" as const };
+  const rows = () => objects.map((o) => document.querySelector<HTMLElement>(`[data-object-row="${o.id}"]`)!);
+  // Visible words must be the accessible name, with exactly one " · " turned into one space.
+  const expectRows = (labels: string[]) => {
+    expect(rows().map((r) => r.getAttribute("aria-label"))).toEqual(labels);
+    for (const row of rows()) {
+      const label = row.getAttribute("aria-label")!;
+      expect(label.split(" · ").length).toBeLessThanOrEqual(2);
+      expect(row.textContent).toBe(label.replace(" · ", " "));
+    }
+  };
+  const view = (jobs: ReturnType<typeof job>[], renamed = objects) =>
+    <Outliner {...props} scene={{ ...dressScene, objects: renamed }} jobs={jobs} />;
+  const running = ["bar", "table", "stool", "lamp"].map((id) => job(`r-${id}`, id, { status: "running", progress: 40 }));
+  const { rerender } = render(view(running));
+  expectRows(["Bar counter. · generating 40%", "Unnamed box · generating 40%", "failed stool · generating 40%", "طاولة 2 · generating 40%"]);
+  const stool = screen.getByRole("button", { name: "failed stool · generating 40%" });
+  stool.focus();
+
+  const failed = ["bar", "table", "stool", "lamp"].map((id) => job(`f-${id}`, id, { status: "failed", error: "Fixture failure" }));
+  rerender(view(failed));
+  expectRows(["Bar counter. · failed", "Unnamed box · failed", "failed stool · failed", "طاولة 2 · failed"]);
+  // A status change re-labels the same row: focus and selection stay on it.
+  expect(document.activeElement).toBe(stool);
+  expect(stool.getAttribute("aria-pressed")).toBe("true");
+
+  rerender(view([]));
+  expectRows(["Bar counter.", "Unnamed box", "failed stool", "طاولة 2"]);
+  expect(document.activeElement).toBe(stool);
+
+  // An Inspector rename that is undone renders the original row again.
+  const renamed = objects.map((o) => (o.id === "stool" ? { ...o, name: "Stool renamed" } : o));
+  rerender(view(failed, renamed));
+  expectRows(["Bar counter. · failed", "Unnamed box · failed", "Stool renamed · failed", "طاولة 2 · failed"]);
+  rerender(view(failed));
+  expectRows(["Bar counter. · failed", "Unnamed box · failed", "failed stool · failed", "طاولة 2 · failed"]);
+  expect(document.activeElement).toBe(stool);
+});
