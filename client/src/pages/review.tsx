@@ -196,13 +196,35 @@ function ReviewView({
   const displayed = comparison.value?.data ?? data;
   const [journeyId, setJourneyId] = useState<string | null>(() => reviewStops(data.scene)[0]?.id ?? null);
   const [focusVersion, setFocusVersion] = useState(0);
-  const selectJourney = useCallback((id: string) => { setJourneyId(id);setStop(-1);setFocusVersion(v => v + 1); }, []);
+  // #138: the last stop chosen that exists in the source take. A comparison can
+  // select a stop only the revised take has; the comment form keeps naming this
+  // one meanwhile, and leaving the comparison returns the walkthrough to it.
+  const sourceStopIds = useMemo(() => new Set(reviewStops(data.scene).map(s => s.id)), [data.scene]);
+  const [sourceJourney, setSourceJourney] = useState(journeyId);
+  const selectJourney = useCallback((id: string) => {
+    setJourneyId(id);if (sourceStopIds.has(id)) setSourceJourney(id);setStop(-1);setFocusVersion(v => v + 1);
+  }, [sourceStopIds]);
   const displayedStops = useMemo(() => reviewStops(displayed.scene), [displayed.scene]);
   const selectedJourney = displayedStops.find(s => s.id === journeyId);
-  const returnToSource = () => {
-    comparison.clear();setStop(-1);setFocusVersion(v => v + 1);
-    requestAnimationFrame(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-review-stop]')).find(button => button.dataset.reviewStop === journeyId)?.focus());
-  };
+  const focusStopOnReturn = useRef(false);
+  const returnToSource = () => { focusStopOnReturn.current = true;comparison.clear(); };
+  const comparing = !!comparison.value, wasComparing = useRef(false);
+  useEffect(() => {
+    const ended = wasComparing.current && !comparing;
+    wasComparing.current = comparing;
+    if (!ended) return;
+    // Return, cancel or an in-place revoke of the compared link all land here.
+    const back = journeyId && sourceStopIds.has(journeyId) ? journeyId : sourceJourney;
+    if (back !== journeyId) setJourneyId(back);
+    setStop(-1);setFocusVersion(v => v + 1);
+    const explicit = focusStopOnReturn.current;focusStopOnReturn.current = false;
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      // The return control has unmounted; otherwise leave focus where the reviewer put it.
+      if (!explicit && at && at !== document.body) return;
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[data-review-stop]')).find(button => button.dataset.reviewStop === back)?.focus();
+    });
+  }, [comparing]); // only when a comparison ends
   const canComment = data.link.access === "comment";
   const [name, setName] = useState(() => localStorage.getItem("reviewer-name") ?? "");
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -479,7 +501,7 @@ function ReviewView({
       {canComment && (
         <StopComment
           stops={journeyStops}
-          selectedId={journeyId}
+          selectedId={sourceJourney}
           onSelect={selectJourney}
           disabled={needName}
           onPost={async (stopId, body) =>
