@@ -165,6 +165,17 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(attached.map((a) => a.versionId)).toEqual(["v:41", "v:42"]);
   });
 
+  it("an export that fails after metadata is a refused source_unavailable receipt; nothing is attached", async () => {
+    const drive = fakeDrive(folder()), { sink, attached } = fakeSink();
+    drive.client.exportFile = async () => { throw new Error("500 internalError"); };
+    const r = await run(drive, sink, fixture.files.selected.id);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.receipt).toMatchObject({ status: "refused", error: "source_unavailable", source: { versionId: "v:41" }, revision: null });
+    expect(r.reference).toBeNull();
+    expect(attached).toHaveLength(0);
+    expect(lastImport([r.receipt], fixture.files.selected.id)).toBeNull();
+  });
+
   it("uses a binary file's head revision as its version, and refuses unsupported or oversized files", async () => {
     const pdf: Stored = { id: fixture.files.selected.id, name: "Hall B plan.pdf", mimeType: "application/pdf", version: "3", headRevisionId: "0Bsynthetic", modifiedTime: "2026-12-08T10:00:00.000Z", size: "12", content: "%PDF-synthetic" };
     const { sink } = fakeSink();
