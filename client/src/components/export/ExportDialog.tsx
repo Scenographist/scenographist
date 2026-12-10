@@ -16,7 +16,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
-import { PackageReadinessPanel } from "./package-readiness";
+import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
   PACKS,
@@ -27,8 +27,14 @@ import {
   type PackOptions,
   type PackKind,
   type PackagePlan,
+  type PackageReadiness,
   type PackageStatus,
 } from "./types";
+
+/** A ZIP that cannot be whole because written files are no longer stored; retrying cannot help. */
+class ExpiredFilesError extends Error {}
+/** What the dialog can say about a ZIP once the browser has it: started, never finished. */
+type ZipStarted = { packageId: string; source: string };
 
 /** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
 export function progressLine(status: PackageStatus) {
@@ -135,16 +141,34 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
     // later storage or connection failures belong to the browser download.
     // Once metadata is accepted, the browser streams the
     // download itself rather than holding a package of up to 4 GiB in memory.
-    mutationFn: async () => {
-      const url = `/api/exports/${packageId}/archive`;
+    mutationFn: async (): Promise<ZipStarted> => {
+      const id = packageId!;
+      const url = `/api/exports/${id}/archive`;
       const res = await fetch(url, { method: "HEAD", credentials: "include" });
       if (!res.ok) throw new Error(await errorText(res));
+      // HEAD checks metadata only. Readiness checks that every written file is
+      // still stored, so an expired file is named here instead of surfacing as
+      // a truncated browser download. Without that check nothing starts.
+      let readiness: unknown;
+      try {
+        readiness = await queryClient.fetchQuery({ queryKey: ["/api/exports", id, "readiness"], staleTime: 0 });
+      } catch (error) {
+        throw new Error(`Could not confirm that every file of package ${id} is still stored (${(error as Error).message}). Nothing was downloaded; Retry ZIP checks again.`);
+      }
+      if (!isReadiness(readiness))
+        throw new Error(`Could not confirm that every file of package ${id} is still stored (the server did not return a readiness report). Nothing was downloaded; Retry ZIP checks again.`);
+      const expired = readiness.files.filter((f) => f.state === "expired").map((f) => f.path);
+      if (expired.length)
+        throw new ExpiredFilesError(
+          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package from the current scene.`,
+        );
       const a = document.createElement("a");
       a.href = url;
       a.download = "";
       document.body.appendChild(a);
       a.click();
       a.remove();
+      return { packageId: id, source: sourceLabel(readiness) };
     },
   });
 
@@ -371,6 +395,12 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     this pack and its options.
                   </p>
                 )}
+                {zip.isSuccess && (
+                  <p role="status" className="text-sm" data-testid="export-zip-started">
+                    Started the ZIP download of package {zip.data.packageId} ({zip.data.source}). Your browser shows
+                    whether it finishes; if it stops early, use Download ZIP again.
+                  </p>
+                )}
                 {zip.isError && (
                   <p role="alert" className="text-sm text-destructive" data-testid="export-zip-error">
                     Could not download the ZIP: {(zip.error as Error).message}
@@ -387,8 +417,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     </Button>
                   )}
                   {status.data?.status === "succeeded" && status.data.files.length > 0 && (
-                    <Button disabled={zip.isPending} onClick={() => zip.mutate()} data-testid="export-zip">
-                      {zip.isPending ? "Preparing ZIP…" : zip.isError ? "Retry ZIP" : "Download ZIP"}
+                    <Button disabled={zip.isPending || zip.error instanceof ExpiredFilesError} onClick={() => zip.mutate()} data-testid="export-zip">
+                      {zip.isPending ? "Preparing ZIP…" : zip.isError && !(zip.error instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
                   )}
                   {cancelled && (
