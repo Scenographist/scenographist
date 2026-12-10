@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { publicDiagnostics, writeDiagnostics } from "./e2e-diagnostics.mjs";
+import {
+  VERSION,
+  publicDiagnostics,
+  summaryLine,
+  writeDiagnostics,
+} from "./e2e-diagnostics.mjs";
 
 test("incomplete report metadata cannot masquerade as a zero-failure run", async () => {
   const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
@@ -20,7 +25,7 @@ test("incomplete report metadata cannot masquerade as a zero-failure run", async
     ]) {
       await writeFile(input, JSON.stringify(report));
       assert.deepEqual(await writeDiagnostics(input, output), {
-        version: 1,
+        version: VERSION,
         available: false,
         reason: "invalid-report",
       });
@@ -138,7 +143,7 @@ test("missing and truncated reports produce fixed diagnostics without leaking pa
       if (content !== null) await writeFile(input, content);
       await writeDiagnostics(input, output);
       assert.deepEqual(JSON.parse(await readFile(output, "utf8")), {
-        version: 1,
+        version: VERSION,
         available: false,
         reason: "missing-or-invalid-report",
       });
@@ -146,4 +151,162 @@ test("missing and truncated reports produce fixed diagnostics without leaking pa
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+const passingReport = (overrides = {}) => ({
+  config: { shard: { current: 2, total: 2 } },
+  stats: {
+    duration: 61_234.5,
+    expected: 2,
+    unexpected: 0,
+    flaky: 1,
+    skipped: 1,
+  },
+  suites: [
+    {
+      title: "PRIVATE_TITLE",
+      specs: [
+        {
+          file: "a.spec.ts",
+          line: 3,
+          column: 1,
+          title: "PRIVATE_TITLE",
+          tests: [
+            { results: [{ status: "passed", duration: 1000.4 }] },
+            {
+              results: [
+                { status: "failed", retry: 0, duration: 500 },
+                { status: "passed", retry: 1, duration: 700 },
+              ],
+            },
+          ],
+        },
+      ],
+      suites: [
+        {
+          specs: [
+            {
+              file: "b.spec.ts",
+              line: 9,
+              column: 3,
+              tests: [{ results: [{ status: "skipped", duration: 0 }] }],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  ...overrides,
+});
+
+test("scalar durations, counts, skips and shard identity are reported for baselines", () => {
+  const summary = publicDiagnostics(passingReport());
+  assert.equal(summary.version, VERSION);
+  assert.deepEqual(summary.shard, { current: 2, total: 2 });
+  assert.equal(summary.durationMs, 61_235);
+  assert.deepEqual(summary.counts, {
+    tests: 3,
+    results: 4,
+    retries: 1,
+    passed: 2,
+    failed: 0,
+    timedOut: 0,
+    skipped: 1,
+    interrupted: 0,
+    unknown: 0,
+  });
+  assert.deepEqual(summary.files, [
+    { file: "a.spec.ts", tests: 2, skipped: 0, durationMs: 2200 },
+    { file: "b.spec.ts", tests: 1, skipped: 1, durationMs: 0 },
+  ]);
+  // The retried failure is still listed by location only.
+  assert.deepEqual(summary.failures, [
+    {
+      file: "a.spec.ts",
+      line: 3,
+      column: 1,
+      status: "failed",
+      retry: 0,
+      errorCount: 0,
+    },
+  ]);
+  assert.equal(JSON.stringify(summary).includes("PRIVATE"), false);
+  assert.equal(
+    summaryLine("studio-e2e 2/2", summary),
+    "| studio-e2e 2/2 | 3 | 2 | 1 | 0 | 1 | 1.0 min |\n",
+  );
+});
+
+test("absent diagnostics never read as a successful zero", async () => {
+  // A real run with zero tests is available and reports measured zeros.
+  const empty = publicDiagnostics({
+    stats: { duration: 0, expected: 0, unexpected: 0, flaky: 0, skipped: 0 },
+    suites: [],
+  });
+  assert.equal(empty.available, true);
+  assert.equal(empty.durationMs, 0);
+  assert.equal(empty.counts.tests, 0);
+  assert.equal(
+    summaryLine("experience", empty),
+    "| experience | 0 | 0 | 0 | 0 | 0 | 0.0 min |\n",
+  );
+  // Missing duration, shard or unrun tests stay null/uncounted, not zero.
+  const partial = publicDiagnostics(
+    passingReport({
+      config: { shard: { current: 3, total: 2 } },
+      stats: { expected: 0, unexpected: 0, flaky: 0, skipped: 0 },
+      suites: [{ specs: [{ file: "c.spec.ts", tests: [{ results: [] }] }] }],
+    }),
+  );
+  assert.equal(partial.durationMs, null);
+  assert.equal(partial.shard, null);
+  assert.equal(partial.counts.tests, 1);
+  assert.equal(partial.counts.results, 0);
+  assert.equal(partial.counts.passed + partial.counts.unknown, 0);
+  assert.match(summaryLine("x", partial), /\| n\/a \|$/m);
+  // A missing report is unavailable, with the reason and no numbers at all.
+  const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
+  try {
+    const summary = await writeDiagnostics(
+      join(dir, "absent.json"),
+      join(dir, "out.json"),
+    );
+    assert.equal(summary.available, false);
+    assert.equal("counts" in summary || "durationMs" in summary, false);
+    assert.equal(
+      summaryLine("experience", summary),
+      "| experience | diagnostics unavailable (missing-or-invalid-report) | | | | | |\n",
+    );
+    assert.equal(
+      summaryLine("<img src=x>", { available: false, reason: "<b>" }),
+      "| browser suite | diagnostics unavailable (unknown) | | | | | |\n",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("unsafe durations and file names cannot enter per-file baselines", () => {
+  const summary = publicDiagnostics({
+    stats: { duration: Infinity },
+    suites: [
+      {
+        specs: [
+          {
+            file: "/Users/private/secret.spec.ts",
+            tests: [{ results: [{ status: "passed", duration: -5 }] }],
+          },
+          {
+            file: "ok.spec.ts",
+            tests: [{ results: [{ status: "passed", duration: "9" }] }],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(summary.durationMs, null);
+  assert.deepEqual(summary.files, [
+    { file: "ok.spec.ts", tests: 1, skipped: 0, durationMs: 0 },
+    { file: "unknown-test", tests: 1, skipped: 0, durationMs: 0 },
+  ]);
 });
