@@ -480,7 +480,7 @@ Each row cites tests on main at `1d0bc38`. #299, #300, #305 and #306 have since 
 - `breakdown-confirm-integrity.test.ts`: a lost acknowledgement and a concurrent confirm both return the one scene with the same object ids.
 - `breakdown-runs.test.ts`: an interrupted confirmation rolls back to draft when no objects were written, and finishes when they were.
 - A deleted scene is not rebuilt. Confirming again returns 409 "…It is not rebuilt; start a new breakdown from the brief."
-- **A draft changed in another tab.** `PATCH /api/breakdowns/:id` and `POST /api/breakdowns/:id/confirm` take an optional `expectedUpdatedAt`: the draft's `updatedAt` as the client reviewed it. If the draft has changed since, both answer 409 with `details {reason: "draft_changed", breakdownId, updatedAt}` and write nothing. After a reload, the current draft confirms once.
+- **A draft changed in another tab.** `PATCH /api/breakdowns/:id` and `POST /api/breakdowns/:id/confirm` take an optional `expectedUpdatedAt`: the draft's `updatedAt` as the client reviewed it. If the draft has changed since, both answer 409 with `details {reason: "draft_changed", breakdownId, updatedAt}` and write nothing. After a reload, the current draft confirms once. An edit that leaves rows and header as they are writes nothing and keeps `updatedAt`, whatever stamp it carries: a save of an unchanged draft does not void another tab's review, and a resent edit that already landed returns the draft instead of 409. Every edit that changes something gets a strictly later `updatedAt`.
   - A retry after a lost acknowledgement still opens its one scene.
   - Each edit's `updatedAt` is strictly later than the last.
   - Clients that send no stamp behave as before.
