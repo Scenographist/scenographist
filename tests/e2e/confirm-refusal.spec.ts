@@ -142,21 +142,25 @@ test('closing the sheet after a refusal and opening another project shows no sta
   await expect(page.getByRole('alert').filter({ hasText: 'Synthetic outage' })).toHaveCount(0);
 });
 
-// Handoff to S04 (route owner, worker/routes/breakdown.ts): PATCH and confirm
-// compare against the row they just read, not the rows the sheet reviewed, so
-// a sheet whose summary is stale confirms another session's rows without the
-// "reload and retry" refusal. Marked test.fail() until S04 decides the
-// contract; then it passes or is rewritten to the chosen behaviour.
-test.fail('a stale sheet does not confirm rows another session changed after it was reviewed (S04 handoff)', async ({ page, context }) => {
+// #6: a stale sheet confirms only the rows it reviewed. The sheet sends the
+// draft's updatedAt with its saves and its confirm; the route (#338) answers
+// 409 draft_changed and writes nothing when another session edited the rows
+// since. The refusal reads plainly and focus stays on Draft blockout.
+test('a stale sheet does not confirm rows another session changed after it was reviewed', async ({ page, context }) => {
   test.setTimeout(120_000);
-  const { breakdownId, draft } = await atConfirm(page, context, 'confirm-stale-rows');
+  const { project, breakdownId, draft } = await atConfirm(page, context, 'confirm-stale-rows');
   const reviewed = await page.getByTestId('confirm-type-counts').textContent();
   const stored = await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() as { rows: Record<string, unknown>[]; header: unknown };
   const rows = stored.rows.map(({ source, assumed, ...row }) => ({ ...row, quantity: 9 }));
   expect((await context.request.patch(`/api/breakdowns/${breakdownId}`, { data: { rows, header: stored.header } })).ok()).toBe(true);
   await expect(page.getByTestId('confirm-type-counts')).toHaveText(reviewed!); // the sheet still shows what was reviewed
-  await draft.click();
-  // Today a scene is built from the other session's quantity-9 rows; expected
-  // is a refusal naming the change.
-  await expect(page.getByRole('alert').filter({ hasText: /changed/i })).toBeVisible({ timeout: 10_000 });
+  await draft.focus();
+  await page.keyboard.press('Enter');
+  const alert = page.getByRole('alert').filter({ hasText: /changed/i });
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  await expect(alert).not.toContainText('409');
+  await expect(alert).not.toContainText('draft_changed');
+  await expect(draft).toBeFocused();
+  expect(await scenesOf(context, project.id)).toEqual([]);
+  expect(await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()).toMatchObject({ status: 'draft' });
 });
