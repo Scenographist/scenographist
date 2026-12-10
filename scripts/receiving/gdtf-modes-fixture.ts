@@ -6,7 +6,13 @@
  * "Show 3ch" (1.510). A second wash, "Studio 1ch" at 2.512, shares the 36-degree
  * wash profile with "Generic 1ch" (2.1). The writer sorts mode names, so each
  * second mode is not its profile's first mode: a receiver that falls back to the
- * first mode shows it by name.
+ * first mode shows it by name. The same rig is also written nested (the
+ * default, mvrHierarchy "nested").
+ *
+ * Ordinary input: each of the five rigs, nested and flat, with every fixture's
+ * mode set to the Stage lens default for its type ("1ch", "3ch" for a moving
+ * head; fixtureDefaults in client/src/components/lens/stage.tsx), as
+ * <id>-appdefault.mvr and <id>-appdefault-flat.mvr.
  * Usage: npx tsx scripts/receiving/gdtf-modes-fixture.ts <out dir>
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -34,7 +40,17 @@ wash.name = "concert wash 4";
 wash.position = { ...wash.position, x: 7 };
 Object.assign(wash.params, { mode: "Studio 1ch", channel: 4, universe: 2, address: 512, offset: 7 });
 scene.objects.push(wash);
-const flat = sceneSchema.parse({ ...scene, objects: scene.objects.map((o) => ({ ...o, parentId: null })) });
-writeFileSync(join(out, "multimode-flat.mvr"), rigMvr(flat, { hierarchy: "flat" }));
-writeFileSync(join(out, "multimode-flat.scene.json"), JSON.stringify(flat));
-console.log(`multimode-flat.mvr written to ${out}`);
+const multimode = sceneSchema.parse(scene);
+writeFileSync(join(out, "multimode-flat.mvr"), rigMvr(multimode, { hierarchy: "flat" }));
+writeFileSync(join(out, "multimode-nested.mvr"), rigMvr(multimode));
+
+// The Stage lens's default mode per type (client/src/components/lens/stage.tsx).
+const appDefault: Record<string, string> = { profile: "1ch", fresnel: "1ch", wash: "1ch", "moving head": "3ch" };
+for (const rig of rigs) {
+  const s = structuredClone(rig.scene) as { objects: Array<Record<string, any>> };
+  for (const o of s.objects) if (o.kind === "fixture") o.params.mode = appDefault[o.params.type];
+  const parsed = sceneSchema.parse(s);
+  writeFileSync(join(out, `${rig.id}-appdefault.mvr`), rigMvr(parsed));
+  writeFileSync(join(out, `${rig.id}-appdefault-flat.mvr`), rigMvr(parsed, { hierarchy: "flat" }));
+}
+console.log(`multimode and ${rigs.length} app-default rigs (nested and flat) written to ${out}`);

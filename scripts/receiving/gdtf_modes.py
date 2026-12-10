@@ -12,7 +12,10 @@
       For each <name>.mvr in <dir> with a receiver readback <name>.json
       (blenderdmx_modes.py), compares the archive (MVR XML and the GDTF's
       DMXMode, read with ElementTree), the parser (pygdtf) and the receiver.
-      Exit 1 if an expectation below does not hold.
+      multimode-flat and the probes have the fixed expectations in EXPECT.
+      Every other archive (multimode-nested, <rig>-appdefault[-flat]) must
+      return the mode it declares, the type's single layout (LAYOUT) and its
+      own patch. Exit 1 if an expectation does not hold.
 """
 import io
 import json
@@ -84,6 +87,14 @@ def archive_rows(mvr: Path) -> list[dict]:
     return rows
 
 
+# The writer's single layout per type (modeChannels in shared/export/mvr.ts).
+LAYOUT = {"Generic_Moving_Head": ["Dimmer", "Pan", "Tilt"]}
+
+
+def layout(profile: str) -> list[str]:
+    return next((v for k, v in LAYOUT.items() if k in profile), ["Dimmer"])
+
+
 # What each archive must show. None: the mode is not in the profile.
 EXPECT = {
     "multimode-flat": {
@@ -108,13 +119,33 @@ EXPECT = {
 }
 
 
+EXPECT["multimode-nested"] = EXPECT["multimode-flat"]
+APP_DEFAULT = {"profile": "1ch", "fresnel": "1ch", "wash": "1ch", "moving head": "3ch"}
+
+
+def app_default_expect(name: str) -> dict:
+    """<rig>-appdefault[-flat]: the Stage default mode, the type's layout, the rig's patch."""
+    rig_id = name.removesuffix("-flat").removesuffix("-appdefault")
+    rigs = json.loads((Path(__file__).resolve().parents[2] / "tests/fixtures/mvr/rigs.json").read_text())
+    rig = next(r for r in rigs if r["id"] == rig_id)
+    out = {}
+    for o in rig["scene"]["objects"]:
+        if o["kind"] == "fixture":
+            p = o["params"]
+            channels = LAYOUT["Generic_Moving_Head"] if p["type"] == "moving head" else ["Dimmer"]
+            out[o["name"]] = (APP_DEFAULT[p["type"]], channels, f"{p['universe']}.{p['address']}")
+    return out
+
+
 def check(d: Path, out: Path) -> int:
     result, fails = {"parser": f"pygdtf {metadata.version('pygdtf')}", "archives": {}}, []
-    for name, expect in EXPECT.items():
+    names = list(EXPECT) + sorted(p.stem for p in d.glob("*.mvr") if p.stem not in EXPECT)
+    for name in names:
         mvr, rb = d / f"{name}.mvr", d / f"{name}.json"
         received = json.loads(rb.read_text())
         result.setdefault("receiver", {k: received.get(k) for k in ("tool", "toolVersion", "blender", "blenderBuildHash", "importer")})
         by_uuid = {f["uuid"].upper(): f for f in received["fixtures"]}
+        expect = EXPECT.get(name) or app_default_expect(name)
         rows = []
         for a in archive_rows(mvr):
             r = by_uuid.get(a["uuid"], {})
@@ -127,9 +158,12 @@ def check(d: Path, out: Path) -> int:
                 "footprint": r.get("footprint"),
             }
             mode, channels, at = expect[a["name"]]
+            absent = name == "probe-unknown" and a["name"] == "concert moving head 2"
+            # Writer archives carry the type's single layout, and every fixture's mode is in its profile.
+            ok_layout = name.startswith("probe-") or a["archiveChannels"] == layout(a["profile"])
             ok = (got["mode"], got["channels"], got["patch"], got["profile"]) == (mode, channels, at, a["profile"]) \
-                and got["footprint"] == len(channels) and a["patch"] == at
-            if name != "probe-unknown" or a["name"] != "concert moving head 2":
+                and got["footprint"] == len(channels) and a["patch"] == at and (a["mode"] in a["profileModes"]) != absent and ok_layout
+            if not absent:
                 ok = ok and a["archiveChannels"] == channels and a["parserChannels"] == channels
             else:
                 ok = ok and a["archiveChannels"] is None and a["parserChannels"] is None

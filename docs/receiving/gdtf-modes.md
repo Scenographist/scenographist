@@ -1,52 +1,119 @@
-# GDTF modes: current contract and receiver compatibility (#144/#148)
+# Lighting modes in MVR/GDTF, and BlenderDMX 2.3.2 (#144/#148)
 
-Record: [`2026-12-10-gdtf-modes.json`](2026-12-10-gdtf-modes.json). Reproduce:
+An operator's note: what the Stage lens writes for a fixture's mode, what
+BlenderDMX 2.3.2 does with it, and how to spot a silent mode fallback.
+
+Record: [`2026-12-10-gdtf-modes.json`](2026-12-10-gdtf-modes.json) (46 of 46
+rows, 14 archives). Reproduce:
 `bash scripts/receiving/run_gdtf_modes.sh <out>`. It needs `bpy==5.3.1` and
-pygdtf from `scripts/mvr/requirements.txt`; BlenderDMX v2.3.2 is
-commit-checked and installed under `<out>`.
+pygdtf from `scripts/mvr/requirements.txt`. BlenderDMX v2.3.2 is
+commit-checked (`0928495a`) and installed under `<out>`. Only its MVR file
+import runs; no DMX, Art-Net or network output is enabled.
 
-## The writer's contract today
+## What Scenographist supports (the app)
 
-- **A fixture's mode is a label.** The Stage inspector's **Mode** field is free
-  text (`client/src/components/lens/stage.tsx`). The defaults are `1ch`, and
-  `3ch` for a moving head.
-- **Its channels come from the fixture type, never from the mode.**
-  `modeChannels(type)` in `shared/export/mvr.ts` gives Dimmer for profile,
-  fresnel and wash, and Dimmer, Pan, Tilt for a moving head. The address
-  checks use the same count: `patchProblems`, and `rigMvr`'s validation.
-- **One GDTF file is written per type and beam angle.** It lists every mode
-  name that the rig's fixtures of that type and angle use, sorted. Every one of
-  those modes has the same channels.
+**One channel layout per fixture type.** The **Mode** field in the Stage
+inspector is a name only: you can type any name. The channels come from the
+type, not the mode:
 
-So two fixtures sharing a profile can name different modes, but those modes
-cannot differ in channel order or footprint.
+| Type | Default mode name | Channels, in order | Footprint |
+| --- | --- | --- | --- |
+| Profile, Fresnel, Wash | `1ch` | Dimmer | 1 |
+| Moving head | `3ch` | Dimmer, Pan, Tilt | 3 |
 
-## Compatibility matrix
+- **Profile files.** The MVR carries one generic GDTF per type and beam angle,
+  named `Scenographist@Generic_<Type>_<angle>deg.gdtf`.
+- **Modes in a profile.** Each profile lists every mode name its fixtures use,
+  sorted, and all of them have the layout above. So fixtures sharing a
+  profile can carry different mode names, but **not** different channel
+  orders or footprints.
+- **Patch checks.** The Stage lens's patch warnings and the MVR writer use the
+  same footprint.
 
-Columns:
-- **Writer:** whether the writer can produce the case.
-- **Archive:** what the MVR and its GDTF say.
-- **Parser:** pygdtf 1.4.5.
-- **Receiver:** BlenderDMX 2.3.2 on Blender 5.3.1, a local MVR file import.
+Code: `modeChannels` and `gdtfDescription` in `shared/export/mvr.ts`;
+`fixtureDefaults` in `client/src/components/lens/stage.tsx`.
 
-| Case | Writer | Archive | Parser | Receiver | Status |
+## What was tested
+
+Profiles and layouts as written, with BlenderDMX 2.3.2 on Blender 5.3.1
+(`6dba84d904e6`):
+
+| Archive (writer output) | Hierarchy | Profiles | Modes | Patch | Result |
 | --- | --- | --- | --- | --- | --- |
-| One mode per profile (the five #144 rigs) | Yes | Mode and channels per fixture | Same | Same profile, mode, channels and patch: the [9 December record](2026-12-09-blenderdmx.json), 15/15 rows, nested and flat. 9 fixtures' channels checked on 9 December (#144 comment) | Round-trips |
-| Two mode names in one profile, same channels | Yes: two fixtures of one type and angle with different **Mode** text | Both `DMXMode`s; each fixture names its own | Same | Each fixture keeps its own mode, including the second (non-first) one: `Show 3ch` at 1.510 (3 channels) and `Studio 1ch` at 2.512 (1 channel) | Round-trips today. Not a support label |
-| Two modes in one profile with different order or footprint | **No.** Channels come from the type | Hand-edited probe only: `Show 3ch` = Pan, Tilt | Pan, Tilt | Loads Pan, Tilt, a 2-channel footprint at 1.510, while `Generic 3ch` stays Dimmer, Pan, Tilt (3) | Writer cannot produce it. The receiver would honour it |
-| Fixture names a mode its profile lacks | No: the profile is built from the fixtures' own modes | Hand-edited probe: `Absent 3ch` | Mode not found | **Silently substitutes the profile's first mode** (`Generic 3ch`), with the same patch | Only the mode name shows it. The record's DMX mode row would flag it |
+| Five #144 rigs, app default modes (`<rig>-appdefault`) | nested (default) and flat | Nine: `Generic_Moving_Head` 18°, 26°, 36°; `Generic_Profile`, `Generic_Wash`, `Generic_Fresnel` at 26° and 36° | `1ch` (Dimmer), `3ch` (Dimmer, Pan, Tilt) | 1.1, 1.510 (3 ch to 512), 2.1 | 30 of 30 fixtures: same profile, mode, channels and patch |
+| Same five rigs, `Generic 1ch`/`Generic 3ch` | nested and flat | as above | as above | as above | 15 of 15 identity rows per hierarchy ([9 December record](2026-12-09-blenderdmx.json)); not rerun |
+| Concert rig, two modes per profile (`multimode`) | nested and flat | `Generic_Moving_Head_18deg` with `Generic 3ch` and `Show 3ch`; `Generic_Wash_36deg` with `Generic 1ch` and `Studio 1ch` | Same layout in both modes of each profile | 1.1, 1.510, 2.1, 2.512 | 8 of 8: each fixture keeps its own mode, including the second mode in each profile |
 
-The probes in rows 3 and 4 are **hand-edited copies** of the writer's archive
-(`gdtf_modes.py probes`). They are receiver evidence only, not writer output.
+**What these show.** For the app's current contract, the receiver keeps:
+- the declared mode;
+- the type's channels, in order;
+- the footprint;
+- the patch.
 
-## Owner decisions this leaves
+This holds nested and flat. The nested or flat default is not decided here.
 
-1. **Keep the single-layout contract** (the mode is a label; the channels
-   follow the type) and state it where the export and the receiver support
-   labels are described. **Or** make per-mode channel layouts a writer
-   feature: that changes the fixture schema, the GDTF writer and the patch
-   checks. That is a feature, not a fix: no writer defect was found.
-2. **Whether "several modes in one profile" becomes a receiver support
-   label.** Row 2 round-trips today.
+## What the receiver does beyond that (receiver behaviour, not app support)
 
-The nested or flat default and the receiver labels stay with the owner.
+Two **hand-edited** copies of the multimode archive, written by
+`gdtf_modes.py probes`. The writer cannot produce either.
+
+| Probe | In the file | BlenderDMX 2.3.2 shows |
+| --- | --- | --- |
+| Per-mode layout | `Show 3ch` = Pan, Tilt (2 channels) | `Show 3ch`, Pan, Tilt, 2 channels at 1.510. `Generic 3ch` stays Dimmer, Pan, Tilt |
+| Unknown mode | Moving head 2 names `Absent 3ch` | **`Generic 3ch`** (the profile's first mode), 3 channels at 1.510. No warning |
+
+**Per-mode layouts.** BlenderDMX would honour them if the app wrote them.
+Whether the app should is an owner decision: it is a schema and writer
+feature, not a fix.
+
+## How to spot a silent fallback
+
+BlenderDMX 2.3.2 substitutes without a warning in two cases:
+
+| Cause | What BlenderDMX shows |
+| --- | --- |
+| A mode name the profile does not have (above) | The profile's **first** mode, in sorted order |
+| A profile missing from the archive, or one it cannot read | Its own `BlenderDMX@RysyParLED@version7.gdtf` profile, and that profile's first mode |
+
+Code: `fixture.py`, lines 680–695, and `mvr.py`, about lines 966–1075, in
+2.3.2.
+
+**Check, per fixture.** Compare what BlenderDMX shows with the fixture's
+**Mode** and type in the Stage inspector:
+- the **mode name** is the same;
+- the **profile** is `Scenographist > Generic_<Type>`, not RysyParLED;
+- the **channel count** is 1, or 3 for a moving head.
+
+A different mode name, or a RysyParLED profile, means BlenderDMX substituted.
+The patch alone will not show it: the address is kept.
+
+**Where BlenderDMX shows these.** In 2.3.2's Fixtures panel, **Edit** with
+advanced edit on shows:
+- the profile, as manufacturer > name;
+- the **DMX Mode** button, with the fixture's mode;
+- the mode list, with each mode's channel count.
+
+This is read from `panels/fixtures.py`. It was not observed in an interactive
+session: the checks above read the same `profile`, `mode` and channel
+properties headlessly (`scripts/receiving/blenderdmx_modes.py`).
+
+## Evidence kinds
+
+| Kind | Source |
+| --- | --- |
+| Writer | `rigMvr` output from `gdtf-modes-fixture.ts` |
+| Archive | the MVR XML, and each GDTF's `DMXMode`, read with ElementTree |
+| Parser | pygdtf 1.4.5 |
+| Receiver | BlenderDMX 2.3.2 after its own MVR import |
+
+The probes are receiver evidence only.
+
+## Owner decisions
+
+1. **Contract.** State the single-layout contract where the export is
+   described, or make per-mode channel layouts a writer feature (fixture
+   schema, GDTF writer, patch checks).
+2. **Support label.** Whether "several modes in one profile" becomes a
+   receiver support label.
+3. **Defaults.** The nested or flat default, and every receiver support label.
+   Both stay with the owner.
