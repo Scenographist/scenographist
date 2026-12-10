@@ -35,8 +35,9 @@ and `record.json`. The artifact holds only evidence:
 - run.sh's readbacks and `record.json`;
 - BlenderDMX's MVR inputs, readbacks, per-rig logs and `blenderdmx.json`;
 - a `manifest.json` with each file's size and SHA-256, the commit and run that
-  produced it (`run`: sha, ref, job, run id and URL), and the add-on's tag,
-  commit and archive hash.
+  produced it (`run`: sha, ref, job, run id and URL; on a pull request `sha` is
+  GitHub's test merge, so the PR head and base are named too), and the
+  add-on's tag, commit and archive hash.
 
 The BlenderDMX clone, add-on archive and Blender user directory stay on the
 runner, because they are rebuilt from the pinned commit. The job checks the

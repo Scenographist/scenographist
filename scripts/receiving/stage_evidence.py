@@ -11,7 +11,8 @@ commit, and is rebuilt from them.
       with each file's size and SHA-256. The manifest also gives the pinned
       add-on (tag, commit, archive SHA-256), what was left out, the time it
       was staged, and the commit and run that produced it (from the GitHub
-      Actions environment; null when run locally). Files that
+      Actions environment; null when run locally). On a pull request run the
+      commit is GitHub's test merge, so the PR head and base are named too. Files that
       a failed run never wrote are simply absent, so a failure's logs and
       partial records are still kept.
   python stage_evidence.py verify <dir>
@@ -60,6 +61,18 @@ def run_provenance():
     run = {k: os.environ[v] for k, v in RUN_ENV.items() if os.environ.get(v)}
     if not run.get("sha"):
         return None
+    # On a pull_request run, GITHUB_SHA is GitHub's test merge of the PR into
+    # its base, not the PR's own head; name the head too, from the event.
+    event = os.environ.get("GITHUB_EVENT_PATH")
+    if event and Path(event).is_file():
+        try:
+            pr = json.loads(Path(event).read_text()).get("pull_request") or {}
+        except (OSError, ValueError):
+            pr = {}
+        if pr.get("head", {}).get("sha"):
+            run["headSha"] = pr["head"]["sha"]
+            run["baseSha"] = pr.get("base", {}).get("sha")
+            run["pullRequest"] = pr.get("number")
     if run.get("repository") and run.get("runId"):
         run["url"] = f"https://github.com/{run['repository']}/actions/runs/{run['runId']}"
     return run
