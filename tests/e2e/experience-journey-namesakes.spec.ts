@@ -87,6 +87,8 @@ for (const width of [1440, 390]) test(`namesake zones and routes keep their iden
   expect((await s.write(plan => { plan.zones.find(z => z.id === 'zone-b')!.name = 'Gallery annex'; })).status()).toBe(200);
   await expect.poll(() => labels(page)).toEqual(['1.Gallery', '2.Exit', '3.Gallery', '4.Gallery annexSelected']);
   await expect(selection(page)).toContainText('Stop 4 · Gallery annex selected');
+  // 16. Another writer renaming the focused stop's zone leaves focus on that stop.
+  await expect(stop(page, 'stop-b')).toBeFocused();
 
   // 6. A blank or whitespace label (legacy or foreign writer) is refused at write; nothing changes.
   for (const blank of ['', '   ']) expect((await s.write(plan => { plan.zones.find(z => z.id === 'zone-a')!.name = blank; })).status()).toBe(400);
