@@ -239,3 +239,30 @@ test('while a comment is posting the form shows its own stop, and only the stop 
     expect((await stored(second, f.token)).map(t => [t.stopId, t.stop?.number, t.body])).toEqual([['stop-return', 3, 'Moved on purpose']]);
   } finally { await reviewer.close(); await second.close(); }
 });
+
+test('a name typed while the live socket is still connecting neither breaks the page nor is lost', async ({ context, browser, baseURL }) => {
+  // CI runs 48546150651 and 48549935564: on a slow runner the reviewer typed a
+  // name before the page's live socket opened; send() threw InvalidStateError
+  // and the error boundary replaced the review. Hold the handshake to make the
+  // order certain.
+  const f = await fixture(context, 'stop-submit-connecting');
+  const reviewer = await browser.newContext({ baseURL }), peer = await browser.newContext({ baseURL });
+  try {
+    const page = await reviewer.newPage();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let attempts = 0;
+    await page.routeWebSocket(new RegExp(`/api/review/${f.token}/live`), async ws => { if (++attempts === 1) await held; ws.connectToServer(); });
+    await page.goto(`/review/${f.token}`);
+    await page.getByLabel('Your name', { exact: true }).fill('Early reviewer');
+    await expect(page.getByRole('form', { name: 'Comment on a journey stop' })).toBeVisible();
+    await expect(page.getByText('Something went wrong')).toHaveCount(0);
+    const other = await peer.newPage();
+    await other.goto(`/review/${f.token}`);
+    release();
+    // Once the socket opens, the name typed meanwhile reaches the other viewer.
+    await expect(other.getByTestId('presence-names')).toHaveText('Also here: Early reviewer');
+    expect(attempts).toBe(1);
+    await expect(page.getByText('Something went wrong')).toHaveCount(0);
+  } finally { await reviewer.close(); await peer.close(); }
+});

@@ -1,0 +1,717 @@
+{
+ "date": "2026-12-10",
+ "evidence": "parser/kernel validity only: no STEP receiving application was run; not a receiver pass under #148",
+ "reader": "cadquery-ocp 7.9.3.1.1 (OpenCascade)",
+ "python": "3.11.18",
+ "runtime": {
+  "node": "v22.23.5",
+  "workerd": "1.20260815.1",
+  "vitestPoolWorkers": "0.22.0",
+  "vitest": "4.1.12"
+ },
+ "source": "GET /api/scenes/:id/objects/:objectId/build-sheet.step in the local workers pool (worker/receiver/buildsheet-step.step-drop.ts)",
+ "frame": "piece-local mm: X width (centred), Y front 0 to back, Z up from 0; scene position and rotation not applied",
+ "stages": [
+  "sheet (route JSON primitives)",
+  "step (OpenCascade per MANIFOLD_SOLID_BREP)",
+  "receiver (not run)"
+ ],
+ "tolerance_mm": 0.001,
+ "pieces": [
+  {
+   "take": "A",
+   "piece": "platform",
+   "kind": "platform",
+   "sceneRotationDeg": {
+    "x": 0,
+    "y": 30,
+    "z": 0
+   },
+   "size_m": {
+    "width": 2.4,
+    "depth": 1.2,
+    "height": 0.4
+   },
+   "params": {
+    "deckThickness": 0.1
+   },
+   "route": {
+    "status": 200,
+    "contentType": "model/step"
+   },
+   "sheet": "ok",
+   "step": "ok",
+   "receiver": "not run",
+   "firstDifference": null,
+   "parts": [
+    {
+     "name": "Deck",
+     "minMm": [
+      -1200.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Frame",
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 864000000.0,
+     "faces": 6
+    }
+   ],
+   "units": [
+    "millimetre"
+   ],
+   "stepSha256": "29c557d516e24cbcab8159131a6e2000b4ac173642c0183f7d1fd3d994703019",
+   "dataSha256": "1ca9725b1018732467b4e5030e04b31dff00818fa9b891587931388110417fb8"
+  },
+  {
+   "take": "A",
+   "piece": "stair",
+   "kind": "stair",
+   "sceneRotationDeg": {
+    "x": 0,
+    "y": -90,
+    "z": 0
+   },
+   "size_m": {
+    "width": 1.2,
+    "depth": 3,
+    "height": 1.2
+   },
+   "params": {
+    "riser": 0.2,
+    "going": 0.3
+   },
+   "route": {
+    "status": 200,
+    "contentType": "model/step"
+   },
+   "sheet": "ok",
+   "step": "ok",
+   "receiver": "not run",
+   "firstDifference": null,
+   "parts": [
+    {
+     "name": "Step 1",
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 2",
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 3",
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 4",
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 5",
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 6",
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Top deck",
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 1728000000.0,
+     "faces": 6
+    }
+   ],
+   "units": [
+    "millimetre"
+   ],
+   "stepSha256": "6ac76a82f4038f0001f0a7fdb5fac5365d39d8adc4c7e65b2eeab8eefe1123be",
+   "dataSha256": "7ee434ab95f0d7d51ba9179d3b298325f5c581452fe9f403257720b78610d36b"
+  },
+  {
+   "take": "A",
+   "piece": "stepped",
+   "kind": "stepped_platform",
+   "sceneRotationDeg": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "size_m": {
+    "width": 2,
+    "depth": 2,
+    "height": 1
+   },
+   "params": {
+    "steps": 3,
+    "treadDepth": 0.4,
+    "riserHeight": 0.2,
+    "thickness": 0.018
+   },
+   "route": {
+    "status": 200,
+    "contentType": "model/step"
+   },
+   "sheet": "ok",
+   "step": "ok",
+   "receiver": "not run",
+   "firstDifference": null,
+   "parts": [
+    {
+     "name": "Step 1",
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 2",
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Step 3",
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6
+    },
+    {
+     "name": "Top deck",
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0,
+     "faces": 6
+    }
+   ],
+   "units": [
+    "millimetre"
+   ],
+   "stepSha256": "83b68cd5fc80ef66777b3ebea3689cf4bb8d9adc21bdd8429fb5923a0ca7e860",
+   "dataSha256": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b"
+  }
+ ],
+ "byteReuse": [
+  {
+   "piece": "platform",
+   "fixture": "platform.step",
+   "dataSectionIdentical": true
+  },
+  {
+   "piece": "stair",
+   "fixture": "stair-landing.step",
+   "dataSectionIdentical": true
+  },
+  {
+   "piece": "stepped",
+   "fixture": "stepped-landing.step",
+   "dataSectionIdentical": true
+  }
+ ],
+ "notServed": [
+  {
+   "object": "generated",
+   "sheetState": "blocked",
+   "stepStatus": 409,
+   "reason": "This object is generated, so its geometry is visual only. A workshop cannot build from it. Rebuild it as exact geometry to get a build sheet.",
+   "ok": true
+  },
+  {
+   "object": "box",
+   "sheetState": "unavailable",
+   "stepStatus": 409,
+   "reason": "No build-sheet template exists for the kind \"box\". Templates exist for platform, stair and stepped_platform.",
+   "ok": true
+  }
+ ],
+ "controls": {
+  "changed-stair-rise-take-c": {
+   "kind": "real output (take C)",
+   "expected": "riser 0.24 m: 5 steps, Step 1 Z 0-240 mm, tread 300 mm",
+   "measured": {
+    "steps": 5,
+    "step1MaxZMm": 240.0,
+    "treadMm": 300.0
+   },
+   "againstItsScene": null,
+   "againstTakeB": "sheet",
+   "step": [
+    "solid names ['Step 1', 'Step 2', 'Step 3', 'Step 4', 'Step 5', 'Top deck'] != ['Step 1', 'Step 2', 'Step 3', 'Step 4', 'Step 5', 'Step 6', 'Top deck']",
+    "Step 1: [-600.0, 0.0, 0.0]..[600.0, 300.0, 240.0] != [-600.0, 0.0, 0.0]..[600.0, 300.0, 200.0]",
+    "Step 1: volume 86400000.000000 != 72000000.000000 mm3 (signed)",
+    "Step 2: [-600.0, 300.0, 0.0]..[600.0, 600.0, 480.0] != [-600.0, 300.0, 0.0]..[600.0, 600.0, 400.0]",
+    "Step 2: volume 172800000.000000 != 144000000.000000 mm3 (signed)",
+    "Step 3: [-600.0, 600.0, 0.0]..[600.0, 900.0, 720.0] != [-600.0, 600.0, 0.0]..[600.0, 900.0, 600.0]",
+    "Step 3: volume 259200000.000000 != 216000000.000000 mm3 (signed)",
+    "Step 4: [-600.0, 900.0, 0.0]..[600.0, 1200.0, 960.0] != [-600.0, 900.0, 0.0]..[600.0, 1200.0, 800.0]",
+    "Step 4: volume 345600000.000000 != 288000000.000000 mm3 (signed)",
+    "Step 5: [-600.0, 1200.0, 0.0]..[600.0, 1500.0, 1200.0] != [-600.0, 1200.0, 0.0]..[600.0, 1500.0, 1000.0]",
+    "Step 5: volume 432000000.000000 != 360000000.000000 mm3 (signed)",
+    "Top deck: [-600.0, 1500.0, 0.0]..[600.0, 3300.0, 1200.0] != [-600.0, 1800.0, 0.0]..[600.0, 3300.0, 1200.0]",
+    "Top deck: volume 2592000000.000000 != 2160000000.000000 mm3 (signed)"
+   ],
+   "ok": true
+  },
+  "changed-stepped-height-take-c": {
+   "kind": "real output (take C)",
+   "expected": "height 1.2 m: Top deck Z 0-1200 mm, steps unchanged",
+   "measured": {
+    "topZMm": 1200.0,
+    "baseMm": [
+     -1000.0,
+     0.0,
+     0.0
+    ]
+   },
+   "againstItsScene": null,
+   "againstTakeB": "sheet",
+   "step": [
+    "Top deck: [-1000.0, 1200.0, 0.0]..[1000.0, 2000.0, 1200.0] != [-1000.0, 1200.0, 0.0]..[1000.0, 2000.0, 1000.0]",
+    "Top deck: volume 1920000000.000000 != 1600000000.000000 mm3 (signed)"
+   ],
+   "ok": true
+  },
+  "unchanged-platform-take-c": {
+   "kind": "real output (take C)",
+   "againstTakeB": null,
+   "ok": true
+  },
+  "file-deck-frame-names-swapped": {
+   "kind": "file mutation",
+   "caught": {
+    "platform": [
+     "solid names ['Frame', 'Deck'] != ['Deck', 'Frame']",
+     "Deck: [-1200.0, 0.0, 0.0]..[1200.0, 1200.0, 300.0] != [-1200.0, 0.0, 300.0]..[1200.0, 1200.0, 400.0]",
+     "Deck: volume 864000000.000000 != 288000000.000000 mm3 (signed)",
+     "Frame: [-1200.0, 0.0, 300.0]..[1200.0, 1200.0, 400.0] != [-1200.0, 0.0, 0.0]..[1200.0, 1200.0, 300.0]",
+     "Frame: volume 288000000.000000 != 864000000.000000 mm3 (signed)"
+    ]
+   },
+   "ok": true
+  },
+  "changed-dimension-platform": {
+   "kind": "real output (take B)",
+   "firstDifference": "sheet",
+   "step": [
+    "Deck: [-1250.0, 0.0, 300.0]..[1250.0, 1200.0, 400.0] != [-1200.0, 0.0, 300.0]..[1200.0, 1200.0, 400.0]",
+    "Deck: volume 300000000.000000 != 288000000.000000 mm3 (signed)",
+    "Frame: [-1250.0, 0.0, 0.0]..[1250.0, 1200.0, 300.0] != [-1200.0, 0.0, 0.0]..[1200.0, 1200.0, 300.0]",
+    "Frame: volume 900000000.000000 != 864000000.000000 mm3 (signed)"
+   ],
+   "ok": true
+  },
+  "changed-dimension-stair": {
+   "kind": "real output (take B)",
+   "firstDifference": "sheet",
+   "step": [
+    "Top deck: [-600.0, 1800.0, 0.0]..[600.0, 3300.0, 1200.0] != [-600.0, 1800.0, 0.0]..[600.0, 3000.0, 1200.0]",
+    "Top deck: volume 2160000000.000000 != 1728000000.000000 mm3 (signed)"
+   ],
+   "ok": true
+  },
+  "unchanged-stepped-take-b": {
+   "kind": "real output (take B)",
+   "firstDifference": null,
+   "ok": true
+  },
+  "take-b-against-its-scene": {
+   "kind": "real output (take B)",
+   "ok": true,
+   "firstDifference": [
+    null,
+    null,
+    null
+   ]
+  },
+  "expectation-metres": {
+   "kind": "expectation",
+   "ok": true,
+   "firstDifference": [
+    "sheet",
+    "sheet",
+    "sheet"
+   ]
+  },
+  "expectation-y-up": {
+   "kind": "expectation",
+   "ok": true,
+   "firstDifference": [
+    "sheet",
+    "sheet",
+    "sheet"
+   ]
+  },
+  "file-centimetre-unit": {
+   "kind": "file mutation",
+   "ok": true,
+   "caught": {
+    "platform": [
+     "declared length unit ['centimetre'], wanted millimetre",
+     "Deck: [-12000.0, 0.0, 3000.0]..[12000.0, 12000.0, 4000.0] != [-1200.0, 0.0, 300.0]..[1200.0, 1200.0, 400.0]",
+     "Deck: volume 288000000000.000000 != 288000000.000000 mm3 (signed)",
+     "Frame: [-12000.0, 0.0, 0.0]..[12000.0, 12000.0, 3000.0] != [-1200.0, 0.0, 0.0]..[1200.0, 1200.0, 300.0]",
+     "Frame: volume 864000000000.000000 != 864000000.000000 mm3 (signed)"
+    ],
+    "stair": [
+     "declared length unit ['centimetre'], wanted millimetre",
+     "Step 1: [-6000.0, 0.0, 0.0]..[6000.0, 3000.0, 2000.0] != [-600.0, 0.0, 0.0]..[600.0, 300.0, 200.0]",
+     "Step 1: volume 72000000000.000000 != 72000000.000000 mm3 (signed)",
+     "Step 2: [-6000.0, 3000.0, 0.0]..[6000.0, 6000.0, 4000.0] != [-600.0, 300.0, 0.0]..[600.0, 600.0, 400.0]",
+     "Step 2: volume 144000000000.000000 != 144000000.000000 mm3 (signed)",
+     "Step 3: [-6000.0, 6000.0, 0.0]..[6000.0, 9000.0, 6000.0] != [-600.0, 600.0, 0.0]..[600.0, 900.0, 600.0]",
+     "Step 3: volume 216000000000.000000 != 216000000.000000 mm3 (signed)",
+     "Step 4: [-6000.0, 9000.0, 0.0]..[6000.0, 12000.0, 8000.0] != [-600.0, 900.0, 0.0]..[600.0, 1200.0, 800.0]",
+     "Step 4: volume 288000000000.000000 != 288000000.000000 mm3 (signed)",
+     "Step 5: [-6000.0, 12000.0, 0.0]..[6000.0, 15000.0, 10000.0] != [-600.0, 1200.0, 0.0]..[600.0, 1500.0, 1000.0]",
+     "Step 5: volume 360000000000.000000 != 360000000.000000 mm3 (signed)",
+     "Step 6: [-6000.0, 15000.0, 0.0]..[6000.0, 18000.0, 12000.0] != [-600.0, 1500.0, 0.0]..[600.0, 1800.0, 1200.0]",
+     "Step 6: volume 432000000000.000000 != 432000000.000000 mm3 (signed)",
+     "Top deck: [-6000.0, 18000.0, 0.0]..[6000.0, 30000.0, 12000.0] != [-600.0, 1800.0, 0.0]..[600.0, 3000.0, 1200.0]",
+     "Top deck: volume 1728000000000.000000 != 1728000000.000000 mm3 (signed)"
+    ],
+    "stepped": [
+     "declared length unit ['centimetre'], wanted millimetre",
+     "Step 1: [-10000.0, 0.0, 0.0]..[10000.0, 4000.0, 2000.0] != [-1000.0, 0.0, 0.0]..[1000.0, 400.0, 200.0]",
+     "Step 1: volume 159999999999.999969 != 160000000.000000 mm3 (signed)",
+     "Step 2: [-10000.0, 4000.0, 0.0]..[10000.0, 8000.0, 4000.0] != [-1000.0, 400.0, 0.0]..[1000.0, 800.0, 400.0]",
+     "Step 2: volume 319999999999.999939 != 320000000.000000 mm3 (signed)",
+     "Step 3: [-10000.0, 8000.0, 0.0]..[10000.0, 12000.0, 6000.0] != [-1000.0, 800.0, 0.0]..[1000.0, 1200.0, 600.0]",
+     "Step 3: volume 480000000000.000000 != 480000000.000000 mm3 (signed)",
+     "Top deck: [-10000.0, 12000.0, 0.0]..[10000.0, 20000.0, 10000.0] != [-1000.0, 1200.0, 0.0]..[1000.0, 2000.0, 1000.0]",
+     "Top deck: volume 1600000000000.000000 != 1600000000.000000 mm3 (signed)"
+    ]
+   }
+  },
+  "file-part-renamed": {
+   "kind": "file mutation",
+   "ok": true,
+   "caught": {
+    "stair": [
+     "solid names ['Step 1', 'Step 9', 'Step 3', 'Step 4', 'Step 5', 'Step 6', 'Top deck'] != ['Step 1', 'Step 2', 'Step 3', 'Step 4', 'Step 5', 'Step 6', 'Top deck']"
+    ],
+    "stepped": [
+     "solid names ['Step 1', 'Step 9', 'Step 3', 'Top deck'] != ['Step 1', 'Step 2', 'Step 3', 'Top deck']"
+    ]
+   }
+  },
+  "file-riser-1mm-taller": {
+   "kind": "file mutation",
+   "ok": true,
+   "caught": {
+    "stair": [
+     "Step 2: [-600.0, 300.0, 0.0]..[600.0, 600.0, 401.0] != [-600.0, 300.0, 0.0]..[600.0, 600.0, 400.0]",
+     "Step 2: volume 144360000.000000 != 144000000.000000 mm3 (signed)"
+    ],
+    "stepped": [
+     "Step 2: [-1000.0, 400.0, 0.0]..[1000.0, 800.0, 401.0] != [-1000.0, 400.0, 0.0]..[1000.0, 800.0, 400.0]",
+     "Step 2: volume 320800000.000000 != 320000000.000000 mm3 (signed)"
+    ]
+   }
+  }
+ },
+ "identity": [
+  {
+   "objectId": "platform",
+   "sceneName": "platform",
+   "path": "GET /api/scenes/:id/objects/platform/build-sheet.step",
+   "downloadName": "platform-build-sheet.step",
+   "headerFileName": "platform.step",
+   "product": "platform",
+   "objectIdInFile": false,
+   "ok": true,
+   "note": "download name = piece name + '-build-sheet.step'; FILE_NAME and PRODUCT carry the piece name; the scene object id is not written in the file"
+  },
+  {
+   "objectId": "stair",
+   "sceneName": "stair-landing",
+   "path": "GET /api/scenes/:id/objects/stair/build-sheet.step",
+   "downloadName": "stair-landing-build-sheet.step",
+   "headerFileName": "stair-landing.step",
+   "product": "stair-landing",
+   "objectIdInFile": false,
+   "ok": true,
+   "note": "download name = piece name + '-build-sheet.step'; FILE_NAME and PRODUCT carry the piece name; the scene object id is not written in the file"
+  },
+  {
+   "objectId": "stepped",
+   "sceneName": "stepped-landing",
+   "path": "GET /api/scenes/:id/objects/stepped/build-sheet.step",
+   "downloadName": "stepped-landing-build-sheet.step",
+   "headerFileName": "stepped-landing.step",
+   "product": "stepped-landing",
+   "objectIdInFile": false,
+   "ok": true,
+   "note": "download name = piece name + '-build-sheet.step'; FILE_NAME and PRODUCT carry the piece name; the scene object id is not written in the file"
+  }
+ ],
+ "measurements": {
+  "platform": {
+   "minMm": [
+    -1200.0,
+    0.0,
+    0.0
+   ],
+   "maxMm": [
+    1200.0,
+    1200.0,
+    400.0
+   ],
+   "sizeMm": [
+    2400.0,
+    1200.0,
+    400.0
+   ]
+  },
+  "stair": {
+   "minMm": [
+    -600.0,
+    0.0,
+    0.0
+   ],
+   "maxMm": [
+    600.0,
+    3000.0,
+    1200.0
+   ],
+   "sizeMm": [
+    1200.0,
+    3000.0,
+    1200.0
+   ],
+   "steps": 6,
+   "riseMm": [
+    200.0
+   ],
+   "treadMm": [
+    300.0
+   ]
+  },
+  "stepped": {
+   "minMm": [
+    -1000.0,
+    0.0,
+    0.0
+   ],
+   "maxMm": [
+    1000.0,
+    2000.0,
+    1000.0
+   ],
+   "sizeMm": [
+    2000.0,
+    2000.0,
+    1000.0
+   ],
+   "steps": 3,
+   "riseMm": [
+    200.0
+   ],
+   "treadMm": [
+    400.0
+   ]
+  }
+ },
+ "repeatExport": {
+  "pieces": [
+   {
+    "piece": "platform",
+    "dataIdentical": true,
+    "headerIdenticalExceptFileName": true,
+    "fileNameTimestamps": [
+     "2026-12-10T14:57:23",
+     "2026-12-10T14:57:23"
+    ],
+    "downloadNameIdentical": true
+   },
+   {
+    "piece": "stair",
+    "dataIdentical": true,
+    "headerIdenticalExceptFileName": true,
+    "fileNameTimestamps": [
+     "2026-12-10T14:57:23",
+     "2026-12-10T14:57:23"
+    ],
+    "downloadNameIdentical": true
+   },
+   {
+    "piece": "stepped",
+    "dataIdentical": true,
+    "headerIdenticalExceptFileName": true,
+    "fileNameTimestamps": [
+     "2026-12-10T14:57:23",
+     "2026-12-10T14:57:23"
+    ],
+    "downloadNameIdentical": true
+   }
+  ],
+  "readback": [
+   {
+    "piece": "platform",
+    "units": [
+     "millimetre"
+    ],
+    "parts": [
+     "Deck",
+     "Frame"
+    ],
+    "firstDifference": null
+   },
+   {
+    "piece": "stair",
+    "units": [
+     "millimetre"
+    ],
+    "parts": [
+     "Step 1",
+     "Step 2",
+     "Step 3",
+     "Step 4",
+     "Step 5",
+     "Step 6",
+     "Top deck"
+    ],
+    "firstDifference": null
+   },
+   {
+    "piece": "stepped",
+    "units": [
+     "millimetre"
+    ],
+    "parts": [
+     "Step 1",
+     "Step 2",
+     "Step 3",
+     "Top deck"
+    ],
+    "firstDifference": null
+   }
+  ],
+  "ok": true
+ }
+}

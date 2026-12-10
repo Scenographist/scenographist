@@ -1,11 +1,11 @@
 // Operations console (#129). The server decides who may see it
 // (#126); this page shows what /api/admin/* returns, or that access was denied.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { AccessDenied } from "@/components/admin/parts";
 import { AuditView } from "@/components/admin/audit";
 import { GrantsView } from "@/components/admin/grants";
-import { IncidentView } from "@/components/admin/incident";
+import { IncidentView, incidentReturn } from "@/components/admin/incident";
 import { OverviewView } from "@/components/admin/overview";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -38,6 +38,11 @@ export default function AdminPage() {
   const path = location.replace(/\/+$/, "") || "/";
   const incident = /^\/admin\/incidents\/([^/]+)$/.exec(path);
   const current = incident ? "/admin" : path;
+  // The overview returns focus to an incident link only when it is reached
+  // straight from that incident; another view in between ends that return.
+  useEffect(() => {
+    if (!incident && path !== "/admin") incidentReturn.id = null;
+  }, [incident, path]);
 
   return (
     <div className="flex-1 overflow-auto" data-testid="admin-page">

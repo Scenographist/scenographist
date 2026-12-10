@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { adminGet, isDenied, safeText, type AuditPage } from "./api";
-import { cell, head, LoadingState, RequestFailed, ScrollRegion, Timestamp } from "./parts";
+import { busy, busyClass, cell, head, LoadingState, RequestFailed, ScrollRegion, Timestamp, useFocusHandOff } from "./parts";
 import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 import { useShortcut } from "@/lib/shortcuts";
 
@@ -59,6 +59,16 @@ export function auditUrl(filters: Filters, cursor: string | null): string {
   return query ? `/api/admin/audit?${query}` : "/api/admin/audit";
 }
 
+/** Load more stays focusable while loading; at the end of history focus moves to the entries. */
+function LoadMore({ loading, onLoad, focusAfter }: { loading: boolean; onLoad: () => void; focusAfter: () => HTMLElement | null }) {
+  const ref = useFocusHandOff<HTMLButtonElement>(focusAfter);
+  return (
+    <Button ref={ref} type="button" size="sm" variant="outline" {...busy(loading, onLoad)} className={busyClass}>
+      {loading ? "Loading…" : "Load more"}
+    </Button>
+  );
+}
+
 const none = <span className="text-muted-foreground">none</span>;
 const field = "flex min-w-0 flex-col gap-1 text-[11px] text-muted-foreground";
 
@@ -76,6 +86,9 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
   const [filterError, setFilterError] = useState("");
   const errorId = useId();
   const actorInput = useRef<HTMLInputElement>(null), fromInput = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // After more entries load, keyboard focus continues at the table.
+  const moreTarget = () => document.querySelector<HTMLElement>('[role="region"][aria-label="Audit entries"]');
   const query = useInfiniteQuery<AuditPage>({
     queryKey: ["/api/admin/audit", applied],
     queryFn: ({ pageParam, signal }) => adminGet<AuditPage>(auditUrl(applied, pageParam as string | null), { signal }),
@@ -115,7 +128,7 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
   const retry = () => void (isFetchNextPageError ? fetchNextPage() : refetch());
   return (
     <div className="space-y-4">
-      <h2 className="font-serif text-xl">Audit history</h2>
+      <h2 ref={heading} tabIndex={-1} className="font-serif text-xl outline-none">Audit history</h2>
       <form onSubmit={submit} aria-label="Audit filters" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto_auto_auto_auto] xl:items-end">
         <label className={field}>
           Actor user id
@@ -183,7 +196,15 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
           </Table>
         </ScrollRegion>
       )}
-      {error && <RequestFailed what={isFetchNextPageError ? "More audit entries" : "The audit history"} error={error} onRetry={retry} retrying={isFetching} />}
+      {error && (
+        <RequestFailed
+          what={isFetchNextPageError ? "More audit entries" : "The audit history"}
+          error={error}
+          onRetry={retry}
+          retrying={isFetching}
+          focusAfter={() => (isFetchNextPageError ? moreTarget() : heading.current)}
+        />
+      )}
       {error && data && <p className="text-xs text-muted-foreground">Showing entries from the last successful load.</p>}
       {data && (
         <div className="flex flex-wrap items-center gap-3">
@@ -192,9 +213,7 @@ export function AuditView({ onDenied }: { onDenied: () => void }) {
             {hasNextPage ? " · more available" : entries.length > 0 ? " · end of history" : ""}
           </p>
           {hasNextPage && !error && (
-            <Button type="button" size="sm" variant="outline" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>
-              {isFetchingNextPage ? "Loading…" : "Load more"}
-            </Button>
+            <LoadMore loading={isFetchingNextPage} onLoad={() => void fetchNextPage()} focusAfter={moreTarget} />
           )}
         </div>
       )}

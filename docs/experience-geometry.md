@@ -123,6 +123,9 @@ node --import tsx script/evaluate-experience-geometry.ts /tmp/experience-geometr
 python3 scripts/check-experience-geometry.py /tmp/experience-geometry --self-test
 ```
 
+On failure the readback prints one JSON line naming the fixture, the file and
+the checker line that failed, and exits 2 (4 if a negative control is accepted).
+
 The evaluator runs the actual existing schedule writer plus the new modules:
 five original scenes × nine files plus one material-hierarchy fixture × eight
 files = 53 files. The added schedule preserves explicit/inherited part material

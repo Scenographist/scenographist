@@ -10,8 +10,11 @@ receiver is in docs/receiving-tools.md.
 
 Input: the drop from worker/receiver/buildsheet-step.step-drop.ts. These are the
 bytes the build-sheet route served (GET .../build-sheet.step) for a platform, a
-stair with landing and a stepped platform, after take A and again after take
-B, which resizes two pieces. The second input is the existing cad-readback
+stair with landing and a stepped platform. They are downloaded after take A,
+again with no edit ("A again", the repeat export), after take B (platform
+wider, stair deeper) and after take C (stair riser and stepped-platform
+height changed). It also checks the download name against the file's own
+names. The second input is the existing cad-readback
 fixture directory (scripts/export-validation/templates.ts). Its DATA section
 is compared byte for byte, so the existing evidence covers the route's bytes.
 
@@ -241,7 +244,9 @@ def main() -> int:
     drop = json.loads(drop_path.read_text(encoding="utf-8"))
     # The live scene each take's bytes were served from (the build sheet reads the live scene).
     drop["takeScenes"] = {k: {"objects": [o for o in drop["scenes"][k]["objects"] if o["id"] in {p["id"] for p in drop["pieces"]}]}
-                          for k in ("A", "B")}
+                          for k in drop["scenes"]}
+    if "A again" in drop["takes"]:
+        drop["takeScenes"]["A again"] = drop["takeScenes"]["A"]
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -263,7 +268,41 @@ def main() -> int:
             blocked.append({"object": oid, "sheetState": served["sheetState"], "stepStatus": served["stepStatus"], "reason": served["reason"], "ok": ok})
             failures += not ok
 
+        names = identity(drop)
+        failures += sum(not n["ok"] for n in names)
+        measured = measurements(rows)
+        repeat = repeat_export(drop, work) if "A again" in drop["takes"] else None
+        if repeat:
+            failures += not repeat["ok"]
+
         controls = {}
+        if self_test and "C" in drop["takes"]:
+            # Take C: the stair's rise and the stepped platform's height changed.
+            c_self = {r["piece"]: r for r in check_take(drop, "C", work)}
+            c_old = {r["piece"]: r for r in check_take({**drop, "takeScenes": {**drop["takeScenes"], "C": drop["takeScenes"]["B"]}}, "C", work)}
+            stair = next(p for p in c_self["stair"]["parts"] if p["name"] == "Step 1")
+            controls["changed-stair-rise-take-c"] = {
+                "kind": "real output (take C)", "expected": "riser 0.24 m: 5 steps, Step 1 Z 0-240 mm, tread 300 mm",
+                "measured": {"steps": sum(p["name"].startswith("Step") for p in c_self["stair"]["parts"]), "step1MaxZMm": stair["maxMm"][2],
+                             "treadMm": round(stair["maxMm"][1] - stair["minMm"][1], 3)},
+                "againstItsScene": c_self["stair"]["firstDifference"], "againstTakeB": c_old["stair"]["firstDifference"],
+                "step": c_old["stair"]["step"],
+                "ok": c_self["stair"]["firstDifference"] is None and c_old["stair"]["firstDifference"] == "sheet" and c_old["stair"]["step"] != "ok"}
+            top = max(p["maxMm"][2] for p in c_self["stepped"]["parts"])
+            controls["changed-stepped-height-take-c"] = {
+                "kind": "real output (take C)", "expected": "height 1.2 m: Top deck Z 0-1200 mm, steps unchanged",
+                "measured": {"topZMm": top, "baseMm": [round(min(p["minMm"][i] for p in c_self["stepped"]["parts"]), 3) for i in range(3)]},
+                "againstItsScene": c_self["stepped"]["firstDifference"], "againstTakeB": c_old["stepped"]["firstDifference"],
+                "step": c_old["stepped"]["step"],
+                "ok": c_self["stepped"]["firstDifference"] is None and c_old["stepped"]["firstDifference"] == "sheet" and c_old["stepped"]["step"] != "ok"}
+            controls["unchanged-platform-take-c"] = {"kind": "real output (take C)", "againstTakeB": c_old["platform"]["firstDifference"],
+                                                     "ok": c_old["platform"]["firstDifference"] is None}
+            # Wrong part association: the same names and shapes, swapped between two solids.
+            c = check_take(drop, "A", work, lambda pid, t: t.replace("MANIFOLD_SOLID_BREP('Deck'", "MANIFOLD_SOLID_BREP('@@'")
+                           .replace("MANIFOLD_SOLID_BREP('Frame'", "MANIFOLD_SOLID_BREP('Deck'").replace("MANIFOLD_SOLID_BREP('@@'", "MANIFOLD_SOLID_BREP('Frame'"))
+            hit = [r for r in c if r["firstDifference"]]
+            controls["file-deck-frame-names-swapped"] = {"kind": "file mutation", "caught": {r["piece"]: r["step"] for r in hit},
+                                                         "ok": [r["piece"] for r in hit] == ["platform"] and hit[0]["firstDifference"] == "step"}
         if self_test:
             # Real changed-dimension output: take B's bytes against take A's authored parts.
             b_rows = check_take({**drop, "takeScenes": {**drop["takeScenes"], "B": drop["takeScenes"]["A"]}}, "B", work)
@@ -304,6 +343,7 @@ def main() -> int:
         "evidence": "parser/kernel validity only: no STEP receiving application was run; not a receiver pass under #148",
         "reader": f"cadquery-ocp {importlib.metadata.version('cadquery-ocp')} (OpenCascade)",
         "python": sys.version.split()[0],
+        "runtime": json.loads((drop_path.parent / "runtime.json").read_text()) if (drop_path.parent / "runtime.json").exists() else None,
         "source": "GET /api/scenes/:id/objects/:objectId/build-sheet.step in the local workers pool (worker/receiver/buildsheet-step.step-drop.ts)",
         "frame": "piece-local mm: X width (centred), Y front 0 to back, Z up from 0; scene position and rotation not applied",
         "stages": ["sheet (route JSON primitives)", "step (OpenCascade per MANIFOLD_SOLID_BREP)", "receiver (not run)"],
@@ -312,12 +352,20 @@ def main() -> int:
         "byteReuse": reuse,
         "notServed": blocked,
         "controls": controls,
+        "identity": names,
+        "measurements": measured,
+        "repeatExport": repeat,
     }
     out.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     for r in rows:
         print(f"{r['piece']:9} {r['kind']:17} parts {[p['name'] for p in r['parts']]} units {r['units']} | sheet {r['sheet']} | step {r['step']} | receiver not run")
     for r in reuse:
         print(f"byte reuse {r['piece']}: DATA section identical to {r['fixture']}: {r['dataSectionIdentical']}")
+    for n in names:
+        print(f"identity {n['objectId']}: download {n['downloadName']} | FILE_NAME {n['headerFileName']} | PRODUCT {n['product']} | {'ok' if n['ok'] else 'MISMATCH'}")
+    if repeat:
+        print(f"repeat export: {'ok' if repeat['ok'] else 'DIFFERS'} {[(p['piece'], p['dataIdentical']) for p in repeat['pieces']]}")
+    print(f"measurements: {json.dumps(measured)}")
     for b in blocked:
         print(f"not served {b['object']}: {b['sheetState']} {b['stepStatus']} {'ok' if b['ok'] else 'UNEXPECTED'}")
     if expect is not None:
@@ -329,6 +377,70 @@ def main() -> int:
         else:
             print(f"matches {expect}")
     return 1 if failures else 0
+
+
+def safe_name(name: str) -> str:
+    """The route's download name rule, restated: runs outside [A-Za-z0-9._-] become '-'."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", name)
+
+
+def identity(drop: dict) -> list[dict]:
+    """Piece identity across the scene object, the download name and the file's own names."""
+    out = []
+    objects = {o["id"]: o for o in drop["scenes"]["A"]["objects"]}
+    for piece in drop["pieces"]:
+        served, obj = drop["takes"]["A"][piece["id"]], objects[piece["id"]]
+        disposition = served.get("contentDisposition") or ""
+        m = re.search(r'filename="([^"]+)"', disposition)
+        filename = m.group(1) if m else None
+        file_name = re.search(r"FILE_NAME\('([^']*)'", served["step"])
+        product = re.search(r"PRODUCT\('([^']*)','([^']*)'", served["step"])
+        want = f"{safe_name(obj['name'])}-build-sheet.step"
+        row = {"objectId": piece["id"], "sceneName": obj["name"], "path": served.get("path"), "downloadName": filename,
+               "headerFileName": file_name.group(1) if file_name else None, "product": product.group(1) if product else None,
+               "objectIdInFile": f"'{piece['id']}'" in served["step"] and piece["id"] != obj["name"]}
+        row["ok"] = (filename == want and row["headerFileName"] == f"{obj['name']}.step" and row["product"] == obj["name"])
+        row["note"] = ("download name = piece name + '-build-sheet.step'; FILE_NAME and PRODUCT carry the piece name; "
+                       "the scene object id is not written in the file")
+        out.append(row)
+    return out
+
+
+def measurements(rows: list[dict]) -> dict:
+    """Plain measurements from take A's OpenCascade readback, for the record."""
+    by = {r["piece"]: r for r in rows}
+
+    def extent(parts):
+        lo = [min(p["minMm"][i] for p in parts) for i in range(3)]
+        hi = [max(p["maxMm"][i] for p in parts) for i in range(3)]
+        return {"minMm": fmt(lo), "maxMm": fmt(hi), "sizeMm": fmt([hi[i] - lo[i] for i in range(3)])}
+
+    def steps(parts):
+        s = [p for p in parts if p["name"].startswith("Step")]
+        return {"steps": len(s), "riseMm": sorted({round(b["maxMm"][2] - a["maxMm"][2], 3) for a, b in zip(s, s[1:])} | {round(s[0]["maxMm"][2], 3)}),
+                "treadMm": sorted({round(p["maxMm"][1] - p["minMm"][1], 3) for p in s})}
+    return {"platform": extent(by["platform"]["parts"]),
+            "stair": {**extent(by["stair"]["parts"]), **steps(by["stair"]["parts"])},
+            "stepped": {**extent(by["stepped"]["parts"]), **steps(by["stepped"]["parts"])}}
+
+
+def repeat_export(drop: dict, work: Path) -> dict:
+    """The same sheet downloaded twice with no edit and no new take."""
+    first, again = drop["takes"]["A"], drop["takes"]["A again"]
+    rows = check_take(drop, "A again", work)
+    pieces = []
+    for piece in drop["pieces"]:
+        a, b = first[piece["id"]]["step"], again[piece["id"]]["step"]
+        header = lambda s: [l for l in s[:s.index("DATA;")].split("\n") if not l.startswith("FILE_NAME(")]
+        stamp = lambda s: re.search(r"FILE_NAME\('[^']*','([^']*)'", s).group(1)
+        pieces.append({"piece": piece["id"], "dataIdentical": data_section(a) == data_section(b),
+                       "headerIdenticalExceptFileName": header(a) == header(b),
+                       "fileNameTimestamps": [stamp(a), stamp(b)],
+                       "downloadNameIdentical": first[piece["id"]].get("contentDisposition") == again[piece["id"]].get("contentDisposition")})
+    ok = all(p["dataIdentical"] and p["headerIdenticalExceptFileName"] and p["downloadNameIdentical"] for p in pieces) and \
+        all(r["firstDifference"] is None for r in rows)
+    return {"pieces": pieces, "readback": [{"piece": r["piece"], "units": r["units"], "parts": [p["name"] for p in r["parts"]],
+                                            "firstDifference": r["firstDifference"]} for r in rows], "ok": ok}
 
 
 def _taller(text: str) -> str:

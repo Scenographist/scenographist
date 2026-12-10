@@ -2,7 +2,9 @@
 
 This packet is a single, repeatable procedure for recording the Scenographist fixture on named hardware. It extends the [#176 checklist](../device-acceptance.md) and the [#157 route measurements](../measurements/route-measurements.md). It uses the same fixture bytes and the same wire-count method, so a phone row compares directly with the desktop rows.
 
-**Status, 9 December 2026: no physical device has been recorded.** The session that wrote this packet had no phone, tablet, GPU, display, attached computer or screen reader. Every number on this page comes from desktop Chromium on a software renderer (SwiftShader), some of it with device emulation. That is **not** device evidence for #147 or #157.
+**Status, 10 December 2026: no physical device has been recorded.** To start a device run, go to [section 15, the run sheet](#15-run-sheet-one-path-per-os). The session that wrote this packet had no phone, tablet, GPU, display, attached computer or screen reader. Every number on this page comes from desktop Chromium on a software renderer (SwiftShader), some of it with device emulation. That is **not** device evidence for #147 or #157.
+
+**Correction, 10 December 2026:** the emulated phone and tablet rows of 9 December (`docs/measurements/device-packet-2026-12-09/` Pixel 7, iPhone 15 and iPad Pro 11 sizes) were measured at a desktop-width frame (about 980 CSS px), because the collector page had no viewport meta. They are superseded by [`device-packet-2026-12-10/`](../measurements/device-packet-2026-12-10/), taken after the fix at each profile's own width. The desktop-1440 rows are unaffected.
 
 Contents:
 1. [What you need](#1-what-you-need)
@@ -19,6 +21,7 @@ Contents:
 12. [Expected outcomes](#12-expected-outcomes)
 13. [Desktop validation of this packet](#13-desktop-validation-of-this-packet)
 14. [Cache revalidation: local vs deployed](#14-cache-revalidation-local-vs-deployed)
+15. [Run sheet: one path per OS, and resuming a partial run](#15-run-sheet-one-path-per-os)
 
 ## 1. What you need
 
@@ -114,7 +117,8 @@ Why the LAN address is not enough on iOS: the client creates IDs with `crypto.ra
 - It runs on `/api/health`, which loads no app assets, so a cold load stays cold.
 - It signs in with the fixture account through the API.
 - It opens the route in a full-screen same-origin frame and measures it there.
-- Results stay in the tab until you press **Copy JSON**.
+- It adds the app's own viewport meta to `/api/health` (which, being JSON, has none). Without it a phone lays the page and the measured frame out at about 980 CSS px, a desktop-width layout. Each row records `frameViewport`, the size the route actually had, and `environment.screen`.
+- Results stay on the device until you press **Copy JSON**: in the tab, and in the origin's `localStorage`. After a reload or a discarded tab, paste the collector again and it restores them. `SGDevice.clear()` empties both; run it once before a new device run.
 
 1. Open `<origin>/api/health` on the device.
 2. Attach the remote inspector:
@@ -164,7 +168,9 @@ For each sample:
    - Chrome: DevTools › Memory, or `adb shell dumpsys meminfo com.android.chrome`; record the Total PSS.
    - Leave `peakBytes` null, not zero, when you could not read it.
 
-After the last sample of a device, press **Copy JSON** and paste the `results` array into the record's `collected` list. Paste it unchanged.
+After **each** sample, press **Copy JSON** and save the paste as its own file on the computer, e.g. `copies/<device>-01.json`. A copy holds every result so far, so the latest copy is enough, and older copies do no harm: `join` adds each result once (section 15).
+
+If a sample is interrupted (you pressed **Close frame**, the tab reloaded, or it ended `INCOMPLETE` or `FAILED`), run it again with the **same** `load` and `sample` numbers. The failed attempt stays in the results as `ok: false`. It is not counted, and the validator counts each sample number once.
 
 Network: record what you used, e.g. "home Wi-Fi, 5 GHz". To repeat the desktop `constrained-4g` profile on iOS, use Settings › Developer › Network Link Conditioner (it needs the Mac pairing); on Android Chrome, use DevTools network throttling. Name the profile in `network.profile`.
 
@@ -205,14 +211,40 @@ Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-bri
 
 ### Field Mode device checks (#156)
 
-These checks were reported by Session 09 on 9 December. The first two depend on branch `claude/modest-lamport-tr0d0m` (head `7931134`, changing only `field-studio.tsx` and its spec). Until that branch merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
+These checks were reported by Session 09 on 9 December. The first two depend on [#329](https://github.com/Scenographist/scenographist/pull/329) (open on 10 December, head `1bca9c6`, changing only `field-studio.tsx` and its spec). Until it merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
 
 | Check | On the device | Depends on |
 | --- | --- | --- |
-| Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | Session 09 branch (not merged) |
-| Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | Session 09 branch (not merged) |
-| Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. History-backed sheets or `CloseWatcher` are an owner design decision. Escape and Close already work | main |
+| Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | #329 (not merged) |
+| Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | #329 (not merged) |
+| Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. History-backed sheets or `CloseWatcher` are an owner design decision, **still open** on 10 December (#329 leaves it unchanged). Escape and Close already work | main |
 | Shell at 200% text | At 200% text in landscape (844×390 class): the app shell's top bar overflows. This belongs to the shell owner, not Field Mode; note whether it happens on the device | main |
+
+**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. These are not in the validator's list until the owner approves recording; record them in `limitations`. The three chooser rows and the dialog are already section 9's `field-chooser` and `field-object-*`.
+
+| Row | Control | Expected name and role |
+| --- | --- | --- |
+| F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Comment ⇧J" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
+| F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
+| F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
+| F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
+| F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. Needs #329 |
+| F6 | Back with a sheet open | As the table above: leaves Studio today; decision open |
+| F7 | Largest system text, landscape | Canvas keeps at least half the width (with #329); the shell top bar overflow belongs to the shell owner |
+| F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
+
+### Studio pointer device checks (#5, #137)
+
+Session 05 proposed these on #147 (10 December). Each has an emulated test; only a device shows what the OS does with the gesture.
+
+| Check | On the device | Emulated test | Depends on |
+| --- | --- | --- | --- |
+| Gizmo cancel | In Dress, select an object and start dragging the move handle with a finger, then let the OS take the gesture (edge swipe or notification shade). The object returns, nothing is saved, and the next one-finger drag orbits. Record whether the browser sent `pointercancel` | `viewport-drag-cancel.spec.ts` | main (#290) |
+| Plan outline cancel | In Blockout, choose Volume, start an outline with one finger and add a second (pinch). No volume is added and no size label stays; the next one-finger outline adds exactly one volume | `plan-draw-cancel.spec.ts` | #303 (not merged) |
+| Turn past 90° | Turn an object about the vertical by more than 90° with the rotate ring. The Inspector shows the turn in rotation y, with x and z at 0 | `viewport-drag-cancel.spec.ts` (rotate) | #303 (not merged) |
+| Reduced motion | Turn on iOS Reduce Motion or Android Remove animations. Sheets appear without sliding. Studio's 3D view has no camera animation to reduce | `keyboard-brief-to-review.spec.ts` | main |
+
+Two owner decisions change what these record: whether Escape cancels a gizmo drag, and whether a drag under way when WebGL is lost is discarded (see #303).
 
 ## 9. Spoken assistive technology
 
@@ -243,6 +275,8 @@ Set `match` to one of these:
 
 A `different` or `missing` result needs its own issue, linked from the record.
 
+Session 05 also proposed two Studio rows, `studio-outliner-object` (an outliner object button, e.g. "Target, button, pressed" when selected) and `studio-inspector-position-x` ("position x"). They are not in the validator's list until the owner approves recording them; note them in `limitations` if you record them.
+
 The Field states need no provider. The `Screen` progress stays at 42% because nothing advances the seeded row.
 
 ## 10. Limitations per browser
@@ -260,7 +294,16 @@ Wherever the collector reports `inputDelay.supported: false`, record the input d
 
 ## 11. Record and validate
 
-Copy [`evidence-template.json`](evidence-template.json) to `docs/devices/YYYY-MM-DD-<device>.json`, fill it in, and paste the collector results into `collected`.
+Copy [`evidence-template.json`](evidence-template.json) to `docs/devices/YYYY-MM-DD-<device>.json` and fill it in. Add the collector results with `join`; do not paste them by hand:
+
+```bash
+node scripts/device/evidence.mjs join docs/devices/<file>.json copies/<device>-*.json --write
+```
+
+- `units` stay exactly as in the template: durations and frame times in ms, bytes and memory in bytes, timestamps in UTC from the device clock.
+- `clock.timeZone` and `clock.utcOffsetMinutes` come from any collected row's `environment`. If you compared the device clock with the computer's, put the difference in `clock.deviceClockOffsetSeconds`; otherwise leave it null.
+- `permissions` holds one entry for `camera` (step 3) and one for `microphone` (the voice brief): `prompt` is `shown`, `not-shown` or `unavailable`, and a shown prompt needs `afterDeny` and `afterAllow`.
+- `build.secureContext` is what the collector reported in `environment.secureContext`, not what you expect.
 - `build.commit` is the commit under test.
 - `build.originKind` is `local-adb`, `local-lan`, `preview` or `production`. **Never put an IP address or hostname in the record**: the validator rejects IP addresses.
 - `blocked` takes one entry per blocked step, with `nextOwnerAction`. For an iPhone over the LAN, for example: "provide an approved HTTPS preview origin for steps 3–6".
@@ -292,7 +335,20 @@ A final physical record must contain:
 - all six steps;
 - if a screen reader was approved, all 15 announcements.
 
-The validator also rejects email addresses, credential fields and IP addresses anywhere in the record. [`evidence-template.csv`](evidence-template.csv) holds the same columns, for anyone who records in a spreadsheet: one row per measurement, background run, step, announcement or blocked item, with the `kind` column saying which.
+The validator also rejects:
+- email addresses, credential fields and IP addresses anywhere in the record;
+- in a record with `device.physical: true`, any row the device collector did not take, and any row whose renderer is software (SwiftShader, llvmpipe and similar) or whose browser is headless. A desktop or emulation row cannot be relabelled as a device row;
+- the same complete sample, or the same wire reading, entered twice;
+- a secure-context reading that contradicts `originKind` (`local-adb`, `preview` and `production` are secure; `local-lan` is not), and steps 3 or 5 marked `done` on a non-secure page, or a permission prompt reported as shown there;
+- a `recordedAt`, on the record or a row, without a time and a zone (`Z` or `±hh:mm`);
+- a `device.model` that is a size such as `412x915` (sizes go in `device.viewport`), and a row measured wider than its screen (a desktop-width layout on a phone);
+- the same observation `id` twice.
+
+A software record without `device.browser` or `device.browserVersion` gets a warning.
+
+**Correcting a row.** Never delete or edit a collected row. If one is wrong (the counter was not reset, you dragged too early, the wrong route), add `"void": { "reason": "…" }` to it, or to its `wire` or `memory` entry. The row stays for audit and counts for nothing, and every other row stays as recorded. Then re-run that sample under the same number. Each attempt carries its own `id` (`obs-…`), so `join` keeps both attempts and never merges them.
+
+[`evidence-template.csv`](evidence-template.csv) holds the same columns, for anyone who records in a spreadsheet: one row per measurement, background run, step, announcement or blocked item, with the `kind` column saying which.
 
 ## 12. Expected outcomes
 
@@ -302,7 +358,7 @@ These come from desktop software runs (section 13), so they are **expectations, 
 | --- | --- |
 | Fixture | `matchesPinned: true`; the record's digests equal section 2 |
 | First editable | Reached on every sample. Desktop layouts report `outliner-button`; phone layouts `scene-response+canvas` |
-| Cold wire, venue | About 1.0 MB through the counter (desktop 1.05 MB; phone layouts 1.01 MB) |
+| Cold wire, venue | About 1.0 MB through the counter (desktop 1.05 MB; phone and tablet layouts 1.01 MB) |
 | Cold wire, large asset | About 18.7 MB, with the GLB crossing the wire **once** |
 | Warm wire | Under 20 kB on either route. JS, CSS and fonts are **revalidated (304)**, not cache hits, on the local server (section 14) |
 | Large asset visible | The GLB is a disk-cache hit when warm; cold is dominated by the transfer |
@@ -326,24 +382,32 @@ These come from desktop software runs (section 13), so they are **expectations, 
 DEVICE_PACKET=1 npx playwright test tests/e2e/device-packet.spec.ts --trace off
 ```
 
+The same spec also rehearses a partly recorded run (`DEVICE_PACKET_ONLY=resume` runs only that). It closes the frame mid-sample, reloads the tab, joins two overlapping copies, lists what a device run still needs, and checks that the same rows labelled `physical: true` are refused. Its record is [`device-packet-2026-12-10/resume-rehearsal.json`](../measurements/device-packet-2026-12-10/resume-rehearsal.json).
+
+```bash
+DEVICE_PACKET=1 DEVICE_PACKET_ONLY=resume npx playwright test tests/e2e/device-packet.spec.ts --trace off
+```
+
 ```bash
 node --test scripts/device/*.test.mjs
 ```
 
 **Result, 9 December 2026: 5 of 5 passed in 9.2 min.** Chromium 158.0.8127.88, WebGL through SwiftShader, unthrottled loopback through the wire counter. The app code is main `8e5c8cb`; the record names `21ba3ad`, the packet branch, which adds only the packet. The validator unit tests pass 6 of 6.
 
-The records are in [`../measurements/device-packet-2026-12-09/`](../measurements/device-packet-2026-12-09/), as JSON and CSV per profile. Each validates with `--draft` with 0 errors. The 2 warnings are the operator-only background fields: outcome, edit kept, selection kept.
+The records are in [`../measurements/device-packet-2026-12-10/`](../measurements/device-packet-2026-12-10/), as JSON and CSV per profile, taken at `aa4e601` after the viewport fix (each emulated route measured at the profile's own width: 412×839, 393×659, 834×1194). The 9 December records are kept for history; their phone and tablet rows were measured in a 980 px frame and are superseded. Each validates with `--draft` with 0 errors. The 2 warnings are the operator-only background fields: outcome, edit kept, selection kept.
 
 | Profile | Route | Load | n | Wire bytes (median) | First editable (method) | Large asset visible |
 | --- | --- | --- | --- | --- | --- | --- |
-| Desktop 1440×900 | venue | cold / warm | 3 / 5 | 1,051,868 / 13,508 | 852 / 655 ms (outliner-button) | n/a |
-| Desktop 1440×900 | large asset | cold / warm | 3 / 5 | 18,700,944 / 7,996 | 527 / 314 ms (outliner-button) | 1,847 / 1,556 ms |
-| Pixel 7 (emulated, DPR 2.625) | venue | cold / warm | 1 / 1 | 1,007,025 / 9,143 | 864 / 755 ms (scene-response+canvas) | n/a |
-| Pixel 7 (emulated) | large asset | cold / warm | 1 / 1 | 18,662,704 / 6,709 | 570 / 367 ms (scene-response+canvas) | 2,852 / 2,711 ms |
-| iPhone 15 size (Chromium, DPR 3) | venue | cold / warm | 1 / 1 | 1,007,020 / 9,143 | 818 / 465 ms (scene-response+canvas) | n/a |
-| iPhone 15 size (Chromium) | large asset | cold / warm | 1 / 1 | 18,663,488 / 6,709 | 533 / 373 ms (scene-response+canvas) | 2,946 / 2,510 ms |
-| iPad Pro 11 size (Chromium, DPR 2) | venue | cold / warm | 1 / 1 | 1,007,011 / 9,143 | 693 / 487 ms (scene-response+canvas) | n/a |
-| iPad Pro 11 size (Chromium) | large asset | cold / warm | 1 / 1 | 18,662,693 / 6,709 | 541 / 351 ms (scene-response+canvas) | 2,753 / 2,613 ms |
+| Desktop 1440×900 | venue | cold / warm | 3 / 5 | 1,050,541 / 13,508 | 927 / 704 ms (outliner-button) | n/a |
+| Desktop 1440×900 | large asset | cold / warm | 3 / 5 | 18,703,161 / 7,989 | 652 / 405 ms (outliner-button) | 1,997 / 1,758 ms |
+| Pixel 7 (emulated, DPR 2.625, 412×839) | venue | cold / warm | 1 / 1 | 1,009,213 / 9,143 | 984 / 709 ms (scene-response+canvas) | n/a |
+| Pixel 7 (emulated) | large asset | cold / warm | 1 / 1 | 18,664,884 / 6,708 | 671 / 393 ms (scene-response+canvas) | 2,825 / 2,530 ms |
+| iPhone 15 size (Chromium, DPR 3, 393×659) | venue | cold / warm | 1 / 1 | 1,009,220 / 9,143 | 826 / 716 ms (scene-response+canvas) | n/a |
+| iPhone 15 size (Chromium) | large asset | cold / warm | 1 / 1 | 18,665,995 / 6,708 | 552 / 435 ms (scene-response+canvas) | 2,774 / 2,626 ms |
+| iPad Pro 11 size (Chromium, DPR 2, 834×1194) | venue | cold / warm | 1 / 1 | 1,009,222 / 9,143 | 912 / 615 ms (scene-response+canvas) | n/a |
+| iPad Pro 11 size (Chromium) | large asset | cold / warm | 1 / 1 | 18,664,899 / 6,708 | 599 / 384 ms (scene-response+canvas) | 2,850 / 2,485 ms |
+
+At the true width the emulated orbit is faster than in the 980 px frame (Pixel 7 venue p50 50 ms against 200 ms on 9 December), because the software renderer drew a far larger canvas there. Neither figure predicts a phone GPU.
 
 What the validation established:
 - **Fixture:** the seeded bytes equal the pinned identity (`matchesPinned: true`).
@@ -363,7 +427,7 @@ What the validation established:
 
 Collector first-editable figures are lower than the harness's: about 0.85 s cold here against 3.3 s in the fourth #157 record. This run is unthrottled loopback; the harness uses `constrained-4g`. **Compare rows only within the same network profile.**
 
-**What desktop software cannot validate.** Headless Chromium never reports a hidden page, and dispatches no `freeze`/`resume` for a CDP freeze. So the collector's visibility capture is untested until a real device runs section 7. Emulated touch on SwiftShader at phone pixel ratios renders at 4–8 fps; those orbit and input-delay figures describe the software renderer, not any phone. Safari behaviour cannot be exercised here at all: this container has Chromium only.
+**What desktop software cannot validate.** Headless Chromium never reports a hidden page, and dispatches no `freeze`/`resume` for a CDP freeze. So the collector's visibility capture is untested until a real device runs section 7. Emulated touch on SwiftShader at phone pixel ratios renders at about 6–20 fps; those orbit and input-delay figures describe the software renderer, not any phone. Safari behaviour cannot be exercised here at all: this container has Chromium only.
 
 ## 14. Cache revalidation: local vs deployed
 
@@ -382,6 +446,8 @@ Checked 9 December 2026 at commit `8e5c8cb`. Both checks are read-only: a GET, t
 | `/fonts/jetbrains-mono/italic-variable.ttf` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
 | `/favicon.png` | 200 | `public, max-age=0, must-revalidate` | present | 304 | 0 |
 
+Rechecked on 10 December 2026 at main `1d0bc38`: `/`, the index and studio JS, the index CSS and the font are unchanged (`public, max-age=0, must-revalidate`, an ETag, a 304 with 0 body bytes). The repository still documents no public origin (`PUBLIC_ORIGIN` is empty in `wrangler.toml`), so the deployed comparison was not attempted.
+
 So, locally, content-hashed `/assets/*` files are **revalidated on every ordinary read**: a 304 with no body, costing one round trip each. The browser confirms it: on every warm load in section 13, the collector classified each JS, CSS and font request as a revalidation, not a cache hit. This is unchanged since the [second #157 record](../measurements/route-measurements.md#2026-12-09-second-record-cache-headers-warm-revalidation-and-the-large-asset-decode-path).
 
 **Deployed: not measured. Blocked.**
@@ -396,3 +462,83 @@ scripts/device/cache-headers.sh https://<deployed origin> / /assets/<index>.js /
 ```
 
 Then record the table and the origin kind on #157. Alternatively, allow that hostname in this environment's network settings, and a later session will run the check. The candidate follow-up in the second #157 record (`/assets/*` immutable, via `_headers` or the Pages equivalent) stays with its owner. It is not made here.
+
+## 15. Run sheet: one path per OS
+
+Do the set-up of section 3 once on the computer. Then follow **one** path below per device. Each path ends with the same validation, and each names the secure-context value the collector must report in `environment.secureContext`. If it reports anything else, stop: the origin is not the one in the path.
+
+Before the first sample on each device, run this in the console after pasting the collector, and check the output against the path:
+
+```js
+SGDevice.clear(); SGDevice.environment()
+```
+
+It shows `secureContext`, `timeZone`, `utcOffsetMinutes`, `renderer` and `userAgent`. If `renderer` names SwiftShader or llvmpipe, the browser is drawing in software; record it, because the validator will refuse that row as physical evidence.
+
+### Android phone, Chrome: `local-adb`
+
+1. USB debugging on; `adb reverse tcp:4190 tcp:4190`.
+2. On the phone, open `http://127.0.0.1:4190/api/health`. On the computer, `chrome://inspect` › Inspect › Console. Paste the collector.
+3. Probe: **`secureContext: true`**. Record `build.originKind: "local-adb"`, `build.secureContext: true`.
+4. Section 6: 3 cold + 5 warm per route, wire counter for each.
+5. Section 7: background 60 s and 10 min.
+6. Section 8: all six steps; camera and microphone prompts (Deny, then Allow) into `permissions`.
+7. Section 9 only with approval: TalkBack.
+
+### iPhone, Safari: `local-lan` (or `preview`)
+
+1. Same Wi-Fi as the computer. On the iPhone, open `http://<LAN address printed by the wire counter>:4190/api/health`. On the Mac, Safari › Develop › the iPhone › that tab. Paste the collector.
+2. Probe: **`secureContext: false`**. Record `build.originKind: "local-lan"`, `build.secureContext: false`.
+3. Section 6 and section 7 in full. Memory from Web Inspector Timelines.
+4. Section 8: steps 1 and 2 only. Record steps 3–6 as `blocked`, reason "no secure context over the LAN address", with `nextOwnerAction` "provide an approved HTTPS preview origin". Record both permissions as `prompt: "unavailable"`.
+5. Section 9 only with approval: VoiceOver.
+6. With an owner-approved HTTPS preview origin instead, the probe is **`secureContext: true`**, `originKind: "preview"`. Steps 3–6 and the prompts can then run; wire bytes come from Web Inspector's Network total (`source: "remote-inspector"`).
+
+### iPad with a pen, Safari: `local-lan` (or `preview`)
+
+As the iPhone path, with `device.class: "tablet"` and `device.pen` naming the pen. Drag with the pen during **ORBIT NOW**. Step 4 (Draw, stylus cancellation) needs edits, so over the LAN address it is `blocked`, like steps 3, 5 and 6.
+
+### Android tablet with a pen, Chrome: `local-adb`
+
+As the Android phone path, with `device.class: "tablet"` and `device.pen`. Every step can run.
+
+### Desktop, any browser: `local-loopback`
+
+On the computer itself, open `http://127.0.0.1:4190/api/health`, DevTools › Console, paste the collector. Probe: **`secureContext: true`**, `originKind: "local-loopback"`. Set `device.physical: true` only for a real browser with a hardware GPU, never for headless or a cloud container: the validator refuses software renderers and headless browsers in a physical record.
+
+### Resuming a partly recorded run
+
+Nothing is lost by stopping part-way, provided each copy was saved.
+
+1. On the same device and origin, open `/api/health` and paste the collector. If the status bar says **Restored N result(s)**, the results so far are back; press **Copy JSON** and save it as the next copy.
+2. If the tab was cleared, nothing is restored, but the saved copies already hold every sample up to the last copy.
+3. Join every copy into the record, then ask the validator what remains:
+
+   ```bash
+   node scripts/device/evidence.mjs join docs/devices/<file>.json copies/<device>-*.json --write
+   ```
+
+   ```bash
+   node scripts/device/evidence.mjs validate docs/devices/<file>.json --draft
+   ```
+
+   The draft warnings list each route and load with the number of complete samples and the number required, and each missing wire reading, background run, step, permission or announcement.
+4. Continue from the first missing sample. Re-run an interrupted sample with its own number; do not renumber.
+5. Use the same build commit and the same fixture. If the server was restarted, re-run `node --import tsx tests/e2e/device-fixture.ts`: the digests must still match. A new fixture account is fine; the record never names it.
+6. Validate without `--draft` when the warnings are gone.
+
+This was rehearsed on desktop Chromium on 10 December 2026 (`DEVICE_PACKET=1 DEVICE_PACKET_ONLY=resume`): an interrupted sample, a tab reload that restored two results, two overlapping copies joined into three unique results, the draft listing what remains, and the same rows relabelled `physical: true` refused as headless SwiftShader.
+
+### Physical gates that remain open
+
+| Gate | Owner action |
+| --- | --- |
+| Android phone rows (#147, #157) | Run the Android path on a named phone |
+| iPhone rows | Run the iPhone path; steps 3–6 need an HTTPS preview origin |
+| Tablet with a pen rows | Run the iPad or Android tablet path |
+| Physical desktop row on a hardware GPU | Run the desktop path in a normal browser |
+| Camera and microphone prompt behaviour | Recorded on each device, in `permissions` |
+| Spoken TalkBack and VoiceOver output (#154, #156) | Approve recording, then section 9 |
+| Real backgrounding, 60 s and 10 min | Section 7 on each device; headless desktop cannot hide a page |
+| Deployed cache headers | Section 14, once an origin is documented in the repository |
+

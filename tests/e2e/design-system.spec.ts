@@ -105,8 +105,14 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
         if (route === '/apps') {
           const action = page.getByRole('button', { name: 'Integration unavailable', exact: true });
           await expect(action).toBeDisabled();
-          const card = await page.getByTestId('featured-integration').boundingBox();
-          const button = await action.boundingBox();
+          // Measure the card and its button in the same frame, after web fonts
+          // load: the font swap moves the card, so two separate reads can
+          // straddle it and report a 1 px overflow that never renders.
+          await page.evaluate(() => document.fonts.ready);
+          const { card, button } = await action.evaluate((el) => {
+            const box = (r: DOMRect) => ({ y: r.top, height: r.height });
+            return { card: box(el.closest('[data-testid="featured-integration"]')!.getBoundingClientRect()), button: box(el.getBoundingClientRect()) };
+          });
           expect(button!.y).toBeGreaterThanOrEqual(card!.y);
           expect(button!.y + button!.height).toBeLessThanOrEqual(card!.y + card!.height);
           await page.getByRole('button', { name: 'Images', exact: true }).click();

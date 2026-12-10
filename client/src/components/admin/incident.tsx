@@ -67,7 +67,7 @@ export function IncidentView({ correlationId, onDenied }: { correlationId: strin
           errors.
         </div>
       ) : error ? (
-        <RequestFailed what="This incident" error={error} onRetry={() => void refetch()} retrying={isFetching} />
+        <RequestFailed what="This incident" error={error} onRetry={() => void refetch()} retrying={isFetching} focusAfter={() => heading.current} />
       ) : !data ? (
         <LoadingState label="Loading incident" />
       ) : (

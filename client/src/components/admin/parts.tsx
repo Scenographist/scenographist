@@ -1,6 +1,6 @@
 // Shared pieces of the operations console: the states every view can be in and
 // the small display helpers (status, freshness, figures, scrolling tables).
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot, type DotStatus } from "@/components/ui/status-dot";
@@ -39,18 +39,53 @@ export function LoadingState({ label }: { label: string }) {
   );
 }
 
+/**
+ * A button that stays focusable while its request runs. A focused native
+ * `disabled` button drops keyboard focus to the page body, so busy buttons are
+ * `aria-disabled` and ignore activation instead.
+ */
+export function busy(isBusy: boolean, run: () => void) {
+  return { "aria-disabled": isBusy || undefined, onClick: () => { if (!isBusy) run(); } };
+}
+export const busyClass = "aria-disabled:cursor-default aria-disabled:opacity-50";
+
+/**
+ * When a control that has keyboard focus disappears because its work succeeded
+ * (Retry after a recovered read, Load more at the end of history), move focus to
+ * `target` instead of letting it fall to the page body.
+ */
+export function useFocusHandOff<T extends HTMLElement>(target?: () => HTMLElement | null) {
+  const ref = useRef<T>(null);
+  const latest = useRef(target);
+  latest.current = target;
+  // Layout cleanup runs while the node is still attached and focused.
+  useLayoutEffect(() => () => {
+    if (!ref.current || document.activeElement !== ref.current || !latest.current) return;
+    const next = latest.current;
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      next()?.focus();
+    });
+  }, []);
+  return ref;
+}
+
 /** A failed request: what failed, the correlation id when the server gave one, and Retry. */
 export function RequestFailed({
   what,
   error,
   onRetry,
   retrying = false,
+  focusAfter,
 }: {
   what: string;
   error: unknown;
   onRetry: () => void;
   retrying?: boolean;
+  /** Where keyboard focus goes when a successful retry removes this alert. */
+  focusAfter?: () => HTMLElement | null;
 }) {
+  const retry = useFocusHandOff<HTMLButtonElement>(focusAfter);
   const known = error instanceof AdminRequestError ? error : null;
   return (
     <div role="alert" className="rounded-md border border-destructive/40 p-3 text-xs" data-testid="admin-failed">
@@ -63,7 +98,7 @@ export function RequestFailed({
           Correlation id <code className="break-all">{safeText(known.correlationId)}</code>
         </p>
       )}
-      <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onRetry} disabled={retrying}>
+      <Button ref={retry} type="button" size="sm" variant="outline" {...busy(retrying, onRetry)} className={`mt-2 ${busyClass}`}>
         {retrying ? "Retrying…" : "Retry"}
       </Button>
     </div>

@@ -172,7 +172,16 @@ The independent stdlib Python reader checks five cases within 0.5 mm /0.005°:
 known, missing lens, generated source, rolled screen and changed geometry. Five
 negative controls corrupt distances, invent a missing-lens zero, forge measured
 generated evidence, change units and restore the incorrect rolled clearance.
-CI runs this alongside existing independent experience geometry readback.
+Five more refuse a repeated case, a repeated result row (a later valid copy can
+no longer hide a corrupted one), a missing case, and a missing result row,
+checked or not. Each control must fail with its exact case, row and reason.
+
+The checker prints one JSON line. On failure it names the case and row with a
+fixed reason, never a value, and exits 2; an unreadable report exits 3, and an
+accepted negative control exits 4. CI runs it alongside the independent
+experience geometry readback, even when a geometry stage fails, and writes a
+public step summary from allowlisted fields only
+(`scripts/experience-geometry-summary.py`).
 API tests use actual local scene writes/reload/takes, stale/foreign refusals and
 Worker-derived generated provenance from explicitly recorded job metadata.
 Chromium uses synthetic scene objects and actual local D1 operations, Plan

@@ -12,6 +12,18 @@ One JSON object per project in R2 at
 The draft sits beside the project's Files prefix (`…/files/`) but outside it, so
 Files never lists it. Deleting the project deletes it.
 
+Discarding a draft does not remove the object: it replaces it with a
+content-free marker (`discarded: true`, the next version, no brief, fields or
+references). Reads treat the marker as no draft (404), and deleting the project
+removes it too.
+
+**Compatibility.** No migration. This Worker reads drafts stored before the
+marker existed: they have no `base`, so a lost acknowledgement replays by the
+older rule (`version` is `baseVersion + 1`), and a discard or re-create
+continues their version count. Rolling the Worker back past this change is not
+safe once a draft has been discarded: the older Worker would read the marker as
+a draft with an empty brief at the marker's version. Roll forward instead.
+
 ## Routes
 
 All three routes check project ownership first. Another user's project answers
@@ -43,10 +55,24 @@ The PUT body (`putBriefDraftSchema` in `shared/brief-draft.ts`):
 - **Simultaneous saves.** Two saves from the same version both pass the version
   check. The write itself is a conditional R2 put on the read's etag (or "no
   object yet"), so exactly one lands and the other gets 409.
+- **Discard racing a save.** A discard is a conditional write of the marker on
+  the etag it read, like a save. If a save from the same version lands between
+  the discard's read and its write, the discard is refused with 409 and the
+  current draft. An acknowledged save is never removed by a discard that
+  started earlier. (R2 has no conditional delete, which is why there is a
+  marker.)
+- **Discard, then a fresh draft.** Versions keep counting through a discard: a
+  draft created after discarding version 1 is version 3, not 1. A tab still
+  holding the discarded draft's version 1 therefore gets 409 for a save or a
+  discard. Clients use the `version` the server returns and never assume a
+  fresh draft is version 1.
 - **Lost acknowledgement.** If a save landed but its response was lost, the
   client retries with the same `mutationId` and `baseVersion`. The stored
-  draft is then at `baseVersion + 1` with that `mutationId`, so the server
-  answers 200 with `replayed: true` and writes nothing. An uncertain discard
+  draft then carries that `mutationId` and was written from that
+  `baseVersion`, so the server answers 200 with `replayed: true` and writes
+  nothing. A save that was refused (400, for example a reference that fails the
+  breakdown's checks) stored nothing, so the corrected save with the same
+  `mutationId` is a first write. An uncertain discard
   can simply be retried: a missing draft answers 204.
 - `client/src/lib/brief-draft-client.ts` returns `saved`, `conflict`,
   `uncertain` (network loss or 5xx: retry with the returned `mutationId`) or
@@ -119,6 +145,13 @@ sign-off of those frames, and the checklist doesn't stand in for them.
 | conflict (no frame ID) | `saveBriefDraft` → `conflict` with `current` | Keep the user's unsaved text and show the other tab's draft; never auto-overwrite | e2e stale tab |
 | uncertain save | `saveBriefDraft` → `uncertain` with `mutationId` | Retry with the **same** `mutationId` and `baseVersion` | e2e lost acknowledgement |
 | missing reference | reference `status: "missing"` | Show the reference as missing with a re-upload action; don't drop it silently | worker test |
+| discarded (no frame ID) | `discardBriefDraft` → `true`; `GET` → 404 | Treat as `empty`; a fresh save uses `baseVersion: 0` and keeps the returned `version` (it continues past the discarded one) | worker lifecycle + e2e lifecycle |
+| stale after discard (no frame ID) | `saveBriefDraft` → `conflict` with `current` (the fresh draft, or `null`) | As conflict: keep the user's text, show the current draft, never auto-overwrite | worker lifecycle + e2e lifecycle |
+
+**Sign-off status (main `1d0bc38`, #149 open):** no First project state is
+signed. S08's private boards exist, but owner sign-off is pending, so every row
+above is backend contract and evidence only. The UI for all of them is
+design-blocked, the two rows without a frame ID included.
 
 Still unverified for #134: the keyboard-only flow through these states. It
 extends `tests/e2e/keyboard-brief-to-review.spec.ts` once the UI exists.
@@ -130,15 +163,22 @@ Physical keyboards and spoken AT belong to #147.
   model: lost acknowledgement, stale tab, simultaneous saves, two references
   reopened after a restart and submitted to the breakdown, missing references,
   all-empty fields, ownership and resolution, and cleanup on project delete.
+- `worker/test/brief-draft-lifecycle.test.ts`: a discard racing a save from
+  the same version, a stale tab after a discard and a fresh draft, a refused
+  save followed by a valid retry, a draft stored by the previous Worker (no
+  `base`) carried through replay, discard and re-create with the marker holding
+  no content, and a discard and stale tab kept away from a second project.
 - `client/src/lib/brief-draft-client.test.ts`.
 - `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
   unchanged into real Chromium pages, against the disposable local Worker, D1
-  and R2. Four cases:
+  and R2. Six cases, among them:
   - a restart in the middle of a two-image draft with every optional field;
   - empty fields compared byte for byte with the body today's New scene sheet
     sends (the request is intercepted, so no model call);
   - a stale tab;
   - a lost acknowledgement after the Worker commits, for a save and for a
     discard.
+  - after a lost acknowledgement, a discard and a fresh draft, a stale tab can
+    neither erase the acknowledged edit nor reach the second project's draft.
   A "restart" is a new browser context restored from the persisted session
   cookie only. It is not an OS-level browser kill.

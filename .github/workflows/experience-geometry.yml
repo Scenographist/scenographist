@@ -12,6 +12,10 @@ jobs:
   experience-geometry:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    defaults:
+      run:
+        # pipefail so a checker's exit code survives the tee into its result file.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,11 +25,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: npm ci
-      - run: node --import tsx script/evaluate-experience-geometry.ts test-results/experience-geometry
-      - run: python scripts/check-experience-geometry.py test-results/experience-geometry --self-test
-      - run: node --import tsx script/evaluate-av-inspector.ts > test-results/experience-geometry/av-inspector.json
-      - run: python scripts/check-av-inspector.py test-results/experience-geometry/av-inspector.json --self-test
+      # The public summary copies allowlisted fields only; injected text must not reach it.
+      - run: python -I scripts/test_experience_geometry_summary.py
+      - id: install
+        run: npm ci
+      - id: geometry-evaluate
+        run: node --import tsx script/evaluate-experience-geometry.ts test-results/experience-geometry
+      - id: geometry-check
+        if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' }}
+        run: python scripts/check-experience-geometry.py test-results/experience-geometry --self-test | tee test-results/experience-geometry/geometry-check.json
+      # The AV stages are independent of the geometry stages, so they still run
+      # (and still diagnose) when a geometry stage fails.
+      - id: av-evaluate
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          mkdir -p test-results/experience-geometry
+          node --import tsx script/evaluate-av-inspector.ts > test-results/experience-geometry/av-inspector.json
+      - id: av-check
+        if: ${{ !cancelled() && steps.av-evaluate.outcome == 'success' }}
+        run: python scripts/check-av-inspector.py test-results/experience-geometry/av-inspector.json --self-test | tee test-results/experience-geometry/av-check.json
+      # Allowlisted counts, ids and fixed reasons only; see the script header.
+      - if: ${{ always() }}
+        env:
+          GEOMETRY_EVALUATE: ${{ steps.geometry-evaluate.outcome }}
+          GEOMETRY_CHECK: ${{ steps.geometry-check.outcome }}
+          AV_EVALUATE: ${{ steps.av-evaluate.outcome }}
+          AV_CHECK: ${{ steps.av-check.outcome }}
+        run: |
+          mkdir -p test-results/experience-geometry
+          stages=(--stage "geometry-evaluate=$GEOMETRY_EVALUATE" --stage "geometry-check=$GEOMETRY_CHECK" --stage "av-evaluate=$AV_EVALUATE" --stage "av-check=$AV_CHECK")
+          python scripts/experience-geometry-summary.py test-results/experience-geometry "${stages[@]}" > test-results/experience-geometry/public-summary.json
+          python scripts/experience-geometry-summary.py test-results/experience-geometry "${stages[@]}" --markdown >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

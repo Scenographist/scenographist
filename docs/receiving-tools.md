@@ -235,22 +235,39 @@ named version, like every receiver.
 For STEP, the build-sheet files are piece-local templates, not the contract
 scene, so they are not part of this fixture. They are covered in the next section.
 
-**Conditions still open for a real IFC row, as of 10 December.** A recheck
-after #287 found no further entity, stage or proxy gap in the contract IFC. All
-of the following are still needed:
-1. The owner approves an IFC receiver and names its version (Bonsai, or a
-   licensed Revit, Archicad or Vectorworks held by the owner).
-2. The receiver reads the exact file named above, by its SHA-256.
-3. The receiver's readback goes through steps 4 to 6 of the procedure above.
+**2026-12-10 rerun: spatial structure added** ([`receiving/2026-12-10-ifc-file-validity.json`](receiving/2026-12-10-ifc-file-validity.json)).
+On main `d7f2ef0` the 2026-12-09 record reproduces: same IFC SHA-256, same
+GlobalIds, and the schedule map's GlobalIds match all four rows. The record
+had checked storey-relative placement, but not the spatial relationships. The
+check now reads them:
+- `IfcRelAggregates`: project > site > building > storey.
+- `IfcRelContainedInSpatialStructure`: all 9 products are contained exactly
+  once in the storey; the hidden object is in none.
+- New file control: the deck removed from the containment relationship is
+  caught at the file stage.
+
+Still parser/kernel validity only.
+
+**Conditions still open for a real IFC row.** On 10 December the owner
+approved Bonsai, at a pinned version, for local, file-only runs on `bpy` 5.3.1
+(#148). Still needed:
+1. **Reach Bonsai.** Its sources, `extensions.blender.org` and the
+   IfcOpenShell GitHub releases, are refused by this environment's network
+   policy. Bonsai is not on conda-forge. The PyPI package named `bonsai` is an
+   unrelated LDAP library, not this one. Either allow one of those hosts, or run
+   the procedure above on a machine that has Bonsai.
+2. **Pin the release.** Name the Bonsai release for Blender 5.3.
+3. **Run it.** The receiver reads the exact file named above, by its SHA-256,
+   and its readback goes through steps 4 to 6 of the procedure above.
 
 A frozen take's IFC retrieved through the stored archive route has not been
 read. That route belongs to S02.
 
 ### 2026-12-10: STEP build-sheet templates, OpenCascade 7.9.3.1.1 ([`receiving/2026-12-10-step-templates.json`](receiving/2026-12-10-step-templates.json))
 
-**Parser/kernel validity only. Not a receiver record.** No STEP receiver is
-approved or installed: FreeCAD is not installed, and no approved Blender build
-was run on STEP.
+**Parser/kernel validity only. Not a receiver record.** FreeCAD has been
+approved since 10 December, but it is not installed (see the checklist below),
+and no approved Blender build was run on STEP.
 
 **Why.** The existing `cad-readback` job (`scripts/check-cad-step.py`) reads
 STEP that `scripts/export-validation/templates.ts` writes by calling the
@@ -326,6 +343,36 @@ using the `cad-validate-requirements.txt` environment):
 `--expect` fails if the first difference, the DATA SHA-256 or a part name
 changes. Dropping one part from a copy of the record is caught.
 
+**2026-12-10 addition: identity, repeat export and changed rise and height** ([`receiving/2026-12-10-step-templates-repeat-changes.json`](receiving/2026-12-10-step-templates-repeat-changes.json)).
+The drop now adds three things; take A is unchanged, and the run still
+matches the record above:
+- it records the download's `Content-Disposition`;
+- it downloads every piece a second time with no edit and no new take;
+- it adds take C: the stair's riser goes from 0.2 to 0.24 m, and the stepped
+  platform from 1.0 to 1.2 m high (moved up 0.1 m so it stays on the floor).
+
+The record also names the runtime: Node 22.23.5, workerd 1.20260815.1,
+`@cloudflare/vitest-pool-workers` 0.22.0 and vitest 4.1.12.
+- **Identity.** In every case the download is `<piece name>-build-sheet.step`,
+  the header's `FILE_NAME` is `<piece name>.step`, and `PRODUCT` is the piece
+  name. The scene object id is **not** written anywhere in the file, so a piece
+  is identified by its name.
+- **Repeat export.** The DATA sections are identical. The header is identical
+  except for `FILE_NAME` and its time. The download names, units and part names
+  are the same.
+- **Measured** (take A, OpenCascade):
+  - platform 2400 × 1200 × 400 mm;
+  - stair: 6 steps, rise 200 mm, tread 300 mm, 1200 × 3000 × 1200 mm;
+  - stepped platform: 3 steps, rise 200 mm, tread 400 mm, height 1000 mm,
+    base 2000 × 2000 mm.
+
+| Control | Kind | Result |
+| --- | --- | --- |
+| Take C stair (riser 0.24 m) | changed rise, real route output | 5 steps, Step 1 Z 0–240 mm, tread 300 mm. Passes against its own scene; against take B, caught at the sheet stage, then at STEP: 5 steps not 6, Step 1 240 not 200 mm |
+| Take C stepped platform (1.2 m high) | changed height, real route output | Top deck Z 0–1200 mm, base unchanged. Passes against its own scene; against take B, caught at the sheet stage, then at STEP: 1200 not 1000 mm, and its volume |
+| Take C platform (unchanged from B) | real output | passes against take B, as it should |
+| Deck and Frame names swapped in the file | wrong part association | STEP: names in the wrong order, each part's bounds and volume wrong |
+
 ### Checklist for a STEP receiver (once approved): FreeCAD
 
 FreeCAD is the named candidate. It is open source (LGPL), it opens STEP
@@ -334,14 +381,32 @@ use. It reads STEP through OpenCascade, the same kernel as above, so it adds
 the application layer, not an independent kernel. That layer is its document
 objects, labels, unit preferences and placement.
 
-**Minimal owner approval.**
-- Approve FreeCAD as the #148 STEP receiver.
-- Name the version, for example a specific 1.0.x release.
-- Name the install source: the official AppImage, or the Ubuntu package.
+**Approval and availability, 10 December.**
+- **Approved.** The owner approved FreeCAD, at a pinned version, for local,
+  file-only runs (#148).
+- **Ubuntu.** Ubuntu 24.04 has no `freecad` package.
+- **AppImage.** The official AppImage is on GitHub releases, which this
+  environment's proxy refuses.
+- **conda-forge.** This is the channel FreeCAD's own bundles are built from,
+  and it is reachable. It has FreeCAD 1.1.3, for example
+  `freecad-1.1.3-py311h1922e53_0.conda`, and micromamba 2.10.0
+  (`micromamba-2.10.0-0.tar.bz2`, SHA-256 `9a979762…d07b`).
+- **Install not done.** The local install was refused by this session's
+  permission check, so nothing was installed. It needs your OK in the session
+  that runs it.
+
+**Install commands** (run once the install is allowed, from an empty directory):
+```bash
+curl -sSfL -o micromamba.tar.bz2 https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-0.tar.bz2
+echo "9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b  micromamba.tar.bz2" | sha256sum -c
+tar -xjf micromamba.tar.bz2 bin/micromamba
+./bin/micromamba create -y -r ./mamba -n freecad -c conda-forge --override-channels "freecad=1.1.3=py311*" python=3.11
+./bin/micromamba run -r ./mamba -n freecad freecadcmd --version
+```
 
 **Then:**
 1. `bash scripts/receiving/run_step_templates.sh <out> --expect docs/receiving/2026-12-10-step-templates.json`. Exit 0 confirms the bytes. Each piece's STEP is in `<out>/buildsheet-step.json` (`takes.A.<piece>.step`). Write each piece to `<out>/<piece>.step`, and record its DATA SHA-256 against the record above.
-2. Record `FreeCADCmd --version`, the build, and the OpenCascade version FreeCAD reports.
+2. Record `freecadcmd --version`, the conda build string (`micromamba list -n freecad freecad occt`), and the OpenCascade version FreeCAD reports.
 3. For each piece, run `FreeCADCmd` with a script that:
    - does `import FreeCAD, Import`, then `doc = FreeCAD.newDocument()`, then `Import.insert("<piece>.step", doc.Name)` with default import preferences, and records those preferences;
    - dumps, for each object in `doc.Objects` that has a `Shape`: `Label`, `TypeId`, `Shape.BoundBox` (mm), `Shape.Volume`, the number of `Shape.Solids` and `Placement`, plus the document's unit schema.
@@ -350,7 +415,7 @@ objects, labels, unit preferences and placement.
    - whether its label equals the solid name (`Deck`, `Step 2`, `Top deck` and so on);
    - whether a mm unit and Z up were applied without rescaling;
    - and the first stage that differs: sheet, STEP or receiver.
-5. Repeat with take B's files. The resized platform and stair must fail against take A's parts. The three file mutations above must also fail when FreeCAD opens them.
+5. Repeat with take B's and take C's files. The resized platform, the deeper stair, the higher-rise stair and the taller stepped platform must each fail against the previous take's parts. The file mutations above, including the Deck/Frame swap, must also fail when FreeCAD opens them.
 6. Commit a new dated record under `docs/receiving/` and a row under **Records**.
 
 ## Tools not yet recorded
@@ -360,9 +425,9 @@ objects, labels, unit preferences and placement.
 | Unreal Engine 5 | Engine pack (#145) | Not available in this environment: Windows/macOS or a large Linux build behind an Epic account. Needs the owner or a holder of a licensed install. |
 | Godot 4 | Engine pack | Not tried. A candidate for a later row: open source, headless import is possible. |
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
-| Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Not run. Bonsai is open source and a candidate, subject to the same approval. Parser-level file validity for the contract scene and a receiver procedure are under "File validity only". |
+| Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Bonsai was approved on 10 December for local, file-only runs on `bpy` 5.3.1, but is not reachable: `extensions.blender.org` and GitHub releases are refused by the network policy. Revit and Archicad are not available. Parser-level file validity and the procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
-| FreeCAD | STEP (build sheet) | Not installed or approved. OpenCascade per-part evidence and a checklist are under "File validity only". |
+| FreeCAD | STEP (build sheet) | Approved on 10 December for local, file-only runs. Not installed: the Ubuntu 24.04 archive has no package, GitHub releases are refused by the proxy, and the conda-forge install needs the user's OK in the running session. The checklist is under "File validity only". |
 | Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |
 
 A row is added only after a named version of the application has been run.

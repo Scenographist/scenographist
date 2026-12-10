@@ -262,3 +262,80 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   await expect(tabA.getByRole('region', { name: 'Brief' }).getByRole('textbox', { name: 'Brief' })).toHaveValue('');
   await context.close();
 });
+
+// #134 lifecycle through the typed client in two tabs: a lost acknowledgement,
+// a discard, a fresh draft and a project switch. A stale tab's save or discard
+// never erases an acknowledged edit, and no draft text crosses projects.
+test('after a discard and a fresh draft, a stale tab cannot erase an acknowledged edit or reach another project', async ({ context }) => {
+  await fixtureOwner(context, 'brief-draft-lifecycle');
+  const first = await newProject(context, 'Lifecycle first');
+  const second = await newProject(context, 'Lifecycle second');
+  const tabA = await openClient(context);
+  const tabB = await context.newPage();
+  await tabB.goto('/dashboard');
+  const discard = (page: Page, p: string, v: number) => page.evaluate(([id, version]) => (window as any).BriefDraftClient.discardBriefDraft(id, version), [p, v] as const) as Promise<boolean>;
+  const draft = (brief: string) => ({ brief, discipline: 'stage', references: [], fields: { audience: 'Synthetic audience' } });
+
+  expect(await save(tabA, first, 0, draft('Original'))).toMatchObject({ kind: 'saved', draft: { version: 1 } });
+  expect((await load(tabB, first))!.version).toBe(1); // tab B now holds version 1
+
+  // Tab A's edit commits but its response is lost; the retry replays it once.
+  const endpoint = new RegExp(`/api/projects/${first}/brief-draft(\\?.*)?$`);
+  await tabA.route(endpoint, async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    expect((await route.fetch()).status()).toBe(200);
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  const lost = await save(tabA, first, 1, draft('Acknowledged edit'));
+  expect(lost.kind).toBe('uncertain');
+  expect(await save(tabA, first, 1, draft('Acknowledged edit'), lost.mutationId)).toMatchObject({ kind: 'saved', replayed: true, draft: { version: 2 } });
+
+  // Tab B, still on version 1, can neither discard nor overwrite the edit.
+  expect(await discard(tabB, first, 1)).toBe(false);
+  expect(await save(tabB, first, 1, draft('Stale tab B'))).toMatchObject({ kind: 'conflict', current: { version: 2, brief: 'Acknowledged edit' } });
+  expect((await load(tabB, first))!.brief).toBe('Acknowledged edit');
+
+  // Tab A discards and starts again: the fresh draft does not reuse version 1 or 2.
+  expect(await discard(tabA, first, 2)).toBe(true);
+  expect(await load(tabA, first)).toBeNull();
+  const fresh = await save(tabA, first, 0, draft('Fresh after discard'));
+  expect(fresh).toMatchObject({ kind: 'saved', replayed: false, draft: { version: 4 } });
+  // Tab B's earlier versions are now all stale.
+  for (const v of [1, 2]) {
+    expect(await save(tabB, first, v, draft(`Stale from version ${v}`))).toMatchObject({ kind: 'conflict', current: { version: 4, brief: 'Fresh after discard' } });
+    expect(await discard(tabB, first, v)).toBe(false);
+  }
+
+  // Tab B switches to the second project: its own version 1, untouched by the first project's tabs.
+  expect(await load(tabB, second)).toBeNull();
+  expect(await save(tabB, second, 0, draft('Second project only'))).toMatchObject({ kind: 'saved', draft: { projectId: second, version: 1 } });
+  expect(await discard(tabA, first, 1)).toBe(false); // a stale discard on the first project
+  expect(await load(tabA, second)).toMatchObject({ projectId: second, version: 1, brief: 'Second project only' });
+  expect(await load(tabB, first)).toMatchObject({ projectId: first, version: 4, brief: 'Fresh after discard' });
+});
+
+// #134: the designer switches project while a save to the first project is
+// still in flight. The second project never reads the first one's text, and
+// the held save lands only in its own project.
+test('a save in flight for one project never shows in a project switched to meanwhile', async ({ context }) => {
+  await fixtureOwner(context, 'brief-draft-switch-inflight');
+  const first = await newProject(context, 'In-flight first');
+  const second = await newProject(context, 'In-flight second');
+  const page = await openClient(context);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(new RegExp(`/api/projects/${first}/brief-draft$`), async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    await held; await route.continue();
+  }, { times: 1 });
+  const content = (brief: string) => ({ brief, discipline: 'stage', references: [], fields: { audience: 'Synthetic audience' }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  const pending = save(page, first, 0, content('First project, in flight'));
+  // Switched to the second project while the first save is held.
+  expect(await load(page, second)).toBeNull();
+  expect(await save(page, second, 0, content('Second project'))).toMatchObject({ kind: 'saved', draft: { projectId: second, version: 1, brief: 'Second project' } });
+  expect(await load(page, first)).toBeNull(); // nothing landed yet
+  release();
+  expect(await pending).toMatchObject({ kind: 'saved', draft: { projectId: first, version: 1, brief: 'First project, in flight' } });
+  expect(await load(page, second)).toMatchObject({ projectId: second, version: 1, brief: 'Second project', fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  expect(await load(page, first)).toMatchObject({ projectId: first, version: 1, brief: 'First project, in flight', fields: { audience: 'Synthetic audience' } });
+});
