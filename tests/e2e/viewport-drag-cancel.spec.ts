@@ -135,3 +135,68 @@ test('a mode switch or a selection change during a drag discards the preview wit
   expect(await rev(context, scene)).toBe(before);
   expect(target(await saved(context, scene)).position).toEqual({ x: 0, y: 1, z: 0 });
 });
+
+/** Screen point on the rotate gizmo's vertical-axis ring (toward the camera) or the scale gizmo's +x handle. */
+async function handleOf(page: Page, mode: 'rotate' | 'scale') {
+  const canvas = page.getByLabel('Scene viewport').locator('canvas').first();
+  const rect = (await canvas.boundingBox())!;
+  const camera = new THREE.PerspectiveCamera(45, rect.width / rect.height, 0.01, 200000);
+  camera.position.set(BOUNDS.width, BOUNDS.height * 1.3, BOUNDS.depth);
+  camera.lookAt(0, BOUNDS.height / 4, 0);
+  camera.updateMatrixWorld(true);
+  const centre = new THREE.Vector3(0, 1, 0);
+  // TransformControls sizes its gizmo by distance (size 1, fov 45).
+  const unit = (centre.distanceTo(camera.position) * Math.min(1.9 * Math.tan(Math.PI * 45 / 360), 7)) / 4;
+  const offset = mode === 'scale' ? new THREE.Vector3(0.5 * unit, 0, 0) : new THREE.Vector3(0.8, 0, 0.6).multiplyScalar(0.5 * unit);
+  const v = centre.add(offset).project(camera);
+  return { x: rect.x + ((v.x + 1) / 2) * rect.width, y: rect.y + ((1 - v.y) / 2) * rect.height };
+}
+async function gizmoDrag(page: Page, mode: 'rotate' | 'scale') {
+  const c = await handleOf(page, mode);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(c.x + 6 * i, c.y + (mode === 'rotate' ? 3 * i : 0));
+}
+const inspector = async (page: Page, label: string) => Number(await page.getByLabel(label, { exact: true }).inputValue());
+
+for (const mode of ['rotate', 'scale'] as const) {
+  test(`a ${mode} drag commits once on release with the inspector matching the saved axes; a cancelled one commits nothing`, async ({ page, context }) => {
+    const scene = await create(context);
+    await open(page, scene);
+    await page.getByRole('button', { name: new RegExp(`^${mode} `) }).click();
+    await page.waitForTimeout(300);
+    const before = await rev(context, scene);
+    await gizmoDrag(page, mode);
+    await page.mouse.up();
+    await expect.poll(() => rev(context, scene)).toBe(before + 1);
+    const t = target(await saved(context, scene));
+    const history = page.getByRole('heading', { name: 'History', exact: true }).locator('..');
+    await expect(history.locator('li').first()).toContainText(mode === 'rotate' ? 'rotate' : 'resize');
+    await expect(page.getByRole('button', { name: 'Target', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    if (mode === 'rotate') {
+      // This drag turns the box past 90° about the vertical. It is stored and
+      // shown as that turn, not as x = 180, z = 180 with y = 180 − turn.
+      expect(t.rotation.x).toBe(0);
+      expect(t.rotation.z).toBe(0);
+      expect(Math.abs(t.rotation.y)).toBeGreaterThan(90);
+      await expect.poll(async () => Math.abs((await inspector(page, 'rotation y')) - t.rotation.y)).toBeLessThan(0.005);
+      await expect.poll(() => inspector(page, 'rotation x')).toBe(0);
+    } else {
+      expect(t.size.width).toBeGreaterThan(1.2);
+      expect({ height: t.size.height, depth: t.size.depth }).toEqual({ height: 2, depth: 1 });
+    }
+    expect(t.position).toEqual({ x: 0, y: 1, z: 0 });
+
+    await gizmoDrag(page, mode);
+    await cancel(page, 'pointercancel');
+    await page.evaluate(() => window.addEventListener('pointerup', (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+    await page.mouse.up();
+    // Then press and release the same handle without moving it.
+    const handle = await handleOf(page, mode);
+    await page.mouse.click(handle.x, handle.y);
+    await page.waitForTimeout(1000);
+    expect(await rev(context, scene)).toBe(before + 1);
+    expect(target(await saved(context, scene))).toEqual(t);
+    await expect(history.locator('li')).toHaveCount(2);
+  });
+}

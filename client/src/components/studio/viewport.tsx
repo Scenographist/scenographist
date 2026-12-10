@@ -25,6 +25,7 @@ import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
+import { canonicalRotation } from "@/lib/rotation";
 import {
   useViewportBridge,
   viewportBridge,
@@ -648,11 +649,11 @@ export function Viewport({
               {
                 type: "rotate",
                 id: object.id,
-                rotation: {
+                rotation: canonicalRotation({
                   x: THREE.MathUtils.radToDeg(e.x),
                   y: THREE.MathUtils.radToDeg(e.y),
                   z: THREE.MathUtils.radToDeg(e.z),
-                },
+                }),
               },
             );
           }
@@ -674,7 +675,18 @@ export function Viewport({
               },
             );
         }
-        latest.current.onEdit?.(ops);
+        // A press and release on a handle without moving it changes nothing:
+        // don't send it, or it becomes a revision and a History entry.
+        const same = (a: object, b: object) =>
+          Object.entries(a).every(([k, v]) => Math.abs(v - (b as Record<string, number>)[k]) < 1e-6);
+        const changed = ops.filter((op) => {
+          const object = chosen.find((o) => o.id === (op as { id: string }).id)!;
+          if (op.type === "move") return !same(op.position, object.position);
+          if (op.type === "rotate") return !same(op.rotation, object.rotation);
+          if (op.type === "resize") return !same(op.size, object.size);
+          return true;
+        });
+        if (changed.length) latest.current.onEdit?.(changed);
       });
     }
     const ray = new THREE.Raycaster(),
