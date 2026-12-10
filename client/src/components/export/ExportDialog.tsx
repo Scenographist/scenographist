@@ -115,6 +115,15 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       return s === "succeeded" || s === "failed" || s === "cancelled" ? false : 1500;
     },
   });
+  // The readiness panel fetches this report; the file list only reads it, so a
+  // file the report found expired stops being a link to a bare 404 (#140).
+  const readiness = useQuery<PackageReadiness>({
+    queryKey: ["/api/exports", packageId, "readiness"],
+    enabled: false,
+  });
+  const expiredPaths = new Set(
+    isReadiness(readiness.data) ? readiness.data.files.filter((f) => f.state === "expired").map((f) => f.path) : [],
+  );
   const cancel = useMutation({
     mutationFn: async () => (await apiRequest("POST", `/api/exports/${packageId}/cancel`, {})).json(),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/exports", packageId] }),
@@ -371,22 +380,25 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   </div>
                 )}
                 <ul className="font-mono text-xs space-y-0.5">
-                  {status.data?.files.map((f) => (
-                    <li key={f.path} className="flex justify-between gap-2">
-                      {f.url ? (
+                  {status.data?.files.map((f) => {
+                    const expired = expiredPaths.has(f.path);
+                    return (
+                    <li key={f.path} className="flex justify-between gap-2" data-state={expired ? "expired" : f.status}>
+                      {f.url && !expired ? (
                         <a className="underline" href={f.url}>
                           {f.path}
                         </a>
                       ) : (
                         <span>{f.path}</span>
                       )}
-                      <span className={`inline-flex flex-wrap items-center justify-end gap-1 ${f.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
-                        {f.status === "failed" ? f.error : f.status}
-                        {f.sizeBytes && f.status === "succeeded" ? ` · ${formatBytes(f.sizeBytes)}` : ""}
+                      <span className={`inline-flex flex-wrap items-center justify-end gap-1 ${f.status === "failed" || expired ? "text-destructive" : "text-muted-foreground"}`}>
+                        {f.status === "failed" ? f.error : expired ? "link expired" : f.status}
+                        {f.sizeBytes && f.status === "succeeded" && !expired ? ` · ${formatBytes(f.sizeBytes)}` : ""}
                         <ProvenanceTag value={f.fidelity === "exact" ? "exact" : "visual only"} />
                       </span>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
                 {packageId && status.data && !running && <PackageReadinessPanel packageId={packageId} />}
                 {cancelled && (
