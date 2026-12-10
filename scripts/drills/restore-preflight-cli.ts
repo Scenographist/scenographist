@@ -48,6 +48,15 @@ export function targetStateFrom(observed: unknown, journal: RestoreJournal | nul
   return { d1Tables: count("d1Tables"), r2Objects: count("r2Objects"), journal };
 }
 
+/** JSON that is not shaped like a backup manifest is a usage error naming the flag, not a crash inside the checks. */
+export function manifestFrom(value: unknown, file: string): BackupManifest {
+  const m = value as Record<string, unknown> | null;
+  const ok = !!m && typeof m === "object" && !Array.isArray(m) && !!m.source && typeof m.source === "object" && Array.isArray(m.objects)
+    && (m.objects as unknown[]).every((o) => !!o && typeof o === "object");
+  if (!ok) throw new Error(`--manifest: ${file} is not a backup manifest (expected an object with "source" and an "objects" list).`);
+  return m as unknown as BackupManifest;
+}
+
 /** A journal file that exists but cannot be read is an unknown target state, never "no earlier run". */
 function readJournal(text: string): RestoreJournal {
   try {
@@ -93,11 +102,21 @@ export function runPreflightCli(argv: string[], read = (f: string): Buffer => re
       throw new Error(message.startsWith("--") ? message : `--${side}-intent: ${message}`);
     }
   };
-  const journal = values.journal && exists(values.journal) ? readJournal(read(values.journal).toString("utf8")) : null;
+  // A journal that exists but cannot be read (a directory, no permission) is unreadable, not absent.
+  const journalText = (file: string): string => {
+    try {
+      return read(file).toString("utf8");
+    } catch {
+      return "";
+    }
+  };
+  const journal = values.journal && exists(values.journal) ? readJournal(journalText(values.journal)) : null;
+  const source = endpoint("source");
+  const target = endpoint("target");
   return restorePreflight({
-    source: endpoint("source"),
-    target: endpoint("target"),
-    manifest: json("manifest") as BackupManifest,
+    source,
+    target,
+    manifest: manifestFrom(json("manifest"), values.manifest!),
     exportSha256: createHash("sha256").update(bytes("export")).digest("hex"),
     targetState: targetStateFrom((() => { try { return json("target-state"); } catch { return null; } })(), journal),
   });

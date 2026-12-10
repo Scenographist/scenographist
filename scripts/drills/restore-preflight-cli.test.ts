@@ -102,3 +102,38 @@ test("an unreadable input is a usage error that names its flag and file", () => 
   badState["state.json"] = "{";
   assert.deepEqual(codes(run(badState)), ["unknown_target_state"]);
 });
+
+test("each required flag has its own missing-argument message", () => {
+  const required = ["source-intent", "source-environment", "target-intent", "target-environment", "manifest", "export", "target-state"];
+  const messages = required.map((flag) => {
+    const i = args.indexOf(`--${flag}`);
+    const without = [...args.slice(0, i), ...args.slice(i + 2)];
+    try {
+      runPreflightCli(without, () => Buffer.from(""), () => false);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    return "no error";
+  });
+  assert.deepEqual(messages, required.map((flag) => `--${flag} is required.`));
+});
+
+test("JSON that is not shaped like a manifest is a usage error naming --manifest, not a crash", () => {
+  for (const shape of ["[]", "{}", "null", '"x"', '{"source":{},"objects":[null]}']) {
+    const fs = files();
+    fs["m.json"] = shape;
+    assert.throws(() => run(fs), /^Error: --manifest: m\.json is not a backup manifest/, shape);
+  }
+});
+
+test("a journal that exists but cannot be read is refused as unknown_target_state", () => {
+  const fs = files();
+  const result = runPreflightCli([...args, "--journal", "j.json"], (f) => {
+    if (f === "j.json") throw new Error("EISDIR: illegal operation on a directory, read");
+    if (!(f in fs)) throw new Error(`no ${f}`);
+    return Buffer.from(fs[f]);
+  }, (f) => f === "j.json" || f in fs);
+  assert.equal(result.ok, false);
+  assert.deepEqual(codes(result), ["unknown_target_state"]);
+  assert.match(result.findings[0].message, /restore journal is unreadable/);
+});

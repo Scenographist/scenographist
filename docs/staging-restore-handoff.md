@@ -142,13 +142,13 @@ intent files that were verified in step 1. It reads local files only:
 node --import tsx scripts/drills/restore-preflight-cli.ts --source-intent deployment/staging-source.local.json --source-environment staging-source --target-intent deployment/staging-restore.local.json --target-environment staging-restore --manifest <backup>/manifest.json --export <backup>/d1.sql --target-state <backup>/target-state.json --journal <backup>/restore-journal.<restore D1 uuid>.json
 ```
 
-The exit status decides what happens next:
+The exit status decides what happens next. On exit 0 or 3 the findings are printed to standard output as JSON (`{ "ok": …, "findings": [ … ] }`) and nothing is written to standard error. On exit 2 nothing is printed to standard output, so a usage error can never be read as a passing result.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | The restore may start. |
 | 3 | Refused. Do not write. Act on the code below. |
-| 2 | Usage error: a missing flag, a placeholder intent value, or an intent, manifest or export file that is missing or is not JSON. The message names the flag and the file, for example `--source-intent: deployment/staging-source.local.json is not JSON.` Nothing was checked; fix that input and run again. |
+| 2 | Usage error, printed to standard error: a missing flag, a placeholder intent value, an intent, manifest or export file that is missing or is not JSON, or a manifest that is JSON but not a backup manifest. The message names the flag and the file, for example `--source-intent: deployment/staging-source.local.json is not JSON.` Nothing was checked; fix that input and run again. A target state or journal that cannot be read is not a usage error: it is refused as `unknown_target_state`. |
 
 | Code | Operator action |
 | --- | --- |
@@ -165,7 +165,7 @@ Missing is not the same as mismatched:
 
 - **Missing in the source.** An object the source no longer held when the backup was taken is recorded with `sha256: null`. It is a warning here and is reported `missing in source` after the restore.
 - **Mismatched.** A manifest taken from another source, or with another export, is an error (`manifest_source_mismatch`, `export_mismatch`). An object whose restored bytes differ is reported `bytes differ`.
-- **Not observed.** An observation of the destination that the operator did not make, or cannot read, is `unknown_target_state`. A missing input file is exit 2.
+- **Not observed.** An observation of the destination that the operator did not make, or cannot read, is `unknown_target_state`. A missing intent, manifest or export file is exit 2; a missing target-state file is `unknown_target_state` (exit 3).
 
 ## 4. Restore, verify, reopen
 
