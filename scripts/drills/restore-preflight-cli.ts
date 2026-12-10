@@ -15,7 +15,8 @@
  *
  * target-state.json is { "d1Tables": n, "r2Objects": n }, from the read-only
  * observations in docs/staging-restore-handoff.md. A missing journal file means
- * no earlier run into this target was recorded.
+ * no earlier run into this target was recorded; an unreadable journal or a
+ * missing, unreadable or non-integer count is refused as unknown_target_state.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -37,14 +38,23 @@ export function endpointFromIntent(intent: unknown, environment: string): Restor
   return endpoint as unknown as RestoreEndpoint;
 }
 
+/** Anything not a non-negative integer count is unknown (NaN), which the preflight refuses. */
 export function targetStateFrom(observed: unknown, journal: RestoreJournal | null): TargetState {
-  const o = observed as Record<string, unknown> | null;
+  const o = observed && typeof observed === "object" ? (observed as Record<string, unknown>) : {};
   const count = (k: string) => {
-    const v = o?.[k];
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new Error(`target-state ${k} must be a non-negative integer.`);
-    return v;
+    const v = o[k];
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : Number.NaN;
   };
   return { d1Tables: count("d1Tables"), r2Objects: count("r2Objects"), journal };
+}
+
+/** A journal file that exists but cannot be read is an unknown target state, never "no earlier run". */
+function readJournal(text: string): RestoreJournal {
+  try {
+    const j = JSON.parse(text) as RestoreJournal;
+    if (j && typeof j === "object") return j;
+  } catch { /* fall through */ }
+  return { runId: "unreadable", phase: "unknown" as RestoreJournal["phase"], startedAt: "", exportSha256: "" };
 }
 
 export function runPreflightCli(argv: string[], read = (f: string): Buffer => readFileSync(f), exists = (f: string): boolean => existsSync(f)) {
@@ -59,13 +69,13 @@ export function runPreflightCli(argv: string[], read = (f: string): Buffer => re
   for (const k of ["source-intent", "source-environment", "target-intent", "target-environment", "manifest", "export", "target-state"])
     if (!values[k]) throw new Error(`--${k} is required.`);
   const json = (f: string) => JSON.parse(read(f).toString("utf8"));
-  const journal = values.journal && exists(values.journal) ? (json(values.journal) as RestoreJournal) : null;
+  const journal = values.journal && exists(values.journal) ? readJournal(read(values.journal).toString("utf8")) : null;
   return restorePreflight({
     source: endpointFromIntent(json(values["source-intent"]!), values["source-environment"]!),
     target: endpointFromIntent(json(values["target-intent"]!), values["target-environment"]!),
     manifest: json(values.manifest!) as BackupManifest,
     exportSha256: createHash("sha256").update(read(values.export!)).digest("hex"),
-    targetState: targetStateFrom(json(values["target-state"]!), journal),
+    targetState: targetStateFrom((() => { try { return json(values["target-state"]!); } catch { return null; } })(), journal),
   });
 }
 

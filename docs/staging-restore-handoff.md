@@ -13,6 +13,15 @@ none of them:
 - run every step marked **writes**;
 - decide whether recovery can be called certified.
 
+Two different things are described here:
+
+- **Local dry run (section 7).** This was done on 10 December 2026 with
+  disposable local state. It checks these commands and refusals mechanically.
+- **Staging restore (sections 0–6).** This has not been done, and it is owed by
+  the owner.
+
+A dry run never stands in for the staging record.
+
 ## 0. Prerequisites
 
 | Prerequisite | State on 10 December 2026 | Where |
@@ -137,7 +146,7 @@ The exit status decides what happens next:
 | --- | --- |
 | 0 | The restore may start. |
 | 3 | Refused. Do not write. Act on the code below. |
-| 2 | Usage error: a missing flag, a placeholder intent value or a bad count. |
+| 2 | Usage error: a missing flag or a placeholder intent value. |
 
 | Code | Operator action |
 | --- | --- |
@@ -147,6 +156,7 @@ The exit status decides what happens next:
 | `target_not_empty` | Use a new empty destination. Never merge into existing rows. |
 | `interrupted_run` | See step 5. |
 | `repeated_run` | Already restored. Go to step 4's verification instead. |
+| `unknown_target_state` | The journal is unreadable or has an unknown phase, or a count is missing. Observe again read-only; if still unknown, use a new empty destination. An unobserved target is never treated as empty. |
 | `objects_missing_in_source` (warning) | Go on. The run must end `incomplete` and name those objects. |
 
 ## 4. Restore, verify, reopen
@@ -223,3 +233,41 @@ object keys, emails or the account id.
 Recovery stays uncertified until the owner has reviewed the restore record.
 D1 plus R2 does not restore Durable Object storage or provider-side tasks (see
 `docs/deployment.md`, "R2 assets and coordinated recovery").
+
+## 7. Local dry run of this handoff (10 December 2026)
+
+This is not a staging restore. The drill writes its real known-scene backup:
+- a local D1 export and manifest, with 3 keys and the shared asset listed once;
+- disposable endpoint intents, one per role;
+- the destination's state before and after the restore;
+- its journal.
+
+Step 3's command is then run **verbatim**, with only those local paths and
+labels substituted:
+
+```bash
+node --import tsx scripts/drills/restore-local.ts --with-faults --keep-backup <scratch dir> --record <scratch dir>/record.json
+```
+
+| Case (step 3 inputs) | Exit | Error codes |
+| --- | --- | --- |
+| Empty destination, no journal | 0 | none (warning `objects_missing_in_source`) |
+| Restored destination, finished journal | 3 | `repeated_run`, `target_not_empty` |
+| Export changed after the manifest was taken | 3 | `export_mismatch` |
+| Manifest from another source database | 3 | `manifest_source_mismatch` |
+| Journal `started` (interrupted run) | 3 | `interrupted_run` |
+| Journal with an unknown phase | 3 | `unknown_target_state` |
+| Destination state not observed (no target-state file) | 3 | `unknown_target_state` |
+| Destination intent is the source's | 3 | `same_environment`, `shared_binding` ×5 |
+| Destination labelled `production` | 3 | `target_is_production` |
+
+The record is in
+[2026-12-10-s01-handoff-dry-run.json](evidence/recovery-drills/2026-12-10-s01-handoff-dry-run.json).
+
+- **Drill outcome:** `incomplete`, exit 1, naming only the object whose blob was
+  deleted. The known scene and the shared asset reopened.
+- **Leak check:** neither the CLI output nor the drill record contains any
+  endpoint id, object key or email. Findings name the field and the cause.
+  Affected objects appear as `sha256:<12 hex>`.
+- **Kept directory:** it holds synthetic SQL and raw keys. It stays in scratch
+  space and is never committed.

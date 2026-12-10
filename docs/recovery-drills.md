@@ -53,7 +53,7 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 
 It passes when revision, title, object asset and asset bytes match **and every
 referenced object in the manifest comes back byte-identical**. The record's
-`status` tells the outcomes apart, and the exit status follows it:
+`status` tells the outcomes apart, and the exit status follows it (records written from 10 December also carry it as `exit`):
 
 | `status` | Meaning | Exit |
 | --- | --- | --- |
@@ -81,6 +81,7 @@ checks the source and target and refuses (exit 3, `status: "refused"`) unless:
 | The backup finished: `complete: true` and every counted object present | `backup_incomplete` |
 | The target is empty (no user tables, no objects) | `target_not_empty` |
 | No earlier run into this target is recorded in its `restore-journal.json` | `interrupted_run` (started, never finished: use a new empty target), `repeated_run` (finished: verify instead) |
+| The target's state is known: a readable journal with a known phase, and counted tables and objects | `unknown_target_state` (never read as empty) |
 
 Objects already missing in the source are a warning (`objects_missing_in_source`);
 the restore goes on and reports them. The local drill fills the endpoints with
@@ -103,6 +104,8 @@ manifest must hold three keys for the four referencing objects, the shared key
 once with both owners. The run must end `incomplete` and name only the object
 with the lost blob; both objects of the shared asset must reopen with its bytes;
 the interrupted upload must leave no stored object.
+
+`--keep-backup <dir>` keeps the disposable export, manifest, endpoint intents, target states and journal, so the [staging handoff](staging-restore-handoff.md#7-local-dry-run-of-this-handoff-10-december-2026) commands can be run against a real known-scene backup. Its contents are synthetic but include raw keys: keep it in scratch space.
 
 The executable is **local-only**. It rejects `--remote`, `--env`, unknown or
 incomplete flags before creating state. `--help` performs no drill. Both Workers
@@ -214,3 +217,10 @@ Gaps found by these rehearsals, fixed in the verifier:
   with an environment folder, and any failed read was counted as a lost object.
   Reads now tell R2's "the specified key does not exist" apart from every other
   failure (which ends the drill `failed`), and scratch files have their own folders.
+
+Superseded 9 December records, kept as they were merged with #283 (before the
+shared asset and the resume into a new target):
+[clean](evidence/recovery-drills/2026-12-09-s01-rehearsal-complete.json),
+[damaged](evidence/recovery-drills/2026-12-09-s01-rehearsal-withfaults.json),
+[negative control](evidence/recovery-drills/2026-12-09-s01-rehearsal-skipr2.json),
+[interrupted, refused with exit 3](evidence/recovery-drills/2026-12-09-s01-rehearsal-interruptafterd1.json).

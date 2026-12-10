@@ -46,9 +46,38 @@ test("a started journal is an interrupted run; a missing journal file is no earl
   assert.equal(run(files(), ["--journal", "absent.json"]).ok, true);
 });
 
-test("placeholder intents, missing labels and bad counts are usage errors", () => {
+test("a stale or mismatched manifest/export pair is refused", () => {
+  const stale = files();
+  stale["d1.sql"] = "-- a later export\n"; // the manifest was taken with an earlier export
+  assert.deepEqual(codes(run(stale)), ["export_mismatch"]);
+  const other = files({ "m.json": { ...JSON.parse(files()["m.json"]), source: { environment: "staging-source", databaseId: "other-d1", bucketName: "src-r2" } } });
+  assert.deepEqual(codes(run(other)), ["manifest_source_mismatch"]);
+  const partial = files({ "m.json": { ...JSON.parse(files()["m.json"]), complete: false } });
+  assert.deepEqual(codes(run(partial)), ["backup_incomplete"]);
+});
+
+test("an unknown target state is refused, never read as empty", () => {
+  const phase = files();
+  phase["j.json"] = JSON.stringify({ runId: "r1", phase: "copying", startedAt: "2026-12-10T00:00:00Z", exportSha256: "x" });
+  assert.deepEqual(codes(run(phase, ["--journal", "j.json"])), ["unknown_target_state"]);
+  const unreadable = files();
+  unreadable["j.json"] = "{ truncated";
+  assert.deepEqual(codes(run(unreadable, ["--journal", "j.json"])), ["unknown_target_state"]);
+  assert.deepEqual(codes(run(files({ "state.json": { d1Tables: -1, r2Objects: 0 } }))), ["unknown_target_state"]);
+  assert.deepEqual(codes(run(files({ "state.json": { r2Objects: 0 } }))), ["unknown_target_state"]);
+  const absent = files();
+  delete absent["state.json"];
+  assert.deepEqual(codes(run(absent)), ["unknown_target_state"]);
+});
+
+test("findings name the cause, not the resource ids", () => {
+  const fs = files({ "t.json": intent("src"), "state.json": { d1Tables: 2, r2Objects: 1 } });
+  const text = JSON.stringify(run(fs));
+  for (const id of ["src-worker", "src-d1", "src-r2", "src-queue", "src-dlq", "acct"]) assert.equal(text.includes(id), false, id);
+});
+
+test("placeholder intents, missing labels and unknown flags are usage errors", () => {
   assert.throws(() => endpointFromIntent({ ...intent("a"), databaseId: "REPLACE_WITH_D1_UUID" }, "x"), /databaseId/);
   assert.throws(() => endpointFromIntent(intent("a"), ""), /environment/);
-  assert.throws(() => run(files({ "state.json": { d1Tables: -1, r2Objects: 0 } })), /d1Tables/);
   assert.throws(() => runPreflightCli(["--remote"]), /Unknown option/);
 });

@@ -34,16 +34,17 @@ import { startLocalWorker } from "./local-worker";
 import { BACKUP_CONTRACT, JOURNAL_FILE, restorePreflight, type BackupManifest, type RestoreEndpoint, type RestoreJournal, type TargetState } from "./restore-preflight";
 
 export function parseRestoreArgs(args: string[]) {
-  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false;
+  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false, keepBackup: string | null = null;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--record" && !recordPath && args[i + 1] && !args[i + 1].startsWith("--")) recordPath = args[++i];
     else if (args[i] === "--skip-r2" && !skipR2) skipR2 = true;
     else if (args[i] === "--with-faults" && !withFaults) withFaults = true;
     else if (args[i] === "--interrupt-after-d1" && !interruptAfterD1) interruptAfterD1 = true;
+    else if (args[i] === "--keep-backup" && !keepBackup && args[i + 1] && !args[i + 1].startsWith("--")) keepBackup = args[++i];
     else if (args[i] === "--help") help = true;
     else throw new Error("Unsupported or incomplete argument. This drill is local-only; remote/staging execution is not implemented.");
   }
-  return { recordPath, skipR2, help, withFaults, interruptAfterD1 };
+  return { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup };
 }
 
 interface Step {
@@ -231,9 +232,9 @@ async function main(args: string[]) {
     process.exitCode = 2;
     return;
   }
-  const { recordPath, skipR2, help, withFaults, interruptAfterD1 } = options;
+  const { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup } = options;
   if (help) {
-    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import, shows the rerun refused, then resumes into a new empty target.");
+    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import, shows the rerun refused, then resumes into a new empty target. --keep-backup <dir> keeps the disposable export, manifest, endpoint intents, target states and journal for a dry run of docs/staging-restore-handoff.md (synthetic data; never commit it).");
     return;
   }
   const names = wranglerNames();
@@ -250,6 +251,12 @@ async function main(args: string[]) {
   let passed = false, reopened = false, refused = false;
   let affected: Affected[] = [];
   let unreferencedReport = { source: 0, restored: 0 };
+  /** Files for --keep-backup, written before the temporary state is removed. */
+  const kept: Record<string, string> = {};
+  const intentFor = (e: RestoreEndpoint) => JSON.stringify({
+    target: "preview", accountId: "local", workerName: e.workerName, databaseId: e.databaseId, bucketName: e.bucketName,
+    queueName: e.queueName, deadLetterQueue: e.deadLetterQueue, publicOrigin: "http://127.0.0.1", newWorker: false,
+  }, null, 2);
   const faults: { lostKey?: string; orphanKey?: string; userId?: string; interrupted?: string; sharedKey?: string; sharedSha?: string } = {};
   try {
     const a = environment(base, "source");
@@ -413,6 +420,13 @@ async function main(args: string[]) {
     let t = b;
     let preflight = preflightFor(target);
     const first = preflight(targetState(b));
+    let keptTarget = target;
+    Object.assign(kept, {
+      "d1.sql": readFileSync(dump, "utf8"),
+      "manifest.json": JSON.stringify(backup, null, 2),
+      "source-intent.json": intentFor(source),
+      "target-state.before.json": JSON.stringify({ d1Tables: targetState(b).d1Tables, r2Objects: targetState(b).r2Objects }),
+    });
     record("Preflight", "restorePreflight(source, target, backup manifest, export, target state)",
       first.findings.length ? first.findings.map((f) => `${f.level} ${f.code}`).join("; ") : "distinct environments and bindings, manifest matches source and export, complete, target empty", first.ok);
     if (!first.ok) { refused = true; throw new Error(`Restore refused by preflight: ${first.findings.filter((f) => f.level === "error").map((f) => f.message).join(" ")}`); }
@@ -431,6 +445,7 @@ async function main(args: string[]) {
       t = environment(base, "resumed");
       const resumedTarget = endpoint("resumed", t.state);
       preflight = preflightFor(resumedTarget);
+      keptTarget = resumedTarget;
       const resumed = preflight(targetState(t));
       record("Resume into a new target", "restorePreflight(source, new empty target, same backup)",
         resumed.findings.length ? resumed.findings.map((f) => `${f.level} ${f.code}`).join("; ") : "passes", resumed.ok);
@@ -494,12 +509,23 @@ async function main(args: string[]) {
     writeFileSync(join(t.folder, JOURNAL_FILE), JSON.stringify({ ...journal, phase: "finished", finishedAt: new Date().toISOString() }));
     // The same command again must not restore over this target.
     const repeat = preflight(targetState(t));
+    const after = targetState(t);
+    Object.assign(kept, {
+      "target-intent.json": intentFor(keptTarget),
+      "target-state.after.json": JSON.stringify({ d1Tables: after.d1Tables, r2Objects: after.r2Objects }),
+      "restore-journal.json": JSON.stringify(after.journal),
+      "labels.json": JSON.stringify({ source: source.environment, target: keptTarget.environment }),
+    });
     const repeatRefused = !repeat.ok && repeat.findings.some((f) => f.code === "repeated_run") && repeat.findings.some((f) => f.code === "target_not_empty");
     record("Repeat refused", "restorePreflight on the same, now restored target", repeat.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), repeatRefused);
     passed = reopened && affected.length === 0 && repeatRefused;
   } catch (error) {
     record("Drill aborted", "-", error instanceof Error ? error.message : String(error), false);
   } finally {
+    if (keepBackup) {
+      mkdirSync(resolve(keepBackup), { recursive: true });
+      for (const [name, text] of Object.entries(kept)) writeFileSync(join(resolve(keepBackup), name), text);
+    }
     rmSync(base, { recursive: true, force: true });
   }
 
@@ -514,6 +540,8 @@ async function main(args: string[]) {
     // byte-identical. incomplete: the restore ran, but something is named in
     // `affected`. failed: the drill could not finish (see the last step).
     status: passed ? "complete" : refused ? "refused" : steps.some((x) => x.step === "Drill aborted") ? "failed" : "incomplete",
+    // The process exit status for this status (see docs/recovery-drills.md).
+    exit: passed ? 0 : refused ? 3 : 1,
     passed,
     knownSceneReopened: reopened,
     affected,
