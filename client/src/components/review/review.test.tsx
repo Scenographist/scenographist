@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ReviewPage from "@/pages/review";
 import type { Scene } from "@shared/scene";
@@ -455,4 +455,48 @@ it("keeps the review on screen when a name is typed before the live socket opens
   // Once open, a changed name is sent at once.
   fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Renamed reviewer" } });
   expect(socket.sent.at(-1)).toEqual({ type: "presence", name: "Renamed reviewer" });
+});
+
+it("mints a new Idempotency-Key when the reviewer renames before Retry, so a pin or reply is not refused forever (#138)", async () => {
+  // Like the Worker: the first attempt under a key is stored but its answer is
+  // lost; a repeat under that key must match what was stored, or it is a 409.
+  const stored = new Map<string, string>();
+  const keys: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const key = new Headers(init.headers).get("Idempotency-Key")!;
+      const { authorName, body, objectId, anchor, parentId } = JSON.parse(String(init.body));
+      const content = JSON.stringify([authorName, body, objectId, anchor, parentId]);
+      keys.push(key);
+      if (!stored.has(key)) { stored.set(key, content); return respond(503, { error: "Synthetic: stored, but the answer was lost" }); }
+      if (stored.get(key) !== content) return respond(409, { error: "This retry does not match the comment it repeats. Post it as a new comment." });
+      return respond(200, { threads: [pin("a", 1)], replayed: true });
+    }
+    if (url.endsWith("/comments")) return respond(200, { threads: [pin("a", 1)], decisions: [] });
+    return respond(200, { link: link("comment"), scene, viewpoints: [], ar: {} });
+  }));
+  render(<ReviewPage token="t" />);
+  const name = await screen.findByLabelText("Your name");
+  fireEvent.change(name, { target: { value: "Designer" } });
+  // A pin: the answer is lost, the reviewer fixes their name, then Retry.
+  fireEvent.click(await screen.findByRole("button", { name: "Pin comment" }));
+  fireEvent.change(await screen.findByLabelText("Comment on pinned object"), { target: { value: "Lower the bar" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post" }));
+  await screen.findByRole("button", { name: "Retry" });
+  fireEvent.change(name, { target: { value: "Designer B" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(keys).toHaveLength(2));
+  expect(keys[1]).not.toBe(keys[0]);
+  // A reply, the same way.
+  fireEvent.change(screen.getByLabelText("Reply to comment"), { target: { value: "Agreed" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await waitFor(() => expect(keys).toHaveLength(3));
+  const reply = within(screen.getByLabelText("Reply to comment").closest("form")!);
+  await reply.findByRole("button", { name: "Retry" });
+  fireEvent.change(name, { target: { value: "Designer C" } });
+  fireEvent.click(reply.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(keys).toHaveLength(4));
+  expect(keys[3]).not.toBe(keys[2]);
+  // The refused reply keeps its text for the next Retry.
+  await waitFor(() => expect((screen.getByLabelText("Reply to comment") as HTMLInputElement).value).toBe("Agreed"));
 });

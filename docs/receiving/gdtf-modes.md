@@ -174,5 +174,18 @@ The probes are receiver evidence only.
    draft is [`blenderdmx-report-draft.md`](blenderdmx-report-draft.md), for
    the owner to file upstream.
 
-Still open: whether "several modes in one profile" becomes a receiver support
-label, and every other receiver support label.
+4. **Receiver support labels: BlenderDMX 2.3.2 is tested, nested and flat;
+   every other MVR receiver is untested.** The labels are below.
+
+## Receiver support labels
+
+A label says what has been run, not what a receiver might do. "Tested" covers
+only the rows named, on the receiver build named, from local file import.
+
+| Receiver | Label | What the label covers | What it does not cover |
+| --- | --- | --- | --- |
+| BlenderDMX 2.3.2 (commit `0928495a`) in Blender 5.3.1 `bpy` `6dba84d904e6` | **Tested, nested and flat** | Fixture identity (UUID, name, fixture id), profile, mode, channel order, footprint and patch: 15 of 15 per hierarchy ([9 December](2026-12-09-blenderdmx.json)) and 46 of 46 ([10 December](2026-12-10-gdtf-modes.json)). That includes **several modes in one profile** (8 of 8), rename, reorder and a second import into the same show. Position, focus target and beam aim match **flat** | **Nested:** position, focus target, beam aim and mounting orientation do not match. The receiver does not compose nested group transforms (the report is [`blenderdmx-report-draft.md`](blenderdmx-report-draft.md)). **Flat:** mounting orientation matches 4 of 15; BlenderDMX replaces the rest with Track To, by design. An unknown mode falls back to the profile's first mode with no warning (see "How to spot a silent fallback"). No DMX, Art-Net or network output was run |
+| Vectorworks Spotlight, grandMA3, Capture, Depence, Lightwright, WYSIWYG and any other MVR receiver | **Untested** | Nothing beyond the parser checks (`scripts/mvr/verify.py`, pymvr, pygdtf), which are file evidence, not receiver evidence | Everything: none of these applications is available here ([`docs/receiving-tools.md`](../receiving-tools.md#tools-not-yet-recorded), "Tools not yet recorded") |
+
+A new receiver run adds a row here with its own dated record; it does not
+change an existing label.

@@ -494,6 +494,7 @@ function ReviewView({
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
+          submitter={[name.trim(), draft.objectId, draft.anchor]}
           onCancel={closeDraft}
           onSubmit={async (body, key) => {
             const res = await post(
@@ -519,6 +520,7 @@ function ReviewView({
           selectedId={sourceJourney}
           onSelect={selectJourney}
           disabled={needName}
+          author={name.trim()}
           onPost={async (stopId, body, key) =>
             setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" }, key)).threads)
           }
@@ -571,6 +573,7 @@ function ReviewView({
                 pin={t.pinNumber}
                 disabled={needName}
                 failed={failed?.kind === "reply"}
+                author={name.trim()}
                 onReply={async (body, key) =>
                   setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" }, key)).threads)
                 }
@@ -712,12 +715,15 @@ function PinDraft({
   objectName,
   provenance,
   disabled,
+  submitter,
   onSubmit,
   onCancel,
 }: {
   objectName: string;
   provenance?: "exact" | "visual only";
   disabled: boolean;
+  /** Everything else the Worker compares on a retry: author, object and anchor. */
+  submitter: unknown[];
   onSubmit: (body: string, key: string) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -733,7 +739,7 @@ function PinDraft({
         setWorking(true);
         // The parent shows the error; the text stays for a retry.
         const text = body.trim();
-        setFailed(await onSubmit(text, submission.keyFor(text)).then(() => (submission.release(), false), () => true));
+        setFailed(await onSubmit(text, submission.keyFor(...submitter, text)).then(() => (submission.release(), false), () => true));
         setWorking(false);
       }}
     >
@@ -758,12 +764,14 @@ function ReplyBox({
   pin,
   disabled,
   failed,
+  author,
   onReply,
   onResolve,
 }: {
   pin: number | null;
   disabled: boolean;
   failed: boolean;
+  author: string;
   onReply: (body: string, key: string) => Promise<void>;
   onResolve: () => Promise<void>;
 }) {
@@ -779,7 +787,7 @@ function ReplyBox({
         if (working || disabled || !body.trim()) return;
         setWorking(true);
         const text = body.trim();
-        try { await onReply(text, submission.keyFor(text)); submission.release(); setBody(""); }
+        try { await onReply(text, submission.keyFor(author, text)); submission.release(); setBody(""); }
         catch { /* The parent shows the error; preserve the draft for retry. */ }
         finally { setWorking(false); }
       }}

@@ -20,6 +20,21 @@ const scene: Scene = {
 };
 afterEach(cleanup);
 
+it("gives a blank-named row a visible fallback name, and keeps same-named rows apart by selection", () => {
+  const blank = { ...object("blank", null), name: "  " };
+  const chairs = ["a", "b"].map((id) => ({ ...object(id, null), name: "Chair" }));
+  const onSelect = vi.fn();
+  render(<Outliner scene={{ ...scene, objects: [blank, ...chairs] }} selected={["b"]} onSelect={onSelect} onEdit={vi.fn()} disabled={false} />);
+  const row = screen.getByRole("button", { name: "Unnamed box" });
+  expect(row.textContent).toContain("Unnamed box");
+  expect(screen.getByRole("button", { name: "Hide Unnamed box" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Lock Unnamed box" })).toBeTruthy();
+  fireEvent.click(row);
+  expect(onSelect).toHaveBeenLastCalledWith("blank", false);
+  const same = screen.getAllByRole("button", { name: "Chair" });
+  expect(same.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+});
+
 it("reveals externally selected descendants without taking focus or discarding an active filter", () => {
   const props = { scene, onSelect: vi.fn(), onEdit: vi.fn(), disabled: false };
   const { rerender } = render(<Outliner {...props} selected={[]} />);
