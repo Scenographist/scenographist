@@ -1,0 +1,71 @@
+# Installer acceptance packet (#140, #47, #148)
+
+This packet lists outputs the owner can compare for the decisions that are still open. Each row below was read back from stored package files, not from the scene in memory. It changes no contract. Every option listed here was already named in an earlier comment, and none of them is implemented.
+
+The fixtures are synthetic. No provider, device, receiving app or site survey was used.
+
+| Source | Test |
+| --- | --- |
+| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298) |
+| Power point stored as installation + notes | `worker/test/experience-power-point.test.ts` (#293, merged) |
+| World placement | `worker/test/world-export-placement.test.ts` (#268, merged), probed with scale 1.7, ground −0.42 m and yaw 30° |
+
+## 1. Schedule `Y (m)`: what the number means isn't shown
+
+Frozen take `take 2 "Install pass", scene revision 3`. These are the exact rows, with columns trimmed:
+
+```
+graphics.csv  "e-graphic", …,"Arrival graphic","zone-0",…,Width 2,Height 2.4,Depth 0.05,…,X -7,Y 1.2,Z -3,…
+power-av.csv  "e-screen",  …,"Projection surface","projection","zone-1",…,X -3,Y 1,  Z -3,"C-3/R-3",…
+power-av.csv  "e-speaker", …,"Audio speaker","audio","zone-2",…,          X 5, Y 0.5,Z -3,"C5/R-3",…
+power-av.csv  "e-stand",   …,"Display stand","installation","zone-2",…,   X 5, Y 0.5,Z -3,"C5/R-3",…
+```
+
+The graphic panel is 2.4 m tall and sits on the floor, and its `Y (m)` reads `1.2`. The screen is 2 m tall and its `Y (m)` reads `1`. The value is the **centre of the box**, but neither the header nor the notes say so. An installer reading `Y 1.2` could take it as the panel's bottom edge, 1.2 m above the floor. The panel would then be fixed 1.2 m too high, with its top at 3.6 m instead of 2.4 m.
+
+| Option (#140 comment 7567158672, #149) | Minimum reversible path | Evidence after approval |
+| --- | --- | --- |
+| A. Rename the header to `Y centre (m)` in both CSVs | Change one header string each in `GRAPHICS_HEADER` and `POWER_AV_HEADER`. The values don't change. Revert by restoring the strings. | A header readback test. Frozen packages written before the change keep their old header, because packages already written are never rewritten. |
+| B. Add a `Bottom (m)` column (= Y − height/2) | Append one column at the end of each header, so existing columns keep their positions. Revert by dropping the column. | These rows would read `0` for the graphic, screen, speaker and stand. Also an `export-parsers` readback. |
+| C. Keep it as is and document it | Add one line in `docs/handoff-packages.md`. | None in the files themselves. The ambiguity stays in the package. |
+
+## 2. Power evidence that isn't available
+
+Every device row reads `Rated power (W)` empty, with `Power evidence` set to `missing`, and asks the question again:
+
+```
+"e-stand",…,"installation","zone-2","Dwell",5,0.5,-3,"C5/R-3",0,0,"assumed","scene drawing; not a site measurement","","missing","","Not applicable",…,
+  "Rated power (W) for Display stand is unknown: supply the manufacturer rating or an owner estimate",…
+```
+
+When the power point is stored as installation + notes (#293), the row is `floor-box-1`, `Kind installation`, `Rated power (W)` empty and `Power evidence missing`. The supply details survive only as free text in `Notes`: `"Power point FB-1: 16 A single-phase, 230 V; ""check RCD"" (synthetic)"`. No header names a supply, capacity, circuit or amps, and the point adds 0 W to the indicative load. Location is always `assumed` (scene drawing) and never `measured`.
+
+Here is what the draft looks like next to the frozen take. In the draft only, I set e-screen to 450 W with a manufacturer basis. The draft then reads `450 / assumed`, while the frozen take and a re-export of that take stay byte-identical with `"" / missing`.
+
+| Option (#47 comment 7562075115) | Minimum reversible path | Evidence after approval |
+| --- | --- | --- |
+| (i) Keep installation + notes (current, documented) | Nothing to change. | #293 is already on main. |
+| (ii) A `power-point` kind with supply A / V / phases, kept out of the load | Needs an S08 #133 schema version step, a new kind in the allowlist, and new Power/AV header columns. Reversible only before a frozen pack uses the kind. | A schema migration test, the header readback, a check that load totals don't change, and a parser readback. |
+| (iii) A capacity field on equipment | Same schema step and header change as (ii). | Same as (ii). |
+
+## 3. World placement: fields that aren't exported
+
+With placement set to scale 1.7, ground −0.42 m and yaw 30°, the previs package contains `previs/layout.usda`, `previs/plan.pdf`, `previs/scene.usda` and `previs/world/scan.ply`:
+
+- **Plate row:** `writer world-splat`, `fidelity visual_only`, `units "as captured (not rescaled)"`, `state ready`.
+- **Readiness:** reads ready. Its only assumption is "1 object is still blockout and will export as grey boxes". Nothing says the world is not placed.
+- **Engine package:** `scene.glb`, `collision.glb` and `manifest.json`. The manifest lists objects `["deck"]` only, because the world is excluded by `drawnObjects`.
+- **No file** contains `metricScale`, `groundOffset`, `flipY`, `yaw`, `metric_scale` or `ground_plane`. A receiver that loads `scan.ply` next to `scene.usda` sees the raw capture: unscaled, not rotated, and not grounded.
+
+| Option (#148 comment 7564127341) | Minimum reversible path | Evidence after approval |
+| --- | --- | --- |
+| A. A placement sidecar `previs/world/<id>.placement.json` | Add a file to the `world-splat` contributor. Existing files don't change. Revert by removing the file. | The sidecar values equal the scene's (1.7, −0.42, 30°, flipY). A parser readback. |
+| B. A USD `Xform` that references the plate | Changes `scene.usda`. Needs a receiver round trip (Blender, #148), which the owner approves. | A usd-core readback of the transform, plus a dated receiver record. |
+| C. Say "not placed" in readiness | Add one readiness assumption string. Revert by deleting it. | The readiness test shows the assumption whenever a world has a non-identity placement. |
+
+## Other owner gates, unchanged
+
+- Comment disclosure (#140 comment 7562070948): options (a), (b) or (c), plus an optional Take ID column.
+- Storage preflight on direct ZIP URLs: this would reverse #260, so it is not done.
+- Package history or a reopen UI: not done.
+- S06 Blender/MVR (#295, #297) and Session 10 IFC/STEP are separate and not touched.
