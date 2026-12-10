@@ -1,5 +1,7 @@
 # Staging restore handoff (#131)
 
+The short owner checklist for #131, #132 and #146 is [owner-acceptance-131-132-146.md](owner-acceptance-131-132-146.md).
+
 This is the operator script for running the four #131 drills in staging. It
 translates the local rehearsal in [recovery-drills.md](recovery-drills.md)
 (records `evidence/recovery-drills/2026-12-10-s01-rehearsal-*.json`) into
