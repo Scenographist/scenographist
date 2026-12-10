@@ -98,6 +98,16 @@ The owner approved BlenderDMX as the #144 receiver on 9 December.
 
 **Receiver:** BlenderDMX 2.3.2, at its release commit `0928495a`, running in the official Blender 5.3.1 `bpy` build `6dba84d904e6`. BlenderDMX needs Blender 4.2 or later, so Ubuntu's 4.0.2 cannot run it. The extension is installed into a throwaway Blender user directory. The run sends no DMX, Art-Net or network output.
 
+**Pinned Python inputs.** `receiving-blender` installs
+`scripts/receiving/requirements.lock`, and `publication-readback` installs
+`scripts/receiving/publication.lock`, both with `pip install --require-hashes`.
+They lock `bpy` 5.3.1, `pygltflib` 1.16.5 and every dependency (numpy, cython,
+requests and the rest), with hashes for every published file of each version.
+A changed or substituted wheel then fails the install instead of reaching the
+receiver. The versions are those CI resolved on 10 December. The `.txt` files
+are the inputs; the first line of each lock gives the `uv pip compile` command
+that regenerates it.
+
 **Fixture:** the #144 oriented rigs. These are all five rigs in `tests/fixtures/mvr/rigs.json`: theatre, concert, immersive, architectural and virtual production, with three fixtures each.
 - `scripts/receiving/mvr-fixtures.ts` writes each rig with `rigMvr`, exactly as the Stage package writes `stage/rig.mvr`.
 - Each rig is also written **flat**: the same world-space objects with their parent links removed. This separates BlenderDMX's handling of nested groups from everything else.
