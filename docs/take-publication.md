@@ -162,6 +162,7 @@ Owner only. Another user's take, or an unpublished one, is a 404.
 | --- | --- |
 | `POST /api/takes/:id/publication` | **201** `applied` the first time; **200** `unchanged` after that, with the stored publication |
 | `GET /api/takes/:id/publication` | The stored publication: id, digest, manifest, receipt, file links |
+| `GET /api/takes/:id/publication/preview` | What Publish would seal, read before anything is written: source, frame, files, objects (proxies marked `visual_only`), materials, the finished package or the one still running, any stored publication, and why Publish cannot run yet (`blocked`) |
 | `GET /api/takes/:id/publication/files/<path>` | One published file, as stored |
 | `GET /api/takes/:id/publication/archive` | The drop: `publication.json`, `receipt.json`, `files/<path>` (the layout `check_publication.py` reads) |
 
@@ -208,14 +209,18 @@ routes keep serving the stored rows. Rolling the whole Worker back to a
 version without this change also hides the GET routes. The rows and objects
 come back unchanged on redeploy, and no migration needs reverting.
 
-**Not built:** a Takes button and confirm sheet (steps 1–3 below), an MCP tool,
-and any editor add-on or live hand-off.
+**In the app:** Takes → a take's **Publish…** opens the confirm sheet
+(`client/src/components/takes/publish-take.tsx`, steps 1–3 below).
+
+**Not built:** an MCP tool, and any editor add-on or live hand-off.
 
 **Evidence:**
 - `worker/test/take-publish.test.ts`:
   - the refusals, including a queued or cancelled package, with nothing written;
   - byte equality with the package;
   - reads (view, file, archive, HEAD) that write nothing;
+  - the preview: blocked with the next step, a queued package named, then a
+    finished package, and the same objects, materials and paths Publish seals;
   - unchanged on repeat with no R2 write;
   - retry after live edits and lost package bytes;
   - an interrupted download;
@@ -226,7 +231,7 @@ and any editor add-on or live hand-off.
   pygltflib and Blender 5.3.1, and requires the same publication id the host
   sealed from take A's stored bytes.
 
-## Operator interaction (steps 1–3 not built in the app)
+## Operator interaction
 
 1. In Takes, the operator picks a take, never "latest" or the live scene, and
    chooses **Publish to editor**.
@@ -241,8 +246,25 @@ and any editor add-on or live hand-off.
    by id. The operator applies it there. Re-dropping the same publication is
    reported as **unchanged**.
 
-Step 3's storage and route exist ([Publish route](#publish-route-316)). The Takes
-button, the confirm sheet and any editor add-on are not built.
+Steps 1–3 are built. In Takes, **Publish…** on a take row opens a sheet
+under that take. It reads `GET /api/takes/:id/publication/preview` and shows:
+- the source (take number, name, scene revision, freeze time);
+- the frame in words;
+- the files;
+- the object count, split into exact and proxies, with every proxy by name;
+- the materials;
+- "Receiving application: None named".
+
+Nothing is written until the operator confirms.
+- **No finished engine package:** Publish is off, and the sheet gives the next
+  step and offers **Export Take N (engine)**. While that export is queued or
+  running, the sheet checks again every 2 s and turns Publish on when it
+  finishes.
+- **Confirm:** reports "Published Take N as pub_…", or "Unchanged" on a later
+  click, and offers **Download file drop** (the archive).
+- **Refusal:** shown with the server's next step; the sheet stays open.
+
+Step 4 belongs to the editor, and no editor add-on is built.
 
 ## Mock receiver
 

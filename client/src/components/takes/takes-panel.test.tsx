@@ -349,3 +349,35 @@ it("rename: Escape in the field cancels the rename and leaves the panel open", a
   fireEvent.keyDown(screen.getByRole("button", { name: /^Take 1 · / }), { key: "Escape" });
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
+
+it("Publish… opens the publish sheet under its own take and toggles it closed", async () => {
+  replies["GET /api/takes/t3/publication/preview"] = {
+    body: {
+      takeId: "t3",
+      sceneId: "scene",
+      takeNumber: 3,
+      takeName: "Low truss",
+      sceneRevision: 1,
+      frozenAt: "2026-12-01T10:00:00.000Z",
+      frame: { units: "metres", upAxis: "Y", handedness: "right", rotation: { units: "degrees", order: "XYZ" } },
+      paths: ["engine/scene.glb"],
+      objects: [{ id: "a", name: "Truss", kind: "box", fidelity: "exact" }],
+      materials: [],
+      package: null,
+      pendingPackage: null,
+      published: null,
+      blocked: "Take 3 has no finished engine package. Export the take (engine) first.",
+    },
+  };
+  await setup();
+  const open = within(row(3)).getByRole("button", { name: "Publish…" });
+  expect(open.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(open);
+  const sheet = await within(row(3)).findByRole("region", { name: "Publish Take 3 · Low truss to an editor" });
+  await within(sheet).findByText(/Export the take \(engine\) first/);
+  expect(open.getAttribute("aria-expanded")).toBe("true");
+  expect(within(row(1)).queryByRole("region")).toBeNull();
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  fireEvent.click(open);
+  expect(within(row(3)).queryByRole("region")).toBeNull();
+});

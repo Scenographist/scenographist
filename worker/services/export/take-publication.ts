@@ -38,6 +38,36 @@ export function publicationPaths(snapshot: Scene): string[] {
 }
 
 /**
+ * The objects and materials a publication of this snapshot lists, in layout
+ * order, without rendering or hashing anything. Publish's confirm sheet shows
+ * this before anything is written; the sealed manifest uses the same lists.
+ */
+export function publicationOutline(snapshot: Scene): Pick<PublicationManifest, "objects" | "materials"> {
+  const objects = drawnObjects(snapshot);
+  const palette = new Map((paletteOf(snapshot)?.materials ?? []).map((m) => [m.id, m]));
+  const used = new Map<string, PublicationManifest["materials"][number]>();
+  for (const o of objects) {
+    const m = surfaceMaterial(snapshot, o);
+    if (m) used.set(m.id, palette.get(m.id) ?? m);
+  }
+  return {
+    objects: objects.map((o, layoutNode) => ({
+      id: o.id,
+      name: o.name,
+      kind: o.kind,
+      fidelity: o.provenance === "exact" && !o.asset ? "exact" : "visual_only",
+      position_m: o.position,
+      rotation_deg: o.rotation,
+      size_m: { width: o.size.width, height: o.size.height, depth: o.size.depth },
+      materialId: surfaceMaterial(snapshot, o)?.id ?? null,
+      layoutNode,
+      assetRef: o.asset,
+    })),
+    materials: [...used.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
+  };
+}
+
+/**
  * Builds the publication. With `stored`, the bytes already written for this
  * take (the R2 objects a package or publication keeps) are hashed as they
  * are and nothing is rendered: a retry must deliver what was first stored,
@@ -73,12 +103,6 @@ export async function publishFrozenTake(
   const files: Record<string, Uint8Array> = {};
   for (const path of paths) files[path] = stored ? stored[path] : writers[path].render();
 
-  const palette = new Map((paletteOf(snapshot)?.materials ?? []).map((m) => [m.id, m]));
-  const used = new Map<string, PublicationManifest["materials"][number]>();
-  for (const o of objects) {
-    const m = surfaceMaterial(snapshot, o);
-    if (m) used.set(m.id, palette.get(m.id) ?? m);
-  }
 
   const manifest: PublicationManifest = {
     contract: TAKE_PUBLICATION,
@@ -94,19 +118,7 @@ export async function publishFrozenTake(
     },
     publisher: { service: "scenographist", endpoint: PUBLISHER_ENDPOINT },
     frame: SOURCE_FRAME,
-    objects: objects.map((o, layoutNode) => ({
-      id: o.id,
-      name: o.name,
-      kind: o.kind,
-      fidelity: o.provenance === "exact" && !o.asset ? "exact" : "visual_only",
-      position_m: o.position,
-      rotation_deg: o.rotation,
-      size_m: { width: o.size.width, height: o.size.height, depth: o.size.depth },
-      materialId: surfaceMaterial(snapshot, o)?.id ?? null,
-      layoutNode,
-      assetRef: o.asset,
-    })),
-    materials: [...used.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    ...publicationOutline(snapshot),
     files: await Promise.all(
       Object.keys(files)
         .sort()

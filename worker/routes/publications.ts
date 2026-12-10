@@ -3,6 +3,7 @@
  *
  *   POST /api/takes/:id/publication          seal the take's stored engine files once
  *   GET  /api/takes/:id/publication          the stored publication and its receipt
+ *   GET  /api/takes/:id/publication/preview  what Publish would seal, before anything is written
  *   GET  /api/takes/:id/publication/files/*  one published file, as stored
  *   GET  /api/takes/:id/publication/archive  the drop: publication.json, receipt.json, files/
  *
@@ -22,6 +23,7 @@ import {
   RECEIPT_JSON,
   filesKey,
   json,
+  publicationPreview,
   publishTake,
   requirePublication,
   type StoredPublication,
@@ -50,6 +52,10 @@ publications.post("/api/takes/:id/publication", async (c) => {
   const { status, publication } = await publishTake(c.env, c.get("userId"), c.req.param("id"));
   return c.json(view(c.req.param("id"), publication, status), status === "applied" ? 201 : 200);
 });
+
+publications.get("/api/takes/:id/publication/preview", async (c) =>
+  c.json(await publicationPreview(c.env, c.get("userId"), c.req.param("id"))),
+);
 
 publications.get("/api/takes/:id/publication", async (c) => {
   const p = await requirePublication(c.env, c.get("userId"), c.req.param("id"));
