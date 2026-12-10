@@ -172,3 +172,115 @@ test('a ZIP of package A downloaded after the live scene moved on and B was writ
   expect(readiness.objects.proxies.map((p: { id: string }) => p.id)).toEqual(['Visual']);
   await expect(dialog.getByTestId('readiness-counts')).toHaveText(`${readiness.counts.files} files · ${readiness.counts.exact} exact · ${readiness.counts.visualOnly} visual only`);
 });
+
+test('a pending ZIP check follows the package on screen: one download per activation, none after Back or close (#140)', async ({ page, context }) => {
+  const scene = await create(context, 'handoff-pending');
+  await page.goto(`/studio/${scene.id}`);
+  const open = async () => {
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
+    await dialog.getByTestId('pack-engine').click();
+    await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
+    const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+    const id = (await (await created).json()).id as string;
+    await expect(dialog.getByRole('button', { name: 'Download ZIP', exact: true })).toBeEnabled({ timeout: 30_000 });
+    await expect(dialog.getByTestId('readiness')).toBeVisible();
+    return { dialog, id };
+  };
+  const downloads: string[] = [];
+  page.on('download', d => { downloads.push(d.url()); });
+  const origin = new URL(page.url()).origin;
+  /** Holds the next readiness read of `id` until the returned release is called. */
+  const hold = async (id: string) => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    let seen!: () => void;
+    const reached = new Promise<void>(r => { seen = r; });
+    await page.route(`**/api/exports/${id}/readiness`, async route => { seen(); await gate; await route.continue().catch(() => {}); }, { times: 1 });
+    return { reached, release };
+  };
+  const bytes = async (download: import('@playwright/test').Download) => {
+    const parts: Buffer[] = []; for await (const part of await download.createReadStream()) parts.push(part);
+    return unzipSync(Buffer.concat(parts));
+  };
+  const matchesStored = async (id: string, zipped: Record<string, Uint8Array>) => {
+    const status = await (await context.request.get(`/api/exports/${id}`)).json();
+    expect(Object.keys(zipped).sort()).toEqual(status.files.map((f: { path: string }) => f.path).sort());
+    for (const f of status.files) expect(Buffer.from(zipped[f.path])).toEqual(await (await context.request.get(f.url)).body());
+    return JSON.parse(new TextDecoder().decode(zipped['engine/manifest.json']));
+  };
+
+  // 1. Package A: Enter twice while its check is held gives one check and one download, of A.
+  let { dialog, id: a } = await open();
+  let held = await hold(a);
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await held.reached;
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByTestId('export-zip')).toHaveText('Preparing ZIP…');
+  const first = page.waitForEvent('download');
+  held.release();
+  const zipA = await matchesStored(a, await bytes(await first));
+  await expect(dialog.getByTestId('export-zip-started')).toContainText(`package ${a} (Synthetic handoff, scene revision ${scene.revision})`);
+  await page.waitForTimeout(500);
+  expect(downloads).toEqual([`${origin}/api/exports/${a}/archive`]);
+  expect(zipA.scene.revision).toBe(scene.revision);
+
+  // 2. A's check held, then Back and Export: package B. A's download never starts; B's ZIP is B.
+  const edited = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'resize', id: 'Authored', size: { width: 3, height: 1, depth: 1 } }] } });
+  expect(edited.status()).toBe(200);
+  const revisionB = (await edited.json()).revision as number;
+  held = await hold(a);
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).click();
+  await held.reached;
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  const createdB = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
+  await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  const b = (await (await createdB).json()).id as string;
+  expect(b).not.toBe(a);
+  await expect(dialog.getByRole('button', { name: 'Download ZIP', exact: true })).toBeEnabled({ timeout: 30_000 });
+  held.release();
+  await page.waitForTimeout(500);
+  expect(downloads).toHaveLength(1);
+  await expect(dialog.getByTestId('export-zip-error')).toHaveCount(0);
+  await expect(dialog.getByTestId('export-zip-started')).toHaveCount(0);
+  await expect(dialog.getByTestId('readiness-source')).toHaveText(`Synthetic handoff, scene revision ${revisionB}`);
+  const second = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).click();
+  const zipB = await matchesStored(b, await bytes(await second));
+  expect(downloads[1]).toBe(`${origin}/api/exports/${b}/archive`);
+  expect(zipB.scene.revision).toBe(revisionB);
+  expect(zipB.objects.find((o: { id: string }) => o.id === 'Authored').size_m.width).toBe(3);
+  expect(zipA.objects.find((o: { id: string }) => o.id === 'Authored').size_m.width).toBe(2);
+
+  // 3. B's check held, then the dialog closes: nothing starts; reopening starts a fresh handoff.
+  held = await hold(b);
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).click();
+  await held.reached;
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  held.release();
+  await page.waitForTimeout(500);
+  expect(downloads).toHaveLength(2);
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Export', exact: true });
+  await expect(dialog.getByTestId('pack-engine')).toBeVisible();
+  await expect(dialog.getByTestId('export-zip-started')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // 4. Negative control: readiness at the click reports one of C's files expired. Nothing downloads.
+  ({ dialog, id: a } = await open());
+  const report = await (await context.request.get(`/api/exports/${a}/readiness`)).json();
+  const gone = report.files[0].path as string;
+  await page.route(`**/api/exports/${a}/readiness`, route => route.fulfill({ json: {
+    ...report, ready: false, blockers: ['1 written file is no longer stored (link expired).'],
+    counts: { ...report.counts, ready: report.counts.ready - 1, expired: 1 },
+    files: report.files.map((f: { path: string }) => f.path === gone ? { ...f, state: 'expired' } : f),
+  } }));
+  await dialog.getByRole('button', { name: 'Download ZIP', exact: true }).click();
+  await expect(dialog.getByTestId('export-zip-error')).toContainText(`no longer stored (link expired) in package ${a}: ${gone}`);
+  await expect(dialog.getByTestId('export-zip')).toBeDisabled();
+  await page.waitForTimeout(500);
+  expect(downloads).toHaveLength(2);
+});
