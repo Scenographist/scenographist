@@ -31,7 +31,18 @@ validity alone.
 
 `bash scripts/receiving/run.sh <export-fixtures> <out>` runs all of this. The
 CI job `receiving-blender` runs it on `ubuntu-24.04` and uploads the readbacks
-and `record.json`.
+and `record.json`. The artifact holds only evidence:
+- run.sh's readbacks and `record.json`;
+- BlenderDMX's MVR inputs, readbacks, per-rig logs and `blenderdmx.json`;
+- a `manifest.json` with each file's size and SHA-256, and the add-on's tag,
+  commit and archive hash.
+
+The BlenderDMX clone, add-on archive and Blender user directory stay on the
+runner, because they are rebuilt from the pinned commit. The job checks the
+staged files against the manifest before upload, and the follow-on job
+`receiving-blender-artifact` reads the
+artifact back and checks it against the manifest:
+`python scripts/receiving/stage_evidence.py verify <unzipped artifact>`.
 
 The scene contains the #140 three-object fixture:
 
