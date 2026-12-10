@@ -97,6 +97,10 @@ synthetic inputs, not a measured venue or equipment recommendation.
 | Saved take → Plan, mode switch and reload during a pending save | `experience-journey-sessions.spec.ts` at both widths: open `?take=<id>`, restore that older take from the Takes sheet, close it and reorder. While the write is held, Blockout → Dress → Blockout keeps "Saving planning edit…" and blocks a second move; exactly one write leaves the page at the restored revision and is acknowledged. Reloading during a held write shows the server's last acknowledged order (the take link reopens the Takes sheet, as before). Pending/outcome state is per scene and outlives the Blockout workspace (`experience-tools.tsx`; `experience-tools.test.tsx` also covers a refusal arriving while Blockout is closed) |
 | Two editing tabs | Same spec: tab A has the immersive visit selected, its AV set to that zone and a reorder held at revision N; tab B renames Entry and removes that visit and zone. Tab A's write is refused by the existing revision check (`Scene revision changed`, "Planning edit not saved"), shows tab B's order, clears the vanished selection and disables stale Undo; its next move uses the new revision, keeps focus and reaches tab B. AV names the removed zone as missing |
 | Keyboard-only D1–D4 at 320×568 | `experience-journey-min-viewport.spec.ts`: Tab/arrows/End/Alt+Up/Ctrl+Z, named zone buttons, unvisited zone, AV focus return and the venue warning. Every focused control is on screen and not covered (`elementFromPoint`), with no horizontal overflow and default axe on each state |
+| Boundary moves and renumbering | `experience-journey-edges.spec.ts` (1440/390): Alt+Up on the first stop and Alt+Down on the last select and focus that stop but send no write (revision unchanged, Undo off); Earlier/Later are disabled at the ends. After a real move the numbers, per-row *Move stop N earlier/later* names, accessible name/description and *Stop N* text follow the new order; selection stays legible under forced colours; default axe |
+| Pending writes in detail | `experience-journey-pending.spec.ts` (1440/390): every move control and Undo/Redo are disabled while a write is held; a stop selected during the save stays selected and focused after the late acknowledgement; an acknowledgement that lands while in Dress shows *Planning edit saved* and the saved order on return; a refused move shows the server reason and authoritative order, and the retry moves the same stop ID from its authoritative position |
+| Second-tab rail edit, rename after refresh, take AV | `experience-journey-tabs-takes.spec.ts` (1440/390): tab B reorders the Entry revisit with its own rail and tab A keeps its selection by ID; stop IDs and stop→zone pairs are identical after both tabs save; a rename survives tab A's refresh; Studio has no zone-removal control and an API removal of an unreferenced zone leaves visits unchanged; after AV is saved for another zone, restoring the earlier take returns Entry AV in the inspector and the data |
+| Journey switch keeps AV evidence and units | `av-inspector.test.tsx`: switching between both Entry visits and the immersive stop leaves measured/assumed states, results and *AV setup saved* unchanged; imperial display is the conversion of the same measured 6.000 m |
 | Empty and stale-history protection | Existing preset/tools tests; rail empty guidance; take-restore browser case |
 | Selection without colour | Pressed state/text/check/pattern plus forced-colours capture at both widths |
 | axe 1440×900 and 390×844 | Every default whole-page axe rule, plus isolated workspace/AV-dialog scans; raw results/captures stay private |
@@ -124,6 +128,14 @@ retaining the already-merged nullable preset/AV registrations to read saved data
 
 Whole-page default axe reproduced two pre-existing Studio semantics defects: an outliner heading-level skip and an unfocusable scrollable scene summary. The outliner receives a hidden parent h2 while retaining original h3 group names/assertions; the existing named summary becomes keyboard-focusable with visible focus. No visual layout or object hierarchy is changed.
 
+## Software results versus sign-off
+
+Everything in *Fixture and verification* is software evidence: synthetic
+fixtures, local Worker/D1/API and Chromium with default axe. It does not sign
+off D1–D4, the #149 artboards, or physical devices and spoken AT (#147). The
+table below is the separate owner sign-off list; a passing test only shows that
+the current default behaves as written.
+
 ## Owner interaction checks (unsigned)
 
 The defaults below are implemented and tested; none is design approval. Each
@@ -145,4 +157,5 @@ the owner should confirm or replace.
 | T-1 | Open a take link (`?take=`), restore that older take, close the sheet | The rail shows the take's order; Undo is off. Reloading the same URL reopens the Takes sheet |
 | T-2 | In a second tab, remove the zone/visit selected in the first tab | The first tab's pending reorder is refused (*Scene revision changed*), shows the other tab's order and clears that selection. Confirm the wording and that no automatic retry is wanted |
 | AV-1 | Remove the zone the saved AV setup uses | The inspector names *a missing zone (id)* and does not reassign AV evidence; choosing a zone stays an explicit save |
+| Z-1 | Look for a way to remove a zone in Studio | **No control exists.** Only a plan write can remove a zone (an unreferenced zone is accepted; a visited zone is refused with *Missing route zone*). Decide whether Studio needs a removal control and what it does with visits and AV that use the zone |
 | L-1 | Full Studio at 844×390 landscape | **Open finding, not a journey change:** Studio chrome leaves the Plan no visible height and the focused first stop is drawn under the *Viewport* tab. Decide whether short landscape is supported in full Studio or routed to Field mode |
