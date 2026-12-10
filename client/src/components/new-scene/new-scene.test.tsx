@@ -399,6 +399,35 @@ it("adds and deletes breakdown rows through the saved draft and numbers every so
   expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", true);
 });
 
+it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Draft blockout (#6)", async () => {
+  const draft = { ...failed, id: "deleted-scene-fixture", status: "draft", discipline: "film", rows: [draftRow("Flats")] };
+  const refusal = "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.";
+  const confirms: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url.endsWith("/confirm")) {
+      confirms.push(url);
+      return Response.json({ error: refusal, correlationId: "synthetic-correlation" }, { status: 409 });
+    }
+    if (init?.method === "PATCH") return Response.json(draft);
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "deleted-scene-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
+  const button = await screen.findByRole("button", { name: /Draft blockout/ });
+  button.focus();
+  fireEvent.click(button);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(refusal);
+  expect(alert.textContent).not.toMatch(/409|correlationId|\{/);
+  expect(confirms).toHaveLength(1); // one confirm; nothing rebuilds
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole("button", { name: "Back to breakdown" })).toBeTruthy();
+});
+
 it("summarises unit types, discipline, dimensions and the header on Confirm", async () => {
   const draft = { ...failed, id: "confirm-fixture", status: "draft", discipline: "film",
     fixedDimensions: { width: 24, depth: 18, height: 12 },

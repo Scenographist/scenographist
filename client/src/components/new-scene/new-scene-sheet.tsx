@@ -428,11 +428,24 @@ function BreakdownFlow({
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Confirmation refused");
+      // The server's own sentence, e.g. the 409 for a blockout whose scene was
+      // deleted ("… It is not rebuilt; start a new breakdown from the brief."),
+      // not the raw "409: {json}" body.
+      setError(e instanceof Error ? errorText(e.message) : "Confirmation refused");
+      refusedConfirm.current = true;
     } finally {
       setBusy(false);
     }
   }, [busy, saveNow, storageKey, navigate, onClose, isCurrent]);
+  // Disabling Draft blockout while it saved dropped focus to the page; after a
+  // refusal, put it back on the control the designer used, beside the alert.
+  const confirmButton = useRef<HTMLButtonElement>(null), refusedConfirm = useRef(false);
+  useEffect(() => {
+    if (busy || !refusedConfirm.current) return;
+    refusedConfirm.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body) confirmButton.current?.focus();
+  }, [busy]);
   useShortcut({
     id: "breakdown-confirm",
     label: "Draft blockout",
@@ -1063,7 +1076,7 @@ function BreakdownFlow({
             <Button variant="outline" onClick={() => setStep(1)}>
               Back to breakdown
             </Button>
-            <Button disabled={busy || saving} onClick={() => void confirm()}>
+            <Button ref={confirmButton} disabled={busy || saving} onClick={() => void confirm()}>
               {busy ? "Saving blockout…" : "Draft blockout"}{" "}
               <kbd className="ml-3">⌘↵</kbd>
             </Button>
