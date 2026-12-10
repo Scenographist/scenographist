@@ -1,16 +1,16 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "2902435a589ba43fedc6e5b907a01fa7b6fda1ec",
-  "started": "2026-12-10T00:24:33.088Z",
-  "finished": "2026-12-10T00:25:19.839Z",
+  "commit": "3e1af8739009d641230214925c263dadb01753eb",
+  "started": "2026-12-10T00:32:51.521Z",
+  "finished": "2026-12-10T00:33:42.566Z",
   "status": "incomplete",
   "passed": false,
   "knownSceneReopened": true,
   "affected": [
     {
-      "owner": "scene sha256:19fc3fc2a216 object sha256:aa90c6cf49b9",
-      "object": "sha256:b83c08ed812f",
+      "owner": "scene sha256:14139a8c72dc object sha256:aa90c6cf49b9",
+      "object": "sha256:e3322119f3e8",
       "reason": "missing in source"
     }
   ],
@@ -28,13 +28,13 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:19fc3fc2a216 at revision 3; asset sha256:7a8d01243fe5 (70 bytes)",
+      "result": "scene sha256:14139a8c72dc at revision 3; asset sha256:2fd077e2d9ba (70 bytes)",
       "ok": true
     },
     {
       "step": "Seed faults",
       "command": "wrangler r2 object delete <lost asset>; wrangler r2 object put <orphan under models/>; PUT /api/worlds/scans/upload (1024 declared, 512 sent, dropped)",
-      "result": "object sha256:aa90c6cf49b9 references a deleted blob sha256:b83c08ed812f; orphan sha256:e6ba98daab78 has no row; interrupted upload: connection closed (ECONNRESET), 0 scan object(s) stored",
+      "result": "object sha256:aa90c6cf49b9 references a deleted blob sha256:e3322119f3e8; orphan sha256:3b2f4b060422 has no row; interrupted upload: connection closed (ECONNRESET), 0 scan object(s) stored",
       "ok": true
     },
     {
@@ -46,7 +46,7 @@
     {
       "step": "Manifest identity",
       "command": "backup manifest: source, export, one entry per key with every owner",
-      "result": "3 key(s) for 4 referencing objects; shared asset sha256:f0760d4f9906 listed once with 2 owners; source sha256:10e818da44a4, export f0101f8fe887",
+      "result": "3 key(s) for 4 referencing objects; shared asset sha256:72a2f938fe9a listed once with 2 owners; source sha256:09db83ee331c, export fef0dbd1f3bc",
       "ok": true
     },
     {
@@ -64,7 +64,7 @@
     {
       "step": "Journal",
       "command": "restore-journal.json in the target",
-      "result": "run sha256:56cd2574a632 started",
+      "result": "run sha256:c4a448d48482 started",
       "ok": true
     },
     {
@@ -94,13 +94,13 @@
     {
       "step": "Verify restored objects",
       "command": "wrangler r2 object get scenographist-assets/<key> --local --persist-to <restored> (every manifest entry)",
-      "result": "scene sha256:19fc3fc2a216 object sha256:aa90c6cf49b9 missing in source",
+      "result": "scene sha256:14139a8c72dc object sha256:aa90c6cf49b9 missing in source",
       "ok": false
     },
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:19fc3fc2a216: revision matches, title matches, object asset matches, asset bytes match (HTTP 200), shared asset on both objects matches",
+      "result": "scene sha256:14139a8c72dc: revision matches, title matches, object asset matches, asset bytes match (HTTP 200), shared asset on both objects matches",
       "ok": true
     },
     {

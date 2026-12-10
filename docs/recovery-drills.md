@@ -193,7 +193,7 @@ CLI flags were also checked against installed Wrangler 4.171.1.
 operator will see; the separate staging restore under "Exact outstanding
 dependencies" and the [staging handoff](staging-restore-handoff.md) are still owed.
 
-Records, all at commit `2902435a589ba43fedc6e5b907a01fa7b6fda1ec`, disposable local state and synthetic data:
+Records, all at commit `3e1af8739009d641230214925c263dadb01753eb`, disposable local state and synthetic data:
 
 | Run | Command | Status, exit | What the operator sees |
 | --- | --- | --- | --- |

@@ -1,16 +1,16 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "2902435a589ba43fedc6e5b907a01fa7b6fda1ec",
-  "started": "2026-12-10T00:27:15.676Z",
-  "finished": "2026-12-10T00:27:46.342Z",
+  "commit": "3e1af8739009d641230214925c263dadb01753eb",
+  "started": "2026-12-10T00:35:41.585Z",
+  "finished": "2026-12-10T00:36:13.443Z",
   "status": "incomplete",
   "passed": false,
   "knownSceneReopened": false,
   "affected": [
     {
-      "owner": "scene sha256:2f19fee4d344 object sha256:8e24dd17f440",
-      "object": "sha256:649e1bf50c1b",
+      "owner": "scene sha256:c1e4c57217bb object sha256:8e24dd17f440",
+      "object": "sha256:216f3dad20d0",
       "reason": "not restored"
     }
   ],
@@ -28,13 +28,13 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:2f19fee4d344 at revision 3; asset sha256:649e1bf50c1b (70 bytes)",
+      "result": "scene sha256:c1e4c57217bb at revision 3; asset sha256:216f3dad20d0 (70 bytes)",
       "ok": true
     },
     {
       "step": "Export D1",
       "command": "wrangler d1 export scenographist --local --output d1-export.sql (source config folder)",
-      "result": "35627 bytes",
+      "result": "35628 bytes",
       "ok": true
     },
     {
@@ -64,13 +64,13 @@
     {
       "step": "Verify restored objects",
       "command": "wrangler r2 object get scenographist-assets/<key> --local --persist-to <restored> (every manifest entry)",
-      "result": "scene sha256:2f19fee4d344 object sha256:8e24dd17f440 not restored",
+      "result": "scene sha256:c1e4c57217bb object sha256:8e24dd17f440 not restored",
       "ok": false
     },
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:2f19fee4d344: revision matches, title matches, object asset matches, asset bytes differ (HTTP 404)",
+      "result": "scene sha256:c1e4c57217bb: revision matches, title matches, object asset matches, asset bytes differ (HTTP 404)",
       "ok": false
     },
     {

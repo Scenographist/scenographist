@@ -1,9 +1,9 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "2902435a589ba43fedc6e5b907a01fa7b6fda1ec",
-  "started": "2026-12-10T00:25:20.775Z",
-  "finished": "2026-12-10T00:25:52.691Z",
+  "commit": "3e1af8739009d641230214925c263dadb01753eb",
+  "started": "2026-12-10T00:33:43.481Z",
+  "finished": "2026-12-10T00:34:16.494Z",
   "status": "complete",
   "passed": true,
   "knownSceneReopened": true,
@@ -22,13 +22,13 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:2a3421508f15 at revision 3; asset sha256:076d78b90e00 (70 bytes)",
+      "result": "scene sha256:f1f7b0cd9040 at revision 3; asset sha256:12e5a47b5fa5 (70 bytes)",
       "ok": true
     },
     {
       "step": "Export D1",
       "command": "wrangler d1 export scenographist --local --output d1-export.sql (source config folder)",
-      "result": "35627 bytes",
+      "result": "35628 bytes",
       "ok": true
     },
     {
@@ -64,7 +64,7 @@
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:2a3421508f15: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "result": "scene sha256:f1f7b0cd9040: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
       "ok": true
     },
     {
