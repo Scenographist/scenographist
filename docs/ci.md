@@ -1,0 +1,125 @@
+# CI routing and the merge gate
+
+`.github/workflows/ci.yml` runs one workflow, `CI`, on every pull request and
+on every push to `main`. The dedicated workflows (design acceptance, draw input,
+experience geometry, Experience Studio, review walkthrough) are separate and are
+not covered here.
+
+## One always-reported check: `ci-gate`
+
+`ci-gate` runs on every CI run (`if: always()`), needs every other job, and
+fails unless each job ended as this table allows (`scripts/ci/gate.mjs`):
+
+| Job class | Jobs | Full route | Prose route |
+|---|---|---|---|
+| always | `changes`, `npm-audit`, `workflow-lint`, `studio-e2e` | success | success |
+| routed | `mvr-interop`, `validate`, `studio-e2e-shard`, `cad-readback`, `export-parsers`, `receiving-blender`, `publication-readback`, `sam3d-cpu`, `sam3d-container-check`, `deployment-preflight` | success | success or skipped |
+
+Every other outcome fails the gate:
+- `failure` or `cancelled` from any job;
+- a routed job skipped on the full route;
+- an always job skipped at all;
+- a job missing from `needs`, or a job the table does not name;
+- an unknown route: `changes` not successful, its `full` output not `true`/`false`, or a prose route on a push.
+
+`scripts/ci/gate.test.mjs` checks each cell, plus the CLI exit codes. It also
+reads `ci.yml` to confirm three things:
+- the gate needs exactly the jobs in the table;
+- every routed job carries `if: needs.changes.outputs.full == 'true'`;
+- every job has a `timeout-minutes`.
+
+A job added to `ci.yml` without updating the table fails that test.
+
+The existing check names are unchanged. A skipped routed job still reports its
+own check, as "skipped". `studio-e2e` still passes only when both shards pass,
+or when both were skipped on the prose route.
+
+## Routing: which pull requests skip the heavy jobs
+
+The `changes` job checks out the pull request merge commit with
+`fetch-depth: 2`. It then diffs the commit against its first parent, the base
+branch, with `git diff --raw -z --no-renames` (`scripts/ci/changes.mjs`). The
+route is **prose** only when every entry meets all of these:
+
+- the path matches `docs/**/*.md`, but is not under `docs/receiving/` (receiver
+  `--expect` baselines) or `docs/contracts/` (JSON imported by Worker tests);
+- the file is a regular file (mode `100644`) on both sides: no symlink,
+  executable or submodule;
+- the status is add, modify or delete.
+
+Anything else is **full**:
+- any other path, including top-level or package READMEs, `.github/`,
+  `docs/*.json` and `docs/devices/*.csv`;
+- an empty or unparseable diff;
+- a checkout that is not a two-parent merge;
+- an error;
+- any event other than `pull_request`.
+
+Every push to `main` is full. A rename is a delete plus an add, so both paths
+must be prose. `scripts/ci/changes.test.mjs` has the fixtures:
+- prose edits;
+- the negative cases: receiving baselines, contract fixtures, unknown paths,
+  mixed changes, renames out of or into `docs/`, and modes;
+- an end-to-end run on real merge commits in a temporary repository.
+
+No file outside `docs/` reads `docs/**/*.md` as data. Before widening the
+pattern, search for readers again:
+
+```bash
+git grep -nE "docs/" -- ':!docs' ':!*.md'
+```
+
+## Other jobs
+
+- `npm-audit`: `npm audit --audit-level=low` on its own job, moved out of `validate`.
+  - The tests in `validate` finish whatever the advisory lookup says.
+  - A registry or advisory failure is a job failure, and so a gate failure.
+- `workflow-lint`:
+  - runs `node --test scripts/ci/*.test.mjs`;
+  - runs actionlint 1.7.12 over every workflow. The module comes through the
+    Go proxy and is verified against the Go checksum database.
+  - shellcheck and pyflakes are off: this job checks syntax and expressions
+    only. Turning them on would report on the dedicated workflows' scripts,
+    which have their own owners.
+- Bounds, set from the latest 21 completed CI runs (2026-12-10). Max is the
+  longest observed duration:
+
+  | Job | Max | Bound |
+  |---|---|---|
+  | `validate` | 7.37 min | 15 |
+  | `sam3d-cpu` | 0.32 min | 5 |
+  | `sam3d-container-check` | 0.45 min | 5 |
+
+  Other jobs keep their existing bounds.
+- Unchanged:
+  - local-only Wrangler dry runs;
+  - the restore drill in `deployment-preflight`;
+  - the CPU-only SAM3D jobs and the BuildKit `--check`;
+  - the receiver job steps.
+
+## Owner decisions
+
+1. **Require `ci-gate`.** First let it report on a pull request. Then the owner
+   can add a branch rule or ruleset on `main` requiring the `ci-gate` check. As
+   of `dbc3604`, `main` is unprotected, with no required checks or rulesets.
+2. **Main push supersession.** The concurrency group `ci-${{ github.ref }}`
+   with `cancel-in-progress: true` cancelled 10 of the latest 12 main pushes
+   (2026-12-10). Every merge still reached a tested tip.
+   - Per-commit main coverage needs a per-SHA group for pushes, for example
+     `ci-${{ github.event_name == 'push' && github.sha || github.ref }}`.
+   - Cost: about 41–45 job-minutes per extra main push.
+   - Not changed here.
+3. **Action pins** (follow-up, after the open CI-adjacent PRs settle). Today
+   every workflow uses mutable major tags:
+   - `actions/checkout@v4`, `actions/setup-node@v4`, `actions/setup-python@v5`,
+     `actions/upload-artifact@v4`, `docker/setup-buildx-action@v3`.
+
+   The plan is one coordinated change across all workflows:
+   - pin each action to a full commit SHA with the tag in a comment;
+   - add `.github/dependabot.yml` with the `github-actions` ecosystem, and
+     `npm` if wanted, so pins stay maintained.
+
+   Today the repository has the managed (dynamic) "Dependabot Updates",
+   "Dependency Graph" and "CodeQL" workflows, and no `dependabot.yml`. Their
+   settings were not readable with this session's token; the owner can confirm
+   them in Settings → Code security.
