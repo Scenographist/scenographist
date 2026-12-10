@@ -15,6 +15,8 @@ import { env } from "cloudflare:test";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import type { PackageReadiness } from "../services/export/readiness";
+import { worldPlacementWarnings } from "../services/export/manifest";
+import type { PlannedFile } from "../services/export/registry";
 import { readGlbJson } from "../services/export/glb";
 import { newWorldObject, type WorldParams } from "../../shared/world";
 import type { Scene } from "../../shared/scene";
@@ -147,6 +149,13 @@ describe.each([true, false])("world placement in a frozen handoff, flipY %s (#14
     expect(glb.extras).toMatchObject({ units: "metres", upAxis: "Y", fidelity: "exact" });
     // Observed units, scale and provenance for the plate, as readiness states them.
     expect(previs.readiness.files.find((f) => f.path === "previs/world/scan.ply")!.units).toBe("as captured (not rescaled)");
+    // Owner decision (#148 option C): readiness names the placement the plate does not carry.
+    const unplaced = previs.readiness.assumptions.filter((x) => x.startsWith("World "));
+    expect(unplaced).toEqual([flipY
+      ? "World Terrace scan is exported unplaced (previs/world/scan.ply): scale \u00d71.7, ground \u22120.42 m, yaw 30\u00b0 and upright flip (180\u00b0 about X) are not applied"
+      : "World Terrace scan is exported unplaced (previs/world/scan.ply): scale \u00d71.7, ground \u22120.42 m and yaw 30\u00b0 are not applied"]);
+    // The engine package carries no plate, so it says nothing about the world.
+    expect(engine.readiness.assumptions.some((x) => x.startsWith("World "))).toBe(false);
 
     // A live edit after the take cannot reach the frozen handoff.
     scene = await current();
@@ -154,7 +163,27 @@ describe.each([true, false])("world placement in a frozen handoff, flipY %s (#14
     expect(scene.objects.find((o) => o.id === "scan")!.params).toMatchObject({ yaw: -75, metricScale: 0.5, flipY: !flipY });
     const again = await exportPack("previs", take.id), engineAgain = await exportPack("engine", take.id);
     expect(again.files.get("previs/world/scan.ply")).toEqual(plate);
+    // The note is re-planned from the frozen take, not the live edit (yaw −75°, scale 0.5).
+    expect(again.readiness.assumptions.filter((x) => x.startsWith("World "))).toEqual(unplaced);
     for (const path of ["engine/manifest.json", "engine/collision.glb"]) expect(text(engineAgain.files.get(path)!), path).toBe(text(engine.files.get(path)!));
     expect((await (await requestAs(user, `/api/exports/${previs.id}/files/previs/world/scan.ply`)).arrayBuffer()).byteLength).toBe(plate.byteLength);
+  });
+});
+
+describe("world placement note in readiness (#148 option C)", () => {
+  const world = (name: string, params: Partial<WorldParams>) => {
+    const o = newWorldObject("w", { width: 20, depth: 12, height: 8 }, name, { source: "scan", state: "succeeded", splatKey: "k/splat.spz", splatFormat: "spz", ...params });
+    return { scene: { objects: [o] } as unknown as Scene, files: [{ path: "previs/world/w.spz", writer: "world-splat" }] as PlannedFile[] };
+  };
+  it("names only the values that are not applied", () => {
+    const one = world("Scan A", { flipY: false, metricScale: null, groundOffset: null, yaw: 0 });
+    expect(worldPlacementWarnings(one.scene, one.files)).toEqual([]);
+    const yawOnly = world("Scan B", { flipY: false, yaw: -12.5 });
+    expect(worldPlacementWarnings(yawOnly.scene, yawOnly.files)).toEqual(["World Scan B is exported unplaced (previs/world/w.spz): yaw \u221212.5\u00b0 is not applied"]);
+    // flipY defaults to on: a y-down plate still needs the upright flip.
+    const flipDefault = world("Scan C", {});
+    expect(worldPlacementWarnings(flipDefault.scene, flipDefault.files)).toEqual(["World Scan C is exported unplaced (previs/world/w.spz): upright flip (180\u00b0 about X) is not applied"]);
+    // No plate planned (another pack, or no stored splat): no note.
+    expect(worldPlacementWarnings(flipDefault.scene, [])).toEqual([]);
   });
 });

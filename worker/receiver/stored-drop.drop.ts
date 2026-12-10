@@ -8,9 +8,12 @@
  *     plinth, and a felt panel rotated about all three axes;
  *  2. freezes take A, builds its engine package (POST /api/scenes/:id/exports
  *     plus handleExportMessage, as the queue does), and reads its file list
- *     (GET /api/exports/:id) and its ZIP (GET /api/exports/:id/archive);
+ *     (GET /api/exports/:id), each file's own download link
+ *     (GET /api/exports/:id/files/<path>) and its ZIP (GET /api/exports/:id/archive);
  *  3. edits the scene (swaps the chair's and plinth's materials, turns the panel,
- *     adds a riser), freezes take B and does the same, for the negative controls.
+ *     adds a riser), freezes take B and does the same, for the negative controls;
+ *  4. exports take A again, after those live edits and take B: a second package
+ *     of the same take, which must carry the same take and the same file bytes.
  *
  * The workerd runtime cannot write to the host, so the result goes out through
  * toMatchFileSnapshot, with -u, to worker/receiver/.out/stored-drop.json
@@ -30,14 +33,21 @@ const b64 = (bytes: Uint8Array) => {
   return btoa(s);
 };
 
+type TakeRow = { id: string; scene_id: string; number: number; name: string; scene_revision: number; created_at: string; snapshot: string };
+
 async function freezeAndPackage(owner: TestUser, sceneId: string, name: string) {
   expect((await requestAs(owner, `/api/scenes/${sceneId}/takes`, json("POST", { name }))).status).toBe(201);
   const take = await env.DB.prepare(
     "SELECT id, scene_id, number, name, scene_revision, created_at, snapshot FROM takes WHERE scene_id = ? ORDER BY number DESC LIMIT 1",
   )
     .bind(sceneId)
-    .first<{ id: string; scene_id: string; number: number; name: string; scene_revision: number; created_at: string; snapshot: string }>();
-  const created = await requestAs(owner, `/api/scenes/${sceneId}/exports`, json("POST", { kind: "engine", options: { takeId: take!.id } }));
+    .first<TakeRow>();
+  return packageTake(owner, take!);
+}
+
+/** One engine package for an existing take, through the same route and queue handler the app uses. */
+async function packageTake(owner: TestUser, take: TakeRow) {
+  const created = await requestAs(owner, `/api/scenes/${take.scene_id}/exports`, json("POST", { kind: "engine", options: { takeId: take.id } }));
   expect(created.status).toBe(202);
   const packageId = ((await created.json()) as { id: string }).id;
   const { results } = await env.DB.prepare("SELECT id FROM export_files WHERE package_id = ?").bind(packageId).all<{ id: string }>();
@@ -47,15 +57,25 @@ async function freezeAndPackage(owner: TestUser, sceneId: string, name: string) 
   expect(listed.status).toBe(200);
   const archive = await requestAs(owner, `/api/exports/${packageId}/archive`);
   expect(archive.status).toBe(200);
+  const pkg = (await listed.json()) as { files: { path: string; url: string }[] };
+  // Each file through its own download link, as the package view offers it.
+  const downloads: Record<string, string> = {};
+  for (const f of pkg.files) {
+    const res = await requestAs(owner, f.url);
+    expect(res.status).toBe(200);
+    downloads[f.path] = b64(new Uint8Array(await res.arrayBuffer()));
+  }
   return {
-    take: { id: take!.id, sceneId: take!.scene_id, number: take!.number, name: take!.name, sceneRevision: take!.scene_revision, createdAt: take!.created_at },
-    snapshot: JSON.parse(take!.snapshot),
-    package: await listed.json(),
+    packageId,
+    take: { id: take.id, sceneId: take.scene_id, number: take.number, name: take.name, sceneRevision: take.scene_revision, createdAt: take.created_at },
+    snapshot: JSON.parse(take.snapshot),
+    package: pkg,
+    downloads,
     archive: b64(new Uint8Array(await archive.arrayBuffer())),
   };
 }
 
-it("writes the stored-retrieval drop: two frozen takes, their package file lists and archives", async () => {
+it("writes the stored-retrieval drop: two frozen takes, take A exported again, their file lists and archives", async () => {
   await resetDatabase();
   vi.spyOn(env.GENERATION_QUEUE, "sendBatch").mockResolvedValue({} as QueueSendBatchResponse);
   const owner = await registerUser("stored-drop@example.test");
@@ -78,5 +98,10 @@ it("writes the stored-retrieval drop: two frozen takes, their package file lists
     ]),
   );
   const b = await freezeAndPackage(owner, sceneId, "Stored drop B");
-  await expect(JSON.stringify({ ownerId: owner.id, a, b }, null, 1) + "\n").toMatchFileSnapshot("./.out/stored-drop.json");
+  // Take A exported again after the live edits and take B: a new package of the same take.
+  const takeA = await env.DB.prepare("SELECT id, scene_id, number, name, scene_revision, created_at, snapshot FROM takes WHERE id = ?")
+    .bind(a.take.id)
+    .first<TakeRow>();
+  const again = await packageTake(owner, takeA!);
+  await expect(JSON.stringify({ ownerId: owner.id, a, b, again }, null, 1) + "\n").toMatchFileSnapshot("./.out/stored-drop.json");
 });
