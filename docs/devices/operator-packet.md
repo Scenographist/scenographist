@@ -250,16 +250,16 @@ Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-bri
 
 ### Field Mode device checks (#156)
 
-These checks were reported by Session 09 on 9 December. The first two depend on [#329](https://github.com/Scenographist/scenographist/pull/329) (open on 10 December, head `1bca9c6`, changing only `field-studio.tsx` and its spec). Until it merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
+These checks were reported by Session 09 on 9 December. The first three depend on [#329](https://github.com/Scenographist/scenographist/pull/329) (open on 10 December, head `9adaa81`). Until it merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
 
 | Check | On the device | Depends on |
 | --- | --- | --- |
 | Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | #329 (not merged) |
 | Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | #329 (not merged) |
-| Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. **Decided by the owner on 10 December: Back closes the open sheet first and stays in Studio**, as Escape and Close do (implementation with Session 09, history-backed sheets or `CloseWatcher`). Until that lands, record what the device does; leaving Studio is then a known defect, not a pass | main (decision); fix pending |
+| Back with a sheet open | Select an object, open a Field sheet (More, Measure or Select) and press the Android back button, make the iOS back swipe, or press the browser Back. **Expected (owner decision, history-backed sheets, #329 `9adaa81`):** the sheet closes, the page stays in Studio field mode, the selection is kept, and focus returns to the action that opened the sheet. Then: (a) close a sheet with Close, Escape or a choice; one Back now leaves Studio. (b) With a sheet open, leave field mode (Shift+B or More › Full Studio); the next Back leaves Studio rather than returning to field mode. **On main today** Back leaves Studio and drops the selection (saved edits are kept): record that as a known defect, not a pass | #329 (not merged; Chromium emulation case only) |
 | Shell at 200% text | At 200% text in landscape (844×390 class): the app shell's top bar overflows. This belongs to the shell owner, not Field Mode; note whether it happens on the device | main |
 
-**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. The owner approved recording them as text on 10 December. F1, F2 (empty state), F4 and F8 (the dialog) are now validator rows in section 9; the chooser rows were already there. Record F2's announcement after choosing Screen, F5, F6 and F7 in `limitations`: F5 and F7 need #329, and F6 is waiting for the Back fix.
+**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. The owner approved recording them as text on 10 December. F1, F2 (empty state), F4 and F8 (the dialog) are now validator rows in section 9; the chooser rows were already there. Record F2's announcement after choosing Screen, F5, F6 and F7 in `limitations`: F5, F6 and F7 need #329 (head `9adaa81` on 10 December).
 
 | Row | Control | Expected name and role |
 | --- | --- | --- |
@@ -268,7 +268,7 @@ These checks were reported by Session 09 on 9 December. The first two depend on 
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
 | F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
 | F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. Needs #329 |
-| F6 | Back with a sheet open | Decided: closes the sheet and stays in Studio. Today it still leaves Studio; record what happens |
+| F6 | Back with a sheet open | With #329: the sheet closes, Studio field mode and the selection stay, and focus returns to the opening action ("More ⇧M", "Measure M" or "Select Q"); record what is announced. On main it still leaves Studio |
 | F7 | Largest system text, landscape | Canvas keeps at least half the width (with #329); the shell top bar overflow belongs to the shell owner |
 | F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
 
