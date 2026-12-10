@@ -130,8 +130,15 @@ test('ci.yml: the gate needs every other job, and the table names exactly those 
 
 test('ci.yml: routed jobs run only on the full route; always jobs are not routed', () => {
   const j = jobs();
+  // Jobs that follow a routed job instead of reading the route themselves.
+  const follows = { 'receiving-blender-artifact': 'receiving-blender' };
   for (const id of ROUTED) {
-    if (id === 'studio-e2e-shard') continue;
+    if (follows[id]) {
+      assert.equal(j[id].needs, follows[id], id);
+      assert.equal(j[id].if, `always() && needs.${follows[id]}.result != 'skipped'`, id);
+      assert.ok(ROUTED.includes(follows[id]), id);
+      continue;
+    }
     assert.equal(j[id].if, "needs.changes.outputs.full == 'true'", id);
     assert.match(j[id].needs, /\bchanges\b/, id);
   }

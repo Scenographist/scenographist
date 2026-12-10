@@ -13,7 +13,7 @@ fails unless each job ended as this table allows (`scripts/ci/gate.mjs`):
 | Job class | Jobs | Full route | Prose route |
 |---|---|---|---|
 | always | `changes`, `npm-audit`, `workflow-lint`, `studio-e2e` | success | success |
-| routed | `mvr-interop`, `validate`, `studio-e2e-shard`, `cad-readback`, `export-parsers`, `receiving-blender`, `publication-readback`, `sam3d-cpu`, `sam3d-container-check`, `deployment-preflight` | success | success or skipped |
+| routed | `mvr-interop`, `validate`, `studio-e2e-shard`, `cad-readback`, `export-parsers`, `receiving-blender`, `receiving-blender-artifact` (follows `receiving-blender`), `publication-readback`, `sam3d-cpu`, `sam3d-container-check`, `deployment-preflight` | success | success or skipped |
 
 Every other outcome fails the gate:
 - `failure` or `cancelled` from any job;

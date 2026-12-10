@@ -25,6 +25,8 @@ export const ROUTED = [
   'cad-readback',
   'export-parsers',
   'receiving-blender',
+  // Owned by the receiving lane: skipped exactly when receiving-blender is.
+  'receiving-blender-artifact',
   'publication-readback',
   'sam3d-cpu',
   'sam3d-container-check',
