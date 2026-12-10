@@ -9,7 +9,7 @@ spec = importlib.util.spec_from_file_location('summary', Path(__file__).with_nam
 summary = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(summary)
 
-SECRET = 'PRIVATE-NOT-FOR-PUBLIC https://claude.ai/chat/secret#artboard-x'
+INJECTED = 'PRIVATE-NOT-FOR-PUBLIC https://claude.ai/chat/secret#artboard-x'
 STAGES = {name: 'success' for name in summary.STAGES}
 
 
@@ -40,10 +40,10 @@ class PublicSummary(unittest.TestCase):
         self.assertIn('authored-museum / graphics.csv: check at scripts/check-experience-geometry.py:40', text)
 
     def test_unlisted_or_injected_content_never_reaches_the_summary(self):
-        geometry = {'status': SECRET, 'fixture': SECRET, 'file': SECRET, 'checkLine': SECRET, 'error': SECRET, 'fixtures': SECRET, 'extra': SECRET}
-        av = {'status': 'failed', 'case': SECRET, 'row': SECRET, 'reason': SECRET, 'control': SECRET, 'cases': [SECRET], 'value': SECRET}
-        stages = {name: SECRET for name in summary.STAGES}
-        for g, a in [(geometry, av), (SECRET, SECRET), ('{"status": "' + SECRET + '"', None)]:
+        geometry = {'status': INJECTED, 'fixture': INJECTED, 'file': INJECTED, 'checkLine': INJECTED, 'error': INJECTED, 'fixtures': INJECTED, 'extra': INJECTED}
+        av = {'status': 'failed', 'case': INJECTED, 'row': INJECTED, 'reason': INJECTED, 'control': INJECTED, 'cases': [INJECTED], 'value': INJECTED}
+        stages = {name: INJECTED for name in summary.STAGES}
+        for g, a in [(geometry, av), (INJECTED, INJECTED), ('{"status": "' + INJECTED + '"', None)]:
             result, text = run(g, a, stages)
             self.assertNotIn('PRIVATE', json.dumps(result) + text)
             self.assertNotIn('claude.ai', json.dumps(result) + text)
