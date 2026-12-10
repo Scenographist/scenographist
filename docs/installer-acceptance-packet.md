@@ -1,18 +1,30 @@
 # Installer acceptance packet (#140, #47, #148)
 
-This packet lists outputs the owner can compare for the decisions that are still open. Each row below was read back from stored package files, not from the scene in memory. It changes no contract. Every option listed here was already named in an earlier comment, and none of them is implemented.
+This packet lists outputs the owner compared for the installer decisions. Each row below was read back from stored package files, not from the scene in memory. The owner's choices are recorded in [Owner decisions](#owner-decisions-2026-12-10); the option tables below are kept as the record of what was compared.
 
 The fixtures are synthetic. No provider, device, receiving app or site survey was used.
 
 | Source | Test |
 | --- | --- |
-| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298): both tests, including archive, file-link and readiness egress |
+| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
 | Power point stored as installation + notes | `worker/test/experience-power-point.test.ts` (#293, merged) |
 | World placement | `worker/test/world-export-placement.test.ts` (#268, merged), probed with scale 1.7, ground −0.42 m and yaw 30° |
 
+## Owner decisions (2026-12-10)
+
+| Question | Decision | Where |
+| --- | --- | --- |
+| §1 Schedule `Y (m)` | **B.** Append `Bottom (m)` (= Y − height/2) as the last column of both the graphics and the Power/AV schedule. Earlier columns keep their positions; packages already written are unchanged. | This PR (#298) |
+| §2 Power point | **(i)** Keep installation + notes. No schema change. | Nothing to change (#293) |
+| §3 World placement | **C.** One readiness assumption names each world exported unplaced, with the values not applied. No file-format change. | Separate PR |
+| Installer sheet disclosure | **(a)** Take number + Stop ID only, as today. | Nothing to change |
+| Expired per-file link | Keep the 404 (with the message from #307). | Nothing to change |
+| Per-file download names | Keep bare file names. | Nothing to change |
+| Failed file writes | Keep re-export; no automatic retry of a writer failure. | Nothing to change |
+
 ## Using the files as they ship today
 
-This is the convention the current files follow. It holds until the owner picks one of the options below.
+This is the convention the current files follow.
 
 - **Units.** Every length is in metres, with Y up and X/Z the plan. Headers carry their unit: `(m)`, `(m2)`, `(s)`, `(deg)`, `(W)`. The package readiness report states the same units for each file:
   - `experience/visitor-route.csv`: metres, square metres and seconds;
@@ -20,7 +32,7 @@ This is the convention the current files follow. It holds until the owner picks 
   - `experience/power-av-schedule.csv`: metres and watts.
 
   The bytes are identical whether they come from the ZIP (`/api/exports/:id/archive`), from a single file link (`/api/exports/:id/files/<path>`) or from storage. Switching the scene's display units to feet and inches changes only the drawings: the CSVs stay in metres, as `experience-power-point.test.ts` checks.
-- **`Y (m)` is the centre of the object's box, not its bottom.** Bottom = `Y (m)` − `Height (m)` / 2, and top = `Y (m)` + `Height (m)` / 2. The graphics schedule has a `Height (m)` column. The Power/AV schedule has none, so for a device take its height from the scene. Example: the graphic reads `Y 1.2` and `Height 2.4`, so its bottom is at 0 m (it stands on the floor) and its top is at 2.4 m.
+- **`Y (m)` is the centre of the object's box, not its bottom.** Both schedules now end with `Bottom (m)` = `Y (m)` − height / 2, so the bottom is read directly. Top = `Y (m)` + `Height (m)` / 2 in the graphics schedule. The Power/AV schedule has no height column; its `Bottom (m)` comes from the drawn box, not a site measurement. Example: the graphic reads `Y 1.2`, `Height 2.4` and `Bottom 0`, so it stands on the floor and its top is at 2.4 m. Packages written before this change have no `Bottom (m)` column; for those, work it out from Y and Height as above.
 - **An empty `Rated power (W)` with `Power evidence` `missing` means nobody has supplied a rating.** It does not mean 0 W, and it is not a measurement. Such a row adds no watts to the indicative load (it is counted as an unknown item instead), and `Unresolved questions` says what to supply. For a power point stored as `installation` + notes, the supply (amps, volts, phases) is only the free text in `Notes`. No column carries it, and nothing checks it against the load. Read it as an owner note, not a rated capacity.
 - **A raw World export has no placement transform.** `previs/world/<id>.ply` is the scan exactly as captured: not rescaled, not rotated and not grounded. The scale, ground offset and yaw set in Studio are written to no file, and the engine manifest does not list the world at all. To line the scan up with `scene.usda`, re-apply those values by hand from the Studio settings.
 
@@ -40,7 +52,7 @@ The graphic panel is 2.4 m tall and sits on the floor, and its `Y (m)` reads `1.
 | Option (#140 comment 7567158672, #149) | Minimum reversible path | Evidence after approval |
 | --- | --- | --- |
 | A. Rename the header to `Y centre (m)` in both CSVs | Change one header string each in `GRAPHICS_HEADER` and `POWER_AV_HEADER`. The values don't change. Revert by restoring the strings. | A header readback test. Frozen packages written before the change keep their old header, because packages already written are never rewritten. |
-| B. Add a `Bottom (m)` column (= Y − height/2) | Append one column at the end of each header, so existing columns keep their positions. Revert by dropping the column. | These rows would read `0` for the graphic, screen, speaker and stand. Also an `export-parsers` readback. |
+| **B. Add a `Bottom (m)` column (= Y − height/2) — chosen** | Append one column at the end of each header, so existing columns keep their positions. Revert by dropping the column. | These rows would read `0` for the graphic, screen, speaker and stand. Also an `export-parsers` readback. |
 | C. Keep it as is and document it | Add one line in `docs/handoff-packages.md`. | None in the files themselves. The ambiguity stays in the package. |
 
 ## 2. Power evidence that isn't available
@@ -58,7 +70,7 @@ Here is what the draft looks like next to the frozen take. In the draft only, I 
 
 | Option (#47 comment 7562075115) | Minimum reversible path | Evidence after approval |
 | --- | --- | --- |
-| (i) Keep installation + notes (current, documented) | Nothing to change. | #293 is already on main. |
+| **(i) Keep installation + notes (current, documented) — chosen** | Nothing to change. | #293 is already on main. |
 | (ii) A `power-point` kind with supply A / V / phases, kept out of the load | Needs an S08 #133 schema version step, a new kind in the allowlist, and new Power/AV header columns. Reversible only before a frozen pack uses the kind. | A schema migration test, the header readback, a check that load totals don't change, and a parser readback. |
 | (iii) A capacity field on equipment | Same schema step and header change as (ii). | Same as (ii). |
 
@@ -75,7 +87,7 @@ With placement set to scale 1.7, ground −0.42 m and yaw 30°, the previs packa
 | --- | --- | --- |
 | A. A placement sidecar `previs/world/<id>.placement.json` | Add a file to the `world-splat` contributor. Existing files don't change. Revert by removing the file. | The sidecar values equal the scene's (1.7, −0.42, 30°, flipY). A parser readback. |
 | B. A USD `Xform` that references the plate | Changes `scene.usda`. Needs a receiver round trip (Blender, #148), which the owner approves. | A usd-core readback of the transform, plus a dated receiver record. |
-| C. Say "not placed" in readiness | Add one readiness assumption string. Revert by deleting it. | The readiness test shows the assumption whenever a world has a non-identity placement. |
+| **C. Say "not placed" in readiness — chosen** | Add one readiness assumption string. Revert by deleting it. | The readiness test shows the assumption whenever a world has a non-identity placement. |
 
 What already exists for each option, on main `1d0bc38`:
 
@@ -102,7 +114,7 @@ After that, the change is appended Power/AV columns for supply A, V and phases, 
 - a check that the load is unchanged;
 - an `export-parsers` readback.
 
-**Disclosure on the installer sheet (#140 comment 7562070948, still open).** The choices:
+**Disclosure on the installer sheet (#140 comment 7562070948; owner chose (a)).** The choices:
 - (a) ship nothing more than take number + Stop ID, as today;
 - (b) add a comment count and open/resolved state per Stop ID;
 - (c) add comment bodies and author names.
@@ -114,11 +126,10 @@ A Take ID column is optional with any of them. The evidence after approval comes
 
 **Does documenting Y alone satisfy the convention?** For the graphics schedule, yes. It carries `Height (m)`, so bottom = Y − Height/2 can be worked out from the file alone, and the test checks it against the fixture's own dimensions (bottom 0 m).
 
-For the Power/AV schedule, no. It has `Y (m)` and no height, so the bottom of a device can't be derived from that file. The installer has to take the height from the scene. So documentation alone is enough only if the owner accepts that. Otherwise the smallest change is option B (a `Bottom (m)` column), appended to that schedule.
+For the Power/AV schedule, no. It has `Y (m)` and no height, so the bottom of a device couldn't be derived from that file. The owner chose option B, so both schedules now carry `Bottom (m)` as their last column; `experience-installer-rooms.test.ts` reads `0` for the graphic, screen, speaker and stand, and checks the graphic's value against the fixture's own dimensions.
 
 ## Other owner gates, unchanged
 
-- Comment disclosure (#140 comment 7562070948): options (a), (b) or (c), plus an optional Take ID column.
 - Storage preflight on direct ZIP URLs: this would reverse #260, so it is not done.
 - Package history or a reopen UI: not done.
 - S06 Blender/MVR (#295, #297) and Session 10 IFC/STEP are separate and not touched.

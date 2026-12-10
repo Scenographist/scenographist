@@ -260,14 +260,19 @@ describe("three rooms: route, graphics and Power/AV schedules together (#140, #4
     expect(suffixes(ROUTE_HEADER)).toEqual(["m", "m2", "s"]);
     expect(suffixes(GRAPHICS_HEADER)).toEqual(["deg", "m"]);
     expect(suffixes(POWER_AV_HEADER)).toEqual(["W", "m"]);
-    // The centre-height rule needs a height: the graphics schedule carries one, the Power/AV schedule does not.
+    // Y (m) is the box centre. Owner decision (#140): both schedules append "Bottom (m)" as their last column,
+    // so every earlier column keeps its position; the Power/AV schedule still has no height column.
     expect(GRAPHICS_HEADER).toEqual(expect.arrayContaining(["Y (m)", "Height (m)"]));
+    expect(GRAPHICS_HEADER.at(-1)).toBe("Bottom (m)");
     expect(POWER_AV_HEADER).toContain("Y (m)");
+    expect(POWER_AV_HEADER.at(-1)).toBe("Bottom (m)");
     expect(POWER_AV_HEADER.some((h) => /height/i.test(h))).toBe(false);
-    // The packet's usage note: Y (m) is the box centre, so bottom = Y - Height/2.
     const p = read(files);
     const graphic = p.graphics.find((x) => x["Surface ID"] === "e-graphic")!;
-    expect([graphic["Y (m)"], graphic["Height (m)"], Number(graphic["Y (m)"]) - Number(graphic["Height (m)"]) / 2]).toEqual(["1.2", "2.4", 0]);
+    expect([graphic["Y (m)"], graphic["Height (m)"], graphic["Bottom (m)"]]).toEqual(["1.2", "2.4", "0"]);
+    expect(Number(graphic["Y (m)"]) - Number(graphic["Height (m)"]) / 2).toBe(Number(graphic["Bottom (m)"]));
+    // Floor-standing AV boxes bottom out at the floor; the value comes from the drawn box, not a site measurement.
+    expect(p.av.map((x) => [x["Device ID"], x["Bottom (m)"]])).toEqual([["e-screen", "0"], ["e-speaker", "0"], ["e-stand", "0"]]);
     // Missing is blank and named missing, never 0; an inapplicable throw is labelled, not left missing.
     expect(p.av.map((x) => [x["Device ID"], x["Throw/range"], x["Throw/range min (m)"], x["Throw/range max (m)"], x["Throw/range evidence"]])).toEqual([
       ["e-screen", "Throw distance", "", "", "missing"],
@@ -363,6 +368,7 @@ describe("three rooms: route, graphics and Power/AV schedules together (#140, #4
     expect(Number(g1["Y (m)"])).toBe(fixture.position.y);
     expect(Number(g1["Y (m)"]) - Number(g1["Height (m)"]) / 2).toBe(fixture.position.y - fixture.size.height / 2);
     expect(fixture.position.y - fixture.size.height / 2).toBe(0);
+    expect(Number(g1["Bottom (m)"])).toBe(fixture.position.y - fixture.size.height / 2);
 
     // Notes: commas, quotes and backslashes verbatim; a formula-like note gets the documented apostrophe.
     expect(r1.graphics.find((x) => x["Surface ID"] === "e-graphic-2")!.Notes).toBe(NOTE);
