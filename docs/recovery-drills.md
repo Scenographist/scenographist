@@ -111,7 +111,10 @@ an existing localhost response cannot be mistaken for the disposable Worker.
 The record's environment remains local even if remote credentials are present
 in the caller's shell; `prepareLocal` removes those credentials and bindings.
 
-Staging is a separate owner operation, not a `--remote` mode of this script.
+Staging is a separate owner operation, not a `--remote` mode of this script. The
+step-by-step operator script is [staging-restore-handoff.md](staging-restore-handoff.md);
+`scripts/drills/restore-preflight-cli.ts` runs this preflight offline on the
+reviewed deployment intent files.
 Before any drill, verify the deployed source/restore Worker binding identities,
 separate D1 databases, private R2 buckets, queues/DLQs and DO namespaces against
 an owner-approved resource map. A preview name alone does not prove isolation.
@@ -190,7 +193,7 @@ CLI flags were also checked against installed Wrangler 4.171.1.
 operator will see; the separate staging restore under "Exact outstanding
 dependencies" and the [staging handoff](staging-restore-handoff.md) are still owed.
 
-Records, all at commit `COMMIT`, disposable local state and synthetic data:
+Records, all at commit `2902435a589ba43fedc6e5b907a01fa7b6fda1ec`, disposable local state and synthetic data:
 
 | Run | Command | Status, exit | What the operator sees |
 | --- | --- | --- | --- |
