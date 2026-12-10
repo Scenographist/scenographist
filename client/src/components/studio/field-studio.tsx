@@ -6,6 +6,7 @@ import { LengthInput } from "@/components/ui/length-input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useShortcut } from "@/lib/shortcuts";
+import { closeSheetEntry, dropSheetEntry, openSheetEntry, sheetEntryLeft } from "@/lib/sheet-history";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { Outliner } from "./outliner";
 import { partParams } from "./part-view";
@@ -67,12 +68,24 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const open = (next: Exclude<FieldPanel, null>) => { if (next === "select") onTool("select"); if (next === "measure") onTool("measure"); onPanelChange(next); };
   const comment = () => { if (primary?.visible) { triggers.comment.current?.focus(); onComment(primary.id); } };
   const handoff = (action: () => void) => { afterClose.current = action; onPanelChange(null); };
+  // Back closes an open sheet: each open sheet owns one same-URL history entry.
+  const open_ = !!panel;
+  useEffect(() => { if (open_) openSheetEntry(); else void closeSheetEntry(); }, [open_]);
+  const panelNow = useRef(panel);
+  panelNow.current = panel;
+  const close = useRef(onPanelChange);
+  close.current = onPanelChange;
+  useEffect(() => {
+    const back = () => { if (sheetEntryLeft() && panelNow.current) close.current(null); };
+    addEventListener("popstate", back);
+    return () => { removeEventListener("popstate", back); dropSheetEntry(); };
+  }, []);
   const restore = (event: Event) => {
     event.preventDefault();
     triggers[lastPanel.current].current?.focus({ preventScroll: true });
     const action = afterClose.current;
     afterClose.current = null;
-    if (action) requestAnimationFrame(action);
+    if (action) void closeSheetEntry().then(() => requestAnimationFrame(action));
   };
   useShortcut({ id: "studio-field-comment", label: "Field: comment on a saved take", key: "shift+j", run: comment, enabled: () => !!primary?.visible });
   useShortcut({ id: "studio-field-more", label: "Field: more tools", key: "shift+m", run: () => open("more") });

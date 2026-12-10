@@ -382,3 +382,50 @@ test('a sheet keeps the scene inert, scopes an abandoned draft to its object, an
   await info.attach('tablet-measurements', { body: JSON.stringify(tablets), contentType: 'application/json' });
   expect((await f.read()).objects).toEqual(f.scene.objects);
 });
+
+test('Back closes an open field sheet and stays in Studio; after any other close one Back leaves, and exits are not undone', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();const f = await fixture(context);
+    const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
+    const studio = `/studio/${f.scene.id}?field=1`;
+    const fresh = async () => { await page.goto(`/projects/${project}`);await page.goto(studio);await expect(page.getByTestId('studio-field-mode')).toBeVisible(); };
+    const path = () => { const u = new URL(page.url());return u.pathname + u.search; };
+    await fresh();
+    await action(page, 'Select').tap();await page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }).tap();
+    await expect(page.getByTestId('field-selection')).toContainText('Screen');
+    // Back with each sheet open: the sheet closes, Studio and the selection stay, focus returns.
+    for (const [name, title] of [['More', 'More tools'], ['Measure', 'Measure scene distance'], ['Select', 'Choose an object']] as const) {
+      await action(page, name).tap();await expect(page.getByRole('dialog', { name: title })).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole('dialog')).toHaveCount(0);expect(path()).toBe(studio);
+      await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByTestId('field-selection')).toContainText('Screen');
+      await expect(action(page, name)).toBeFocused();
+    }
+    // Closed by Close, Escape or a choice, the entry is gone: one Back leaves Studio.
+    for (const how of ['close', 'escape', 'choice'] as const) {
+      await fresh();
+      if (how === 'choice') { await action(page, 'Select').tap();await page.getByRole('dialog').getByRole('button', { name: 'Plinth', exact: true }).tap(); }
+      else { await action(page, 'More').tap();const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
+        if (how === 'close') await more.getByRole('button', { name: 'Close', exact: true }).tap(); else { await settle(page);await page.keyboard.press('Escape'); } }
+      await expect(page.getByRole('dialog')).toHaveCount(0);await expect.poll(path).toBe(studio);
+      await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
+    }
+    // Leaving field mode with a sheet open (Shift+B, the sheet's Full Studio) is not undone by
+    // the sheet's entry, and the next Back leaves Studio rather than returning to field mode.
+    for (const how of ['shortcut', 'button'] as const) {
+      await fresh();await action(page, 'More').tap();const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
+      if (how === 'shortcut') { await more.getByRole('button', { name: /^Takes/ }).focus();await page.keyboard.press('Shift+B'); }
+      else await more.getByRole('button', { name: /^Full Studio/ }).tap();
+      await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);await expect.poll(path).toBe(`/studio/${f.scene.id}`);
+      await page.waitForTimeout(300);expect(path()).toBe(`/studio/${f.scene.id}`);await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
+      await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
+    }
+    // A handoff (Takes) waits for the entry to go, then opens its own dialog in Studio.
+    await fresh();await action(page, 'More').tap();await page.getByRole('dialog', { name: 'More tools' }).getByRole('button', { name: /^Takes/ }).tap();
+    await expect(page.getByRole('dialog', { name: 'Takes', exact: true })).toBeVisible();expect(path()).toBe(studio);
+    expect((await f.read()).objects).toEqual(f.scene.objects);
+  } finally { await context.close(); }
+});
