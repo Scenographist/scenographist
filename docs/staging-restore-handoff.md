@@ -148,7 +148,7 @@ The exit status decides what happens next:
 | --- | --- |
 | 0 | The restore may start. |
 | 3 | Refused. Do not write. Act on the code below. |
-| 2 | Usage error: a missing flag, a placeholder intent value, or an intent, manifest or export file that is missing or is not JSON. Nothing was checked; fix the input and run again. |
+| 2 | Usage error: a missing flag, a placeholder intent value, or an intent, manifest or export file that is missing or is not JSON. The message names the flag and the file, for example `--source-intent: deployment/staging-source.local.json is not JSON.` Nothing was checked; fix that input and run again. |
 
 | Code | Operator action |
 | --- | --- |
@@ -236,7 +236,7 @@ object keys, emails or the account id.
 | Stale scene revision | `<date>-staging-stale-revision.json` | `POST /api/scenes/:id/ops` with an old `baseRevision` answers 409; the accepted document is unchanged on reopen | `scenes.test.ts` ("rejects stale edits"), `scene-recovery.test.ts` |
 | Duplicate queue delivery | `<date>-staging-duplicate-delivery.json` | With the provider mocked or disabled, one job redelivered gives one provider start (one task id), not two | `duplicate-delivery.test.ts`, `provider-enqueue.test.ts` |
 | Restore and reopen | `<date>-staging-restore.json`, plus the resource map | Steps 1–4: preflight result, manifest identity (shared key once, with two owners), status, reopen with every asset's SHA-256, repeat refused | `2026-12-10-s01-rehearsal-combined.json`, `-complete.json`, `-skipr2.json` |
-| Resume after interruption | `<date>-staging-resume.json` (if exercised) | `interrupted_run` on the first destination, a pass on the new one, then a `complete` restore | `2026-12-10-s01-rehearsal-interruptafterd1.json` |
+| Resume after interruption | `<date>-staging-resume.json` (if exercised) | `interrupted_run` on the first destination, a pass on the new one, then a `complete` restore | `2026-12-10-s01-rehearsal-interruptafterd1.json` (one interruption; a second interruption of the resumed restore is not rehearsed) |
 
 Recovery stays uncertified until the owner has reviewed the restore record.
 D1 plus R2 does not restore Durable Object storage or provider-side tasks (see
@@ -252,6 +252,14 @@ This is not a staging restore. The drill writes its real known-scene backup:
 
 Step 3's command is then run **verbatim**, with only those local paths and
 labels substituted:
+
+| Step 3 flag | Kept file (`--keep-backup <dir>`) |
+| --- | --- |
+| `--source-intent`, `--target-intent` | `source-intent.json`, `target-intent.json` |
+| `--source-environment`, `--target-environment` | the two labels in `labels.json` |
+| `--manifest`, `--export` | `manifest.json`, `d1.sql` |
+| `--target-state` | `target-state.before.json` (empty destination) or `target-state.after.json` (after the restore) |
+| `--journal` | `restore-journal.json` (the staging run names it `restore-journal.<restore D1 uuid>.json`) |
 
 ```bash
 node --import tsx scripts/drills/restore-local.ts --with-faults --keep-backup <scratch dir> --record <scratch dir>/record.json

@@ -1,7 +1,7 @@
 # Owner acceptance: #131, #132, #146
 
 Three owner-run checks, one per issue. Each lists:
-- the prerequisites, which already exist on `main` or in an open PR;
+- the prerequisites, which already exist on `main`;
 - the sample check;
 - the expected result;
 - the evidence to keep.
@@ -23,7 +23,7 @@ approves.
 | #146: the unselected document is not readable | `not_selected` before any Drive call: `drive-import.test.ts`, `drive-draft-integration.test.ts` (landed) | The live Picker run below (Google answers 404) |
 | #146: sign-in asks only `openid email profile` | `worker/test/google-signin-scope.test.ts` (landed) | A screenshot of the consent screen in the live run |
 
-Interrupted-attach recovery and its tests are pending in #308. They are not an acceptance criterion; they make the live run's re-pick step pass.
+Interrupted-attach recovery and its tests landed in #308 (with #277 and S03's #305 draft discard). They are not an acceptance criterion; they make the live run's re-pick step pass.
 
 ## #131: staging restore and the four drills
 

@@ -81,3 +81,24 @@ test("placeholder intents, missing labels and unknown flags are usage errors", (
   assert.throws(() => endpointFromIntent(intent("a"), ""), /environment/);
   assert.throws(() => runPreflightCli(["--remote"]), /Unknown option/);
 });
+
+test("an unreadable input is a usage error that names its flag and file", () => {
+  const notJson = files();
+  notJson["s.json"] = "{not json";
+  assert.throws(() => run(notJson), /^Error: --source-intent: s\.json is not JSON\.$/);
+  const missing = files();
+  delete missing["t.json"];
+  assert.throws(() => run(missing), /^Error: --target-intent: cannot read t\.json \(missing or not readable\)\.$/);
+  const noExport = files();
+  delete noExport["d1.sql"];
+  assert.throws(() => run(noExport), /^Error: --export: cannot read d1\.sql/);
+  const badManifest = files();
+  badManifest["m.json"] = "";
+  assert.throws(() => run(badManifest), /^Error: --manifest: m\.json is not JSON\.$/);
+  // A placeholder in an intent names the side as well as the field.
+  assert.throws(() => run(files({ "t.json": { ...intent("dst"), databaseId: "REPLACE_WITH_D1_UUID" } })), /^Error: --target-intent: The intent's databaseId is missing or a placeholder\.$/);
+  // An unreadable target state is still an observation problem, refused rather than a usage error.
+  const badState = files();
+  badState["state.json"] = "{";
+  assert.deepEqual(codes(run(badState)), ["unknown_target_state"]);
+});
