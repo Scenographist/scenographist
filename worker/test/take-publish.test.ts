@@ -183,6 +183,47 @@ describe("POST /api/takes/:id/publication", () => {
     expect(await rows()).toBe(0);
   });
 
+  it("a queued or cancelled package is not used; the refusal writes nothing, and a finished package then publishes", async () => {
+    const takeId = await freeze("Not ready");
+    const put = vi.spyOn(env.BUCKET, "put");
+    const queued = await requestAs(owner, `/api/scenes/${sceneId}/exports`, json("POST", { kind: "engine", options: { takeId } }));
+    expect(queued.status).toBe(202);
+    const queuedId = ((await queued.json()) as { id: string }).id;
+    const notFinished = await publish(takeId);
+    expect(notFinished.status).toBe(409);
+    expect(((await notFinished.json()) as { error: string }).error).toMatch(/no finished engine package\. Export the take \(engine\) first/);
+    expect((await requestAs(owner, `/api/exports/${queuedId}/cancel`, json("POST", {}))).status).toBe(200);
+    expect((await publish(takeId)).status).toBe(409);
+    expect(put).not.toHaveBeenCalled();
+    expect(await rows()).toBe(0);
+
+    const packageId = await exportTake(takeId);
+    const res = await publish(takeId);
+    expect(res.status).toBe(201);
+    const pub = (await res.json()) as View;
+    expect(pub.status).toBe("applied");
+    expect(pub.packageId).toBe(packageId);
+    expect(await rows()).toBe(1);
+  });
+
+  it("reading a publication writes nothing: view, file, archive and HEAD leave the row and the bucket as they were", async () => {
+    const takeId = await freeze("Read only");
+    await exportTake(takeId);
+    expect((await publish(takeId)).status).toBe(201);
+    const before = await env.DB.prepare("SELECT * FROM take_publications WHERE take_id = ?").bind(takeId).first();
+    const put = vi.spyOn(env.BUCKET, "put");
+    const del = vi.spyOn(env.BUCKET, "delete");
+    const view = (await (await requestAs(owner, `/api/takes/${takeId}/publication`)).json()) as View;
+    expect(view.receipt.target).toBeNull();
+    for (const f of view.files) expect((await requestAs(owner, f.url)).status).toBe(200);
+    expect((await requestAs(owner, view.archiveUrl)).status).toBe(200);
+    expect((await requestAs(owner, view.archiveUrl, { method: "HEAD" })).status).toBe(200);
+    expect(put).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(await env.DB.prepare("SELECT * FROM take_publications WHERE take_id = ?").bind(takeId).first()).toEqual(before);
+    expect(await rows()).toBe(1);
+  });
+
   it("a take of another user is not found, and an unpublished take has no publication", async () => {
     const takeId = await freeze("Mine");
     await exportTake(takeId);

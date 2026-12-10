@@ -170,8 +170,9 @@ Owner only. Another user's take, or an unpublished one, is a 404.
 package's stored R2 objects for the paths the take publishes (`engine/scene.glb`,
 and `materials.json` when the take has materials). It never renders.
 
-**Refusals (409, nothing recorded):**
-- the take has no such package: "Export the take (engine) first";
+**Refusals (409, nothing recorded or stored):**
+- the take has no such package, including one still queued or cancelled:
+  "Export the take (engine) first";
 - a listed file is not stored, or no longer matches its recorded size: the
   message names the file and the package.
 
@@ -187,15 +188,34 @@ keyed by take, holds the manifest, digest, source package and the one
 
 **Receipt.** Connector `frozen-takes`, `connectionId` `frozen-takes:<scene id>`,
 `status: "applied"` and **`target: null`**. Naming a receiving application in
-`target` needs a rule the owner has not approved.
+`target` needs a rule the owner has not approved. `target: null` appears in
+three places, all read from the one stored row: `receipt.target` in the POST
+and GET answers, and `receipt.json` in the archive. No screen shows a receipt
+yet.
+
+**Readiness is untouched.** Publish neither reads nor changes the package's
+readiness. A warning such as #317's unplaced world stays on the export
+package, and the published files are only the take's `engine/scene.glb` and
+`materials.json`.
+
+**Reads write nothing.** The GET view, a file, the archive and its HEAD read
+the stored row and objects. They never re-seal, re-render or record a receipt.
+
+**Rollback.** The table and the published objects stay as they are, whatever
+is rolled back. To withdraw the action but keep receipts readable, remove only
+`POST /api/takes/:id/publication` (and, once built, the Takes button); the GET
+routes keep serving the stored rows. Rolling the whole Worker back to a
+version without this change also hides the GET routes. The rows and objects
+come back unchanged on redeploy, and no migration needs reverting.
 
 **Not built:** a Takes button and confirm sheet (steps 1–3 below), an MCP tool,
 and any editor add-on or live hand-off.
 
 **Evidence:**
 - `worker/test/take-publish.test.ts`:
-  - the refusals;
+  - the refusals, including a queued or cancelled package, with nothing written;
   - byte equality with the package;
+  - reads (view, file, archive, HEAD) that write nothing;
   - unchanged on repeat with no R2 write;
   - retry after live edits and lost package bytes;
   - an interrupted download;
