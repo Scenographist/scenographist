@@ -1,3 +1,4 @@
 # Independent GLB parser for scripts/receiving/check_publication.py (#145),
-# the same pin as scripts/export-validate-requirements.txt.
+# the same pin as scripts/export-validate-requirements.txt. CI installs
+# publication.lock (this file with requirements.txt, hash-locked).
 pygltflib==1.16.5
