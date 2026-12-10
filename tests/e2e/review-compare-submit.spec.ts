@@ -121,6 +121,14 @@ test('a refused comment keeps its stop and pinned take through a keyboard compar
     await expect(r.page.getByRole('heading', { name: 'Comments · 1 open', exact: true })).toBeVisible();
     expect(await stored(second, f.source.token)).toEqual([['stop-immersive', 2, f.sourceTake.id, 'Written for stop two of the source']]);
     expect(r.navigations()).toBe(1);
+    // The owner reads the same stop: stop 2 of the source take, stop 3 in the latest (revised) take.
+    const owner = await (await context.request.get(`/api/scenes/${f.scene.id}/review`)).json() as { threads: (Thread & { stop: { latestNumber: number; moved: boolean; zoneName: string } })[] };
+    expect(owner.threads.map(t => [t.stopId, t.stop?.number, t.stop?.zoneName, t.stop?.latestNumber, t.stop?.moved, t.takeId, t.body]))
+      .toEqual([['stop-immersive', 2, 'Immersive room / Exit', 3, true, f.sourceTake.id, 'Written for stop two of the source']]);
+    const studio = await context.newPage();
+    await studio.goto(`/studio/${f.scene.id}?share=1`);
+    await expect(studio.getByTestId('review-thread')).toContainText('Stop 2 · Immersive room / Exit · now stop 3 · Synthetic reviewer: Written for stop two of the source');
+    await studio.close();
   } finally { await reviewer.close(); await second.close(); }
 });
 
@@ -235,4 +243,68 @@ test('the source link expiring in place closes the page with the refused comment
     expect(owner.threads).toEqual([]);
     expect(r.navigations()).toBe(1);
   } finally { await reviewer.close(); }
+});
+
+test('with nothing unsent, leaving a comparison focuses the selected source stop and the form follows it', async ({ context, browser, baseURL }) => {
+  const f = await fixture(context, 'compare-submit-empty');
+  const reviewer = await browser.newContext({ baseURL });
+  try {
+    const r = await open(reviewer, f.source.path);
+    await r.walk('stop-immersive').click();
+    await compareByPointer(r.page, f.revised.path);
+    // A stop both takes have: return keeps it and focuses it.
+    await r.walk('stop-immersive').click();
+    await r.page.getByRole('button', { name: 'Return to source take', exact: true }).click();
+    await expect(r.selected).toHaveAttribute('data-review-stop', 'stop-immersive');
+    await expect.poll(() => focusedStop(r.page)).toBe('stop-immersive');
+    await expect(r.stop).toHaveValue('stop-immersive');
+    await expect(r.status).toHaveCount(0);
+    // A revised-only stop: return goes to the last source stop, never to stop 1 by default.
+    await compareByPointer(r.page, f.revised.path);
+    await r.walk('stop-late').click();
+    await expect(r.stop).toHaveValue('stop-immersive'); // the disabled form names the source stop while comparing
+    await r.page.getByRole('button', { name: 'Return to source take', exact: true }).focus();
+    await r.page.keyboard.press('Enter');
+    await expect(r.selected).toHaveAttribute('data-review-stop', 'stop-immersive');
+    await expect.poll(() => focusedStop(r.page)).toBe('stop-immersive');
+    await expect(r.stop).toHaveValue('stop-immersive');
+    // The walkthrough keys drive the form again.
+    await blur(r.page);
+    await r.page.keyboard.press('3');
+    await expect(r.stop).toHaveValue('stop-return');
+  } finally { await reviewer.close(); }
+});
+
+// Shipped behaviour, not a new contract: the review page keeps no unsent text
+// and adds no history entry for a comparison, so browser Back leaves the review
+// and discards an unsent or refused comment without storing it. Whether to warn
+// or keep the text is an open product decision (#138).
+test('browser Back from a comparison leaves the review and discards the unsent comment without storing it', async ({ context, browser, baseURL }) => {
+  const f = await fixture(context, 'compare-submit-back');
+  const reviewer = await browser.newContext({ baseURL }), second = await browser.newContext({ baseURL });
+  try {
+    const page = await reviewer.newPage();
+    await page.goto('/');
+    const origin = page.url();
+    const dialogs: string[] = [];
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss(); });
+    await page.goto(f.source.path);
+    await page.getByLabel('Your name', { exact: true }).fill('Synthetic reviewer');
+    const form = page.getByRole('form', { name: 'Comment on a journey stop' });
+    await form.getByLabel('Journey stop to comment on').selectOption('stop-immersive');
+    await form.getByLabel('Comment on journey stop').fill('Unsent when Back is pressed');
+    await refuseOnce(page, f.source.token);
+    await form.getByRole('button').click();
+    await expect(form.getByRole('status')).toHaveText(RETRY_STOP_TWO);
+    await compareByPointer(page, f.revised.path);
+    await page.goBack();
+    await expect(page).toHaveURL(origin);
+    expect(dialogs).toEqual([]);
+    await page.goForward();
+    const again = page.getByRole('form', { name: 'Comment on a journey stop' });
+    await expect(again.getByLabel('Comment on journey stop')).toHaveValue('');
+    await expect(again.getByRole('status')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Take comparison', exact: true })).toHaveCount(0);
+    expect(await stored(second, f.source.token)).toEqual([]);
+  } finally { await reviewer.close(); await second.close(); }
 });

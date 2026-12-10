@@ -277,6 +277,11 @@ always written against the pinned source take. If the *source* link expires or
 is revoked, the whole review closes in place, unsent text included: there is no
 link left to post to. Covered by `tests/e2e/review-compare-submit.spec.ts`.
 
+Unsent text lives only in the open page. A comparison adds no history entry,
+so browser Back from a review (comparing or not) leaves it without a prompt and
+discards an unsent or refused comment; nothing is stored, and Forward reopens an
+empty form. Whether to warn or keep the text is an open product decision.
+
 ## Proposal, not implemented: retrying a comment whose acknowledgement was lost
 
 Today `POST /api/review/:token/comments` has no operation identity. If the
