@@ -10,6 +10,7 @@
  * Optional: DEVICE_PACKET_COLD (default 3) and DEVICE_PACKET_WARM (default 5)
  * for the desktop profile; the emulated phone and tablet run 1 + 1.
  * DEVICE_PACKET_OUT sets where the evidence records go (default test-results/device-packet).
+ * DEVICE_PACKET_ONLY=resume runs only the interrupted-and-resumed rehearsal.
  */
 import { expect, test, devices, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -18,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seedDeviceFixture, type DeviceFixtureManifest } from './device-fixture';
 // @ts-expect-error plain ESM helper without type declarations
-import { ANNOUNCEMENTS, validate, summary, csv, REPEATS } from '../../scripts/device/evidence.mjs';
+import { ANNOUNCEMENTS, validate, summary, csv, join as joinCopies, REPEATS, UNITS } from '../../scripts/device/evidence.mjs';
 
 const COLD = Number(process.env.DEVICE_PACKET_COLD ?? REPEATS.cold);
 const WARM = Number(process.env.DEVICE_PACKET_WARM ?? REPEATS.warm);
@@ -72,6 +73,7 @@ test.beforeAll(async ({ baseURL }) => {
 test.afterAll(() => { proxy?.kill('SIGTERM'); });
 
 for (const profile of PROFILES) {
+  if (process.env.DEVICE_PACKET_ONLY === 'resume') continue;
   test(`packet collects cold/warm evidence: ${profile.name}`, async ({ browser, browserName }) => {
     test.skip(process.env.DEVICE_PACKET !== '1', 'Packet validation: set DEVICE_PACKET=1');
     test.skip(browserName !== 'chromium', 'The validation profiles are Chromium');
@@ -102,6 +104,8 @@ for (const profile of PROFILES) {
             const result = await run;
             expect(result.ok, JSON.stringify(result.error ?? result.firstEditable)).toBe(true);
             expect((result.orbit as { performed: boolean }).performed, `the scripted drag reached the viewport: ${route} ${load} ${JSON.stringify(result.orbit)}`).toBe(true);
+            // The route is measured at the profile's own width, not the 980 px no-meta default.
+            expect(String(result.frameViewport).split('x')[0], 'measured frame width').toBe(String(profile.options?.viewport?.width));
             environment = result.environment as Record<string, unknown>;
             collected.push(result);
             wireRows.push({ route, load, sample, downBytes: await wire.read(), source: 'lan-proxy' });
@@ -179,4 +183,86 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   }
   expect(Object.keys(seen)).toHaveLength(ANNOUNCEMENTS.length);
   await context.close();
+});
+
+type SG = { SGDevice: { run: (o: unknown) => Promise<Record<string, unknown>>; close: () => void; clear: () => void; copy: () => string; results: unknown[] } };
+test('a partly recorded run resumes: interrupted sample, tab reload, joined copies, physical label refused', async ({ browser }) => {
+  test.skip(process.env.DEVICE_PACKET !== '1', 'Packet validation: set DEVICE_PACKET=1');
+  test.setTimeout(10 * 60_000);
+  const code = await collector;
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, baseURL: `http://127.0.0.1:${PROXY}` });
+  const page = await context.newPage();
+  const sg = () => page.evaluate(() => (window as unknown as SG).SGDevice.results.length);
+  await page.goto('/api/health'); await page.addScriptTag({ content: code });
+  await page.evaluate(() => (window as unknown as SG).SGDevice.clear());
+  const STORE = 'scenographist.device-collector.results';
+  const appStorage = () => page.evaluate((k) => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key !== k)), STORE);
+  const sceneId = manifest.routes.venue.split('/').pop()!.split('?')[0];
+  const scene = async () => { expect((await page.request.post('/api/auth/login', { data: manifest.account })).ok()).toBe(true); const r = await page.request.get(`/api/scenes/${sceneId}`); expect(r.ok()).toBe(true); return r.text(); };
+  const sceneBefore = await scene();
+  const opts = (load: string, sample: number) => ({ route: manifest.routes.venue, editable: manifest.editable.venue, label: 'venue', load, sample, orbitSeconds: 2, email: manifest.account.email, password: manifest.account.password });
+
+  // 1. The operator presses Close frame mid-sample: the sample ends at once as interrupted, not after timeoutMs.
+  const interrupted = page.evaluate((o) => (window as unknown as SG).SGDevice.run(o), opts('cold', 1));
+  await expect(page.frameLocator('iframe[title="Scenographist route under measurement"]').locator('[aria-label="Scene viewport"] canvas').first()).toBeVisible({ timeout: 60_000 });
+  const t0 = Date.now();
+  await page.evaluate(() => (window as unknown as SG).SGDevice.close());
+  const cut = await interrupted;
+  expect(Date.now() - t0, 'an interrupted sample ends within seconds').toBeLessThan(15_000);
+  expect(cut.ok).toBe(false);
+  expect(String(cut.error)).toMatch(/^interrupted/);
+
+  // 2. The same sample number again, completed; then the first copy.
+  let run = page.evaluate((o) => (window as unknown as SG).SGDevice.run(o), opts('cold', 1));
+  await dragDuringOrbit(page, false, 2);
+  expect((await run).ok).toBe(true);
+  const copy1 = JSON.parse(await page.evaluate(() => (window as unknown as SG).SGDevice.copy()));
+  expect(copy1.results).toHaveLength(2);
+
+  // 3. The tab reloads (an OS discard, a mistaken refresh): pasting the collector again restores both results.
+  const appBefore = await appStorage();
+  await page.reload(); await page.addScriptTag({ content: code });
+  expect(await sg()).toBe(2);
+  expect(await appStorage(), 'restoring results leaves the app\'s own storage as it was').toEqual(appBefore);
+  await expect(page.getByRole('status')).toContainText('Restored 2 result(s)');
+  run = page.evaluate((o) => (window as unknown as SG).SGDevice.run(o), opts('warm', 1));
+  await dragDuringOrbit(page, false, 2);
+  expect((await run).ok).toBe(true);
+  const copy2 = JSON.parse(await page.evaluate(() => (window as unknown as SG).SGDevice.copy()));
+  const appAfterRuns = await appStorage();
+  await page.evaluate(() => (window as unknown as SG).SGDevice.clear());
+  expect(await page.evaluate((k) => localStorage.getItem(k), STORE)).toBeNull();
+  expect(await appStorage(), 'clear() removes only the collector key').toEqual(appAfterRuns);
+  expect(await scene(), 'measuring changes nothing in the scene').toBe(sceneBefore);
+  await context.close();
+
+  // 4. Join both copies into one record: overlapping results count once.
+  const environment = copy2.results[2].environment as Record<string, unknown>;
+  const record: Record<string, unknown> = {
+    schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop rehearsal (S11)',
+    build: { commit: manifest.commit, originKind: 'local-loopback', secureContext: environment.secureContext },
+    fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
+    device: { class: 'desktop', physical: false, model: 'desktop-1440 (Chromium in a cloud container)', os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer },
+    network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
+    units: UNITS, clock: { timeZone: environment.timeZone, utcOffsetMinutes: environment.utcOffsetMinutes, deviceClockOffsetSeconds: null },
+    permissions: [], assistiveTechnology: { name: 'none', approvedForRecording: false },
+    collected: [], wire: [], memory: [], briefToReview: [], announcements: [], blocked: [],
+    limitations: ['Resume rehearsal: one route, partial on purpose.'],
+  };
+  expect(joinCopies(record, [copy1, copy2])).toEqual({ added: 3, skipped: 2 });
+  const draft = validate(record, { draft: true });
+  expect(draft.errors).toEqual([]);
+  expect(draft.rows.filter((r: { ok: boolean }) => r.ok)).toHaveLength(2);
+
+  // 5. The same rows labelled physical: the draft lists what a device run still needs (how an
+  // operator resumes), and the rows themselves are refused, because this browser is headless SwiftShader.
+  const relabelled = { ...record, device: { ...(record.device as object), physical: true, model: 'Pixel 9', os: 'Android', osVersion: '16', browser: 'Chrome', browserVersion: '150' }, build: { ...(record.build as object), originKind: 'local-adb' } };
+  const physicalDraft = validate(relabelled, { draft: true });
+  for (const remaining of [/venue cold: 1 complete sample\(s\), 3 required/, /venue warm: 1 complete sample\(s\), 5 required/, /largeAsset cold: 0 complete/, /venue cold #1: no wire reading/, /backgrounding: record 60 s and 10 min/])
+    expect(physicalDraft.warnings.some((w: string) => remaining.test(w)), `${remaining}\n${physicalDraft.warnings.join('\n')}`).toBe(true);
+  const refused = physicalDraft.errors as string[];
+  expect(refused.filter((e) => /software renderer|headless browser/.test(e)).length, refused.join('\n')).toBeGreaterThanOrEqual(3);
+  await mkdir(OUT, { recursive: true });
+  await writeFile(join(OUT, 'resume-rehearsal.json'), JSON.stringify(record, null, 2) + '\n');
+  console.log(`\nresume rehearsal: ${draft.rows.length} rows (${draft.warnings.length} draft warnings)\nas physical, still to record:\n${physicalDraft.warnings.join('\n')}\nas physical, refused:\n${refused.join('\n')}\n`);
 });
