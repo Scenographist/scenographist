@@ -103,8 +103,9 @@ The owner explicitly chose to keep the artboards and exported images private.
 Their private review is recorded here; Claude URLs and image binaries are
 intentionally absent from this public repository and public issue comments.
 The user-specified lizard candidate's original-export provenance remains
-unverified, so that acceptance check and #5 remain open; see the provider
-record below. Do not request public design disclosure again without a change
+unverified. On 10 December 2026 the owner reclassified it as a third-party
+compatibility fixture, so it no longer holds that acceptance check open; see
+the provider record below. Do not request public design disclosure again without a change
 in the owner's instructions.
 
 Measured computed styles from the existing Platform v3 reference:

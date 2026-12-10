@@ -8,6 +8,12 @@ on:
       - 'shared/lens/experience/**'
       - 'tests/e2e/experience-journey*.spec.ts'
       - 'tests/fixtures/experience/**'
+      # Shared browser harness the journey specs run through.
+      - 'playwright.config.ts'
+      - 'scripts/e2e-server.mjs'
+      - 'scripts/e2e-diagnostics.mjs'
+      - 'scripts/e2e-selection.test.mjs'
+      - 'tests/e2e/fixture-auth.ts'
   push:
     branches: [main]
     paths:
@@ -17,6 +23,12 @@ on:
       - 'shared/lens/experience/**'
       - 'tests/e2e/experience-journey*.spec.ts'
       - 'tests/fixtures/experience/**'
+      # Shared browser harness the journey specs run through.
+      - 'playwright.config.ts'
+      - 'scripts/e2e-server.mjs'
+      - 'scripts/e2e-diagnostics.mjs'
+      - 'scripts/e2e-selection.test.mjs'
+      - 'tests/e2e/fixture-auth.ts'
 permissions:
   contents: read
 concurrency:
@@ -33,12 +45,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Selection and triggers share one pattern; this proves they agree.
+      - run: node --test scripts/e2e-selection.test.mjs
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test tests/e2e/experience-journey.spec.ts tests/e2e/experience-journey-integrity.spec.ts --max-failures=1
-      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+      # Every tests/e2e/experience-journey*.spec.ts, the same set the trigger names.
+      - run: npx playwright test 'tests/e2e/experience-journey[^/]*\.spec\.ts$' --max-failures=1
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --summary experience-journey
         if: always()
+      # Scalar counts and durations only, kept on success too for baselines.
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: experience-studio-diagnostics
           path: test-results/public-summary.json

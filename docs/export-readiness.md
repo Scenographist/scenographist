@@ -54,6 +54,8 @@ A mesh writer (`models`, `models-fbx`, `models-usdz` or `engine-lods`) is always
 | `world-splat` | as captured, not rescaled |
 | `scene-materials` | no lengths |
 
+A copied world plate is the raw capture: Studio's metric scale, ground offset, yaw and upright flip are not in the file. For each plate, the assumptions add one line naming the values that are not applied, from the frozen take's stored world params, for example "World Terrace scan is exported unplaced (previs/world/scan.ply): scale ×1.7, ground −0.42 m and yaw 30° are not applied" (#148 option C, `worldPlacementWarnings` in `worker/services/export/manifest.ts`). A plate whose params are all identity (scale 1, ground 0, yaw 0, upright flip off) gets no line. No file format changes.
+
 `experience-packs` writes files in different units, so its units are set per file; any other file from it reads "not stated by the writer". A writer missing from this table reads "not stated by the writer". The report never guesses a writer's units.
 
 ### Readback check

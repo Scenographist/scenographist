@@ -262,14 +262,26 @@ export async function importSelectedFile(
   // deleted from project Files since; then import it again. Only downloaded
   // files carry a checksum; an exported Doc or Sheet stays unchanged until it
   // is edited.
-  const alreadyImported = async () => {
+  // Returns null when this version must be imported, otherwise the stored
+  // project file id when it is known (a checksum confirmed by `has`).
+  const alreadyImported = async (): Promise<{ stored: string | null } | null> => {
     const last = lastImport(input.previous, fileId);
-    if (!last || last.versionId !== source.versionId || last.exchangeId === input.exchangeId) return false;
+    if (!last || last.versionId !== source.versionId || last.exchangeId === input.exchangeId) return null;
     const expected = !type.exportAs && /^[0-9a-f]{64}$/i.test(file.sha256Checksum ?? "") ? file.sha256Checksum!.toLowerCase() : null;
-    return !expected || (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected }));
+    if (!expected) return { stored: null };
+    return (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected })) ? { stored: expected } : null;
   };
-  const unchanged = () => ({ ok: true as const, reference: null, name: null, receipt: receipt({ status: "unchanged" }) });
-  if (await alreadyImported()) return unchanged();
+  // An unchanged import still gives back the stored file's reference when it is
+  // known, so a draft attach that was interrupted after the file was stored
+  // completes on the next pick (attaching an existing reference is a no-op).
+  const unchanged = ({ stored }: { stored: string | null }) => ({
+    ok: true as const,
+    reference: stored ? { kind: "file" as const, fileId: stored } : null,
+    name: stored ? file.name.slice(0, 200) : null,
+    receipt: receipt({ status: "unchanged" }),
+  });
+  const before = await alreadyImported();
+  if (before) return unchanged(before);
 
   // A download or export that fails after metadata is still an exchange: a
   // refused source_unavailable receipt, nothing written, so the last import
@@ -285,7 +297,8 @@ export async function importSelectedFile(
   // Checked again after the download: an overlapping refresh of the same
   // version may have been applied meanwhile (`previous` is read live). Then
   // this one is unchanged and writes nothing, whichever started first.
-  if (await alreadyImported()) return unchanged();
+  const after = await alreadyImported();
+  if (after) return unchanged(after);
   const name = file.name.slice(0, 200);
   const { fileId: stored } = await input.sink.put({
     ownerId: input.ownerId,
