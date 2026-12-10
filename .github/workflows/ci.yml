@@ -50,11 +50,12 @@ jobs:
           retention-days: 7
   studio-e2e-shard:
     runs-on: ubuntu-latest
-    # The single-job suite (195 cases in 61 files on 1d0bc38) now runs past the
-    # 25-minute budget on main. Split it into two Playwright shards that run in
-    # parallel; each keeps the original budget, one worker and every per-test
-    # timeout and assertion unchanged.
-    timeout-minutes: 25
+    # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
+    # 25-minute budget on main, so it runs as two Playwright shards in
+    # parallel. Each shard has a 35-minute budget (owner-approved headroom for
+    # install/build time and software-renderer variance), one worker and every
+    # per-test timeout and assertion unchanged.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
