@@ -540,6 +540,33 @@ describe("reviewer sockets", () => {
     } finally { ada.ws.close(1000); }
   });
 
+  it("refuses a live socket on a revoked, expired or unknown link with a 4403 close, not a failed handshake", async () => {
+    // Browsers report a refused handshake as 1006, like a dropped connection,
+    // so the page would reconnect forever; 4403 is the close it acts on.
+    const revoked = await link({ access: "view" });
+    expect((await requestAs(owner, `/api/review-links/${revoked.link.id}`, { method: "DELETE" })).status).toBe(204);
+    const expired = await link({ access: "view", expiresInHours: 1 });
+    await env.DB.prepare("UPDATE review_links SET expires_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), expired.link.id).run();
+    for (const [token, reason] of [
+      [revoked.token, "This review link has been revoked"],
+      [expired.token, "This review link has expired"],
+      ["no-such-review-token", "Review link not found"],
+    ]) {
+      const res = await live.fetch(new Request(`https://example.com/api/review/${token}/live?name=Ada`, { headers: { Upgrade: "websocket" } }), env);
+      expect(res.status).toBe(101);
+      const ws = res.webSocket!;
+      const closed = new Promise<{ code: number; reason: string }>((resolve) => ws.addEventListener("close", (e) => resolve({ code: e.code, reason: e.reason }), { once: true }));
+      const messages: unknown[] = [];
+      ws.addEventListener("message", (e) => messages.push(e.data));
+      ws.accept();
+      expect(await closed).toEqual({ code: 4403, reason });
+      expect(messages).toEqual([]);
+    }
+    // Plain requests on the same links are still 410 and 404 with no data.
+    expect((await request(`/api/review/${revoked.token}/live`)).status).toBe(410);
+    expect((await request(`/api/review/no-such-review-token/live`)).status).toBe(404);
+  });
+
   it("refuses presence over an already-open expired review link", async () => {
     const { token, link: created } = await link({ access: "view", expiresInHours: 1 / 3600 });
     const ada = await connect(token, "Ada");
