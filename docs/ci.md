@@ -132,5 +132,12 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
 | Full route, run 48542409306 | full | 46.77 (new jobs: `changes` 0.13, `npm-audit` 0.30, `workflow-lint` 0.32, `ci-gate` 0.12) | pass |
 | Superseded by a newer push, run 48542270505 | full | 5.43 | fail, every cancelled job listed |
 
-The prose-route row comes from the run on the commit that added this section,
-which changes only this file.
+A docs-only commit on #324 itself still routes full. The route is decided on
+the pull request's whole diff against its base, which here includes `ci.yml`
+and `scripts/ci/`. Run 48546150651 shows this: `route=full`, with each
+non-prose path listed. That run also failed one Playwright test:
+`review-compare-submit.spec.ts:135`, a `browserContext.close` protocol error,
+with 109 other tests in the shard passing. `ci-gate` reported it as a failure.
+
+The prose route is shown on a draft pull request stacked on this branch, whose
+only change is a docs Markdown file.
