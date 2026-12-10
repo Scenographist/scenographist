@@ -30,10 +30,14 @@ async function fixture(context: BrowserContext, saved = true) {
 const key = async (control: Locator) => { await control.focus();await control.press('Enter'); };
 const actions = (page: Page) => page.getByRole('navigation', { name: 'Field actions' });
 const action = (page: Page, name: string) => actions(page).getByRole('button', { name: new RegExp(`^${name}`) });
+// Radix registers a new sheet as the top dismissable layer in a follow-up
+// render. An Escape in the frame after focus lands can be ignored (3 of 150
+// immediate presses, on main too), so wait two frames first. Not a retry.
+const settle = (page: Page) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 async function close(page: Page) {
   const dialog = page.getByRole('dialog');
   await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
-  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+  await settle(page);await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
 }
 
 test('real opt-in Studio gives the canvas 60% of screen height and keeps primary hit areas on screen', async ({ browser }, info) => {
@@ -249,7 +253,7 @@ for (const input of ['touch', 'keyboard'] as const) test(`${input}: More stays o
     await page.keyboard.press('Tab');
     await expect.poll(async () => (await f.read()).objects.find(o => o.id === 'Screen')!.position.x).toBe(4);
     if (touch) await more.getByRole('button', { name: 'Close', exact: true }).tap();
-    else { await expect.poll(() => more.evaluate(el => el.contains(document.activeElement))).toBe(true);await page.keyboard.press('Escape'); }
+    else { await expect.poll(() => more.evaluate(el => el.contains(document.activeElement))).toBe(true);await settle(page);await page.keyboard.press('Escape'); }
     await expect(more).toHaveCount(0);await expect(action(page, 'More')).toBeFocused();
     await expect(page.getByTestId('field-selection')).toContainText('Screen');
     const box = await fits(page, 390, 844);
