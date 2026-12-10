@@ -362,6 +362,23 @@ changes the review route, so the change would be `0021_review_comment_operations
 | Retry after the link is revoked or expired | 410 from the review middleware before any lookup, even if the first attempt was stored; the page closes in place |
 | A deliberately identical new comment | New submission, new id: 201 and a second row. The Worker never compares content across ids |
 
+**After the link expires.** A retry gets 410 before any lookup and the open
+page closes in place (the comment form unmounts with its text and Retry). A
+fresh page load on the same link shows only "This review link can't be
+opened", with no form, so no Retry is offered for a comment the reviewer
+cannot confirm. Whether the earlier attempt was stored is then visible only to
+the owner. Today's behaviour, verified in `review-stop-submit.spec.ts` and
+`review-compare-submit.spec.ts`; the proposal does not change it.
+
+**Tests to add once approved** (none ship before the migration is approved):
+
+| Layer | Case |
+| --- | --- |
+| Worker | first attempt 201; unchanged retry 200 `replayed` with no new row or pin; edited retry 409; two concurrent identical retries give one row; identical text with a new id gives two rows; revoked/expired link 410 before lookup; request without an id unchanged; view link 403 |
+| Worker | list order and pin numbers identical before and after a replay |
+| Browser | lost acknowledgement then Retry stores one comment and the form clears; refused (503) then Retry still one comment; a second identical comment after success is a second thread |
+| Rollout | page with the id against a Worker without it (per the chosen transport); Worker before migration refused by the deploy order check |
+
 **Choices left to the owner before implementation:**
 
 0. Transport: an `Idempotency-Key` request header (recommended: older Workers
