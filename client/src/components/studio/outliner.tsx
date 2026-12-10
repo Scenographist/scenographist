@@ -60,6 +60,35 @@ export function Outliner({
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const filterInput = useRef<HTMLInputElement>(null);
+  const tree = useRef<HTMLElement>(null);
+  // A focused row can leave the DOM because another session moved it under a
+  // new parent (React remounts it) or removed its object. Focus would then
+  // fall to the page body. When that happens, and only then, put it back on
+  // the same object's row, else the next row, else the previous one, else the
+  // filter (#137). A user moving focus elsewhere, such as onto the canvas,
+  // leaves the row connected and is left alone.
+  useEffect(() => {
+    const nav = tree.current;
+    if (!nav) return;
+    // A native listener: React does not dispatch onBlur for a node it removes.
+    const keepRowFocus = (e: FocusEvent) => {
+      const row = e.target as HTMLElement;
+      const id = row.dataset?.objectRow;
+      if (!id || e.relatedTarget) return;
+      const order = Array.from(nav.querySelectorAll<HTMLElement>("[data-object-row]")).map((b) => b.dataset.objectRow!);
+      const at = order.indexOf(id);
+      setTimeout(() => {
+        if (row.isConnected || !nav.isConnected) return;
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const find = (rowId: string) => nav.querySelector<HTMLElement>(`[data-object-row="${CSS.escape(rowId)}"]`);
+        const next = [id, ...order.slice(at + 1), ...order.slice(0, Math.max(at, 0)).reverse()]
+          .map(find).find((b): b is HTMLElement => !!b);
+        (next ?? filterInput.current)?.focus({ preventScroll: true });
+      }, 0);
+    };
+    nav.addEventListener("focusout", keepRowFocus);
+    return () => nav.removeEventListener("focusout", keepRowFocus);
+  });
   // Canvas and inspector selection must remain reachable in this keyboard list.
   // Do not move focus: a pointer pick must not interrupt an inspector edit.
   useEffect(() => {
@@ -123,6 +152,7 @@ export function Outliner({
     );
   return (
     <nav
+      ref={tree}
       aria-label="Scene outliner"
       className="p-3 overflow-auto h-full font-mono text-xs"
     >
@@ -193,6 +223,7 @@ export function Outliner({
                     </button>
                   ) : <span className="w-3 shrink-0" />}
                   <button
+                    data-object-row={o.id}
                     aria-label={stateLabel ? `${name} · ${stateLabel}` : name}
                     aria-pressed={selected.includes(o.id)}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
