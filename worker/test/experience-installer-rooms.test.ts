@@ -260,12 +260,121 @@ describe("three rooms: route, graphics and Power/AV schedules together (#140, #4
     expect(suffixes(ROUTE_HEADER)).toEqual(["m", "m2", "s"]);
     expect(suffixes(GRAPHICS_HEADER)).toEqual(["deg", "m"]);
     expect(suffixes(POWER_AV_HEADER)).toEqual(["W", "m"]);
+    // The centre-height rule needs a height: the graphics schedule carries one, the Power/AV schedule does not.
+    expect(GRAPHICS_HEADER).toEqual(expect.arrayContaining(["Y (m)", "Height (m)"]));
+    expect(POWER_AV_HEADER).toContain("Y (m)");
+    expect(POWER_AV_HEADER.some((h) => /height/i.test(h))).toBe(false);
     // The packet's usage note: Y (m) is the box centre, so bottom = Y - Height/2.
     const p = read(files);
     const graphic = p.graphics.find((x) => x["Surface ID"] === "e-graphic")!;
     expect([graphic["Y (m)"], graphic["Height (m)"], Number(graphic["Y (m)"]) - Number(graphic["Height (m)"]) / 2]).toEqual(["1.2", "2.4", 0]);
+    // Missing is blank and named missing, never 0; an inapplicable throw is labelled, not left missing.
+    expect(p.av.map((x) => [x["Device ID"], x["Throw/range"], x["Throw/range min (m)"], x["Throw/range max (m)"], x["Throw/range evidence"]])).toEqual([
+      ["e-screen", "Throw distance", "", "", "missing"],
+      ["e-speaker", "Coverage range", "", "", "missing"],
+      ["e-stand", "Not applicable", "", "", "not applicable"],
+    ]);
     expect(p.av.map((x) => [x["Device ID"], x["Y (m)"], x["Rated power (W)"], x["Power evidence"]])).toEqual([
       ["e-screen", "1", "", "missing"], ["e-speaker", "0.5", "", "missing"], ["e-stand", "0.5", "", "missing"],
     ]);
+  });
+
+  it("keeps names, notes and positions per take across two takes, encoded as documented (#140, #47)", async () => {
+    const NAME = 'Σκηνή — Expérience, "B" (ü/ñ; 2.0)';
+    const NOTE = 'Fix at 1,2 m; "matte" finish; path C:\\gallery\\b\\ — ok';
+    const FORMULA = "=HYPERLINK(\"x\")";
+    const fileOf = async (id: string, path: string) => new TextDecoder().decode(new Uint8Array(await (await env.BUCKET.get(`users/${user.id}/exports/${id}/${path}`))!.arrayBuffer()));
+    const takeOf = async (name: string) => {
+      const before = scene;
+      const res = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name }));
+      expect(res.status).toBe(201);
+      scene = await current();
+      return { ...((await res.json()) as { id: string; number: number }), revision: before.revision };
+    };
+    const fixture = museum.scene.objects.find((o) => o.id === "graphic")!;
+
+    // Take 1: two graphics with the same display label, separate stable ids; the second carries the notes.
+    let plan = experienceOf(scene)!;
+    await setOps([
+      { type: "add", object: { ...fixture, provenance: undefined, id: "graphic-2", position: { x: -5, y: 1.2, z: -1 } } },
+      { type: "add", object: { ...fixture, provenance: undefined, id: "graphic-3", name: "Formula label", position: { x: 0, y: 1.2, z: 3.9 } } },
+    ]);
+    plan = { ...plan, equipment: [...plan.equipment,
+      { id: "e-graphic-2", objectId: "graphic-2", zoneId: "zone-0", kind: "graphics", ratedWatts: null, powerSource: "unknown", notes: NOTE },
+      { id: "e-graphic-3", objectId: "graphic-3", zoneId: "zone-1", kind: "graphics", ratedWatts: null, powerSource: "unknown", notes: FORMULA },
+    ] };
+    await setOps([experienceOp(plan)]);
+    const t1 = await takeOf("Before rename");
+
+    // Take 2: zone-1 renamed (Greek, accents, punctuation), the first panel moved, the speaker relocated to zone-1.
+    plan = experienceOf(scene)!;
+    plan = { ...plan, zones: plan.zones.map((z) => (z.id === "zone-1" ? { ...z, name: NAME } : z)),
+      equipment: plan.equipment.map((e) => (e.id === "e-speaker" ? { ...e, zoneId: "zone-1" } : e)) };
+    await setOps([experienceOp(plan), { type: "move", id: "graphic", position: { x: -6, y: 1.2, z: -2 } }, { type: "move", id: "speaker", position: { x: 2, y: 0.5, z: 2 } }]);
+    const t2 = await takeOf("After rename");
+
+    // A live edit after take 2 changes only the live export.
+    await setOps([{ type: "move", id: "speaker", position: { x: 3, y: 0.5, z: 2 } }]);
+    const [p1, p2, p2again, live] = [await exportPack({ takeId: t1.id }), await exportPack({ takeId: t2.id }), await exportPack({ takeId: t2.id }), await exportPack({})];
+    const [r1, r2, rLive] = [read(await stored(p1)), read(await stored(p2)), read(await stored(live))];
+
+    // Labels: each take names itself and its own revision; the live export names the live revision.
+    expect(new Set([...r1.route, ...r1.graphics, ...r1.av].map((x) => x.Source))).toEqual(new Set([`take ${t1.number} "Before rename", scene revision ${t1.revision}`]));
+    expect(new Set([...r2.route, ...r2.graphics, ...r2.av].map((x) => x.Source))).toEqual(new Set([`take ${t2.number} "After rename", scene revision ${t2.revision}`]));
+    expect(new Set(rLive.av.map((x) => x.Source))).toEqual(new Set([`live scene, revision ${scene.revision}`]));
+    expect(t2.revision).toBeGreaterThan(t1.revision);
+    expect(scene.revision).toBeGreaterThan(t2.revision);
+    // The same take exported twice is byte-identical (the #298 expectation).
+    const [a, b] = [await stored(p2), await stored(p2again)];
+    for (const k of Object.keys(FILES) as (keyof typeof FILES)[]) expect(b[k], k).toEqual(a[k]);
+
+    // Stop order: the route sheet follows the stored plan.json of the same package.
+    for (const id of [p1, p2]) {
+      const storedPlan = JSON.parse(await fileOf(id, "experience/plan.json")) as SavedExperiencePlan;
+      const sheet = rows(new TextEncoder().encode(await fileOf(id, FILES.route)), ROUTE_HEADER);
+      expect(sheet.map((x) => x["Stop ID"])).toEqual(storedPlan.routes[0].stopIds);
+      expect(sheet.map((x) => x["Zone ID"])).toEqual(storedPlan.routes[0].zoneIds);
+    }
+
+    // Renamed zone: take 1 keeps the old name in every schedule, take 2 the new one in every schedule.
+    const zoneNames = (r: ReturnType<typeof read>) => new Set([...r.route, ...r.graphics, ...r.av].filter((x) => x["Zone ID"] === "zone-1").map((x) => x.Zone));
+    expect(zoneNames(r1)).toEqual(new Set(["Experience stand"]));
+    expect(zoneNames(r2)).toEqual(new Set([NAME]));
+    // Documented encoding: every cell quoted, inner quotes doubled, CRLF, UTF-8 bytes unchanged.
+    const raw2 = await fileOf(p2, FILES.av);
+    expect(raw2).toContain(`"${NAME.replace(/"/g, '""')}"`);
+    expect(raw2.split("\r\n").length).toBeGreaterThan(2);
+    expect(new TextDecoder().decode(new TextEncoder().encode(raw2))).toBe(raw2);
+
+    // Relocated speaker: frozen zone and coordinates in take 1, the new ones in take 2, grid label consistent.
+    const speaker = (r: ReturnType<typeof read>) => r.av.find((x) => x["Device ID"] === "e-speaker")!;
+    expect([speaker(r1)["Zone ID"], speaker(r1)["X (m)"], speaker(r1)["Z (m)"], speaker(r1).Grid]).toEqual(["zone-2", "5", "-3", "C5/R-3"]);
+    expect([speaker(r2)["Zone ID"], speaker(r2).Zone, speaker(r2)["X (m)"], speaker(r2)["Z (m)"], speaker(r2).Grid]).toEqual(["zone-1", NAME, "2", "2", "C2/R2"]);
+    expect(speaker(rLive)["X (m)"]).toBe("3");
+
+    // Equal labels, separate stable ids; the moved panel keeps material and size, take 1 keeps its position.
+    const panels = (r: ReturnType<typeof read>) => r.graphics.filter((x) => x.Surface === "Arrival graphic");
+    expect(panels(r1).map((x) => [x["Surface ID"], x["Object ID"]])).toEqual([["e-graphic", "graphic"], ["e-graphic-2", "graphic-2"]]);
+    const [g1, g2] = [r1, r2].map((r) => r.graphics.find((x) => x["Surface ID"] === "e-graphic")!);
+    for (const f of ["Width (m)", "Height (m)", "Depth (m)", "Material key", "Material", "Y (m)"]) expect(g2[f], f).toBe(g1[f]);
+    expect([g1["X (m)"], g1["Z (m)"], g2["X (m)"], g2["Z (m)"]]).toEqual(["-7", "-3", "-6", "-2"]);
+
+    // Y centre against the fixture's own dimensions (museum.json, not Scenographist output).
+    expect(Number(g1["Y (m)"])).toBe(fixture.position.y);
+    expect(Number(g1["Y (m)"]) - Number(g1["Height (m)"]) / 2).toBe(fixture.position.y - fixture.size.height / 2);
+    expect(fixture.position.y - fixture.size.height / 2).toBe(0);
+
+    // Notes: commas, quotes and backslashes verbatim; a formula-like note gets the documented apostrophe.
+    expect(r1.graphics.find((x) => x["Surface ID"] === "e-graphic-2")!.Notes).toBe(NOTE);
+    expect(r1.graphics.find((x) => x["Surface ID"] === "e-graphic-3")!.Notes).toBe(`'${FORMULA}`);
+    expect(JSON.parse(await fileOf(p1, "experience/plan.json")).equipment.find((e: { id: string }) => e.id === "e-graphic-2").notes).toBe(NOTE);
+
+    // The installation + notes convention, refused case: a supply capacity typed as a rating with no
+    // source (16 A x 230 V = 3680 W) is rejected by the #133 schema, so it cannot become an unsourced load.
+    const capacityAsRating = { ...experienceOf(scene)!, equipment: [...experienceOf(scene)!.equipment.filter((e) => e.id !== "e-stand"),
+      { id: "e-stand", objectId: "stand", zoneId: "zone-2", kind: "installation" as const, ratedWatts: 3680, powerSource: "unknown" as const, notes: "Power point FB-1: 16 A single-phase, 230 V" }] };
+    const refused = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [experienceOp(capacityAsRating)] }));
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("Known power needs an explicit source");
   });
 });

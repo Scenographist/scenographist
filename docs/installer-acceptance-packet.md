@@ -84,6 +84,38 @@ What already exists for each option, on main `1d0bc38`:
 - **B. USD `Xform`.** `usda.ts` writes Xforms for drawn objects only. Referencing a `.ply` or `.spz` from USD needs a plugin on the receiver's side, so this option depends on a receiver record (#148, S06's owners). It is the least reversible of the three.
 - **C. Readiness.** Per-file readiness units already read `as captured (not rescaled)` for `world-splat`. That covers scale, but not yaw, the upright flip or ground offset. Package assumptions are the existing place for a sentence such as "World <name> is exported unplaced: scale ×1.7, ground −0.42 m, yaw 30° not applied". This option is the smallest, needs no format change and works with every receiver.
 
+## Convention examples and decisions
+
+**Installation + notes convention for a power point (#47 option (i), shipped).**
+
+- **Accepted.** Equipment of kind `installation` on the floor box, with no rating, `powerSource` `unknown`, and notes `Power point FB-1: 16 A single-phase, 230 V; "check RCD"`. The stored row reads location `assumed`, power `missing` and throw `not applicable`. The notes are verbatim and CSV-quoted, and the row adds 0 W to the indicative load. Test: `experience-power-point.test.ts` (#293).
+- **Refused.** Typing the supply capacity as a rating (16 A × 230 V = 3680 W) with `powerSource` `unknown` is rejected with 422 "Known power needs an explicit source". A capacity can't turn into an unsourced load. Test: `experience-installer-rooms.test.ts`, the third test.
+- **Still possible, and wrong.** The same 3680 W entered with source `manufacturer` or `owner-estimate` is accepted. It would then count as draw, which is why the convention keeps capacity in the notes.
+
+**The smallest approval for a power point that machines can read (#47 (ii) or (iii)).** It takes two decisions:
+1. The owner chooses (ii), a `power-point` kind, or (iii), a capacity field on equipment.
+2. S08 agrees to a #133 saved-preset schema version step that adds that kind or field.
+
+After that, the change is appended Power/AV columns for supply A, V and phases, with their own evidence, kept out of the load totals. The evidence after approval would be:
+- a schema migration test (version 1 presets still load);
+- a stored-row test where capacity has its own columns and evidence;
+- a check that the load is unchanged;
+- an `export-parsers` readback.
+
+**Disclosure on the installer sheet (#140 comment 7562070948, still open).** The choices:
+- (a) ship nothing more than take number + Stop ID, as today;
+- (b) add a comment count and open/resolved state per Stop ID;
+- (c) add comment bodies and author names.
+
+A Take ID column is optional with any of them. The evidence after approval comes from extending `installer-review-trace.test.ts`:
+- (a): the stored route sheet still has no review content, before and after revoking the link.
+- (b): the counts per Stop ID equal the owner's review view, and no body or author appears.
+- (c): bodies appear exactly as written, and the packages already downloaded are listed as keeping them after revocation.
+
+**Does documenting Y alone satisfy the convention?** For the graphics schedule, yes. It carries `Height (m)`, so bottom = Y − Height/2 can be worked out from the file alone, and the test checks it against the fixture's own dimensions (bottom 0 m).
+
+For the Power/AV schedule, no. It has `Y (m)` and no height, so the bottom of a device can't be derived from that file. The installer has to take the height from the scene. So documentation alone is enough only if the owner accepts that. Otherwise the smallest change is option B (a `Bottom (m)` column), appended to that schedule.
+
 ## Other owner gates, unchanged
 
 - Comment disclosure (#140 comment 7562070948): options (a), (b) or (c), plus an optional Take ID column.
