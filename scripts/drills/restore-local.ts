@@ -437,6 +437,8 @@ async function main(args: string[]) {
     b.run(["d1", "execute", names.database, "--file", dump, "--yes"]);
     if (interruptAfterD1) {
       // Simulate the operator's session ending here: the journal says started.
+      // The journal has no per-step state, so the record names the last step that was acknowledged.
+      record("Interrupted", "session ended before the R2 copy", `last acknowledged step: Restore D1; journal run ${journal.runId} still started; R2 copy not begun`);
       const again = preflight(targetState(b));
       const rerunRefused = !again.ok && again.findings.some((f) => f.code === "interrupted_run");
       record("Rerun after interruption", "restorePreflight on the same target", again.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), rerunRefused);

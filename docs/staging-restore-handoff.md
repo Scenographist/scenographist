@@ -24,6 +24,29 @@ Two different things are described here:
 
 A dry run never stands in for the staging record.
 
+## Operator checklist (one staging session)
+
+The smallest evidence set still missing is five records: the resource map plus
+one record per #131 drill (§6). They can all come from one seeded source, in
+this order. Stop at the first box that does not read as expected.
+
+| # | Step | Gate | Expect, or stop |
+| --- | --- | --- | --- |
+| [ ] 1 | §0: source and empty destination approved; both intents written; providers disabled or mocked | Owner | All four §0 "Owner" rows done |
+| [ ] 2 | §1: both `npm run preflight … --online --json` | Read-only | No `CF_*`, `RESOURCE_MISSING` or `LIVE_BINDING`; five restore values differ from the source's. Save `<date>-staging-resource-map.json` |
+| [ ] 3 | §2 seed: account, project, scene, three assets on four objects | **Writes** (source) | Scene id, revision, title and asset SHA-256s noted in the backup directory |
+| [ ] 4 | Stale revision: `POST /api/scenes/:id/ops` with an old `baseRevision` | **Writes** (source) | 409; reopen unchanged. Save `<date>-staging-stale-revision.json` |
+| [ ] 5 | Interrupted upload: declare 1024 bytes, send 512, drop; then a full retry | **Writes** (source) | No object, then exactly one. Save `<date>-staging-interrupted-upload.json` |
+| [ ] 6 | Duplicate delivery with the provider mocked | **Writes** (source) | One provider start. Save `<date>-staging-duplicate-delivery.json` |
+| [ ] 7 | §2 backup: export, object reads, `manifest.json` with `complete: true` last | Read-only | Shared key listed once |
+| [ ] 8 | §3: observe the destination, then `restore-preflight-cli.ts` | Read-only | Exit 0. Exit 3: act on the code; exit 2: fix the named input |
+| [ ] 9 | §4: journal `started`, D1 import, R2 puts, deploy, verify, reopen, journal `finished` | **Writes** (destination); deploy is the owner's | `complete`. Save `<date>-staging-restore.json` |
+| [ ] 10 | §3 preflight again | Read-only | Exit 3, `repeated_run` and `target_not_empty` |
+
+If the session stops between 9's journal `started` and `finished`, go to §5
+and note the last step that printed `ok`. The owner reviews the records
+before recovery is called certified.
+
 ## 0. Prerequisites
 
 | Prerequisite | State on 10 December 2026 | Where |
@@ -135,7 +158,10 @@ aws s3api list-objects-v2 --bucket <restore bucket> --max-items 1 --endpoint-url
 ```
 
 Write the two counts to `<backup>/target-state.json` as
-`{ "d1Tables": n, "r2Objects": n }`. Then run the restore preflight on the same
+`{ "d1Tables": n, "r2Objects": n }`. The preflight cannot tell how old these
+counts are. Observe in the same session, immediately before the preflight; if
+anyone may have written to the destination since, or the session was
+interrupted, observe again and overwrite the file. Then run the restore preflight on the same
 intent files that were verified in step 1. It reads local files only:
 
 ```bash
@@ -222,7 +248,13 @@ landed).
    matches.
 4. Leave the abandoned destination for the owner to discard.
 
-The local `--interrupt-after-d1` record shows exactly this sequence.
+The journal only says `started` or `finished`; it does not record which step
+was reached. The operator's record names the last step that printed `ok` (for
+example `last acknowledged step: Restore D1`). That is for the record only:
+whatever the step, the destination is not resumed.
+
+The local `--interrupt-after-d1` record shows exactly this sequence, including
+an `Interrupted` line naming the last acknowledged step.
 
 ## 6. Evidence per required drill
 
