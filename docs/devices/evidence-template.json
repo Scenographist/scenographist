@@ -4,7 +4,7 @@
   "operatorRole": "owner | delegated tester (a role, never a name)",
   "build": {
     "commit": "full SHA of the tested build",
-    "originKind": "local-adb | local-lan | preview | production | local-loopback",
+    "originKind": "local-adb | local-lan | local-lan-https | preview | production | local-loopback",
     "secureContext": "true or false, as the collector reported in environment.secureContext"
   },
   "fixture": {
@@ -70,7 +70,7 @@
       "load": "cold | warm",
       "sample": 1,
       "downBytes": null,
-      "source": "lan-proxy | remote-inspector"
+      "source": "lan-proxy | lan-proxy-tls | remote-inspector"
     }
   ],
   "memory": [

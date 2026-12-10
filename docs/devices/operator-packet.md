@@ -33,7 +33,7 @@ Contents:
 | `adb` and USB debugging on the Android phone | `adb reverse` and `chrome://inspect` |
 | The phone and the computer on the same Wi-Fi | iPhone and iPad reach the computer by LAN address |
 | The owner's approval to record spoken output | Section 9 |
-| For the complete #147 brief-to-review run on iPhone or iPad: an owner-approved HTTPS preview origin | Section 4 |
+| For the complete #147 brief-to-review run on iPhone or iPad: `mkcert` on the computer, to serve the fixture over local HTTPS (no deployment needed) | Section 4 |
 
 Before you start, put each device in Do Not Disturb, sign it out of anything that could pop up personal notifications, and use only the fixture account. Take no screenshots or screen recordings of anything outside the fixture.
 
@@ -105,11 +105,50 @@ adb reverse tcp:4190 tcp:4190
 | Device | Origin | Secure context | What it supports |
 | --- | --- | --- | --- |
 | Android, Chrome | `http://127.0.0.1:4190` through `adb reverse` | Yes (`localhost`) | Every measurement and the full brief-to-review path |
-| iPhone / iPad, Safari | `http://<LAN address printed by the wire counter>:4190` | **No** | Measurements, backgrounding and spoken checks. **Not** the full brief-to-review path |
+| iPhone / iPad, Safari | `https://<LAN address>:4443` through the HTTPS wire counter, with the local CA trusted (below) | Yes | **Everything: use this one** |
+| iPhone / iPad, Safari, without the local CA | `http://<LAN address printed by the wire counter>:4190` | **No** | Measurements, backgrounding and spoken checks. **Not** the full brief-to-review path |
 | Any device | An owner-approved HTTPS preview origin | Yes | The full path. Wire bytes then come from the remote inspector, not the counter, and the large GLB has to be staged by the owner |
 | Desktop browser on the computer | `http://127.0.0.1:4190` | Yes | Everything |
 
-Why the LAN address is not enough on iOS: the client creates IDs with `crypto.randomUUID()` (Blockout adds, Files uploads, worlds, palette and part edits). Browsers expose it only in a secure context, so those edits fail over plain `http://<LAN address>`. Camera and microphone prompts also need a secure context. **Record steps that need edits on an iPhone or iPad as `blocked`, unless an HTTPS origin is available.** The next action is the owner's (section 11). Do not use a public tunnel: it would publish the fixture server.
+Why the LAN address is not enough on iOS: the client creates IDs with `crypto.randomUUID()` (Blockout adds, Files uploads, worlds, palette and part edits). Browsers expose it only in a secure context, so those edits fail over plain `http://<LAN address>`. Camera and microphone prompts also need a secure context. **Over plain `http://<LAN address>`, record steps that need edits on an iPhone or iPad as `blocked`.** Use local HTTPS instead. Do not use a public tunnel: it would publish the fixture server.
+
+### Local HTTPS for iPhone and iPad (`local-lan-https`)
+
+The wire counter can serve HTTPS itself, with a certificate from a certificate authority (CA) that exists only on your computer. The iPhone trusts that CA for the length of the run. Nothing is published, and no deployment is needed. Set it up once per computer. Use a Mac, because the iPhone run needs Safari's Web Inspector anyway.
+
+1. Install [mkcert](https://github.com/FiloSottile/mkcert) and create the local CA:
+
+   ```bash
+   brew install mkcert
+   ```
+
+   ```bash
+   mkcert -install
+   ```
+
+2. Make a certificate for the computer's Wi-Fi address (the one the plain wire counter prints, for example `192.168.1.20`). Keep both files out of the repository:
+
+   ```bash
+   mkdir -p ~/scenographist-device-tls && cd ~/scenographist-device-tls && mkcert <LAN address>
+   ```
+
+   mkcert writes `<LAN address>.pem` and `<LAN address>-key.pem`.
+3. Put the CA on the iPhone. Find it with `mkcert -CAROOT`, then AirDrop **`rootCA.pem` only** to the phone. **Never copy `rootCA-key.pem` anywhere.** On the phone:
+   - Settings › General › VPN & Device Management › the downloaded profile › Install.
+   - Settings › General › About › Certificate Trust Settings › turn on full trust for the mkcert root.
+4. Start a second wire counter beside the plain one (section 3), on port 4443 with its own control port:
+
+   ```bash
+   node scripts/device/lan-proxy.mjs --listen 0.0.0.0:4443 --control 127.0.0.1:4193 --tls-cert ~/scenographist-device-tls/<LAN address>.pem --tls-key ~/scenographist-device-tls/<LAN address>-key.pem
+   ```
+
+   It prints `https://<LAN address>:4443`. Read and reset it with `curl -s 127.0.0.1:4193/wire` and `curl -s -X POST 127.0.0.1:4193/reset`, and record its readings with `source: "lan-proxy-tls"`. They count the server's bytes inside TLS; TLS framing adds a few percent on the air.
+5. On the iPhone, open `https://<LAN address>:4443/api/health`. Safari must show the page with no certificate warning. If it warns, the CA is not trusted: repeat step 3. Never tap through a warning, because that page is not a secure context.
+6. **After the run, remove trust.** Turn the switch off in Certificate Trust Settings and delete the profile in VPN & Device Management. On a computer you do not keep using, also run `mkcert -uninstall` and delete `~/scenographist-device-tls`.
+
+Rehearsed on 10 December 2026 in iPhone 15 emulation in a cloud container, with a throwaway CA of the same shape. On `https://<LAN address>:4443` the page was a secure context, and `crypto.randomUUID` existed inside the app frame. Sign-in and a full collector sample worked, measured at 393×659, with 1,009,327 wire bytes for venue cold. Over `http://<LAN address>:4190` the same page was not secure and `crypto.randomUUID` was missing. That is not an iPhone run: trusting the CA on the phone is the step only a device can show.
+
+**Microphone: expect no prompt on any origin.** The app sends `Permissions-Policy: camera=(), microphone=()` (`worker/index.ts`). Under it, the browser refuses the microphone to the page without asking, even over HTTPS; desktop Chromium reported `allowsFeature('microphone') === false` on both origins. The voice brief's speech recognition therefore cannot get the microphone on any device until that header changes. Its owner decides; this packet does not change it. Record `microphone` as `prompt: "not-shown"` with what the Voice page did. Step 3 is not affected: it takes the photo through the file picker's camera (`capture="environment"`), which that policy does not block.
 
 ## 5. Open the collector
 
@@ -206,7 +245,7 @@ If iOS evicts the whole tab, the collector is gone as well. Record that as `relo
 ## 8. Brief to review
 
 Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-brief-to-review-task-per-device) on the fixture project. Record each step in `briefToReview` as `done`, `blocked` (with a reason), `defect` (with an issue link) or `not-run`. Include the fps from the viewport stats and any input delay the collector measured.
-- On iPhone and iPad over a LAN address, every step that edits or uses the camera is `blocked`: no secure context (section 4).
+- On iPhone and iPad, run the steps over local HTTPS (section 4). Only over plain `http://<LAN address>` is every step that edits or uses the camera `blocked`, for lack of a secure context.
 - Step 3 needs camera permission. Deny it once, then allow it, and record both.
 
 ### Field Mode device checks (#156)
@@ -311,8 +350,8 @@ node scripts/device/evidence.mjs join docs/devices/<file>.json copies/<device>-*
 - `permissions` holds one entry for `camera` (step 3) and one for `microphone` (the voice brief): `prompt` is `shown`, `not-shown` or `unavailable`, and a shown prompt needs `afterDeny` and `afterAllow`.
 - `build.secureContext` is what the collector reported in `environment.secureContext`, not what you expect.
 - `build.commit` is the commit under test.
-- `build.originKind` is `local-adb`, `local-lan`, `preview` or `production`. **Never put an IP address or hostname in the record**: the validator rejects IP addresses.
-- `blocked` takes one entry per blocked step, with `nextOwnerAction`. For an iPhone over the LAN, for example: "provide an approved HTTPS preview origin for steps 3–6".
+- `build.originKind` is `local-adb`, `local-lan`, `local-lan-https`, `preview`, `production` or `local-loopback`. **Never put an IP address or hostname in the record**: the validator rejects IP addresses.
+- `blocked` takes one entry per blocked step, with `nextOwnerAction`. For an iPhone over plain `http://<LAN address>`, for example: "trust the local CA and use local HTTPS (section 4) for steps 3–6".
 
 Validate while filling it in:
 
@@ -345,7 +384,7 @@ The validator also rejects:
 - email addresses, credential fields and IP addresses anywhere in the record;
 - in a record with `device.physical: true`, any row the device collector did not take, and any row whose renderer is software (SwiftShader, llvmpipe and similar) or whose browser is headless. A desktop or emulation row cannot be relabelled as a device row;
 - the same complete sample, or the same wire reading, entered twice;
-- a secure-context reading that contradicts `originKind` (`local-adb`, `preview` and `production` are secure; `local-lan` is not), and steps 3 or 5 marked `done` on a non-secure page, or a permission prompt reported as shown there;
+- a secure-context reading that contradicts `originKind` (`local-adb`, `local-lan-https`, `local-loopback`, `preview` and `production` are secure; `local-lan` is not), and steps 3 or 5 marked `done` on a non-secure page, or a permission prompt reported as shown there;
 - a `recordedAt`, on the record or a row, without a time and a zone (`Z` or `±hh:mm`);
 - a `device.model` that is a size such as `412x915` (sizes go in `device.viewport`), and a row measured wider than its screen (a desktop-width layout on a phone);
 - the same observation `id` twice.
@@ -491,18 +530,21 @@ It shows `secureContext`, `timeZone`, `utcOffsetMinutes`, `renderer` and `userAg
 6. Section 8: all six steps; camera and microphone prompts (Deny, then Allow) into `permissions`.
 7. Section 9 only with approval: TalkBack.
 
-### iPhone, Safari: `local-lan` (or `preview`)
+### iPhone, Safari: `local-lan-https`
 
-1. Same Wi-Fi as the computer. On the iPhone, open `http://<LAN address printed by the wire counter>:4190/api/health`. On the Mac, Safari › Develop › the iPhone › that tab. Paste the collector.
-2. Probe: **`secureContext: false`**. Record `build.originKind: "local-lan"`, `build.secureContext: false`.
-3. Section 6 and section 7 in full. Memory from Web Inspector Timelines.
-4. Section 8: steps 1 and 2 only. Record steps 3–6 as `blocked`, reason "no secure context over the LAN address", with `nextOwnerAction` "provide an approved HTTPS preview origin". Record both permissions as `prompt: "unavailable"`.
-5. Section 9 only with approval: VoiceOver.
-6. With an owner-approved HTTPS preview origin instead, the probe is **`secureContext: true`**, `originKind: "preview"`. Steps 3–6 and the prompts can then run; wire bytes come from Web Inspector's Network total (`source: "remote-inspector"`).
+1. Set up local HTTPS once (section 4) and start the HTTPS wire counter on 4443.
+2. Same Wi-Fi as the computer. On the iPhone, open `https://<LAN address>:4443/api/health`; there must be no certificate warning. On the Mac, Safari › Develop › the iPhone › that tab. Paste the collector.
+3. Probe: **`secureContext: true`**. Record `build.originKind: "local-lan-https"`, `build.secureContext: true`.
+4. Section 6 and section 7 in full, resetting and reading the counter on control port 4193 (`source: "lan-proxy-tls"`). Memory from Web Inspector Timelines.
+5. Section 8: all six steps. For step 3, deny and then allow the camera in the photo picker, and record both. Record `microphone` as described in section 4.
+6. Section 9: VoiceOver (approved, text only).
+7. Remove trust for the local CA afterwards (section 4, step 6).
 
-### iPad with a pen, Safari: `local-lan` (or `preview`)
+If the CA cannot be trusted on the phone, use `http://<LAN address>:4190` instead. The probe is then `secureContext: false` and `originKind` is `local-lan`. Record steps 3–6 as `blocked`, with reason "no secure context over the LAN address" and `nextOwnerAction` "trust the local CA (section 4)", and both permissions as `prompt: "unavailable"`.
 
-As the iPhone path, with `device.class: "tablet"` and `device.pen` naming the pen. Drag with the pen during **ORBIT NOW**. Step 4 (Draw, stylus cancellation) needs edits, so over the LAN address it is `blocked`, like steps 3, 5 and 6.
+### iPad with a pen, Safari: `local-lan-https`
+
+As the iPhone path, with the same local CA trusted on the iPad, `device.class: "tablet"` and `device.pen` naming the pen. Drag with the pen during **ORBIT NOW**. Step 4 (Draw, stylus cancellation) runs over local HTTPS. Over plain `http://<LAN address>` it would be `blocked`, like steps 3, 5 and 6.
 
 ### Android tablet with a pen, Chrome: `local-adb`
 
@@ -540,7 +582,7 @@ This was rehearsed on desktop Chromium on 10 December 2026 (`DEVICE_PACKET=1 DEV
 | Gate | Owner action |
 | --- | --- |
 | Android phone rows (#147, #157) | Run the Android path on a named phone |
-| iPhone rows | Run the iPhone path; steps 3–6 need an HTTPS preview origin |
+| iPhone rows | Run the iPhone path over local HTTPS (section 4); no deployment needed |
 | Tablet with a pen rows | Run the iPad or Android tablet path |
 | Physical desktop row on a hardware GPU | Run the desktop path in a normal browser |
 | Camera and microphone prompt behaviour | Recorded on each device, in `permissions` |

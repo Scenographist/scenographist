@@ -120,7 +120,7 @@ export function validate(record, { draft = false } = {}) {
   // The model names hardware; sizes go in device.viewport and come from the collector.
   if (typeof d.model === 'string' && VIEWPORT_LIKE.test(d.model.trim())) need(false, `device.model "${d.model}" is a size, not a device: put sizes in device.viewport`);
   need(/^[0-9a-f]{7,40}$/.test(record.build?.commit ?? ''), 'build.commit must be the tested commit SHA');
-  need(['local-adb', 'local-lan', 'preview', 'production', 'local-loopback'].includes(record.build?.originKind), 'build.originKind must be local-adb, local-lan, preview, production or local-loopback');
+  need(['local-adb', 'local-lan', 'local-lan-https', 'preview', 'production', 'local-loopback'].includes(record.build?.originKind), 'build.originKind must be local-adb, local-lan, local-lan-https, preview, production or local-loopback');
   need(record.fixture?.venueSha256 === PINNED.venueSha256, 'fixture.venueSha256 differs from the pinned #157 venue');
   need(record.fixture?.largeAssetSha256 === PINNED.largeAssetSha256, 'fixture.largeAssetSha256 differs from the pinned #157 large asset');
 
@@ -156,7 +156,7 @@ export function validate(record, { draft = false } = {}) {
   // Secure context, as the collector observed it on the device.
   const contexts = [...new Set(collected.map((c) => c.environment?.secureContext).filter((v) => typeof v === 'boolean'))];
   const origin = record.build?.originKind;
-  if (contexts.includes(false) && ['local-adb', 'local-loopback', 'preview', 'production'].includes(origin)) need(false, `secure context: the collector saw a non-secure page, but originKind ${origin} should be secure`);
+  if (contexts.includes(false) && ['local-adb', 'local-lan-https', 'local-loopback', 'preview', 'production'].includes(origin)) need(false, `secure context: the collector saw a non-secure page, but originKind ${origin} should be secure`);
   if (contexts.includes(true) && origin === 'local-lan') need(false, 'secure context: originKind local-lan is plain http, but the collector saw a secure page');
   if (d.physical) need(typeof record.build?.secureContext === 'boolean', 'build.secureContext must be true or false, as the collector reported it');
   if (typeof record.build?.secureContext === 'boolean' && contexts.length) need(contexts.length === 1 && contexts[0] === record.build.secureContext, `build.secureContext (${record.build.secureContext}) differs from what the collector saw (${contexts.join(', ')})`);

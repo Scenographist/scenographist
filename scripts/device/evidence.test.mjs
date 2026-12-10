@@ -175,3 +175,9 @@ test('a wrong row is voided with a reason and the other rows stay untouched', ()
   const bare = physical(); bare.collected[0].void = true;
   assert.ok(validate(bare).errors.some((e) => /void needs a reason/.test(e)));
 });
+test('local-lan-https is a secure origin: secure rows pass, a non-secure reading is refused', () => {
+  const ok = physical(); ok.build.originKind = 'local-lan-https';
+  assert.deepEqual(validate(ok).errors, []);
+  const bad = physical(); bad.build.originKind = 'local-lan-https'; for (const c of bad.collected) c.environment.secureContext = false;
+  assert.ok(validate(bad).errors.some((e) => /originKind local-lan-https should be secure/.test(e)));
+});
