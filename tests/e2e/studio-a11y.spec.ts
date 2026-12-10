@@ -234,3 +234,39 @@ test('Studio has no target-size violations at 390 px in any mode', async ({ brow
     await context.close();
   }
 });
+
+test('a focused outliner row keeps keyboard focus when another session moves or removes it; a canvas click is not undone', async ({ page, context }) => {
+  let scene = await create(context);
+  const ops = async (list: unknown[]) => {
+    const current = (await (await context.request.get(`/api/scenes/${scene.id}`)).json()) as Scene;
+    const response = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: current.revision, ops: list } });
+    expect(response.status()).toBe(200);
+    scene = (await response.json()) as Scene;
+  };
+  await ops([{ type: 'add', object: object('Bench', 7) }]);
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.getByLabel('Scene viewport', { exact: true }).first().getByText(/fps/).first()).toBeVisible();
+  const row = (name: string) => page.getByRole('button', { name, exact: true });
+  await row('Screen').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Screen');
+  // Moving under a new parent remounts the row; focus follows the same object.
+  await ops([{ type: 'reparent', id: 'Screen', parentId: 'Plinth' }]);
+  await expect(row('Screen').locator('xpath=../..')).toHaveAttribute('aria-level', '2');
+  await expect(row('Screen')).toBeFocused();
+  await expect(row('Screen')).toHaveAttribute('aria-pressed', 'true');
+  // Removing the focused, selected object moves focus to the next row, not the page.
+  await ops([{ type: 'remove', id: 'Screen' }]);
+  await expect(row('Screen')).toHaveCount(0);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveCount(0);
+  await expect(row('Bench')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Bench');
+  // Leaving the outliner on purpose is respected through later scene updates.
+  const canvas = page.getByLabel('Scene viewport', { exact: true }).first().locator('canvas');
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: 8, y: box.height - 8 } });
+  await ops([{ type: 'rename', id: 'Plinth', name: 'Plinth A' }]);
+  await expect(row('Plinth A')).toBeVisible();
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[aria-label="Scene outliner"]'))).toBe(false);
+});

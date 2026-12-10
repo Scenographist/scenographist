@@ -28,7 +28,7 @@ interface Proposed {
 }
 type State =
   | { step: "empty" }
-  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"] }
+  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"]; configured?: boolean }
   | { step: "working"; key: string; preview: string; jobId?: string }
   | { step: "done"; preview: string; jobId: string; objects: Proposed[] }
   | { step: "failed"; message: string; preview?: string };
@@ -71,8 +71,8 @@ export function FromImage({ scene }: { scene: Scene }) {
     setState({ step: "confirm", key, preview });
     const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
     if (!est?.ok) return;
-    const { price } = (await est.json()) as Estimate;
-    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price } : s));
+    const { price, configured } = (await est.json()) as Estimate;
+    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price, configured } : s));
   }
 
   async function start(key: string, preview: string) {
@@ -166,7 +166,11 @@ export function FromImage({ scene }: { scene: Scene }) {
           {state.price ? (
             <CostLine state="known" amount={state.price.credits} unit="credits" />
           ) : (
-            <CostLine state="unavailable" />
+            <CostLine
+              state="unavailable"
+              // No host at all is a different gap from a host without a price (#31).
+              unavailableReason={state.configured === false ? "no image-to-layout host is set up" : undefined}
+            />
           )}
           <div className="flex gap-2">
             <Button size="sm" onClick={() => start(state.key, state.preview)}>

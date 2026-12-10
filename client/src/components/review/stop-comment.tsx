@@ -34,9 +34,12 @@ export function StopComment({
   onPost,
   selectedId,
   onSelect,
+  author = "",
 }: {
   stops: ReviewStop[];
   disabled: boolean;
+  /** The reviewer's name as it will be sent; the Worker compares it on a retry. */
+  author?: string;
   /** `key` is the submission's Idempotency-Key (#138). */
   onPost: (stopId: string, body: string, key: string) => Promise<void>;
   selectedId?: string | null;
@@ -68,7 +71,7 @@ export function StopComment({
         setHeld(stopId);
         setWorking(true);
         try {
-          await onPost(stopId, body.trim(), submission.keyFor(stopId, body.trim()));
+          await onPost(stopId, body.trim(), submission.keyFor(author, stopId, body.trim()));
           submission.release();
           setBody("");
           setFailed(false);

@@ -67,6 +67,7 @@ import {
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
+import { closeSheetEntry } from "@/lib/sheet-history";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -128,7 +129,10 @@ export default function Studio() {
     const params = new URLSearchParams(search);
     if (enabled) params.set("field", "1"); else params.delete("field");
     setFieldPanel(null);
-    navigate(`/studio/${id}${params.size ? `?${params}` : ""}`, { replace: true });
+    // An open field sheet's history entry goes first, or Back's restore of
+    // it would undo this URL change (#156).
+    const url = `/studio/${id}${params.size ? `?${params}` : ""}`;
+    void closeSheetEntry().then(() => navigate(url, { replace: true }));
   }, [search, id, navigate]);
   useEffect(() => {
     if (wasField.current && !fieldMode) fieldEntry.current?.focus({ preventScroll: true });

@@ -490,3 +490,44 @@ it("summarises unit types, discipline, dimensions and the header on Confirm", as
   expect(header.textContent).toContain("4 performers");
   expect(header.querySelector('[aria-hidden="true"] span')).toBeTruthy();
 });
+
+it("sends the stamp it reviewed, and an edit typed during a save does not refuse its own next save (#6)", async () => {
+  // Like the Worker (#338): a PATCH or confirm whose expectedUpdatedAt is not
+  // the stored stamp is refused with 409 draft_changed and writes nothing.
+  let stored = { ...failed, status: "draft", updatedAt: "2026-12-10T10:00:00.000Z", rows: [{ element: "Stage", type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] };
+  const sent: { method: string; expected?: string; element?: string }[] = [];
+  let hold: Promise<void> | null = null, release!: () => void;
+  let tick = 1;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (init?.method === "PATCH" || url.endsWith("/confirm")) {
+      sent.push({ method: init!.method!, expected: body.expectedUpdatedAt, element: body.rows?.[0]?.element });
+      if (hold) await hold;
+      if (body.expectedUpdatedAt !== stored.updatedAt)
+        return Response.json({ error: "This draft changed after you reviewed it. Reload it to see the current rows; nothing was confirmed or saved.", details: { reason: "draft_changed" } }, { status: 409 });
+      if (init?.method === "PATCH") {
+        stored = { ...stored, rows: body.rows.map((r: object) => ({ ...r, source: null, assumed: true })), updatedAt: `2026-12-10T10:00:0${tick++}.000Z` };
+        return Response.json(stored);
+      }
+      return Response.json({ id: "scene-1" });
+    }
+    return Response.json(url.endsWith("/api/breakdowns") ? stored : []);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "stamp", brief: failed.brief, startBreakdown: true }));
+  const element = await screen.findByLabelText("Element 1");
+  // First save is held while the designer keeps typing.
+  hold = new Promise((r) => { release = r; });
+  fireEvent.change(element, { target: { value: "Stage A" } });
+  await waitFor(() => expect(sent).toHaveLength(1), { timeout: 3000 });
+  fireEvent.change(element, { target: { value: "Stage AB" } });
+  hold = null; release();
+  await waitFor(() => expect(sent).toHaveLength(2), { timeout: 3000 });
+  expect(sent[0]).toMatchObject({ method: "PATCH", expected: "2026-12-10T10:00:00.000Z", element: "Stage A" });
+  // The second save names the stamp of the sheet's own first save.
+  expect(sent[1]).toMatchObject({ method: "PATCH", expected: "2026-12-10T10:00:01.000Z", element: "Stage AB" });
+  await waitFor(() => expect(stored.rows[0].element).toBe("Stage AB"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});

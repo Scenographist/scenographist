@@ -1,0 +1,38 @@
+// Field sheets own one same-URL history entry while they are open, so the
+// Android back button, the iOS back swipe and the browser's Back close the
+// sheet instead of leaving Studio (#156). Closing by Escape, Close or an
+// action removes that entry again; navigation that follows a close waits for
+// the removal, or its URL would be overwritten by the restored entry.
+let own: string | null = null;
+let pending: Promise<void> | null = null;
+
+const onTop = () => !!own && (history.state as { fieldSheet?: string } | null)?.fieldSheet === own;
+
+/** Add the sheet's entry, once per open sheet. */
+export function openSheetEntry() {
+  if (onTop()) return;
+  own = crypto.randomUUID();
+  history.pushState({ ...(history.state ?? {}), fieldSheet: own }, "");
+}
+
+/** True when a Back has just removed this sheet's entry. */
+export function sheetEntryLeft() {
+  if (!own || onTop()) return false;
+  own = null;
+  return true;
+}
+
+/** Remove the sheet's entry if it is still on top; resolves once it is gone. */
+export function closeSheetEntry(): Promise<void> {
+  if (pending) return pending;
+  if (!onTop()) { own = null; return Promise.resolve(); }
+  pending = new Promise<void>(resolve => {
+    const done = () => { removeEventListener("popstate", done); own = null; pending = null; resolve(); };
+    addEventListener("popstate", done);
+    history.back();
+  });
+  return pending;
+}
+
+/** Forget the entry without moving history, e.g. when Studio unmounts. */
+export function dropSheetEntry() { if (!pending) own = null; }
