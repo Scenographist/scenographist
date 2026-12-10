@@ -225,6 +225,83 @@ compared with it in document order, to 0.001 mm and by volume.
 - The check exits 1 on a geometry difference, an unexpected control result, or
   drift from the record.
 
+**2026-12-10 replay: provenance and failure handling**
+
+Files:
+- record: [`receiving/2026-12-10-step-freecad-replay.json`](receiving/2026-12-10-step-freecad-replay.json)
+- raw dump: [`…-replay-dump.json`](receiving/2026-12-10-step-freecad-replay-dump.json)
+- log: [`…-replay.log`](receiving/2026-12-10-step-freecad-replay.log)
+
+This was a fresh FreeCADCmd run of the same installed FreeCAD, on main
+`961a9e9` merged in. Nothing was downloaded. The route's STEP DATA sections
+are byte-identical to the first run, and the run matches
+[`2026-12-10-step-freecad.json`](receiving/2026-12-10-step-freecad.json).
+
+What the run records:
+- **Versions.** The log banner `FreeCAD 1.1.3, Libs: 1.1.3R20260725` agrees with
+  `FreeCAD.Version()`, build `20260725`, commit `145529fe…`, and the check
+  refuses a disagreement.
+- **OpenCascade build.** conda-forge `occt 7.9.3 novtk_hb176d5c_103`, read from
+  the environment's `conda-meta`. The SHA-256 of the loaded `libTKernel` and
+  `libTKDESTEP` is also recorded. This is not the cadquery-ocp wheel the
+  kernel-only check uses: same version, different binary.
+- **Preferences.** The `Mod/Import`, `Mod/Import/hSTEP` and `Mod/Part/STEP`
+  groups are empty in `user.cfg`, so FreeCAD's built-in defaults applied.
+  Headless, `Import.insert(file, doc)` has no options argument and shows no
+  dialog. GUI-only effects are listed in the record as not observed: colours,
+  tree nesting, the STEP options dialog and display modes.
+- **Inputs.** Every input file's SHA-256 is recorded, as written and as
+  FreeCAD read it. That covers 12 route files and 7 file mutations, each with
+  its take, piece and source. The record's `rawDumpSha256` is the SHA-256 of
+  the committed dump.
+- **Geometry, by a second route.** `derive()` uses the template rules, not
+  part names:
+  - overall size, separately from the origin;
+  - stair: 6 steps, rise 200 and tread 300 mm, run 1800 mm;
+  - stepped platform: levels 200, 400 and 600 mm, top 1000 mm.
+
+  All 12 files match.
+  - **Residual.** Bounds 0.000 mm and volume 0.000 mm³ in all 12.
+  - **Unit scale.** Taken from one known edge, the first solid's width edge
+    (for example 2400.000 mm for the platform deck): 1.0 in all 12.
+  - **Axis order.** The platform's overall size distinguishes every axis
+    order. The stair (width = height) and the stepped platform (width = depth)
+    do not at that level; their per-part boxes do (Step 1 is 1200 × 300 ×
+    200 mm).
+- **Geometry and names are separate fields.** Geometry is `ok`; names are
+  `lost`.
+
+**Defect fixed in the runner.** FreeCADCmd exits 0 even when its script
+raises. The first checker accepted an earlier run's `freecad-dump.json` when
+the import command wrote nothing (shown with `--freecadcmd true`: exit 0).
+The runner now:
+- deletes old output first;
+- passes a nonce that the dump must echo;
+- writes the dump atomically, with `"complete": true` last;
+- exits non-zero from the import script on any error.
+
+**`--self-test`** (16 cases) refuses each of these, on in-memory copies of
+the run's dump:
+- a missing file entry;
+- a duplicate file entry or object row;
+- swapped file names;
+- a wrong input digest;
+- a missing tool version or log banner;
+- no solids with exit 0;
+- an unreadable dimension;
+- values in metres;
+- a partial report, or another run's nonce;
+- a part 1.1 µm off.
+
+It accepts a part exactly 1 µm off, the tolerance; this case found a
+floating-point edge and is why the margin is 1 nm. It also refuses a stale
+dump after a run that writes nothing, and confirms that no evidence row comes
+from a mutated file. None of these synthetic cases is written to the record;
+only their outcomes are.
+
+**Re-check without FreeCAD:** `python scripts/receiving/check_step_freecad.py <out>/buildsheet-step.json <dir> --from-dump docs/receiving/2026-12-10-step-freecad-replay-dump.json --log docs/receiving/2026-12-10-step-freecad-replay.log --self-test --expect docs/receiving/2026-12-10-step-freecad-replay.json`
+re-runs the comparison, not the import.
+
 ## File validity only (not receiver records)
 
 These rows come from a parser or geometry kernel, not from a receiving
@@ -345,6 +422,36 @@ approved Bonsai, at a pinned version, for local, file-only runs on `bpy` 5.3.1
 2. **Pin the release.** Name the Bonsai release for Blender 5.3.
 3. **Run it.** The receiver reads the exact file named above, by its SHA-256,
    and its readback goes through steps 4 to 6 of the procedure above.
+
+**Run sheet, 10 December** ([`receiving/bonsai-run-sheet.md`](receiving/bonsai-run-sheet.md), values in [`bonsai-run-sheet.json`](receiving/bonsai-run-sheet.json)).
+`python scripts/receiving/ifc_run_sheet.py <fx>/contracts <ifc>/bim/scene.ifc <sheet.md> --json <sheet.json>`
+writes the expected values for the file above (SHA-256 `92102703…5898`, scene
+`validation-reference` revision 7). It leaves every receiver column as
+`unknown`.
+
+How the expected values were checked:
+- **A second derivation.** Each product's `IfcLocalPlacement` chain and its
+  rectangle extrusion are composed with plain maths: entities only, with no
+  geometry kernel and no code from `check_ifc.py`. The result is compared with
+  the scene.
+- **The rotated object, `flat`.** Its parent is `deck`, but transforms are
+  world-space and the parent is only a `SourceParentId` property. Its placement
+  is storey-relative, through one level.
+  - World centre: (−3, 1.5, 1.9) m, Z-up, within 6e-13 m.
+  - Axis: the rotated local up, (−0.4327, −0.2802, 0.8569).
+  - RefDirection: the rotated local X, (0.7912, −0.5736, 0.2120).
+  - The opposite Euler order, and positions read as centimetres, are both
+    refused.
+- **Units.** Metre, square metre, cubic metre and radian, with no prefix.
+- **Must stay absent.** `hidden`, and the generated chair's own mesh. The
+  chair and its copy appear only as 8-vertex box proxies named `… (visual
+  only)`.
+- **Measurements only a Bonsai run can give.** The labels Bonsai shows,
+  including the chair name with a comma, quotes, `é` and a carriage return.
+  Whether proxies read as visual-only. Placement after any false-origin
+  offset. Unit scale. Outliner nesting.
+
+This is not receiver evidence.
 
 A frozen take's IFC retrieved through the stored archive route has not been
 read. That route belongs to S02.
@@ -503,6 +610,35 @@ tar -xjf micromamba.tar.bz2 bin/micromamba
    - and the first stage that differs: sheet, STEP or receiver.
 5. Repeat with take B's and take C's files. The resized platform, the deeper stair, the higher-rise stair and the taller stepped platform must each fail against the previous take's parts. The unit and riser file mutations must also fail when FreeCAD opens them. (The Deck/Frame swap and the rename were expected to fail too. In the 10 December run they did not, because FreeCAD shows no solid names; see the record.)
 6. Commit a new dated record under `docs/receiving/` and a row under **Records**.
+
+## STEP and IFC coverage and acceptance (10 December)
+
+Which receiving claims exist, and on what evidence.
+
+| Case | STEP (build sheet) | IFC (contract scene) |
+| --- | --- | --- |
+| Dimensioned objects | Platform, stair, stepped platform: **FreeCAD 1.1.3 receiver**, 12/12, 0.000 mm residual | Deck 8 × 4 × 0.4 m and ramp: parser/kernel only (IfcOpenShell 0.9.0.post1) |
+| Rotated object | Not applicable. The build sheet is piece-local; the scene pose is not written by design. | `flat` (20°/−35°/15°): parser/kernel and the run-sheet derivation only |
+| Generated mesh | The route refuses it (`409`, `blocked`): **absent by design, not an import failure** | Written as a box proxy named `(visual only)`; its mesh is absent by design. Not read by a receiver. |
+| Hidden object | n/a | Omitted from the file by design (`hidden`) |
+| Not carried by the format as written | Part names (they reach the file but not FreeCAD); the scene object id; the scene pose; materials | No BIM classification (every product is `IfcBuildingElementProxy`); lights, fixtures and the camera are box proxies; `parentId` only as `SourceParentId` |
+| Re-export or round trip | **None.** FreeCAD import only; no file was written back or re-read. | None |
+
+**Acceptance by tool.** "Pass" means a named version of a real receiving
+application, run on the date shown. Parser and kernel checks are never a
+receiver pass.
+
+| Tool | Format | Status | Date and version | Missing real run |
+| --- | --- | --- | --- | --- |
+| FreeCAD | STEP (build sheet) | **Geometry: pass. Part names: not carried.** | 2026-12-10, FreeCAD 1.1.3 (OCCT 7.9.3, conda-forge `py311h1922e53_0`), first run and replay | GUI import (colours, options dialog); any re-export |
+| Bonsai | IFC | **Not run.** Approved 10 December, but not reachable here. | none | The whole run. Needs `extensions.blender.org` (or IfcOpenShell releases) allowed and a named release for Blender 5.3. Run sheet ready. |
+| OpenCascade (cadquery-ocp 7.9.3.1.1) | STEP | Kernel only: never a receiver pass | 2026-12-10 | n/a |
+| IfcOpenShell 0.9.0.post1 | IFC | Parser/kernel only: never a receiver pass | 2026-12-09 and 2026-12-10 | n/a |
+| Revit, Archicad, Vectorworks | IFC | Not run | none | Approval and a licensed install |
+| Godot, LibreCAD | engine pack, DXF | Not run | none | Approval and an install |
+
+The Blender and BlenderDMX rows above belong to S06's records and are not
+repeated here.
 
 ## Tools not yet recorded
 
