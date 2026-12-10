@@ -4,6 +4,7 @@ import type { AppEnv } from "../env";
 import {
   createBreakdownSchema,
   patchBreakdownSchema,
+  confirmBreakdownSchema,
   normalizeBreakdownRows,
   layoutBreakdown,
   breakdownSummary,
@@ -42,6 +43,24 @@ async function readBreakdown(env: AppEnv["Bindings"], id: string, userId: string
   const record = await ownedRecord(env.DB, id, userId);
   if (await recoverBreakdown(env, record)) return ownedBreakdown(env.DB, id, userId);
   return toBreakdown(record);
+}
+/**
+ * A draft another session edited after this client read it. Both PATCH and
+ * confirm take the updatedAt the client reviewed (optional, for older clients)
+ * and refuse before writing anything when the draft has moved on.
+ */
+function assertUnchanged(current: Breakdown, expected: string | undefined) {
+  if (expected !== undefined && expected !== current.updatedAt)
+    throw new ApiError(
+      409,
+      "This draft changed after you reviewed it, for example in another tab. Reload it and review again; nothing was confirmed or saved.",
+      { reason: "draft_changed", breakdownId: current.id, updatedAt: current.updatedAt },
+    );
+}
+/** A draft's next updatedAt, strictly later than the last, so two edits in one millisecond still differ. */
+function nextStamp(previous: string) {
+  const now = Date.now(), last = Date.parse(previous);
+  return new Date(Number.isFinite(last) && now <= last ? last + 1 : now).toISOString();
 }
 const response = (b: Breakdown) => ({
   ...b,
@@ -146,6 +165,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       await c.req.json().catch(() => null),
       patchBreakdownSchema,
     );
+    assertUnchanged(current, body.expectedUpdatedAt);
     let rows = current.rows;
     if (body.rows)
       try {
@@ -166,7 +186,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       .bind(
         JSON.stringify(rows),
         JSON.stringify(body.header ?? current.header),
-        new Date().toISOString(),
+        nextStamp(current.updatedAt),
         current.id,
         c.get("userId"),
         record.rows,
@@ -180,9 +200,9 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     );
   });
   routes.post("/api/breakdowns/:id/confirm", async (c) => {
-    await parseBody(
+    const body = await parseBody(
       await c.req.json().catch(() => null),
-      z.object({}).strict(),
+      confirmBreakdownSchema,
     );
     const current = await readBreakdown(c.env, c.req.param("id"), c.get("userId")),
       userId = c.get("userId");
@@ -196,6 +216,8 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       );
     if (current.status !== "draft")
       throw new ApiError(409, "Breakdown must be a draft before confirmation");
+    // After the confirmed cases, so a retry after a lost acknowledgement still opens its scene.
+    assertUnchanged(current, body.expectedUpdatedAt);
     let layout;
     try {
       layout = layoutBreakdown(current.rows, current.fixedDimensions);

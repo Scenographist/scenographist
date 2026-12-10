@@ -99,8 +99,9 @@ The renewed audit reproduced and fixes these independent gaps while preserving
 
 - An overlapping draft PATCH could overwrite a newer header. The write now
   compares the original stored rows/header and returns 409 on conflict, retaining
-  newer data. This protects in-flight server read/write races; it is not a new
-  client revision protocol or a general multi-user merge interface.
+  newer data. This protects in-flight server read/write races; it is not a
+  general multi-user merge interface. A client can also name the draft it
+  reviewed (`expectedUpdatedAt`, below).
 - A failed quote read left Start enabled with an indefinite estimating label.
   Start, supplied-brief auto-start and paid retry now require a successful quote
   read; cached quotes are refreshed before auto-start, and an accessible
@@ -456,14 +457,14 @@ the two recorded responses, and fixes the accepted fields and outcomes above.
 
 ## #6 acceptance evidence on main, 2026-12-10
 
-Each row cites tests on main at `1d0bc38`. One exception: the header entry's Back/Forward behaviour is in #299, which is not merged. Suites: worker `npm run test:worker`, client `npm run test:client`, browser `npm run test:e2e`. The browser runs on the offline e2e Worker, using recordings with no AI binding. "Owner" marks the parts software cannot close.
+Each row cites tests on main at `1d0bc38`. #299, #300, #305 and #306 have since merged; main `9698583` passes every check. Suites: worker `npm run test:worker`, client `npm run test:client`, browser `npm run test:e2e`. The browser runs on the offline e2e Worker, using recordings with no AI binding. "Owner" marks the parts software cannot close.
 
 | #6 criterion | Evidence | Status |
 |---|---|---|
 | Recorded Stage brief → valid rows (element, type, quantity ≥ 1, sizes > 0 m, material, source or assumed) | `breakdown.test.ts` "creates recorded structured rows without scene objects…"; `breakdown-compatibility.test.ts` (every recording reaches its verdict offline); `breakdown-preview-recipe.test.ts` (201 draft, `rowsValid`) | Met offline |
 | Live preview call returns valid rows or 502/503, never invalid rows | Recipe and gates above; dry run shows the gates stop before any call, and the post-gate steps log only the listed fields | **Owner**: two paid calls once the preflight passes with an approved AI binding and provider clearance |
 | Source phrases verbatim; invented or omitted → assumed; hover highlights | `breakdown-evaluation.test.ts` "marks invented source attribution assumed…"; `breakdown.test.ts` "normalizes source phrases…"; `new-scene.test.tsx` "keeps source attribution highlighted for keyboard focus…"; `brief-evaluation.spec.ts` keyboard attribution at three widths | Met |
-| "+ New scene" opens the sheet on Brief; Advanced; "Create empty scene" | `breakdown-to-studio.spec.ts` "the header New scene opens the sheet…"; `new-scene-entry.spec.ts` in #299 (one sheet per entry, no reopen on Back/Forward, no late open) | Met; history fix in #299 |
+| "+ New scene" opens the sheet on Brief; Advanced; "Create empty scene" | `breakdown-to-studio.spec.ts` "the header New scene opens the sheet…"; `new-scene-entry.spec.ts` (one sheet per entry, no reopen on Back/Forward, no late open) | Met |
 | Prefilled entry (#13) lands on Breakdown and starts one call; no objects before Confirm | `new-scene-recorded.test.tsx` "…starts exactly once after the quote returns" and "…creates no scene before confirmation"; `new-scene.test.tsx` "waits for a refreshed quote before auto-starting…" | Met |
 | Five disciplines; no fixed dimensions needed; header editable | `new-scene.test.tsx` "summarises unit types, discipline, dimensions and the header on Confirm"; `brief-draft-recovery.spec.ts` "every optional field empty submits the exact body" | Met |
 | Edits persist across reload; summary reflects them; metres with one decimal | `breakdown.test.ts` "persists edits… and recomputes summary"; `breakdown-to-studio.spec.ts` size and quantity reload ("4 elements · footprint 10.0 m × 8.0 m · height 4.0 m") | Met |
@@ -479,6 +480,13 @@ Each row cites tests on main at `1d0bc38`. One exception: the header entry's Bac
 - `breakdown-confirm-integrity.test.ts`: a lost acknowledgement and a concurrent confirm both return the one scene with the same object ids.
 - `breakdown-runs.test.ts`: an interrupted confirmation rolls back to draft when no objects were written, and finishes when they were.
 - A deleted scene is not rebuilt. Confirming again returns 409 "…It is not rebuilt; start a new breakdown from the brief."
+- **A draft changed in another tab.** `PATCH /api/breakdowns/:id` and `POST /api/breakdowns/:id/confirm` take an optional `expectedUpdatedAt`: the draft's `updatedAt` as the client reviewed it. If the draft has changed since, both answer 409 with `details {reason: "draft_changed", breakdownId, updatedAt}` and write nothing. After a reload, the current draft confirms once.
+  - A retry after a lost acknowledgement still opens its one scene.
+  - Each edit's `updatedAt` is strictly later than the last.
+  - Clients that send no stamp behave as before.
+  - Covered by `breakdown-stale-draft.test.ts`. Sending the stamp from the New scene sheet is the client half, left to the sheet owner. Until then, `confirm-refusal.spec.ts` keeps its stale-sheet case as `test.fail`.
+- **Refusal order.** An empty brief is a 400 validation refusal on any deployment. A valid brief without the binding is the 503 `binding_missing` refusal. Neither stores a run. A blank brief with the binding is the recorded 422 structure refusal, and so is its retry; neither calls the provider (`breakdown-binding.test.ts`).
+- **Unsupported dimensions.** A venue outside (0, 10000] m refuses the create before a run exists. A draft edit with one unsupported size, or too many objects, is refused whole, so neither rows nor header change. The untouched draft then confirms (`breakdown-dimensions.test.ts`).
 
 **Long and international names.**
 - `breakdown-confirm-integrity.test.ts` confirms twelve units of a 200-character element.

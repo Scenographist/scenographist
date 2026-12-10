@@ -62,3 +62,33 @@ it("records a provider error as a failed run when the binding is present, and re
   expect(after).toMatchObject({ status: "failed", updatedAt: before.updatedAt, error: failure.error });
   expect(await count()).toBe(1);
 });
+
+it("tells a validation refusal apart from a missing binding, and an empty or blank brief never reaches the provider", async () => {
+  let calls = 0;
+  const counting = { ...env, AI: { run: async () => { calls++; throw new Error("provider call"); } } } as unknown as typeof env;
+  // Empty brief: a 400 validation refusal on either deployment, before any binding check, with no capability reason and no row.
+  for (const target of [counting, withoutAI]) {
+    const res = await call(target, "/api/breakdowns", json("POST", { projectId, brief: "", discipline: "stage" }));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { details?: { reason?: string; breakdownId?: string } };
+    expect(body.details?.reason).toBeUndefined();
+    expect(body.details?.breakdownId).toBeUndefined();
+  }
+  expect(await count()).toBe(0);
+  // Blank brief without a binding: the deployment refusal, still no row.
+  const blankNoBinding = await call(withoutAI, "/api/breakdowns", json("POST", { projectId, brief: "   \n\t ", discipline: "stage" }));
+  expect(blankNoBinding.status).toBe(503);
+  expect(((await blankNoBinding.json()) as { details: unknown }).details).toEqual({ capability: "analysis.breakdown", reason: "binding_missing" });
+  expect(await count()).toBe(0);
+  // Blank brief with a binding: the firm 422 structure refusal is recorded as a failed run, and its
+  // retry refuses the same way; the provider is never called for either.
+  const blank = await call(counting, "/api/breakdowns", json("POST", { projectId, brief: "   \n\t ", discipline: "stage" }));
+  expect(blank.status).toBe(422);
+  const refused = (await blank.json()) as { error: string; details: { breakdownId: string } };
+  expect(refused.error).toBe("Add a place and the objects or spatial details to break down");
+  const retry = await call(counting, `/api/breakdowns/${refused.details.breakdownId}/retry`, json("POST", {}));
+  expect(retry.status).toBe(422);
+  expect(((await (await call(counting, `/api/breakdowns/${refused.details.breakdownId}`)).json()) as { status: string }).status).toBe("failed");
+  expect(calls).toBe(0);
+  expect(await count()).toBe(1);
+});
