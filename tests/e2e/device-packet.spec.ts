@@ -104,6 +104,8 @@ for (const profile of PROFILES) {
             const result = await run;
             expect(result.ok, JSON.stringify(result.error ?? result.firstEditable)).toBe(true);
             expect((result.orbit as { performed: boolean }).performed, `the scripted drag reached the viewport: ${route} ${load} ${JSON.stringify(result.orbit)}`).toBe(true);
+            // The route is measured at the profile's own width, not the 980 px no-meta default.
+            expect(String(result.frameViewport).split('x')[0], 'measured frame width').toBe(String(profile.options?.viewport?.width));
             environment = result.environment as Record<string, unknown>;
             collected.push(result);
             wireRows.push({ route, load, sample, downBytes: await wire.read(), source: 'lan-proxy' });
@@ -193,6 +195,11 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   const sg = () => page.evaluate(() => (window as unknown as SG).SGDevice.results.length);
   await page.goto('/api/health'); await page.addScriptTag({ content: code });
   await page.evaluate(() => (window as unknown as SG).SGDevice.clear());
+  const STORE = 'scenographist.device-collector.results';
+  const appStorage = () => page.evaluate((k) => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key !== k)), STORE);
+  const sceneId = manifest.routes.venue.split('/').pop()!.split('?')[0];
+  const scene = async () => { expect((await page.request.post('/api/auth/login', { data: manifest.account })).ok()).toBe(true); const r = await page.request.get(`/api/scenes/${sceneId}`); expect(r.ok()).toBe(true); return r.text(); };
+  const sceneBefore = await scene();
   const opts = (load: string, sample: number) => ({ route: manifest.routes.venue, editable: manifest.editable.venue, label: 'venue', load, sample, orbitSeconds: 2, email: manifest.account.email, password: manifest.account.password });
 
   // 1. The operator presses Close frame mid-sample: the sample ends at once as interrupted, not after timeoutMs.
@@ -213,14 +220,20 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   expect(copy1.results).toHaveLength(2);
 
   // 3. The tab reloads (an OS discard, a mistaken refresh): pasting the collector again restores both results.
+  const appBefore = await appStorage();
   await page.reload(); await page.addScriptTag({ content: code });
   expect(await sg()).toBe(2);
+  expect(await appStorage(), 'restoring results leaves the app\'s own storage as it was').toEqual(appBefore);
   await expect(page.getByRole('status')).toContainText('Restored 2 result(s)');
   run = page.evaluate((o) => (window as unknown as SG).SGDevice.run(o), opts('warm', 1));
   await dragDuringOrbit(page, false, 2);
   expect((await run).ok).toBe(true);
   const copy2 = JSON.parse(await page.evaluate(() => (window as unknown as SG).SGDevice.copy()));
+  const appAfterRuns = await appStorage();
   await page.evaluate(() => (window as unknown as SG).SGDevice.clear());
+  expect(await page.evaluate((k) => localStorage.getItem(k), STORE)).toBeNull();
+  expect(await appStorage(), 'clear() removes only the collector key').toEqual(appAfterRuns);
+  expect(await scene(), 'measuring changes nothing in the scene').toBe(sceneBefore);
   await context.close();
 
   // 4. Join both copies into one record: overlapping results count once.

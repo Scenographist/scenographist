@@ -125,3 +125,53 @@ test('physical records state units, the device clock and both permission prompts
   const wrong = physical(); wrong.units.durations = 's';
   assert.ok(validate(wrong).errors.some((e) => /^units/.test(e)));
 });
+test('timestamps need a time and a zone, on the record and on each row', () => {
+  for (const bad of ['2026-12-10', '2026-12-10T09:00:00', 'yesterday']) {
+    const rec = physical(); rec.recordedAt = bad;
+    assert.ok(validate(rec).errors.some((e) => /^recordedAt must be an ISO date and time with a zone/.test(e)), bad);
+  }
+  const row = physical(); row.collected[0].recordedAt = '2026-12-10 09:00';
+  assert.ok(validate(row).errors.some((e) => /venue cold 1: recordedAt must be/.test(e)));
+  const offset = physical(); offset.recordedAt = '2026-12-10T10:00:00+01:00';
+  assert.deepEqual(validate(offset).errors, []);
+});
+test('a missing browser version is an error on a device and a warning on software', () => {
+  const dev = physical(); dev.device.browserVersion = '';
+  assert.ok(validate(dev).errors.includes('device.browserVersion is required for a physical device'));
+  const soft = physical(); soft.device.physical = false; delete soft.device.browserVersion;
+  assert.ok(validate(soft).warnings.some((w) => /^device.browserVersion is missing/.test(w)));
+});
+test('the device model is not a viewport, and a phone row measured at desktop width is refused', () => {
+  const rec = physical(); rec.device.model = '412x915';
+  assert.ok(validate(rec).errors.some((e) => /device.model "412x915" is a size/.test(e)));
+  const wide = physical(); wide.collected[0].environment.screen = '412x915'; wide.collected[0].frameViewport = '980x1995';
+  assert.ok(validate(wide).errors.some((e) => /venue cold 1: measured at 980 CSS px on a 412 px screen/.test(e)));
+  const right = physical(); right.collected[0].environment.screen = '412x915'; right.collected[0].frameViewport = '412x839';
+  assert.deepEqual(validate(right).errors, []);
+});
+test('a restarted sample is a new observation: join keeps both attempts by id', () => {
+  const rec = physical(); rec.collected.forEach((c, i) => { c.id = `obs-${i}`; });
+  const first = { ...rec.collected[0], id: 'obs-retry-a', ok: false, error: 'interrupted' };
+  const again = { ...rec.collected[0], id: 'obs-retry-b' }; // same route, load, sample and even the same second
+  const fresh = physical(); fresh.collected = rec.collected.slice(1);
+  assert.deepEqual(join(fresh, [{ results: [first, again, again] }]), { added: 2, skipped: 1 });
+  rec.collected.push(rec.collected[3]);
+  assert.ok(validate(rec).errors.some((e) => /observation obs-3 appears 2 times/.test(e)));
+});
+test('a wrong row is voided with a reason and the other rows stay untouched', () => {
+  const rec = physical();
+  const before = JSON.stringify(rec.collected.slice(1));
+  rec.collected[0].void = { reason: 'operator dragged before ORBIT NOW' };
+  const r = validate(rec);
+  assert.ok(r.errors.some((e) => /venue cold: 2 complete sample/.test(e)), 'a voided sample no longer counts');
+  assert.equal(r.rows.find((x) => x.voided).voided, 'operator dragged before ORBIT NOW');
+  assert.equal(JSON.stringify(rec.collected.slice(1)), before);
+  rec.collected.push({ ...rec.collected[0], void: undefined, id: 'obs-rerun', recordedAt: '2026-12-10T12:00:00Z' });
+  delete rec.collected.at(-1).void;
+  assert.deepEqual(validate(rec).errors, [], 'the re-run under the same number restores the count');
+  const wire = physical(); wire.wire[0].void = { reason: 'counter not reset before this sample' };
+  wire.wire.push({ ...wire.wire[0], void: undefined, downBytes: 2000 }); delete wire.wire.at(-1).void;
+  assert.deepEqual(validate(wire).errors, [], 'a voided wire reading and its replacement are not a duplicate');
+  const bare = physical(); bare.collected[0].void = true;
+  assert.ok(validate(bare).errors.some((e) => /void needs a reason/.test(e)));
+});

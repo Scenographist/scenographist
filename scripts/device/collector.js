@@ -31,6 +31,13 @@
   'use strict';
   if (window.SGDevice) { window.SGDevice.show(); return; }
   var VERSION = 'scenographist.device-collector/1';
+  // /api/health is JSON, so it has no viewport meta: a phone would lay it (and the measured
+  // frame, which fills it) out at the ~980 px desktop default instead of the device width.
+  // Add the app's own viewport meta first, so the frame gets the layout the app gets.
+  if (!document.querySelector('meta[name="viewport"]')) {
+    var vp = document.createElement('meta'); vp.name = 'viewport'; vp.content = 'width=device-width, initial-scale=1.0'; // as client/index.html
+    (document.head || document.documentElement).appendChild(vp);
+  }
   // Results are also kept in this origin's localStorage, so a reloaded or discarded
   // tab loses nothing: paste the collector again and it restores them. clear() empties both.
   var STORE = 'scenographist.device-collector.results';
@@ -39,6 +46,8 @@
   function save() { try { localStorage.setItem(STORE, JSON.stringify(results)); return true; } catch (e) { return false; } }
   var frame = null, panel = null, text = null, statusLine = null, bgState = null;
 
+  /** A new identity for every attempt, also over plain http where crypto.randomUUID is absent. */
+  function observationId() { return 'obs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
   function now(win) { return win.performance.now(); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   /** Stop a sample whose frame was closed or replaced (Close frame, a second run), instead of waiting out timeoutMs. */
@@ -94,7 +103,7 @@
     } catch (e) { /* reported as null */ }
     var c = navigator.connection || {};
     return {
-      userAgent: navigator.userAgent, viewport: innerWidth + 'x' + innerHeight, devicePixelRatio: devicePixelRatio,
+      userAgent: navigator.userAgent, viewport: innerWidth + 'x' + innerHeight, screen: screen.width + 'x' + screen.height, devicePixelRatio: devicePixelRatio,
       secureContext: !!window.isSecureContext, webgl: gl ? (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl') : null,
       timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } })(),
       utcOffsetMinutes: -new Date().getTimezoneOffset(),
@@ -241,7 +250,7 @@
     o = Object.assign({ load: 'cold', sample: 1, orbitSeconds: 10, largeAsset: false, minTriangles: 980000, timeoutMs: 600000 }, o);
     if (!o.route) throw new Error('route is required');
     ui();
-    var record = { kind: 'measurement', collector: VERSION, recordedAt: new Date().toISOString(), label: o.label || o.route, route: o.route, load: o.load, sample: o.sample, environment: environment(), session: null };
+    var record = { kind: 'measurement', collector: VERSION, id: observationId(), recordedAt: new Date().toISOString(), label: o.label || o.route, route: o.route, load: o.load, sample: o.sample, environment: environment(), session: null };
     try {
       record.session = await signIn(o);
       status('Loading ' + (o.label || o.route) + ' (' + o.load + ' #' + o.sample + ')…');
@@ -287,6 +296,7 @@
       record.peakJsHeapBytes = stopHeap();
       record.resourceTimingSettled = resourceTiming(win);
       var nav = win.performance.getEntriesByType('navigation')[0];
+      record.frameViewport = win.innerWidth + 'x' + win.innerHeight; // the layout the measured route actually had
       record.navigation = nav ? { domContentLoadedMs: round(nav.domContentLoadedEventEnd), loadMs: round(nav.loadEventEnd) } : null;
       record.ok = record.firstEditable.ms !== null && (!o.largeAsset || record.contentVisibleMs !== null);
       status((record.ok ? 'Done: ' : 'INCOMPLETE: ') + record.label + ' ' + o.load + ' #' + o.sample + ' first editable ' + record.firstEditable.ms + ' ms. Copy JSON when finished.');
@@ -317,7 +327,7 @@
     attach(win);
     // The collector's own document too: some lifecycle events reach only the top frame.
     ['visibilitychange', 'freeze', 'resume', 'pagehide', 'pageshow'].forEach(function (t) { document.addEventListener(t, function (e) { log('collector-' + t, { visibility: document.visibilityState, persisted: e.persisted === undefined ? null : e.persisted }); }, true); });
-    bgState = { o: o, win: win, t0: t0, events: events, record: { kind: 'background', collector: VERSION, recordedAt: new Date().toISOString(), route: o.route, environment: environment() } };
+    bgState = { o: o, win: win, t0: t0, events: events, record: { kind: 'background', collector: VERSION, id: observationId(), recordedAt: new Date().toISOString(), route: o.route, environment: environment() } };
     status('Background watch: select ' + (o.editable || 'the object') + ', edit x, background the browser, return, then press Finish background.');
     return bgState.record;
   }
