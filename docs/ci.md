@@ -123,3 +123,14 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
    "Dependency Graph" and "CodeQL" workflows, and no `dependabot.yml`. Their
    settings were not readable with this session's token; the owner can confirm
    them in Settings → Code security.
+
+## Observed on #324
+
+| Run | Route | Summed job-minutes | `ci-gate` |
+|---|---|---|---|
+| Before: PR #320 (one docs file), run 48532455502 | (none) | 44.95 | (none) |
+| Full route, run 48542409306 | full | 46.77 (new jobs: `changes` 0.13, `npm-audit` 0.30, `workflow-lint` 0.32, `ci-gate` 0.12) | pass |
+| Superseded by a newer push, run 48542270505 | full | 5.43 | fail, every cancelled job listed |
+
+The prose-route row comes from the run on the commit that added this section,
+which changes only this file.
