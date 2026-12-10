@@ -258,13 +258,25 @@ exportsApp.get("/api/exports/:id/files/*", async (c) => {
     new URL(c.req.url).pathname.replace(/^\/api\/exports\/[^/]+\/files\//, ""),
   );
   const file = await c.env.DB.prepare(
-    "SELECT r2_key FROM export_files WHERE package_id = ? AND path = ? AND status = 'succeeded'",
+    "SELECT r2_key, status, error FROM export_files WHERE package_id = ? AND path = ?",
   )
     .bind(pkg.id, path)
-    .first<{ r2_key: string }>();
-  if (!file) throw notFound("File not found");
+    .first<{ r2_key: string; status: string; error: string | null }>();
+  // Still 404 in every case (#140): the message says which file of which
+  // package, and why, so a copied link reopened later explains itself.
+  const of = `${path} in package ${pkg.id}`;
+  if (!file) throw notFound(`File not found: package ${pkg.id} has no file ${path}.`);
+  if (file.status !== "succeeded")
+    throw notFound(
+      file.status === "failed"
+        ? pkg.cancelled_at && file.error === CANCELLED_FILE
+          ? `File not found: ${of} was cancelled before it was written.`
+          : `File not found: ${of} could not be written${file.error ? ` (${file.error})` : ""}. Export again.`
+        : `File not found: ${of} is not written yet. Reload the package and try again.`,
+    );
   const object = await c.env.BUCKET.get(file.r2_key);
-  if (!object) throw notFound("File not found");
+  if (!object)
+    throw notFound(`File not found: ${of} was written, but the stored file is no longer available; the download link has expired. Export again.`);
   const headers = new Headers();
   headers.set("Content-Type", contentType(path));
   headers.set("Content-Disposition", `attachment; filename="${path.split("/").pop()}"`);

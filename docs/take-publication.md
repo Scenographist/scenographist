@@ -1,10 +1,10 @@
 # Frozen-take publication, v1 (#145)
 
 A one-way, versioned hand-off of a **take** (#10) to a receiving editor. It is
-an offline contract and a local mock receiver only. This change adds **no**
-route, connector, token kind, UI or editor add-on, and it does **not** satisfy
-#145's acceptance. That still needs a named editor and version, and readback
-evidence from it (see [Acceptance procedure](#real-editor-acceptance-procedure)).
+an offline contract and a local mock receiver only. It adds **no** route,
+connector, token kind, UI or editor add-on. #145's measurable acceptance
+(transforms and material assignments in the named editor and version) is
+recorded under [Acceptance](#acceptance-blender-531-local-file-drop-10-december).
 
 | Piece | Where |
 | --- | --- |
@@ -88,6 +88,22 @@ The placements are identical: the difference is a preview colour.
   overwrite the file and the ZIP. `worker/test/export-stored-bytes.test.ts`
   shows both the overwrite on the old code and the fix, and that the #145 seal
   over the surviving R2 bytes gives the stored digest.
+
+**Exporting the same take again gives the same publication.**
+`run_stored_publication.sh` exports take A a second time, after the live scene
+has changed and take B is frozen. That second export is a new package, but it
+has:
+- the same take id, number and revision;
+- the same four files and the same ZIP bytes;
+- the same sealed publication id and digest;
+- the same local receipt, with `target: null`.
+
+What exists today for a user:
+- **An API call only.** A take-scoped engine export is
+  `POST /api/scenes/:id/exports` with `options.takeId`. The Export dialog sends
+  no `takeId`, and the MCP server has no export or publish tool.
+- **Offline sealing.** Sealing, and the receipt above, happen offline in
+  `scripts/receiving/` (`publication-fixture.ts --stored`).
 
 **There is no publication publisher yet:**
 - no route;
@@ -280,24 +296,56 @@ returned **0 discrepancies** in each of three runs:
   - take A's sealed manifest with take B's retrieved files is refused with
     "does not match its listed size and SHA-256".
 
-This is receiver evidence only. It does not meet #145's acceptance.
+On 9 December this was receiver evidence only. The owner's decision below
+makes the same procedure #145's acceptance run.
 
-## Real-editor acceptance procedure
+## Acceptance: Blender 5.3.1, local file drop, 10 December
 
-This is open. Blender is approved as a *receiver* for #144/#148 only, and that
-does not extend to #145.
+**Owner decision (10 December):** "#145 screenshot: none; Blender local file
+drop accepted."
 
-**Owner inputs still needed** (the Blender evidence above is otherwise the
-procedure, already run):
+- **Editor:** Blender 5.3.1, `bpy` build `6dba84d904e6`, the #148 receiver.
+- **Method:** a local file drop. Blender's own glTF importer, with default
+  options, opens `files/engine/scene.glb` from disk. There is no add-on, no
+  editor MCP server and no upload.
+- **Screenshots:** none. The dated record and the comparison output are the
+  evidence.
 
-1. The editor and exact version, for example Blender 5.3.1 (the `bpy` wheel
-   CI already uses), or an Unreal version on a machine you provide.
-2. File drop or add-on. If an add-on, which one, and whether it may run an
-   editor MCP server. The default is a file drop with no editor MCP.
-3. Whether the readback screenshots may be public. They show only the
-   synthetic fixture, but #145 asks that private work stay out of the repo.
+Record: [`receiving/2026-12-10-publication-acceptance.json`](receiving/2026-12-10-publication-acceptance.json),
+run on `main` `4c5716a` after #278 merged:
 
-**Minimum procedure, once those are named:**
+| Run | Archive entry imported | Objects | Worst rotation | Worst scale | Materials |
+| --- | --- | --- | --- | --- | --- |
+| `frozen-take` | `<out>/frozen-take/files/engine/scene.glb`, same SHA-256 as on 9 December | 3, all nonuniform | 4.8e-6° | 8.3e-8 | 3/3 |
+| `variants` | `<out>/variants/files/engine/scene.glb`, same SHA-256 | 4, all nonuniform | 7.7e-6° | 7.2e-8 | 4/4 |
+| Stored take A | `engine/scene.glb` from `GET /api/exports/:id/archive`, equal to the ZIP entry | 3 | 3.6e-6° | 8.3e-8 | 3/3, 12/12 faces each |
+| Stored take B | the same route, after a material swap and a turn | 4 | 1.0e-5° | 8.3e-8 | 4/4, 12/12 faces each |
+
+The tolerances are 1 mm, 0.01° and 1e-4 scale. Every run reports 0
+discrepancies.
+
+**Negative controls, all caught.** In each run the self-test catches:
+- swapped materials;
+- a 2 mm move;
+- a 0.1° turn;
+- a missing node;
+- a flipped GLB byte.
+
+Other drops are refused:
+- with `files/materials.json` removed, the drop is refused before import;
+- take A's file list against take B's ZIP disagrees;
+- take A's manifest with take B's files is refused on size and SHA-256.
+
+Blender is the only **real receiver** evidence. The `pygltflib` readback and
+the mock receiver are **parser** evidence.
+
+**Not decided by this acceptance.** These stay with the owner:
+- the server-side publisher (route, stored manifest, `frozen-takes` receipt
+  row; see [above](#where-the-bytes-persist-and-retries));
+- setting a receipt's `target` (still `null`);
+- any add-on, other editor or other receiver.
+
+## Real-editor procedure (for another editor or version)
 
 1. Generate the drop and the offline baseline:
    `bash scripts/receiving/run_publication.sh out`. Every comparison must
@@ -324,6 +372,7 @@ procedure, already run):
    - the publication id and digest, and which runtime rendered them
      (`runtime.json`);
    - the comparison JSON;
-   - the screenshots, kept outside the public repo if the owner says so.
+   - screenshots only if the owner asks for them (none for Blender 5.3.1).
 
-   Only then may a receipt carry `target: { application, version }`.
+   A receipt's `target: { application, version }` still needs the
+   owner-gated publisher above.

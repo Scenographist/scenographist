@@ -19,6 +19,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { useSubmissionKey } from "@/components/review/submission-key";
 import {
   Viewport,
   type CameraPose,
@@ -196,13 +197,35 @@ function ReviewView({
   const displayed = comparison.value?.data ?? data;
   const [journeyId, setJourneyId] = useState<string | null>(() => reviewStops(data.scene)[0]?.id ?? null);
   const [focusVersion, setFocusVersion] = useState(0);
-  const selectJourney = useCallback((id: string) => { setJourneyId(id);setStop(-1);setFocusVersion(v => v + 1); }, []);
+  // #138: the last stop chosen that exists in the source take. A comparison can
+  // select a stop only the revised take has; the comment form keeps naming this
+  // one meanwhile, and leaving the comparison returns the walkthrough to it.
+  const sourceStopIds = useMemo(() => new Set(reviewStops(data.scene).map(s => s.id)), [data.scene]);
+  const [sourceJourney, setSourceJourney] = useState(journeyId);
+  const selectJourney = useCallback((id: string) => {
+    setJourneyId(id);if (sourceStopIds.has(id)) setSourceJourney(id);setStop(-1);setFocusVersion(v => v + 1);
+  }, [sourceStopIds]);
   const displayedStops = useMemo(() => reviewStops(displayed.scene), [displayed.scene]);
   const selectedJourney = displayedStops.find(s => s.id === journeyId);
-  const returnToSource = () => {
-    comparison.clear();setStop(-1);setFocusVersion(v => v + 1);
-    requestAnimationFrame(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-review-stop]')).find(button => button.dataset.reviewStop === journeyId)?.focus());
-  };
+  const focusStopOnReturn = useRef(false);
+  const returnToSource = () => { focusStopOnReturn.current = true;comparison.clear(); };
+  const comparing = !!comparison.value, wasComparing = useRef(false);
+  useEffect(() => {
+    const ended = wasComparing.current && !comparing;
+    wasComparing.current = comparing;
+    if (!ended) return;
+    // Return, cancel or an in-place revoke of the compared link all land here.
+    const back = journeyId && sourceStopIds.has(journeyId) ? journeyId : sourceJourney;
+    if (back !== journeyId) setJourneyId(back);
+    setStop(-1);setFocusVersion(v => v + 1);
+    const explicit = focusStopOnReturn.current;focusStopOnReturn.current = false;
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      // The return control has unmounted; otherwise leave focus where the reviewer put it.
+      if (!explicit && at && at !== document.body) return;
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[data-review-stop]')).find(button => button.dataset.reviewStop === back)?.focus();
+    });
+  }, [comparing]); // only when a comparison ends
   const canComment = data.link.access === "comment";
   const [name, setName] = useState(() => localStorage.getItem("reviewer-name") ?? "");
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -349,11 +372,16 @@ function ReviewView({
   ];
 
   const needName = !name.trim();
-  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }) {
+  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }, key?: string) {
     setError("");
     setFailedWrite(null);
     try {
-      return await call(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+      return await call(path, {
+        method: "POST",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        // #138: names this submission, so a Retry replays instead of duplicating.
+        headers: key ? { "Idempotency-Key": key } : undefined,
+      });
     } catch (e) {
       const message = (e as Failure).message;
       if ((e as Failure).status === 410) onRefused(e as Failure);
@@ -459,11 +487,12 @@ function ReviewView({
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
           onCancel={closeDraft}
-          onSubmit={async (body) => {
+          onSubmit={async (body, key) => {
             const res = await post(
               "/comments",
               { authorName: name.trim(), body, objectId: draft.objectId, anchor: draft.anchor },
               { threadId: "draft", kind: "pin" },
+              key,
             );
             setThreads(res.threads);
             closeDraft();
@@ -479,11 +508,11 @@ function ReviewView({
       {canComment && (
         <StopComment
           stops={journeyStops}
-          selectedId={journeyId}
+          selectedId={sourceJourney}
           onSelect={selectJourney}
           disabled={needName}
-          onPost={async (stopId, body) =>
-            setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" })).threads)
+          onPost={async (stopId, body, key) =>
+            setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" }, key)).threads)
           }
         />
       )}
@@ -534,8 +563,8 @@ function ReviewView({
                 pin={t.pinNumber}
                 disabled={needName}
                 failed={failed?.kind === "reply"}
-                onReply={async (body) =>
-                  setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" })).threads)
+                onReply={async (body, key) =>
+                  setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" }, key)).threads)
                 }
                 onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`, undefined, { threadId: t.id, kind: "resolve" })).threads)}
               />
@@ -681,12 +710,13 @@ function PinDraft({
   objectName: string;
   provenance?: "exact" | "visual only";
   disabled: boolean;
-  onSubmit: (body: string) => Promise<void>;
+  onSubmit: (body: string, key: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
+  const submission = useSubmissionKey();
   return (
     <form
       className="rounded border border-amber-500 p-2 space-y-2"
@@ -694,14 +724,15 @@ function PinDraft({
         e.preventDefault();
         setWorking(true);
         // The parent shows the error; the text stays for a retry.
-        setFailed(await onSubmit(body.trim()).then(() => false, () => true));
+        const text = body.trim();
+        setFailed(await onSubmit(text, submission.keyFor(text)).then(() => (submission.release(), false), () => true));
         setWorking(false);
       }}
     >
       <p className="text-sm flex items-center gap-2">
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
-      <Textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} aria-label="Comment on pinned object" placeholder="What should change?" />
+      <Textarea autoFocus value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled || !body.trim() || working}>
@@ -725,11 +756,12 @@ function ReplyBox({
   pin: number | null;
   disabled: boolean;
   failed: boolean;
-  onReply: (body: string) => Promise<void>;
+  onReply: (body: string, key: string) => Promise<void>;
   onResolve: () => Promise<void>;
 }) {
   const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
+  const submission = useSubmissionKey();
   return (
     <form
       aria-busy={working}
@@ -738,12 +770,13 @@ function ReplyBox({
         e.preventDefault();
         if (working || disabled || !body.trim()) return;
         setWorking(true);
-        try { await onReply(body.trim()); setBody(""); }
+        const text = body.trim();
+        try { await onReply(text, submission.keyFor(text)); submission.release(); setBody(""); }
         catch { /* The parent shows the error; preserve the draft for retry. */ }
         finally { setWorking(false); }
       }}
     >
-      <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
+      <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} />
       <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
         {failed ? "Retry" : "Reply"}
       </Button>

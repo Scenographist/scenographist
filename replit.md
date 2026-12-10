@@ -186,6 +186,7 @@ Creating a project checks the requested `chatType` against the subscription tier
 - `GET|PATCH /api/breakdowns/:id` — status/summary or edited rows/header
 - `POST /api/breakdowns/:id/confirm` — empty JSON body; one validated batch of exact boxes
 - `POST /api/breakdowns/:id/retry` — empty JSON body; runs a `failed` breakdown again with its stored brief (409 unless failed)
+- Without the AI binding, create and retry answer 503 with `details: {capability: "analysis.breakdown", reason: "binding_missing"}` before any run is stored or quoted
 - `GET /api/breakdowns/price?references=n` — credits, dollars, minutes and model from the #9 price table (1 credit; 2 when reference images are read)
 
 Breakdowns persist `working`, `draft`, `confirmed` or `failed`. The first model

@@ -50,7 +50,9 @@ A route reports the check it actually hit; `capability` is null where the route
 cannot name one provider (image layout with no host at all). Covered: Stripe
 prices, products, checkout, portal and webhook; Google and X sign-in; video,
 animate and video iteration; prompt generation; every job refused by the
-provider register or a missing adapter setting; image layout; split into parts.
+provider register or a missing adapter setting; image layout; split into parts;
+brief breakdown create and retry without the AI binding (`analysis.breakdown`,
+`binding_missing`), refused before a run is stored or quoted.
 
 ## What a response never carries
 
