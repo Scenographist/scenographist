@@ -15,6 +15,9 @@ export function newKey(): string {
  * text to the same target reuses the key, so a Retry after a lost
  * acknowledgement answers with the stored comment instead of a second one.
  * Editing the text or retargeting it is a new submission and gets a new key.
+ * Pass everything the Worker compares on a replay (author, target, text):
+ * a Retry under the same key with any of them changed is refused with 409,
+ * and every later Retry would be refused the same way.
  * Call `release` once the comment is acknowledged or the text is cleared, so a
  * deliberate repeat of the same words later is a new comment.
  */

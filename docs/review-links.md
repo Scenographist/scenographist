@@ -292,8 +292,13 @@ must not store a second copy. The owner chose this contract on 2026-12-10
 - **One key per intentional submission.** The form mints a random UUID when
   the reviewer submits and sends it as the `Idempotency-Key` request header
   (`client/src/components/review/submission-key.ts`). A Retry of the same text
-  to the same target reuses it. Editing the text, or explicitly retargeting
-  the unsent comment to another stop, is a new submission with a new key.
+  to the same target, under the same name, reuses it. Editing the text,
+  explicitly retargeting the unsent comment to another stop, changing
+  "Your name", or picking a new spot for an unsent pin is a new submission
+  with a new key. The key covers everything the Worker compares on a replay,
+  so the shipped page never sends the 409 case below. Renaming after a lost
+  acknowledgement therefore posts a second comment under the new name (the
+  first is already listed under the old one), rather than refusing every Retry.
   The key is released once the comment is acknowledged or the text is
   cleared, so a deliberate repeat of the same words is a second comment.
 - **After a lost acknowledgement** the form keeps its text and Retry. Retry
