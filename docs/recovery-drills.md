@@ -59,7 +59,7 @@ referenced object in the manifest comes back byte-identical**. The record's
 | --- | --- | --- |
 | `complete` | The known scene reopened, and every manifest object was restored with the same SHA-256. | 0 |
 | `incomplete` | The restore ran, but `affected` names each scene object (or job) whose object is `missing in source`, `not restored` or has `bytes differ`. The known scene may still reopen (`knownSceneReopened`). | 1 |
-| `failed` | The drill could not finish; the last step says why. | 1 |
+| `failed` | The drill could not finish, or an object could not be read for a reason other than "the specified key does not exist"; the last step says why. A failed read is never reported as a lost object. | 1 |
 | (usage) | An unsupported or remote flag was given; nothing was created. | 2 |
 
 The manifest maps each R2 key to the scene object or generation job that
@@ -87,17 +87,22 @@ the restore goes on and reports them. The local drill fills the endpoints with
 disposable local ids, one per binding; a staging operator fills the same shapes
 from the owner-approved resource map. Every drill ends by running the preflight
 again on its own restored target, which must be refused (`Repeat refused`).
-`--interrupt-after-d1` stops after the D1 import, as a lost session would, and
-shows the rerun refused as `interrupted_run`.
+`--interrupt-after-d1` stops after the D1 import, as a lost session would,
+shows the rerun on that target refused as `interrupted_run`, and then does what
+the refusal says: the preflight passes on a new empty target, which is restored,
+verified and reopened. The abandoned target is left for the owner to discard.
 
 `--skip-r2` is the negative control: restoring D1 alone must end `incomplete`,
 name the known scene's object as `not restored`, and fail the asset check (404).
 
 `--with-faults` is a local rehearsal of a damaged source. Before the export it
-adds a second object whose asset blob is then deleted, an orphan object under
-`models/` with no job row, and a scan upload that declares 1024 bytes, sends
-512 and drops the connection. It must end `incomplete` and name only the
-object with the lost blob; the interrupted upload must leave no stored object.
+adds a second object whose asset blob is then deleted, a healthy asset shared by
+two more objects, an orphan object under `models/` with no job row, and a scan
+upload that declares 1024 bytes, sends 512 and drops the connection. The
+manifest must hold three keys for the four referencing objects, the shared key
+once with both owners. The run must end `incomplete` and name only the object
+with the lost blob; both objects of the shared asset must reopen with its bytes;
+the interrupted upload must leave no stored object.
 
 The executable is **local-only**. It rejects `--remote`, `--env`, unknown or
 incomplete flags before creating state. `--help` performs no drill. Both Workers
@@ -179,24 +184,30 @@ Primary references checked 9 December 2026:
 [Wrangler R2 local object commands](https://developers.cloudflare.com/workers/wrangler/commands/r2/).
 CLI flags were also checked against installed Wrangler 4.171.1.
 
-## Restore rehearsal with a damaged source (S01, 9 December 2026)
+## Restore rehearsal with a damaged source (S01, 9–10 December 2026)
 
 **This is a local rehearsal, not the required staging restore.** It shows what an
-operator will see; the separate staging restore under "Exact outstanding dependencies" is still owed.
+operator will see; the separate staging restore under "Exact outstanding
+dependencies" and the [staging handoff](staging-restore-handoff.md) are still owed.
 
-Records, all at commit `51f5766c20fa6029fd7e63e0e0f73d76eed86b3f`, disposable local state and synthetic data:
+Records, all at commit `COMMIT`, disposable local state and synthetic data:
 
 | Run | Command | Status, exit | What the operator sees |
 | --- | --- | --- | --- |
-| [Clean source](evidence/recovery-drills/2026-12-09-s01-rehearsal-complete.json) | `restore-local.ts --record …` | `complete`, 0 | Every referenced object restored with matching SHA-256; known scene reopened. |
-| [Damaged source](evidence/recovery-drills/2026-12-09-s01-rehearsal-withfaults.json) | `restore-local.ts --with-faults --record …` | `incomplete`, 1 | `affected` names the scene and the object whose blob is `missing in source`; the known scene still reopens with its asset; 1 orphan counted and not restored; the interrupted upload stored nothing. |
-| [Negative control](evidence/recovery-drills/2026-12-09-s01-rehearsal-skipr2.json) | `restore-local.ts --skip-r2 --record …` | `incomplete`, 1 | The known scene's object is `not restored`; the asset check fails (404). |
-| [Interrupted run](evidence/recovery-drills/2026-12-09-s01-rehearsal-interruptafterd1.json) | `restore-local.ts --interrupt-after-d1 --record …` | `refused`, 3 | The journal shows the run started; rerunning on the same target is refused (`interrupted_run`, `target_not_empty`): restore into a new empty target. |
+| [Combined](evidence/recovery-drills/2026-12-10-s01-rehearsal-combined.json) | `restore-local.ts --with-faults --interrupt-after-d1 --record …` | `incomplete`, 1 | Manifest: 3 keys for 4 objects, the shared asset once with 2 owners. Preflight passes with `objects_missing_in_source`; interrupted after D1; rerun refused (`interrupted_run`, `target_not_empty`); a new empty target passes and is restored; only the lost-asset object is `affected` (`missing in source`); the known scene and both shared-asset objects reopen with matching bytes; repeat refused. |
+| [Clean source](evidence/recovery-drills/2026-12-10-s01-rehearsal-complete.json) | `restore-local.ts --record …` | `complete`, 0 | Every referenced object restored with matching SHA-256; known scene reopened; repeat refused. |
+| [Damaged source](evidence/recovery-drills/2026-12-10-s01-rehearsal-withfaults.json) | `restore-local.ts --with-faults --record …` | `incomplete`, 1 | As the combined run, without the interruption. |
+| [Interrupted run](evidence/recovery-drills/2026-12-10-s01-rehearsal-interruptafterd1.json) | `restore-local.ts --interrupt-after-d1 --record …` | `complete`, 0 | Rerun on the interrupted target refused; resumed into a new target, which completes. |
+| [Negative control](evidence/recovery-drills/2026-12-10-s01-rehearsal-skipr2.json) | `restore-local.ts --skip-r2 --record …` | `incomplete`, 1 | The known scene's object is `not restored`; the asset check fails (404). |
 
-In each of the first three runs the preflight passed (the damaged source with an
-`objects_missing_in_source` warning), and running it again on the restored
-target was refused (`repeated_run`, `target_not_empty`).
+Gaps found by these rehearsals, fixed in the verifier:
 
-Before this change the damaged-source run stopped at the manifest step with
-`Drill aborted: wrangler r2 object failed` and named no scene or object, and a
-restore missing any object other than the known asset still reported PASSED.
+- Before 9 December the damaged-source run stopped at the manifest step with
+  `Drill aborted: wrangler r2 object failed` and named no scene or object, and a
+  restore missing any object other than the known asset still reported PASSED.
+- On 10 December the combined run reported the healthy shared asset as `not
+  restored` on both its objects, while the same restored Worker served it with
+  matching bytes. The read had failed with `EISDIR`: a scratch file name collided
+  with an environment folder, and any failed read was counted as a lost object.
+  Reads now tell R2's "the specified key does not exist" apart from every other
+  failure (which ends the drill `failed`), and scratch files have their own folders.
