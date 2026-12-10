@@ -48,13 +48,18 @@ jobs:
           name: khronos-validation
           path: test-results/export-validation/*report.json
           retention-days: 7
-  studio-e2e:
+  studio-e2e-shard:
     runs-on: ubuntu-latest
-    # The 123-case suite exhausted 15 minutes with 76 cases completed and no
-    # assertion failure; one passing Draco/Basis case took 2.5 minutes.
-    # Include install/build time and software-renderer variance in this budget.
-    # Keep all per-test timeouts and assertions unchanged.
+    # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
+    # 25-minute budget on main, so it runs as two Playwright shards in
+    # parallel. Each shard has a 35-minute budget (owner-approved headroom for
+    # install/build time and software-renderer variance), one worker and every
+    # per-test timeout and assertion unchanged.
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,16 +68,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
         if: always()
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: studio-e2e-results
+          name: studio-e2e-results-${{ matrix.shard }}
           # Raw JSON can embed base64 images; publish scalar diagnostics only.
           path: test-results/public-summary.json
           retention-days: 7
+
+  # Keeps the existing `studio-e2e` check name: passes only when both shards pass.
+  studio-e2e:
+    runs-on: ubuntu-latest
+    needs: studio-e2e-shard
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.studio-e2e-shard.result }}" = success
 
   cad-readback:
     runs-on: ubuntu-latest
