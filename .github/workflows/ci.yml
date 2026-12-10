@@ -60,6 +60,15 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
+    # Playwright splits by test count and puts the heavy default-worker files
+    # first, so an even split left shard 1 at 17.6-20.3 min and shard 2 at
+    # 11.3-13.0 min. 40:60 moves the boundary only; replaying six measured
+    # runs puts the slower shard at 13.8-16.4 min. Each shard first proves the
+    # split is an exact partition of Playwright's discovery with unchanged
+    # per-test timeouts and skips; an ignored weight warns and falls back to
+    # Playwright's even split.
+    env:
+      PWTEST_SHARD_WEIGHTS: '40:60'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,12 +76,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --test scripts/e2e-shards.test.mjs && node scripts/e2e-shards.mjs 2
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
-      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --summary "studio-e2e ${{ matrix.shard }}/2"
         if: always()
+      # Scalar counts and durations only, kept on success too for baselines.
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: studio-e2e-results-${{ matrix.shard }}
           # Raw JSON can embed base64 images; publish scalar diagnostics only.
