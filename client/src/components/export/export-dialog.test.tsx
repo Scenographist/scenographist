@@ -430,6 +430,26 @@ it("names expired files instead of starting a ZIP that would be cut short, and d
   }
 });
 
+it("does not offer a per-file link that readiness found expired, and keeps the other files linked (#140)", async () => {
+  setup((url) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    if (url.endsWith("/readiness")) return Response.json(readinessOf("package-1", ["stage/a.dxf", "stage/b.csv"], ["stage/b.csv"]));
+    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "succeeded")] });
+  });
+  fireEvent.click(screen.getByTestId("pack-stage"));
+  await screen.findByTestId("export-file-tree");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  await screen.findByTestId("readiness");
+  // The status list says succeeded for both; readiness knows b's stored file has gone.
+  await waitFor(() => expect(screen.queryByRole("link", { name: "stage/b.csv" })).toBeNull());
+  expect(screen.getByRole("link", { name: "stage/a.dxf" }).getAttribute("href")).toBe("/api/exports/package-1/files/stage/a.dxf");
+  const row = screen.getByText("stage/b.csv", { selector: "li > span" }).closest("li")!;
+  expect(row.getAttribute("data-state")).toBe("expired");
+  expect(row.textContent).toContain("link expired");
+  expect(row.textContent).not.toContain("succeeded");
+});
+
 /** Steps the dialog to a succeeded package and returns once its readiness panel shows. */
 async function toPackage() {
   fireEvent.click(screen.getByTestId("pack-stage"));
