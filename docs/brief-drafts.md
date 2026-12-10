@@ -145,6 +145,13 @@ sign-off of those frames, and the checklist doesn't stand in for them.
 | conflict (no frame ID) | `saveBriefDraft` → `conflict` with `current` | Keep the user's unsaved text and show the other tab's draft; never auto-overwrite | e2e stale tab |
 | uncertain save | `saveBriefDraft` → `uncertain` with `mutationId` | Retry with the **same** `mutationId` and `baseVersion` | e2e lost acknowledgement |
 | missing reference | reference `status: "missing"` | Show the reference as missing with a re-upload action; don't drop it silently | worker test |
+| discarded (no frame ID) | `discardBriefDraft` → `true`; `GET` → 404 | Treat as `empty`; a fresh save uses `baseVersion: 0` and keeps the returned `version` (it continues past the discarded one) | worker lifecycle + e2e lifecycle |
+| stale after discard (no frame ID) | `saveBriefDraft` → `conflict` with `current` (the fresh draft, or `null`) | As conflict: keep the user's text, show the current draft, never auto-overwrite | worker lifecycle + e2e lifecycle |
+
+**Sign-off status (main `1d0bc38`, #149 open):** no First project state is
+signed. S08's private boards exist, but owner sign-off is pending, so every row
+above is backend contract and evidence only. The UI for all of them is
+design-blocked, the two rows without a frame ID included.
 
 Still unverified for #134: the keyboard-only flow through these states. It
 extends `tests/e2e/keyboard-brief-to-review.spec.ts` once the UI exists.
