@@ -219,3 +219,22 @@ test('moving keyboard focus mid-outline does not cancel the pointer: one commit,
   expect(volumes(await saved(context, scene))).toContainEqual({ x: -4.5, z: -3.5, w: 3, d: 3 });
   void second;
 });
+
+test('the ops log (History) gains nothing for a cancelled outline and one add for a completed one', async ({ page, context }) => {
+  const scene = await create(context);
+  await open(page, scene);
+  const log = async () => (await (await context.request.get(`/api/scenes/${scene.id}/ops?since=0`)).json()) as { revision: number; ops: { type: string; object?: { kind: string } }[] }[];
+  const start = await log();
+  await outline(page, -6, -5, -3, -2);
+  await planView(page).locator('canvas').first().evaluate((canvas) => {
+    canvas.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true, pointerType: 'mouse' }));
+  });
+  await page.evaluate(() => window.addEventListener('pointerup', (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  expect(await log()).toEqual(start);
+  await drawOnce(page, context, scene);
+  const end = await log();
+  expect(end.length).toBe(start.length + 1);
+  expect(end.at(-1)!.ops.map((op) => [op.type, op.object?.kind])).toEqual([['add', 'volume']]);
+});
