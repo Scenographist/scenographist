@@ -148,7 +148,7 @@ The exit status decides what happens next:
 | --- | --- |
 | 0 | The restore may start. |
 | 3 | Refused. Do not write. Act on the code below. |
-| 2 | Usage error: a missing flag or a placeholder intent value. |
+| 2 | Usage error: a missing flag, a placeholder intent value, or an intent, manifest or export file that is missing or is not JSON. Nothing was checked; fix the input and run again. |
 
 | Code | Operator action |
 | --- | --- |
@@ -160,6 +160,12 @@ The exit status decides what happens next:
 | `repeated_run` | Already restored. Go to step 4's verification instead. |
 | `unknown_target_state` | The journal is unreadable or has an unknown phase, or a count is missing. Observe again read-only; if still unknown, use a new empty destination. An unobserved target is never treated as empty. |
 | `objects_missing_in_source` (warning) | Go on. The run must end `incomplete` and name those objects. |
+
+Missing is not the same as mismatched:
+
+- **Missing in the source.** An object the source no longer held when the backup was taken is recorded with `sha256: null`. It is a warning here and is reported `missing in source` after the restore.
+- **Mismatched.** A manifest taken from another source, or with another export, is an error (`manifest_source_mismatch`, `export_mismatch`). An object whose restored bytes differ is reported `bytes differ`.
+- **Not observed.** An observation of the destination that the operator did not make, or cannot read, is `unknown_target_state`. A missing input file is exit 2.
 
 ## 4. Restore, verify, reopen
 
