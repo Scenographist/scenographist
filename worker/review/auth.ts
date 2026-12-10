@@ -44,13 +44,31 @@ export async function findLinkByToken(db: D1Database, token: string) {
     .first<ReviewLinkRow>();
 }
 
+/**
+ * A browser reports a refused WebSocket handshake only as close code 1006, the
+ * same as a dropped connection, so a page would keep reconnecting to a link
+ * that is gone. Refuse a live-socket upgrade with the close code an open socket
+ * gets when its link is revoked (4403), carrying the same message.
+ */
+function refusedSocket(reason: string) {
+  const pair = new WebSocketPair();
+  pair[1].accept();
+  pair[1].close(4403, reason);
+  return new Response(null, { status: 101, webSocket: pair[0] });
+}
+
 export const reviewLinkAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const segments = new URL(c.req.url).pathname.split("/");
   // ["", "api", "review", token, ...rest]
   const token = decodeURIComponent(segments[3] ?? "");
   const link = await findLinkByToken(c.env.DB, token);
+  const state = link ? linkState(link) : null;
+  const upgrade = segments[4] === "live" && segments.length === 5 && c.req.header("Upgrade")?.toLowerCase() === "websocket";
+  if (upgrade && state !== "active")
+    return refusedSocket(
+      state === "revoked" ? "This review link has been revoked" : state === "expired" ? "This review link has expired" : "Review link not found",
+    );
   if (!link) throw notFound("Review link not found");
-  const state = linkState(link);
   if (state === "revoked") throw new ApiError(410, "This review link has been revoked", { state });
   if (state === "expired") throw new ApiError(410, "This review link has expired", { state });
   const isUnlock = segments[4] === "unlock" && segments.length === 5 && c.req.method === "POST";

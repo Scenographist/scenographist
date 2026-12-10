@@ -38,7 +38,7 @@ return 410; none returns scene data or assets.
 | `POST comments/:id/resolve` | RL_REVIEW_STRICT | Resolve a thread (keeps the first resolve time). Comment links only. |
 | `POST comments/:id/reopen` | RL_REVIEW_STRICT | Reopen a resolved thread (clears `resolvedAt`; a later resolve stamps a new time) and broadcasts the threads to live viewers like resolve. Comment links only (403 on view links); an unknown token, another link's thread or a reply id is 404. Reopening a thread that is already open answers 200 and broadcasts again (idempotent); a revoked or expired link is refused by the review middleware first (410). |
 | `POST decision` | RL_REVIEW | `{decision: approved\|changes_requested, note, reviewerName}`; a request for changes without a non-empty note is 400. Comment links only. |
-| `GET live` | RL_REVIEW | Reviewer WebSocket (`?name=`, `?grant=`). |
+| `GET live` | RL_REVIEW | Reviewer WebSocket (`?name=`, `?grant=`). An upgrade on a revoked, expired or unknown link is accepted and closed at once with 4403 and the refusal message, because browsers report a refused handshake only as 1006, like a dropped connection, and the page would keep reconnecting. A plain request is still 410 or 404. |
 
 Review requests never spend RL_DEFAULT. The review limiters key by link id plus
 `cf-connecting-ip`, so reviewers behind one address share a link's budget but not
