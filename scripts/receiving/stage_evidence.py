@@ -98,9 +98,12 @@ def stage(src: Path, dst: Path) -> int:
         if key == "blenderdmx":
             receivers[key] = record.get("receiver")
         else:  # check_blender.py: one row per tool, version and file
-            receivers[key] = sorted(
-                {(r.get("tool"), r.get("version"), r.get("build")) for r in record.get("rows", [])}
-            )
+            seen = {}
+            for r in record.get("rows", []) if isinstance(record.get("rows"), list) else []:
+                if isinstance(r, dict):
+                    row = {k: r.get(k) for k in ("tool", "version", "build")}
+                    seen[json.dumps(row, sort_keys=True)] = row
+            receivers[key] = [seen[k] for k in sorted(seen)]
     manifest = {
         "contract": "scenographist.receiving-evidence/v1",
         "allow": ALLOW,
