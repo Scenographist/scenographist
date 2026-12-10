@@ -3,14 +3,19 @@
     python scripts/receiving/stored_drop.py <stored-drop.json> <out dir>
 
 <stored-drop.json> is what worker/receiver/stored-drop.drop.ts writes: two
-frozen takes (a, b), each with the file list GET /api/exports/:id returned and
-the ZIP GET /api/exports/:id/archive returned (base64). For each take it:
+frozen takes (a, b) and take a exported again ("again"), each with the file
+list GET /api/exports/:id returned, each file from its own download link, and
+the ZIP GET /api/exports/:id/archive returned (base64). For each it:
 
   - reads the ZIP with Python's zipfile, and checks that its entries are exactly
-    the listed files with the listed sizes, all succeeded (the package identity);
+    the listed files with the listed sizes, all succeeded (the package identity),
+    and that each file's own download serves the same bytes;
   - writes the entries to <out>/<take>/archive/ unchanged, for
     publication-fixture.ts --stored to seal;
   - writes <out>/<take>-fixture.json (take and snapshot) for check_publication.py.
+
+Take a exported again must name the same take, be a new package and hold the
+same files byte for byte.
 
 Negative control: take a's file list against take b's ZIP must disagree.
 Take b adds a riser and swaps two materials, so at least one size differs.
@@ -55,12 +60,17 @@ def main() -> int:
     drop = json.loads(source.read_text())
     fails: list[str] = []
     unpacked = {}
-    for key in ("a", "b"):
+    for key in ("a", "b", "again"):
         t = drop[key]
         files = entries(t["archive"])
         unpacked[key] = files
         for d in disagreements(t["package"], files):
             fails.append(f"take {key}: {d}")
+        # Each file's own download link must serve the ZIP entry's bytes.
+        downloads = {p: base64.b64decode(b) for p, b in t["downloads"].items()}
+        if downloads != files:
+            fails.append(f"take {key}: per-file downloads differ from the ZIP: "
+                         f"{sorted(p for p in set(files) | set(downloads) if files.get(p) != downloads.get(p))}")
         for path, data in files.items():
             p = out / key / "archive" / path
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -73,7 +83,18 @@ def main() -> int:
             "snapshot": t["snapshot"],
             "liveAfterFreeze": {"revision": t["take"]["sceneRevision"], "objectPatches": {}, "addedObjectId": "none"},
         }, indent=1) + "\n")
-        print(f"take {key}: {len(files)} ZIP entries match the package's file list" if not fails else f"take {key}: see failures")
+        print(f"take {key}: {len(files)} ZIP entries match the package's file list and each file's download" if not fails else f"take {key}: see failures")
+    # Take A exported again after the live edits: same take, same files, byte for byte.
+    if drop["again"]["take"] != drop["a"]["take"]:
+        fails.append("take a exported again names a different take")
+    if drop["again"]["packageId"] == drop["a"]["packageId"]:
+        fails.append("take a exported again reused the first package")
+    differ = sorted(set(unpacked["a"]) ^ set(unpacked["again"])) + sorted(
+        p for p in unpacked["a"] if p in unpacked["again"] and unpacked["a"][p] != unpacked["again"][p])
+    if differ:
+        fails.append(f"take a exported again differs from the first export: {differ}")
+    else:
+        print(f"take a exported again (new package): same take, {len(unpacked['a'])} identical files")
     crossed = disagreements(drop["a"]["package"], unpacked["b"])
     if crossed:
         print(f"negative control: take a's file list against take b's ZIP disagrees ({len(crossed)}), e.g. {crossed[0]}")

@@ -31,7 +31,18 @@ validity alone.
 
 `bash scripts/receiving/run.sh <export-fixtures> <out>` runs all of this. The
 CI job `receiving-blender` runs it on `ubuntu-24.04` and uploads the readbacks
-and `record.json`.
+and `record.json`. The artifact holds only evidence:
+- run.sh's readbacks and `record.json`;
+- BlenderDMX's MVR inputs, readbacks, per-rig logs and `blenderdmx.json`;
+- a `manifest.json` with each file's size and SHA-256, and the add-on's tag,
+  commit and archive hash.
+
+The BlenderDMX clone, add-on archive and Blender user directory stay on the
+runner, because they are rebuilt from the pinned commit. The job checks the
+staged files against the manifest before upload, and the follow-on job
+`receiving-blender-artifact` reads the
+artifact back and checks it against the manifest:
+`python scripts/receiving/stage_evidence.py verify <unzipped artifact>`.
 
 The scene contains the #140 three-object fixture:
 
@@ -222,9 +233,125 @@ named version, like every receiver.
 7. Commit a new dated record under `docs/receiving/` and a row under **Records**, never in this file-validity section.
 
 For STEP, the build-sheet files are piece-local templates, not the contract
-scene, so they are not part of this fixture. Their OpenCascade evidence is in
-`docs/s08-export-validation.md`. A STEP receiver, for example FreeCAD, needs
-the same approval and a named version.
+scene, so they are not part of this fixture. They are covered in the next section.
+
+**Conditions still open for a real IFC row, as of 10 December.** A recheck
+after #287 found no further entity, stage or proxy gap in the contract IFC. All
+of the following are still needed:
+1. The owner approves an IFC receiver and names its version (Bonsai, or a
+   licensed Revit, Archicad or Vectorworks held by the owner).
+2. The receiver reads the exact file named above, by its SHA-256.
+3. The receiver's readback goes through steps 4 to 6 of the procedure above.
+
+A frozen take's IFC retrieved through the stored archive route has not been
+read. That route belongs to S02.
+
+### 2026-12-10: STEP build-sheet templates, OpenCascade 7.9.3.1.1 ([`receiving/2026-12-10-step-templates.json`](receiving/2026-12-10-step-templates.json))
+
+**Parser/kernel validity only. Not a receiver record.** No STEP receiver is
+approved or installed: FreeCAD is not installed, and no approved Blender build
+was run on STEP.
+
+**Why.** The existing `cad-readback` job (`scripts/check-cad-step.py`) reads
+STEP that `scripts/export-validation/templates.ts` writes by calling the
+template and writer directly. It checks whole-file volume, overall size and
+bounds, and its dimension control changes only the expectation. It did not
+cover:
+- the bytes the build-sheet route serves for a scene object;
+- per-part identity (the named solids);
+- a changed dimension in real output.
+
+**Source.** `worker/receiver/buildsheet-step.step-drop.ts` runs in the local
+workers pool with `vitest.step-receiver.config.ts`. That config is separate
+from the publication drops, so S06's `publication-readback` job is unchanged.
+- It adds a platform, a stair with landing and a stepped platform to a
+  synthetic scene. Their sizes and params are the authored
+  `template-cases.json` cases. The platform is yawed 30° and the stair −90°.
+- It adds a generated (visual-only) platform and a plain box.
+- It freezes take A and downloads `GET …/build-sheet.step` and the sheet JSON
+  for each object.
+- It then resizes the platform to 2.5 m wide and the stair to 3.3 m deep,
+  freezes take B, and downloads again.
+
+The build sheet reads the **live** scene. A take only names itself in the
+STEP header; the sheet does not read the take's snapshot.
+
+**Method** (`bash scripts/receiving/run_step_templates.sh <out> --expect docs/receiving/2026-12-10-step-templates.json`,
+using the `cad-validate-requirements.txt` environment):
+- **Expectation.** Each part is authored from the object's size and params,
+  in piece-local millimetres:
+  - X is across the width, centred.
+  - Y runs from the front (0) to the back.
+  - Z is up from 0.
+  - Platform: "Deck" on top, "Frame" below.
+  - Stair and stepped platform: "Step i" spans Y [(i−1)·tread, i·tread] and Z [0, i·rise]; then "Top deck".
+- **Stage 1, sheet.** The route's JSON primitives are compared with the authored parts.
+- **Stage 2, STEP.** OpenCascade reads the declared unit. For every
+  `MANIFOLD_SOLID_BREP` it reads the name, valid B-rep, 6 faces, bounds and
+  signed volume, and compares them with the authored part of the same name to
+  0.001 mm.
+- **Byte reuse.** The route's DATA section is compared byte for byte with the
+  existing `cad-readback` fixture's.
+
+| Piece (scene pose) | Parts read back, in order | Units | Sheet | STEP | Receiver |
+| --- | --- | --- | --- | --- | --- |
+| platform 2.4 × 1.2 × 0.4 m (yaw 30°) | Deck 2400 × 1200 × 100 at Z 300–400; Frame 2400 × 1200 × 300 | millimetre | ok | ok | not run |
+| stair 1.2 × 3 × 1.2 m (yaw −90°) | Step 1–6, 300 mm treads, Z 200…1200 rising toward +Y; Top deck Y 1800–3000 | millimetre | ok | ok | not run |
+| stepped platform 2 × 2 × 1 m | Step 1–3, 400 mm treads, Z 200…600; Top deck Y 1200–2000, full height | millimetre | ok | ok | not run |
+
+- **Orientation.** The output is piece-local. The scene's yaw and position are
+  not in the file, so the front of every piece is at Y = 0 and its steps rise
+  toward +Y.
+- **Byte reuse.** All three route DATA sections are byte-identical to
+  `platform.step`, `stair-landing.step` and `stepped-landing.step` from
+  `templates.ts`. So the existing `cad-readback` result applies to the route's
+  bytes too. Only the header differs: it carries the take, the unchecked
+  dimensions and the time.
+- **Not served.** The generated platform's sheet is `blocked`, with STEP 409
+  ("visual only… A workshop cannot build from it"). The box is `unavailable`,
+  with STEP 409. No STEP bytes are returned for either.
+
+**Negative controls (all caught)**
+
+| Control | Kind | Caught at |
+| --- | --- | --- |
+| Take B platform (2.5 m wide) against take A's parts | changed dimension, real route output | sheet, then STEP: Deck and Frame 2500 not 2400 mm, and their volumes |
+| Take B stair (3.3 m deep) against take A's parts | changed dimension, real route output | sheet, then STEP: Top deck Y 1800–3300 not 1800–3000 |
+| Take B stepped platform (unchanged), and take B against its own scene | real output | passes, as it should |
+| Expectation in metres; expectation with Y and Z unswapped | expectation | sheet, all three pieces |
+| `SI_UNIT(.CENTI.,.METRE.)` | file mutation | STEP: declared unit and 10× bounds |
+| `Step 2` renamed `Step 9` | file mutation | STEP: part identity (stair and stepped) |
+| Step 2's top raised 1 mm | file mutation | STEP: Step 2 Z 0–401 and its volume |
+
+`--expect` fails if the first difference, the DATA SHA-256 or a part name
+changes. Dropping one part from a copy of the record is caught.
+
+### Checklist for a STEP receiver (once approved): FreeCAD
+
+FreeCAD is the named candidate. It is open source (LGPL), it opens STEP
+headless through `FreeCADCmd`, and it involves no licence acceptance or paid
+use. It reads STEP through OpenCascade, the same kernel as above, so it adds
+the application layer, not an independent kernel. That layer is its document
+objects, labels, unit preferences and placement.
+
+**Minimal owner approval.**
+- Approve FreeCAD as the #148 STEP receiver.
+- Name the version, for example a specific 1.0.x release.
+- Name the install source: the official AppImage, or the Ubuntu package.
+
+**Then:**
+1. `bash scripts/receiving/run_step_templates.sh <out> --expect docs/receiving/2026-12-10-step-templates.json`. Exit 0 confirms the bytes. Each piece's STEP is in `<out>/buildsheet-step.json` (`takes.A.<piece>.step`). Write each piece to `<out>/<piece>.step`, and record its DATA SHA-256 against the record above.
+2. Record `FreeCADCmd --version`, the build, and the OpenCascade version FreeCAD reports.
+3. For each piece, run `FreeCADCmd` with a script that:
+   - does `import FreeCAD, Import`, then `doc = FreeCAD.newDocument()`, then `Import.insert("<piece>.step", doc.Name)` with default import preferences, and records those preferences;
+   - dumps, for each object in `doc.Objects` that has a `Shape`: `Label`, `TypeId`, `Shape.BoundBox` (mm), `Shape.Volume`, the number of `Shape.Solids` and `Placement`, plus the document's unit schema.
+4. Compare with the authored parts in `check_step_templates.py` (`authored_parts()`) to 0.001 mm. Record per part:
+   - whether FreeCAD kept the part as a separate object;
+   - whether its label equals the solid name (`Deck`, `Step 2`, `Top deck` and so on);
+   - whether a mm unit and Z up were applied without rescaling;
+   - and the first stage that differs: sheet, STEP or receiver.
+5. Repeat with take B's files. The resized platform and stair must fail against take A's parts. The three file mutations above must also fail when FreeCAD opens them.
+6. Commit a new dated record under `docs/receiving/` and a row under **Records**.
 
 ## Tools not yet recorded
 
@@ -235,6 +362,7 @@ the same approval and a named version.
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
 | Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Not run. Bonsai is open source and a candidate, subject to the same approval. Parser-level file validity for the contract scene and a receiver procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
+| FreeCAD | STEP (build sheet) | Not installed or approved. OpenCascade per-part evidence and a checklist are under "File validity only". |
 | Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |
 
 A row is added only after a named version of the application has been run.

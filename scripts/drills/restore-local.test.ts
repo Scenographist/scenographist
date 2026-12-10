@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyRestore, parseRestoreArgs, referencedKeys } from "./restore-local";
+import { classifyRestore, parseRestoreArgs, r2KeyAbsent, referencedKeys } from "./restore-local";
 
 test("--with-faults is a local option and cannot be repeated", () => {
   assert.equal(parseRestoreArgs(["--with-faults"]).withFaults, true);
@@ -31,4 +31,10 @@ test("restore classification: complete only when every object is byte-identical"
     ["job K", "bytes differ"],
   ]);
   assert.deepEqual(classifyRestore(manifest.slice(0, 1), new Map([["k1", "aa"]])), []);
+});
+
+test("only R2's own 'key does not exist' answer counts as an absent object", () => {
+  assert.equal(r2KeyAbsent("Downloading \"users/x\" from \"b\".\n\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m The specified key does not exist.\n"), true);
+  assert.equal(r2KeyAbsent("[Error: EISDIR: illegal operation on a directory, open '/tmp/x/restored-2']"), false);
+  assert.equal(r2KeyAbsent("wrangler: command failed, connection refused"), false);
 });

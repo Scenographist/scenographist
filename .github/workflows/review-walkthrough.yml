@@ -1,26 +1,56 @@
 name: Review walkthrough
+# The focused review lane (#138, #19): anonymous review links, take comparison,
+# stop comments, retries, reopen, revocation and expiry, against the local
+# Worker, D1 and Durable Objects. No external service is called.
+#
+# The pull_request and push path lists are identical. They name every spec the
+# job runs, the local files those specs import, the browser harness, and the
+# review code under test. scripts/review-walkthrough-lane.test.mjs fails the
+# job if the run command and the path lists drift apart.
 on:
   pull_request:
     paths:
       - '.github/workflows/review-walkthrough.yml'
+      - 'scripts/review-walkthrough-lane.test.mjs'
       - 'client/src/components/review/**'
       - 'client/src/pages/review.tsx'
       - 'shared/review-stops.ts'
       - 'worker/review/**'
       - 'worker/routes/review.ts'
+      - 'worker/durable/SceneGraph.ts'
       - 'tests/e2e/review-journey.spec.ts'
       - 'tests/e2e/review-expiry.spec.ts'
+      - 'tests/e2e/review-compare-submit.spec.ts'
+      - 'tests/e2e/review-stop-submit.spec.ts'
+      - 'tests/e2e/review-reopen.spec.ts'
+      - 'tests/e2e/fixture-auth.ts'
+      - 'tests/fixtures/experience/**'
+      - 'shared/lens/experience/saved.ts'
+      - 'playwright.config.ts'
+      - 'scripts/e2e-server.mjs'
+      - 'scripts/e2e-diagnostics.mjs'
   push:
     branches: [main]
     paths:
       - '.github/workflows/review-walkthrough.yml'
+      - 'scripts/review-walkthrough-lane.test.mjs'
       - 'client/src/components/review/**'
       - 'client/src/pages/review.tsx'
       - 'shared/review-stops.ts'
       - 'worker/review/**'
       - 'worker/routes/review.ts'
+      - 'worker/durable/SceneGraph.ts'
       - 'tests/e2e/review-journey.spec.ts'
       - 'tests/e2e/review-expiry.spec.ts'
+      - 'tests/e2e/review-compare-submit.spec.ts'
+      - 'tests/e2e/review-stop-submit.spec.ts'
+      - 'tests/e2e/review-reopen.spec.ts'
+      - 'tests/e2e/fixture-auth.ts'
+      - 'tests/fixtures/experience/**'
+      - 'shared/lens/experience/saved.ts'
+      - 'playwright.config.ts'
+      - 'scripts/e2e-server.mjs'
+      - 'scripts/e2e-diagnostics.mjs'
 permissions:
   contents: read
 concurrency:
@@ -29,6 +59,8 @@ concurrency:
 jobs:
   review-walkthrough-e2e:
     runs-on: ubuntu-latest
+    # 24 cases in 5 files: 4.0 minutes locally including the build, about
+    # 1 minute of checkout, install and browser setup on top in CI.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -36,14 +68,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: node --test scripts/review-walkthrough-lane.test.mjs
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test tests/e2e/review-journey.spec.ts tests/e2e/review-expiry.spec.ts --max-failures=1
+      # One worker and no retries (playwright.config.ts), so a failure is a
+      # real failure; --max-failures stops the lane at the first one.
+      - run: npx playwright test tests/e2e/review-journey.spec.ts tests/e2e/review-expiry.spec.ts tests/e2e/review-compare-submit.spec.ts tests/e2e/review-stop-submit.spec.ts tests/e2e/review-reopen.spec.ts --max-failures=1
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
         if: always()
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: review-walkthrough-diagnostics
+          # Raw JSON can embed base64 images; publish scalar diagnostics only.
           path: test-results/public-summary.json
           retention-days: 7

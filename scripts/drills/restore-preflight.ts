@@ -11,7 +11,9 @@
  *    and was written completely (a partial backup is refused);
  *  - the target is empty, so `d1 execute --file` cannot merge into old rows;
  *  - an earlier run into this target that started but did not finish, or that
- *    finished, is refused with what to do instead.
+ *    finished, is refused with what to do instead;
+ *  - a target whose state is unknown (unreadable journal, uncounted tables or
+ *    objects) is refused: absence of evidence is not an empty target.
  *
  * Objects the source no longer held when the backup was taken are recorded in
  * the manifest (sha256 null). They are a warning, not a refusal: the restore
@@ -72,7 +74,8 @@ export interface Finding {
     | "objects_missing_in_source"
     | "target_not_empty"
     | "interrupted_run"
-    | "repeated_run";
+    | "repeated_run"
+    | "unknown_target_state";
   level: "error" | "warning";
   message: string;
 }
@@ -114,7 +117,12 @@ export function restorePreflight(input: {
     error("interrupted_run", `A restore into this target (run ${journal.runId}, started ${journal.startedAt}) did not finish. Discard this target and restore into a new empty one.`);
   else if (journal?.phase === "finished")
     error("repeated_run", `This target was already restored by run ${journal.runId} (finished ${journal.finishedAt}). Verify it instead of restoring again.`);
-  if (targetState.d1Tables > 0 || targetState.r2Objects > 0)
+  else if (journal)
+    error("unknown_target_state", "The target's restore journal is unreadable or has an unknown phase. Do not restore into this target; inspect it or use a new empty one.");
+  const counted = (n: number) => Number.isInteger(n) && n >= 0;
+  if (!counted(targetState.d1Tables) || !counted(targetState.r2Objects))
+    error("unknown_target_state", "The target's tables or objects were not counted. Observe the target read-only before restoring.");
+  else if (targetState.d1Tables > 0 || targetState.r2Objects > 0)
     error("target_not_empty", `The target holds ${targetState.d1Tables} table(s) and ${targetState.r2Objects} object(s). An export cannot be merged safely; use a new empty target.`);
 
   return { ok: !findings.some((f) => f.level === "error"), findings };

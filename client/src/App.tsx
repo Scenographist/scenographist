@@ -72,7 +72,9 @@ function NewSceneRoute() {
     // cleared on unmount, or the sheet never opens.
     setTimeout(() => openNewScene(), 0);
   }, []);
-  return <Redirect to="/dashboard" />;
+  // Replace, so /projects/new leaves no history entry: Back returns to the page
+  // the user came from instead of reopening the sheet (or looping on it).
+  return <Redirect to="/dashboard" replace />;
 }
 
 function Router() {
