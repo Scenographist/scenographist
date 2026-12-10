@@ -25,6 +25,7 @@ import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
+import { canonicalRotation, rotationAngle } from "@/lib/rotation";
 import {
   useViewportBridge,
   viewportBridge,
@@ -648,11 +649,14 @@ export function Viewport({
               {
                 type: "rotate",
                 id: object.id,
-                rotation: {
-                  x: THREE.MathUtils.radToDeg(e.x),
-                  y: THREE.MathUtils.radToDeg(e.y),
-                  z: THREE.MathUtils.radToDeg(e.z),
-                },
+                rotation: canonicalRotation(
+                  {
+                    x: THREE.MathUtils.radToDeg(e.x),
+                    y: THREE.MathUtils.radToDeg(e.y),
+                    z: THREE.MathUtils.radToDeg(e.z),
+                  },
+                  object.rotation,
+                ),
               },
             );
           }
@@ -674,7 +678,19 @@ export function Viewport({
               },
             );
         }
-        latest.current.onEdit?.(ops);
+        // A press and release on a handle without moving it changes nothing:
+        // don't send it, or it becomes a revision and a History entry.
+        const same = (a: object, b: object) =>
+          Object.entries(a).every(([k, v]) => Math.abs(v - (b as Record<string, number>)[k]) < 1e-6);
+        const changed = ops.filter((op) => {
+          const object = chosen.find((o) => o.id === (op as { id: string }).id)!;
+          if (op.type === "move") return !same(op.position, object.position);
+          // Compare orientations: the same rotation can be written two ways.
+          if (op.type === "rotate") return rotationAngle(op.rotation, object.rotation) > 1e-6;
+          if (op.type === "resize") return !same(op.size, object.size);
+          return true;
+        });
+        if (changed.length) latest.current.onEdit?.(changed);
       });
     }
     const ray = new THREE.Raycaster(),
@@ -703,7 +719,7 @@ export function Viewport({
         snap: x.snap === "edge" || z.snap === "edge" ? "edge" : "grid",
       };
     };
-    let start: { x: number; z: number } | undefined;
+    let start: { x: number; z: number; pointerId: number } | undefined;
     const preview = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 0.01, 1)),
       new THREE.LineBasicMaterial({ color: 0x88e9bd }),
@@ -722,7 +738,7 @@ export function Viewport({
       if (!canDraw || e.button !== 0) return;
       const p = ground(e);
       if (!p) return;
-      start = snapPoint(p);
+      start = { ...snapPoint(p), pointerId: e.pointerId };
       orbit.enabled = false;
     };
     const onMove = (e: PointerEvent) => {
@@ -758,7 +774,8 @@ export function Viewport({
         }
         down=undefined;return;
       }
-      if (canDraw && start) {
+      // Only the release of the pointer that started the outline ends it.
+      if (canDraw && start && e.pointerId === start.pointerId && e.button === 0) {
         const p = ground(e);
         const from = start;
         start = undefined;
@@ -841,8 +858,21 @@ export function Viewport({
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
-    renderer.domElement.addEventListener("pointercancel", cancelDrag);
-    renderer.domElement.addEventListener("lostpointercapture", cancelDrag);
+    // A cancelled pointer (a touch the browser took for a gesture, a lost
+    // capture) sends no pointerup. Drop an unfinished plan outline with it, so
+    // a later release cannot complete it, and give navigation back.
+    const onCancel = (e: PointerEvent) => {
+      cancelDrag();
+      if (start && e.pointerId !== start.pointerId) return;
+      if (!start && !(canPlan && down)) return;
+      start = undefined;
+      down = undefined;
+      preview.visible = false;
+      orbit.enabled = !cameraPose;
+      setDrawing(null);
+    };
+    renderer.domElement.addEventListener("pointercancel", onCancel);
+    renderer.domElement.addEventListener("lostpointercapture", onCancel);
     const onDouble = (e: MouseEvent) => {
       if(canPlan)return;
       if (!latest.current.onDoubleSelect) return;
@@ -1054,8 +1084,10 @@ export function Viewport({
       clearOverlays();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
-      renderer.domElement.removeEventListener("pointercancel", cancelDrag);
-      renderer.domElement.removeEventListener("lostpointercapture", cancelDrag);
+      renderer.domElement.removeEventListener("pointercancel", onCancel);
+      renderer.domElement.removeEventListener("lostpointercapture", onCancel);
+      // A tool switch or a scene refresh mid-outline ends it: clear its readout.
+      setDrawing(null);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("dblclick", onDouble);
       disposeObject(world, true);

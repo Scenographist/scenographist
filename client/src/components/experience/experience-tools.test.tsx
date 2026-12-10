@@ -146,3 +146,27 @@ it('reorders the paired stop identities and distinguishes repeated visits to the
   expect(h.read().routes[0].waypointIds).toEqual(route.waypointIds);
   expect(h.read().routes[0].segmentIds).toEqual(route.segmentIds);
 });
+it('keeps a pending planning write blocking and reports its outcome across leaving and re-entering Blockout (#136)', async () => {
+    const seed = applyOps({ ...base, id: 'remount-plan' }, [experienceOp(savedPreset(base))]);
+    let resolve!: (r: Response) => void; const calls: { baseRevision: number }[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url, init) => { calls.push(JSON.parse(init.body)); return new Promise<Response>(r => { resolve = r; }); }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['/api/scenes', seed.id], seed);
+    let tools!: ReturnType<typeof useExperienceTools>;
+    function Tools() { const query = useQuery<Scene>({ queryKey: ['/api/scenes', seed.id], enabled: false }); tools = useExperienceTools(query.data!, false); return <p data-testid="write">{tools.busy ? 'busy' : 'idle'}|{tools.status}|{tools.error}</p>; }
+    const view = (shown: boolean) => <QueryClientProvider client={client}>{shown && <Tools />}</QueryClientProvider>;
+    const { rerender } = render(view(true));
+    const plan = experienceOf(seed)!, moved = structuredClone(plan); moved.routes[0].stopIds.reverse(); moved.routes[0].zoneIds.reverse();
+    act(() => { void tools.save(moved); });
+    expect(screen.getByTestId('write').textContent).toBe('busy||');
+    rerender(view(false)); rerender(view(true)); // Blockout → Dress → Blockout
+    expect(screen.getByTestId('write').textContent).toBe('busy||');
+    expect(tools.blocked).toBe(true);
+    act(() => { void tools.save(plan); }); // a second move while the first is unacknowledged is not sent
+    expect(calls).toHaveLength(1);
+    rerender(view(false)); // the refusal lands while Blockout is closed
+    await act(async () => { resolve(Response.json({ error: 'Scene revision changed; reload and retry' }, { status: 409 })); });
+    rerender(view(true));
+    await waitFor(() => expect(screen.getByTestId('write').textContent).toBe('idle|Planning edit not saved|Scene revision changed; reload and retry'));
+    expect(tools.blocked).toBe(false);
+});
