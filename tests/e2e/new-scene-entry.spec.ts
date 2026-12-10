@@ -79,3 +79,47 @@ test('a direct /projects/new opens one sheet, leaves no /projects/new history en
   expect(new URL(page.url()).pathname).toBe('/queue');
   await expect(sheet(page)).toHaveCount(0);
 });
+
+test('from Studio, the header New scene and the N shortcut each open one Brief sheet in the scene\'s project, return focus, and send no breakdown request', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await fixtureOwner(context, 'new-scene-entry');
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Studio entry', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+  const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Entry scene' } })).json() as { id: string };
+  const calls: string[] = [];
+  page.on('request', (r) => { if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/breakdowns')) calls.push(r.url()); });
+  await countOpens(page);
+  const brief = sheet(page).getByLabel('Design brief or script page');
+  await page.goto(`/studio/${scene.id}`);
+  // In Studio the header slot holds Studio's own New scene, bound to N.
+  const header = page.getByRole('main').getByRole('button', { name: /^\+ New scene/ });
+  await expect(header).toBeVisible();
+
+  const entries: [string, () => Promise<void>][] = [
+    ['header', () => header.click()],
+    ['N', async () => {
+      // Keyboard users reach N from a focused Studio control (not a text field).
+      const control = page.getByRole('main').getByRole('button', { name: 'Export' });
+      await control.focus();
+      await page.keyboard.press('n');
+    }],
+  ];
+  for (const [i, [, enter]] of entries.entries()) {
+    await page.evaluate(() => document.querySelectorAll('[data-entry-opener]').forEach((e) => e.removeAttribute('data-entry-opener')));
+    await enter();
+    await expect(sheet(page)).toHaveCount(1);
+    await expect(brief).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
+    await expect(sheet(page).getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
+    expect(await sheet(page).evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    await settle(page);
+    expect(await opens(page)).toBe(i + 1);
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
+    // Focus returns to the Studio control the entry came from.
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.closest('main') !== null)).toBe(true);
+  }
+  await settle(page);
+  await expect(sheet(page)).toHaveCount(0);
+  expect(await opens(page)).toBe(2);
+  expect(calls).toEqual([]);
+});
