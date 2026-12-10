@@ -89,7 +89,7 @@ interface ProjectFileSink {
 - a selected Google Doc is exported and stays a project file. The draft refuses it (400).
 - the selected file changing in Drive after its first import, comparing revision, stored bytes, project-file id, `lastImport` and the draft reference before and after:
   - same bytes, new revision: the new version and time are shown; same file id and bytes; the draft is unchanged;
-  - new bytes, new revision: a second project file; the first file's bytes are untouched; attaching **appends**, so the draft resolves to both the old and the new file (replacement is an owner decision, below);
+  - new bytes, new revision: a second project file; the first file's bytes are untouched; attaching **appends**, so the draft resolves to both the old and the new file (the owner chose append, below);
   - a failed refresh, then retry: `source_unavailable`, nothing stored, shown version and draft unchanged; the retry applies and stores the new bytes.
 - overlapping refreshes, with downloads held open and released in reverse order:
   - successive revisions: the newer revision is shown though the older refresh finished last; both byte sets are kept; the draft is untouched;
@@ -97,7 +97,7 @@ interface ProjectFileSink {
   - the same revision after a failed refresh: the retry and an overlapping refresh apply once (receipts: applied, refused, applied, unchanged), one file;
   - a grant revoked mid-refresh: the download fails, `source_unavailable`, nothing stored, last success unchanged; the next refresh is `connection_revoked` with no Drive call.
 
-**Owner decision (replacement semantics):** when a venue file changes in Drive, should the draft's reference to the earlier file be replaced by the new one, kept alongside it (today's behaviour), or should the user choose? That link is not stored today: a receipt carries the Drive file id and version but no Files id (the connect contract has no field for it), and `projectFileSink` does not keep the source with the file. For a binary file the Files id equals Drive's `sha256Checksum`, which is read at import time but not kept; an exported Doc or Sheet has no checksum at all. A replace therefore needs the Drive file → Files id link to be stored with the draft, the receipt store or the file.
+**Owner decision (replacement semantics), decided 10 December 2026: keep both (append).** When a venue file changes in Drive and is imported again, the draft keeps its reference to the earlier copy and gains the new one; the user removes the old reference by hand. Nothing to build. A later replace or ask-the-user option would first need the Drive file → Files id link stored: today a receipt carries the Drive file id and version but no Files id (the connect contract has no field for it), and `projectFileSink` does not keep the source with the file. Drive token storage (prerequisite 2) is still open, by the owner's choice, until the Google project exists.
 
 `client/src/lib/drive-draft.test.ts` covers the uncertain retry, a new draft, a full draft, repeated conflicts and refusals.
 
