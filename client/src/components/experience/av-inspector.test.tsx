@@ -7,6 +7,9 @@ import { avScene, avSetup } from '../../../../tests/fixtures/experience/av';
 import { avOf, avOp } from '@shared/lens/experience/av-scene';
 import { AvInspector } from './av-inspector';
 import type { RefusedEdit } from '@/hooks/use-scene';
+import { savedPreset } from '../../../../tests/fixtures/experience/saved-preset';
+import { setDisplayUnits } from '@/lib/units';
+import { formatLengthIn } from '@shared/units';
 afterEach(cleanup);
 function mount(seed = avScene(), disabled = false) {
   let current = seed; const calls = vi.fn();
@@ -177,3 +180,31 @@ it('keeps a removed journey zone/route visible as a stale AV reference instead o
   expect(seed.settings['lens-av']).toEqual(before);
 });
 const savedZone = { kind: 'experience', outline: [{ x: -7, z: -3 }, { x: -5, z: -3 }, { x: -5, z: -1 }, { x: -7, z: -1 }], objectIds: [], notes: '' };
+it('keeps measured/assumed evidence and the measured basis of imperial display when the journey selection switches (#136, #135)', () => {
+  const seed = avScene(); seed.settings['lens-experience'] = savedPreset(seed);
+  const setup = avSetup(seed); setup.zoneId = 'zone-entry'; setup.routeId = 'route-journey';
+  seed.settings = applyOps(seed, [avOp(setup)]).settings;
+  const before = structuredClone(avOf(seed));
+  const visit = (stopId: string, zoneId: string) => ({ routeId: 'route-journey', stopId, zoneId, segmentId: null });
+  const view = (journey: ReturnType<typeof visit>) => <AvInspector scene={seed} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} journey={journey} />;
+  const { rerender } = render(view(visit('stop-arrival', 'zone-entry')));
+  fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  const states = () => ['Screen width', 'Lens throw ratio', 'Ceiling height'].map(l => (screen.getByLabelText(`${l} evidence`) as HTMLSelectElement).value);
+  const snapshot = () => ({ states: states(), min: screen.getByTestId('av-throwDistanceMinM').textContent, status: screen.getByRole('status').textContent });
+  const metric = snapshot();
+  expect(metric).toEqual({ states: ['measured', 'measured', 'assumed'], min: 'Throw distance, shortest · measured6.000 m', status: 'AV setup saved' });
+  for (const [stopId, zoneId] of [['stop-immersive', 'zone-immersive-exit'], ['stop-return', 'zone-entry'], ['stop-arrival', 'zone-entry']] as const) {
+    rerender(view(visit(stopId, zoneId)));
+    expect(snapshot()).toEqual(metric);
+    expect(screen.getByRole('region', { name: 'Journey AV context' }).textContent).toContain(zoneId === 'zone-entry' ? 'associated with this zone' : 'belong to Entry');
+  }
+  try {
+    act(() => setDisplayUnits('imperial'));
+    const imperial = `Throw distance, shortest · measured${formatLengthIn(6, 'imperial', 3)}`;
+    expect(screen.getByTestId('av-throwDistanceMinM').textContent).toBe(imperial);
+    rerender(view(visit('stop-immersive', 'zone-immersive-exit')));
+    expect(screen.getByTestId('av-throwDistanceMinM').textContent).toBe(imperial);
+    expect(states()).toEqual(metric.states);
+  } finally { act(() => setDisplayUnits('metric')); }
+  expect(avOf(seed)).toEqual(before);
+});
