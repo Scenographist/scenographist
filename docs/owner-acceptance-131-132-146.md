@@ -45,6 +45,19 @@ Each dated record in [§6](staging-restore-handoff.md#6-evidence-per-required-dr
 - The test-mode `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set on that environment only.
 - A throwaway test user with a test-mode subscription.
 
+**Before the first write**, name the environment and prove it is test mode:
+
+- **Name the target.** It is `--env preview` (Worker `scenographist-preview`, `wrangler.toml` `[env.preview]`). Its `ENVIRONMENT` var reads `production` by design, so it does not identify the environment; check the Worker name and origin instead.
+- **Run the read-only preflight:**
+
+  ```bash
+  npm run preflight -- --target preview --intent deployment/preview.local.json --online --json
+  ```
+
+  It must show no `CF_*`, `RESOURCE_MISSING` or `LIVE_BINDING` finding, and an origin that is not the production origin.
+- **Prove the key is a test key.** The secret key must begin `sk_test_`, and the webhook endpoint must be created in Stripe's **test mode**, pointing at the preview origin's `/api/stripe/webhook`. The route does not check `livemode` (`worker/routes/billing.ts`), so this check is the only guard. Every event must read `"livemode": false`.
+- **First write:** `npx wrangler secret put STRIPE_SECRET_KEY --env preview` (and `STRIPE_WEBHOOK_SECRET`), entered at the prompt. Never use `--env production`.
+
 **Sample check** ([billing.md, Owner steps](billing.md#owner-steps-not-done-by-this-change)):
 
 | Action | Expected result |
@@ -54,9 +67,19 @@ Each dated record in [§6](staging-restore-handoff.md#6-evidence-per-required-dr
 | Resend the **same** event (dashboard "Resend", or `stripe events resend <evt_id>`) | The webhook answers `{ "received": true, "duplicate": true }`. The plan and its timestamp are unchanged, and `verifiedAt` does not move. |
 | Complete one test-mode checkout | `billing.checkout.verifiedAt` is set. This is the only end-to-end proof that the secret key works. |
 
-**Evidence:** keep the date, the environment name, the HTTP status and the
-`duplicate` value for each delivery, and the two `verifiedAt` readbacks. Leave
-out event ids, customers and amounts.
+**Evidence:** write `docs/evidence/billing/<date>-test-mode-replay.json` with:
+
+- the date and environment (`preview`);
+- `livemode: false`;
+- for each delivery: the event type, the HTTP status and `duplicate`;
+- the plan before and after, read from `GET /api/auth/user` `subscriptionTier`;
+- the `billing.webhook` and `billing.checkout` `verifiedAt` readbacks.
+
+Leave out event ids, customer ids, emails, amounts and keys. The replay result
+is the second delivery's `duplicate: true`, an identical account read, and an
+unchanged `verifiedAt`. The local equivalent is `worker/test/billing.test.ts`,
+"a signed test-mode update reaches the customer's next account read; its replay
+leaves that read identical" (merged with #266).
 
 **Local proof:**
 - `worker/test/billing-atomic.test.ts`, which uses synthetic HMAC-signed events with `livemode: false`;
@@ -82,7 +105,8 @@ follows that work, and `DRIVE_IMPORT_ENABLED` stays `false` until it passes.
 | --- | --- |
 | Put two documents in one folder. Pick only one in the Picker. | The picked file imports: an `applied` receipt and a project file. |
 | Using the same `drive.file` token, request the other file | 404 from Google. No receipt; never stored. |
-| Pick the same file again | `unchanged`. No download and no new file. The stored reference comes back, and attaching it is `already` (#308). |
+| Pick a PNG or JPEG in the brief form and let it attach | `applied`; the brief draft lists it `ready` |
+| Pick the same image again | `unchanged`. No download and no new file. The stored reference comes back, and attaching it is `already`: one reference, with the draft version unchanged (#308). |
 | Sign-in scopes on the consent screen | `openid email profile` for sign-in; `drive.file` only for the Drive grant |
 
 **Evidence:**
