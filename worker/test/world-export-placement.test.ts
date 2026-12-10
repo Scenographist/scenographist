@@ -186,4 +186,18 @@ describe("world placement note in readiness (#148 option C)", () => {
     // No plate planned (another pack, or no stored splat): no note.
     expect(worldPlacementWarnings(flipDefault.scene, [])).toEqual([]);
   });
+
+  it("gives each plate in one package its own line, told apart by path even when the names match", () => {
+    const plate = (id: string, params: Partial<WorldParams>) =>
+      newWorldObject(id, { width: 20, depth: 12, height: 8 }, "Scan", { source: "scan", state: "succeeded", splatKey: `k/${id}.spz`, splatFormat: "spz", ...params });
+    // "w" is a prefix of "w2": each note must still come from its own object.
+    const scene = { objects: [plate("w", { flipY: false, metricScale: 2 }), plate("w2", { flipY: false }), plate("w3", { flipY: false, yaw: 90 })] } as unknown as Scene;
+    const files = ["w", "w2", "w3"].map((id) => ({ path: `previs/world/${id}.spz`, writer: "world-splat" })) as PlannedFile[];
+    expect(worldPlacementWarnings(scene, files)).toEqual([
+      "World Scan is exported unplaced (previs/world/w.spz): scale ×2 is not applied",
+      "World Scan is exported unplaced (previs/world/w3.spz): yaw 90° is not applied",
+    ]);
+    // Every line says the values are not applied; none says the media was moved, scaled or rotated.
+    for (const line of worldPlacementWarnings(scene, files)) expect(line).toMatch(/ is not applied$| are not applied$/);
+  });
 });
