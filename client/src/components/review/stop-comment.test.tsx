@@ -169,3 +169,23 @@ it("keeps one Idempotency-Key across Retry and mints a new one for an edit, a re
   fireEvent.change(text, { target: { value: "Too dark here" } });
   expect(await send()).not.toBe(before);
 });
+
+it("mints a new Idempotency-Key when the author changes before Retry (#138)", async () => {
+  const { reviewStops } = await import("@shared/review-stops");
+  const { StopComment } = await import("./stop-comment");
+  const stops = reviewStops(scene);
+  const onPost = vi.fn<(stopId: string, body: string, key: string) => Promise<void>>().mockRejectedValue(new Error("Synthetic refusal"));
+  const view = (author: string) => <StopComment stops={stops} disabled={false} onPost={onPost} author={author} />;
+  const { rerender } = render(view("Designer"));
+  fireEvent.change(screen.getByLabelText("Comment on journey stop"), { target: { value: "Too dark" } });
+  const send = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^(Comment on stop|Retry)$/ }));
+    await screen.findByRole("button", { name: "Retry" });
+    return onPost.mock.calls.at(-1)![2];
+  };
+  const first = await send();
+  expect(await send()).toBe(first);
+  // The Worker compares the author on a replay, so a renamed Retry is a new submission.
+  rerender(view("Designer B"));
+  expect(await send()).not.toBe(first);
+});

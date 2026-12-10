@@ -61,7 +61,7 @@ concurrency:
 jobs:
   review-walkthrough-e2e:
     runs-on: ubuntu-latest
-    # 28 cases in 6 files: about 4.5 minutes locally including the build,
+    # 29 cases in 6 files: about 4.5 minutes locally including the build,
     # about 1 minute of checkout, install and browser setup on top in CI.
     timeout-minutes: 10
     steps:

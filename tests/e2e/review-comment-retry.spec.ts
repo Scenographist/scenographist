@@ -73,6 +73,30 @@ test.describe('review comment retry (#138)', () => {
     } finally { await owner.close(); await reviewer.close(); }
   });
 
+  test('renaming between a lost acknowledgement and Retry posts again instead of refusing every Retry', async ({ browser }) => {
+    const owner = await browser.newContext(), reviewer = await browser.newContext();
+    try {
+      const link = await fixture(owner, 'review-comment-retry-rename');
+      const r = await open(reviewer, link.path);
+      const statuses: number[] = [];
+      r.page.on('response', res => { if (res.request().method() === 'POST' && commentsPath(link.token).test(res.url())) statuses.push(res.status()); });
+      await loseAckOnce(r.page, link.token);
+      await r.text.fill('Synthetic: renamed before Retry');
+      await r.submit.click();
+      await expect(r.submit).toHaveText('Retry');
+      await expect(listed(r.page, 'Synthetic: renamed before Retry')).toHaveCount(1);
+      // The Worker compares the author on a replay; a renamed Retry is a new submission.
+      await r.page.getByLabel('Your name', { exact: true }).fill('Synthetic reviewer B');
+      await r.submit.click();
+      await expect(r.submit).toHaveText('Comment on stop');
+      await expect(r.text).toHaveValue('');
+      expect(statuses).toEqual([201]);
+      expect(r.keys).toHaveLength(2);
+      expect(r.keys[1]).not.toBe(r.keys[0]);
+      expect((await threads(reviewer, link.token)).map(t => t.body)).toEqual(['Synthetic: renamed before Retry', 'Synthetic: renamed before Retry']);
+    } finally { await owner.close(); await reviewer.close(); }
+  });
+
   test('a refused post then Retry stores one comment; the same words again are a second comment', async ({ browser }) => {
     const owner = await browser.newContext(), reviewer = await browser.newContext();
     try {
