@@ -33,7 +33,10 @@ Leaving with unsaved markup asks first.
 An unknown file, another account's file or a missing project shows *Photo
 unavailable*: nothing is saved and Generate stays disabled. From a photo,
 Generate saves the markup first and opens the photo's own project with that
-markup attached; it never creates a project. Without `?project=&file=`, Draw
+markup attached; it never creates a project. While a save is running, Save and
+Generate cannot start a second upload. Opening a photo makes its project the
+remembered one, so New Task defaults to it. At 320 px the two Generate buttons
+wrap instead of running off the screen. Without `?project=&file=`, Draw
 behaves as before. Evidence: `tests/e2e/site-visit-handoff.spec.ts`.
 
 ## Acceptance evidence

@@ -34,6 +34,7 @@ import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
 import type { ProjectFile } from "@shared/files";
 import { uploadProjectFile } from "@/lib/project-file-upload";
+import { writeLastProject } from "@/lib/last-project";
 
 type Tool = "select" | "pen" | "eraser" | "line" | "rectangle" | "circle";
 
@@ -134,6 +135,8 @@ export default function DrawPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [photoState, setPhotoState] = useState<"none" | "loading" | "ready" | "unavailable">(source ? "loading" : "none");
   const [saveState, setSaveState] = useState<SaveState>({ kind: "unsaved" });
+  // One save at a time, even if Save and Generate are pressed in the same frame.
+  const saving = useRef(false);
   const { toast } = useToast();
 
   // The photo's project and file, read with the owner's session. A project or
@@ -178,6 +181,9 @@ export default function DrawPage() {
     const img = new window.Image();
     img.onload = () => {
       if (!live) return;
+      // The photo's project becomes the remembered one, as in Files, so a task
+      // created next defaults to it (D10 step 1).
+      writeLastProject(project.id);
       photoRef.current = img;
       setPhotoState("ready");
       redrawCanvas();
@@ -349,6 +355,8 @@ export default function DrawPage() {
     const canvas = canvasRef.current;
     if (!canvas || !photoMode || !source || !photo) return null;
     if (saveState.kind === "saved" && saveState.actions === actions) return saveState.file;
+    if (saving.current) return null;
+    saving.current = true;
     const snapshot = actions;
     cancelDrawing();
     setSaveState({ kind: "saving" });
@@ -361,6 +369,8 @@ export default function DrawPage() {
     } catch (error) {
       setSaveState({ kind: "failed", message: error instanceof Error ? error.message : "Not saved. Try again." });
       return null;
+    } finally {
+      saving.current = false;
     }
   };
 
@@ -378,9 +388,15 @@ export default function DrawPage() {
         if (Array.isArray(parsed)) outputs = parsed;
       } catch { /* Start a fresh list. */ }
       outputs = [...outputs.filter(o => o.id !== file.id), { id: file.id, name: file.name, type: "image", url: file.url }];
-      localStorage.setItem(key, JSON.stringify(outputs));
-      sessionStorage.setItem(`project_${source.projectId}_initial_prompt`,
-        `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached markup (${file.name}).`);
+      try {
+        localStorage.setItem(key, JSON.stringify(outputs));
+        sessionStorage.setItem(`project_${source.projectId}_initial_prompt`,
+          `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached markup (${file.name}).`);
+      } catch {
+        // The markup is saved; only the hand-off to the project's chat failed.
+        toast({ title: "Markup saved", description: "Open the project to generate from it.", variant: "destructive" });
+        return;
+      }
       window.location.href = `/projects/${encodeURIComponent(source.projectId)}`;
     } finally {
       setIsGenerating(false);
@@ -499,13 +515,14 @@ export default function DrawPage() {
             )}
           </div>
         )}
-        <div className="flex items-center gap-2">
+        {/* Wraps at 320 px, where the two Generate buttons are wider than the screen. */}
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
             className="rounded-full"
             onClick={() => generateFromSketch("vector")}
-            disabled={isGenerating || actions.length === 0 || (!!source && !photoMode)}
+            disabled={isGenerating || saveState.kind === "saving" || actions.length === 0 || (!!source && !photoMode)}
             data-testid="button-generate-vector"
           >
             <FileCode className="h-4 w-4 mr-2" />
@@ -515,7 +532,7 @@ export default function DrawPage() {
             size="sm"
             className="rounded-full"
             onClick={() => generateFromSketch("image")}
-            disabled={isGenerating || actions.length === 0 || (!!source && !photoMode)}
+            disabled={isGenerating || saveState.kind === "saving" || actions.length === 0 || (!!source && !photoMode)}
             data-testid="button-generate-image"
           >
             {isGenerating ? (

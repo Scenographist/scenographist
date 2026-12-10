@@ -82,8 +82,10 @@ shows only the chosen project's items, and other projects with unconfirmed
 uploads are named with a link to open them, so Retry can never write to
 another project. While anything is unconfirmed, leaving the page asks first.
 The names and sizes (not the bytes) of unconfirmed uploads are kept in this
-tab's `sessionStorage`; after a reload Files names them and asks for them to be
-uploaded again. A name is dropped once a file with the same name and size is
+tab's `sessionStorage`; after a reload Files names them, each with its size so
+equal names stay distinct, and asks for them to be uploaded again. The notice
+has no Retry: the bytes are gone. Unreadable or unavailable storage is ignored;
+the before-unload warning still applies. A name is dropped once a file with the same name and size is
 listed, when dismissed, or when its project is not one this account owns.
 
 ## Validation and integration

@@ -437,7 +437,7 @@ export default function FilesPage() {
             {lostHere.length > 0 && (
               <div className="flex items-start gap-3 border rounded-2xl p-3" role="status" data-testid="unconfirmed-notice">
                 <p className="flex-1 min-w-0 text-sm">
-                  Not confirmed before the page closed: {lostHere.map(item => item.name).join(", ")}. Upload{" "}
+                  Not confirmed before the page closed: {lostHere.map(item => `${item.name} (${formatBytes(item.size)})`).join(", ")}. Upload{" "}
                   {lostHere.length === 1 ? "it" : "them"} again; a file that did save is not added twice.
                 </p>
                 <Button

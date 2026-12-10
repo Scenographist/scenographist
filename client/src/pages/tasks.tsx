@@ -418,13 +418,14 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
   const [status, setStatus] = useState<TaskStatus>("backlog");
   const [chosenProject, setChosenProject] = useState<string | null>(null);
   const { toast } = useToast();
-  const { data: projects = [] } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
-  // Default to the project last chosen in Files, when this account still owns it.
+  const { data: projects = [], isSuccess: projectsLoaded } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  // Default to the project last chosen in Files or Draw, when this account
+  // still owns it; otherwise "No project", never another project.
   const remembered = readLastProject();
   const defaultProject = projects.some(p => p.id === remembered) ? remembered! : NO_PROJECT;
-  const projectChoice = chosenProject !== null && (chosenProject === NO_PROJECT || projects.some(p => p.id === chosenProject))
-    ? chosenProject
-    : defaultProject;
+  const projectChoice = chosenProject ?? defaultProject;
+  // A chosen project that has gone is not replaced: the task waits for a choice.
+  const choiceMissing = projectsLoaded && projectChoice !== NO_PROJECT && !projects.some(p => p.id === projectChoice);
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -496,9 +497,9 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
           </div>
           <div className="space-y-2">
             <Label htmlFor="select-task-project">Project</Label>
-            <Select value={projectChoice} onValueChange={setChosenProject}>
-              <SelectTrigger id="select-task-project" data-testid="select-task-project">
-                <SelectValue />
+            <Select value={choiceMissing ? undefined : projectChoice} onValueChange={setChosenProject}>
+              <SelectTrigger id="select-task-project" data-testid="select-task-project" aria-invalid={choiceMissing || undefined}>
+                <SelectValue placeholder="Choose a project" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NO_PROJECT}>No project</SelectItem>
@@ -507,6 +508,11 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
                 ))}
               </SelectContent>
             </Select>
+            {choiceMissing && (
+              <p className="text-xs text-destructive" role="alert" data-testid="task-project-missing">
+                That project is no longer available. Choose another project or No project.
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
@@ -549,7 +555,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
           <Button
             className="w-full rounded-full"
             onClick={() => createMutation.mutate()}
-            disabled={!title.trim() || createMutation.isPending}
+            disabled={!title.trim() || choiceMissing || createMutation.isPending}
             data-testid="button-submit-task"
           >
             {createMutation.isPending ? "Creating..." : "Create Task"}
