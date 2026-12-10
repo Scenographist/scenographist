@@ -598,6 +598,37 @@ describe("overview", () => {
     expect(adminCalls).toHaveLength(3);
   });
 
+  it("moves a measured section through unavailable, stale and recovered without keeping old figures", async () => {
+    const steps = [
+      () => overview(),
+      // Unavailable after measured: the previous figures must not linger, and no zero stands in.
+      () => overview({ usage: { ...sections().usage, status: "unavailable", reason: "Usage source timed out" } }),
+      () => overview({ usage: { ...sections().usage, asOf: ago(7 * 60_000) } }),
+      () => overview(),
+    ];
+    serve((_url, call) => steps[Math.min(call, steps.length) - 1]());
+    open("/admin");
+    expect(text(await card("usage"))).toContain("Users512");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(async () => expect(text(within(await card("usage")).getByTestId("section-status"))).toBe("unavailable"));
+    let usage = await card("usage");
+    expect(text(within(usage).getByTestId("section-reason"))).toBe("Reason: Usage source timed out");
+    expect(figuresText(usage)).not.toMatch(/\d|[—–]| - /);
+    expect(screen.queryByText("Showing the figures from the last successful load.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(async () => expect(within(await card("usage")).queryByTestId("section-stale")).not.toBeNull());
+    usage = await card("usage");
+    expect(text(within(usage).getByTestId("section-status"))).toBe("ok");
+    expect(within(usage).queryByTestId("section-reason")).toBeNull();
+    // Back to ok after unavailable is recovered, and its old report is still labelled stale.
+    expect(text(within(usage).getByTestId("section-recovered"))).toBe("recovered");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(async () => expect(within(await card("usage")).queryByTestId("section-stale")).toBeNull());
+    expect(screen.queryByTestId("section-recovered")).toBeNull();
+    expect(text(await card("usage"))).toContain("Users512");
+    expect(adminCalls).toHaveLength(4);
+  });
+
   it("refreshes every 60 s, pauses while the tab is hidden and catches up when it is shown", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     serve(() => overview());
@@ -799,6 +830,43 @@ describe("audit history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await screen.findByRole("table");
     expect((screen.getByLabelText("Action") as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps applied filters in the address for Back, Forward and reload", async () => {
+    serve((url) => Response.json({ entries: url.searchParams.get("action") === "grant.revoke" ? [] : [entry(1)], nextCursor: null }));
+    const from = new Date("2026-12-01T00:00").toISOString();
+    // A reload or copied link of a filtered view reapplies it before the first request.
+    open(`/admin/audit?actor=user-operator-1&action=grant.revoke&from=${encodeURIComponent(from)}`);
+    expect(text(await screen.findByTestId("admin-audit-empty"))).toBe("No audit entries match these filters.");
+    expect(adminCalls).toEqual([`/api/admin/audit?actor=user-operator-1&action=grant.revoke&from=${encodeURIComponent(from)}`]);
+    expect((screen.getByLabelText("Actor user id") as HTMLInputElement).value).toBe("user-operator-1");
+    expect((screen.getByLabelText("Action") as HTMLInputElement).value).toBe("grant.revoke");
+    expect((screen.getByLabelText("From (local time)") as HTMLInputElement).value).toBe("2026-12-01T00:00");
+    // Applying another filter is a new history entry.
+    const depth = window.history.length;
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "grant.create" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(await screen.findAllByTestId("admin-audit-row")).toHaveLength(1);
+    expect(window.location.pathname + window.location.search).toBe(
+      `/admin/audit?actor=user-operator-1&action=grant.create&from=${encodeURIComponent(from)}`,
+    );
+    expect(window.history.length).toBe(depth + 1);
+    // Back restores the previous filters in the form and the results.
+    act(() => window.history.back());
+    await waitFor(() => expect((screen.getByLabelText("Action") as HTMLInputElement).value).toBe("grant.revoke"));
+    expect(text(await screen.findByTestId("admin-audit-empty"))).toBe("No audit entries match these filters.");
+    // Clear returns to the unfiltered address; clearing again adds no entry.
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(window.location.search).toBe(""));
+    const cleared = window.history.length;
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(window.history.length).toBe(cleared);
+    // An unreadable time in a hand-edited address is ignored, not sent.
+    cleanup();
+    queryClient.clear();
+    open("/admin/audit?from=not-a-time");
+    await screen.findAllByTestId("admin-audit-row");
+    expect(adminCalls.at(-1)).toBe("/api/admin/audit");
   });
 
   it("offers Retry when the audit request fails", async () => {

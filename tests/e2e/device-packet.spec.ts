@@ -1,0 +1,182 @@
+/**
+ * Desktop validation of the device-operator packet (#147, #157). Opt in with
+ * DEVICE_PACKET=1. It is not device evidence: it proves the packet's fixture,
+ * wire counter, collector and evidence validator work together on desktop
+ * Chromium, and that every announcement the packet asks an operator to listen
+ * for matches an accessible name in today's DOM.
+ *
+ *   DEVICE_PACKET=1 npx playwright test tests/e2e/device-packet.spec.ts --trace off
+ *
+ * Optional: DEVICE_PACKET_COLD (default 3) and DEVICE_PACKET_WARM (default 5)
+ * for the desktop profile; the emulated phone and tablet run 1 + 1.
+ * DEVICE_PACKET_OUT sets where the evidence records go (default test-results/device-packet).
+ */
+import { expect, test, devices, type Browser, type Page } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { seedDeviceFixture, type DeviceFixtureManifest } from './device-fixture';
+// @ts-expect-error plain ESM helper without type declarations
+import { ANNOUNCEMENTS, validate, summary, csv, REPEATS } from '../../scripts/device/evidence.mjs';
+
+const COLD = Number(process.env.DEVICE_PACKET_COLD ?? REPEATS.cold);
+const WARM = Number(process.env.DEVICE_PACKET_WARM ?? REPEATS.warm);
+const PROXY = 4190, CONTROL = 4191;
+// Playwright empties test-results/ at the start of every run, so keep records elsewhere when they matter.
+const OUT = process.env.DEVICE_PACKET_OUT ?? 'test-results/device-packet';
+const collector = readFile(new URL('../../scripts/device/collector.js', import.meta.url), 'utf8');
+const wire = {
+  reset: () => fetch(`http://127.0.0.1:${CONTROL}/reset`, { method: 'POST' }),
+  read: async () => (await (await fetch(`http://127.0.0.1:${CONTROL}/wire`)).json()).downBytes as number,
+};
+
+interface Profile { name: string; class: 'desktop' | 'phone' | 'tablet'; options: Parameters<Browser['newContext']>[0]; touch: boolean; cold: number; warm: number; orbitSeconds: number }
+const strip = ({ defaultBrowserType: _d, ...rest }: (typeof devices)[string]) => rest;
+const PROFILES: Profile[] = [
+  { name: 'desktop-1440', class: 'desktop', options: { viewport: { width: 1440, height: 900 } }, touch: false, cold: COLD, warm: WARM, orbitSeconds: 10 },
+  { name: 'pixel-7-emulated', class: 'phone', options: strip(devices['Pixel 7']), touch: true, cold: 1, warm: 1, orbitSeconds: 5 },
+  { name: 'iphone-15-size-chromium', class: 'phone', options: strip(devices['iPhone 15']), touch: true, cold: 1, warm: 1, orbitSeconds: 5 },
+  { name: 'ipad-pro-11-size-chromium', class: 'tablet', options: strip(devices['iPad Pro 11']), touch: true, cold: 1, warm: 1, orbitSeconds: 5 },
+];
+
+/** Drag across the viewport while the collector's orbit window is open: mouse on desktop, CDP touch on touch profiles. */
+async function dragDuringOrbit(page: Page, touch: boolean, seconds: number) {
+  await page.waitForFunction(() => /ORBIT NOW/.test(document.querySelector('[role=status]')?.textContent ?? ''), undefined, { timeout: 600_000 });
+  const { width, height } = page.viewportSize()!;
+  const cx = width / 2, cy = height * 0.55, end = Date.now() + seconds * 1000 - 300;
+  if (!touch) {
+    await page.mouse.move(cx, cy); await page.mouse.down();
+    for (let i = 0; Date.now() < end; i++) { await page.mouse.move(cx + width * 0.2 * Math.sin(i / 19), cy + 40 * Math.sin(i / 31)); await page.waitForTimeout(25); }
+    await page.mouse.up(); return;
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const point = (i: number) => [{ x: cx + width * 0.25 * Math.sin(i / 19), y: cy + 30 * Math.sin(i / 31) }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(0) });
+  for (let i = 1; Date.now() < end; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(i) }); await page.waitForTimeout(25); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test.describe.configure({ mode: 'serial' });
+let manifest: DeviceFixtureManifest, proxy: ChildProcess;
+
+test.beforeAll(async ({ baseURL }) => {
+  test.skip(process.env.DEVICE_PACKET !== '1', 'Packet validation: set DEVICE_PACKET=1');
+  manifest = await seedDeviceFixture(baseURL!);
+  expect(manifest.computed.matchesPinned, 'fixture bytes must equal the pinned #157 identity').toBe(true);
+  const target = new URL(baseURL!);
+  proxy = spawn(process.execPath, ['scripts/device/lan-proxy.mjs', '--listen', `127.0.0.1:${PROXY}`, '--target', `127.0.0.1:${target.port}`, '--control', `127.0.0.1:${CONTROL}`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise<void>((resolve, reject) => { proxy.stdout!.once('data', () => resolve()); proxy.once('exit', (c) => reject(new Error(`wire counter exited ${c}`))); });
+});
+test.afterAll(() => { proxy?.kill('SIGTERM'); });
+
+for (const profile of PROFILES) {
+  test(`packet collects cold/warm evidence: ${profile.name}`, async ({ browser, browserName }) => {
+    test.skip(process.env.DEVICE_PACKET !== '1', 'Packet validation: set DEVICE_PACKET=1');
+    test.skip(browserName !== 'chromium', 'The validation profiles are Chromium');
+    test.setTimeout(40 * 60_000);
+    const code = await collector;
+    const collected: unknown[] = [], wireRows: unknown[] = [];
+    let environment: Record<string, unknown> = {};
+    for (const [route, label, largeAsset] of [['venue', 'venue', false], ['largeAsset', 'large asset', true]] as const) {
+      for (let s = 1; s <= profile.cold; s++) {
+        // Cold: a fresh persistent profile (empty disk cache), as an operator clears site data.
+        const dir = await mkdtemp(join(tmpdir(), 'device-packet-'));
+        const context = await browser.browserType().launchPersistentContext(dir, {
+          ...profile.options, baseURL: `http://127.0.0.1:${PROXY}`,
+          executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined, args: ['--enable-unsafe-swiftshader'],
+        });
+        try {
+          const page = context.pages()[0] ?? (await context.newPage());
+          await page.goto('/api/health');
+          await page.addScriptTag({ content: code });
+          const samples = [['cold', s], ...Array.from({ length: s === profile.cold ? profile.warm : 0 }, (_, i) => ['warm', i + 1])] as const;
+          for (const [load, sample] of samples) {
+            await wire.reset();
+            const run = page.evaluate((o) => (window as unknown as { SGDevice: { run: (o: unknown) => Promise<Record<string, unknown>> } }).SGDevice.run(o), {
+              route: manifest.routes[route], editable: manifest.editable[route], label, load, sample, largeAsset, minTriangles: 980_000,
+              orbitSeconds: profile.orbitSeconds, email: manifest.account.email, password: manifest.account.password,
+            });
+            await dragDuringOrbit(page, profile.touch, profile.orbitSeconds);
+            const result = await run;
+            expect(result.ok, JSON.stringify(result.error ?? result.firstEditable)).toBe(true);
+            expect((result.orbit as { performed: boolean }).performed, `the scripted drag reached the viewport: ${route} ${load} ${JSON.stringify(result.orbit)}`).toBe(true);
+            environment = result.environment as Record<string, unknown>;
+            collected.push(result);
+            wireRows.push({ route, load, sample, downBytes: await wire.read(), source: 'lan-proxy' });
+          }
+        } finally { await context.close(); await rm(dir, { recursive: true, force: true }); }
+      }
+    }
+
+    // Background watch: the collector must see a CDP freeze/resume and a forced context loss.
+    const context = await browser.newContext({ ...profile.options, baseURL: `http://127.0.0.1:${PROXY}` });
+    const page = await context.newPage();
+    await page.goto('/api/health'); await page.addScriptTag({ content: code });
+    await page.evaluate((o) => (window as unknown as { SGDevice: { background: (o: unknown) => Promise<unknown> } }).SGDevice.background(o), { route: manifest.routes.venue, editable: 'Stage', email: manifest.account.email, password: manifest.account.password });
+    const iframe = page.frameLocator('iframe[title="Scenographist route under measurement"]');
+    await expect(iframe.locator('[aria-label="Scene viewport"] canvas').first()).toBeVisible({ timeout: 60_000 });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+    await page.waitForTimeout(3000);
+    await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+    await page.frames()[1].evaluate(() => { const c = document.querySelector('[aria-label="Scene viewport"] canvas') as HTMLCanvasElement; (c.getContext('webgl2') ?? c.getContext('webgl'))?.getExtension('WEBGL_lose_context')?.loseContext(); });
+    await page.waitForTimeout(1500);
+    const bg = await page.evaluate(() => (window as unknown as { SGDevice: { finish: () => Record<string, unknown> } }).SGDevice.finish());
+    const types = (bg.events as { type: string }[]).map((e) => e.type);
+    // Headless Chromium never reports a hidden page and dispatches no freeze/resume
+    // for a CDP freeze, so visibility capture is verifiable only on a real device.
+    expect(types, types.join(', ')).toContain('webglcontextlost');
+    const after = bg.afterReturn as { frameReloaded: boolean; resetNoticeVisible: boolean; restartControl: boolean };
+    expect(after.frameReloaded).toBe(false);
+    expect(after.resetNoticeVisible && after.restartControl, 'the collector sees the graphics-reset notice and Restart 3D view').toBe(true);
+    collected.push({ ...bg, manual: { outcome: null, editKept: null, selectionKept: null, note: 'CDP freeze and WEBGL_lose_context: event capture only, not OS backgrounding' } });
+    await context.close();
+
+    const record = {
+      schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop validation (S11)',
+      build: { commit: manifest.commit, originKind: 'local-loopback', secureContext: environment.secureContext },
+      fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
+      device: { class: profile.class, physical: false, model: `${profile.name} (Chromium emulation in a cloud container)`, os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer, viewport: environment.viewport, devicePixelRatio: environment.devicePixelRatio },
+      network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
+      assistiveTechnology: { name: 'none', approvedForRecording: false },
+      collected, wire: wireRows, memory: [], briefToReview: [], announcements: [],
+      blocked: [{ step: 'spoken AT, OS backgrounding, real GPU, radio', reason: 'no physical device or screen reader in this session', nextOwnerAction: 'run docs/devices/operator-packet.md on named hardware' }],
+      limitations: ['Chromium device emulation with SwiftShader: not a phone, tablet or GPU measurement.'],
+    };
+    // Draft mode: only an operator can fill the background outcome, edit and selection fields.
+    const result = validate(record, { draft: true });
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.filter((w: string) => !/^background .*manual\./.test(w))).toEqual([]);
+    expect(validate(record, { draft: false }).errors.every((e: string) => /manual\./.test(e))).toBe(true);
+    await mkdir(OUT, { recursive: true });
+    await writeFile(join(OUT, `${profile.name}.json`), JSON.stringify(record, null, 2) + '\n');
+    await writeFile(join(OUT, `${profile.name}.csv`), csv(record));
+    console.log(`\n${summary(record)}\n`);
+  });
+}
+
+test('every listed announcement matches an accessible name in today\'s DOM (not spoken AT)', async ({ browser, baseURL }) => {
+  test.skip(process.env.DEVICE_PACKET !== '1', 'Packet validation: set DEVICE_PACKET=1');
+  test.setTimeout(5 * 60_000);
+  const context = await browser.newContext({ ...strip(devices['Pixel 7']), baseURL });
+  const page = await context.newPage();
+  expect((await page.request.post('/api/auth/login', { data: manifest.account })).ok()).toBe(true);
+  const seen: Record<string, string> = {};
+  const name = (expected: string) => expected.split(',')[0];
+  for (const a of ANNOUNCEMENTS as { id: string; route: keyof DeviceFixtureManifest['routes']; expected: string }[]) {
+    if (!page.url().endsWith(manifest.routes[a.route])) await page.goto(manifest.routes[a.route]);
+    const n = name(a.expected);
+    if (a.id.startsWith('files-filter-')) await expect(page.getByRole('tablist', { name: 'File type' }).getByRole('tab', { name: n, exact: true })).toBeVisible();
+    else if (a.id.startsWith('apps-category-')) await expect(page.getByRole('group', { name: 'App categories' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    else if (a.id.startsWith('settings-section-')) await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    else if (a.id === 'field-chooser') {
+      await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).click();
+      await expect(page.getByRole('dialog', { name: n })).toBeVisible();
+    } else await expect(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    seen[a.id] = n;
+  }
+  expect(Object.keys(seen)).toHaveLength(ANNOUNCEMENTS.length);
+  await context.close();
+});

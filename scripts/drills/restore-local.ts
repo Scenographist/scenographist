@@ -20,7 +20,9 @@
  * Negative control: add --skip-r2 to restore D1 only; the drill must then fail
  * on the asset check, which shows the check can fail.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
@@ -29,16 +31,19 @@ import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import { prepareLocal } from "../deployment/local";
 import { startLocalWorker } from "./local-worker";
+import { BACKUP_CONTRACT, JOURNAL_FILE, restorePreflight, type BackupManifest, type RestoreEndpoint, type RestoreJournal, type TargetState } from "./restore-preflight";
 
 export function parseRestoreArgs(args: string[]) {
-  let recordPath: string | null = null, skipR2 = false, help = false;
+  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--record" && !recordPath && args[i + 1] && !args[i + 1].startsWith("--")) recordPath = args[++i];
     else if (args[i] === "--skip-r2" && !skipR2) skipR2 = true;
+    else if (args[i] === "--with-faults" && !withFaults) withFaults = true;
+    else if (args[i] === "--interrupt-after-d1" && !interruptAfterD1) interruptAfterD1 = true;
     else if (args[i] === "--help") help = true;
     else throw new Error("Unsupported or incomplete argument. This drill is local-only; remote/staging execution is not implemented.");
   }
-  return { recordPath, skipR2, help };
+  return { recordPath, skipR2, help, withFaults, interruptAfterD1 };
 }
 
 interface Step {
@@ -61,6 +66,62 @@ function wranglerNames() {
     database: config.d1_databases.find((d) => d.binding === "DB")!.database_name,
     bucket: config.r2_buckets.find((b) => b.binding === "BUCKET")!.bucket_name,
   };
+}
+
+export interface ManifestEntry {
+  key: string;
+  /** What needs the object: "scene <hash> object <hash>" or "job <hash>". */
+  owners: string[];
+  file: string | null;
+  bytes: number | null;
+  /** Null: the source no longer holds this object. */
+  sha256: string | null;
+}
+export interface Affected {
+  owner: string;
+  object: string;
+  reason: "missing in source" | "not restored" | "bytes differ";
+}
+
+/**
+ * Every R2 key D1 references, mapped to the redacted workload that needs it:
+ * a scene object's asset, or a generation job's output.
+ */
+export function referencedKeys(
+  scenes: { id: string; graph: string | null }[],
+  jobs: { id: string; outputKeys: string | null }[],
+): Map<string, string[]> {
+  const refs = new Map<string, string[]>();
+  const add = (key: string, owner: string) => refs.set(key, [...new Set([...(refs.get(key) ?? []), owner])]);
+  const walk = (value: unknown, scene: string, objectId: string | null) => {
+    if (typeof value === "string") {
+      if (value.startsWith("users/")) add(value, objectId ? `scene ${redact(scene)} object ${redact(objectId)}` : `scene ${redact(scene)}`);
+    } else if (Array.isArray(value)) for (const v of value) walk(v, scene, objectId);
+    else if (value && typeof value === "object") {
+      const id = (value as { id?: unknown }).id;
+      for (const v of Object.values(value)) walk(v, scene, typeof id === "string" ? id : objectId);
+    }
+  };
+  for (const s of scenes) {
+    try { walk(JSON.parse(s.graph ?? "null"), s.id, null); } catch { /* an unreadable graph references nothing here */ }
+  }
+  for (const j of jobs) {
+    let keys: unknown = [];
+    try { keys = JSON.parse(j.outputKeys ?? "[]"); } catch { keys = []; }
+    for (const k of Array.isArray(keys) ? keys : []) if (typeof k === "string" && k.startsWith("users/")) add(k, `job ${redact(j.id)}`);
+  }
+  return refs;
+}
+
+/** Each manifest object that did not come back byte-identical, with who needs it. */
+export function classifyRestore(manifest: Pick<ManifestEntry, "key" | "owners" | "sha256">[], restored: Map<string, string | null>): Affected[] {
+  const out: Affected[] = [];
+  for (const m of manifest) {
+    const got = restored.get(m.key) ?? null;
+    const reason = m.sha256 === null ? "missing in source" : got === null ? "not restored" : got !== m.sha256 ? "bytes differ" : null;
+    if (reason) for (const owner of m.owners) out.push({ owner, object: redact(m.key), reason });
+  }
+  return out;
 }
 
 /** A local environment: its own config folder and its own state directory. */
@@ -92,7 +153,7 @@ function environment(base: string, name: string) {
 /** A tiny cookie-carrying client for one origin. */
 function client(origin: string) {
   let cookie = "";
-  return async (path: string, init: RequestInit = {}) => {
+  const call = async (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     if (cookie) headers.set("Cookie", cookie);
     headers.set("Origin", origin);
@@ -101,6 +162,44 @@ function client(origin: string) {
     if (set) cookie = set.split(";")[0];
     return res;
   };
+  return Object.assign(call, { cookie: () => cookie });
+}
+
+/**
+ * An upload cut off mid-stream over real HTTP: declare 1024 bytes, send 512,
+ * then drop the connection. Resolves with what the client observed.
+ */
+function interruptedUpload(origin: string, cookie: string): Promise<string> {
+  const url = new URL("/api/worlds/scans/upload?filename=drill-cut.splat", origin);
+  return new Promise((done) => {
+    const req = httpRequest(url, {
+      method: "PUT",
+      headers: { "Content-Length": "1024", "Content-Type": "application/octet-stream", Cookie: cookie, Origin: origin },
+    });
+    req.on("response", (res) => { res.resume(); done(`HTTP ${res.statusCode}`); });
+    req.on("error", (error) => done(`connection closed (${(error as NodeJS.ErrnoException).code ?? "error"})`));
+    req.write(Buffer.alloc(512, 7), () => setTimeout(() => req.destroy(), 200));
+  });
+}
+
+// node:sqlite (Node 22.5+) has no types in the pinned @types/node; this is the part used here.
+type SqliteDb = { prepare(sql: string): { get(): unknown; all(): unknown[] }; close(): void };
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: new (path: string, options: { readOnly: boolean }) => SqliteDb };
+
+/** Every R2 key in a local state directory (Miniflare's object index), read-only. */
+function localR2Keys(state: string): string[] {
+  const dir = join(state, "v3", "r2", "miniflare-R2BucketObject");
+  if (!existsSync(dir)) return [];
+  const keys: string[] = [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sqlite"))) {
+    const db = new DatabaseSync(join(dir, file), { readOnly: true });
+    try {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_mf_objects'").get()) continue;
+      for (const row of db.prepare("SELECT key FROM _mf_objects").all() as { key: string }[]) keys.push(row.key);
+    }
+    finally { db.close(); }
+  }
+  return keys;
 }
 const body = (value: unknown): RequestInit => ({
   method: "POST",
@@ -116,9 +215,9 @@ async function main(args: string[]) {
     process.exitCode = 2;
     return;
   }
-  const { recordPath, skipR2, help } = options;
+  const { recordPath, skipR2, help, withFaults, interruptAfterD1 } = options;
   if (help) {
-    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check.");
+    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import and shows the rerun refused.");
     return;
   }
   const names = wranglerNames();
@@ -132,10 +231,30 @@ async function main(args: string[]) {
     console.log(`${ok ? "ok" : "FAIL"}  ${step}: ${result}`);
   };
   const started = new Date().toISOString();
-  let passed = false;
+  let passed = false, reopened = false, refused = false;
+  let affected: Affected[] = [];
+  let unreferencedReport = { source: 0, restored: 0 };
+  const faults: { lostKey?: string; orphanKey?: string; userId?: string; interrupted?: string } = {};
   try {
     const a = environment(base, "source");
     const b = environment(base, "restored");
+    // Disposable local ids, one per binding, derived from each state directory.
+    // A staging operator supplies these from the owner-approved resource map.
+    const endpoint = (env: string, state: string): RestoreEndpoint => {
+      const id = (binding: string) => `local-${env}-${binding}-${sha(state).slice(0, 8)}`;
+      return { environment: `local-${env}`, workerName: id("worker"), databaseId: id("d1"), bucketName: id("r2"), queueName: id("queue"), deadLetterQueue: id("dlq") };
+    };
+    const source = endpoint("source", a.state), target = endpoint("restored", b.state);
+    const targetState = (env: typeof b): TargetState => {
+      const tables = JSON.parse(env.run(["d1", "execute", names.database, "--json", "--command",
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'"])) as { results: { n: number }[] }[];
+      const journalPath = join(env.folder, JOURNAL_FILE);
+      return {
+        d1Tables: tables[0].results[0].n,
+        r2Objects: localR2Keys(env.state).length,
+        journal: existsSync(journalPath) ? (JSON.parse(readFileSync(journalPath, "utf8")) as RestoreJournal) : null,
+      };
+    };
 
     a.run(["d1", "migrations", "apply", names.database]);
     record("Prepare source", `wrangler d1 migrations apply ${names.database} --local --persist-to <source>`, "migrations applied");
@@ -174,38 +293,128 @@ async function main(args: string[]) {
       const reopened = (await (await api(`/api/scenes/${scene.id}`)).json()) as { revision: number; title: string };
       expected = { sceneId: scene.id, revision: reopened.revision, title: reopened.title, objectId, asset: key, assetSha: sha(png) };
       record("Seed source", "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops", `scene ${redact(scene.id)} at revision ${reopened.revision}; asset ${redact(key)} (${png.length} bytes)`);
+
+      if (withFaults) {
+        // A second object whose asset blob will be lost from the source.
+        const second = await api("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: Buffer.concat([Buffer.from(png), Buffer.from("drill-lost")]) });
+        if (second.status !== 201) throw new Error(`second upload ${second.status}`);
+        const lostKey = ((await second.json()) as { key: string }).key;
+        const addB = await api(`/api/scenes/${scene.id}/ops`, body({
+          baseRevision: reopened.revision,
+          ops: [
+            { type: "add", object: { id: "drill-object-lost", parentId: null, name: "Drill object (lost asset)", group: "set", role: "", kind: "box", params: {}, position: { x: 2, y: 0.5, z: 0 }, size: { width: 1, depth: 1, height: 1 }, rotation: { x: 0, y: 0, z: 0 }, status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false } },
+            { type: "set asset", id: "drill-object-lost", asset: lostKey },
+          ],
+        }));
+        if (addB.status !== 200) throw new Error(`add lost object ${addB.status}: ${(await addB.text()).slice(0, 200)}`);
+        expected.revision = ((await addB.json()) as { revision: number }).revision;
+        faults.lostKey = lostKey;
+        faults.userId = ((await (await api("/api/auth/user")).json()) as { id: string }).id;
+        faults.interrupted = await interruptedUpload(serverA.origin, api.cookie());
+      }
     } finally {
       await serverA.stop();
+    }
+
+    if (withFaults) {
+      a.run(["r2", "object", "delete", `${names.bucket}/${faults.lostKey}`]);
+      const orphanFile = join(base, "orphan.glb");
+      writeFileSync(orphanFile, "synthetic orphan, no owning job row");
+      faults.orphanKey = `users/${faults.userId}/models/job-drill-orphan.glb`;
+      a.run(["r2", "object", "put", `${names.bucket}/${faults.orphanKey}`, "--file", orphanFile]);
+      const scans = localR2Keys(a.state).filter((k) => k.includes("/worlds/scans/"));
+      record("Seed faults", "wrangler r2 object delete <lost asset>; wrangler r2 object put <orphan under models/>; PUT /api/worlds/scans/upload (1024 declared, 512 sent, dropped)",
+        `object ${redact("drill-object-lost")} references a deleted blob ${redact(faults.lostKey!)}; orphan ${redact(faults.orphanKey)} has no row; interrupted upload: ${faults.interrupted}, ${scans.length} scan object(s) stored`, scans.length === 0);
     }
 
     const dump = join(base, "d1-export.sql");
     a.run(["d1", "export", names.database, "--output", dump]);
     record("Export D1", `wrangler d1 export ${names.database} --local --output d1-export.sql (source config folder)`, `${readFileSync(dump).length} bytes`);
 
-    // The R2 manifest: every key D1 references, from scene graphs and job outputs.
-    const query = JSON.parse(a.run(["d1", "execute", names.database, "--json", "--command",
-      "SELECT graph AS v FROM scenes UNION ALL SELECT output_keys AS v FROM generation_jobs"])) as { results: { v: string }[] }[];
-    const keys = new Set<string>();
-    for (const row of query[0].results) {
-      const text = row.v ?? "";
-      for (const match of text.matchAll(/"(users\/[^"]+)"/g)) keys.add(match[1]);
-    }
-    const manifest: { key: string; bytes: number; sha256: string }[] = [];
-    for (const key of keys) {
+    // The R2 manifest: every key D1 references, from scene graphs and job
+    // outputs, with which scene object or job needs it. A key the source no
+    // longer holds is recorded as missing instead of aborting the drill.
+    const rows = (sql: string) => (JSON.parse(a.run(["d1", "execute", names.database, "--json", "--command", sql])) as { results: Record<string, string | null>[] }[])[0].results;
+    const refs = referencedKeys(
+      rows("SELECT id, graph FROM scenes").map((r) => ({ id: r.id!, graph: r.graph })),
+      rows("SELECT id, output_keys FROM generation_jobs").map((r) => ({ id: r.id!, outputKeys: r.output_keys })),
+    );
+    const manifest: ManifestEntry[] = [];
+    for (const [key, owners] of refs) {
       const file = join(base, `object-${manifest.length}`);
-      a.run(["r2", "object", "get", `${names.bucket}/${key}`, "--file", file]);
-      const data = readFileSync(file);
-      manifest.push({ key, bytes: data.length, sha256: sha(data) });
+      try {
+        a.run(["r2", "object", "get", `${names.bucket}/${key}`, "--file", file]);
+        const data = readFileSync(file);
+        manifest.push({ key, owners, file, bytes: data.length, sha256: sha(data) });
+      } catch {
+        manifest.push({ key, owners, file: null, bytes: null, sha256: null });
+      }
     }
-    writeFileSync(join(base, "r2-manifest.json"), JSON.stringify(manifest, null, 2));
-    record("Write R2 manifest", `wrangler d1 execute ${names.database} --json (referenced keys); wrangler r2 object get ${names.bucket}/<key> --local --persist-to <source>`, `${manifest.length} object(s)`);
+    const missingInSource = manifest.filter((m) => m.sha256 === null).length;
+    const sourceKeys = localR2Keys(a.state).filter((k) => k.startsWith("users/"));
+    const unreferenced = sourceKeys.filter((k) => !refs.has(k));
+    // The backup manifest names its source and the export it was taken with,
+    // and is marked complete only once every object has been read.
+    const exportSha256 = sha(readFileSync(dump));
+    const backup: BackupManifest = {
+      contract: BACKUP_CONTRACT,
+      source: { environment: source.environment, databaseId: source.databaseId, bucketName: source.bucketName },
+      exportSha256,
+      createdAt: new Date().toISOString(),
+      complete: true,
+      objectCount: manifest.length,
+      objects: manifest.map(({ key, bytes, sha256 }) => ({ key, bytes, sha256 })),
+    };
+    writeFileSync(join(base, "r2-manifest.json"), JSON.stringify(backup, null, 2));
+    record("Write R2 manifest", `wrangler d1 execute ${names.database} --json (referenced keys); wrangler r2 object get ${names.bucket}/<key> --local --persist-to <source>`,
+      `${manifest.length} referenced object(s), ${missingInSource} missing in source; ${unreferenced.length} unreferenced object(s) not in the manifest`, missingInSource === 0);
+
+    // Nothing is written to the target until the preflight passes.
+    const preflight = (state: TargetState) => restorePreflight({ source, target, manifest: backup, exportSha256: sha(readFileSync(dump)), targetState: state });
+    const first = preflight(targetState(b));
+    record("Preflight", "restorePreflight(source, target, backup manifest, export, target state)",
+      first.findings.length ? first.findings.map((f) => `${f.level} ${f.code}`).join("; ") : "distinct environments and bindings, manifest matches source and export, complete, target empty", first.ok);
+    if (!first.ok) { refused = true; throw new Error(`Restore refused by preflight: ${first.findings.filter((f) => f.level === "error").map((f) => f.message).join(" ")}`); }
+    const journal: RestoreJournal = { runId: redact(started + exportSha256), phase: "started", startedAt: new Date().toISOString(), exportSha256 };
+    writeFileSync(join(b.folder, JOURNAL_FILE), JSON.stringify(journal));
+    if (interruptAfterD1) record("Journal", `${JOURNAL_FILE} in the target`, `run ${journal.runId} started`);
 
     b.run(["d1", "execute", names.database, "--file", dump, "--yes"]);
-    record("Restore D1", `wrangler d1 execute ${names.database} --local --persist-to <restored> --file d1-export.sql`, "imported into an empty state directory");
-    for (const [i, item] of skipR2 ? [] : manifest.entries()) {
-      b.run(["r2", "object", "put", `${names.bucket}/${item.key}`, "--file", join(base, `object-${i}`)]);
+    if (interruptAfterD1) {
+      // Simulate the operator's session ending here: the journal says started.
+      const again = preflight(targetState(b));
+      record("Rerun after interruption", "restorePreflight on the same target", again.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), !again.ok && again.findings.some((f) => f.code === "interrupted_run"));
+      refused = true;
+      throw new Error("Interrupted after Restore D1 (rehearsal); the rerun was refused as shown above.");
     }
-    record("Restore R2", `wrangler r2 object put ${names.bucket}/<key> --local --persist-to <restored> (per manifest entry)`, skipR2 ? "skipped (negative control)" : `${manifest.length} object(s) copied`);
+    record("Restore D1", `wrangler d1 execute ${names.database} --local --persist-to <restored> --file d1-export.sql`, "imported into an empty state directory");
+    let copied = 0;
+    for (const item of skipR2 ? [] : manifest) {
+      if (!item.file) continue;
+      b.run(["r2", "object", "put", `${names.bucket}/${item.key}`, "--file", item.file]);
+      copied++;
+    }
+    record("Restore R2", `wrangler r2 object put ${names.bucket}/<key> --local --persist-to <restored> (per manifest entry)`, skipR2 ? "skipped (negative control)" : `${copied} object(s) copied`);
+
+    // Verify every manifest object in the restored state, not only the known asset.
+    const restored = new Map<string, string | null>();
+    for (const [i, item] of manifest.entries()) {
+      const file = join(base, `restored-${i}`);
+      try {
+        b.run(["r2", "object", "get", `${names.bucket}/${item.key}`, "--file", file]);
+        restored.set(item.key, sha(readFileSync(file)));
+      } catch {
+        restored.set(item.key, null);
+      }
+    }
+    affected = classifyRestore(manifest, restored);
+    const restoredKeys = new Set(localR2Keys(b.state));
+    unreferencedReport = { source: unreferenced.length, restored: unreferenced.filter((k) => restoredKeys.has(k)).length };
+    record("Verify restored objects", `wrangler r2 object get ${names.bucket}/<key> --local --persist-to <restored> (every manifest entry)`,
+      affected.length
+        ? affected.map((x) => `${x.owner} ${x.reason}`).join("; ")
+        : `all ${manifest.length} referenced object(s) restored with matching SHA-256; ${unreferencedReport.restored} of ${unreferencedReport.source} unreferenced object(s) restored`,
+      affected.length === 0);
 
     const serverB = await b.serve();
     try {
@@ -224,12 +433,18 @@ async function main(args: string[]) {
         object: object?.asset === expected.asset,
         asset: asset.status === 200 && sha(bytes) === expected.assetSha,
       };
-      passed = Object.values(checks).every(Boolean);
+      reopened = Object.values(checks).every(Boolean);
       record("Reopen in restored environment", "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-        `revision ${checks.revision ? "matches" : "differs"}, title ${checks.title ? "matches" : "differs"}, object asset ${checks.object ? "matches" : "differs"}, asset bytes ${checks.asset ? "match" : "differ"} (HTTP ${asset.status})`, passed);
+        `scene ${redact(expected.sceneId)}: revision ${checks.revision ? "matches" : "differs"}, title ${checks.title ? "matches" : "differs"}, object asset ${checks.object ? "matches" : "differs"}, asset bytes ${checks.asset ? "match" : "differ"} (HTTP ${asset.status})`, reopened);
     } finally {
       await serverB.stop();
     }
+    writeFileSync(join(b.folder, JOURNAL_FILE), JSON.stringify({ ...journal, phase: "finished", finishedAt: new Date().toISOString() }));
+    // The same command again must not restore over this target.
+    const repeat = preflight(targetState(b));
+    const repeatRefused = !repeat.ok && repeat.findings.some((f) => f.code === "repeated_run") && repeat.findings.some((f) => f.code === "target_not_empty");
+    record("Repeat refused", "restorePreflight on the same, now restored target", repeat.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), repeatRefused);
+    passed = reopened && affected.length === 0 && repeatRefused;
   } catch (error) {
     record("Drill aborted", "-", error instanceof Error ? error.message : String(error), false);
   } finally {
@@ -243,15 +458,23 @@ async function main(args: string[]) {
     commit,
     started,
     finished: new Date().toISOString(),
+    // complete: the known scene reopened and every referenced object came back
+    // byte-identical. incomplete: the restore ran, but something is named in
+    // `affected`. failed: the drill could not finish (see the last step).
+    status: passed ? "complete" : refused ? "refused" : steps.some((x) => x.step === "Drill aborted") ? "failed" : "incomplete",
     passed,
+    knownSceneReopened: reopened,
+    affected,
+    unreferencedObjects: unreferencedReport,
     steps,
   };
   if (recordPath) {
     mkdirSync(dirname(resolve(recordPath)), { recursive: true });
     writeFileSync(recordPath, `${JSON.stringify(output, null, 2)}\n`);
   }
-  console.log(passed ? "RESTORE DRILL PASSED" : "RESTORE DRILL FAILED");
-  process.exitCode = passed ? 0 : 1;
+  console.log(passed ? "RESTORE DRILL PASSED: complete" : `RESTORE DRILL FAILED: ${output.status}${affected.length ? ` (${affected.length} affected: ${affected.map((x) => x.owner).join(", ")})` : ""}`);
+  // 3: refused before restoring (or a rerun refused after an interruption): nothing more was written.
+  process.exitCode = passed ? 0 : refused ? 3 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) void main(process.argv.slice(2));

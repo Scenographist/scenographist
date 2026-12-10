@@ -560,7 +560,21 @@ export function Viewport({
       world.add(helper);
     }
     let controls: TransformControls | undefined;
-    let dragging = false;
+    let dragging = false,
+      cancelled = false;
+    // TransformControls ends a drag only on pointerup. A cancelled pointer
+    // (an OS gesture, a palm, a lost capture) sends none, which left the drag
+    // live: the object followed the hover and the next click committed it.
+    // Put the object back and end the drag without an edit.
+    const cancelDrag = () => {
+      if (!controls?.dragging) return;
+      controls.reset();
+      cancelled = true;
+      controls.pointerUp(null);
+      cancelled = false;
+      controls.disconnect();
+      controls.connect(renderer.domElement);
+    };
     if (
       !readOnly &&
       !disabled &&
@@ -608,6 +622,7 @@ export function Viewport({
         orbit.enabled = !dragging;
       });
       controls.addEventListener("mouseUp", () => {
+        if (cancelled) return;
         group.updateMatrixWorld(true);
         const ops: SceneOp[] = [];
         for (const object of chosen) {
@@ -826,6 +841,8 @@ export function Viewport({
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointercancel", cancelDrag);
+    renderer.domElement.addEventListener("lostpointercapture", cancelDrag);
     const onDouble = (e: MouseEvent) => {
       if(canPlan)return;
       if (!latest.current.onDoubleSelect) return;
@@ -1037,6 +1054,8 @@ export function Viewport({
       clearOverlays();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointercancel", cancelDrag);
+      renderer.domElement.removeEventListener("lostpointercapture", cancelDrag);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("dblclick", onDouble);
       disposeObject(world, true);

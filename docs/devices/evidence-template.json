@@ -1,0 +1,250 @@
+{
+  "schema": "scenographist.device-evidence/1",
+  "recordedAt": "YYYY-MM-DDTHH:MM:SSZ",
+  "operatorRole": "owner | delegated tester (a role, never a name)",
+  "build": {
+    "commit": "full SHA of the tested build",
+    "originKind": "local-adb | local-lan | preview | production",
+    "secureContext": null
+  },
+  "fixture": {
+    "venueSha256": "8d4c283cd80aff4d259641850a42ec8a823804b54f7769abaf4354f96c15c2a9",
+    "largeAssetSha256": "49d6ae4874c5b90ac305105a1ccbd25bc421573177398f34a91834df2709868b",
+    "manifestCreatedAt": "from test-results/device-fixture/manifest.json"
+  },
+  "device": {
+    "class": "phone | tablet | desktop",
+    "physical": true,
+    "model": "",
+    "os": "",
+    "osVersion": "",
+    "browser": "",
+    "browserVersion": "",
+    "renderer": "from the collector environment",
+    "viewport": "",
+    "devicePixelRatio": null,
+    "pen": null
+  },
+  "network": {
+    "kind": "wifi | cellular | loopback",
+    "profile": "e.g. home Wi-Fi 5 GHz, or the Network Link Conditioner / DevTools profile name"
+  },
+  "assistiveTechnology": {
+    "name": "VoiceOver | TalkBack | none",
+    "version": "",
+    "approvedForRecording": false
+  },
+  "collected": [],
+  "wire": [
+    {
+      "route": "venue | largeAsset",
+      "load": "cold | warm",
+      "sample": 1,
+      "downBytes": null,
+      "source": "lan-proxy | remote-inspector"
+    }
+  ],
+  "memory": [
+    {
+      "route": "venue | largeAsset",
+      "load": "cold | warm",
+      "sample": 1,
+      "peakBytes": null,
+      "source": "safari-timelines | chrome-devtools-memory | android-dumpsys-meminfo"
+    }
+  ],
+  "briefToReview": [
+    {
+      "step": 1,
+      "name": "Open the project and the scene from the Dashboard",
+      "status": "done | blocked | defect | not-run",
+      "reason": "",
+      "issue": "",
+      "fps": null,
+      "inputDelayMs": null
+    },
+    {
+      "step": 2,
+      "name": "Walk a visitor route",
+      "status": "done | blocked | defect | not-run",
+      "reason": "",
+      "issue": "",
+      "fps": null,
+      "inputDelayMs": null
+    },
+    {
+      "step": 3,
+      "name": "Photograph an obstruction (camera permission)",
+      "status": "done | blocked | defect | not-run",
+      "reason": "",
+      "issue": "",
+      "fps": null,
+      "inputDelayMs": null
+    },
+    {
+      "step": 4,
+      "name": "Sketch a revision in Draw (pen, touch, mouse; stylus cancellation)",
+      "status": "done | blocked | defect | not-run",
+      "reason": "",
+      "issue": "",
+      "fps": null,
+      "inputDelayMs": null
+    },
+    {
+      "step": 5,
+      "name": "Attach it to a saved take (Files)",
+      "status": "done | blocked | defect | not-run",
+      "reason": "",
+      "issue": "",
+      "fps": null,
+      "inputDelayMs": null
+    },
+    {
+      "step": 6,
+      "name": "Get a review decision",
+      "status": "done | blocked | defect | not-run",
+      "reason": "",
+      "issue": "",
+      "fps": null,
+      "inputDelayMs": null
+    }
+  ],
+  "announcements": [
+    {
+      "id": "files-filter-all",
+      "issue": 154,
+      "control": "\"File type\" tablist",
+      "expected": "All, tab, selected when active (one of 4)",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "files-filter-images",
+      "issue": 154,
+      "control": "\"File type\" tablist",
+      "expected": "Images, tab, selected when active (one of 4)",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "files-filter-docs",
+      "issue": 154,
+      "control": "\"File type\" tablist",
+      "expected": "Docs, tab, selected when active (one of 4)",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "files-filter-cad",
+      "issue": 154,
+      "control": "\"File type\" tablist",
+      "expected": "3D & CAD, tab, selected when active (one of 4)",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "apps-category-all",
+      "issue": 154,
+      "control": "\"App categories\" group",
+      "expected": "All, button, pressed when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "apps-category-images",
+      "issue": 154,
+      "control": "\"App categories\" group",
+      "expected": "Images, button, pressed when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "apps-category-videos",
+      "issue": 154,
+      "control": "\"App categories\" group",
+      "expected": "Videos, button, pressed when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "apps-category-cad",
+      "issue": 154,
+      "control": "\"App categories\" group",
+      "expected": "3D & CAD, button, pressed when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "settings-section-account",
+      "issue": 154,
+      "control": "\"Settings sections\" navigation",
+      "expected": "Account, button, current page when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "settings-section-appearance",
+      "issue": 154,
+      "control": "\"Settings sections\" navigation",
+      "expected": "Appearance, button, current page when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "settings-section-behavior",
+      "issue": 154,
+      "control": "\"Settings sections\" navigation",
+      "expected": "Behavior, button, current page when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "settings-section-data",
+      "issue": 154,
+      "control": "\"Settings sections\" navigation",
+      "expected": "Data Controls, button, current page when active",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "field-chooser",
+      "issue": 156,
+      "control": "Field mode Select",
+      "expected": "Choose an object, dialog",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "field-object-screen",
+      "issue": 156,
+      "control": "Choose an object dialog",
+      "expected": "Screen · generating 42%, button",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "field-object-plinth",
+      "issue": 156,
+      "control": "Choose an object dialog",
+      "expected": "Plinth · failed, button",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "field-object-assembly",
+      "issue": 156,
+      "control": "Choose an object dialog",
+      "expected": "Assembly · candidates ready, button",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    }
+  ],
+  "blocked": [
+    {
+      "step": "",
+      "reason": "",
+      "nextOwnerAction": ""
+    }
+  ],
+  "limitations": []
+}

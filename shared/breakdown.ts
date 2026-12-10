@@ -118,6 +118,23 @@ export function normalizeBreakdownRows(
   });
 }
 // Deterministic shelf placement; model coordinates are never accepted.
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/**
+ * An object name within the scene's 200-unit limit; a numbered unit keeps its
+ * number. The element is cut only between whole characters (grapheme clusters),
+ * so no surrogate half or detached combining mark is ever emitted.
+ */
+export function unitName(element: string, unit: number | null, limit = 200) {
+  if (unit === null) return element;
+  const suffix = ` ${unit}`;
+  if (element.length + suffix.length <= limit) return `${element}${suffix}`;
+  let kept = "";
+  for (const { segment } of Array.from(graphemes.segment(element))) {
+    if (kept.length + segment.length + suffix.length > limit) break;
+    kept += segment;
+  }
+  return `${kept.trimEnd()}${suffix}`;
+}
 export function layoutBreakdown(
   rows: BreakdownRow[],
   fixedDimensions?: Breakdown["fixedDimensions"],
@@ -147,7 +164,7 @@ export function layoutBreakdown(
       }
       placed.push({
         id: `breakdown-${placed.length + 1}`,
-        name: row.quantity > 1 ? `${row.element} ${unit + 1}` : row.element,
+        name: unitName(row.element, row.quantity > 1 ? unit + 1 : null),
         parentId: null,
         group:
           row.type === "prop"

@@ -92,6 +92,8 @@ synthetic inputs, not a measured venue or equipment recommendation.
 | Keyboard order, saving, focus and refusal | Workspace tests; real delayed write, native Alt+Up and existing planning Undo/Redo in browser |
 | Reload and unchanged IDs/takes/geometry | Browser reads actual local D1 operations, reopens, checks frozen take and restores its existing ID; existing preset Worker/browser suites retained |
 | AV context, explicit association, reverse selection and missing lens | Workspace/browser tests plus unchanged `av-inspector` suite |
+| Repeated visit, reorder beside another selection, later rename/removal | `experience-journey-integrity.spec.ts` at both widths: Alt+Arrow on a focused Entry revisit while another visit is selected moves and selects that exact visit; Undo/Redo/reload keep identity, zone pairing and focus; a later external rename keeps the selected visit and disables stale local history; removing a visited zone without its visits is refused (`Missing route zone`); removing it with its visits clears that selection; restoring the older take reselects the surviving visit by ID. Default axe on each state |
+| Stale AV zone/route after removal | The AV setup is not reassigned. The journey context names `a missing zone (<id>)` and the Zone/Route selects show a disabled `Missing zone · <id>` / `Missing route · <id>` instead of *no zone*/*None*, beside #135's `Selected zone is missing` question (`av-inspector.test.tsx`, integrity spec) |
 | Empty and stale-history protection | Existing preset/tools tests; rail empty guidance; take-restore browser case |
 | Selection without colour | Pressed state/text/check/pattern plus forced-colours capture at both widths |
 | axe 1440×900 and 390×844 | Every default whole-page axe rule, plus isolated workspace/AV-dialog scans; raw results/captures stay private |
@@ -109,7 +111,7 @@ still runs and remains required. Both publish scalar diagnostics only.
 npm run check
 npm run test:client -- client/src/components/experience client/src/components/studio/studio-states.test.tsx --maxWorkers=2
 npm run test:worker -- worker/test/experience-presets.test.ts worker/test/av-scene.test.ts worker/test/review-stops.test.ts --maxWorkers=2
-SCENOGRAPHIST_E2E_PORT=50620 npm run test:e2e -- tests/e2e/experience-journey.spec.ts tests/e2e/experience-presets.spec.ts tests/e2e/av-inspector.spec.ts --trace on
+SCENOGRAPHIST_E2E_PORT=50620 npm run test:e2e -- tests/e2e/experience-journey.spec.ts tests/e2e/experience-journey-integrity.spec.ts tests/e2e/experience-presets.spec.ts tests/e2e/av-inspector.spec.ts --trace on
 ```
 
 Production changes, merges and design approval belong to the owner. Synthetic

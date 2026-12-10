@@ -128,6 +128,104 @@ The owner approved BlenderDMX as the #144 receiver on 9 December.
 - a flat (unnested) MVR option for receivers like this one;
 - a report to BlenderDMX about nested GroupObject transforms and focus lookup.
 
+## File validity only (not receiver records)
+
+These rows come from a parser or geometry kernel, not from a receiving
+application. Under #148 they are **never** a pass for any receiver. They show
+where the file stands before a receiver reads it, so a later receiver run can
+say where a difference first appears.
+
+### 2026-12-09: IFC, contract scene, IfcOpenShell 0.9.0.post1 ([`receiving/2026-12-09-ifc-file-validity.json`](receiving/2026-12-09-ifc-file-validity.json))
+
+**Why.** `scripts/export-fixtures.ts` writes the BIM pack's `bim/schedule.csv`
+and `bim/schedule-map.json` for the contract scene, but not `bim/scene.ifc`.
+The schedule map names IFC GlobalIds for a file that no check had read. The IFC
+corpus in `docs/s08-ifc-geometry.md` is a separate parametric scene. It does
+not contain the #140 deck, compound-rotated flat, lighting bar or generated chair.
+
+**Fixture.** `scripts/receiving/ifc-fixture.ts` runs the production `ifc`
+contributor's `plan` and `write` on the frozen `contracts/scene-snapshot.json`,
+the same scene as the Blender record. It writes `bim/scene.ifc` (SHA-256
+`92102703…5898`, deterministic) and the planned fidelity. The data is synthetic
+only: no provider call and no storage.
+
+**Method** (`bash scripts/receiving/run_ifc.sh <out> --expect docs/receiving/2026-12-09-ifc-file-validity.json`,
+using the export-parsers Python environment):
+- The expectation comes only from the scene and the scene contract. This covers
+  size, rotation as Rz·Ry·Rx, position, Y-up to Z-up as `(x, −z, y)`, and the ramp
+  rising along +depth (`shared/scene.ts`). No writer helper is imported.
+- The check compares by **stage**:
+  1. **Writer.** The IFC entities as written, read without the kernel: placement origin and axes, extrusion profile and depth, labels, units, GlobalIds against the shipped schedule map, and the package plan's fidelity.
+  2. **Kernel.** IfcOpenShell's world-coordinate tessellation, vertex for vertex against the expected corners (1 mm), plus the volume.
+  3. **Receiver.** Not run.
+
+  The first stage that differs is recorded for each object.
+
+| Object | Category | Writer | Kernel | Receiver |
+| --- | --- | --- | --- | --- |
+| deck 8 × 4 × 0.4 m | authored box | ok | ok, 8 vertices, 12.8 m³, worst 0 m | not run |
+| flat 20°/−35°/15° | authored box | ok | ok, worst 1.8e-12 m | not run |
+| ramp (`wedge`) | authored profile | ok | ok, 6 vertices, 6.0 m³ | not run |
+| chair, chair-copy | **proxy: generated**: `(visual only)` name, `bounding-box proxy`, `SourceAsset` kept | ok | ok, 0.225 m³ | not run |
+| LX1, Profile 1, Mover 2, Camera A | **proxy: unsupported kind**: `bounding-box proxy` with an `unsupported … geometry` notice; the name is not marked visual only, because source provenance is exact | ok | ok | not run |
+| hidden | **omitted** (not visible) | ok: not written | – | – |
+
+- **File.** IFC4, 0 schema/EXPRESS errors, metres with no prefix, radians, and the storey placement is the identity (world Z up). The schedule map's GlobalIds equal the products'. The planned fidelity of `bim/scene.ifc` is `visual_only`, so the generated chair is not presented as exact at file or package level.
+- **First difference: none** up to and including the kernel.
+
+**Negative controls**, each rejected at the named stage:
+
+| Control | Stage that rejects it |
+| --- | --- |
+| Expectation in the opposite Euler order | writer, at the flat (the only compound rotation) |
+| Expectation in centimetres | writer, all 9 objects |
+| Expectation with Y-up left unmapped | writer, all 9 objects |
+| File: the chair relabelled as authored and exact | writer |
+| File: the ramp's high edge moved to the back | writer |
+| File: length unit with a CENTI prefix | file |
+| File: second generated chair removed | file: 2 EXPRESS errors, and the schedule map points at a missing GlobalId |
+| Plan: fidelity claimed `exact` | file |
+
+`--expect` fails on any change of category or first difference, of the file
+result, or of the IFC hash; a forced change of the chair's category is caught.
+
+**Not shown by this record.** It does not show whether a BIM or CAD application:
+- imports the file;
+- keeps the property sets, the `(visual only)` names or the organizational groups;
+- applies the metre unit and Z up as written;
+- or treats a `bounding-box proxy` differently from an authored body.
+
+It is not wired into CI: S08's `export-parsers` job runs the parser suite, and
+`ci.yml` is also changed by #278.
+
+### Procedure for an IFC receiver (once approved)
+
+The first candidate is **Bonsai** (the IFC add-on for Blender, formerly
+BlenderBIM). It runs inside the Blender 5.3.1 `bpy` build that is already
+approved, so it needs no new host. It still needs an owner approval and a
+named version, like every receiver.
+1. Write the same file: `node --import tsx scripts/export-fixtures.ts <fx>`, then `node --import tsx scripts/receiving/ifc-fixture.ts <fx>/contracts <ifc>`. Confirm that the SHA-256 is `92102703a5b606044144b7ee3821e982a36ddf87926d06f8b767f902e47d5898`, or record the new hash.
+2. Install the named Bonsai release into a throwaway Blender user directory, as `install_blenderdmx.py` does for BlenderDMX. Record the Blender version and build, and Bonsai's version and commit.
+3. In a new file, use **File > Open IFC Project** (`bpy.ops.bim.load_project(filepath=…)`) with default options. Record those options.
+4. For every object that has an `IfcBuildingElementProxy` GlobalId, dump:
+   - the world vertices;
+   - the IFC class and GlobalId that Bonsai links to it;
+   - its name;
+   - `Pset_ScenographistProvenance` as Bonsai shows it;
+   - material and group membership;
+   - and the scene's unit settings.
+5. Compare these with the scene expectation in `check_ifc.py` (`expected()`, `category()`) to 1 mm, keyed by GlobalId. Record per object:
+   - whether the receiver kept the category: generated proxy, unsupported-kind proxy or authored;
+   - whether the `(visual only)` name and the notice survive;
+   - and the first stage that differs (writer, kernel or receiver).
+6. Run the same three expectation controls and the file controls against the receiver's readback. Every control must be rejected.
+7. Commit a new dated record under `docs/receiving/` and a row under **Records**, never in this file-validity section.
+
+For STEP, the build-sheet files are piece-local templates, not the contract
+scene, so they are not part of this fixture. Their OpenCascade evidence is in
+`docs/s08-export-validation.md`. A STEP receiver, for example FreeCAD, needs
+the same approval and a named version.
+
 ## Tools not yet recorded
 
 | Tool | For | Status |
@@ -135,7 +233,7 @@ The owner approved BlenderDMX as the #144 receiver on 9 December.
 | Unreal Engine 5 | Engine pack (#145) | Not available in this environment: Windows/macOS or a large Linux build behind an Epic account. Needs the owner or a holder of a licensed install. |
 | Godot 4 | Engine pack | Not tried. A candidate for a later row: open source, headless import is possible. |
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
-| Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Not run. Bonsai is open source and a candidate, subject to the same approval. |
+| Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Not run. Bonsai is open source and a candidate, subject to the same approval. Parser-level file validity for the contract scene and a receiver procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
 | Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |
 
