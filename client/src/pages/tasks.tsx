@@ -65,10 +65,19 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Task, Sprint, TaskStatus, TaskPriority } from "@shared/schema";
+import type { Task, Sprint, TaskStatus, TaskPriority, Project } from "@shared/schema";
+import { readLastProject } from "@/lib/last-project";
 import { taskStatusInfo, taskPriorityInfo } from "@shared/schema";
 
 const statusColumns: TaskStatus[] = ["backlog", "todo", "in-progress", "review", "done"];
+
+const NO_PROJECT = "none";
+
+/** Projects are cached by React Query, so every card shares one request. */
+function useProjectTitle(projectId?: string): string | undefined {
+  const { data } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  return projectId ? data?.find(p => p.id === projectId)?.title : undefined;
+}
 
 const priorityIcons: Record<TaskPriority, React.ReactNode> = {
   low: <Circle className="h-3 w-3 text-muted-foreground" />,
@@ -117,6 +126,7 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
   };
 
   const dueInfo = formatDate(task.dueDate);
+  const projectTitle = useProjectTitle(task.projectId);
 
   return (
     <Card 
@@ -156,6 +166,12 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
         
         {task.description && (
           <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
+        )}
+
+        {projectTitle && (
+          <p className="text-xs text-muted-foreground truncate" data-testid={`task-project-${task.id}`}>
+            <span className="sr-only">Project: </span>{projectTitle}
+          </p>
         )}
         
         <div className="flex items-center justify-between gap-2 pt-1">
@@ -400,7 +416,15 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [status, setStatus] = useState<TaskStatus>("backlog");
+  const [chosenProject, setChosenProject] = useState<string | null>(null);
   const { toast } = useToast();
+  const { data: projects = [] } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  // Default to the project last chosen in Files, when this account still owns it.
+  const remembered = readLastProject();
+  const defaultProject = projects.some(p => p.id === remembered) ? remembered! : NO_PROJECT;
+  const projectChoice = chosenProject !== null && (chosenProject === NO_PROJECT || projects.some(p => p.id === chosenProject))
+    ? chosenProject
+    : defaultProject;
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -410,6 +434,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
         priority,
         status,
         tags: [],
+        ...(projectChoice !== NO_PROJECT ? { projectId: projectChoice } : {}),
       });
       return response.json();
     },
@@ -420,6 +445,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
       setDescription("");
       setPriority("medium");
       setStatus("backlog");
+      setChosenProject(null);
       onSuccess();
       toast({
         title: "Task created",
@@ -443,7 +469,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
           <span className="hidden sm:inline">New Task</span>
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Create New Task</DialogTitle>
           <DialogDescription>Add a new task to your project backlog.</DialogDescription>
@@ -467,6 +493,20 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
               className="resize-none"
               data-testid="input-task-description"
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="select-task-project">Project</Label>
+            <Select value={projectChoice} onValueChange={setChosenProject}>
+              <SelectTrigger id="select-task-project" data-testid="select-task-project">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                {projects.map(p => (
+                  <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">

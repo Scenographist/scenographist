@@ -17,6 +17,7 @@ import {
   Eye,
   HardDrive,
   RotateCw,
+  PenLine,
   X,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -44,6 +45,8 @@ import type { Project } from "@shared/schema";
 import type { ProjectFile } from "@shared/files";
 import { uploadProjectFile, ProjectFileUploadError, PROJECT_FILE_PICKER_ACCEPT } from "@/lib/project-file-upload";
 export { uploadContentType } from "@/lib/project-file-upload";
+import { readLastProject, writeLastProject } from "@/lib/last-project";
+import { readUnconfirmed, writeUnconfirmed, type UnconfirmedUpload } from "@/lib/unconfirmed-uploads";
 
 type FileKind = "image" | "document" | "cad";
 type ViewMode = "grid" | "list";
@@ -75,16 +78,13 @@ interface PendingUpload {
   error?: string;
 }
 
-const LAST_PROJECT = "scenographist:files:project";
-
 function initialProject(): string | null {
-  const fromUrl = new URLSearchParams(window.location.search).get("project");
-  if (fromUrl) return fromUrl;
-  try {
-    return window.localStorage.getItem(LAST_PROJECT);
-  } catch {
-    return null;
-  }
+  return new URLSearchParams(window.location.search).get("project") || readLastProject();
+}
+
+/** Markup opens in Draw over the photo, in the photo's own project (D9). */
+export function markupHref(file: Pick<ProjectFile, "projectId" | "id">): string {
+  return `/draw?${new URLSearchParams({ project: file.projectId, file: file.id })}`;
 }
 
 export default function FilesPage() {
@@ -94,6 +94,8 @@ export default function FilesPage() {
   const [filterType, setFilterType] = useState<FilterType>("all");
   const [chosen, setChosen] = useState<string | null>(initialProject);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
+  // Names (never bytes) of uploads a previous page load did not confirm (D8).
+  const [lost, setLost] = useState<UnconfirmedUpload[]>(readUnconfirmed);
   const requests = useRef(new Map<string, AbortController>());
   const mounted = useRef(true);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -109,11 +111,7 @@ export default function FilesPage() {
 
   useEffect(() => {
     if (!projectId) return;
-    try {
-      window.localStorage.setItem(LAST_PROJECT, projectId);
-    } catch {
-      // Private browsing: the choice just isn't remembered.
-    }
+    writeLastProject(projectId);
     const url = new URL(window.location.href);
     if (url.searchParams.get("project") !== projectId) {
       url.searchParams.set("project", projectId);
@@ -133,6 +131,50 @@ export default function FilesPage() {
   const filesKey = ["/api/projects", projectId ?? "", "files"];
   const filesQuery = useQuery<ProjectFile[]>({ queryKey: filesKey, enabled: !!projectId });
   const files = filesQuery.data ?? [];
+
+  // D8: every unconfirmed upload belongs to one project. Keep their names for
+  // this tab until confirmed or dismissed, and warn before the page unloads.
+  useEffect(() => {
+    writeUnconfirmed([
+      ...lost,
+      ...uploads.map(u => ({ projectId: u.projectId, name: u.file.name, size: u.file.size })),
+    ]);
+  }, [lost, uploads]);
+  useEffect(() => {
+    if (uploads.length === 0) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploads.length]);
+  // A name from a project this account does not own is dropped, never shown.
+  useEffect(() => {
+    if (!projectsQuery.isSuccess) return;
+    setLost(list => {
+      const kept = list.filter(item => projects.some(p => p.id === item.projectId));
+      return kept.length === list.length ? list : kept;
+    });
+  }, [projectsQuery.isSuccess, projects]);
+  // A lost upload that is now listed (same name and size) did save.
+  useEffect(() => {
+    if (!projectId || !filesQuery.isSuccess) return;
+    setLost(list => {
+      const kept = list.filter(item =>
+        item.projectId !== projectId || !files.some(f => f.name === item.name && f.size === item.size));
+      return kept.length === list.length ? list : kept;
+    });
+  }, [projectId, filesQuery.isSuccess, files]);
+  const lostHere = lost.filter(item => item.projectId === projectId);
+  const visibleUploads = uploads.filter(u => u.projectId === projectId);
+  const elsewhere = projects
+    .filter(p => p.id !== projectId)
+    .map(p => ({
+      project: p,
+      count: uploads.filter(u => u.projectId === p.id).length + lost.filter(l => l.projectId === p.id).length,
+    }))
+    .filter(entry => entry.count > 0);
 
   const filteredFiles = useMemo(
     () =>
@@ -235,6 +277,14 @@ export default function FilesPage() {
             Download
           </a>
         </DropdownMenuItem>
+        {kindOf(file.contentType) === "image" && (
+          <DropdownMenuItem asChild className="gap-2">
+            <Link href={markupHref(file)} data-testid={`link-markup-${file.id}`}>
+              <PenLine className="h-4 w-4" />
+              Mark up
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className="gap-2 text-destructive"
@@ -384,9 +434,43 @@ export default function FilesPage() {
               </Tabs>
             </div>
 
-            {uploads.length > 0 && (
+            {lostHere.length > 0 && (
+              <div className="flex items-start gap-3 border rounded-2xl p-3" role="status" data-testid="unconfirmed-notice">
+                <p className="flex-1 min-w-0 text-sm">
+                  Not confirmed before the page closed: {lostHere.map(item => item.name).join(", ")}. Upload{" "}
+                  {lostHere.length === 1 ? "it" : "them"} again; a file that did save is not added twice.
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  aria-label="Dismiss unconfirmed uploads"
+                  onClick={() => setLost(list => list.filter(item => item.projectId !== projectId))}
+                  data-testid="button-dismiss-unconfirmed"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+
+            {elsewhere.length > 0 && (
+              <ul className="text-sm text-muted-foreground space-y-1" data-testid="uploads-elsewhere">
+                {elsewhere.map(({ project: other, count }) => (
+                  <li key={other.id} className="flex flex-wrap items-center gap-2">
+                    <span>
+                      {count} unconfirmed {count === 1 ? "upload" : "uploads"} in {other.title}
+                    </span>
+                    <Button variant="ghost" size="sm" className="h-9 underline" onClick={() => setChosen(other.id)}>
+                      Open {other.title}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {visibleUploads.length > 0 && (
               <ul className="border rounded-2xl divide-y" aria-label="Uploads" data-testid="upload-queue">
-                {uploads.map((u) => (
+                {visibleUploads.map((u) => (
                   <li key={u.key} className="flex items-center gap-3 p-3" data-testid="upload-item" data-status={u.status}>
                     <div className="flex-1 min-w-0 space-y-1">
                       <p className="text-sm truncate">{u.file.name}</p>
