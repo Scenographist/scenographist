@@ -13,6 +13,11 @@ import { cutListCsv } from "../../worker/services/buildsheet/csv";
 import { TEMPLATES } from "../../worker/services/buildsheet/templates";
 import type { ReadySheet } from "../../worker/services/buildsheet/sheet";
 import cases from "./template-cases.json";
+import "../../shared/lens/experience/registration";
+import type { SavedExperiencePlan } from "../../shared/lens/experience/saved";
+import { graphicsScheduleCsv, visitorRouteCsv, type PackSource } from "../../shared/lens/experience/packs";
+import { powerAvScheduleCsv } from "../../shared/lens/experience/power-av";
+import { powerAvScene } from "../../tests/fixtures/experience/power-av";
 
 export async function writeValidationFixtures(base: Scene, directory: string) {
   const root = join(directory, "contracts");
@@ -94,4 +99,15 @@ export async function writeValidationFixtures(base: Scene, directory: string) {
     dimensions: [{ key: "width", label: "Width", valueM: 0.0254, checked: false }], parts: [{ partNo: 1,
       name: 'Panel, "A"\rB', quantity: 3, lengthM: 0.0254, widthM: 0.001, thicknessM: 0.0005,
       material: "Café 🔧", notes: 'line1\rline2\n"quoted"' }] }));
+  // #140/#47 installer schedules from the synthetic Power/AV stand, frozen as take 2. Notes carry the
+  // punctuation an installer types; scene.json is the source the independent reader checks against.
+  const stand = powerAvScene();
+  const plan = stand.settings["lens-experience"] as SavedExperiencePlan;
+  plan.equipment.find((e) => e.id === "eq-speaker")!.notes = 'Power point FB-1: 16 A single-phase, 230 V; "check RCD" \\ spare, Σκηνή';
+  plan.equipment.find((e) => e.id === "eq-lit-sign")!.notes = '=SUM(A1), "lit"\r\nsecond line';
+  const frozen: PackSource = { revision: stand.revision, take: { number: 2, name: 'Install, "pass" 2' } };
+  save("experience/scene.json", JSON.stringify(stand));
+  save("experience/graphics-schedule.csv", graphicsScheduleCsv(stand, frozen));
+  save("experience/power-av-schedule.csv", powerAvScheduleCsv(stand, frozen));
+  save("experience/visitor-route.csv", visitorRouteCsv(stand, frozen));
 }
