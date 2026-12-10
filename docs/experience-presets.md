@@ -86,7 +86,7 @@ writer is `experience-packs` (`shared/lens/experience/packs.ts`):
 | File | Content | Ordering and units |
 |---|---|---|
 | `experience/stand-drawing.pdf` | Dimensioned plan of the stand footprint against the venue grid (venue outline, labelled C/R grid lines from the saved origin and spacing, zone outlines, object footprints, stand width and depth, set-out from the nearest grid node), plus a front elevation looking north with overall height. | The title block states the units (metres, or feet and inches when the scene's display units are imperial) and the source: `take N "name", scene revision R`, `deleted take, scene revision R`, or `live scene, revision R`. The PDF Subject carries the usual provenance mark. |
-| `experience/graphics-schedule.csv` | One row per `equipment` entry of kind `graphics`: surface and object ids, zone, width/height/depth (bounding size, not print bleed), material, position, yaw, grid reference and offset, provenance, notes, source. | Saved equipment order. Metres. |
+| `experience/graphics-schedule.csv` | One row per `equipment` entry of kind `graphics`: surface and object ids, zone, width/height/depth (bounding size, not print bleed), material, position, yaw, grid reference and offset, provenance, notes, source, then `Bottom (m)`. `Y (m)` is the centre of the box; `Bottom (m)` = Y − Height/2 and is the last column, so earlier columns keep their positions. | Saved equipment order. Metres. |
 | `experience/visitor-route.csv` | One row per stop, numbered from 1: route, stop id, zone id, zone name and kind, revisit flag, dwell intent, zone area, route length, target width, centreline clearance and centred corridor width. | The saved `stopIds`/`zoneIds` order of each route. Metres and seconds. |
 
 Both CSVs quote every cell, use CRLF line endings and parse with a standard
@@ -110,6 +110,9 @@ What the packs do not claim:
 saved equipment order. Relevant means every equipment entry that is not a graphic
 surface, plus any graphic surface with a saved power rating or source (a lit
 graphic). Units are in every header: metres, watts and degrees.
+`Y (m)` is the centre of the drawn box. The last column, `Bottom (m)`, is
+Y − height/2 of the same box; it is scene geometry like the rest of the location
+group, never a site measurement.
 
 Each column group states its own evidence, and none is ever promoted:
 

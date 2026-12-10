@@ -184,6 +184,8 @@ export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale
 export const GRAPHICS_HEADER = [
   "Surface ID", "Object ID", "Surface", "Zone ID", "Zone", "Width (m)", "Height (m)", "Depth (m)",
   "Material key", "Material", "X (m)", "Y (m)", "Z (m)", "Yaw (deg)", "Grid", "Grid offset X (m)", "Grid offset Z (m)", "Provenance", "Notes", "Source",
+  // Appended (owner decision, #140): bottom of the box = Y (m) - Height (m)/2. Kept last so earlier columns keep their positions.
+  "Bottom (m)",
 ];
 /** One row per graphics equipment entry, in saved order. Sizes are the object's bounding dimensions, not print bleed. */
 export function graphicsScheduleCsv(scene: Scene, source: PackSource) {
@@ -200,7 +202,7 @@ export function graphicsScheduleCsv(scene: Scene, source: PackSource) {
       return [
         id(e.id), id(o.id), o.name, e.zoneId ? id(e.zoneId) : null, e.zoneId ? zones.get(e.zoneId)!.name : null,
         o.size.width, o.size.height, o.size.depth, key, key === null ? null : materialName(scene, key),
-        o.position.x, o.position.y, o.position.z, o.rotation.y, set.ref, set.dx, set.dz, o.provenance, e.notes || null, sourceText(source),
+        o.position.x, o.position.y, o.position.z, o.rotation.y, set.ref, set.dx, set.dz, o.provenance, e.notes || null, sourceText(source), o.position.y - o.size.height / 2,
       ];
     });
   return csv(GRAPHICS_HEADER, rows);
