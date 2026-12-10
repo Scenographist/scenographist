@@ -111,3 +111,26 @@ it("shows the owner where each stop comment sits in the latest take", async () =
   expect(b).toContain("Pin 2 · Stop 3 · Entry · removed in latest take · ");
   expect(b).toContain("Take 1");
 });
+
+it("keeps a refused comment on its own stop when the walkthrough selection moves (#138)", async () => {
+  const { reviewStops } = await import("@shared/review-stops");
+  const { StopComment } = await import("./stop-comment");
+  const stops = reviewStops(scene);
+  const onPost = vi.fn<(stopId: string, body: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error("Synthetic refusal"))
+    .mockResolvedValueOnce(undefined);
+  const view = (selectedId: string) => <StopComment stops={stops} disabled={false} onPost={onPost} selectedId={selectedId} />;
+  const { rerender } = render(view("stop-immersive"));
+  fireEvent.change(screen.getByLabelText("Comment on journey stop"), { target: { value: "Written for stop two" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment on stop" }));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(onPost).toHaveBeenLastCalledWith("stop-immersive", "Written for stop two");
+  // The walkthrough moves to stop three; the unsent comment stays on stop two.
+  rerender(view("stop-return"));
+  expect((screen.getByLabelText("Journey stop to comment on") as HTMLSelectElement).value).toBe("stop-immersive");
+  expect(screen.getByRole("status").textContent).toBe("Not posted · Retry posts to Stop 2 · Immersive room / Exit");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(onPost).toHaveBeenLastCalledWith("stop-immersive", "Written for stop two"));
+  // Once sent, the form follows the walkthrough again.
+  await waitFor(() => expect((screen.getByLabelText("Journey stop to comment on") as HTMLSelectElement).value).toBe("stop-return"));
+});

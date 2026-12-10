@@ -255,3 +255,46 @@ and the named Retry is keyboard-operable. Two #138 cases follow:
 The Tab path from the resolved filter now passes through the keyboard pin
 composer (#137) before Reopen, matching visual order. This is desktop Chromium
 emulation, not physical-phone or spoken assistive-technology evidence.
+
+## Unsent stop comments (#138)
+
+A stop comment that is posting, or was refused, stays tied to the stop it was
+written for. While it is unsent, the walkthrough (arrow and number keys, stop
+buttons) moves the view but not the comment; a status line names the target
+("Posting to Stop 2 · …", "Not posted · Retry posts to Stop 2 · …"). Only the
+form's own *Journey stop to comment on* control retargets it, and clearing the
+text releases it. Once a comment is stored, the form follows the walkthrough
+again. Covered by `tests/e2e/review-stop-submit.spec.ts` and
+`client/src/components/review/stop-comment.test.tsx`.
+
+## Proposal, not implemented: retrying a comment whose acknowledgement was lost
+
+Today `POST /api/review/:token/comments` has no operation identity. If the
+Worker stores a comment and the response is lost, the page lists the stored
+comment (from the live frame) but the form still offers Retry, and Retry
+stores a second identical comment. A minimal transport-retry contract, for
+owner approval of the schema and the product behaviour:
+
+- **One identity per intentional submission.** The form creates an
+  `operationId` (a random UUID) when the reviewer submits, keeps it across
+  Retry of *that* submission, and discards it once the comment is acknowledged,
+  the text is cleared, or the target is explicitly changed. A new submission,
+  even of identical text, gets a new id, so legitimate duplicates stay possible.
+- **Request.** `commentSchema` gains optional `operationId` (UUID). Absent, the
+  route behaves exactly as today, so older clients are unaffected.
+- **Replay.** The Worker looks up `(link_id, operation_id)`. Found with the same
+  author, body, parent, object/anchor and stop, it returns the stored comment
+  (`{ id, pinNumber, threads, replayed: true }`, 200) without inserting or
+  allocating a pin number. Found with a different payload, it answers 409.
+  Not found, it inserts as today (201). Lease, revocation, expiry and the
+  comment-access check run first, so a revoked link still gets 410 before any
+  lookup.
+- **Storage.** A new nullable column and a partial unique index, in a new
+  migration:
+  `ALTER TABLE review_comments ADD COLUMN operation_id TEXT;`
+  `CREATE UNIQUE INDEX idx_review_comments_operation ON review_comments (link_id, operation_id) WHERE operation_id IS NOT NULL;`
+  The insert would use the index (`INSERT … ON CONFLICT DO NOTHING`, then read
+  back) so two concurrent retries cannot both insert. Existing rows stay NULL;
+  a previous Worker ignores the column, so rollback is the previous build.
+- **Out of scope for this proposal.** Offline queuing, replies and
+  resolve/reopen (already idempotent), and how long ids are kept.
