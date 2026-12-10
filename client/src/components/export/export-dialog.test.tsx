@@ -521,6 +521,10 @@ it("refuses the ZIP when a file expires between the panel's read and the click, 
     expect(screen.queryByTestId("export-zip-started")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("readiness-counts").textContent).toContain("1 link expired"));
     expect(screen.getByTestId("readiness-source").textContent).toBe("Take 2 “Frozen pass”, scene revision 3");
+    // The click's fresh report also takes the expired file out of the file list's links (#307).
+    expect(screen.queryByRole("link", { name: "stage/b.csv" })).toBeNull();
+    expect(screen.getByRole("link", { name: "stage/a.dxf" })).toBeTruthy();
+    expect(screen.getByText("stage/b.csv", { selector: "li > span" }).closest("li")!.getAttribute("data-state")).toBe("expired");
     expect((screen.getByTestId("export-zip") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Retry ZIP" })).toBeNull();
   } finally {

@@ -89,6 +89,12 @@ describe("a copied file link explains itself in every package state (#140)", () 
     // Writers are not retried in place; the retry is a new package of the same take.
     const next = await create();
     await write(next.id, next.files);
+    // An intentional re-export of the same take is a new package: its own id, R2 prefix and links,
+    // with the same frozen source as the failed one.
+    expect(next.id).not.toBe(id);
+    expect(next.files.every((f) => f.r2_key.includes(`/exports/${next.id}/`))).toBe(true);
+    const [before, after] = [await readiness(id), await readiness(next.id)];
+    expect(after.source).toEqual(before.source);
     expect((await open(next.id, "stage/layout.dxf")).status).toBe(200);
     expect((await readiness(next.id)).source.take).toMatchObject({ id: takeId, name: "Install pass", available: true });
     // The old link still names the old package, never the new one.
