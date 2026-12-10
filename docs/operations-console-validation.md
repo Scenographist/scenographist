@@ -49,6 +49,14 @@ loaded entries remain. Pagination retains all applied filters. Retry after a
 failed **history refresh** refetches history; Retry after a failed **next page**
 retries that same cursor and retains the prior pages.
 
+Applied audit filters are part of the page address:
+`/admin/audit?actor=…&action=…&from=…&to=…`, with times as UTC instants (shown
+as local times in the form). Applying a different filter or Clear adds one
+history entry; re-applying the same filter adds none. Back/Forward restore the
+form and results, reload and a copied link reapply the filter before the first
+request, and an unreadable time in a hand-edited address is ignored rather than
+sent. Incident detail was already addressable by `/admin/incidents/:id`.
+
 ## Keyboard and accessibility
 
 Existing native links/buttons and Tab/Enter remain usable. Incident entry
@@ -64,6 +72,19 @@ landmark. This semantic-only change fixes the default axe `region` finding
 without changing its appearance or the mobile sidebar dialog. Default browser
 axe runs retain all rules and include the whole page at 1440×900 and 390×844.
 
+## Acceptance criterion to test map
+
+| #129 criterion | Tests on main |
+| --- | --- |
+| Ordinary user sees access-denied; no admin data requested successfully | `admin-console.spec.ts` "ordinary registered user…" (real Worker, 1440 + 390, axe); `admin-readonly.spec.ts` real case: cached SPA navigation after session change, held real 403, no records (1440 + 390, axe `real-denied`); `admin.test.tsx` denied per path incl. audit/grants/incident |
+| `unavailable` renders its reason and never a zero | `admin.test.tsx` "partially unavailable…", "treats a missing section…", "shows stale API collection as not measured…", "moves a measured section through unavailable, stale and recovered…" (no lingering figures after a refresh); `admin-readonly.spec.ts` fixture case (queue 987,654 hidden, reason shown) |
+| axe: no violations at 1440 and 390 px | Full-page default axe, both widths: `admin-readonly.spec.ts` 13 labels × 2 (overview, incident, filtered audit, denied, loading, partial/stale, recovered, refresh failed, empty, range error, incident missing/failed/retry); `admin-continuity.spec.ts` incident after Back/Forward/reload and filtered audit after reload × 2; `admin-console.spec.ts` granted/denied WCAG tags |
+| Every state has a test | access denied, loading, partially unavailable, stale, recovered, empty: unit + browser rows above; failed/retry for overview, audit refresh vs next page and incident |
+| Incident detail by correlation id; audit with filters; keyboard reachable | `admin-continuity.spec.ts`: overview → incident by keyboard, heading focus, Back restores link focus, Forward/reload; Tab between filter fields, Enter applies, Back/Forward across two filters, reload, Clear; `admin.test.tsx` "keeps applied filters in the address…" |
+
+Not covered by local fixtures (owner/environment): real Google OAuth sign-in,
+deployed telemetry freshness and physical assistive technology.
+
 ## Reproduction
 
 Use Node 22 and the existing disposable local Worker runner:
@@ -73,7 +94,7 @@ npm run check
 npm run test:client -- client/src/components/admin/read-only.test.tsx client/src/pages/admin.test.tsx --maxWorkers=2
 npm run test:client -- --maxWorkers=2
 npm run test:worker -- worker/test/admin.test.ts worker/test/admin-safeguards.test.ts worker/test/auth.test.ts worker/test/telemetry.test.ts --maxWorkers=2
-SCENOGRAPHIST_E2E_PORT=50600 npm run test:e2e -- tests/e2e/admin-readonly.spec.ts tests/e2e/admin-console.spec.ts --trace on
+SCENOGRAPHIST_E2E_PORT=50600 npm run test:e2e -- tests/e2e/admin-readonly.spec.ts tests/e2e/admin-console.spec.ts tests/e2e/admin-continuity.spec.ts --trace on
 ```
 
 The new `admin-readonly.spec.ts` explicitly separates evidence:
