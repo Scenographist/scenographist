@@ -202,6 +202,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   await nav.getByRole('button', { name: 'Measure M', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Measure scene distance' })).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toBeFocused(); // focus returns to the opening action
   for (const id of ['field-action-select', 'field-action-measure', 'field-action-comment', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
 
   // Session 05's Studio rows, at desktop width (a phone shows the outliner behind its switch).
@@ -213,6 +214,17 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   await expect(page.getByRole('textbox', { name: 'position x', exact: true })).toBeVisible();
   seen['studio-outliner-object'] = 'Stage'; seen['studio-inspector-position-x'] = 'position x';
   expect(Object.keys(seen)).toHaveLength(ANNOUNCEMENTS.length);
+
+  // Session 07's Journey rows (section 8) open the fixture's journey route on both layouts.
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(manifest.routes.journey);
+    await expect(page.getByTestId('journey-rail')).toBeVisible();
+    await expect.poll(() => page.locator('[data-journey-stop]').evaluateAll((n) => n.map((x) => x.getAttribute('data-journey-stop')))).toEqual(['stop-arrival', 'stop-immersive', 'stop-return']);
+    await expect(page.getByRole('button', { name: '3. Entry', exact: true })).toBeVisible();
+    // Per-stop move buttons exist only on wide layouts; a phone moves the selected stop with Earlier / Later.
+    await expect(page.getByRole('button', { name: width >= 1024 ? 'Move stop 3 earlier' : 'Move selected stop earlier', exact: true })).toHaveCount(1);
+  }
   await context.close();
 });
 
@@ -289,7 +301,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   // operator resumes), and the rows themselves are refused, because this browser is headless SwiftShader.
   const relabelled = { ...record, device: { ...(record.device as object), physical: true, model: 'Pixel 9', os: 'Android', osVersion: '16', browser: 'Chrome', browserVersion: '150' }, build: { ...(record.build as object), originKind: 'local-adb' } };
   const physicalDraft = validate(relabelled, { draft: true });
-  for (const remaining of [/venue cold: 1 complete sample\(s\), 3 required/, /venue warm: 1 complete sample\(s\), 5 required/, /largeAsset cold: 0 complete/, /venue cold #1: no wire reading/, /backgrounding: record 60 s and 10 min/])
+  for (const remaining of [/venue cold: 1 complete sample\(s\), 3 required/, /venue warm: 1 complete sample\(s\), 5 required/, /largeAsset cold: 0 complete/, /venue cold #1: no wire reading/, /backgrounding: record one return after about 60 s and one after about 10 min/])
     expect(physicalDraft.warnings.some((w: string) => remaining.test(w)), `${remaining}\n${physicalDraft.warnings.join('\n')}`).toBe(true);
   const refused = physicalDraft.errors as string[];
   expect(refused.filter((e) => /software renderer|headless browser/.test(e)).length, refused.join('\n')).toBeGreaterThanOrEqual(3);

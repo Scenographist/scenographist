@@ -115,7 +115,7 @@ Why the LAN address is not enough on iOS: the client creates IDs with `crypto.ra
 
 Two things do behave differently over plain http, and are worth one look there if the CA cannot be trusted:
 - **Review comments are expected to post** (S03 row R5): the review page falls back to `crypto.getRandomValues` for its submission key (#319). Record that as R5 in section 8.
-- **Field sheets on #329 are not expected to open.** At #329 head `9adaa81`, opening a Field sheet calls `crypto.randomUUID()` for its history entry, so it should throw on a plain-http page. That is a reading of the code, reported to Session 09 on 11 December; on main, sheets do not use it. Record what happens; it is #329's to fix, not a device defect.
+- **Field sheets are not expected to open.** Since #329 merged (main `34c64ba`, 10 December 23:26 UTC), opening a Field sheet calls `crypto.randomUUID()` for its history entry, so it should throw on a plain-http page. That is a reading of the code, reported to Session 09 on 11 December. Record what happens; it is Field Mode's to fix, not a device defect.
 
 ### Local HTTPS for iPhone and iPad (`local-lan-https`)
 
@@ -260,9 +260,9 @@ No check in this packet needs a deployed build. The first and only one that does
 | Check | Released (main, 11 December) | Pending | Build for the record |
 | --- | --- | --- | --- |
 | Measurements, backgrounding, the six steps (sections 6–8) | Yes | — | `main` |
-| Spoken rows of section 9 (25) | Yes; names checked at main `961a9e9` merged into this branch | — | `main` |
-| Field: sheet header and landscape panel, F5, F7 | No | #329 `9adaa81` | `pull/329` |
-| Field: Back closes the sheet (F6) | No: Back leaves Studio on main (known defect) | #329 `9adaa81` | `main` (record the defect) and `pull/329` (record the fix) |
+| Spoken rows of section 9 (25) | Yes; names checked on main `036904c` (with #329) merged into this branch | — | `main` |
+| Field: sheet header and landscape panel, F5, F7 | Yes (#329 merged 10 December, main `34c64ba`) | — | `main` |
+| Field: Back closes the sheet (F6) | Yes (#329, main `34c64ba`); before it, Back left Studio | — | `main` |
 | Studio: Plan outline cancel, turn past 90° | No | #303 | `pull/303` |
 | Studio: gizmo cancel, reduced motion | Yes | — | `main` |
 | Experience Journey J-1–J-8 (below) | Yes (#331 merged) | — | `main` |
@@ -276,18 +276,18 @@ Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-bri
 
 ### Field Mode device checks (#156)
 
-These checks were reported by Session 09 on 9 December. The first three depend on [#329](https://github.com/Scenographist/scenographist/pull/329) (open on 10 December, head `9adaa81`). Until it merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
+These checks were reported by Session 09 on 9 December. The first three came with [#329](https://github.com/Scenographist/scenographist/pull/329), merged on 10 December (main `34c64ba`): record them against main. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
 
 | Check | On the device | Depends on |
 | --- | --- | --- |
-| Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | #329 (not merged) |
-| Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | #329 (not merged) |
-| Back with a sheet open | Select an object, open a Field sheet (More, Measure or Select) and press the Android back button, make the iOS back swipe, or press the browser Back. **Expected (owner decision, history-backed sheets, #329 `9adaa81`):** the sheet closes, the page stays in Studio field mode, the selection is kept, and focus returns to the action that opened the sheet. Then: (a) close a sheet with Close, Escape or a choice; one Back now leaves Studio. (b) With a sheet open, leave field mode (Shift+B or More › Full Studio); the next Back leaves Studio rather than returning to field mode. **On main today** Back leaves Studio and drops the selection (saved edits are kept): record that as a known defect, not a pass | #329 (not merged; Chromium emulation case only) |
-| Back is the system's, not the sheet's | "Back" in these rows means the **system** Back only: the Android back button or gesture, the iOS edge swipe, or the browser's Back button. The sheet's own **Close** button and Escape are separate rows (F3, F4). Record which one you used in the note, for example "Android gesture Back" | main and #329 |
-| Focus after closing a Field tool | After closing Select, Measure or More by any means (Close, Escape, a choice, system Back), the next thing the screen reader reads, or the keyboard focus ring shows, is the action that opened it: "Select Q", "Measure M" or "More ⇧M". Record what was read first. Anything else (the page title, the canvas, nothing) is `different` | main (Close, Escape, choice); #329 (Back) |
+| Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | main (#329) |
+| Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | main (#329) |
+| Back with a sheet open | Select an object, open a Field sheet (More, Measure or Select) and press the Android back button, make the iOS back swipe, or press the browser Back. **Expected (owner decision, history-backed sheets, #329, on main since `34c64ba`):** the sheet closes, the page stays in Studio field mode, the selection is kept, and focus returns to the action that opened the sheet. Then: (a) close a sheet with Close, Escape or a choice; one Back now leaves Studio. (b) With a sheet open, leave field mode (Shift+B or More › Full Studio); the next Back leaves Studio rather than returning to field mode. A build from before `34c64ba` leaves Studio and drops the selection: record that build's result as a known defect, not a pass | main (#329; Chromium emulation case only) |
+| Back is the system's, not the sheet's | "Back" in these rows means the **system** Back only: the Android back button or gesture, the iOS edge swipe, or the browser's Back button. The sheet's own **Close** button and Escape are separate rows (F3, F4). Record which one you used in the note, for example "Android gesture Back" | main |
+| Focus after closing a Field tool | After closing Select, Measure or More by any means (Close, Escape, a choice, system Back), the next thing the screen reader reads, or the keyboard focus ring shows, is the action that opened it: "Select Q", "Measure M" or "More ⇧M". Record what was read first. Anything else (the page title, the canvas, nothing) is `different` | main |
 | Shell at 200% text | At 200% text in landscape (844×390 class): the app shell's top bar overflows. This belongs to the shell owner, not Field Mode; note whether it happens on the device | main |
 
-**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. The owner approved recording them as text on 10 December. F1, F2 (empty state), F4 and F8 (the dialog) are now validator rows in section 9; the chooser rows were already there. Record F2's announcement after choosing Screen, F5, F6 and F7 in `limitations`: F5, F6 and F7 need #329 (head `9adaa81` on 10 December).
+**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. The owner approved recording them as text on 10 December. F1, F2 (empty state), F4 and F8 (the dialog) are now validator rows in section 9; the chooser rows were already there. Record F2's announcement after choosing Screen, F5, F6 and F7 in `limitations`: F5, F6 and F7 came with #329, on main since `34c64ba`.
 
 | Row | Control | Expected name and role |
 | --- | --- | --- |
@@ -295,9 +295,9 @@ These checks were reported by Session 09 on 9 December. The first three depend o
 | F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
 | F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
-| F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. Needs #329 |
-| F6 | Back with a sheet open | With #329: the sheet closes, Studio field mode and the selection stay, and focus returns to the opening action ("More ⇧M", "Measure M" or "Select Q"); record what is announced. On main it still leaves Studio |
-| F7 | Largest system text, landscape | Canvas keeps at least half the width (with #329); the shell top bar overflow belongs to the shell owner |
+| F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. |
+| F6 | Back with a sheet open | The sheet closes, Studio field mode and the selection stay, and focus returns to the opening action ("More ⇧M", "Measure M" or "Select Q"); record what is announced. |
+| F7 | Largest system text, landscape | Canvas keeps at least half the width; the shell top bar overflow belongs to the shell owner |
 | F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
 
 ### Studio pointer device checks (#5, #137)
@@ -319,8 +319,8 @@ Session 07 proposed these rows on #147 (10 December). Open the fixture's `journe
 
 | Row | Device | Steps | Expected | Emulated test |
 | --- | --- | --- | --- | --- |
-| J-1 | VoiceOver, TalkBack | Swipe to the selected stop in the Journey rail | Its number and zone, then "Selected", the pressed state, and the hint "Arrows select; Alt+Up/Down reorders." | `experience-journey.spec.ts` |
-| J-2 | VoiceOver, TalkBack | Double-tap **Move stop 3 earlier**, wait for the save | The new position is spoken; the move buttons' names follow the new order; "Planning edit saved" is announced once. After a reload the order is kept | `experience-journey-edges.spec.ts` (labels follow a reorder) |
+| J-1 | VoiceOver, TalkBack | Swipe to the selected stop in the Journey rail ("Numbered journey stops" list; stops are named like "3. Entry") | Its number and zone, then "Selected", the pressed state, and the hint "Arrows select; Alt+Up/Down reorders." | `experience-journey.spec.ts` |
+| J-2 | VoiceOver, TalkBack | Select stop 3. On a phone, double-tap **Earlier** (named "Move selected stop earlier"); on a wide tablet or desktop layout, the row's own **Move stop 3 earlier**. Wait for the save | The new position is spoken; the move buttons' names follow the new order; "Planning edit saved" is announced once. After a reload the order is kept | `experience-journey-edges.spec.ts` (labels follow a reorder) |
 | J-3 | Hardware keyboard (tablet or laptop) | Focus Stop 1, press Enter. Right arrow: Stop 2 is selected. End: Stop 3. Enter. Alt+Up: Stop 3 moves to second. Alt+Down, then Alt+Up again. Home, then Alt+Up on the first stop; End, then Alt+Down on the last | Arrows and Home/End only select. Alt+Up/Down moves the focused stop, and focus stays on it after each save. Alt+Up on the first and Alt+Down on the last do nothing. Ctrl/⌘+Z undoes the move | `experience-journey.spec.ts`; `-edges.spec.ts`; `-min-viewport.spec.ts` (320×568) |
 | J-4 | Phone, touch and software keyboard, 390 wide | Use **Earlier** / **Later** | Both are reachable and the software keyboard does not cover the rail; both are disabled while a save is pending | `experience-journey-pending.spec.ts` |
 | J-5 | Windows forced colours; iOS Increase Contrast | Select a stop | Selection stays legible without colour: the "Selected" text and the outline | `experience-journey.spec.ts` (forced colours) |
@@ -569,6 +569,8 @@ What the validation established:
   - It saw no frame reload.
 - **Announcements:** all 25 names in section 9 exist with the stated role in today's DOM: at 412×839 (Pixel 7 emulation), and at 1440×900 for the two Studio rows. That includes the three seeded Field states, the Field action buttons, the empty selection status, and the "Choose an object", "More tools" and "Measure scene distance" dialogs. Checked again on main `9698583` on 10 December. **This is not a spoken result.**
 
+**Rerun, 11 December 2026, with no deployment reachable:** the packet branch at `fce1cab` (main `961a9e9` merged in), Chromium 158.0.8127.88 on SwiftShader. The four profiles and the announcement check passed in the first run (9.5 min). The resume rehearsal failed only on the reworded backgrounding message, and then passed, together with the announcement check, after the spec was updated. Medians are within 1 % of the 10 December records: desktop venue cold 1,051,062 / warm 13,505 wire bytes, large asset cold 18,703,663 / warm 7,992; phone and tablet layouts 1,009,7xx venue cold and 18,665,4xx large asset cold. The announcement check now also opens the fixture's `journey` route at 1440×900 and 390×844 (three stops in order; per-stop move buttons only on the wide layout, **Earlier**/**Later** on the phone), and checks that focus returns to "Measure M" after Escape. The validator and collector unit tests pass 31 of 31. The fixture was seeded twice in a row on one server, and `matchesPinned` was true both times. These records were not committed; the 10 December ones stand. After main moved to `036904c` (with #329 and #338), the branch was rebuilt and the announcement check and resume rehearsal passed again (2 of 2).
+
 Collector first-editable figures are lower than the harness's: about 0.85 s cold here against 3.3 s in the fourth #157 record. This run is unthrottled loopback; the harness uses `constrained-4g`. **Compare rows only within the same network profile.**
 
 **What desktop software cannot validate.** Headless Chromium never reports a hidden page, and dispatches no `freeze`/`resume` for a CDP freeze. So the collector's visibility capture is untested until a real device runs section 7. Emulated touch on SwiftShader at phone pixel ratios renders at about 6–20 fps; those orbit and input-delay figures describe the software renderer, not any phone. Safari behaviour cannot be exercised here at all: this container has Chromium only.
@@ -689,7 +691,7 @@ This was rehearsed on desktop Chromium on 10 December 2026 (`DEVICE_PACKET=1 DEV
 | Real backgrounding, 60 s and 10 min | Section 7 on each device; headless desktop cannot hide a page |
 | Deployed cache headers | Waits for a first deployment (none on 10 December); then section 14 |
 | Journey J-1–J-8 and review R1–R6 (#147, #135, #136, #138) | Section 8 on each device; J-7 also needs an owner decision on phone landscape |
-| Field checks that need #329 (sheet header, landscape panel, Back, F5–F7) | A second record built from #329's head (`build.ref: "pull/329"`), or main once it merges |
+| Field checks (sheet header, landscape panel, Back, F5–F7) | Section 8 on main (#329 merged 10 December) |
 
 ### Missing evidence by route and device (11 December)
 
@@ -703,7 +705,7 @@ Nothing physical is recorded yet, so every cell is missing. The cell says what c
 | Six steps (`venue`, `files`, review link) | section 8 | section 8 | section 8, step 4 with the pen | section 8 |
 | Camera and microphone prompts | `permissions` | `permissions` | `permissions` | `permissions` |
 | 25 spoken rows (`files`, `apps`, `settings`, `fieldDirect`, `venue`) | TalkBack | VoiceOver | VoiceOver or TalkBack | optional (NVDA, Narrator, VoiceOver) |
-| Field checks (`fieldDirect`) | main, then **pending** #329 | main, then **pending** #329 | main, then **pending** #329 | n/a |
+| Field checks (`fieldDirect`) | section 8 | section 8 | section 8 | n/a |
 | Studio pointer checks (`venue`, Blockout) | gizmo cancel, reduced motion; **pending** #303 for two | the same | the same, with the pen | n/a |
 | Journey J-1–J-8 (`journey`) | J-1, J-2, J-4, J-6–J-8 | J-1, J-2, J-4–J-8 | J-3 (keyboard), J-6a | J-3, J-5 (forced colours) |
 | Review R1–R6 (step 6's link) | R1, R3, R3a, R4 | R1–R5 (R5 over plain http) | R6 (keyboard) | second participant |
