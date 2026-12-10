@@ -139,6 +139,66 @@ The owner approved BlenderDMX as the #144 receiver on 9 December.
 - a flat (unnested) MVR option for receivers like this one;
 - a report to BlenderDMX about nested GroupObject transforms and focus lookup.
 
+### 2026-12-10: FreeCAD 1.1.3, build-sheet STEP ([`receiving/2026-12-10-step-freecad.json`](receiving/2026-12-10-step-freecad.json))
+
+**This is a receiver run.** FreeCAD was approved by the owner on #148 on 10
+December, for local, file-only use. It was run headless through `FreeCADCmd`,
+with `Import.insert` into a new document and the **default import
+preferences**. No preference is stored: the `Mod/Import`, `Mod/Import/hSTEP`
+and `Mod/Part/STEP` groups are empty, and the unit schema is Standard (mm, kg,
+s, °).
+
+**Install.** conda-forge `freecad 1.1.3 py311h1922e53_0` (OCCT 7.9.3, Python
+3.11.18), installed with micromamba 2.10.0. The commands are under the checklist
+below.
+
+**Files.** These are the bytes the build-sheet route served
+(`scripts/receiving/run_step_templates.sh`, the drop that matches
+[`2026-12-10-step-templates-repeat-changes.json`](receiving/2026-12-10-step-templates-repeat-changes.json)).
+There are three pieces (platform, stair with landing, stepped platform), each
+after take A, again with no edit, after take B and after take C: 12 files.
+
+**Expectation.** `check_step_templates.authored_parts()`, which is authored
+from the scene object and never read from a file. FreeCAD's solid features are
+compared with it in document order, to 0.001 mm and by volume.
+
+| Tool and version | Files | Geometry (0.001 mm) | Came across | Did not come across |
+| --- | --- | --- | --- | --- |
+| FreeCAD 1.1.3 (OCCT 7.9.3), default import | 12 build-sheet STEP files (takes A, A again, B, C) | **12/12** | Every part as its own valid solid (`Part::Feature`, 6 faces), in authored order. Millimetres with no rescaling, Z up, identity placement. Step rise and tread, deck and frame heights, and overall extents all exact. | **Part names.** `Deck`, `Frame`, `Step 1`…`Top deck` are not shown. Each solid is labelled with the piece name plus a counter (`platform`, `platform001`, …), and the containing `App::Part` gets the next counter (`platform002`), not the piece name. |
+
+**Where the names are lost: the file to receiver boundary, below FreeCAD.**
+- **What the file holds.** It names each part only on its
+  `MANIFOLD_SOLID_BREP`. It has a single `PRODUCT` per piece, with no assembly
+  and no styled or named items.
+- **The kernel layer.** OpenCascade's document reader (`STEPCAFControl_Reader`,
+  name mode on) gives one compound named after the product, with no sub-shape
+  names. Setting `read.stepcaf.subshapes.name` to 1 does not change this.
+- **FreeCAD.** It builds its labels from that document, so it never receives
+  the names.
+- **Not a writer error.** The plain kernel reader does read the brep names (see
+  the file-validity row below).
+- **For the writer owner.** Whether part names should reach receivers like
+  this one, for example one `PRODUCT` per part in an assembly, is the writer
+  owner's decision. Nothing was changed here.
+
+**Controls.** Each is compared with the stated expectation in
+`check_step_freecad.py`.
+
+| Control | Kind | FreeCAD shows |
+| --- | --- | --- |
+| Take B platform (wider) and stair (deeper) against take A | real output | differs: platform X ±1250 not ±1200 mm; Top deck Y to 3300 not 3000 mm |
+| Take C stair (riser 0.24 m) and stepped platform (1.2 m) against take B | real output | differs: 6 solids not 7, Step 1 Z 240 not 200 mm; Top deck Z 1200 not 1000 mm |
+| Take B stepped and take C platform (unchanged) against the previous take | real output | same |
+| Length unit changed to centimetre in the file | file mutation | every part 10× larger: caught |
+| Stepped platform's Step 2 1 mm taller | file mutation | Step 2 Z 401 mm: caught |
+| `Step 2` renamed to `Step 9`; `Deck` and `Frame` names swapped | file mutation | **not visible**: geometry identical and names not shown, as expected from the finding above. The kernel check catches both (file-validity row below). |
+
+**Rerun:** `python scripts/receiving/check_step_freecad.py <out>/buildsheet-step.json <dir> --freecadcmd "<prefix> freecadcmd" --expect docs/receiving/2026-12-10-step-freecad.json`
+- `<out>/buildsheet-step.json` is written by `run_step_templates.sh <out>`.
+- `scripts/receiving/freecad_step_import.py` runs inside FreeCADCmd.
+- The check exits 1 on a geometry difference, an unexpected control result, or
+  drift from the record.
+
 ## File validity only (not receiver records)
 
 These rows come from a parser or geometry kernel, not from a receiving
@@ -265,9 +325,9 @@ read. That route belongs to S02.
 
 ### 2026-12-10: STEP build-sheet templates, OpenCascade 7.9.3.1.1 ([`receiving/2026-12-10-step-templates.json`](receiving/2026-12-10-step-templates.json))
 
-**Parser/kernel validity only. Not a receiver record.** FreeCAD has been
-approved since 10 December, but it is not installed (see the checklist below),
-and no approved Blender build was run on STEP.
+**Parser/kernel validity only. Not a receiver record.** The FreeCAD receiver
+run on the same route bytes is recorded under **Records** (2026-12-10:
+FreeCAD 1.1.3). No approved Blender build was run on STEP.
 
 **Why.** The existing `cad-readback` job (`scripts/check-cad-step.py`) reads
 STEP that `scripts/export-validation/templates.ts` writes by calling the
@@ -391,9 +451,9 @@ objects, labels, unit preferences and placement.
   and it is reachable. It has FreeCAD 1.1.3, for example
   `freecad-1.1.3-py311h1922e53_0.conda`, and micromamba 2.10.0
   (`micromamba-2.10.0-0.tar.bz2`, SHA-256 `9a979762…d07b`).
-- **Install not done.** The local install was refused by this session's
-  permission check, so nothing was installed. It needs your OK in the session
-  that runs it.
+- **Installed and run.** Installed later on 10 December with the user's OK,
+  using the commands below. The run is recorded under **Records** (2026-12-10:
+  FreeCAD 1.1.3).
 
 **Install commands** (run once the install is allowed, from an empty directory):
 ```bash
@@ -415,7 +475,7 @@ tar -xjf micromamba.tar.bz2 bin/micromamba
    - whether its label equals the solid name (`Deck`, `Step 2`, `Top deck` and so on);
    - whether a mm unit and Z up were applied without rescaling;
    - and the first stage that differs: sheet, STEP or receiver.
-5. Repeat with take B's and take C's files. The resized platform, the deeper stair, the higher-rise stair and the taller stepped platform must each fail against the previous take's parts. The file mutations above, including the Deck/Frame swap, must also fail when FreeCAD opens them.
+5. Repeat with take B's and take C's files. The resized platform, the deeper stair, the higher-rise stair and the taller stepped platform must each fail against the previous take's parts. The unit and riser file mutations must also fail when FreeCAD opens them. (The Deck/Frame swap and the rename were expected to fail too. In the 10 December run they did not, because FreeCAD shows no solid names; see the record.)
 6. Commit a new dated record under `docs/receiving/` and a row under **Records**.
 
 ## Tools not yet recorded
@@ -427,7 +487,6 @@ tar -xjf micromamba.tar.bz2 bin/micromamba
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
 | Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Bonsai was approved on 10 December for local, file-only runs on `bpy` 5.3.1, but is not reachable: `extensions.blender.org` and GitHub releases are refused by the network policy. Revit and Archicad are not available. Parser-level file validity and the procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
-| FreeCAD | STEP (build sheet) | Approved on 10 December for local, file-only runs. Not installed: the Ubuntu 24.04 archive has no package, GitHub releases are refused by the proxy, and the conda-forge install needs the user's OK in the running session. The checklist is under "File validity only". |
 | Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |
 
 A row is added only after a named version of the application has been run.
