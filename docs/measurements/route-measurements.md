@@ -188,3 +188,30 @@ What this shows, as observations only:
 - *First step:* instrument which component issues the later request.
 
 #157 remains measurement-only. Device rows (#147) are still required.
+
+## 2026-12-09 (fourth record): dated baseline at `8e5c8cb`, with the device-operator packet
+
+This record was taken as the baseline for the [device-operator packet](../devices/operator-packet.md) (#147). Like the earlier records, it is **desktop Chromium 158.0.8127.88 on SwiftShader, local Wrangler, `constrained-4g`, 3 samples, not a phone measurement**.
+- **Code under test:** the app code of main `8e5c8cb`. The report names `f14a3e4`: that commit differs from `8e5c8cb` only in the packet's own docs, scripts and tests.
+- **Run:** 0 page errors.
+- **Fixture:** unchanged. Venue `8d4c283c…c2a9`, large asset `49d6ae48…868b`.
+- **Raw report:** [`2026-12-09-baseline-8e5c8cb-desktop-constrained-4g.json`](2026-12-09-baseline-8e5c8cb-desktop-constrained-4g.json).
+
+| Route | Load | Wire bytes (median) | First editable frame (median, range) | Large asset visible (median) | Peak JS heap |
+| --- | --- | --- | --- | --- | --- |
+| Landing | cold / warm | 454.4 kB / 6.1 kB | n/a | n/a | 7.62 / 11.33 MB |
+| Projects | cold / warm | 451.0 kB / 2.7 kB | n/a | n/a | 7.68 / 11.57 MB |
+| Studio · venue | cold | 1.05 MB | 3,330 ms (2,989–3,394) | n/a | 36.32 MB |
+| Studio · venue | warm | 12.8 kB | 2,088 ms (2,008–2,165) | n/a | 58.86 MB |
+| Studio · large asset | cold | 18.70 MB | 2,345 ms (2,279–2,520) | 18,981 ms | 22.82 MB |
+| Studio · large asset | warm | 8.3 kB | 1,446 ms (1,390–1,478) | 4,539 ms | 27.14 MB |
+
+Orbit: venue p50 33 ms and p95 33 ms; large asset p50 50 ms and p95 83 ms. Resume after a 5 s freeze: next frame within 43 ms or less, and the frozen edit visible within 100 ms or less.
+
+**Compared with the first record (`d76bc09`), as observations only:**
+- Studio's cold JS grew from 864.2 kB to 887.4 kB on the wire; cold venue wire went from 1.02 MB to 1.05 MB. This is still inside the draft ≤ 1.1 MB.
+- Warm loads still **revalidate** every hashed JS, CSS and font file: 304 on every sample, `public, max-age=0, must-revalidate`.
+- On warm loads, the GLB fetch that delivers is still issued about 2.2 s after the first editable frame (2,211 ms in sample 1). On cold loads it is issued 168 ms after.
+- Both behaviours are unchanged. Their follow-ups stay with their owners (#281 for the GLB read).
+
+The packet's own desktop validation (3 cold + 5 warm through the same kind of wire counter, plus emulated phone and tablet layouts) is in [operator-packet.md §13](../devices/operator-packet.md#13-desktop-validation-of-this-packet).
