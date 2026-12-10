@@ -17,16 +17,21 @@ function getSystemTheme(): "light" | "dark" {
   return "light";
 }
 
+/** The saved theme, or null. Storage can throw (cookies blocked, a sandboxed
+ * frame); the app must still render, so a failure reads as "nothing saved". */
+function readStoredTheme(): Theme | null {
+  try {
+    const stored = localStorage.getItem("theme");
+    return stored === "light" || stored === "dark" || stored === "system" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    if (typeof window !== "undefined") {
-      const stored = localStorage.getItem("theme") as Theme | null;
-      if (stored) return stored;
-      // House rules: the canvas is near-black, so dark is the default.
-      return "dark";
-    }
-    return "dark";
-  });
+  // House rules: the canvas is near-black, so dark is the default.
+  const [theme, setTheme] = useState<Theme>(() =>
+    typeof window !== "undefined" ? readStoredTheme() ?? "dark" : "dark");
 
   useEffect(() => {
     const root = document.documentElement;
@@ -34,7 +39,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     
     const effectiveTheme = theme === "system" ? getSystemTheme() : theme;
     root.classList.add(effectiveTheme);
-    localStorage.setItem("theme", theme);
+    try {
+      localStorage.setItem("theme", theme);
+    } catch {
+      // Not remembered across visits; the chosen theme still applies now.
+    }
   }, [theme]);
 
   useEffect(() => {
