@@ -17,10 +17,18 @@ export function useNow(everyMs = 15_000) {
   return now;
 }
 
-export function AccessDenied() {
+/**
+ * `takeFocus`: the refusal replaced the control that had keyboard focus (a view
+ * tab, Retry), so focus moves to this message instead of the page body.
+ */
+export function AccessDenied({ takeFocus = false }: { takeFocus?: boolean }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (takeFocus) heading.current?.focus();
+  }, [takeFocus]);
   return (
     <div role="alert" className="max-w-xl rounded-md border p-4" data-testid="admin-denied">
-      <h2 className="font-serif text-xl">You do not have operator access</h2>
+      <h2 ref={heading} tabIndex={-1} className="font-serif text-xl outline-none">You do not have operator access</h2>
       <p className="mt-2 text-xs text-muted-foreground">
         The operations console is limited to granted operators signed in with Google. Operations data is not available
         to this session.
