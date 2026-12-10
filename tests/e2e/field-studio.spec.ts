@@ -338,3 +338,43 @@ test('field ↔ full Studio round trip keeps the selection, and the free viewpor
   await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);
   expect((await f.read()).objects).toEqual(f.scene.objects);
 });
+
+test('a sheet keeps the scene inert, scopes an abandoned draft to its object, and full Studio dismisses it cleanly; tablet widths stay viewport-first', async ({ page, context }, info) => {
+  test.setTimeout(120_000);await page.setViewportSize({ width: 390, height: 844 });await page.emulateMedia({ reducedMotion: 'reduce' });
+  const f = await fixture(context);await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+  // Nothing selected: Comment is natively disabled, so it is announced as unavailable.
+  await expect(action(page, 'Comment')).toBeDisabled();
+  expect(await actions(page).ariaSnapshot()).toBe('- navigation "Field actions":\n  - button "Select Q" [pressed]\n  - button "Measure M"\n  - button "Comment ⇧J" [disabled]\n  - button "More ⇧M"');
+  await page.locator('body').press('q');await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
+  await expect(action(page, 'Comment')).toBeEnabled();
+  await page.locator('body').press('Shift+M');const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
+  // The scene behind the modal sheet is hidden from AT and cannot take focus.
+  expect(await page.evaluate(() => { const v = document.querySelector<HTMLElement>('[aria-label="Scene viewport"]')!;v.focus();return { hidden: !!v.closest('[aria-hidden="true"]'), focused: document.activeElement === v }; })).toEqual({ hidden: true, focused: false });
+  for (let i = 0; i < 8; i++) { await page.keyboard.press('Tab');expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true); }
+  // Escape abandons an uncommitted draft: no revision, and it does not follow the selection.
+  const revision = (await f.read()).revision;
+  const x = more.getByLabel('position x', { exact: true });await x.focus();await page.keyboard.press('ControlOrMeta+a');await page.keyboard.type('7');
+  await page.keyboard.press('Escape');await expect(more).toHaveCount(0);await expect(action(page, 'More')).toBeFocused();
+  await page.locator('body').press('q');await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Plinth', exact: true }));
+  await page.locator('body').press('Shift+M');await expect(more.getByLabel('Name', { exact: true })).toHaveValue('Plinth');await expect(more.getByLabel('position x', { exact: true })).toHaveValue('-3');
+  expect((await f.read()).revision).toBe(revision);
+  // Shift+B from a sheet button leaves field mode with no sheet, inert layer or stale focus.
+  await more.getByRole('button', { name: /^Takes/ }).focus();await page.keyboard.press('Shift+B');
+  await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
+  expect(await page.evaluate(() => ({ pointer: document.body.style.pointerEvents, hidden: document.querySelectorAll('[data-aria-hidden]').length }))).toEqual({ pointer: '', hidden: 0 });
+  // A restarted WebGL view keeps the field selection.
+  await page.locator('body').press('Shift+B');await expect(page.getByTestId('field-selection')).toContainText('Plinth');
+  const canvas = page.getByTestId('field-viewport').locator('canvas');await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  await canvas.evaluate((el: HTMLCanvasElement) => { (el.getContext('webgl2') ?? el.getContext('webgl'))?.getExtension('WEBGL_lose_context')?.loseContext(); });
+  await expect(page.getByTestId('viewport-context-lost')).toBeVisible();await key(page.getByTestId('button-restart-viewport'));
+  await expect(page.getByTestId('viewport-context-lost')).toHaveCount(0);await expect(page.getByTestId('field-selection')).toContainText('Plinth');
+  const tablets = [];
+  for (const [width, height] of [[768, 1024], [834, 1194], [1194, 834]] as const) {
+    await page.setViewportSize({ width, height });const box = await fits(page, width, height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await noAxeViolations(page, info, `tablet-${width}x${height}`);tablets.push({ width, height, canvas: box, ratio: box.height / height });
+  }
+  await info.attach('tablet-measurements', { body: JSON.stringify(tablets), contentType: 'application/json' });
+  expect((await f.read()).objects).toEqual(f.scene.objects);
+});
