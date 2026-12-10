@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ReviewStop, ReviewStopCarry } from "@shared/review-stops";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { useSubmissionKey } from "./submission-key";
 
 /**
  * #138: a thread's journey stop, as numbered in the comment's own take, and
@@ -36,7 +37,8 @@ export function StopComment({
 }: {
   stops: ReviewStop[];
   disabled: boolean;
-  onPost: (stopId: string, body: string) => Promise<void>;
+  /** `key` is the submission's Idempotency-Key (#138). */
+  onPost: (stopId: string, body: string, key: string) => Promise<void>;
   selectedId?: string | null;
   onSelect?: (id: string) => void;
 }) {
@@ -48,6 +50,7 @@ export function StopComment({
   // it was refused, so moving the walkthrough cannot retarget the unsent text.
   // Only this form's own stop control changes it; clearing the text releases it.
   const [held, setHeld] = useState<string | null>(null);
+  const submission = useSubmissionKey();
   if (stops.length === 0) return null;
   const valid = (id: string | null | undefined): id is string => !!id && stops.some((s) => s.id === id);
   const wanted = valid(held) ? held : (selectedId ?? choice);
@@ -65,7 +68,8 @@ export function StopComment({
         setHeld(stopId);
         setWorking(true);
         try {
-          await onPost(stopId, body.trim());
+          await onPost(stopId, body.trim(), submission.keyFor(stopId, body.trim()));
+          submission.release();
           setBody("");
           setFailed(false);
           setHeld(null);
@@ -99,6 +103,7 @@ export function StopComment({
         onChange={(e) => {
           setBody(e.target.value);
           if (!e.target.value.trim()) {
+            submission.release();
             setHeld(null);
             setFailed(false);
           }

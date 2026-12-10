@@ -12,6 +12,7 @@ import { createApp } from "../index";
 import { BREAKDOWN_MODEL, decodeBreakdownResponse } from "../services/breakdown";
 import type { Breakdown } from "../../shared/breakdown";
 import { json, registerUser, resetDatabase, type TestUser } from "./helpers";
+import recipe from "../../docs/breakdown-evaluation.md?raw";
 
 type Case = { id: string; brief: string; discipline: string; fixedDimensions: unknown; response: unknown };
 const structured = (cases as Case[]).find((c) => c.id === "theatre")!;
@@ -62,4 +63,28 @@ it("records the accepted structured and refusal outcomes the preview check expec
   expect(refused).toMatchObject({ http: 422, status: "failed", modelId: BREAKDOWN_MODEL, error: "Brief is missing: place, objects, sizes", quotedCredits: 1, rows: 0, rowsValid: null });
   expect(Number.isInteger(refused.durationMs)).toBe(true);
   expect(calls).toBe(2);
+});
+
+it("keeps the documented jq records in step with the fields above, including a refusal that stores no run", async () => {
+  // The recipe in the doc is the owner's procedure; its two jq records must name these fields.
+  const block = recipe.slice(recipe.indexOf("( set -euo pipefail"), recipe.indexOf("rm -rf \"$WORK\" )"));
+  expect(block).toContain("'{step:$l,http:($c|tonumber),creates:1,error,reason:.details.reason}'");
+  for (const field of ["step:$l", "http:($c|tonumber)", "creates:1", "id", "status", "modelId", "durationMs", "error", "quotedCredits", "rows:(.rows|length)", "rowsValid:"])
+    expect(block).toContain(field);
+  expect(block).not.toMatch(/PASSWORD[^\n]*tee|cookie[^\n]*tee/i);
+
+  // Without the AI binding the create answers with no run id: the record has a reason and nothing to read back.
+  const bare = createApp();
+  const callBare = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers); headers.set("Cookie", user.cookie);
+    return bare.fetch(new Request(`https://example.com${path}`, { ...init, headers }), { ...env, AI: undefined } as unknown as typeof env);
+  };
+  const project = (await (await call("/api/projects", json("POST", { title: "Breakdown preview check", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+  const res = await callBare("/api/breakdowns", json("POST", { projectId: project.id, brief: structured.brief, discipline: structured.discipline }));
+  const body = (await res.json()) as { id?: string; error: string; details: { reason: string; breakdownId?: string } };
+  expect({ step: "structured", http: res.status, creates: 1, error: body.error, reason: body.details.reason }).toEqual({
+    step: "structured", http: 503, creates: 1, error: "Brief breakdown is not configured on this deployment; no run was started", reason: "binding_missing",
+  });
+  expect(body.id ?? body.details.breakdownId).toBeUndefined();
+  expect(calls).toBe(0);
 });

@@ -92,6 +92,15 @@ provenance acceptance check**. The separately tested official API documentation
 sample remains the direct provider-output evidence. Do not relabel this
 third-party candidate as a verified original provider export.
 
+**Owner decision, 10 December 2026: reclassified.** The Lizard Grunt is a
+third-party CC BY 4.0 compatibility fixture (Meshy credited by the
+distributor), not provider-export evidence. The original-provider-export
+provenance check rests on the official Meshy documentation sample above, and
+no further provenance record, purchase or provider job is sought for the
+lizard. Its optional test below stays as a GLB and local R2 compatibility check
+only. This changes no hash, test or asset, and it is not a claim that the
+lizard's bytes are an unaltered provider export.
+
 Reproduce the local R2/Studio regression with:
 
 ```sh

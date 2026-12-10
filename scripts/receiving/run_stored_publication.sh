@@ -11,6 +11,9 @@
 #      bytes, then they are compared with materials read per face.
 #   5. Negative control: take a's sealed manifest with take b's retrieved files must be
 #      refused on integrity.
+#   6. Take a exported again, after the live edits and take b (a new package of the same
+#      take): stored_drop.py requires the same take and identical files, and its seal must
+#      give take a's publication id and digest.
 # Receiver evidence only, not #145's named-editor acceptance.
 #   bash scripts/receiving/run_stored_publication.sh <out dir> [--blender]
 # Needs node (npx vitest, npx tsx) and python with publication-requirements.txt
@@ -44,3 +47,11 @@ fi
 grep -q "does not match its listed size and SHA-256" "$out/mixed.log" \
   || { echo "FAIL negative control refused for another reason:"; cat "$out/mixed.log"; exit 1; }
 echo "negative control: take a's manifest refuses take b's retrieved files on integrity"
+# Take a, exported again: sealed from its own retrieved bytes, it must be the same publication.
+rm -rf "$out/again/drop"
+npx tsx "$here/publication-fixture.ts" "$out/again/drop" "$out/again-fixture.json" --stored "$out/again/archive"
+check "$out/again/drop" "$out/again-fixture.json" "$out/again-glb.json" --frame z-up-right --self-test
+pub() { python -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["publicationId"], m["digest"])' "$1"; }
+first=$(pub "$out/a/drop/publication.json"); again=$(pub "$out/again/drop/publication.json")
+[ "$first" = "$again" ] || { echo "FAIL take a exported again seals as $again, not $first"; exit 1; }
+echo "take a exported again seals to the same publication: $first"

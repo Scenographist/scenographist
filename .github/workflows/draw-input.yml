@@ -3,7 +3,29 @@ on:
   pull_request:
     paths:
       - client/src/pages/draw.tsx
+      # Shared controls and providers the Draw page renders; a change here can
+      # move a target, swallow a tap or shift layout at 320/390 px.
+      - client/src/components/ui/button.tsx
+      - client/src/components/ui/card.tsx
+      - client/src/components/ui/slider.tsx
+      - client/src/components/ui/popover.tsx
+      - client/src/components/ui/tooltip.tsx
+      - client/src/components/ui/badge.tsx
+      - client/src/components/ui/toast.tsx
+      - client/src/components/ui/toaster.tsx
+      - client/src/hooks/use-toast.ts
+      - client/src/lib/utils.ts
+      - client/src/App.tsx
+      - client/src/index.css
+      - client/index.html
+      - tailwind.config.ts
+      - postcss.config.js
+      - vite.config.ts
+      # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-pointers.spec.ts
+      - tests/e2e/draw-targets.spec.ts
+      - scripts/ci/draw-specs.sh
+      - scripts/e2e-diagnostics.mjs
       - package.json
       - package-lock.json
       - playwright.config.ts
@@ -13,7 +35,29 @@ on:
     branches: [main]
     paths:
       - client/src/pages/draw.tsx
+      # Shared controls and providers the Draw page renders; a change here can
+      # move a target, swallow a tap or shift layout at 320/390 px.
+      - client/src/components/ui/button.tsx
+      - client/src/components/ui/card.tsx
+      - client/src/components/ui/slider.tsx
+      - client/src/components/ui/popover.tsx
+      - client/src/components/ui/tooltip.tsx
+      - client/src/components/ui/badge.tsx
+      - client/src/components/ui/toast.tsx
+      - client/src/components/ui/toaster.tsx
+      - client/src/hooks/use-toast.ts
+      - client/src/lib/utils.ts
+      - client/src/App.tsx
+      - client/src/index.css
+      - client/index.html
+      - tailwind.config.ts
+      - postcss.config.js
+      - vite.config.ts
+      # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-pointers.spec.ts
+      - tests/e2e/draw-targets.spec.ts
+      - scripts/ci/draw-specs.sh
+      - scripts/e2e-diagnostics.mjs
       - package.json
       - package-lock.json
       - playwright.config.ts
@@ -34,11 +78,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Fails before any install if a spec that opens /draw is not selected,
+      # or a selected spec is missing. Studio Plan tests open /studio and run
+      # in ci.yml's studio-e2e shards instead.
+      - id: specs
+        run: echo "list=$(scripts/ci/draw-specs.sh | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # The full Studio job still executes these cases for integration coverage.
       # This isolated job distinguishes input-driver failures from Draw itself.
-      - run: npm run test:e2e -- tests/e2e/draw-pointers.spec.ts --reporter=list,json,github
+      # Chromium emulation only (CDP touch, isMobile): not physical-device evidence.
+      - run: npm run test:e2e -- ${{ steps.specs.outputs.list }} --reporter=list,json,github
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/results.json
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
