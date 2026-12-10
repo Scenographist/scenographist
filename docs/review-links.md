@@ -326,10 +326,22 @@ changes the review route, so the change would be `0021_review_comment_operations
 - **Older clients.** No `operationId`: the insert path is byte-for-byte today's,
   201, so a page opened before a deploy keeps working.
 - **Older Workers.** `commentSchema` is `.strict()`, so a Worker without the
-  field answers 400 to a page that sends it. The page and the Worker ship as one
-  Worker with `[assets]`, so this only arises for a page left open across a
-  rollback; the order is migration, then Worker. A page that gets that 400
-  keeps its text and can be reloaded.
+  field answers 400 to a page that sends it in the body. The page and the
+  Worker ship as one Worker with `[assets]`, and `docs/deployment.md` orders a
+  release as migrate, then deploy; a rollback restores Worker code only. So the
+  mixed pairs are:
+
+  | Page | Worker | Body field `operationId` | Header `Idempotency-Key` |
+  | --- | --- | --- | --- |
+  | old | new (migrated) | works, no replay (today's behaviour) | same |
+  | new | new (migrated) | replay works | same |
+  | new, left open | rolled back | **every comment 400** until reload | works, no replay (today's behaviour) |
+  | any | new, migration not applied (wrong order) | 500 on the insert | 500 on the insert |
+
+  The header column is the only transport that keeps every mixed pair working
+  without a two-step release; the body field needs a first release that only
+  tolerates the field, then the release that uses it. The last row is avoided
+  by the documented order (migrate first) and is the same for both.
 - **Concurrent retries.** The insert names the partial index's conflict target,
   `INSERT … ON CONFLICT (link_id, operation_id) WHERE operation_id IS NOT NULL
   DO NOTHING` (SQLite needs the `WHERE` to match a partial index; `INSERT OR
@@ -347,6 +359,12 @@ changes the review route, so the change would be `0021_review_comment_operations
 
 **Choices left to the owner before implementation:**
 
+0. Transport: an `Idempotency-Key` request header (recommended: older Workers
+   ignore it, so a rollback degrades to today's behaviour instead of refusing
+   comments, and it ships in one release) or the `operationId` body field (needs
+   a release that tolerates the field before one that sends it). The rest of
+   the protocol is the same either way. **This is the choice that unblocks
+   shipping under mixed clients and Workers.**
 1. Approve migration `0021` (nullable `operation_id`, partial unique index on
    `(link_id, operation_id)`), with ids kept for the life of the comment row.
 2. Edited retry: the form mints a new id when the text or target changes after
