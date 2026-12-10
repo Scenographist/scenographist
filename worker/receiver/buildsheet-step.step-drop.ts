@@ -12,9 +12,12 @@
  *     sheet must block, and a box, which has no template;
  *  2. freezes take A and downloads each piece's STEP with
  *     GET /api/scenes/:id/objects/:objectId/build-sheet.step, plus the sheet JSON;
- *  3. resizes the platform to 2.5 m wide and the stair to 3.3 m deep, freezes
- *     take B and downloads again: real changed-dimension output for the
- *     negative controls.
+ *  3. downloads every piece again with no edit and no new take (a repeat export);
+ *  4. resizes the platform to 2.5 m wide and the stair to 3.3 m deep, freezes
+ *     take B and downloads again;
+ *  5. changes the stair's riser to 0.24 m and the stepped platform's height to
+ *     1.2 m, freezes take C and downloads again. Takes B and C are real
+ *     changed-dimension output for the negative controls.
  *
  * workerd cannot write to the host, so the result goes out through
  * toMatchFileSnapshot, with -u, to worker/receiver/.out/buildsheet-step.json
@@ -34,8 +37,9 @@ const pieces = [
   { id: "stepped", case: "stepped-landing", position: { x: 5, y: 0.5, z: 3 }, rotation: { x: 0, y: 0, z: 0 } },
 ];
 
-async function download(owner: Parameters<typeof requestAs>[0], sceneId: string, take: string) {
-  expect((await requestAs(owner, `/api/scenes/${sceneId}/takes`, json("POST", { name: take }))).status).toBe(201);
+/** Freeze a take (unless take is null, for a repeat export) and download every piece. */
+async function download(owner: Parameters<typeof requestAs>[0], sceneId: string, take: string | null) {
+  if (take) expect((await requestAs(owner, `/api/scenes/${sceneId}/takes`, json("POST", { name: take }))).status).toBe(201);
   const out: Record<string, unknown> = {};
   for (const id of [...pieces.map((p) => p.id), "generated", "box"]) {
     const url = `/api/scenes/${sceneId}/objects/${id}/build-sheet`;
@@ -48,6 +52,8 @@ async function download(owner: Parameters<typeof requestAs>[0], sceneId: string,
       primitives: body.primitives ?? null,
       stepStatus: step.status,
       contentType: step.headers.get("content-type"),
+      contentDisposition: step.headers.get("content-disposition"),
+      path: `GET /api/scenes/:id/objects/${id}/build-sheet.step`,
       step: step.status === 200 ? await step.text() : await step.text().then((t) => t.slice(0, 300)),
     };
   }
@@ -57,8 +63,8 @@ async function download(owner: Parameters<typeof requestAs>[0], sceneId: string,
 it("writes the build-sheet STEP drop: three template pieces, two takes", async () => {
   const owner = await registerUser("step-drop@example.test");
   const sceneId = (await createScene(owner)).id;
-  const ok = (res: Response) => expect(res.status).toBe(200);
-  ok(
+  const ok = async (res: Response) => expect(res.status, await res.clone().text()).toBe(200);
+  await ok(
     await edit(owner, sceneId, [
       ...pieces.map((p) => {
         const c = cases.find((x) => x.name === p.case)!;
@@ -75,7 +81,9 @@ it("writes the build-sheet STEP drop: three template pieces, two takes", async (
   expect(generated.status, await generated.clone().text()).toBe(200);
   const a = await download(owner, sceneId, "STEP drop A");
   const sceneA = await (await requestAs(owner, `/api/scenes/${sceneId}`)).json();
-  ok(
+  // Repeat export of the same sheet with no edit and no new take.
+  const again = await download(owner, sceneId, null);
+  await ok(
     await edit(owner, sceneId, [
       { type: "resize", id: "platform", size: { width: 2.5, depth: 1.2, height: 0.4 } },
       { type: "resize", id: "stair", size: { width: 1.2, depth: 3.3, height: 1.2 } },
@@ -83,5 +91,16 @@ it("writes the build-sheet STEP drop: three template pieces, two takes", async (
   );
   const b = await download(owner, sceneId, "STEP drop B");
   const sceneB = await (await requestAs(owner, `/api/scenes/${sceneId}`)).json();
-  await expect(JSON.stringify({ pieces, scenes: { A: sceneA, B: sceneB }, takes: { A: a, B: b } }, null, 1)).toMatchFileSnapshot("./.out/buildsheet-step.json");
+  // Take C: the stair's rise changes (riser 0.2 -> 0.24 m, so 5 steps) and the
+  // stepped platform gets taller (1.0 -> 1.2 m); the platform keeps take B's size.
+  await ok(
+    await edit(owner, sceneId, [
+      { type: "set params", id: "stair", params: { riser: 0.24, going: 0.3 } },
+      { type: "resize", id: "stepped", size: { width: 2, depth: 2, height: 1.2 } },
+      { type: "move", id: "stepped", position: { x: 5, y: 0.6, z: 3 } }, // keeps it standing on the floor
+    ]),
+  );
+  const c = await download(owner, sceneId, "STEP drop C");
+  const sceneC = await (await requestAs(owner, `/api/scenes/${sceneId}`)).json();
+  await expect(JSON.stringify({ pieces, scenes: { A: sceneA, B: sceneB, C: sceneC }, takes: { A: a, "A again": again, B: b, C: c } }, null, 1)).toMatchFileSnapshot("./.out/buildsheet-step.json");
 });

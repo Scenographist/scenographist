@@ -14,6 +14,7 @@ cd "$root"
 # 1. The real build-sheet route in the local workers pool writes worker/receiver/.out/buildsheet-step.json.
 npx vitest run -c vitest.step-receiver.config.ts -u
 cp worker/receiver/.out/buildsheet-step.json "$out/buildsheet-step.json"
+node -e 'const v=(m)=>JSON.parse(require("fs").readFileSync("node_modules/"+m+"/package.json","utf8")).version;console.log(JSON.stringify({node:process.version,workerd:v("workerd"),vitestPoolWorkers:v("@cloudflare/vitest-pool-workers"),vitest:v("vitest")}))' > "$out/runtime.json"
 # 2. The existing cad-readback template fixtures, for the byte-level comparison.
 node --import tsx scripts/export-validation/templates.ts "$out/templates" >/dev/null
 # 3. Per-part OpenCascade readback, controls and the dated-record drift check.

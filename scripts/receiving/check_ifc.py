@@ -178,6 +178,10 @@ def read(ifc_path: Path):
         "schemaErrors": [s.get("message", str(s)) if isinstance(s, dict) else str(s) for s in logger.statements],
         "lengthUnit": [(u.Prefix, u.Name) for u in lengths],
         "angleUnit": [(u.Prefix, u.Name) for u in angles],
+        # Spatial structure, read from the relationships themselves.
+        "aggregation": [(r.RelatingObject.is_a(), sorted(o.is_a() for o in r.RelatedObjects)) for r in model.by_type("IfcRelAggregates")],
+        "containment": {p.Tag: [r.RelatingStructure.is_a() for r in model.by_type("IfcRelContainedInSpatialStructure") if p in r.RelatedElements]
+                        for p in model.by_type("IfcBuildingElementProxy")},
         "storeyIdentity": storey_m is not None and all(abs(storey_m[i][j] - (i == j)) < 1e-12 for i in range(4) for j in range(4)),
         "products": products,
     }
@@ -254,6 +258,12 @@ def check(scene: dict, rb: dict, schedule_map: dict | None, plan: dict | None) -
         file_findings.append(f"length unit {rb['lengthUnit']}, wanted metres with no prefix")
     if rb["angleUnit"] != [(None, "RADIAN")]:
         file_findings.append(f"plane angle unit {rb['angleUnit']}")
+    want_aggregation = [("IfcBuilding", ["IfcBuildingStorey"]), ("IfcProject", ["IfcSite"]), ("IfcSite", ["IfcBuilding"])]
+    if sorted(rb.get("aggregation", [])) != want_aggregation:
+        file_findings.append(f"spatial aggregation {sorted(rb.get('aggregation', []))}, wanted project > site > building > storey")
+    for tag, where in sorted(rb.get("containment", {}).items()):
+        if where != ["IfcBuildingStorey"]:
+            file_findings.append(f"{tag} contained in {where}, wanted exactly one IfcBuildingStorey")
     if not rb["storeyIdentity"]:
         file_findings.append("storey placement is not the identity: world Z-up frame moved")
     drawn = [o for o in scene["objects"] if category(o) != "omitted"]
@@ -303,9 +313,25 @@ FILE_CONTROLS = {
     "centimetre-unit": ("the length unit gets a CENTI prefix", lambda t: t.replace("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)", "IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.)"), "file"),
     "ramp-reversed": ("the ramp's high edge moved to the back",
         lambda t: _reverse_ramp(t), "writer"),
+    "deck-not-contained": ("the deck is left out of the storey's containment relationship",
+        lambda t: _uncontain(t, "deck"), "file"),
     "chair-copy-dropped": ("the second generated chair product is removed",
         lambda t: "\n".join(l for l in t.split("\n") if "'chair-copy',.NOTDEFINED." not in l), "file"),
 }
+
+
+def _uncontain(text: str, tag: str) -> str:
+    """Remove one product's reference from IFCRELCONTAINEDINSPATIALSTRUCTURE."""
+    import re as _re
+    ref = _re.search(rf"^(#\d+)=IFCBUILDINGELEMENTPROXY\([^\n]*'{tag}',\.NOTDEFINED\.\);", text, _re.M)
+    if not ref:
+        return text
+    out = []
+    for line in text.split("\n"):
+        if "IFCRELCONTAINEDINSPATIALSTRUCTURE(" in line:
+            line = _re.sub(rf"(?<=[(,]){ref.group(1)}(?=[,)])", "", line).replace("(,", "(").replace(",,", ",").replace(",)", ")")
+        out.append(line)
+    return "\n".join(out)
 
 
 def _reverse_ramp(text: str) -> str:
@@ -389,6 +415,7 @@ def main() -> int:
         },
         "tolerance_m": TOL,
         "units": {"length": rb["lengthUnit"], "planeAngle": rb["angleUnit"], "storeyIsWorldZUp": rb["storeyIdentity"]},
+        "spatial": {"aggregation": sorted(rb["aggregation"]), "containedInStorey": sorted(t for t, w in rb["containment"].items() if w == ["IfcBuildingStorey"])},
         "schemaErrors": len(rb["schemaErrors"]),
         "file": result["file"],
         "firstDifference": result["firstDifference"],
