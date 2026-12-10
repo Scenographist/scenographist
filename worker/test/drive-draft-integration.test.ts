@@ -165,8 +165,10 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     const again = await importFile("synthetic-selected-png-0001");
     if (!again.ok) throw new Error(again.error);
     expect(again.receipt.status).toBe("unchanged");
-    expect(again.reference).toBeNull();
+    expect(again.reference).toEqual(first.reference);
     expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
+    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("already");
+    expect((await readDraft())!.version).toBe(version);
 
     // Same bytes under a new Drive revision: Files dedups to the same id, the draft already has it.
     drive.files[0].headRevisionId = "rev-b";
@@ -250,6 +252,96 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     // The draft already names that file id: nothing to rewrite, and it reads ready again.
     expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("already");
     expect((await readDraft()).references[0].status).toBe("ready");
+  });
+
+  it("an attach interrupted after the file was stored: re-importing the same version gives back the stored reference, and attaching completes once", async () => {
+    const { importFile, drive, receipts } = setup();
+    const first = await importFile("synthetic-selected-png-0001");
+    if (!first.ok) throw new Error(first.error);
+    // The tab closes before the draft save is sent: the file is stored, the draft never names it.
+    const closed = await attachToDraft(projectId, first.reference!, fetcherFor(owner, async (init) => {
+      if (init.method === "PUT") throw new TypeError("Failed to fetch");
+    })).catch(() => ({ kind: "interrupted" }));
+    expect(closed.kind).not.toBe("saved");
+    expect((await readDraft())?.references ?? []).toEqual([]);
+    expect(await fileIds()).toEqual([first.reference!.fileId]);
+    const shown = lastImport(receipts, "synthetic-selected-png-0001");
+
+    // The user picks the same file again: same version, no download, nothing new stored,
+    // and the reference the draft is missing comes back with the unchanged receipt.
+    const again = await importFile("synthetic-selected-png-0001");
+    if (!again.ok) throw new Error(again.error);
+    expect(again.receipt.status).toBe("unchanged");
+    expect(again.reference).toEqual(first.reference);
+    expect(again.name).toBe("Stage sketch.png");
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
+    expect(await fileIds()).toEqual([first.reference!.fileId]);
+    // The version and time shown, and the last successful exchange, agree with the receipts.
+    expect(lastImport(receipts, "synthetic-selected-png-0001")).toEqual(shown);
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(again.receipt.exchangeId);
+
+    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("saved");
+    const draft = await readDraft();
+    expect(draft.references).toEqual([
+      { ref: first.reference, status: "ready", key: `${projectFilePrefix(owner.id, projectId)}${first.reference!.fileId}` },
+    ]);
+    // A third pick is unchanged again and the attach is a no-op.
+    const third = await importFile("synthetic-selected-png-0001");
+    if (!third.ok) throw new Error(third.error);
+    expect((await attachToDraft(projectId, third.reference!, fetcherFor(owner))).kind).toBe("already");
+    expect((await readDraft()).version).toBe(draft.version);
+  });
+
+  it("an unchanged reference whose file is deleted before the attach is refused by the draft, never ready, until the next pick stores it again", async () => {
+    const { importFile, drive } = setup();
+    const first = await importFile("synthetic-selected-png-0001");
+    if (!first.ok) throw new Error(first.error);
+    const again = await importFile("synthetic-selected-png-0001");
+    if (!again.ok) throw new Error(again.error);
+    expect(again.receipt.status).toBe("unchanged");
+    // The file goes away between the pick and the attach (another tab, or the Files list).
+    await requestAs(owner, `/api/projects/${projectId}/files/${again.reference!.fileId}`, { method: "DELETE" });
+    const refused = await attachToDraft(projectId, again.reference!, fetcherFor(owner));
+    expect(refused).toMatchObject({ kind: "refused", status: 400 });
+    expect((await readDraft())?.references ?? []).toEqual([]);
+
+    // Interrupted-attach recovery is the same pick: the deleted copy is not taken as stored,
+    // so the same version is applied again under the same id and the one reference reads ready.
+    const restored = await importFile("synthetic-selected-png-0001");
+    if (!restored.ok) throw new Error(restored.error);
+    expect(restored.receipt.status).toBe("applied");
+    expect(restored.reference).toEqual(first.reference);
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
+    expect((await attachToDraft(projectId, restored.reference!, fetcherFor(owner))).kind).toBe("saved");
+    const draft = await readDraft();
+    expect(draft.references.map((r) => [r.ref, r.status])).toEqual([[first.reference, "ready"]]);
+    expect((await attachToDraft(projectId, restored.reference!, fetcherFor(owner))).kind).toBe("already");
+    expect((await readDraft()).version).toBe(draft.version);
+  });
+
+  it("an interrupted attach whose file was then deleted: the next pick stores it again and attaches once", async () => {
+    const { importFile, drive } = setup();
+    const first = await importFile("synthetic-selected-png-0001");
+    if (!first.ok) throw new Error(first.error);
+    await attachToDraft(projectId, first.reference!, fetcherFor(owner, async (init) => {
+      if (init.method === "PUT") throw new TypeError("Failed to fetch");
+    })).catch(() => null);
+    await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" });
+    expect(await fileIds()).toEqual([]);
+
+    const again = await importFile("synthetic-selected-png-0001");
+    if (!again.ok) throw new Error(again.error);
+    expect(again.receipt.status).toBe("applied");
+    expect(again.reference).toEqual(first.reference);
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
+    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("saved");
+    // A completed attach followed by an identical import adds no second reference.
+    const third = await importFile("synthetic-selected-png-0001");
+    if (!third.ok) throw new Error(third.error);
+    expect(third.receipt.status).toBe("unchanged");
+    expect((await attachToDraft(projectId, third.reference!, fetcherFor(owner))).kind).toBe("already");
+    expect((await readDraft()).references.map((r) => [r.ref, r.status])).toEqual([[first.reference, "ready"]]);
+    expect(await fileIds()).toEqual([first.reference!.fileId]);
   });
 
   it("keeps the user's own uploads and leaves an unrelated project file alone", async () => {
@@ -504,7 +596,7 @@ describe("#146 overlapping refreshes and a grant revoked mid-refresh", () => {
       if (!w.ok || !l.ok) throw new Error("refused");
       expect(w.receipt).toMatchObject({ status: "applied", source: { versionId: "rev:rev-g" } });
       expect(l.receipt).toMatchObject({ status: "unchanged", source: { versionId: "rev:rev-g" } });
-      expect(l.reference).toBeNull();
+      expect(l.reference).toEqual(w.reference);
       expect((await fileIds()).sort()).toEqual([first.reference!.fileId, await sha(pngNamed("selected-g"))].sort());
       expect(receipts.filter((r) => r.status === "applied" && r.source.versionId === "rev:rev-g")).toHaveLength(1);
       expect(lastImport(receipts, ID)).toEqual({ versionId: "rev:rev-g", importedAt: w.receipt.at, exchangeId: w.receipt.exchangeId });

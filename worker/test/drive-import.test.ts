@@ -195,10 +195,11 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     const first = await run(drive, sink, pdf.id);
     if (!first.ok) throw new Error(first.error);
     expect(first.reference?.fileId).toBe(checksum);
-    // Still in Files: unchanged, no download.
+    // Still in Files: unchanged, no download, no write; the stored reference comes back for the caller to attach.
     const same = await run(drive, sink, pdf.id, [first.receipt]);
-    expect(same).toMatchObject({ ok: true, reference: null, receipt: { status: "unchanged" } });
+    expect(same).toMatchObject({ ok: true, reference: { kind: "file", fileId: checksum }, receipt: { status: "unchanged" } });
     expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
+    expect(attached).toHaveLength(1); // no second put
     // Deleted from Files: the same revision is imported again.
     attached.length = 0;
     const again = await run(drive, sink, pdf.id, [first.receipt]);
