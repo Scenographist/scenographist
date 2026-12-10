@@ -17,6 +17,11 @@ the ZIP GET /api/exports/:id/archive returned (base64). For each it:
 Take a exported again must name the same take, be a new package and hold the
 same files byte for byte.
 
+With "published" (#316), take a published through POST /api/takes/:id/publication:
+the first answer must be 201 applied, the second 200 unchanged with the same
+publication id, and the route's archive is written to <out>/published/drop/
+(publication.json, receipt.json, files/) unchanged, for check_publication.py.
+
 Negative control: take a's file list against take b's ZIP must disagree.
 Take b adds a riser and swaps two materials, so at least one size differs.
 
@@ -100,6 +105,19 @@ def main() -> int:
         print(f"negative control: take a's file list against take b's ZIP disagrees ({len(crossed)}), e.g. {crossed[0]}")
     else:
         fails.append("negative control: take a's file list accepted take b's ZIP")
+    if "published" in drop:
+        p = drop["published"]
+        if p["statuses"] != [201, 200] or p["status"] != ["applied", "unchanged"]:
+            fails.append(f"publish twice answered {p['statuses']} {p['status']}, not [201, 200] applied then unchanged")
+        if p["publicationId"][0] != p["publicationId"][1]:
+            fails.append(f"publish twice gave two publications: {p['publicationId']}")
+        files = entries(p["archive"])
+        for path, data in files.items():
+            q = out / "published" / "drop" / path
+            q.parent.mkdir(parents=True, exist_ok=True)
+            q.write_bytes(data)
+        print(f"take a published through the route: {p['status'][0]} then {p['status'][1]}, "
+              f"{p['publicationId'][0]}, drop entries {sorted(files)}")
     for f in fails:
         print("FAIL " + f)
     return 1 if fails else 0

@@ -1,8 +1,9 @@
 # Frozen-take publication, v1 (#145)
 
-A one-way, versioned hand-off of a **take** (#10) to a receiving editor. It is
-an offline contract and a local mock receiver only. It adds **no** route,
-connector, token kind, UI or editor add-on. #145's measurable acceptance
+A one-way, versioned hand-off of a **take** (#10) to a receiving editor: a
+contract, a local mock receiver and, since #316, an authenticated server-side
+Publish ([Publish route](#publish-route-316)). It adds **no** connector, token
+kind, UI, MCP tool or editor add-on. #145's measurable acceptance
 (transforms and material assignments in the named editor and version) is
 recorded under [Acceptance](#acceptance-blender-531-local-file-drop-10-december).
 
@@ -12,6 +13,7 @@ recorded under [Acceptance](#acceptance-blender-531-local-file-drop-10-december)
 | Publisher: manifest and files from a frozen take | `worker/services/export/take-publication.ts` |
 | Synthetic fixtures | `tests/fixtures/publication/frozen-take.json`, `variants.json` |
 | Tests | `worker/test/take-publication.test.ts`, `take-publication-retry.test.ts` |
+| Publish route, storage and receipt (#316) | `worker/routes/publications.ts`, `worker/services/take-publish.ts`, `migrations/0022_take_publications.sql`, `worker/test/take-publish.test.ts` |
 | Local file drop for an editor run | `npx tsx scripts/receiving/publication-fixture.ts <out> [fixture]` |
 | Independent readback (pygltflib) and comparison | `bash scripts/receiving/run_publication.sh <out>`, `check_publication.py` |
 
@@ -102,16 +104,11 @@ What exists today for a user:
 - **An API call only.** A take-scoped engine export is
   `POST /api/scenes/:id/exports` with `options.takeId`. The Export dialog sends
   no `takeId`, and the MCP server has no export or publish tool.
-- **Offline sealing.** Sealing, and the receipt above, happen offline in
-  `scripts/receiving/` (`publication-fixture.ts --stored`).
+- **Publish, an API call only (#316).** `POST /api/takes/:id/publication` seals
+  that export's stored files ([Publish route](#publish-route-316)). There is no
+  button yet.
 
-**There is no publication publisher yet:**
-- no route;
-- no stored manifest or digest;
-- no `frozen-takes` receipt row.
-
-**The missing hand-off** is a server-side step that, once a take's files are
-stored:
+The hand-off, now built, once a take's files are stored:
 1. reads the stored objects from R2;
 2. seals them with `publishFrozenTake(take, snapshot, stored)` (the third
    argument hashes the given bytes and renders nothing);
@@ -119,9 +116,7 @@ stored:
 4. records the Connect receipt.
 
 A retry after an interrupted delivery resends that stored publication and
-those stored bytes. It never re-renders and never re-seals. Adding the step
-means a route, storage and a receipt table, so it is owner-gated. Nothing here
-adds it.
+those stored bytes. It never re-renders and never re-seals.
 
 What the tests show at that boundary:
 
@@ -159,7 +154,59 @@ its own. Publication is one way: the receiver's result is a proposal, and
 nothing flows back into the scene. Any receipt the editor side records is
 kept on the editor side until a separately approved route exists.
 
-## Operator interaction (intended; not built)
+## Publish route (#316)
+
+Owner only. Another user's take, or an unpublished one, is a 404.
+
+| Request | Answer |
+| --- | --- |
+| `POST /api/takes/:id/publication` | **201** `applied` the first time; **200** `unchanged` after that, with the stored publication |
+| `GET /api/takes/:id/publication` | The stored publication: id, digest, manifest, receipt, file links |
+| `GET /api/takes/:id/publication/files/<path>` | One published file, as stored |
+| `GET /api/takes/:id/publication/archive` | The drop: `publication.json`, `receipt.json`, `files/<path>` (the layout `check_publication.py` reads) |
+
+**Inputs.** The take's newest finished, uncancelled engine package
+(`POST /api/scenes/:id/exports` with `options.takeId`). Publish reads that
+package's stored R2 objects for the paths the take publishes (`engine/scene.glb`,
+and `materials.json` when the take has materials). It never renders.
+
+**Refusals (409, nothing recorded):**
+- the take has no such package: "Export the take (engine) first";
+- a listed file is not stored, or no longer matches its recorded size: the
+  message names the file and the package.
+
+**Stored once.** The bytes and `publication.json` are copied under
+`users/{userId}/publications/{publicationId}/`. One `take_publications` row,
+keyed by take, holds the manifest, digest, source package and the one
+`frozen-takes` receipt, written with `INSERT OR IGNORE`. So:
+- a second publish, or a concurrent one, reports the stored row as `unchanged`;
+- after live edits, a new package, or lost package bytes, Publish still serves
+  the first stored publication;
+- the archive's time is the publication's own, so a retried download is the
+  same bytes.
+
+**Receipt.** Connector `frozen-takes`, `connectionId` `frozen-takes:<scene id>`,
+`status: "applied"` and **`target: null`**. Naming a receiving application in
+`target` needs a rule the owner has not approved.
+
+**Not built:** a Takes button and confirm sheet (steps 1–3 below), an MCP tool,
+and any editor add-on or live hand-off.
+
+**Evidence:**
+- `worker/test/take-publish.test.ts`:
+  - the refusals;
+  - byte equality with the package;
+  - unchanged on repeat with no R2 write;
+  - retry after live edits and lost package bytes;
+  - an interrupted download;
+  - a concurrent pair;
+  - another user.
+- `run_stored_publication.sh --blender` publishes take A through the route
+  after the live edits and take B. It checks the route's drop with
+  pygltflib and Blender 5.3.1, and requires the same publication id the host
+  sealed from take A's stored bytes.
+
+## Operator interaction (steps 1–3 not built in the app)
 
 1. In Takes, the operator picks a take, never "latest" or the live scene, and
    chooses **Publish to editor**.
@@ -174,8 +221,8 @@ kept on the editor side until a separately approved route exists.
    by id. The operator applies it there. Re-dropping the same publication is
    reported as **unchanged**.
 
-Step 3's route, storage and UI, and any editor add-on, are a separate change
-that needs owner approval. They add a live route.
+Step 3's storage and route exist ([Publish route](#publish-route-316)). The Takes
+button, the confirm sheet and any editor add-on are not built.
 
 ## Mock receiver
 

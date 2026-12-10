@@ -13,7 +13,9 @@
  *  3. edits the scene (swaps the chair's and plinth's materials, turns the panel,
  *     adds a riser), freezes take B and does the same, for the negative controls;
  *  4. exports take A again, after those live edits and take B: a second package
- *     of the same take, which must carry the same take and the same file bytes.
+ *     of the same take, which must carry the same take and the same file bytes;
+ *  5. publishes take A through POST /api/takes/:id/publication (#316) twice, and
+ *     reads the drop the route serves (GET /api/takes/:id/publication/archive).
  *
  * The workerd runtime cannot write to the host, so the result goes out through
  * toMatchFileSnapshot, with -u, to worker/receiver/.out/stored-drop.json
@@ -103,5 +105,19 @@ it("writes the stored-retrieval drop: two frozen takes, take A exported again, t
     .bind(a.take.id)
     .first<TakeRow>();
   const again = await packageTake(owner, takeA!);
-  await expect(JSON.stringify({ ownerId: owner.id, a, b, again }, null, 1) + "\n").toMatchFileSnapshot("./.out/stored-drop.json");
+  // #316: Publish take A through the route, twice; the drop is what the route stores and serves.
+  const first = await requestAs(owner, `/api/takes/${a.take.id}/publication`, json("POST", {}));
+  const second = await requestAs(owner, `/api/takes/${a.take.id}/publication`, json("POST", {}));
+  const view = (await first.json()) as { status: string; publicationId: string; archiveUrl: string; packageId: string };
+  const repeat = (await second.json()) as { status: string; publicationId: string };
+  const archive = await requestAs(owner, view.archiveUrl);
+  expect(archive.status).toBe(200);
+  const published = {
+    statuses: [first.status, second.status],
+    status: [view.status, repeat.status],
+    publicationId: [view.publicationId, repeat.publicationId],
+    packageId: view.packageId,
+    archive: b64(new Uint8Array(await archive.arrayBuffer())),
+  };
+  await expect(JSON.stringify({ ownerId: owner.id, a, b, again, published }, null, 1) + "\n").toMatchFileSnapshot("./.out/stored-drop.json");
 });
