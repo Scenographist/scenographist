@@ -384,6 +384,14 @@ describe("admin readiness: configured is not verified (billing)", () => {
     expect(rows["billing.checkout"].verifiedAt).toBeNull();
     expect(section.data!.unverified).toEqual(["billing.checkout"]);
 
+    // A replay of the same event is acknowledged but recorded once: the observed time stays.
+    const firstSeen = rows["billing.webhook"].verifiedAt;
+    await new Promise((r) => setTimeout(r, 5));
+    await deliver("evt_synthetic_sub_1", "customer.subscription.updated", { customer: "cus_synthetic", status: "active", items: { data: [] } });
+    ({ section, rows } = await billingRows());
+    expect(rows["billing.webhook"].verifiedAt).toBe(firstSeen);
+    expect(section.data!.unverified).toEqual(["billing.checkout"]);
+
     await deliver("evt_synthetic_checkout_1", "checkout.session.completed", { customer: "cus_synthetic", metadata: {} });
     ({ section, rows } = await billingRows());
     expect(rows["billing.checkout"].verifiedAt).toEqual(expect.any(String));
