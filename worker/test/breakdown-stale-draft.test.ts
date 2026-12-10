@@ -114,3 +114,17 @@ it("an edit that changes nothing writes nothing and keeps updatedAt, so other re
   expect((await call(`/api/breakdowns/${reviewed.id}/confirm`, json("POST", { expectedUpdatedAt: renamed.updatedAt }))).status).toBe(200);
   expect(await scenes()).toBe(1);
 });
+
+it("a stored draft with an older stamp format opens, saves on that stamp and confirms on the next", async () => {
+  const created = await draft();
+  await env.DB.prepare("UPDATE breakdowns SET updated_at=? WHERE id=?").bind("2025-01-01 00:00:00", created.id).run();
+  const legacy = await read(created.id);
+  expect(legacy).toMatchObject({ status: "draft", updatedAt: "2025-01-01 00:00:00" });
+  const saved = await call(`/api/breakdowns/${created.id}`, json("PATCH", { rows: editable(legacy, 2), expectedUpdatedAt: legacy.updatedAt }));
+  expect(saved.status).toBe(200);
+  const next = ((await saved.json()) as Breakdown).updatedAt;
+  expect(Date.parse(next)).toBeGreaterThan(Date.parse("2025-01-01T00:00:00Z"));
+  expect((await call(`/api/breakdowns/${created.id}/confirm`, json("POST", { expectedUpdatedAt: legacy.updatedAt }))).status).toBe(409);
+  expect((await call(`/api/breakdowns/${created.id}/confirm`, json("POST", { expectedUpdatedAt: next }))).status).toBe(200);
+  expect(await scenes()).toBe(1);
+});
