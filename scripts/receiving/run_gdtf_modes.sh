@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# GDTF multi-mode probe (#144/#148) with the pinned BlenderDMX receiver.
+# GDTF multi-mode and fixture-identity probes (#144/#148) with the pinned
+# BlenderDMX receiver: gdtf_modes.py (modes, channels, patch) and
+# mvr_identity.py (UUID, name, rename, reorder, replacement, re-import).
 # Usage: run_gdtf_modes.sh <out dir>
 # Needs: the bpy wheel from requirements.txt and pygdtf from
 # scripts/mvr/requirements.txt on PATH's python, git and npx.
@@ -32,3 +34,18 @@ for f in "$out"/mvr/*.mvr; do
     || { cat "$out/mvr/$b.log" >&2; exit 1; }
 done
 python -I "$here/gdtf_modes.py" check "$out/mvr" "$out/gdtf-modes.json"
+
+(cd "$repo" && npx tsx scripts/receiving/mvr-identity-fixture.ts "$out/identity")
+for f in "$out"/identity/identity-*.mvr; do
+  b=$(basename "$f" .mvr)
+  python -I "$here/blenderdmx_modes.py" -- "$f" "$out/identity/$b.json" > "$out/identity/$b.log" 2>&1 \
+    || { cat "$out/identity/$b.log" >&2; exit 1; }
+done
+for form in "" -flat; do
+  for k in edited replaced; do
+    python -I "$here/blenderdmx_reimport.py" -- "$out/identity/identity-base$form.mvr" \
+      "$out/identity/identity-$k$form.mvr" "$out/identity/reimport-$k$form.json" > "$out/identity/reimport-$k$form.log" 2>&1 \
+      || { cat "$out/identity/reimport-$k$form.log" >&2; exit 1; }
+  done
+done
+python -I "$here/mvr_identity.py" "$out/identity" "$out/mvr-identity.json"

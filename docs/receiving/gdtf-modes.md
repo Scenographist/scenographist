@@ -1,7 +1,10 @@
-# Lighting modes in MVR/GDTF, and BlenderDMX 2.3.2 (#144/#148)
+# Lighting modes and fixture identity in MVR/GDTF, and BlenderDMX 2.3.2 (#144/#148)
 
-An operator's note: what the Stage lens writes for a fixture's mode, what
-BlenderDMX 2.3.2 does with it, and how to spot a silent mode fallback.
+An operator's note. It covers:
+- what the Stage lens writes for a fixture's mode, and what BlenderDMX 2.3.2
+  does with it;
+- how to spot a silent mode fallback;
+- what happens to a fixture's identity when you rename, reorder or replace it.
 
 Record: [`2026-12-10-gdtf-modes.json`](2026-12-10-gdtf-modes.json) (46 of 46
 rows, 14 archives). Reproduce:
@@ -97,14 +100,61 @@ This is read from `panels/fixtures.py`. It was not observed in an interactive
 session: the checks above read the same `profile`, `mode` and channel
 properties headlessly (`scripts/receiving/blenderdmx_modes.py`).
 
+## Fixture identity: rename, reorder, replace
+
+Record: [`2026-12-10-mvr-identity.json`](2026-12-10-mvr-identity.json). It
+comes from the same run, nested and flat, on the concert rig, with 18 of 18
+checks passing.
+
+**Writer.** A fixture's MVR UUID is derived from the scene and the object's
+id, not its name or position. Renaming or reordering keeps the UUID. Deleting
+a fixture and adding a new one gives a new UUID, even when the name, mode,
+patch and pose are the same.
+
+| Change in Scenographist | MVR (writer) | BlenderDMX, fresh import | BlenderDMX, re-import into the same show |
+| --- | --- | --- | --- |
+| Rename a fixture | Same UUID, new name | Same UUID, fixture id, mode and patch; user fixture name updated | Updated in place, matched by UUID |
+| Reverse the object order; move a fixture from one group to another | Same UUIDs | Same UUIDs, names, ids and patch | Updated in place |
+| Delete a fixture and add it again | New UUID; same name, id, mode, patch | The new UUID, with the same name, id and patch | **The old fixture stays and the new one is added: two fixtures share 1.510** |
+
+**For operators:**
+- **Identify fixtures by UUID, fixture id or user fixture name.** BlenderDMX's
+  object names (`Generic_Moving_Head 0001`, `0002`, …) are numbered in import
+  order. After the reorder above, the two moving heads swapped numbers.
+- **After replacing a fixture, don't re-import into the existing show.**
+  Import into a new show, or delete the old fixture in BlenderDMX first.
+  Otherwise the show keeps both, on the same address.
+
+The writer is not at fault in the replacement case: the new object is a new
+fixture. Whether Scenographist should carry a replaced fixture's identity
+over is an owner decision.
+
+## Nested and flat geometry (existing record, not rerun)
+
+From the [9 December record](2026-12-09-blenderdmx.json) and
+`docs/receiving-tools.md`, all 15 fixtures, each form:
+
+| | Nested | Flat |
+| --- | --- | --- |
+| Identity, name, fixture id, profile, mode, patch | ok | ok |
+| Position, focus target, beam aim | mismatch | ok |
+| Mounting orientation | mismatch | 4 of 15 ok; the other 11 are replaced by BlenderDMX's Track To, by design |
+
+The nested mismatches come from the receiver: it does not compose nested
+group transforms, and it looks up focus points only in the fixture's own
+ChildList (`mvr.py` in 2.3.2). The writer's world transforms pass the parser
+check (`scripts/mvr/verify.py`).
+
+This note does not choose between nested and flat.
+
 ## Evidence kinds
 
 | Kind | Source |
 | --- | --- |
 | Writer | `rigMvr` output from `gdtf-modes-fixture.ts` |
-| Archive | the MVR XML, and each GDTF's `DMXMode`, read with ElementTree |
-| Parser | pygdtf 1.4.5 |
-| Receiver | BlenderDMX 2.3.2 after its own MVR import |
+| Archive (parser evidence) | the MVR XML, and each GDTF's `DMXMode`, read with ElementTree |
+| Parser (parser evidence) | pygdtf 1.4.5 |
+| Receiver | BlenderDMX 2.3.2 after its own MVR import, and after a second import into the same show |
 
 The probes are receiver evidence only.
 
@@ -115,5 +165,8 @@ The probes are receiver evidence only.
    schema, GDTF writer, patch checks).
 2. **Support label.** Whether "several modes in one profile" becomes a
    receiver support label.
-3. **Defaults.** The nested or flat default, and every receiver support label.
+3. **Replaced fixtures.** Whether a replaced fixture should keep its
+   predecessor's identity, or stay a new fixture as now. If it stays new, the
+   operator advice above is how to avoid the doubled patch.
+4. **Defaults.** The nested or flat default, and every receiver support label.
    Both stay with the owner.

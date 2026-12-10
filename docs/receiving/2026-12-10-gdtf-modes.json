@@ -14,8 +14,8 @@
  "parser": "pygdtf 1.4.5",
  "evidenceKind": {
   "writer": "multimode-flat.mvr and multimode-nested.mvr: rigMvr on the concert rig with two fixtures per profile naming different modes; <rig>-appdefault.mvr and <rig>-appdefault-flat.mvr: all five rigs with the Stage lens default modes ('1ch', '3ch' for a moving head), nested (default) and flat (scripts/receiving/gdtf-modes-fixture.ts)",
-  "archive": "MVR GeneralSceneDescription.xml and each GDTF description.xml DMXMode, read with ElementTree",
-  "parser": "pygdtf FixtureType.dmx_modes",
+  "archive": "parser evidence (raw file): MVR GeneralSceneDescription.xml and each GDTF description.xml DMXMode, read with ElementTree; not an application import",
+  "parser": "parser evidence: pygdtf FixtureType.dmx_modes; not an application import",
   "receiver": "BlenderDMX fixtures after its own MVR import: profile, mode, loaded channels, DMX break and channel count (blenderdmx_modes.py)",
   "probes": "probe-footprint.mvr and probe-unknown.mvr are HAND-EDITED copies of the writer archive (gdtf_modes.py probes). They test the receiver only; the writer cannot produce them"
  },
