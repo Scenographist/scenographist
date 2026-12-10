@@ -267,7 +267,10 @@ function ReviewView({
 
   useEffect(() => {
     localStorage.setItem("reviewer-name", name);
-    if (name.trim()) socket.current?.send(JSON.stringify({ type: "presence", name: name.trim() }));
+    // send() throws InvalidStateError while the socket is still connecting;
+    // the socket sends the stored name itself once it opens (below).
+    if (name.trim() && socket.current?.readyState === WebSocket.OPEN)
+      socket.current.send(JSON.stringify({ type: "presence", name: name.trim() }));
   }, [name]);
 
   const refresh = useCallback(async () => {
@@ -290,6 +293,11 @@ function ReviewView({
         `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/review/${encodeURIComponent(token)}/live?${params}`,
       );
       socket.current = ws;
+      // A name typed while this socket was connecting is not in its URL.
+      ws.onopen = () => {
+        const typed = (localStorage.getItem("reviewer-name") ?? "").trim();
+        if (typed && typed !== params.get("name")) ws.send(JSON.stringify({ type: "presence", name: typed }));
+      };
       ws.onmessage = (e) => {
         const event = JSON.parse(e.data);
         if (event.type === "presence-state")

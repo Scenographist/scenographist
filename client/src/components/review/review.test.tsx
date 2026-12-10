@@ -41,9 +41,16 @@ class FakeSocket {
   constructor() { FakeSocket.instances.push(this); }
   static OPEN = 1;
   readyState = 0;
+  sent: unknown[] = [];
+  onopen?: () => void;
   onmessage?: (e: unknown) => void;
   onclose?: (e: { code: number; reason?: string }) => void;
-  send() {}
+  // Like a browser: sending before the socket opens throws.
+  send(data: string) {
+    if (this.readyState !== FakeSocket.OPEN) throw new DOMException("Still in CONNECTING state.", "InvalidStateError");
+    this.sent.push(JSON.parse(data));
+  }
+  open() { this.readyState = FakeSocket.OPEN; this.onopen?.(); }
   close() {}
 }
 beforeEach(() => {
@@ -428,4 +435,24 @@ it("offers no Reopen on a view-only link", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
   expect(screen.getByText("Note 1")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
+});
+
+it("keeps the review on screen when a name is typed before the live socket opens, and sends it on open", async () => {
+  // CI runs 48546150651 and 48549935564: send() while connecting threw and the
+  // error boundary replaced the review.
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    url.endsWith("/comments")
+      ? respond(200, { threads: [], decisions: [] })
+      : respond(200, { link: { access: "comment", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Early reviewer" } });
+  expect(screen.queryByText("Something went wrong")).toBeNull();
+  expect(screen.getByText("Main stage")).toBeTruthy();
+  const socket = FakeSocket.instances.at(-1)!;
+  expect(socket.sent).toEqual([]);
+  act(() => socket.open());
+  expect(socket.sent).toEqual([{ type: "presence", name: "Early reviewer" }]);
+  // Once open, a changed name is sent at once.
+  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Renamed reviewer" } });
+  expect(socket.sent.at(-1)).toEqual({ type: "presence", name: "Renamed reviewer" });
 });
