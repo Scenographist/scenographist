@@ -10,7 +10,7 @@ export const checks = {
   units: 'Keep canonical metres; display preferences do not rescale geometry.',
   provenance: 'Keep exact geometry, visual proxies and measured/assumed/missing inputs distinct.',
   keyboard: 'Label controls, provide keyboard completion and restore focus predictably.',
-  recovery: 'Reopen all draft fields and both references without losing a successful receipt.',
+  recovery: 'Reopening restores every saved field and committed upload (both First project references); an interruption never discards a successful receipt.',
   optional: 'An all-empty optional brief preserves the existing prose-only workflow.',
   retry: 'Retry the missing reference/action without duplicating or discarding saved work.',
   acknowledgement: 'Saved follows acknowledgement; interrupted/uncertain outcomes remain explicit.',
