@@ -400,6 +400,25 @@ describe("admin readiness: configured is not verified (billing)", () => {
     for (const leak of ["evt_synthetic", "cus_synthetic"]) expect(JSON.stringify(section)).not.toContain(leak);
   });
 
+  it("an ignored event is verified delivery, not a verified plan change", async () => {
+    await resetDatabase();
+    await registerUser("ignored-events@example.test");
+    const users = async () => (await env.DB.prepare("SELECT * FROM users ORDER BY id").all()).results;
+    const before = await users();
+    expect(before).toHaveLength(1);
+    // A type with no handler moves only the webhook time.
+    await deliver("evt_synthetic_other_1", "invoice.paid", { customer: "cus_synthetic" });
+    let { rows } = await billingRows();
+    expect(rows["billing.webhook"].verifiedAt).toEqual(expect.any(String));
+    expect(rows["billing.checkout"].verifiedAt).toBeNull();
+    // A completed checkout this app did not start (no userId, as from a CLI trigger) still dates
+    // billing.checkout, yet changes no user: verifiedAt proves a signed delivery, never a plan change.
+    await deliver("evt_synthetic_checkout_2", "checkout.session.completed", { customer: "cus_synthetic", metadata: {} });
+    ({ rows } = await billingRows());
+    expect(rows["billing.checkout"].verifiedAt).toEqual(expect.any(String));
+    expect(await users()).toEqual(before);
+  });
+
   it("does not claim unverified when the event ledger cannot be read", async () => {
     await resetDatabase();
     const ledgerDown = new Proxy(env.DB, {
