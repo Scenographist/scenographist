@@ -507,3 +507,125 @@ it("refuses the ZIP when a file expires between the panel's read and the click, 
     click.mockRestore();
   }
 });
+
+/** A readiness response held open until the test releases it. */
+function deferred() {
+  let release!: (r: Response) => void;
+  const promise = new Promise<Response>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+/** Package A's and B's server, with A's readiness held at the ZIP click until released. */
+function abServer(held: ReturnType<typeof deferred>, opts: { expiredAtClick?: boolean } = {}) {
+  const paths = ["stage/a.dxf", "stage/b.csv"];
+  const created: string[] = [];
+  const archive: string[] = [];
+  const reads: Record<string, number> = {};
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
+    if (url.endsWith("/exports")) { const id = created.length ? "package-b" : "package-a"; created.push(id); return Response.json({ id }); }
+    const id = /package-[ab]/.exec(url)?.[0] ?? "";
+    if (url.endsWith("/archive")) { archive.push(`${init?.method ?? "GET"} ${url}`); return new Response(null, { status: 200 }); }
+    if (url.endsWith("/readiness")) {
+      reads[id] = (reads[id] ?? 0) + 1;
+      if (id === "package-a" && reads[id] === 2) return held.promise;
+      return Response.json(readinessOf(id, paths, opts.expiredAtClick && id === "package-a" && reads[id] > 1 ? ["stage/b.csv"] : []));
+    }
+    return Response.json({ id, status: "succeeded", error: null, files: paths.map((p) => file(p, "succeeded")) });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  return { created, archive, reads, ready: (id: string) => Response.json(readinessOf(id, paths)) };
+}
+function renderDialog(open = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  const ui = (o: boolean) => (
+    <QueryClientProvider client={client}>
+      <ExportDialog scene={scene} open={o} onOpenChange={() => {}} />
+    </QueryClientProvider>
+  );
+  const r = render(ui(open));
+  return { rerender: (o: boolean) => r.rerender(ui(o)) };
+}
+const anchors = () => {
+  const clicked: string[] = [];
+  const spy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.getAttribute("href")!);
+  });
+  return { clicked, restore: () => spy.mockRestore() };
+};
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+it("a double activation while readiness is pending starts one check and one download (#140)", async () => {
+  const held = deferred();
+  const server = abServer(held);
+  const a = anchors();
+  try {
+    renderDialog();
+    await toPackage();
+    const button = screen.getByTestId("export-zip") as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(server.reads["package-a"]).toBe(2));
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe("Preparing ZIP…");
+    fireEvent.click(button);
+    held.release(server.ready("package-a"));
+    await waitFor(() => expect(a.clicked).toEqual(["/api/exports/package-a/archive"]));
+    await settle();
+    expect(server.archive).toEqual(["HEAD /api/exports/package-a/archive"]);
+    expect(server.reads["package-a"]).toBe(2);
+    expect(a.clicked).toHaveLength(1);
+  } finally {
+    a.restore();
+  }
+});
+
+it("Back and Export to package B while A's check is pending: A's download never starts and B shows no A status (#140)", async () => {
+  const held = deferred();
+  const server = abServer(held);
+  const a = anchors();
+  try {
+    renderDialog();
+    await toPackage();
+    fireEvent.click(screen.getByTestId("export-zip"));
+    await waitFor(() => expect(server.reads["package-a"]).toBe(2));
+    // The user moves on to a new package before A's check answers.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+    await waitFor(() => expect(screen.getByTestId("export-status").textContent).toContain("Package package-b"));
+    held.release(server.ready("package-a"));
+    await settle();
+    expect(a.clicked).toEqual([]);
+    expect(screen.queryByTestId("export-zip-started")).toBeNull();
+    expect(screen.queryByTestId("export-zip-error")).toBeNull();
+    // B's own button is idle and downloads B.
+    const button = await screen.findByRole("button", { name: "Download ZIP" });
+    fireEvent.click(button);
+    await waitFor(() => expect(a.clicked).toEqual(["/api/exports/package-b/archive"]));
+    expect((await screen.findByTestId("export-zip-started")).textContent).toContain("package package-b");
+  } finally {
+    a.restore();
+  }
+});
+
+it("closing the dialog while A's check is pending starts nothing later, and reopening starts clean (#140)", async () => {
+  const held = deferred();
+  const server = abServer(held);
+  const a = anchors();
+  try {
+    const d = renderDialog();
+    await toPackage();
+    fireEvent.click(screen.getByTestId("export-zip"));
+    await waitFor(() => expect(server.reads["package-a"]).toBe(2));
+    d.rerender(false);
+    held.release(server.ready("package-a"));
+    await settle();
+    expect(a.clicked).toEqual([]);
+    d.rerender(true);
+    await screen.findByTestId("pack-stage");
+    expect(screen.queryByTestId("export-zip-started")).toBeNull();
+    expect(screen.queryByTestId("export-zip-error")).toBeNull();
+    expect(server.archive).toEqual(["HEAD /api/exports/package-a/archive"]);
+  } finally {
+    a.restore();
+  }
+});
