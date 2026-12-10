@@ -263,12 +263,21 @@ function BreakdownFlow({
         const result = await apiRequest(
           "PATCH",
           `/api/breakdowns/${current.id}`,
-          { rows, header: current.header },
+          // #6: the stamp of the draft as this sheet last saw it from the
+          // Worker; another tab's later edit is refused, not overwritten.
+          { rows, header: current.header, expectedUpdatedAt: current.updatedAt },
         );
         const saved = (await result.json()) as Breakdown;
         if (!dirty.current) {
           latest.current = saved;
           setBreakdown(saved);
+        } else if (latest.current?.id === saved.id) {
+          // Edits typed while this save was in flight stay local, but they now
+          // build on this save: the next save or confirm must name its stamp,
+          // or the Worker refuses the sheet's own edit as draft_changed (#338).
+          const next = { ...latest.current, updatedAt: saved.updatedAt };
+          latest.current = next;
+          setBreakdown(next);
         }
         setError("");
         return true;
@@ -427,7 +436,9 @@ function BreakdownFlow({
       const res = await apiRequest(
         "POST",
         `/api/breakdowns/${latest.current.id}/confirm`,
-        {},
+        // #6: confirm only the rows the designer reviewed (#338 answers 409
+        // draft_changed if another tab edited them since).
+        { expectedUpdatedAt: latest.current.updatedAt },
       );
       const scene = (await res.json()) as Scene;
       if (!mounted.current || !isCurrent()) return;

@@ -85,7 +85,13 @@ export const patchBreakdownSchema = z
       .max(MAX_SCENE_OBJECTS)
       .optional(),
     header: breakdownHeaderSchema.optional(),
+    /** The draft's updatedAt as the client last read it; a later edit refuses with 409. */
+    expectedUpdatedAt: z.string().max(40).optional(),
   })
+  .strict();
+/** Confirm body: optionally the updatedAt of the draft the user reviewed. */
+export const confirmBreakdownSchema = z
+  .object({ expectedUpdatedAt: z.string().max(40).optional() })
   .strict();
 export function normalizeBreakdownRows(
   input: unknown,
