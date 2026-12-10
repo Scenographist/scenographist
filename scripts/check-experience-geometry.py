@@ -6,6 +6,10 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import traceback
+
+# Where the readback is, so a failure names a fixture and file, not just a line.
+WHERE = {"fixture": None, "file": None}
 
 # Authored analytical oracles, not measured from the generated files.
 EXPECTED = {
@@ -28,6 +32,7 @@ def read_json(path):
 def verify(root):
     for name, (lengths, allocated, venue) in EXPECTED.items():
         directory = root / ("authored-" + name)
+        WHERE.update(fixture="authored-" + name, file="geometry-analysis.json")
         data = read_json(directory / "geometry-analysis.json")
         assert data["version"] == 1 and data["units"] == "m"
         assert [r["lengthM"] for r in data["journeys"]["routes"]] == lengths
@@ -39,11 +44,13 @@ def verify(root):
         assert data["av"]["projection"]["distanceRangeM"] == {"min": 4.8, "max": 8}
         assert data["av"]["led"]["resolution"] == {"width": 1536, "height": 1024}
         assert data["av"]["led"]["inputEvidence"]["kind"] == "explicit-input"
+        WHERE.update(file="exhibition-layout.json")
         layout = read_json(directory / "exhibition-layout.json")
         assert layout["units"] == "m" and len(layout["zones"]) == 3
         assert layout["indicativePower"]["knownRatedWatts"] == 0
         assert layout["indicativePower"]["unknownItems"] == 4
         for filename, count in [("graphics.csv", 1), ("av-equipment.csv", 2), ("installation-components.csv", 4), ("experience-zones.csv", 3), ("visitor-routes.csv", len(lengths)), ("material-assignments.csv", 4)]:
+            WHERE.update(file=filename)
             with (directory / filename).open(newline="") as stream:
                 rows = list(csv.DictReader(stream, strict=True))
             assert len(rows) == count and all(None not in row for row in rows)
@@ -57,9 +64,11 @@ def verify(root):
             if filename == "material-assignments.csv":
                 assert {r["Object ID"] for r in rows} == {"graphic", "screen", "speaker", "stand"}
                 assert all((r["Material key"], r["Material name"], r["Assignment"]) == ("plywood", "plywood", "explicit") for r in rows)
+        WHERE.update(file="README.txt")
         assert "no fire" in (directory / "README.txt").read_text()
     # Separate authored hierarchy oracle, independent of the TypeScript resolver.
     directory = root / "authored-material-assembly"
+    WHERE.update(fixture="authored-material-assembly", file="material-assignments.csv")
     with (directory / "material-assignments.csv").open(newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
         assert reader.fieldnames == ["Equipment ID", "Object ID", "Item", "Equipment kind", "Material key", "Material name", "Assignment", "Provenance"]
@@ -75,8 +84,10 @@ def verify(root):
     for row in rows:
         assert (row["Material key"], row["Material name"], row["Assignment"], row["Provenance"]) == expected[row["Object ID"]]
     assert rows[3]["Item"] == "Arrival graphic"
+    WHERE.update(file="exhibition-layout.json")
     layout = read_json(directory / "exhibition-layout.json")
     assert layout["indicativePower"]["knownRatedWatts"] == 0 and layout["indicativePower"]["unknownItems"] == 4
+    WHERE.update(fixture=None, file=None)
     assert len(list(root.glob("*/*"))) == 53
     return {"fixtures": 5, "materialFixtures": 1, "jsonFiles": 11, "csvFiles": 36, "readmeFiles": 6, "files": 53, "failures": 0}
 
@@ -117,9 +128,27 @@ def self_test(root):
     return 6
 
 
+def failure(error):
+    """Fixture, file and checker line of a failed readback: ids and a line number only, no values."""
+    frames = [f for f in traceback.extract_tb(error.__traceback__) if f.name == "verify"]
+    return {"status": "failed", "fixture": WHERE["fixture"], "file": WHERE["file"],
+            "checkLine": frames[-1].lineno if frames else None, "error": type(error).__name__}
+
+
 if __name__ == "__main__":
+    # Exit codes: 0 pass, 2 a readback failed (the JSON line names fixture, file and check line),
+    # 4 a negative control was accepted.
     root = Path(sys.argv[1])
-    result = verify(root)
+    try:
+        result = verify(root)
+    except (AssertionError, ValueError, KeyError, FileNotFoundError, csv.Error) as error:
+        print(json.dumps(failure(error)))
+        sys.exit(2)
     if "--self-test" in sys.argv[2:]:
-        result["rejectedNegativeControls"] = self_test(root)
+        try:
+            result["rejectedNegativeControls"] = self_test(root)
+        except AssertionError as error:
+            print(json.dumps({"status": "control-accepted", "control": str(error).rpartition(": ")[2]}))
+            sys.exit(4)
+    result["status"] = "passed"
     print(json.dumps(result))

@@ -11,10 +11,18 @@ concurrency:
 jobs:
   design-coverage:
     runs-on: ubuntu-latest
+    # The suite takes well under a second; the limit only stops a hung runner.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       # Authored synthetic metadata only. Never upload private inventory or artwork.
-      - run: node --test scripts/design-acceptance/*.test.mjs
+      - id: tests
+        run: node --test scripts/design-acceptance/*.test.mjs
+      # Public summary from the authored contract counts and the step outcome only.
+      - if: ${{ always() }}
+        env:
+          OUTCOME: ${{ steps.tests.outcome }}
+        run: node scripts/design-acceptance/summary.mjs "$OUTCOME" >> "$GITHUB_STEP_SUMMARY"
