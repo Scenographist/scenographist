@@ -170,6 +170,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   const seen: Record<string, string> = {};
   const name = (expected: string) => expected.split(',')[0];
   for (const a of ANNOUNCEMENTS as { id: string; route: keyof DeviceFixtureManifest['routes']; expected: string }[]) {
+    if (!/^(files-filter|apps-category|settings-section|field-chooser|field-object)-?/.test(a.id)) continue; // checked below, in their own state
     if (!page.url().endsWith(manifest.routes[a.route])) await page.goto(manifest.routes[a.route]);
     const n = name(a.expected);
     if (a.id.startsWith('files-filter-')) await expect(page.getByRole('tablist', { name: 'File type' }).getByRole('tab', { name: n, exact: true })).toBeVisible();
@@ -178,9 +179,39 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
     else if (a.id === 'field-chooser') {
       await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).click();
       await expect(page.getByRole('dialog', { name: n })).toBeVisible();
-    } else await expect(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    } else if (a.id.startsWith('field-object-')) await expect(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    else continue; // the rows below need their own state
     seen[a.id] = n;
   }
+
+  // Approved 10 December: Field actions, selection status, More and Measure dialogs (390-class phone).
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Choose an object' })).toBeHidden();
+  const nav = page.getByRole('navigation', { name: 'Field actions' });
+  await expect(nav.getByRole('button', { name: 'Select Q', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(nav.getByRole('button', { name: 'Comment ⇧J', exact: true })).toBeDisabled();
+  await expect(nav.getByRole('button', { name: 'More ⇧M', exact: true })).toBeVisible();
+  const region = page.getByRole('region', { name: 'Field selection' });
+  await expect(region).toHaveText('No object selected');
+  await expect(region).toHaveAttribute('aria-live', 'polite');
+  await nav.getByRole('button', { name: 'More ⇧M', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'More tools' })).toHaveAccessibleDescription(/Existing Studio tools use this scene and selection\./);
+  await page.keyboard.press('Escape');
+  await expect(nav.getByRole('button', { name: 'More ⇧M', exact: true })).toBeFocused();
+  await nav.getByRole('button', { name: 'Measure M', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Measure scene distance' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  for (const id of ['field-action-select', 'field-action-measure', 'field-action-comment', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
+
+  // Session 05's Studio rows, at desktop width (a phone shows the outliner behind its switch).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(manifest.routes.venue);
+  const stage = page.getByRole('tree').getByRole('button', { name: 'Stage', exact: true });
+  await stage.click();
+  await expect(stage).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('textbox', { name: 'position x', exact: true })).toBeVisible();
+  seen['studio-outliner-object'] = 'Stage'; seen['studio-inspector-position-x'] = 'position x';
   expect(Object.keys(seen)).toHaveLength(ANNOUNCEMENTS.length);
   await context.close();
 });

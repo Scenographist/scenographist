@@ -2,7 +2,7 @@
 
 This packet is a single, repeatable procedure for recording the Scenographist fixture on named hardware. It extends the [#176 checklist](../device-acceptance.md) and the [#157 route measurements](../measurements/route-measurements.md). It uses the same fixture bytes and the same wire-count method, so a phone row compares directly with the desktop rows.
 
-**Status, 10 December 2026: no physical device has been recorded.** To start a device run, go to [section 15, the run sheet](#15-run-sheet-one-path-per-os). The session that wrote this packet had no phone, tablet, GPU, display, attached computer or screen reader. Every number on this page comes from desktop Chromium on a software renderer (SwiftShader), some of it with device emulation. That is **not** device evidence for #147 or #157.
+**Status, 10 December 2026: no physical device has been recorded.** The owner has an Android phone, an iPhone or iPad, and a desktop with a GPU available for a run. To start a device run, go to [section 15, the run sheet](#15-run-sheet-one-path-per-os). The session that wrote this packet had no phone, tablet, GPU, display, attached computer or screen reader. Every number on this page comes from desktop Chromium on a software renderer (SwiftShader), some of it with device emulation. That is **not** device evidence for #147 or #157.
 
 **Correction, 10 December 2026:** the emulated phone and tablet rows of 9 December (`docs/measurements/device-packet-2026-12-09/` Pixel 7, iPhone 15 and iPad Pro 11 sizes) were measured at a desktop-width frame (about 980 CSS px), because the collector page had no viewport meta. They are superseded by [`device-packet-2026-12-10/`](../measurements/device-packet-2026-12-10/), taken after the fix at each profile's own width. The desktop-1440 rows are unaffected.
 
@@ -217,10 +217,10 @@ These checks were reported by Session 09 on 9 December. The first two depend on 
 | --- | --- | --- |
 | Sheet header stays fixed | With an object selected, open More and focus an Inspector input. Rotate to landscape and back. Close stays visible, and the focused field stays in view above the software keyboard | #329 (not merged) |
 | Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | #329 (not merged) |
-| Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. History-backed sheets or `CloseWatcher` are an owner design decision, **still open** on 10 December (#329 leaves it unchanged). Escape and Close already work | main |
+| Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. **Decided by the owner on 10 December: Back closes the open sheet first and stays in Studio**, as Escape and Close do (implementation with Session 09, history-backed sheets or `CloseWatcher`). Until that lands, record what the device does; leaving Studio is then a known defect, not a pass | main (decision); fix pending |
 | Shell at 200% text | At 200% text in landscape (844×390 class): the app shell's top bar overflows. This belongs to the shell owner, not Field Mode; note whether it happens on the device | main |
 
-**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. These are not in the validator's list until the owner approves recording; record them in `limitations`. The three chooser rows and the dialog are already section 9's `field-chooser` and `field-object-*`.
+**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. The owner approved recording them as text on 10 December. F1, F2 (empty state), F4 and F8 (the dialog) are now validator rows in section 9; the chooser rows were already there. Record F2's announcement after choosing Screen, F5, F6 and F7 in `limitations`: F5 and F7 need #329, and F6 is waiting for the Back fix.
 
 | Row | Control | Expected name and role |
 | --- | --- | --- |
@@ -229,7 +229,7 @@ These checks were reported by Session 09 on 9 December. The first two depend on 
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
 | F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
 | F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. Needs #329 |
-| F6 | Back with a sheet open | As the table above: leaves Studio today; decision open |
+| F6 | Back with a sheet open | Decided: closes the sheet and stays in Studio. Today it still leaves Studio; record what happens |
 | F7 | Largest system text, landscape | Canvas keeps at least half the width (with #329); the shell top bar overflow belongs to the shell owner |
 | F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
 
@@ -248,7 +248,7 @@ Two owner decisions change what these record: whether Escape cancels a gizmo dra
 
 ## 9. Spoken assistive technology
 
-Record announcements only with the owner's approval. Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
+**The owner approved recording on 10 December 2026: text only, no audio or screen recording, for every row below.** Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
 - iPhone / iPad: VoiceOver.
 - Android: TalkBack.
 
@@ -263,6 +263,12 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 | `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
 | `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |
 | `field-object-assembly` | `fieldDirect` | Choose an object | Assembly · candidates ready, button |
+| `field-action-select` · `-measure` · `-comment` · `-more` | `fieldDirect` | "Field actions" navigation | Select Q (pressed) / Measure M / Comment ⇧J (unavailable with nothing selected) / More ⇧M, button. Record how Q and ⇧ are spoken |
+| `field-selection-empty` | `fieldDirect` | "Field selection" region, polite live | No object selected |
+| `field-more-dialog` | `fieldDirect` | Field actions › More | More tools, dialog, "Existing Studio tools use this scene and selection." Close returns to More |
+| `field-measure-dialog` | `fieldDirect` | Field actions › Measure | Measure scene distance, dialog |
+| `studio-outliner-object` | `venue` | Outliner (on a phone, open the Outliner switch) | Stage, button, pressed when selected |
+| `studio-inspector-position-x` | `venue` | Inspector, with Stage selected | position x, text field |
 
 For each filter, select it, then move away and back. Record both the selected and the unselected announcement in `heard`, separated by ` / `.
 
@@ -275,7 +281,7 @@ Set `match` to one of these:
 
 A `different` or `missing` result needs its own issue, linked from the record.
 
-Session 05 also proposed two Studio rows, `studio-outliner-object` (an outliner object button, e.g. "Target, button, pressed" when selected) and `studio-inspector-position-x` ("position x"). They are not in the validator's list until the owner approves recording them; note them in `limitations` if you record them.
+The last eight rows were proposed by Session 09 (Field) and Session 05 (Studio) and added after the owner's approval.
 
 The Field states need no provider. The `Screen` progress stays at 42% because nothing advances the seeded row.
 
@@ -333,7 +339,7 @@ A final physical record must contain:
 - a wire reading for each sample;
 - the 60 s and 10 min background records with their manual fields;
 - all six steps;
-- if a screen reader was approved, all 15 announcements.
+- if a screen reader was approved, all 24 announcements.
 
 The validator also rejects:
 - email addresses, credential fields and IP addresses anywhere in the record;
@@ -423,7 +429,7 @@ What the validation established:
   - After a CDP freeze and a forced `WEBGL_lose_context`, it recorded `webglcontextlost`.
   - It found the "The 3D view stopped after a graphics reset." notice and the Restart 3D view control.
   - It saw no frame reload.
-- **Announcements:** all 15 names in section 9 exist with the stated role in today's DOM at 412×839 (Pixel 7 emulation). That includes the three seeded Field states and the "Choose an object" dialog. **This is not a spoken result.**
+- **Announcements:** all 24 names in section 9 exist with the stated role in today's DOM: at 412×839 (Pixel 7 emulation), and at 1440×900 for the two Studio rows. That includes the three seeded Field states, the Field action buttons, the empty selection status, and the "Choose an object", "More tools" and "Measure scene distance" dialogs. Checked again on main `9698583` on 10 December. **This is not a spoken result.**
 
 Collector first-editable figures are lower than the harness's: about 0.85 s cold here against 3.3 s in the fourth #157 record. This run is unthrottled loopback; the harness uses `constrained-4g`. **Compare rows only within the same network profile.**
 
@@ -450,7 +456,7 @@ Rechecked on 10 December 2026 at main `1d0bc38`: `/`, the index and studio JS, t
 
 So, locally, content-hashed `/assets/*` files are **revalidated on every ordinary read**: a 304 with no body, costing one round trip each. The browser confirms it: on every warm load in section 13, the collector classified each JS, CSS and font request as a revalidation, not a cache hit. This is unchanged since the [second #157 record](../measurements/route-measurements.md#2026-12-09-second-record-cache-headers-warm-revalidation-and-the-large-asset-decode-path).
 
-**Deployed: not measured. Blocked.**
+**Deployed: not measured. The owner confirmed on 10 December 2026 that Scenographist is not deployed yet**, so this check waits for a deployment. The notes below are from 9 December.
 - This session's network policy refuses every candidate public host. Requests to the Pages and custom-domain names were rejected by the session proxy before reaching Cloudflare, so nothing about the deployed origin was observed.
 - The connected Cloudflare account does list a `scenographist-production` Worker, created 8 December 2026 at 20:47 UTC. That is later than `docs/deployment.md`'s "no public route" and the second #157 record's "no deployment exists". So a deployed surface probably exists, but its public hostname is not recorded in the repository. A read of the Worker's details was refused by this session's permission policy, and was not retried.
 - Cloudflare Pages (`cloudflare-pages/`) can apply cache rules that differ from Workers Static Assets. **The local result must not be read as the deployed result.**
@@ -538,7 +544,7 @@ This was rehearsed on desktop Chromium on 10 December 2026 (`DEVICE_PACKET=1 DEV
 | Tablet with a pen rows | Run the iPad or Android tablet path |
 | Physical desktop row on a hardware GPU | Run the desktop path in a normal browser |
 | Camera and microphone prompt behaviour | Recorded on each device, in `permissions` |
-| Spoken TalkBack and VoiceOver output (#154, #156) | Approve recording, then section 9 |
+| Spoken TalkBack and VoiceOver output (#154, #156, #137) | Approved (text only) on 10 December: run section 9 on each device |
 | Real backgrounding, 60 s and 10 min | Section 7 on each device; headless desktop cannot hide a page |
-| Deployed cache headers | Section 14, once an origin is documented in the repository |
+| Deployed cache headers | Waits for a first deployment (none on 10 December); then section 14 |
 

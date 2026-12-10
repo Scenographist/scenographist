@@ -41,6 +41,16 @@ export const ANNOUNCEMENTS = [
   { id: 'field-object-screen', issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Screen · generating 42%, button' },
   { id: 'field-object-plinth', issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Plinth · failed, button' },
   { id: 'field-object-assembly', issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Assembly · candidates ready, button' },
+  // Approved by the owner on 10 December 2026 (text only): Session 09's Field rows and Session 05's Studio rows.
+  { id: 'field-action-select', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Select Q, button, pressed (record how Q is spoken)' },
+  { id: 'field-action-measure', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Measure M, button, not pressed' },
+  { id: 'field-action-comment', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Comment ⇧J, button, unavailable with nothing selected (record how ⇧ is spoken)' },
+  { id: 'field-action-more', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'More ⇧M, button' },
+  { id: 'field-selection-empty', issue: 156, route: 'fieldDirect', control: '"Field selection" region, polite live', expected: 'No object selected' },
+  { id: 'field-more-dialog', issue: 156, route: 'fieldDirect', control: 'Field actions › More', expected: 'More tools, dialog, Existing Studio tools use this scene and selection.' },
+  { id: 'field-measure-dialog', issue: 156, route: 'fieldDirect', control: 'Field actions › Measure', expected: 'Measure scene distance, dialog' },
+  { id: 'studio-outliner-object', issue: 137, route: 'venue', control: 'Outliner (on a phone, behind the Outliner switch)', expected: 'Stage, button, pressed when selected' },
+  { id: 'studio-inspector-position-x', issue: 137, route: 'venue', control: 'Inspector, with Stage selected', expected: 'position x, text field' },
 ];
 /** The only units a record may use; a record states them so a reader never has to guess. */
 export const UNITS = { durations: 'ms', bytes: 'bytes', memory: 'bytes', frameTimes: 'ms', timestamps: 'UTC ISO 8601 from the device clock' };
