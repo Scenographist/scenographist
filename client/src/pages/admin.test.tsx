@@ -666,6 +666,25 @@ describe("overview", () => {
     expect(adminCalls).toHaveLength(2);
   });
 
+  it("keeps Refresh focusable while it runs instead of disabling it", async () => {
+    let finish!: (r: Response) => void;
+    serve((_url, call) => (call === 2 ? new Promise<Response>((resolve) => { finish = resolve; }) : overview()));
+    open("/admin");
+    await card("api");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(refresh.getAttribute("aria-disabled")).toBe("true"));
+    expect((refresh as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(refresh);
+    // A busy Refresh ignores another activation.
+    fireEvent.click(refresh);
+    expect(adminCalls).toHaveLength(2);
+    await act(async () => finish(overview()));
+    await waitFor(() => expect(refresh.getAttribute("aria-disabled")).toBeNull());
+    expect(document.activeElement).toBe(refresh);
+  });
+
   it("keeps the last figures, labelled, when a later refresh fails", async () => {
     serve((_url, call) => (call === 2 ? Promise.reject(new TypeError("offline")) : overview()));
     open("/admin");
@@ -760,6 +779,51 @@ describe("incident detail", () => {
     open("/admin/incidents/corr-aaa-111");
     fireEvent.click(within(await screen.findByTestId("admin-failed")).getByRole("button", { name: "Retry" }));
     expect(text(await screen.findByTestId("admin-incident"))).toContain("Duration1,840 ms");
+  });
+
+  it("moves keyboard focus from a Retry that recovered to the incident heading", async () => {
+    serve((_url, call) => (call === 1 ? Response.json({ error: "boom" }, { status: 503 }) : Response.json(incident)));
+    open("/admin/incidents/corr-aaa-111");
+    const retry = within(await screen.findByTestId("admin-failed")).getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await screen.findByTestId("admin-incident");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Incident corr-aaa-111" })));
+  });
+
+  it("ignores a late incident answer after leaving for another incident", async () => {
+    let late!: (r: Response) => void;
+    serve((url) =>
+      url.pathname === "/api/admin/overview"
+        ? overview()
+        : url.pathname === "/api/admin/incidents/corr-aaa-111"
+          ? new Promise<Response>((resolve) => { late = resolve; })
+          : Response.json({ ...incident, correlationId: "corr-bbb-222", durationMs: 2222 }),
+    );
+    open("/admin/incidents/corr-aaa-111");
+    await screen.findByTestId("admin-loading");
+    act(() => window.history.pushState(null, "", "/admin/incidents/corr-bbb-222"));
+    act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(text(await screen.findByTestId("admin-incident"))).toContain("Duration2,222 ms");
+    await act(async () => late(Response.json({ ...incident, durationMs: 9999 })));
+    expect(text(screen.getByTestId("admin-incident"))).toContain("corr-bbb-222");
+    expect(text(screen.getByTestId("admin-incident"))).not.toContain("9,999");
+  });
+
+  it("returns focus to an incident link only when the overview is reached from that incident", async () => {
+    serve((url) =>
+      url.pathname === "/api/admin/overview" ? overview() : url.pathname.startsWith("/api/admin/audit") ? Response.json({ entries: [], nextCursor: null }) : Response.json(incident),
+    );
+    open("/admin/incidents/corr-aaa-111");
+    await screen.findByTestId("admin-incident");
+    fireEvent.click(screen.getByRole("link", { name: "Audit history" }));
+    await screen.findByTestId("admin-audit-empty");
+    const tab = screen.getByRole("link", { name: "Overview" });
+    tab.focus();
+    fireEvent.click(tab);
+    await card("api");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement).toBe(tab);
   });
 });
 

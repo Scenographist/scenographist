@@ -46,6 +46,8 @@ import {
   inlineLink,
   LoadingState,
   RequestFailed,
+  busy,
+  busyClass,
   ScrollRegion,
   SectionStatusLabel,
   TimeAgo,
@@ -476,6 +478,7 @@ function IncidentLookup() {
 
 export function OverviewView({ onDenied }: { onDenied: () => void }) {
   const now = useNow();
+  const heading = useRef<HTMLHeadingElement>(null);
   const query = useQuery<Overview>({
     queryKey: OVERVIEW_KEY,
     queryFn: ({ signal }) => adminGet<Overview>("/api/admin/overview", { signal }),
@@ -557,7 +560,7 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="mr-auto font-serif text-xl">Overview</h2>
+        <h2 ref={heading} tabIndex={-1} className="mr-auto font-serif text-xl outline-none">Overview</h2>
         <p role="status" className="text-[11px] text-muted-foreground" data-testid="admin-refresh-status">
           {isFetching
             ? "Refreshing…"
@@ -566,13 +569,13 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
               : ""}
           {!isFetching && recovered.length > 0 ? ` · recovered: ${recovered.map((k) => TITLES[k]).join(", ")}` : ""}
         </p>
-        <Button type="button" size="sm" variant="outline" onClick={refresh} disabled={isFetching} data-testid="button-admin-refresh">
+        <Button type="button" size="sm" variant="outline" {...busy(isFetching, refresh)} className={busyClass} data-testid="button-admin-refresh">
           Refresh
         </Button>
       </div>
       {error && !denied && (
         <>
-          <RequestFailed what={data ? "The latest refresh of the overview" : "The operations overview"} error={error} onRetry={refresh} retrying={isFetching} />
+          <RequestFailed what={data ? "The latest refresh of the overview" : "The operations overview"} error={error} onRetry={refresh} retrying={isFetching} focusAfter={() => heading.current} />
           {data && <p className="text-xs text-muted-foreground">Showing the figures from the last successful load.</p>}
         </>
       )}

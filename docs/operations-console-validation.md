@@ -67,6 +67,27 @@ Focus audit filters, Clear audit filters and Refresh audit history commands.
 These are palette commands, with no new global letter bindings. Denied views
 unregister the operations commands, and the refreshed role hides Open Operations.
 
+Busy buttons (Refresh, Retry, Load more, Run/Check again) are `aria-disabled`
+while their read runs and ignore activation, instead of native `disabled`: a
+focused disabled button drops keyboard focus to the page body in Chromium. When
+a Retry succeeds and its alert is removed, focus moves to the view heading
+(Overview, Audit history, Incident, Recovery check); a Load more that reaches the
+end of history hands focus to the audit entries region. The overview returns
+focus to an incident link only when it is reached directly from that incident;
+visiting Audit history or Grants in between ends that return.
+
+## Response order
+
+Each read is keyed by its view and filters, so a slower answer to an older
+filter or incident never replaces the newest one; returning to that older
+filter (Back) reads it again before showing it. Checked in
+`admin-response-order.spec.ts` at 1440 and 390 px: a held `action=alpha`
+answer released after `action=beta` leaves the two beta rows, its count, the
+`?action=beta` address and the field value unchanged; leaving a pending incident
+(Back, or opening another incident) ignores its late answer; unavailable audit,
+incident and overview-refresh reads recover through Retry with the focus rules
+above.
+
 The existing desktop sidebar is now labelled as the **Workspace** navigation
 landmark. This semantic-only change fixes the default axe `region` finding
 without changing its appearance or the mobile sidebar dialog. Default browser
@@ -74,16 +95,48 @@ axe runs retain all rules and include the whole page at 1440×900 and 390×844.
 
 ## Acceptance criterion to test map
 
-| #129 criterion | Tests on main |
-| --- | --- |
-| Ordinary user sees access-denied; no admin data requested successfully | `admin-console.spec.ts` "ordinary registered user…" (real Worker, 1440 + 390, axe); `admin-readonly.spec.ts` real case: cached SPA navigation after session change, held real 403, no records (1440 + 390, axe `real-denied`); `admin.test.tsx` denied per path incl. audit/grants/incident |
-| `unavailable` renders its reason and never a zero | `admin.test.tsx` "partially unavailable…", "treats a missing section…", "shows stale API collection as not measured…", "moves a measured section through unavailable, stale and recovered…" (no lingering figures after a refresh); `admin-readonly.spec.ts` fixture case (queue 987,654 hidden, reason shown) |
-| axe: no violations at 1440 and 390 px | Full-page default axe, both widths: `admin-readonly.spec.ts` 13 labels × 2 (overview, incident, filtered audit, denied, loading, partial/stale, recovered, refresh failed, empty, range error, incident missing/failed/retry); `admin-continuity.spec.ts` incident after Back/Forward/reload and filtered audit after reload × 2; `admin-console.spec.ts` granted/denied WCAG tags |
-| Every state has a test | access denied, loading, partially unavailable, stale, recovered, empty: unit + browser rows above; failed/retry for overview, audit refresh vs next page and incident |
-| Incident detail by correlation id; audit with filters; keyboard reachable | `admin-continuity.spec.ts`: overview → incident by keyboard, heading focus, Back restores link focus, Forward/reload; Tab between filter fields, Enter applies, Back/Forward across two filters, reload, Clear; `admin.test.tsx` "keeps applied filters in the address…" |
+Evidence dated **10 December 2026**, main `1d0bc38` (includes #288) plus this
+change; Chromium, local Worker/D1, synthetic accounts and responses only.
+
+| #129 criterion | Tests | Result on 10 Dec 2026 |
+| --- | --- | --- |
+| An ordinary signed-in user who opens `/admin` sees the access-denied state and no admin data is requested successfully | `admin-console.spec.ts` ordinary direct entry; `admin-readonly.spec.ts` real case (session switched without remount, held real 403, no cached records); `admin-staging-dryrun.spec.ts` step 7 (`/admin/audit?actor=…` → exactly `GET /api/admin/audit 403`); `admin.test.tsx` "access denied" for every path | pass at 1440 and 390 |
+| A section marked `unavailable` renders its reason and never a zero | `admin.test.tsx` "partially unavailable…", "treats a missing section…", "shows stale API collection as not measured…", "moves a measured section through unavailable, stale and recovered…"; `admin-readonly.spec.ts` fixture case (queue 987,654 hidden, reason shown) | pass |
+| axe reports no violations at 1440 and 390 px | Full-page default axe at both widths: `admin-readonly.spec.ts` 13 labels; `admin-continuity.spec.ts` 2; `admin-response-order.spec.ts` 4 (audit unavailable/recovered, incident recovered, overview recovered); `admin-staging-dryrun.spec.ts` 5 steps; `admin-console.spec.ts` WCAG tags granted/denied | 0 violations |
+| Every state above has a test | denied, loading, partially unavailable, stale, recovered, empty: rows above; failed then retried for overview, audit refresh vs next page, incident; out-of-order and late answers: `admin-response-order.spec.ts`, `admin.test.tsx` "ignores a late incident answer…" | pass |
+
+Scope items: incident by correlation id, audit with filters, keyboard reach
+(`admin-continuity.spec.ts`, `admin-response-order.spec.ts`, palette commands in
+`admin-readonly.spec.ts`).
 
 Not covered by local fixtures (owner/environment): real Google OAuth sign-in,
 deployed telemetry freshness and physical assistive technology.
+
+## Staging check (owner-approved operator)
+
+`admin-staging-dryrun.spec.ts` runs these steps locally with no mocked route and
+attaches the evidence fields as JSON. On staging, an approved operator records
+the same fields by hand. Use synthetic or non-customer records only; record
+user ids, never email addresses, tokens or screenshots of private data.
+
+Roles: **A** an account with an active #126 grant, signed in with Google;
+**B** an ordinary signed-in account with no grant. Fields per step: date/time
+(UTC), build or commit shown by the deployment, role, address, `/api/admin/*`
+method and status (DevTools Network), what is shown, where keyboard focus is.
+
+| # | Role | Action | Expected |
+| --- | --- | --- | --- |
+| 1 | A | Open `/admin` | Operations sidebar link; every section shows a text status (ok / degraded / unavailable); unavailable sections show a reason and no figures; `GET /api/admin/overview 200` |
+| 2 | A | Tab to a recent API error link, press Enter | `/admin/incidents/<id>`; heading "Incident <id>" focused; route, HTTP status, time, duration; `GET /api/admin/incidents/<id> 200` |
+| 3 | A | Browser Back | Overview; the same incident link has focus |
+| 4 | A | Audit history; type an actor user id and an action; Enter | Address `/admin/audit?actor=…&action=…`; rows match both; count line "N entries shown"; `GET /api/admin/audit?actor=…&action=… 200` |
+| 5 | A | Back, then Forward | Back: empty filters, unfiltered history. Forward: both filters, same count as step 4 |
+| 6 | A | Reload | Same filters, same count; one `GET …audit?… 200` |
+| 7 | B | Open `/admin` (and `/admin/audit?actor=x`) directly | "You do not have operator access"; no Operations link, tables or Retry; one `GET /api/admin/… 403` (401 if the session expired) |
+| — | A, B | Overall | Only GET requests to `/api/admin/*`; no other 4xx/5xx |
+
+Stop and report if any figure appears in an unavailable section, if B sees any
+record, or if a request other than GET is sent.
 
 ## Reproduction
 
@@ -94,7 +147,7 @@ npm run check
 npm run test:client -- client/src/components/admin/read-only.test.tsx client/src/pages/admin.test.tsx --maxWorkers=2
 npm run test:client -- --maxWorkers=2
 npm run test:worker -- worker/test/admin.test.ts worker/test/admin-safeguards.test.ts worker/test/auth.test.ts worker/test/telemetry.test.ts --maxWorkers=2
-SCENOGRAPHIST_E2E_PORT=50600 npm run test:e2e -- tests/e2e/admin-readonly.spec.ts tests/e2e/admin-console.spec.ts tests/e2e/admin-continuity.spec.ts --trace on
+SCENOGRAPHIST_E2E_PORT=50600 npm run test:e2e -- tests/e2e/admin-readonly.spec.ts tests/e2e/admin-console.spec.ts tests/e2e/admin-continuity.spec.ts tests/e2e/admin-response-order.spec.ts tests/e2e/admin-staging-dryrun.spec.ts --trace on
 ```
 
 The new `admin-readonly.spec.ts` explicitly separates evidence:
