@@ -211,7 +211,7 @@ Run the six #147 steps from the [#176 checklist](../device-acceptance.md#147-bri
 
 ### Field Mode device checks (#156)
 
-These checks were reported by Session 09 on 9 December. The first two depend on [#329](https://github.com/Scenographist/scenographist/pull/329) (open on 10 December, head `7931134`, changing only `field-studio.tsx` and its spec). Until it merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
+These checks were reported by Session 09 on 9 December. The first two depend on [#329](https://github.com/Scenographist/scenographist/pull/329) (open on 10 December, head `1bca9c6`, changing only `field-studio.tsx` and its spec). Until it merges, record them as **not merged**, as in the #176 per-feature table. Record each check as a `briefToReview`-style note in `limitations`, or as its own issue if it fails.
 
 | Check | On the device | Depends on |
 | --- | --- | --- |
@@ -219,6 +219,19 @@ These checks were reported by Session 09 on 9 December. The first two depend on 
 | Landscape side panel | At the largest system text size, in landscape: the Field side panel is at most half the width and scrolls | #329 (not merged) |
 | Back with a sheet open | Open a Field sheet and press the Android or browser Back. **Known today:** this leaves Studio and drops the selection; saved edits are kept. Record what the device does. History-backed sheets or `CloseWatcher` are an owner design decision, **still open** on 10 December (#329 leaves it unchanged). Escape and Close already work | main |
 | Shell at 200% text | At 200% text in landscape (844×390 class): the app shell's top bar overflows. This belongs to the shell owner, not Field Mode; note whether it happens on the device | main |
+
+**Field spoken rows proposed by Session 09** (10 December, from the DOM on main `d7f2ef0` and #329 `1bca9c6`; #329 renames no label). Open `/studio/<field scene>?field=1` at 390×844 portrait. These are not in the validator's list until the owner approves recording; record them in `limitations`. The three chooser rows and the dialog are already section 9's `field-chooser` and `field-object-*`.
+
+| Row | Control | Expected name and role |
+| --- | --- | --- |
+| F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Comment ⇧J" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
+| F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
+| F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
+| F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
+| F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. Needs #329 |
+| F6 | Back with a sheet open | As the table above: leaves Studio today; decision open |
+| F7 | Largest system text, landscape | Canvas keeps at least half the width (with #329); the shell top bar overflow belongs to the shell owner |
+| F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
 
 ### Studio pointer device checks (#5, #137)
 
