@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
@@ -33,6 +33,8 @@ import {
 
 /** A ZIP that cannot be whole because written files are no longer stored; retrying cannot help. */
 class ExpiredFilesError extends Error {}
+/** The ZIP's package is no longer the one on screen (Back, a new package, the dialog closed). */
+class StaleZipError extends Error {}
 /** What the dialog can say about a ZIP once the browser has it: started, never finished. */
 type ZipStarted = { packageId: string; source: string };
 
@@ -144,16 +146,25 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
   const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
   // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
   const packageError = cancelled ? null : status.data?.error;
+  // The only package whose ZIP may start: the one shown at step 3 of an open
+  // dialog. Back, a new package or closing clears it, and a check still in
+  // flight for the old package then starts nothing and reports nothing.
+  const zipTarget = useRef<string | null>(null);
+  // One activation, one check: set before the button can re-render as disabled.
+  const zipBusy = useRef<string | null>(null);
   const zip = useMutation({
     // Check owner/status/manifest limits without starting a discarded download.
     // The native download streams and validates R2 files on its single GET;
     // later storage or connection failures belong to the browser download.
     // Once metadata is accepted, the browser streams the
     // download itself rather than holding a package of up to 4 GiB in memory.
-    mutationFn: async (): Promise<ZipStarted> => {
-      const id = packageId!;
+    mutationFn: async (id: string): Promise<ZipStarted> => {
+      const live = () => {
+        if (zipTarget.current !== id) throw new StaleZipError();
+      };
       const url = `/api/exports/${id}/archive`;
       const res = await fetch(url, { method: "HEAD", credentials: "include" });
+      live();
       if (!res.ok) throw new Error(await errorText(res));
       // HEAD checks metadata only. Readiness checks that every written file is
       // still stored, so an expired file is named here instead of surfacing as
@@ -162,8 +173,10 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       try {
         readiness = await queryClient.fetchQuery({ queryKey: ["/api/exports", id, "readiness"], staleTime: 0 });
       } catch (error) {
+        live();
         throw new Error(`Could not confirm that every file of package ${id} is still stored (${(error as Error).message}). Nothing was downloaded; Retry ZIP checks again.`);
       }
+      live();
       if (!isReadiness(readiness))
         throw new Error(`Could not confirm that every file of package ${id} is still stored (the server did not return a readiness report). Nothing was downloaded; Retry ZIP checks again.`);
       const expired = readiness.files.filter((f) => f.state === "expired").map((f) => f.path);
@@ -179,7 +192,25 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       a.remove();
       return { packageId: id, source: sourceLabel(readiness) };
     },
+    onSettled: (_data, _error, id) => {
+      if (zipBusy.current === id) zipBusy.current = null;
+    },
   });
+  const { reset: resetZip } = zip;
+  useEffect(() => {
+    zipTarget.current = open && step === 3 ? packageId : null;
+    zipBusy.current = null;
+    resetZip();
+    return () => {
+      zipTarget.current = null;
+    };
+  }, [open, step, packageId, resetZip]);
+  const startZip = () => {
+    if (!packageId || zipBusy.current === packageId) return;
+    zipBusy.current = packageId;
+    zip.mutate(packageId);
+  };
+  const zipError = zip.error instanceof StaleZipError ? null : zip.error;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -413,9 +444,9 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     whether it finishes; if it stops early, use Download ZIP again.
                   </p>
                 )}
-                {zip.isError && (
+                {zipError && (
                   <p role="alert" className="text-sm text-destructive" data-testid="export-zip-error">
-                    Could not download the ZIP: {(zip.error as Error).message}
+                    Could not download the ZIP: {zipError.message}
                   </p>
                 )}
                 {cancel.isError && (
@@ -429,8 +460,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     </Button>
                   )}
                   {status.data?.status === "succeeded" && status.data.files.length > 0 && (
-                    <Button disabled={zip.isPending || zip.error instanceof ExpiredFilesError} onClick={() => zip.mutate()} data-testid="export-zip">
-                      {zip.isPending ? "Preparing ZIP…" : zip.isError && !(zip.error instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
+                    <Button disabled={zip.isPending || zipError instanceof ExpiredFilesError} onClick={startZip} data-testid="export-zip">
+                      {zip.isPending ? "Preparing ZIP…" : zipError && !(zipError instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
                   )}
                   {cancelled && (
