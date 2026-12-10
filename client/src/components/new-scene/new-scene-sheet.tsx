@@ -242,6 +242,13 @@ function BreakdownFlow({
     }
   }, [projectId, initial.newProject]);
   const storageKey = `breakdown-draft:${projectId}`;
+  // A create that lands after the sheet was closed or moved on is still a
+  // quoted run of its project: record it so choosing that project restores it
+  // instead of charging a second call (#6). A stale flow never replaces a run
+  // a newer flow already recorded for the same project.
+  const remember = useCallback((key: string, breakdownId: string) => {
+    if (isCurrent() || !sessionStorage.getItem(key)) sessionStorage.setItem(key, breakdownId);
+  }, [isCurrent]);
   const saveNow = useCallback(async (): Promise<boolean> => {
     if (savingPromise.current) {
       if (!(await savingPromise.current)) return false;
@@ -336,14 +343,14 @@ function BreakdownFlow({
       });
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
-      if (isCurrent()) sessionStorage.setItem(`breakdown-draft:${id}`, b.id);
+      remember(`breakdown-draft:${id}`, b.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
       setError(errorText(message));
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
+      if (failedId) remember(`breakdown-draft:${id}`, failedId);
       if (failedId && isCurrent()) {
-        sessionStorage.setItem(`breakdown-draft:${id}`, failedId);
         await apiRequest("GET", `/api/breakdowns/${failedId}`)
           .then((r) => r.json())
           .then((b: Breakdown) => setBreakdown(b))
@@ -352,7 +359,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember]);
   const retry = useCallback(async () => {
     if (!latest.current || !priceReady) return;
     setBusy(true);

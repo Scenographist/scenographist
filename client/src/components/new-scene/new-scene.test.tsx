@@ -209,6 +209,44 @@ it("opens a fresh supplied brief while discarding the previous flow's delayed UI
 });
 
 
+it("records a create that lands after the sheet moved on, so its project restores it without a second call (#6)", async () => {
+  const held: Record<string, (r: Response) => void> = {};
+  const draft = (projectId: string) => ({ ...failed, id: `run-${projectId}`, projectId, status: "draft", rows: [{ element: `Row of ${projectId}`, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] });
+  const creates: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST") {
+      const { projectId } = JSON.parse(init.body as string);
+      creates.push(projectId);
+      return new Promise<Response>((resolve) => { held[projectId] = resolve; });
+    }
+    const run = /\/api\/breakdowns\/run-(.+)$/.exec(url);
+    if (run) return Response.json(draft(run[1]));
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  // A create for "late-run" is pending when the designer opens New scene again elsewhere.
+  act(() => openNewScene({ projectId: "late-run", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(creates).toEqual(["late-run"]));
+  act(() => openNewScene({ projectId: "elsewhere" }));
+  await act(async () => { held["late-run"](Response.json(draft("late-run"))); });
+  await waitFor(() => expect(sessionStorage.getItem("breakdown-draft:late-run")).toBe("run-late-run"));
+  // Choosing that project restores the run; no second create.
+  act(() => openNewScene({ projectId: "late-run" }));
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Row of late-run");
+  expect(creates).toEqual(["late-run"]);
+
+  // A stale create never replaces a run a newer flow already recorded.
+  act(() => openNewScene({ projectId: "kept-run", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(creates).toEqual(["late-run", "kept-run"]));
+  act(() => openNewScene({ projectId: "elsewhere" }));
+  sessionStorage.setItem("breakdown-draft:kept-run", "run-newer");
+  await act(async () => { held["kept-run"](Response.json(draft("kept-run"))); });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(sessionStorage.getItem("breakdown-draft:kept-run")).toBe("run-newer");
+});
+
 it("restores the latest failed run after closing and reopening the sheet", async () => {
   let reads = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
