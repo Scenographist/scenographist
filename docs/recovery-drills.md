@@ -200,3 +200,5 @@ target was refused (`repeated_run`, `target_not_empty`).
 Before this change the damaged-source run stopped at the manifest step with
 `Drill aborted: wrangler r2 object failed` and named no scene or object, and a
 restore missing any object other than the known asset still reported PASSED.
+
+<!-- Routing probe: this pull request changes only this line, to show the prose route. Not for merging. -->
