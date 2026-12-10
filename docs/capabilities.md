@@ -63,8 +63,8 @@ brief breakdown create and retry without the AI binding (`analysis.breakdown`,
 
 `available` means a capability is allowed and its settings are present. It does not mean the provider has ever answered this deployment. The admin section adds billing evidence from the signed-event ledger (#199, `stripe_events`, kept 30 days):
 
-- `verifiedAt` on `billing.webhook` is when the newest signed Stripe event was verified and acted on here.
-- `verifiedAt` on `billing.checkout` is when the newest `checkout.session.completed` was verified and acted on here. A completed checkout is the only record that the secret key worked end to end.
+- `verifiedAt` on `billing.webhook` is when the newest signed Stripe event was verified and acted on here. A replayed event (same id) is answered `duplicate` and recorded once, so it does not move this time (`capabilities.test.ts`, "dates the webhook…").
+- `verifiedAt` on `billing.checkout` is when the newest signed `checkout.session.completed` was received here. It is dated even when the event changed no user, for example one sent by `stripe trigger` without this app's `userId`. So it proves a signed delivery, never a plan change. The plan change is proved only by reading back the test user's plan after a checkout started from this app ([owner-acceptance-131-132-146.md](owner-acceptance-131-132-146.md#132-test-mode-billing-replay)). The same holds for `billing.webhook`: an event type with no handler moves its time but changes nothing (`capabilities.test.ts`, "an ignored event…").
 - `null`: none on record in the window. `unverified` lists these ids. The section is not degraded for it, because a quiet store is not a fault, but the operator must not read `available` as working.
 - Absent: not tracked. That covers every non-billing row, and billing when the ledger could not be read (`billingEvidenceRead: false`).
 

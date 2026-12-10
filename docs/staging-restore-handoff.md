@@ -24,6 +24,29 @@ Two different things are described here:
 
 A dry run never stands in for the staging record.
 
+## Operator checklist (one staging session)
+
+The smallest evidence set still missing is five records: the resource map plus
+one record per #131 drill (§6). They can all come from one seeded source, in
+this order. Stop at the first box that does not read as expected.
+
+| # | Step | Gate | Expect, or stop |
+| --- | --- | --- | --- |
+| [ ] 1 | §0: source and empty destination approved; both intents written; providers disabled or mocked | Owner | All four §0 "Owner" rows done |
+| [ ] 2 | §1: both `npm run preflight … --online --json` | Read-only | No `CF_*`, `RESOURCE_MISSING` or `LIVE_BINDING`; five restore values differ from the source's. Save `<date>-staging-resource-map.json` |
+| [ ] 3 | §2 seed: account, project, scene, three assets on four objects | **Writes** (source) | Scene id, revision, title and asset SHA-256s noted in the backup directory |
+| [ ] 4 | Stale revision: `POST /api/scenes/:id/ops` with an old `baseRevision` | **Writes** (source) | 409; reopen unchanged. Save `<date>-staging-stale-revision.json` |
+| [ ] 5 | Interrupted upload: declare 1024 bytes, send 512, drop; then a full retry | **Writes** (source) | No object, then exactly one. Save `<date>-staging-interrupted-upload.json` |
+| [ ] 6 | Duplicate delivery with the provider mocked | **Writes** (source) | One provider start. Save `<date>-staging-duplicate-delivery.json` |
+| [ ] 7 | §2 backup: export, object reads, `manifest.json` with `complete: true` last | Read-only | Shared key listed once |
+| [ ] 8 | §3: observe the destination, then `restore-preflight-cli.ts` | Read-only | Exit 0. Exit 3: act on the code; exit 2: fix the named input |
+| [ ] 9 | §4: journal `started`, D1 import, R2 puts, deploy, verify, reopen, journal `finished` | **Writes** (destination); deploy is the owner's | `complete`. Save `<date>-staging-restore.json` |
+| [ ] 10 | §3 preflight again | Read-only | Exit 3, `repeated_run` and `target_not_empty` |
+
+If the session stops between 9's journal `started` and `finished`, go to §5
+and note the last step that printed `ok`. The owner reviews the records
+before recovery is called certified.
+
 ## 0. Prerequisites
 
 | Prerequisite | State on 10 December 2026 | Where |
@@ -135,20 +158,23 @@ aws s3api list-objects-v2 --bucket <restore bucket> --max-items 1 --endpoint-url
 ```
 
 Write the two counts to `<backup>/target-state.json` as
-`{ "d1Tables": n, "r2Objects": n }`. Then run the restore preflight on the same
+`{ "d1Tables": n, "r2Objects": n }`. The preflight cannot tell how old these
+counts are. Observe in the same session, immediately before the preflight; if
+anyone may have written to the destination since, or the session was
+interrupted, observe again and overwrite the file. Then run the restore preflight on the same
 intent files that were verified in step 1. It reads local files only:
 
 ```bash
 node --import tsx scripts/drills/restore-preflight-cli.ts --source-intent deployment/staging-source.local.json --source-environment staging-source --target-intent deployment/staging-restore.local.json --target-environment staging-restore --manifest <backup>/manifest.json --export <backup>/d1.sql --target-state <backup>/target-state.json --journal <backup>/restore-journal.<restore D1 uuid>.json
 ```
 
-The exit status decides what happens next:
+The exit status decides what happens next. On exit 0 or 3 the findings are printed to standard output as JSON (`{ "ok": …, "findings": [ … ] }`) and nothing is written to standard error. On exit 2 nothing is printed to standard output, so a usage error can never be read as a passing result.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | The restore may start. |
 | 3 | Refused. Do not write. Act on the code below. |
-| 2 | Usage error: a missing flag, a placeholder intent value, or an intent, manifest or export file that is missing or is not JSON. Nothing was checked; fix the input and run again. |
+| 2 | Usage error, printed to standard error: a missing flag, a placeholder intent value, an intent, manifest or export file that is missing or is not JSON, or a manifest that is JSON but not a backup manifest. The message names the flag and the file, for example `--source-intent: deployment/staging-source.local.json is not JSON.` Nothing was checked; fix that input and run again. A target state or journal that cannot be read is not a usage error: it is refused as `unknown_target_state`. |
 
 | Code | Operator action |
 | --- | --- |
@@ -165,7 +191,7 @@ Missing is not the same as mismatched:
 
 - **Missing in the source.** An object the source no longer held when the backup was taken is recorded with `sha256: null`. It is a warning here and is reported `missing in source` after the restore.
 - **Mismatched.** A manifest taken from another source, or with another export, is an error (`manifest_source_mismatch`, `export_mismatch`). An object whose restored bytes differ is reported `bytes differ`.
-- **Not observed.** An observation of the destination that the operator did not make, or cannot read, is `unknown_target_state`. A missing input file is exit 2.
+- **Not observed.** An observation of the destination that the operator did not make, or cannot read, is `unknown_target_state`. A missing intent, manifest or export file is exit 2; a missing target-state file is `unknown_target_state` (exit 3).
 
 ## 4. Restore, verify, reopen
 
@@ -222,7 +248,13 @@ landed).
    matches.
 4. Leave the abandoned destination for the owner to discard.
 
-The local `--interrupt-after-d1` record shows exactly this sequence.
+The journal only says `started` or `finished`; it does not record which step
+was reached. The operator's record names the last step that printed `ok` (for
+example `last acknowledged step: Restore D1`). That is for the record only:
+whatever the step, the destination is not resumed.
+
+The local `--interrupt-after-d1` record shows exactly this sequence, including
+an `Interrupted` line naming the last acknowledged step.
 
 ## 6. Evidence per required drill
 
@@ -236,7 +268,7 @@ object keys, emails or the account id.
 | Stale scene revision | `<date>-staging-stale-revision.json` | `POST /api/scenes/:id/ops` with an old `baseRevision` answers 409; the accepted document is unchanged on reopen | `scenes.test.ts` ("rejects stale edits"), `scene-recovery.test.ts` |
 | Duplicate queue delivery | `<date>-staging-duplicate-delivery.json` | With the provider mocked or disabled, one job redelivered gives one provider start (one task id), not two | `duplicate-delivery.test.ts`, `provider-enqueue.test.ts` |
 | Restore and reopen | `<date>-staging-restore.json`, plus the resource map | Steps 1–4: preflight result, manifest identity (shared key once, with two owners), status, reopen with every asset's SHA-256, repeat refused | `2026-12-10-s01-rehearsal-combined.json`, `-complete.json`, `-skipr2.json` |
-| Resume after interruption | `<date>-staging-resume.json` (if exercised) | `interrupted_run` on the first destination, a pass on the new one, then a `complete` restore | `2026-12-10-s01-rehearsal-interruptafterd1.json` |
+| Resume after interruption | `<date>-staging-resume.json` (if exercised) | `interrupted_run` on the first destination, a pass on the new one, then a `complete` restore | `2026-12-10-s01-rehearsal-interruptafterd1.json` (one interruption; a second interruption of the resumed restore is not rehearsed) |
 
 Recovery stays uncertified until the owner has reviewed the restore record.
 D1 plus R2 does not restore Durable Object storage or provider-side tasks (see
@@ -252,6 +284,14 @@ This is not a staging restore. The drill writes its real known-scene backup:
 
 Step 3's command is then run **verbatim**, with only those local paths and
 labels substituted:
+
+| Step 3 flag | Kept file (`--keep-backup <dir>`) |
+| --- | --- |
+| `--source-intent`, `--target-intent` | `source-intent.json`, `target-intent.json` |
+| `--source-environment`, `--target-environment` | the two labels in `labels.json` |
+| `--manifest`, `--export` | `manifest.json`, `d1.sql` |
+| `--target-state` | `target-state.before.json` (empty destination) or `target-state.after.json` (after the restore) |
+| `--journal` | `restore-journal.json` (the staging run names it `restore-journal.<restore D1 uuid>.json`) |
 
 ```bash
 node --import tsx scripts/drills/restore-local.ts --with-faults --keep-backup <scratch dir> --record <scratch dir>/record.json

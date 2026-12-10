@@ -1,3 +1,4 @@
 # Official Blender build as a Python module (Blender Foundation), for the
-# receiving-blender CI job (#148): glTF and USD importers.
+# receiving-blender CI job (#148): glTF and USD importers. CI installs the
+# hash-locked tree in requirements.lock; regenerate it with the command there.
 bpy==5.3.1
