@@ -6,7 +6,7 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 
 | Source | Test |
 | --- | --- |
-| Three-room frozen take, as of main `1d0bc38` | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
+| Three-room frozen take, as of main `d247be1` (with #307) | `worker/test/experience-installer-rooms.test.ts` (#298): all three tests, including archive, file-link and readiness egress |
 | Power point stored as installation + notes | `worker/test/experience-power-point.test.ts` (#293, merged) |
 | World placement | `worker/test/world-export-placement.test.ts` (#268, merged), probed with scale 1.7, ground −0.42 m and yaw 30° |
 
@@ -16,9 +16,9 @@ The fixtures are synthetic. No provider, device, receiving app or site survey wa
 | --- | --- | --- |
 | §1 Schedule `Y (m)` | **B.** Append `Bottom (m)` (= Y − height/2) as the last column of both the graphics and the Power/AV schedule. Earlier columns keep their positions; packages already written are unchanged. | This PR (#298) |
 | §2 Power point | **(i)** Keep installation + notes. No schema change. | Nothing to change (#293) |
-| §3 World placement | **C.** One readiness assumption names each world exported unplaced, with the values not applied. No file-format change. | Separate PR |
+| §3 World placement | **C.** One readiness assumption names each world exported unplaced, with the values not applied. No file-format change. | #317 |
 | Installer sheet disclosure | **(a)** Take number + Stop ID only, as today. | Nothing to change |
-| Expired per-file link | Keep the 404 (with the message from #307). | Nothing to change |
+| Expired per-file link | Keep the 404 (with the message from #307, now on main). | Nothing to change |
 | Per-file download names | Keep bare file names. | Nothing to change |
 | Failed file writes | Keep re-export; no automatic retry of a writer failure. | Nothing to change |
 
@@ -89,7 +89,7 @@ With placement set to scale 1.7, ground −0.42 m and yaw 30°, the previs packa
 | B. A USD `Xform` that references the plate | Changes `scene.usda`. Needs a receiver round trip (Blender, #148), which the owner approves. | A usd-core readback of the transform, plus a dated receiver record. |
 | **C. Say "not placed" in readiness — chosen** | Add one readiness assumption string. Revert by deleting it. | The readiness test shows the assumption whenever a world has a non-identity placement. |
 
-What already exists for each option, on main `1d0bc38`:
+What already exists for each option, on main `d247be1` (unchanged since `1d0bc38` for these files):
 
 - **One source for the transform.** `worldFrame()` (`shared/world.ts`) turns the stored params into scale, ground offset, flipX (π when `flipY`) and yaw in radians. Any option can write that one result, so the exported values can't drift from what Studio shows.
 - **A. Sidecar.** The previs pack has no JSON manifest to extend: it is USD layers, PDFs and the copied plate (`copies("world-splat", ["previs"])`). A sidecar would be the first JSON file in that pack. `engine/manifest.json` is the only JSON manifest, but it belongs to the engine pack, which never contains the plate. It also lists only `drawnObjects`, and those exclude `world`.
