@@ -133,5 +133,6 @@ Do not keep Drive file ids, tokens or file names from a real account.
 
 **Local proof:** `worker/test/drive-draft-integration.test.ts`, which uses fake Picker and Drive with synthetic bytes, real Files storage and the real draft route.
 
-**Still the owner's decision:** replace versus append when a Drive file
-changes ([drive-import.md](drive-import.md)). Today the reference is appended.
+**Decided (10 December 2026):** when a Drive file changes, keep both references
+(append), as today ([drive-import.md](drive-import.md)). Drive token storage stays
+open until the Google project exists.
