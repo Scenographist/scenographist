@@ -313,3 +313,29 @@ test('after a discard and a fresh draft, a stale tab cannot erase an acknowledge
   expect(await load(tabA, second)).toMatchObject({ projectId: second, version: 1, brief: 'Second project only' });
   expect(await load(tabB, first)).toMatchObject({ projectId: first, version: 4, brief: 'Fresh after discard' });
 });
+
+// #134: the designer switches project while a save to the first project is
+// still in flight. The second project never reads the first one's text, and
+// the held save lands only in its own project.
+test('a save in flight for one project never shows in a project switched to meanwhile', async ({ context }) => {
+  await fixtureOwner(context, 'brief-draft-switch-inflight');
+  const first = await newProject(context, 'In-flight first');
+  const second = await newProject(context, 'In-flight second');
+  const page = await openClient(context);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(new RegExp(`/api/projects/${first}/brief-draft$`), async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    await held; await route.continue();
+  }, { times: 1 });
+  const content = (brief: string) => ({ brief, discipline: 'stage', references: [], fields: { audience: 'Synthetic audience' }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  const pending = save(page, first, 0, content('First project, in flight'));
+  // Switched to the second project while the first save is held.
+  expect(await load(page, second)).toBeNull();
+  expect(await save(page, second, 0, content('Second project'))).toMatchObject({ kind: 'saved', draft: { projectId: second, version: 1, brief: 'Second project' } });
+  expect(await load(page, first)).toBeNull(); // nothing landed yet
+  release();
+  expect(await pending).toMatchObject({ kind: 'saved', draft: { projectId: first, version: 1, brief: 'First project, in flight' } });
+  expect(await load(page, second)).toMatchObject({ projectId: second, version: 1, brief: 'Second project', fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  expect(await load(page, first)).toMatchObject({ projectId: first, version: 1, brief: 'First project, in flight', fields: { audience: 'Synthetic audience' } });
+});

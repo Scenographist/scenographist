@@ -17,6 +17,13 @@ content-free marker (`discarded: true`, the next version, no brief, fields or
 references). Reads treat the marker as no draft (404), and deleting the project
 removes it too.
 
+**Compatibility.** No migration. This Worker reads drafts stored before the
+marker existed: they have no `base`, so a lost acknowledgement replays by the
+older rule (`version` is `baseVersion + 1`), and a discard or re-create
+continues their version count. Rolling the Worker back past this change is not
+safe once a draft has been discarded: the older Worker would read the marker as
+a draft with an empty brief at the marker's version. Roll forward instead.
+
 ## Routes
 
 All three routes check project ownership first. Another user's project answers
