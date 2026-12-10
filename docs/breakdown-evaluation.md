@@ -363,7 +363,7 @@ run() { # label, case file, case id: one create request, so one model call
   CODE=$(curl -sS -o "$WORK/created.json" -w '%{http_code}' -b "$WORK/jar" \
     -H 'Content-Type: application/json' --data @"$WORK/body.json" "$ORIGIN/api/breakdowns")
   ID=$(jq -r '.id // .details.breakdownId // empty' "$WORK/created.json")
-  if [ -z "$ID" ]; then jq -c --arg l "$1" --arg c "$CODE" '{step:$l,http:($c|tonumber),creates:1,error}' "$WORK/created.json" | tee -a "$OUT"; return; fi
+  if [ -z "$ID" ]; then jq -c --arg l "$1" --arg c "$CODE" '{step:$l,http:($c|tonumber),creates:1,error,reason:.details.reason}' "$WORK/created.json" | tee -a "$OUT"; return; fi
   curl -fsS -b "$WORK/jar" "$ORIGIN/api/breakdowns/$ID" | jq -c --arg l "$1" --arg c "$CODE" '{
     step:$l, http:($c|tonumber), creates:1, id, status, modelId, durationMs, error, quotedCredits,
     rows:(.rows|length),
@@ -383,7 +383,8 @@ Attach the `.jsonl` file to #6. The expected outcomes:
 |---|---|---|
 | gates | the intent is `preview`, preflight `ok` with `breakdown`, smoke passes | any gate fails: the block stops with "Stopped before any model call", and no log line, sign-in or quote |
 | `health` | `origin` is the intent's `publicOrigin`; `environment` is `production`, which the preview sets by design | `origin` differs from the intent: discard the log |
-| `quote` | `state:"known"`, `credits:1` before any create | not known: stop; the sheet would not start either |
+| `quote` | `state:"known"`, `credits:1` and `model` is the configured `@cf/meta/llama-3.1-8b-instruct`, before any create. The credit amount stays provisional while the `workersai` register row is unconfirmed (`worker/services/pricing.ts`) | not known, or another model: stop; the sheet would not start either |
+| a run with `reason:"binding_missing"` | never accepted | the preview has no AI binding: the gate result above, not a model answer |
 | `structured` (`theatre`: two platforms and four chorus markers, explicit metres) | `http:201`, `status:"draft"`, `rowsValid:true`, `error:null`; or `http:502`/`503` with `status:"failed"` and a named `error` | `http:201` with `rowsValid:false`, or a `draft` with `error` set |
 | `refusal` (`venue-no-place-or-objects`: no place, objects or sizes) | `http:422` `"Brief is missing: …"`, or `502`/`503`, with `status:"failed"` | a `draft` with `rowsValid:false` |
 
@@ -400,7 +401,8 @@ recorded runs store the configured id too.
 |---|---|---|
 | Where | `npm run test:worker` and the e2e Worker, which has no AI binding. The test setup rejects accidental AI calls | The intent's `publicOrigin`, after the three gates pass. `health.environment` reads `production` there and does not identify it |
 | Response source | Recordings whose `responseOrigin` says "not a live model result" | The deployed binding's model |
-| Without a binding | Local `POST /api/breakdowns` → `503` "Breakdown model is unavailable", `status:"failed"` | Same answer means the preview has no usable binding. That is a gate result, not a pass |
+| Without a binding | Local `POST /api/breakdowns` → `503` with `details.reason:"binding_missing"`, and no run is stored or quoted | The preflight gate stops before this. If it is reached anyway, the preview has no binding: a gate result, not a pass |
+| Binding present, provider error (quota, disabled model) | Not reachable offline; the injected-model tests record it | `503` "Breakdown model is unavailable; retry the brief", `status:"failed"`, one quote: not a pass, retry later |
 | `durationMs` | Milliseconds | Typically seconds; supporting evidence only |
 
 **Dry run (no model call), 2026-12-10.** The block was run twice against the local
@@ -413,7 +415,7 @@ e2e Worker (`SCENOGRAPHIST_E2E_PORT=4290 node scripts/e2e-server.mjs`, no AI bin
 2. **Gates stubbed, to exercise the steps after them.** Only the preflight line was replaced with `true`, and the smoke's expected environment was set to `development`. Results:
    - `health`: `origin` is the intent's origin, `environment:"development"`;
    - `quote`: `known`, 1 credit, the configured model;
-   - both runs: `http:503`, `creates:1`, `status:"failed"`, the configured `modelId`, a recorded `durationMs`, `error:"Breakdown model is unavailable; retry the brief"`, `rows:0`.
+   - both runs: `http:503`, `creates:1`, `error:"Brief breakdown is not configured on this deployment; no run was started"`, `reason:"binding_missing"`. No run was stored or quoted (`worker/test/breakdown-binding.test.ts`).
 
    The log held only those fields; neither the password nor the session cookie appeared in it.
 
@@ -463,7 +465,11 @@ Each row cites tests on main at `1d0bc38`. One exception: the header entry's Bac
 The probe was not committed. The cases above already cover these boundaries.
 
 **Owner gates, outside software.**
-1. The paid preview check: two model calls, run only after the gates above pass.
+1. The paid preview check: two model calls, run only after the gates above pass. Gate 2 cannot pass until the owner:
+   - confirms the `workersai` register row in `docs/providers.md` and `worker/services/providers.ts`. Cloudflare's Workers AI service terms are still unread there, and `docs/deployment.md` still lists the configured Llama 3.1 8B id's availability as unresolved;
+   - approves an AI binding for the preview.
+
+   Until the row is confirmed, the 1-credit breakdown quote is provisional (`worker/services/pricing.ts`). A preview without the binding now refuses breakdowns up front, with `binding_missing`, instead of storing failed runs.
 2. The Workers AI model and the deployed AI binding.
 3. Whether a confirmed breakdown whose scene was deleted should ever be rebuilt (today: 409, no rebuild).
 4. Repeated-source attribution UX.
