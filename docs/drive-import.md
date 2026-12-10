@@ -94,7 +94,7 @@ interface ProjectFileSink {
   - the same revision after a failed refresh: the retry and an overlapping refresh apply once (receipts: applied, refused, applied, unchanged), one file;
   - a grant revoked mid-refresh: the download fails, `source_unavailable`, nothing stored, last success unchanged; the next refresh is `connection_revoked` with no Drive call.
 
-**Owner decision (replacement semantics):** when a venue file changes in Drive, should the draft's reference to the earlier file be replaced by the new one, kept alongside it (today's behaviour), or should the user choose? The import records which Drive file each Files id came from only in its receipts, so a replace needs that link to be kept with the draft or the receipt store.
+**Owner decision (replacement semantics):** when a venue file changes in Drive, should the draft's reference to the earlier file be replaced by the new one, kept alongside it (today's behaviour), or should the user choose? That link is not stored today: a receipt carries the Drive file id and version but no Files id (the connect contract has no field for it), and `projectFileSink` does not keep the source with the file. For a binary file the Files id equals Drive's `sha256Checksum`, which is read at import time but not kept; an exported Doc or Sheet has no checksum at all. A replace therefore needs the Drive file → Files id link to be stored with the draft, the receipt store or the file.
 
 `client/src/lib/drive-draft.test.ts` covers the uncertain retry, a new draft, a full draft, repeated conflicts and refusals.
 

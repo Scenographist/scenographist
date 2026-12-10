@@ -176,6 +176,28 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(lastImport([r.receipt], fixture.files.selected.id)).toBeNull();
   });
 
+  it("a Google Doc export that failed is retried at the same version: applied once, then unchanged with no second export", async () => {
+    const drive = fakeDrive(folder()), { sink, attached } = fakeSink();
+    const id = fixture.files.selected.id;
+    const exportFile = drive.client.exportFile;
+    drive.client.exportFile = async () => { throw new Error("500 internalError"); };
+    const failed = await run(drive, sink, id);
+    if (!failed.ok) throw new Error(failed.error);
+    expect(failed.receipt).toMatchObject({ status: "refused", error: "source_unavailable", source: { versionId: "v:41" } });
+    drive.client.exportFile = exportFile;
+    const retry = await run(drive, sink, id, [failed.receipt]);
+    if (!retry.ok) throw new Error(retry.error);
+    expect(retry.receipt).toMatchObject({ status: "applied", source: { versionId: "v:41" } });
+    expect(retry.reference?.kind).toBe("file");
+    expect(attached).toHaveLength(1);
+    expect(attached[0].mimeType).toBe("application/pdf");
+    expect(lastImport([failed.receipt, retry.receipt], id)).toMatchObject({ versionId: "v:41", importedAt: retry.receipt.at });
+    // An export has no checksum: the re-pick is unchanged with no reference, and nothing is exported again.
+    const again = await run(drive, sink, id, [failed.receipt, retry.receipt]);
+    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "unchanged" } });
+    expect(attached).toHaveLength(1);
+  });
+
   it("uses a binary file's head revision as its version, and refuses unsupported or oversized files", async () => {
     const pdf: Stored = { id: fixture.files.selected.id, name: "Hall B plan.pdf", mimeType: "application/pdf", version: "3", headRevisionId: "0Bsynthetic", modifiedTime: "2026-12-08T10:00:00.000Z", size: "12", content: "%PDF-synthetic" };
     const { sink } = fakeSink();
