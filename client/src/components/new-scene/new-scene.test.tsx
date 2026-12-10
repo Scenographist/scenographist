@@ -209,6 +209,44 @@ it("opens a fresh supplied brief while discarding the previous flow's delayed UI
 });
 
 
+it("records a create that lands after the sheet moved on, so its project restores it without a second call (#6)", async () => {
+  const held: Record<string, (r: Response) => void> = {};
+  const draft = (projectId: string) => ({ ...failed, id: `run-${projectId}`, projectId, status: "draft", rows: [{ element: `Row of ${projectId}`, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] });
+  const creates: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST") {
+      const { projectId } = JSON.parse(init.body as string);
+      creates.push(projectId);
+      return new Promise<Response>((resolve) => { held[projectId] = resolve; });
+    }
+    const run = /\/api\/breakdowns\/run-(.+)$/.exec(url);
+    if (run) return Response.json(draft(run[1]));
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  // A create for "late-run" is pending when the designer opens New scene again elsewhere.
+  act(() => openNewScene({ projectId: "late-run", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(creates).toEqual(["late-run"]));
+  act(() => openNewScene({ projectId: "elsewhere" }));
+  await act(async () => { held["late-run"](Response.json(draft("late-run"))); });
+  await waitFor(() => expect(sessionStorage.getItem("breakdown-draft:late-run")).toBe("run-late-run"));
+  // Choosing that project restores the run; no second create.
+  act(() => openNewScene({ projectId: "late-run" }));
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Row of late-run");
+  expect(creates).toEqual(["late-run"]);
+
+  // A stale create never replaces a run a newer flow already recorded.
+  act(() => openNewScene({ projectId: "kept-run", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(creates).toEqual(["late-run", "kept-run"]));
+  act(() => openNewScene({ projectId: "elsewhere" }));
+  sessionStorage.setItem("breakdown-draft:kept-run", "run-newer");
+  await act(async () => { held["kept-run"](Response.json(draft("kept-run"))); });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(sessionStorage.getItem("breakdown-draft:kept-run")).toBe("run-newer");
+});
+
 it("restores the latest failed run after closing and reopening the sheet", async () => {
   let reads = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -397,6 +435,35 @@ it("adds and deletes breakdown rows through the saved draft and numbers every so
   await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Platforms"]));
   await waitFor(() => expect(screen.queryByLabelText("Element 2")).toBeNull());
   expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", true);
+});
+
+it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Draft blockout (#6)", async () => {
+  const draft = { ...failed, id: "deleted-scene-fixture", status: "draft", discipline: "film", rows: [draftRow("Flats")] };
+  const refusal = "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.";
+  const confirms: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url.endsWith("/confirm")) {
+      confirms.push(url);
+      return Response.json({ error: refusal, correlationId: "synthetic-correlation" }, { status: 409 });
+    }
+    if (init?.method === "PATCH") return Response.json(draft);
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "deleted-scene-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
+  const button = await screen.findByRole("button", { name: /Draft blockout/ });
+  button.focus();
+  fireEvent.click(button);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(refusal);
+  expect(alert.textContent).not.toMatch(/409|correlationId|\{/);
+  expect(confirms).toHaveLength(1); // one confirm; nothing rebuilds
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole("button", { name: "Back to breakdown" })).toBeTruthy();
 });
 
 it("summarises unit types, discipline, dimensions and the header on Confirm", async () => {
