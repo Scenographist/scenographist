@@ -311,7 +311,7 @@ It never retries, changes the model or binding, or touches production.
 
 Every field it records already exists on each run:
 - **`modelId`** is set when the run is claimed;
-- **`durationMs`** is set on success and on failure. It is the wall time of the whole run, including validation, not provider latency alone;
+- **`durationMs`** is set on success and on failure. It is Worker wall time for the run. It starts just before the run is claimed (`runBreakdown`) and stops at the final `draft`/`failed` write. It therefore includes the claim write, reference re-validation, any vision image reads, the provider call and output validation. It is neither provider latency alone nor the end-to-end request: authentication, the `working` insert and the HTTP response are outside it;
 - **`status` and `error`** give the outcome: `draft`, or `failed` with the named reason.
 
 The provider call count is not exposed by the API. The recipe records the
@@ -377,7 +377,28 @@ run refusal evals/breakdown/compatibility.json venue-no-place-or-objects
 rm -rf "$WORK" )
 ```
 
-Attach the `.jsonl` file to #6. The expected outcomes:
+Attach the `.jsonl` file to #6.
+
+**Record before the owner approves the spend.** The live run is the only paid step, so the owner first records, on #6:
+- the reviewed intent (`target`, `publicOrigin`);
+- the preflight JSON with `ok:true` for `breakdown`;
+- the confirmed `workersai` register row and the approved binding;
+- the approved model id and the approved quote (1 credit per create, 2 creates);
+- the account used.
+
+**Minimum sanitized evidence.** The log keeps only these fields:
+
+| Field | Why it is needed | Never recorded |
+|---|---|---|
+| `health.origin`, `environment`, `timestamp` | ties the log to the intent's origin and a time | hostnames other than the intent's origin |
+| `quote.state`, `credits`, `unit`, `model` | the price and model shown before any call | prices from anywhere but the quote |
+| per run: `http`, `creates`, `id`, `status`, `error`, `reason` | the outcome and that one create was sent | request bodies, brief text |
+| per run: `modelId`, `durationMs`, `quotedCredits` | which model ran, Worker run time, the stored quote | provider request ids, tokens |
+| per run: `rows`, `rowsValid` | the count and the schema verdict | row contents, source phrases |
+
+Email, password and the session cookie stay in the shell and the temporary jar, which is deleted.
+
+The expected outcomes:
 
 | Step | Accepted (meets the criterion) | Fails the criterion |
 |---|---|---|
@@ -390,7 +411,16 @@ Attach the `.jsonl` file to #6. The expected outcomes:
 
 For both runs, `modelId` is the configured model and `durationMs` is a positive
 integer. A `draft` for the refusal case with `rowsValid:true` meets the criterion
-but is a quality finding to record, not a pass of the refusal path. The structured case
+but is a quality finding to record, not a pass of the refusal path.
+**What `rowsValid:true` proves:** every row has the #6 shape:
+- an element;
+- a type from the four;
+- quantity ≥ 1;
+- positive metric sizes;
+- a material string;
+- a verified source phrase, or the assumed tag.
+
+It does not prove that sizes, quantities or materials are right for the brief. That is the label comparison in `breakdown-oracle.test.ts` and the offline recordings, and it is not part of this check. The structured case
 also has an authored label: six objects. A different count is a quality
 observation, not a schema failure.
 

@@ -18,3 +18,9 @@ declare module "*.csv?raw" {
   const text: string;
   export default text;
 }
+
+// Documentation read as text, to keep a documented procedure and its test in step.
+declare module "*.md?raw" {
+  const text: string;
+  export default text;
+}
