@@ -19,6 +19,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { useSubmissionKey } from "@/components/review/submission-key";
 import {
   Viewport,
   type CameraPose,
@@ -371,11 +372,16 @@ function ReviewView({
   ];
 
   const needName = !name.trim();
-  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }) {
+  async function post(path: string, body?: unknown, thread?: { threadId: string; kind: "reply" | "resolve" | "reopen" | "pin" }, key?: string) {
     setError("");
     setFailedWrite(null);
     try {
-      return await call(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+      return await call(path, {
+        method: "POST",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        // #138: names this submission, so a Retry replays instead of duplicating.
+        headers: key ? { "Idempotency-Key": key } : undefined,
+      });
     } catch (e) {
       const message = (e as Failure).message;
       if ((e as Failure).status === 410) onRefused(e as Failure);
@@ -481,11 +487,12 @@ function ReviewView({
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
           onCancel={closeDraft}
-          onSubmit={async (body) => {
+          onSubmit={async (body, key) => {
             const res = await post(
               "/comments",
               { authorName: name.trim(), body, objectId: draft.objectId, anchor: draft.anchor },
               { threadId: "draft", kind: "pin" },
+              key,
             );
             setThreads(res.threads);
             closeDraft();
@@ -504,8 +511,8 @@ function ReviewView({
           selectedId={sourceJourney}
           onSelect={selectJourney}
           disabled={needName}
-          onPost={async (stopId, body) =>
-            setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" })).threads)
+          onPost={async (stopId, body, key) =>
+            setThreads((await post("/comments", { authorName: name.trim(), body, stopId }, { threadId: "draft", kind: "pin" }, key)).threads)
           }
         />
       )}
@@ -556,8 +563,8 @@ function ReviewView({
                 pin={t.pinNumber}
                 disabled={needName}
                 failed={failed?.kind === "reply"}
-                onReply={async (body) =>
-                  setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" })).threads)
+                onReply={async (body, key) =>
+                  setThreads((await post("/comments", { authorName: name.trim(), body, parentId: t.id }, { threadId: t.id, kind: "reply" }, key)).threads)
                 }
                 onResolve={async () => setThreads((await post(`/comments/${t.id}/resolve`, undefined, { threadId: t.id, kind: "resolve" })).threads)}
               />
@@ -703,12 +710,13 @@ function PinDraft({
   objectName: string;
   provenance?: "exact" | "visual only";
   disabled: boolean;
-  onSubmit: (body: string) => Promise<void>;
+  onSubmit: (body: string, key: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
+  const submission = useSubmissionKey();
   return (
     <form
       className="rounded border border-amber-500 p-2 space-y-2"
@@ -716,14 +724,15 @@ function PinDraft({
         e.preventDefault();
         setWorking(true);
         // The parent shows the error; the text stays for a retry.
-        setFailed(await onSubmit(body.trim()).then(() => false, () => true));
+        const text = body.trim();
+        setFailed(await onSubmit(text, submission.keyFor(text)).then(() => (submission.release(), false), () => true));
         setWorking(false);
       }}
     >
       <p className="text-sm flex items-center gap-2">
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
-      <Textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} aria-label="Comment on pinned object" placeholder="What should change?" />
+      <Textarea autoFocus value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled || !body.trim() || working}>
@@ -747,11 +756,12 @@ function ReplyBox({
   pin: number | null;
   disabled: boolean;
   failed: boolean;
-  onReply: (body: string) => Promise<void>;
+  onReply: (body: string, key: string) => Promise<void>;
   onResolve: () => Promise<void>;
 }) {
   const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
+  const submission = useSubmissionKey();
   return (
     <form
       aria-busy={working}
@@ -760,12 +770,13 @@ function ReplyBox({
         e.preventDefault();
         if (working || disabled || !body.trim()) return;
         setWorking(true);
-        try { await onReply(body.trim()); setBody(""); }
+        const text = body.trim();
+        try { await onReply(text, submission.keyFor(text)); submission.release(); setBody(""); }
         catch { /* The parent shows the error; preserve the draft for retry. */ }
         finally { setWorking(false); }
       }}
     >
-      <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => setBody(e.target.value)} />
+      <Input className="h-7 text-xs" aria-label="Reply to comment" disabled={working} placeholder="Reply" value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} />
       <Button size="sm" className="h-7" disabled={disabled || working || !body.trim()}>
         {failed ? "Retry" : "Reply"}
       </Button>
