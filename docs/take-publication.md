@@ -89,6 +89,22 @@ The placements are identical: the difference is a preview colour.
   shows both the overwrite on the old code and the fix, and that the #145 seal
   over the surviving R2 bytes gives the stored digest.
 
+**Exporting the same take again gives the same publication.**
+`run_stored_publication.sh` exports take A a second time, after the live scene
+has changed and take B is frozen. That second export is a new package, but it
+has:
+- the same take id, number and revision;
+- the same four files and the same ZIP bytes;
+- the same sealed publication id and digest;
+- the same local receipt, with `target: null`.
+
+What exists today for a user:
+- **An API call only.** A take-scoped engine export is
+  `POST /api/scenes/:id/exports` with `options.takeId`. The Export dialog sends
+  no `takeId`, and the MCP server has no export or publish tool.
+- **Offline sealing.** Sealing, and the receipt above, happen offline in
+  `scripts/receiving/` (`publication-fixture.ts --stored`).
+
 **There is no publication publisher yet:**
 - no route;
 - no stored manifest or digest;
