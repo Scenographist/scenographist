@@ -11,6 +11,20 @@ against a remote account. None of these checks deploys, changes credentials or
 makes a paid call. They all run in a non-production environment the owner
 approves.
 
+## Acceptance map
+
+| Issue: criterion | Local evidence | Still needs |
+| --- | --- | --- |
+| #131: each drill has a dated record with commands and result | `evidence/recovery-drills/2026-12-09-s03-local-drills.json`, `2026-12-10-s01-*` | One staging record per drill ([handoff §6](staging-restore-handoff.md#6-evidence-per-required-drill)) |
+| #131: a duplicate delivery starts no second provider task | `worker/test/duplicate-delivery.test.ts`, `provider-enqueue.test.ts` (landed) | `<date>-staging-duplicate-delivery.json` with the provider mocked |
+| #131: the restore reopens a known scene with its assets | `2026-12-10-s01-rehearsal-*.json`, handoff dry run (#302) | `<date>-staging-restore.json` (handoff §1–4) |
+| #132: unconfigured, no checkout request is sent | `tests/e2e/billing-unavailable.spec.ts` (pointer and keyboard, #266), `billing-atomic.test.ts` (landed) | Nothing |
+| #132: a signed test-mode update changes the plan; a replay changes nothing | `worker/test/billing.test.ts` (#266, synthetic HMAC) | The test-mode run below: real test prices, `sk_test_` key and webhook secret on `preview` |
+| #146: the unselected document is not readable | `not_selected` before any Drive call: `drive-import.test.ts`, `drive-draft-integration.test.ts` (landed) | The live Picker run below (Google answers 404) |
+| #146: sign-in asks only `openid email profile` | `worker/test/google-signin-scope.test.ts` (landed) | A screenshot of the consent screen in the live run |
+
+Interrupted-attach recovery and its tests are pending in #308. They are not an acceptance criterion; they make the live run's re-pick step pass.
+
 ## #131: staging restore and the four drills
 
 **Prerequisites:**
