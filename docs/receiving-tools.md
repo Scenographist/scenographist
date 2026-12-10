@@ -38,7 +38,9 @@ and `record.json`. The artifact holds only evidence:
   commit and archive hash.
 
 The BlenderDMX clone, add-on archive and Blender user directory stay on the
-runner, because they are rebuilt from the pinned commit. The job reads the
+runner, because they are rebuilt from the pinned commit. The job checks the
+staged files against the manifest before upload, and the follow-on job
+`receiving-blender-artifact` reads the
 artifact back and checks it against the manifest:
 `python scripts/receiving/stage_evidence.py verify <unzipped artifact>`.
 
