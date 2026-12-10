@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { adminGet, formatCount, isDenied, safeText, type SectionStatus } from "./api";
 import { currentAdminError, useVerifiedAdminData } from "./verified-read";
-import { Figure, Figures, RequestFailed, SectionStatusLabel, TimeAgo, useNow } from "./parts";
+import { busy, busyClass, Figure, Figures, RequestFailed, SectionStatusLabel, TimeAgo, useNow } from "./parts";
 
 export interface RecoveryData {
   generatedAt: string;
@@ -47,11 +47,11 @@ export function RecoveryCheck({ onDenied }: { onDenied: () => void }) {
   return (
     <section aria-labelledby={headingId} className="rounded-md border bg-card p-3" data-testid="admin-recovery" data-status={status ?? "not-run"}>
       <div className="flex flex-wrap items-center gap-2">
-        <h3 id={headingId} className="mr-auto font-serif text-lg leading-tight">
+        <h3 id={headingId} tabIndex={-1} className="mr-auto font-serif text-lg leading-tight outline-none">
           Recovery check
         </h3>
         {status && <SectionStatusLabel status={status} />}
-        <Button type="button" size="sm" variant="outline" onClick={run} disabled={isFetching} data-testid="button-recovery-run">
+        <Button type="button" size="sm" variant="outline" {...busy(isFetching, run)} className={busyClass} data-testid="button-recovery-run">
           {isFetching ? "Checking…" : data ? "Check again" : "Run check"}
         </Button>
       </div>
@@ -64,7 +64,7 @@ export function RecoveryCheck({ onDenied }: { onDenied: () => void }) {
       </p>
       {error ? (
         <div className="mt-2">
-          <RequestFailed what="The recovery check" error={error} onRetry={run} retrying={isFetching} />
+          <RequestFailed what="The recovery check" error={error} onRetry={run} retrying={isFetching} focusAfter={() => document.getElementById(headingId)} />
           {data && <p className="mt-2 text-muted-foreground text-xs">Showing the last successful check.</p>}
         </div>
       ) : null}
