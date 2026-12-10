@@ -79,7 +79,7 @@ Each dated record in [§6](staging-restore-handoff.md#6-evidence-per-required-dr
 | Admin `GET /api/admin/overview`, `capabilities` section, before any event | `billing.webhook` reads `available`, with `verifiedAt: null` and listed in `unverified`. Configured is not verified ([capabilities.md](capabilities.md#configured-is-not-verified-admin-view)). |
 | In the test-mode dashboard, change the throwaway user's subscription to another plan, which sends `customer.subscription.updated` for that customer. (`stripe trigger` makes a new customer and would not touch this user.) | The webhook answers `{ "received": true }`. The user's stored plan changes once. `billing.webhook.verifiedAt` is set to that processing time. |
 | Resend the **same** event (dashboard "Resend", or `stripe events resend <evt_id>`) | The webhook answers `{ "received": true, "duplicate": true }`. The plan and its timestamp are unchanged, and `verifiedAt` does not move. |
-| Complete one test-mode checkout | `billing.checkout.verifiedAt` is set. This is the only end-to-end proof that the secret key works. |
+| Complete one test-mode checkout, started from the app's own upgrade button as the throwaway user | `billing.checkout.verifiedAt` is set, and that user's `GET /api/auth/user` `subscriptionTier` changes once the `customer.subscription.created` that follows is received. A `stripe trigger checkout.session.completed` also sets `verifiedAt` but changes no user, so it does not count. |
 
 **Evidence:** write `docs/evidence/billing/<date>-test-mode-replay.json` with:
 
