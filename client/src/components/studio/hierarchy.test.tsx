@@ -266,3 +266,16 @@ it("announces every outliner row, part rows included, by the text it shows", () 
   expect(screen.getByRole("button", { name: "Hide Front leg" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Lock Front leg" })).toBeTruthy();
 });
+
+it("separates object and state words in the DOM as well as visually", () => {
+  const jobs = [
+    job("j1", "bar", { status: "running", progress: 40 }),
+    job("j2", "table", { status: "failed", error: "Fixture failure" }),
+    job("j3", "lamp", { assetKey: "users/audit/fixture.glb" }),
+  ];
+  render(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Dress" jobs={jobs} />);
+  for (const name of ["Bar counter · generating 40%", "Table · failed", "Lamp · candidates ready"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button.textContent?.replace(/\s+/g, " ").trim()).toBe(name.replace(" · ", " "));
+  }
+});
