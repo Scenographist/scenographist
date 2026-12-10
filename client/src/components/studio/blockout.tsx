@@ -37,7 +37,7 @@ import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
 import { avOf } from '@shared/lens/experience/av-scene';
 import { JourneyRail } from '@/components/experience/journey-rail';
-import { journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone, type JourneySelection } from '@/components/experience/journey-selection';
+import { journeyLabels, journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone, type JourneySelection } from '@/components/experience/journey-selection';
 
 const toolKeys: Record<BlockoutKind, string> = {
   wall: "shift+w",
@@ -279,7 +279,7 @@ export function BlockoutWorkspace({
             <p role="status" data-testid="journey-selection" className="line-clamp-2 break-words border-b px-3 py-2 text-xs font-mono">
               {drawKind && `Drawing ${drawKind} · Escape returns to zone selection. `}
               {selectedJourney.stopId ? `Stop ${plan.routes.find(r => r.id === selectedJourney.routeId)!.stopIds.indexOf(selectedJourney.stopId) + 1} · ` : ''}
-              {selectedJourney.zoneId ? `${plan.zones.find(z => z.id === selectedJourney.zoneId)?.name} selected · dashed outline and diagonals` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : 'Plan · select a zone or a numbered stop'}
+              {selectedJourney.zoneId ? `${journeyLabels(plan).zones.get(selectedJourney.zoneId)} selected · dashed outline and diagonals` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : 'Plan · select a zone or a numbered stop'}
             </p>
             <div className="relative min-h-[300px] flex-1">
               <Viewport {...shared} view="plan" tool={drawKind || experience.drawing ? 'select' : tool} transformLocked={settings.structureLocked || experience.drawing} onPlanPoint={experience.onPlanPoint}

@@ -26,3 +26,14 @@ export function journeyZoneAt(plan: SavedExperiencePlan, point: { x: number; z: 
   const hits = plan.zones.filter(z => pointLocation(point, z.outline) !== 'outside');
   return hits.find(z => z.id === preferred)?.id ?? hits.at(-1)?.id ?? null;
 }
+/** Display labels keyed by stable ID. A zone or route whose name another one in
+ * the plan shares carries its ID, so a namesake never reads as a revisit or as
+ * the other entry in a picker (#136). Unique names are shown unchanged. */
+export function journeyLabels(plan: Pick<SavedExperiencePlan, 'zones' | 'routes'>) {
+  const label = (items: { id: string; name: string }[]) => {
+    const key = (name: string) => name.trim().toLocaleLowerCase(), count = new Map<string, number>();
+    for (const item of items) count.set(key(item.name), (count.get(key(item.name)) ?? 0) + 1);
+    return new Map(items.map(item => [item.id, count.get(key(item.name))! > 1 ? `${item.name} · ${item.id}` : item.name]));
+  };
+  return { zones: label(plan.zones), routes: label(plan.routes) };
+}
