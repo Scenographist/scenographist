@@ -53,7 +53,7 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 
 It passes when revision, title, object asset and asset bytes match **and every
 referenced object in the manifest comes back byte-identical**. The record's
-`status` tells the outcomes apart, and the exit status follows it (records written from 10 December also carry it as `exit`):
+`status` tells the outcomes apart, and the exit status follows it (records also carry it as `exit`):
 
 | `status` | Meaning | Exit |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ CLI flags were also checked against installed Wrangler 4.171.1.
 operator will see; the separate staging restore under "Exact outstanding
 dependencies" and the [staging handoff](staging-restore-handoff.md) are still owed.
 
-Records, all at commit `3e1af8739009d641230214925c263dadb01753eb`, disposable local state and synthetic data:
+Records, all at commit `f6d763c49c2642db52e544dad0f4c4788ae9820f`, disposable local state and synthetic data:
 
 | Run | Command | Status, exit | What the operator sees |
 | --- | --- | --- | --- |

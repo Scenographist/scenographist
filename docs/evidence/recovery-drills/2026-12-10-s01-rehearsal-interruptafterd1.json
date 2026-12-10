@@ -1,10 +1,11 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "3e1af8739009d641230214925c263dadb01753eb",
-  "started": "2026-12-10T00:35:01.781Z",
-  "finished": "2026-12-10T00:35:40.683Z",
+  "commit": "f6d763c49c2642db52e544dad0f4c4788ae9820f",
+  "started": "2026-12-10T00:53:43.506Z",
+  "finished": "2026-12-10T00:54:27.366Z",
   "status": "complete",
+  "exit": 0,
   "passed": true,
   "knownSceneReopened": true,
   "affected": [],
@@ -22,7 +23,7 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:bfadc0f442ab at revision 3; asset sha256:684999562ffd (70 bytes)",
+      "result": "scene sha256:2539bf2ba315 at revision 3; asset sha256:34e109c9e545 (70 bytes)",
       "ok": true
     },
     {
@@ -46,7 +47,7 @@
     {
       "step": "Journal",
       "command": "restore-journal.json in the target",
-      "result": "run sha256:22d8d9edc0e0 started",
+      "result": "run sha256:759fb3e112d3 started",
       "ok": true
     },
     {
@@ -82,7 +83,7 @@
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:bfadc0f442ab: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "result": "scene sha256:2539bf2ba315: revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
       "ok": true
     },
     {

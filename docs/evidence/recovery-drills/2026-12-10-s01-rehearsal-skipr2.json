@@ -1,16 +1,17 @@
 {
   "drill": "restore from D1 export plus R2 manifest into a separate environment",
   "environment": "local wrangler dev (disposable state directories), synthetic data",
-  "commit": "3e1af8739009d641230214925c263dadb01753eb",
-  "started": "2026-12-10T00:35:41.585Z",
-  "finished": "2026-12-10T00:36:13.443Z",
+  "commit": "f6d763c49c2642db52e544dad0f4c4788ae9820f",
+  "started": "2026-12-10T00:54:28.251Z",
+  "finished": "2026-12-10T00:55:06.472Z",
   "status": "incomplete",
+  "exit": 1,
   "passed": false,
   "knownSceneReopened": false,
   "affected": [
     {
-      "owner": "scene sha256:c1e4c57217bb object sha256:8e24dd17f440",
-      "object": "sha256:216f3dad20d0",
+      "owner": "scene sha256:c266f524fabe object sha256:8e24dd17f440",
+      "object": "sha256:65d311b637f8",
       "reason": "not restored"
     }
   ],
@@ -28,7 +29,7 @@
     {
       "step": "Seed source",
       "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
-      "result": "scene sha256:c1e4c57217bb at revision 3; asset sha256:216f3dad20d0 (70 bytes)",
+      "result": "scene sha256:c266f524fabe at revision 3; asset sha256:65d311b637f8 (70 bytes)",
       "ok": true
     },
     {
@@ -64,13 +65,13 @@
     {
       "step": "Verify restored objects",
       "command": "wrangler r2 object get scenographist-assets/<key> --local --persist-to <restored> (every manifest entry)",
-      "result": "scene sha256:c1e4c57217bb object sha256:8e24dd17f440 not restored",
+      "result": "scene sha256:c266f524fabe object sha256:8e24dd17f440 not restored",
       "ok": false
     },
     {
       "step": "Reopen in restored environment",
       "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
-      "result": "scene sha256:c1e4c57217bb: revision matches, title matches, object asset matches, asset bytes differ (HTTP 404)",
+      "result": "scene sha256:c266f524fabe: revision matches, title matches, object asset matches, asset bytes differ (HTTP 404)",
       "ok": false
     },
     {
