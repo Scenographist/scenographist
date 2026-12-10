@@ -263,3 +263,42 @@ it('blocks throw after the lens binding is removed and needs a fresh ratio when 
     }
   } finally { setDisplayUnits('metric'); }
 });
+it('recomputes with a changed screen and kept lens ratio, blocks on missing width, drops stale results on invalid input and keeps AV zone on a viewer swap after a zone switch (#135, #136)', async () => {
+  const { selectJourneyStop } = await import('./journey-selection');
+  const seed = avScene();
+  seed.objects.push({ ...seed.objects[0], id: 'screen-2', name: 'Second screen', position: { x: 0, y: 2, z: -1 }, size: { width: 3, depth: .1, height: 1.7 } });
+  seed.settings['lens-experience'] = savedPreset(seed);
+  seed.settings = applyOps(seed, [avOp(avSetup(seed))]).settings;
+  const plan = savedPreset(seed), row = (id: string) => screen.getByTestId(`av-${id}`).textContent!;
+  const view = (stopId: string) => <AvInspector scene={seed} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} journey={selectJourneyStop(plan, stopId)} onJourneyZone={vi.fn()} />;
+  const { rerender } = render(view('stop-arrival'));
+  fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  // 41. Another screen, same lens: throw follows the new width (3 m × 1.5–2), the lens ratio keeps its evidence,
+  // and the fit is re-evaluated against the new screen plane (8 m / 3 m = 2.667 > 2).
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen-2' } });
+  expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · assumed4.500 m');
+  expect(row('throwDistanceMaxM')).toContain('· assumed6.000 m');
+  expect((screen.getByLabelText('Lens throw ratio evidence') as HTMLSelectElement).value).toBe('measured');
+  expect(row('lensWithinThrowRange')).toMatch(/^Lens within throw range · assumedNo yes\/no/);
+  // 44. Measured → missing width: unbinding the screen blocks every screen-dependent result by name.
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: '' } });
+  expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Screen width');
+  expect(row('viewerDistanceM')).toContain('Blocked: missing Screen width, Screen height, Screen placement');
+  expect(screen.getByRole('list', { name: 'Unresolved AV questions' }).textContent).toContain('Screen width (m) is missing');
+  // 45. Invalid input removes every computed value rather than showing the last valid one.
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
+  expect(row('throwDistanceMinM')).toContain('6.000 m');
+  fireEvent.change(screen.getByLabelText('Lens minimum ratio'), { target: { value: '3' } });
+  expect(screen.queryByTestId('av-throwDistanceMinM')).toBeNull();
+  expect(screen.queryByRole('group', { name: /AV plan/ })).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('valid ratio range');
+  fireEvent.click(screen.getByRole('button', { name: 'Discard AV changes' }));
+  // 42. Switching the journey to another zone, then swapping the viewer: viewing results follow the new
+  // viewer (√(3² + 7²) = 7.616 m), and the AV evidence stays with its own zone association.
+  rerender(view('stop-immersive'));
+  expect(screen.getByRole('region', { name: 'Journey AV context' }).textContent).toContain('Selected journey zone: Immersive room / Exit · Stop 2.');
+  fireEvent.change(screen.getByLabelText('Viewer eye object'), { target: { value: 'unknown-lens' } });
+  expect(row('viewerDistanceM')).toContain('· assumed7.616 m');
+  expect((screen.getByLabelText('AV zone') as HTMLSelectElement).value).toBe('');
+  expect(screen.getByRole('region', { name: 'Journey AV context' }).textContent).toContain('Selecting a stop does not reassign or save AV evidence.');
+});
