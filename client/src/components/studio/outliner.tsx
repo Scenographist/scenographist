@@ -9,8 +9,16 @@ import { PartList, partParams } from "./part-view";
 import { SplitParts } from "./split-parts";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 
-/** A part row shows its part name, every other row the object name. */
-const displayName = (o: SceneObject) => (o.kind === "part" ? partParams(o).name : o.name);
+/**
+ * A part row shows its part name, every other row the object name. A name the
+ * scene accepts can still be blank (for example a space typed in the
+ * Inspector), which would leave the row and its Hide/Lock buttons without an
+ * accessible name, so a blank name reads as "Unnamed <kind>" (#137).
+ */
+const displayName = (o: SceneObject) => {
+  const name = o.kind === "part" ? partParams(o).name : o.name;
+  return typeof name === "string" && name.trim() ? name : `Unnamed ${o.kind}`;
+};
 export function Outliner({
   scene,
   selected,
