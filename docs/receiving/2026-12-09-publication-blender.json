@@ -1,0 +1,243 @@
+{
+ "date": "2026-12-09",
+ "issue": "#148 receiver evidence for the #145 publication drop; not #145 acceptance",
+ "receiver": {
+  "tool": "Blender",
+  "version": "5.3.1",
+  "build": "6dba84d904e6",
+  "importer": "import_scene.gltf, default options",
+  "units": {
+   "system": "METRIC",
+   "scale_length": 1.0
+  },
+  "access": "local file import only"
+ },
+ "tolerances": {
+  "location_m": 0.001,
+  "angle_deg": 0.01,
+  "scale": 0.0001,
+  "linear_colour": 1e-06
+ },
+ "runs": {
+  "frozen-take (Node render, publication-fixture.ts)": {
+   "publicationId": "pub_45d40fdc8bd1cdc8387983a0",
+   "digest": "45d40fdc8bd1cdc8387983a043775b002e17742e29bfed879a80ebefe6879808",
+   "sceneGlbSha256": "861bb7b1a8949374b028b42de164908495d7257152b2783167587dd6054653cf",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "obj_chair",
+     "material": "mat_oak",
+     "faces": [
+      {
+       "materialId": "mat_oak",
+       "name": "Oak veneer",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_plinth",
+     "material": "mat_steel",
+     "faces": [
+      {
+       "materialId": "mat_steel",
+       "name": "Brushed steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_statue",
+     "material": "mat_steel",
+     "faces": [
+      {
+       "materialId": "mat_steel",
+       "name": "Brushed steel",
+       "faces": 12
+      }
+     ],
+     "proxy": true,
+     "discrepancies": []
+    }
+   ]
+  },
+  "variants (Node render, publication-fixture.ts)": {
+   "publicationId": "pub_685faaff053a82822316d874",
+   "digest": "685faaff053a82822316d87449aff1568d967b6db78e8ead2f8da48b402fac5f",
+   "sceneGlbSha256": "f28da396283abedd8ff764a94709b097e6ad860e511d6274bdc1129cb6dcc453",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "obj_chair_a",
+     "material": "mat_oak",
+     "faces": [
+      {
+       "materialId": "mat_oak",
+       "name": "Oak veneer",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_chair_b",
+     "material": "mat_steel",
+     "faces": [
+      {
+       "materialId": "mat_steel",
+       "name": "Brushed steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_panel",
+     "material": "mat_felt",
+     "faces": [
+      {
+       "materialId": "mat_felt",
+       "name": "Grey felt",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "obj_scan",
+     "material": null,
+     "faces": [
+      {
+       "materialId": null,
+       "name": "visual only",
+       "faces": 12
+      }
+     ],
+     "proxy": true,
+     "discrepancies": []
+    }
+   ]
+  },
+  "stored retrieval A (run_stored_publication.sh: workerd render, R2, GET /api/exports/:id/archive)": {
+   "publicationId": "pub_00292ca26fea1eed62630c8c",
+   "digest": "00292ca26fea1eed62630c8c54d6c5135cf2496171fbd452f195ca3a307a0ed4",
+   "sceneGlbSha256": "94fff195b000267ca7818831b667844289efd03bd44e93c44cb978da997dba51",
+   "note": "ids and hashes differ on every run (generated take and package ids); compare by object and material id",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "chair",
+     "material": "oak",
+     "faces": [
+      {
+       "materialId": "oak",
+       "name": "oak",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "panel",
+     "material": "felt",
+     "faces": [
+      {
+       "materialId": "felt",
+       "name": "felt",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "plinth",
+     "material": "steel",
+     "faces": [
+      {
+       "materialId": "steel",
+       "name": "steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    }
+   ]
+  },
+  "stored retrieval B (materials swapped, panel turned, riser added)": {
+   "publicationId": "pub_7d27a7d2a8acceeb5624c08f",
+   "digest": "7d27a7d2a8acceeb5624c08f5202c1a37982feb3e8fb65ffb66e61d9669c3667",
+   "sceneGlbSha256": "e003e23f6c9e54eb8690447a6cfaaf97168bebd6ea3f1bc359f81f231ea813e5",
+   "note": "ids and hashes differ on every run (generated take and package ids); compare by object and material id",
+   "discrepant": 0,
+   "objects": [
+    {
+     "id": "chair",
+     "material": "steel",
+     "faces": [
+      {
+       "materialId": "steel",
+       "name": "steel",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "panel",
+     "material": "felt",
+     "faces": [
+      {
+       "materialId": "felt",
+       "name": "felt",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "plinth",
+     "material": "oak",
+     "faces": [
+      {
+       "materialId": "oak",
+       "name": "oak",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    },
+    {
+     "id": "riser",
+     "material": "oak",
+     "faces": [
+      {
+       "materialId": "oak",
+       "name": "oak",
+       "faces": 12
+      }
+     ],
+     "proxy": false,
+     "discrepancies": []
+    }
+   ]
+  }
+ },
+ "negativeControls": {
+  "take A file list vs take B ZIP": "disagrees",
+  "take A manifest with take B retrieved files": "refused: does not match its listed size and SHA-256"
+ }
+}

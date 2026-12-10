@@ -28,3 +28,6 @@ sam3d-build-records/
 /deployment/*.local.json
 /deployment/*.secrets.json
 /deployment/*.sql
+
+# Stored-retrieval drop written by scripts/receiving/run_stored_publication.sh (#145/#148)
+worker/receiver/.out/

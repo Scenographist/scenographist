@@ -254,9 +254,17 @@ def returned_from_readback(path: Path) -> dict[str, dict]:
 # ------------------------------------------------------------ compare
 
 def angle_between(a, b) -> float:
+    """The angle of the relative rotation, as atan2(sin, cos).
+
+    acos of the trace alone is ill-conditioned near zero: an editor that
+    stores matrices in float32 (Blender does) leaves about 1e-7 in each entry,
+    which acos turns into about 0.02 degrees. The skew part gives the sine
+    directly, so the angle keeps the entries' precision at every size.
+    """
     rel = matmul(transpose(a), b)
-    c = max(-1.0, min(1.0, (rel[0][0] + rel[1][1] + rel[2][2] - 1) / 2))
-    return math.degrees(math.acos(c))
+    cos = (rel[0][0] + rel[1][1] + rel[2][2] - 1) / 2
+    sin = math.hypot(rel[2][1] - rel[1][2], rel[0][2] - rel[2][0], rel[1][0] - rel[0][1]) / 2
+    return math.degrees(math.atan2(sin, cos))
 
 
 def compare(expected: dict[str, dict], returned: dict[str, dict]) -> dict:
