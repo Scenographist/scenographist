@@ -8,7 +8,8 @@
  *     plinth, and a felt panel rotated about all three axes;
  *  2. freezes take A, builds its engine package (POST /api/scenes/:id/exports
  *     plus handleExportMessage, as the queue does), and reads its file list
- *     (GET /api/exports/:id) and its ZIP (GET /api/exports/:id/archive);
+ *     (GET /api/exports/:id), each file's own download link
+ *     (GET /api/exports/:id/files/<path>) and its ZIP (GET /api/exports/:id/archive);
  *  3. edits the scene (swaps the chair's and plinth's materials, turns the panel,
  *     adds a riser), freezes take B and does the same, for the negative controls;
  *  4. exports take A again, after those live edits and take B: a second package
@@ -56,11 +57,20 @@ async function packageTake(owner: TestUser, take: TakeRow) {
   expect(listed.status).toBe(200);
   const archive = await requestAs(owner, `/api/exports/${packageId}/archive`);
   expect(archive.status).toBe(200);
+  const pkg = (await listed.json()) as { files: { path: string; url: string }[] };
+  // Each file through its own download link, as the package view offers it.
+  const downloads: Record<string, string> = {};
+  for (const f of pkg.files) {
+    const res = await requestAs(owner, f.url);
+    expect(res.status).toBe(200);
+    downloads[f.path] = b64(new Uint8Array(await res.arrayBuffer()));
+  }
   return {
     packageId,
     take: { id: take.id, sceneId: take.scene_id, number: take.number, name: take.name, sceneRevision: take.scene_revision, createdAt: take.created_at },
     snapshot: JSON.parse(take.snapshot),
-    package: await listed.json(),
+    package: pkg,
+    downloads,
     archive: b64(new Uint8Array(await archive.arrayBuffer())),
   };
 }
