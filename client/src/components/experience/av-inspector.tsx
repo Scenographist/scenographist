@@ -39,12 +39,16 @@ function AvDiagram({ scene, setup, selected, onSelect, elevation }: { scene: Sce
       const object = scene.objects.find(o => o.id === setup[bindings[role]]);
       if (!object) return null;
       const [cx, cy] = project(object.position), active = selected.includes(object.id);
-      return <g key={role} role="button" tabIndex={0} aria-pressed={active} aria-label={`Select ${labels[role]} ${object.name} in ${elevation ? 'elevation' : 'plan'}`}
-        className="cursor-pointer focus-visible:outline focus-visible:outline-2" onClick={() => onSelect(object.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onSelect(object.id); } }}>
-        <circle cx={cx} cy={cy} r={active ? 8 : 6} fill="hsl(var(--background))" stroke="currentColor" strokeWidth={active ? 3 : 1} />
-        <rect x={16 + index * 100} y="0" width="96" height="24" fill="transparent" />
-        <line x1={cx} y1={cy} x2={40 + index * 100} y2="16" stroke="currentColor" opacity=".35" />
-        <text x={20 + index * 100} y="12" fill="currentColor" fontSize="10">{role}{active ? ' selected' : ''}</text>
+      // The visible role label sits outside the button: its "selected" suffix repeats aria-pressed and
+      // must not become visible text that the accessible name lacks (WCAG 2.5.3). Clicks pass through it.
+      return <g key={role}>
+        <g role="button" tabIndex={0} aria-pressed={active} aria-label={`Select ${labels[role]} ${object.name} in ${elevation ? 'elevation' : 'plan'}`}
+          className="cursor-pointer focus-visible:outline focus-visible:outline-2" onClick={() => onSelect(object.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onSelect(object.id); } }}>
+          <circle cx={cx} cy={cy} r={active ? 8 : 6} fill="hsl(var(--background))" stroke="currentColor" strokeWidth={active ? 3 : 1} />
+          <rect x={16 + index * 100} y="0" width="96" height="24" fill="transparent" />
+          <line x1={cx} y1={cy} x2={40 + index * 100} y2="16" stroke="currentColor" opacity=".35" />
+        </g>
+        <text aria-hidden="true" pointerEvents="none" x={20 + index * 100} y="12" fill="currentColor" fontSize="10">{role}{active ? ' selected' : ''}</text>
       </g>;
     })}
     <text x="20" y="145" fontSize="10" fill="currentColor">X → · {elevation ? 'Y ↑ · floor y=0' : 'Z ↓'} · m</text>

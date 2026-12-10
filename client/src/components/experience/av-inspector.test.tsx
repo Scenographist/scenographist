@@ -208,3 +208,31 @@ it('keeps measured/assumed evidence and the measured basis of imperial display w
   } finally { act(() => setDisplayUnits('metric')); }
   expect(avOf(seed)).toEqual(before);
 });
+it('places plan and elevation markers by hand-checked scale after the scene dimensions change (#135)', () => {
+  // scale = min(280 / width, 100 / depth) in plan, min(280 / width, 100 / height) in elevation;
+  // plan (160 + x·s, 70 + z·s), elevation (160 + x·s, 120 − y·s). The viewer is moved to x = 3 m.
+  const at = (bounds: Scene['bounds']) => {
+    const scene = avScene(); scene.bounds = bounds;
+    scene.objects = scene.objects.map(o => o.id === 'viewer' ? { ...o, position: { x: 3, y: 1.2, z: 6 } } : o);
+    scene.settings['lens-av'] = avSetup(scene, false);
+    return scene;
+  };
+  const marker = (view: string, role: string, name: string) => {
+    const circle = screen.getByRole('button', { name: `Select ${role} ${name} in ${view}` }).querySelector('circle')!;
+    return [Number(circle.getAttribute('cx')), Number(circle.getAttribute('cy'))];
+  };
+  const { rerender } = render(<AvInspector scene={at({ width: 20, depth: 20, height: 8 })} selected={[]} onSelect={() => {}} onEdit={() => {}} disabled={false} />);
+  fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  // 20 × 20 × 8 m: plan s = min(14, 5) = 5; elevation s = min(14, 12.5) = 12.5.
+  expect(marker('plan', 'Viewer eye', 'Fixture viewer')).toEqual([175, 100]);
+  expect(marker('plan', 'Projector lens', 'Fixture lens')).toEqual([160, 105]);
+  expect(marker('elevation', 'Viewer eye', 'Fixture viewer')).toEqual([197.5, 105]);
+  expect(marker('elevation', 'Screen', 'Fixture screen')).toEqual([160, 95]);
+  rerender(<AvInspector scene={at({ width: 40, depth: 10, height: 4 })} selected={[]} onSelect={() => {}} onEdit={() => {}} disabled={false} />);
+  // 40 × 10 × 4 m: plan s = min(7, 10) = 7; elevation s = min(7, 25) = 7.
+  expect(marker('plan', 'Viewer eye', 'Fixture viewer')).toEqual([181, 112]);
+  expect(marker('plan', 'Projector lens', 'Fixture lens')).toEqual([160, 119]);
+  const [ex, ey] = marker('elevation', 'Viewer eye', 'Fixture viewer');
+  expect(ex).toBe(181); expect(ey).toBeCloseTo(111.6, 9);
+  expect(marker('elevation', 'Screen', 'Fixture screen')).toEqual([160, 106]);
+});
