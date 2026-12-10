@@ -79,7 +79,9 @@ interface ProjectFileSink {
 - an attach interrupted after the import stored the file (the draft save never sent): the same pick is `unchanged`, returns the stored reference without a download, the attach then saves once and a third pick is `already`; `lastImport` keeps the first time;
 - an `unchanged` reference whose file is deleted before the attach: the draft route refuses it (400) and the draft stays empty, so a deleted copy is never shown `ready`; the next pick applies the same version again under the same id and the attach saves once;
 - an unrelated brief edit after an attach keeps the reference `ready`; a re-pick after it is `already` with no new version;
-- after the user discards the draft, the project file remains: a re-pick is `unchanged`, returns the reference, and the attach creates the fresh draft with it once, at whatever version the route returns (checked on main and composed with S03's #305 discard marker);
+- after the user discards the draft, the project file remains: a re-pick is `unchanged`, returns the reference, and the attach creates the fresh draft with it once, at whatever version the route returns (S03's #305 discard is on main);
+- an attach that loaded the draft before a discard and saves after it is refused on the discarded version, reloads, and creates a fresh draft holding only the reference: the discarded brief text is not revived;
+- after a delayed attach into another project is refused, returning to the first project and re-picking gives the same reference, attached once;
 - an attach of project A's file run against project B (the user navigated away) is refused (400): B's draft is not created and A's file is untouched;
 - an interrupted attach, then the file deleted: the next pick re-stores it and attaches once; a further identical pick is `unchanged` and the attach is `already` (one reference, one file);
 - the user's own uploads (an asset and a project file) stay in the draft, and an unrelated project file (a PDF rider) is untouched and never added;

@@ -48,6 +48,15 @@ export function targetStateFrom(observed: unknown, journal: RestoreJournal | nul
   return { d1Tables: count("d1Tables"), r2Objects: count("r2Objects"), journal };
 }
 
+/** JSON that is not shaped like a backup manifest is a usage error naming the flag, not a crash inside the checks. */
+export function manifestFrom(value: unknown, file: string): BackupManifest {
+  const m = value as Record<string, unknown> | null;
+  const ok = !!m && typeof m === "object" && !Array.isArray(m) && !!m.source && typeof m.source === "object" && Array.isArray(m.objects)
+    && (m.objects as unknown[]).every((o) => !!o && typeof o === "object");
+  if (!ok) throw new Error(`--manifest: ${file} is not a backup manifest (expected an object with "source" and an "objects" list).`);
+  return m as unknown as BackupManifest;
+}
+
 /** A journal file that exists but cannot be read is an unknown target state, never "no earlier run". */
 function readJournal(text: string): RestoreJournal {
   try {
@@ -68,14 +77,48 @@ export function runPreflightCli(argv: string[], read = (f: string): Buffer => re
   });
   for (const k of ["source-intent", "source-environment", "target-intent", "target-environment", "manifest", "export", "target-state"])
     if (!values[k]) throw new Error(`--${k} is required.`);
-  const json = (f: string) => JSON.parse(read(f).toString("utf8"));
-  const journal = values.journal && exists(values.journal) ? readJournal(read(values.journal).toString("utf8")) : null;
+  // A usage error names the flag and the file, so the operator knows which input to fix.
+  const bytes = (flag: string): Buffer => {
+    const file = values[flag]!;
+    try {
+      return read(file);
+    } catch {
+      throw new Error(`--${flag}: cannot read ${file} (missing or not readable).`);
+    }
+  };
+  const json = (flag: string): unknown => {
+    const text = bytes(flag).toString("utf8");
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(`--${flag}: ${values[flag]} is not JSON.`);
+    }
+  };
+  const endpoint = (side: "source" | "target") => {
+    try {
+      return endpointFromIntent(json(`${side}-intent`), values[`${side}-environment`]!);
+    } catch (error) {
+      const message = (error as Error).message;
+      throw new Error(message.startsWith("--") ? message : `--${side}-intent: ${message}`);
+    }
+  };
+  // A journal that exists but cannot be read (a directory, no permission) is unreadable, not absent.
+  const journalText = (file: string): string => {
+    try {
+      return read(file).toString("utf8");
+    } catch {
+      return "";
+    }
+  };
+  const journal = values.journal && exists(values.journal) ? readJournal(journalText(values.journal)) : null;
+  const source = endpoint("source");
+  const target = endpoint("target");
   return restorePreflight({
-    source: endpointFromIntent(json(values["source-intent"]!), values["source-environment"]!),
-    target: endpointFromIntent(json(values["target-intent"]!), values["target-environment"]!),
-    manifest: json(values.manifest!) as BackupManifest,
-    exportSha256: createHash("sha256").update(read(values.export!)).digest("hex"),
-    targetState: targetStateFrom((() => { try { return json(values["target-state"]!); } catch { return null; } })(), journal),
+    source,
+    target,
+    manifest: manifestFrom(json("manifest"), values.manifest!),
+    exportSha256: createHash("sha256").update(bytes("export")).digest("hex"),
+    targetState: targetStateFrom((() => { try { return json("target-state"); } catch { return null; } })(), journal),
   });
 }
 
