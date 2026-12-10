@@ -4,6 +4,7 @@
   "operatorRole": "owner | delegated tester (a role, never a name)",
   "build": {
     "commit": "full SHA of the tested build",
+    "ref": "main, or pull/<n> for a check that needs an unmerged pull request (one record per build)",
     "originKind": "local-adb | local-lan | local-lan-https | preview | production | local-loopback",
     "secureContext": "true or false, as the collector reported in environment.secureContext"
   },

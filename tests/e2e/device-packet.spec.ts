@@ -140,7 +140,7 @@ for (const profile of PROFILES) {
 
     const record = {
       schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop validation (S11)',
-      build: { commit: manifest.commit, originKind: 'local-loopback', secureContext: environment.secureContext },
+      build: { commit: manifest.commit, ref: process.env.DEVICE_PACKET_REF ?? 'main', originKind: 'local-loopback', secureContext: environment.secureContext },
       fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
       device: { class: profile.class, physical: false, model: `${profile.name} (Chromium emulation in a cloud container)`, os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer, viewport: environment.viewport, devicePixelRatio: environment.devicePixelRatio },
       network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
@@ -271,7 +271,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   const environment = copy2.results[2].environment as Record<string, unknown>;
   const record: Record<string, unknown> = {
     schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop rehearsal (S11)',
-    build: { commit: manifest.commit, originKind: 'local-loopback', secureContext: environment.secureContext },
+    build: { commit: manifest.commit, ref: process.env.DEVICE_PACKET_REF ?? 'main', originKind: 'local-loopback', secureContext: environment.secureContext },
     fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
     device: { class: 'desktop', physical: false, model: 'desktop-1440 (Chromium in a cloud container)', os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer },
     network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
