@@ -20,6 +20,8 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 export interface Landmark { x: number | null; y: number | null; pixels: number; centroidX: number; centroidY: number }
 export interface FrameMeta {
   kind: 'frame'; evidence: 'cpu-fixture';
+  /** What executed this frame. Only the CPU reference exists in this build (see backend.ts). */
+  backend: { kind: 'cpu-reference' };
   shotId: string; frameId: string; index: number; file: string;
   planDigest: string; take: { takeId: string; takeDigest: string }; camera: { id: string; revision: number };
   outputTick: number; projectTicks: number[]; timeSeconds: string;
@@ -76,7 +78,7 @@ export function renderFrame(take: VerifiedTake, plan: ShotPlan, index: number, e
   return {
     exr, linear: sum,
     meta: {
-      kind: 'frame', evidence: 'cpu-fixture', shotId: plan.shotId, frameId: time.frameId, index, file: frameFile(plan, index), planDigest: pd,
+      kind: 'frame', evidence: 'cpu-fixture', backend: { kind: 'cpu-reference' }, shotId: plan.shotId, frameId: time.frameId, index, file: frameFile(plan, index), planDigest: pd,
       take: { takeId: take.manifest.source.takeId, takeDigest: take.digest }, camera: { id: camera.id, revision: camera.revision },
       outputTick: time.outputTick, projectTicks: time.samples.map(s => s.projectTick), timeSeconds: time.timeSeconds, width, height,
       renderer: { ...RENDERER, engineDigest }, color: { working: COLOR_CONFIG.working, encoding: 'scene-linear half-float EXR' },

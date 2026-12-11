@@ -14,7 +14,7 @@ import type { VerifiedTake } from './take-manifest';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 export interface JournalEntry { index: number; file: string; bytes: number; sha256: string; engineDigest: string; planDigest: string }
-export interface SequenceRun { rendered: number[]; kept: number[]; repaired: number[]; interrupted: number[]; frames: FrameMeta[] }
+export interface SequenceRun { rendered: number[]; kept: number[]; repaired: number[]; interrupted: number[]; frames: FrameMeta[]; excluded: JournalEntry[] }
 
 async function readJournal(file: string): Promise<JournalEntry[]> {
   try { return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(l => JSON.parse(l) as JournalEntry); } catch { return []; }
@@ -26,14 +26,22 @@ async function readJournal(file: string): Promise<JournalEntry[]> {
  * 'truncate' leaves half the bytes at the final path with no journal entry, as a frame
  * worker that died mid-write would, while the other frames carry on.
  */
-export async function renderSequence(dir: string, take: VerifiedTake, plan: ShotPlan, engineDigest: string, o: { interrupt?: (index: number) => 'truncate' | undefined } = {}): Promise<SequenceRun> {
+export async function renderSequence(dir: string, take: VerifiedTake, plan: ShotPlan, engineDigest: string, o: { interrupt?: (index: number) => 'truncate' | undefined; foreign?: 'refuse' | 'exclude' } = {}): Promise<SequenceRun> {
   const frames = path.join(dir, 'frames'), journalFile = path.join(dir, 'journal.jsonl'), pd = planDigest(plan);
   await mkdir(frames, { recursive: true, mode: 0o700 });
   for (const f of await readdir(frames)) if (f.endsWith('.partial')) await rm(path.join(frames, f));
-  const journal = await readJournal(journalFile);
-  const foreign = journal.find(j => j.planDigest !== pd || j.engineDigest !== engineDigest);
-  if (foreign) throw new ShotError(`Sequence holds frame ${foreign.index} from ${foreign.engineDigest !== engineDigest ? `renderer ${foreign.engineDigest.slice(0, 12)}` : `plan ${foreign.planDigest.slice(0, 12)}`}; refusing to mix it with ${engineDigest.slice(0, 12)}`);
-  const run: SequenceRun = { rendered: [], kept: [], repaired: [], interrupted: [], frames: [] };
+  let journal = await readJournal(journalFile);
+  const isForeign = (j: JournalEntry) => j.planDigest !== pd || j.engineDigest !== engineDigest;
+  const foreign = journal.find(isForeign);
+  if (foreign && o.foreign !== 'exclude') throw new ShotError(`Sequence holds frame ${foreign.index} from ${foreign.engineDigest !== engineDigest ? `renderer ${foreign.engineDigest.slice(0, 12)}` : `plan ${foreign.planDigest.slice(0, 12)}`}; refusing to mix it with ${engineDigest.slice(0, 12)}`);
+  const excluded = journal.filter(isForeign);
+  if (excluded.length) {
+    // Opt-in: historical records from another plan or build are set aside (kept for audit) and their frames rendered again.
+    await appendFile(path.join(dir, 'journal.excluded.jsonl'), excluded.map(j => `${JSON.stringify(j)}\n`).join(''));
+    journal = journal.filter(j => !isForeign(j));
+    await writeFile(journalFile, journal.map(j => `${JSON.stringify(j)}\n`).join(''), { mode: 0o600 });
+  }
+  const run: SequenceRun = { rendered: [], kept: [], repaired: [], interrupted: [], frames: [], excluded };
   const latest = new Map(journal.map(j => [j.index, j]));
   for (let i = plan.frames.first; i <= plan.frames.last; i++) {
     const entry = latest.get(i), metaFile = path.join(frames, `${path.basename(frameFileOf(plan, i), '.exr')}.json`);
@@ -60,7 +68,7 @@ export interface SequenceManifest {
   recipe: ShotPlan['recipe']; shotId: string; planDigest: string;
   take: { takeId: string; takeDigest: string }; camera: { id: string; revision: number };
   rate: ShotPlan['rate']; frames: { first: number; last: number; count: number }; durationSeconds: string;
-  renderer: FrameMeta['renderer']; evidence: 'cpu-fixture';
+  renderer: FrameMeta['renderer']; evidence: 'cpu-fixture'; backend: FrameMeta['backend'];
   sequence: { index: number; frameId: string; file: string; outputTick: number; projectTicks: number[]; timeSeconds: string; bytes: number; sha256: string }[];
   review: { file: string; mediaType: 'video/mp4'; codec: string; silent: true; bytes: number; sha256: string } | null;
 }
@@ -71,10 +79,12 @@ export function sequenceManifest(plan: ShotPlan, frames: FrameMeta[], review: Se
   if (sorted.length !== count || sorted.some((f, k) => f.index !== plan.frames.first + k)) throw new ShotError(`Sequence needs frames ${plan.frames.first}–${plan.frames.last} exactly once`);
   const renderers = new Set(sorted.map(f => canonicalJson(f.renderer)));
   if (renderers.size !== 1) throw new ShotError(`Sequence mixes ${renderers.size} renderer builds`);
+  const backends = new Set(sorted.map(f => canonicalJson(f.backend ?? null)));
+  if (backends.size !== 1 || sorted[0].backend === undefined) throw new ShotError(`Sequence frames do not share one recorded backend (${backends.size} distinct)`);
   if (sorted.some(f => f.planDigest !== pd || f.take.takeDigest !== plan.take.takeDigest)) throw new ShotError('A frame belongs to a different plan or take');
   return {
     recipe: plan.recipe, shotId: plan.shotId, planDigest: pd, take: { takeId: plan.take.takeId, takeDigest: plan.take.takeDigest }, camera: plan.camera,
-    rate: plan.rate, frames: { ...plan.frames, count }, durationSeconds: `${count * plan.rate.den}/${plan.rate.num}`, renderer: sorted[0].renderer, evidence: 'cpu-fixture',
+    rate: plan.rate, frames: { ...plan.frames, count }, durationSeconds: `${count * plan.rate.den}/${plan.rate.num}`, renderer: sorted[0].renderer, evidence: 'cpu-fixture', backend: sorted[0].backend,
     sequence: sorted.map(f => ({ index: f.index, frameId: f.frameId, file: f.file, outputTick: f.outputTick, projectTicks: f.projectTicks, timeSeconds: f.timeSeconds, bytes: f.output.bytes, sha256: f.output.sha256 })),
     review,
   };

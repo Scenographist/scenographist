@@ -76,6 +76,28 @@ allocated.
 
 See `FILM-RECEIVING.md`.
 
+## Backend seam and comparison (#391)
+
+- `backend.ts` lists the kernels a GPU backend must implement (`KERNELS`). It
+  also provides an injected device probe, `selectBackend` (requested vs
+  observed, with a CPU fallback labelled `cpu`), the camera as a 4×4 matrix
+  (float64 matches `projectPoint`; the float32 error is under 0.01 px at 1280×720),
+  deterministic material bindings, and `outputBackendRecord`, which refuses to
+  claim device execution for a CPU render. This build ships **no GPU
+  renderer** (`GPU_RENDERERS` is empty), so a present device still falls back.
+- `compare.ts` decodes both stills independently (ffprobe/ffmpeg) and scores
+  silhouette IoU ≥ 0.98, mask disagreement outside a 1 px edge band ≤ 0.1 %,
+  and interior material mean |Δ| ≤ 2 levels. It records the metric, tolerance
+  and sample set. A different take, camera, profile or byte digest blocks the
+  comparison. A screenshot review is a separate field that never changes the
+  verdict.
+- `fixtures/reference-still.json` pins the take A preview and final digests
+  (camera `cam-1` revision 3, seed 7).
+- Frames and sequence manifests record `backend`, and mixed backends are refused.
+  `renderSequence(..., { foreign: 'exclude' })` sets aside journal records from
+  another plan or build (kept in `journal.excluded.jsonl`) and renders those
+  frames again. The default still refuses.
+
 ## Tolerances used by the tests
 
 | Check | Tolerance |
