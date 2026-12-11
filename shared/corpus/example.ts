@@ -31,6 +31,7 @@ import {
   type SceneOp,
 } from "../scene";
 import "../lens/film/schema";
+import { sourceProblem } from "../breakdown-proposal";
 
 export const EXAMPLE_SCHEMA = "scenographist.experiential-example/v1" as const;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -40,9 +41,18 @@ const stableId = z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,99}$/);
 export const domainSchema = z.enum(["venue", "exhibit", "film", "game"]);
 export type Domain = z.infer<typeof domainSchema>;
 
+/**
+ * What a granted permission covers. A reference is usable for a purpose only
+ * when its scope names that purpose: evaluation (scoring held-in examples),
+ * variants (deriving synthetic variants), training (any model fitting) and
+ * publication (showing the material outside the corpus).
+ */
+export const permissionScopes = ["evaluation", "variants", "training", "publication"] as const;
+export type PermissionScope = (typeof permissionScopes)[number];
 export const permissionSchema = z
   .object({
     status: z.enum(["granted", "unresolved", "revoked"]),
+    scope: z.array(z.enum(permissionScopes)).min(1).max(permissionScopes.length),
     /** Why the use is allowed: "authored" for work made for this corpus, else the licence or agreement. */
     basis: z.string().min(1).max(200),
     recordedOn: day,
@@ -73,6 +83,8 @@ export const measurementSchema = z
     provenance: z.enum(["surveyed", "drawing", "brief", "estimated", "unmeasured"]),
     /** The reference the value was read from, where there is one. */
     referenceId: stableId.nullable(),
+    /** For provenance "brief": the UTF-16 range of the brief text that states the value. */
+    span: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().nullable().default(null),
   })
   .strict()
   .refine((m) => (m.provenance === "unmeasured") === (m.value === null), "An unmeasured dimension has no value, and only it");
@@ -132,8 +144,8 @@ export const machineCheckSchema = z
   .strict();
 
 export const constraintSchema = z.discriminatedUnion("kind", [
-  /** Clear floor gap in metres between two objects' footprints. */
-  z.object({ kind: z.literal("min-clearance"), between: z.tuple([z.string(), z.string()]), metres: z.number().positive() }).strict(),
+  /** Clear floor gap in metres between two objects' footprints; null when the required gap is not known yet. */
+  z.object({ kind: z.literal("min-clearance"), between: z.tuple([z.string(), z.string()]), metres: z.number().positive().nullable() }).strict(),
   /** Visitors pass these objects in this order, each next stop farther along +x. */
   z.object({ kind: z.literal("route-order"), stops: z.array(z.string()).min(2) }).strict(),
   /** A camera must exist and stand inside the space's footprint. */
@@ -149,6 +161,8 @@ export const exampleSchema = z
     familyId: stableId,
     /** Set on generated variants only. */
     parentId: stableId.nullable().default(null),
+    /** Other families this example's recipe borrows from; they share its split. */
+    derivedFrom: z.array(stableId).max(20).default([]),
     domain: domainSchema,
     brief: z.string().min(1).max(20000),
     synthetic: z.boolean(),
@@ -207,6 +221,10 @@ function footprintGap(a: SceneObjectInput, b: SceneObjectInput) {
 }
 
 export type ConstraintFailure = { kind: Constraint["kind"] | "missing-reference"; message: string };
+/** Constraints whose requirement is not known yet: neither a pass nor a failure. */
+export function unknownConstraints(constraints: Constraint[]): Constraint[] {
+  return constraints.filter((c) => c.kind === "min-clearance" && c.metres === null);
+}
 /** Hard constraint checks over a recipe. Pure; never reads reviewer judgments. */
 export function constraintFailures(recipe: Recipe, constraints: Constraint[]): ConstraintFailure[] {
   const byId = new Map(recipe.objects.map((o) => [o.id, o]));
@@ -219,6 +237,7 @@ export function constraintFailures(recipe: Recipe, constraints: Constraint[]): C
   for (const c of constraints) {
     if (c.kind === "min-clearance") {
       const [a, b] = [need(c.between[0]), need(c.between[1])];
+      if (c.metres === null) continue; // unknown requirement: reported by unknownConstraints, never passed or failed
       if (a && b && footprintGap(a, b) + 1e-9 < c.metres)
         out.push({ kind: c.kind, message: `${a.id} and ${b.id} are ${footprintGap(a, b).toFixed(2)} m apart; ${c.metres} m needed` });
     } else if (c.kind === "route-order") {
@@ -273,6 +292,14 @@ export function checkExample(input: unknown): { example: Example | null; problem
   const first = ex.revisions[0].recipe, objectIds = new Set(first.objects.map((o) => o.id));
   for (const m of ex.measurements) {
     if (m.referenceId && !refs.has(m.referenceId)) problems.push(`Measurement of ${m.target} cites a missing reference`);
+    if (m.span) {
+      const where = `Measurement ${m.target} ${m.axis}`;
+      const problem =
+        m.provenance !== "brief" ? "has a brief span but is not from the brief" : m.span.end <= m.span.start ? "is empty or reversed" : sourceProblem(ex.brief, m.span);
+      if (problem) problems.push(`${where} span ${problem}`);
+      else if (m.value !== null && !statedMetres(ex.brief.slice(m.span.start, m.span.end)).includes(m.value))
+        problems.push(`${where} span does not state ${m.value} m`);
+    }
     if (m.target !== "bounds" && !objectIds.has(m.target)) problems.push(`Measurement target ${m.target} is not in the first revision`);
   }
   for (const o of ex.outcomes) if (!revisions.has(o.revision)) problems.push(`Outcome refers to missing revision ${o.revision}`);
@@ -282,7 +309,17 @@ export function checkExample(input: unknown): { example: Example | null; problem
   return { example: ex, problems };
 }
 
-/** May this example be used for training? Private client work never is, by default. */
+/** Numbers followed by a metre unit in a piece of brief text. */
+function statedMetres(text: string): number[] {
+  return Array.from(text.matchAll(/(\d+(?:\.\d+)?)\s*(?:m|metres?|meters?)\b/gi), (m) => Number(m[1]));
+}
+
+/** Does every reference's granted scope cover this purpose? An example with no references needs no permission. */
+export function permits(ex: Example, purpose: PermissionScope) {
+  return ex.references.every((r) => r.permission.status === "granted" && r.permission.scope.includes(purpose));
+}
+
+/** May this example be used for training? Private client work never is by default, and every source must allow it. */
 export function trainingEligible(ex: Example) {
-  return !ex.privacy.client || (ex.privacy.trainingUse === "included" && !!ex.privacy.consentRecord);
+  return permits(ex, "training") && (!ex.privacy.client || (ex.privacy.trainingUse === "included" && !!ex.privacy.consentRecord));
 }

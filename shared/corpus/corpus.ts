@@ -17,6 +17,7 @@ import {
   checkExample,
   constraintFailures,
   exampleSchema,
+  permits,
   sceneOf,
   trainingEligible,
   type Example,
@@ -25,10 +26,12 @@ import {
 import { validateScene, type SceneOp } from "../scene";
 
 export const MANIFEST_SCHEMA = "scenographist.corpus-manifest/v1" as const;
+/** Version of the authored dataset these manifests describe; bump when an authored example changes. */
+export const DATASET_VERSION = "corpus-2026-12-12.1";
 export const GENERATOR_VERSION = "native-variants/1";
 export type Split = "train" | "validation" | "test";
 
-async function sha256Hex(text: string) {
+export async function sha256Hex(text: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -60,7 +63,12 @@ export function familyGroups(examples: Example[]): Map<string, string> {
     const [ra, rb] = [find(a), find(b)];
     if (ra !== rb) ra < rb ? parent.set(rb, ra) : parent.set(ra, rb);
   };
-  for (const e of examples) parent.set(e.familyId, parent.get(e.familyId) ?? e.familyId);
+  for (const e of examples) {
+    parent.set(e.familyId, parent.get(e.familyId) ?? e.familyId);
+    for (const f of e.derivedFrom) parent.set(f, parent.get(f) ?? f);
+  }
+  // A recipe that borrows from another family shares that family's split.
+  for (const e of examples) for (const f of e.derivedFrom) union(e.familyId, f);
   const owner = new Map<string, string>();
   for (const e of examples)
     for (const r of e.references) {
@@ -98,6 +106,8 @@ export const DEFAULT_VARIANT_BOUNDS: VariantBounds = { maxShift: 0.5, maxScale: 
  * that breaks validateScene or a hard constraint is dropped, never repaired.
  */
 export function generateVariants(example: Example, count: number, seed: number, bounds = DEFAULT_VARIANT_BOUNDS): Example[] {
+  // Deriving variants is a use of the sources: every reference must allow it.
+  if (!permits(example, "variants")) return [];
   const base = example.revisions[example.revisions.length - 1];
   const rand = prng(seed);
   const out: Example[] = [];
@@ -134,7 +144,7 @@ export function generateVariants(example: Example, count: number, seed: number, 
         outcomes: [],
         reviews: [],
         checks: [],
-        measurements: example.measurements.map((m) => (m.provenance === "unmeasured" ? m : { ...m, provenance: "estimated" as const })),
+        measurements: example.measurements.map((m) => (m.provenance === "unmeasured" ? m : { ...m, provenance: "estimated" as const, span: null })),
       }),
     );
   }
@@ -150,28 +160,59 @@ export interface ManifestEntry {
   trainingEligible: boolean;
   digest: string;
 }
+export interface ManifestCounts {
+  split: Record<Split, number>;
+  domain: Record<string, number>;
+  variants: number;
+  trainingEligible: number;
+  excluded: number;
+}
 export interface Manifest {
   schema: typeof MANIFEST_SCHEMA;
+  dataset: string;
   seed: string;
   generator: string;
   entries: ManifestEntry[];
   excluded: { id: string; reason: string }[];
+  counts: ManifestCounts;
   digest: string;
+}
+
+/** Ancestor depth through parentId, so parents are always handled before their variants. */
+function depthOf(byId: Map<string, unknown>, raw: unknown): number {
+  let depth = 0, cur = raw as { parentId?: unknown } | undefined;
+  const seen = new Set<unknown>();
+  while (cur && typeof cur.parentId === "string" && !seen.has(cur.parentId) && depth < 64) {
+    seen.add(cur.parentId);
+    depth++;
+    cur = byId.get(cur.parentId) as { parentId?: unknown } | undefined;
+  }
+  return depth;
 }
 
 /**
  * Build a manifest. Examples with problems or revoked sources are excluded
- * with their reason, and so is every descendant of an excluded example.
- * Variants must be passed in `examples` after their parents.
+ * with their reason, and so is every descendant of an excluded example. An
+ * example whose split group contains a held-out family is excluded, so no
+ * held-out family can reach a corpus split through a shared source or a
+ * borrowed recipe. The result does not depend on the order of `examples`.
  */
-export async function buildManifest(examples: Example[], seed: string, revokedFingerprints: Iterable<string> = []): Promise<Manifest> {
-  const revoked = new Set(revokedFingerprints);
+export async function buildManifest(
+  examples: Example[],
+  seed: string,
+  revokedFingerprints: Iterable<string> = [],
+  heldOutFamilies: Iterable<string> = [],
+): Promise<Manifest> {
+  const revoked = new Set(revokedFingerprints), heldOut = new Set(heldOutFamilies);
+  const idOf = (raw: unknown) => String((raw as { id?: unknown }).id);
+  const byId = new Map(examples.map((raw) => [idOf(raw), raw as unknown]));
+  const ordered = [...examples].sort((a, b) => depthOf(byId, a) - depthOf(byId, b) || idOf(a).localeCompare(idOf(b)));
   const excluded: Manifest["excluded"] = [];
   const out = new Set<string>();
   const kept: Example[] = [];
-  for (const raw of examples) {
+  for (const raw of ordered) {
     const { example, problems } = checkExample(raw);
-    const id = example?.id ?? String((raw as { id?: unknown }).id);
+    const id = example?.id ?? idOf(raw);
     let reason: string | null = problems[0] ?? null;
     if (!reason && example!.references.some((r) => revoked.has(r.fingerprint))) reason = "cites a revoked source";
     if (!reason && example!.parentId && out.has(example!.parentId)) reason = `descends from excluded ${example!.parentId}`;
@@ -181,11 +222,23 @@ export async function buildManifest(examples: Example[], seed: string, revokedFi
       excluded.push({ id, reason });
     } else kept.push(example!);
   }
+  // Held-out families are never in a corpus split, directly or through a group.
   const groups = familyGroups(kept);
+  const heldOutGroup = new Map<string, string>();
+  for (const f of Array.from(heldOut).sort()) {
+    const g = groups.get(f);
+    if (g && !heldOutGroup.has(g)) heldOutGroup.set(g, f);
+  }
+  const final: Example[] = [];
+  for (const e of kept) {
+    const f = heldOutGroup.get(groups.get(e.familyId)!);
+    if (f) excluded.push({ id: e.id, reason: `shares a split group with held-out family ${f}` });
+    else final.push(e);
+  }
   const splitByGroup = new Map<string, Split>();
-  for (const g of Array.from(new Set(groups.values()))) splitByGroup.set(g, await splitOf(g, seed));
+  for (const g of Array.from(new Set(final.map((e) => groups.get(e.familyId)!)))) splitByGroup.set(g, await splitOf(g, seed));
   const entries: ManifestEntry[] = [];
-  for (const e of kept)
+  for (const e of final)
     entries.push({
       id: e.id,
       familyId: e.familyId,
@@ -197,6 +250,13 @@ export async function buildManifest(examples: Example[], seed: string, revokedFi
     });
   entries.sort((a, b) => a.id.localeCompare(b.id));
   excluded.sort((a, b) => a.id.localeCompare(b.id));
-  const body = { schema: MANIFEST_SCHEMA, seed, generator: GENERATOR_VERSION, entries, excluded };
+  const counts: ManifestCounts = { split: { train: 0, validation: 0, test: 0 }, domain: {}, variants: 0, trainingEligible: 0, excluded: excluded.length };
+  for (const e of entries) {
+    counts.split[e.split]++;
+    counts.domain[e.domain] = (counts.domain[e.domain] ?? 0) + 1;
+    if (e.parentId) counts.variants++;
+    if (e.trainingEligible) counts.trainingEligible++;
+  }
+  const body = { schema: MANIFEST_SCHEMA, dataset: DATASET_VERSION, seed, generator: GENERATOR_VERSION, entries, excluded, counts };
   return { ...body, digest: await sha256Hex(canonical(body)) };
 }

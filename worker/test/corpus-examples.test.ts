@@ -8,6 +8,7 @@ import {
   checkExample,
   constraintFailures,
   exampleSchema,
+  permits,
   trainingEligible,
   type Example,
   type ExampleInput,
@@ -41,12 +42,13 @@ describe("example schema (v1)", () => {
     const asked = { ...clone(exhibitRoute), privacy: { client: true, trainingUse: "included" as const } };
     expect(checkExample(asked).problems).toContain("Client work is excluded from training without a consent record");
     expect(trainingEligible(parse({ ...clone(exhibitRoute), privacy: { client: true, trainingUse: "included", consentRecord: "consent-001" } }))).toBe(true);
-    expect(all().every(trainingEligible)).toBe(true); // authored, not client work
+    // Authored, not client work: eligible unless a source's scope stops short of training.
+    expect(all().filter((e) => !trainingEligible(e)).map((e) => e.id)).toEqual(["film-stairwell-chase"]);
   });
 
   it("tracks provenance per dimension, with an unmeasured clearance kept as null", () => {
     const venue = parse(venueMissingClearance);
-    expect(venue.measurements.find((m) => m.axis === "clearance")).toEqual({ target: "bounds", axis: "clearance", value: null, provenance: "unmeasured", referenceId: null });
+    expect(venue.measurements.find((m) => m.axis === "clearance")).toEqual({ target: "bounds", axis: "clearance", value: null, provenance: "unmeasured", referenceId: null, span: null });
     const forged = clone(venueMissingClearance);
     forged.measurements[2] = { ...forged.measurements[2], value: 6 };
     expect(checkExample(forged).example).toBeNull();
@@ -136,7 +138,7 @@ describe("corpus manifest", () => {
   });
 
   it("generates bounded native variants that pass the native validator and the hard constraints", () => {
-    for (const e of all()) {
+    for (const e of all().filter((x) => permits(x, "variants"))) {
       const variants = generateVariants(e, 3, 42);
       expect(variants.length).toBeGreaterThan(0);
       for (const v of variants) {
