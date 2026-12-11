@@ -219,15 +219,31 @@ describe("evidence is never stronger than the records", () => {
       }
   });
 
-  it("keeps the FreeCAD run labelled pending: its record is in an open change, not this tree", () => {
+  it("cites the merged FreeCAD run and keeps its part-name result", () => {
     const freecad = entry("step").evidence.find(
-      (e) => "tool" in e && e.tool.startsWith("FreeCAD"),
+      (e) => "tool" in e && e.tool === "FreeCAD",
     )!;
-    expect(freecad.kind).toBe("pending");
-    expect(evidenceSummary(entry("step"))).toContain(
-      "No receiving application has been confirmed",
+    expect(freecad.kind).toBe("receiver");
+    if (freecad.kind !== "receiver") return;
+    const record = JSON.parse(read(freecad.record)) as {
+      evidence: string;
+      receiver: { application: string; version: string };
+      pieces: { receiver: string; namesKept: boolean }[];
+    };
+    expect(record.evidence).toMatch(/^receiver run: FreeCAD/);
+    expect(record.receiver).toMatchObject({
+      application: "FreeCAD",
+      version: freecad.version,
+    });
+    expect(record.pieces.length).toBeGreaterThan(0);
+    expect(record.pieces.every((p) => p.receiver === "ok")).toBe(true);
+    // No piece kept its authored names, so the help must say so.
+    expect(record.pieces.some((p) => p.namesKept)).toBe(false);
+    expect(freecad.didNot).toMatch(/^Part names/);
+    expect(freecad.cameAcross).toMatch(/without the interface/);
+    expect(evidenceSummary(entry("step"))).toBe(
+      "Tested in FreeCAD 1.1.3 (2026-12-10). The file itself has been checked by a parser, which is not an import test.",
     );
-    expect(evidenceSummary(entry("step"))).toContain("Pending: FreeCAD 1.1.3");
   });
 
   it("keeps Bonsai pending and says what result would count as a successful import", () => {

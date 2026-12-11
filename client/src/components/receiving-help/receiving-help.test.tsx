@@ -36,7 +36,7 @@ function controls(container: HTMLElement) {
   return all;
 }
 
-it("STEP help opens from its button by keyboard, expands the name, and labels FreeCAD as pending", () => {
+it("STEP help opens from its button by keyboard, expands the name, and cites FreeCAD with its name caveat", () => {
   const { container } = render(<ReceivingHelp format="step" />);
   const [toggle] = controls(container);
   expect(toggle.textContent).toContain("How to check the STEP file");
@@ -53,15 +53,13 @@ it("STEP help opens from its button by keyboard, expands the name, and labels Fr
   expect(panel.textContent).toContain("It should read 2400 mm");
   expect(
     within(panel).getByTestId("receiving-help-evidence-summary").textContent,
-  ).toContain(
-    "No receiving application has been confirmed for this file yet. Pending: FreeCAD 1.1.3.",
-  );
+  ).toContain("Tested in FreeCAD 1.1.3 (2026-12-10).");
   expect(panel.textContent).toContain(
-    "Pending: FreeCAD 1.1.3. Run and recorded in an open change (#347), not yet reviewed",
+    "Did not: Part names: solids arrive named after the piece",
   );
   expect(panel.textContent).toContain("File check only (OpenCascade");
   expect(panel.textContent).toContain("This is not an import test.");
-  expect(panel.textContent).not.toMatch(/Tested in FreeCAD/);
+  expect(panel.textContent).not.toMatch(/Pending: FreeCAD|#347/);
   controls(container);
   fireEvent.click(toggle);
   expect(screen.queryByRole("region", { name: "STEP help" })).toBeNull();

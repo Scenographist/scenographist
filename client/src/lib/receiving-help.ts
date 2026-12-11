@@ -149,12 +149,15 @@ export const RECEIVING_HELP: ReceivingHelpEntry[] = [
         note: "Every part's size, position and name read back from the route's own files; millimetres confirmed.",
       },
       {
-        kind: "pending",
-        tool: "FreeCAD 1.1.3",
-        status:
-          "Run and recorded in an open change (#347), not yet reviewed: shape matched, part names did not come across.",
-        nextStep:
-          "Review and merge #347; until then, treat FreeCAD as untested here.",
+        kind: "receiver",
+        tool: "FreeCAD",
+        version: "1.1.3",
+        date: "2026-12-10",
+        record: "docs/receiving/2026-12-10-step-freecad.json",
+        cameAcross:
+          "Every solid of the platform, stair and stepped platform, with its size, position and volume in millimetres, run without the interface (FreeCADCmd) and default import settings.",
+        didNot:
+          "Part names: solids arrive named after the piece (platform, platform001), not Deck or Frame.",
       },
     ],
     aliases: [
