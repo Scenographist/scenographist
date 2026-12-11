@@ -27,6 +27,8 @@ export const RECIPES: readonly RecipeEntry[] = Object.freeze([
   { id: 'fixture.copy', version: '1', entry: 'agent/fixtures/copy-recipe.ts', runtime: 'node', inputs: ['source'], outputs: ['copy'] },
   // #391 F5: reference still from a frozen take (CPU reference renderer; GPU backend pending).
   { id: 'render.still', version: '1', entry: 'render/still-recipe.ts', runtime: 'node', inputs: ['take'], outputs: ['still', 'still-meta'] },
+  // #392 H2: one frame of a shot; the parent shot assembles, publishes and settles once.
+  { id: 'render.frame', version: '1', entry: 'render/frame-recipe.ts', runtime: 'node', inputs: ['take', 'plan'], outputs: ['frame', 'frame-meta'] },
 ]);
 
 export function resolveRecipe(id: string, version: string, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {
