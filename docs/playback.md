@@ -1,0 +1,44 @@
+# Experience score and playback (T1, #380)
+
+Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test.ts` with the synthetic three-room fixture in `tests/fixtures/playback/three-room.ts`. Fixture results are not acceptance.
+
+## Data
+- **Score v1** (`score.ts`) lives in a scene or take snapshot at `settings["playback-score"]`. It is read only, never rewritten.
+  - A missing score is read as a virtual empty score (`status: "legacy"`).
+  - Any other version is refused (`status: "unsupported"`) and the stored value is left as is.
+- **Tracks** target `{ kind, id }`. The kind is `object`, `zone`, `stop`, `light`, `camera` or `media`, and targets are matched by stable ID. Labels are display only.
+- **Cues** use stable IDs. Each has a trigger:
+  - `time` at a tick;
+  - `manual`, which holds at a tick until Go;
+  - `zone-entry` with `after` and `rearm: once | every-entry`.
+- **Changes** are envelopes of control points (`at` ticks after the cue fires) with a `linear` or `step` curve.
+  - A linear change ramps from the value at the cue's own fire tick.
+  - A point at `at: 0` is a zero-duration change.
+- **The take is read through a port** (`PlaybackManifest` in `targets.ts`): take ID, content digest, target IDs by kind, pinned asset digests and zone outlines.
+  - Until S05's immutable take manifest (#374) lands, `manifestFromSnapshot` is a local double over today's take snapshot (`source: "double"`). The port is what T1 needs from #374; it is not a second take protocol.
+- **Dangling targets** are reported by `resolveTargets` before playback. Replay refuses them.
+
+## Time
+- **Ticks:** project time is an integer number of ticks, 705,600,000 per second (`ticks.ts`). Every frame of 24, 25, 30, 48, 50, 60, 90 and 120 fps, and of the 1001-denominator rates, falls on a whole tick.
+- **Frame rates** are positive rationals `num/den`.
+- **Frame/tick conversion** uses BigInt arithmetic with explicit rounding (`floor`, `ceil` or `nearest`). Rounding matters only for rates that don't divide a tick.
+- **Venue time** (show start instant and IANA time zone, `venue.ts`) is display only and never reaches cue times. A daylight-saving change can move a clock label, never a cue.
+
+## Playback rules (`engine.ts`)
+- **Order:** cues are ordered by tick, then `order`, then `id`. Inputs at one tick apply in `seq` order.
+- **Advancing:** each advance covers the half-open window `[from, to)`. Pause, resume or any display rate never fires a cue twice.
+- **Manual cues:** project time holds at the cue's tick until Go fires it. With nothing held, Go fires the earliest unfired manual cue already passed (for example after a seek). Otherwise Go is ignored and logged. Inputs are never queued.
+- **Zone entry:** a cue fires only on an outside-to-inside change between presence inputs. Leaving never fires.
+- **Seek:** no events are dispatched. Time cues before the target are "chased", meaning they count as fired for state. Anything at or after the target is forgotten and fires again when reached. Manual and zone cues are never chased.
+- **Loop:** the loop range is `[start, end)`. Reaching `end` returns to `start` as a new pass, and every cue fired inside the range is rearmed.
+- **Sampled state** is a pure function of the fire log and a tick.
+
+## For S07 and S10
+- `sampleTracks(score, fires, tick, param?)` returns every track's value at a tick, sorted by track ID.
+- `gainAt(score, fires, tick)` returns the `gain` tracks only, as data.
+- Both are pure functions of the score, the fire log (`Playback.fires`) and a tick. They need no clock and no audio or lighting output.
+
+## Replay (`replay.ts`)
+- **A record pins:** take ID and digest, score digest, asset digests, a seed, and the ordered inputs with `seq`, `pass`, `tick` and the optional recorded `wallMs`.
+- **Refusal:** `replay` refuses any mismatch.
+- **Driving:** replay drives the transport from simulated display updates at any rate. Inputs apply at their recorded project position, so cue order, resolved targets and sampled state at common ticks don't depend on the display rate.
