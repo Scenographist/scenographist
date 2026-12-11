@@ -1,0 +1,10 @@
+{
+  "schema": "scenographist.ranker-thresholds/v1",
+  "version": "1",
+  "recordedOn": "2026-12-11",
+  "task": "rank-editable-operations/1",
+  "mustBeat": { "coverageGain": 0.05, "editSurvival": 0.95, "meanCueResidualSecondsMax": 0.1 },
+  "hardFailuresMax": 0,
+  "costUsdPerBriefMax": 0.002,
+  "blindReview": { "minReviews": 30, "minAcceptRate": 0.6 }
+}
