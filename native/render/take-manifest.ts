@@ -1,0 +1,140 @@
+/**
+ * Local adapter for S05's immutable take manifest (A1, #374), read-only.
+ *
+ * A1 is not published: no PR, branch or comment. This adapter carries only
+ * what the still and shot recipes read, using A1's proposed payload where the
+ * issue names it: SOURCE_FRAME, source.sceneRevision, instance IDs, parent
+ * transforms, geometry source and fidelity, material/texture bindings,
+ * camera and light definitions, and a file list with media type, byte length
+ * and SHA-256. The contract string says it is a local adapter. It is not a
+ * proposal for A1; when A1 publishes, `readTake` is the only thing to swap.
+ */
+import { createHash } from 'node:crypto';
+import { SOURCE_FRAME } from '../../shared/export/take-publication';
+import { canonicalJson } from './canonical';
+import { COLOR_CONFIG_DIGEST } from './color';
+
+export const TAKE_ADAPTER = 'local-adapter:a1-take-manifest/0' as const;
+const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
+
+export type Xyz = { x: number; y: number; z: number };
+export interface TakeFile { path: string; mediaType: string; bytes: number; sha256: string }
+export interface TakeMesh {
+  id: string;
+  file: string;
+  /** exact: authored or native geometry. proxy: a stand-in, usable only in a preview the designer approved. */
+  fidelity: 'exact' | 'proxy';
+}
+export interface TakeMaterial {
+  id: string;
+  version: number;
+  /** Scene-linear Rec.709 albedo, 0..1. */
+  baseColorLinear: [number, number, number];
+  /** Unlit materials emit their colour (and texture) unchanged: used for colour patches. */
+  unlit?: boolean;
+  texture?: { file: string; version: number };
+}
+export interface TakeInstance {
+  id: string;
+  name: string;
+  meshId: string;
+  parentId: string | null;
+  /** Parent-relative, in SOURCE_FRAME. */
+  position_m: Xyz;
+  rotation_deg: Xyz;
+  scale: Xyz;
+  materialId: string;
+}
+export interface TakeCamera { id: string; revision: number; name: string; position_m: Xyz; target_m: Xyz; verticalFovDeg: number; near_m: number }
+export interface TakeLight { id: string; revision: number; kind: 'point'; position_m: Xyz; colorLinear: [number, number, number]; intensityCd: number }
+/**
+ * Score extension point (A1 reserves "optional score/stem references"; the
+ * score itself is T1's). Only what a shot reads: keyed linear tracks on
+ * instance positions and light intensity, and manual cue ticks that hold.
+ */
+export interface TakeTrack { id: string; target: { kind: 'instance' | 'light'; id: string }; param: 'position.x' | 'position.y' | 'position.z' | 'intensityCd'; curve: 'linear'; keys: { tick: number; value: number }[] }
+export interface TakeManualCue { id: string; tick: number }
+export interface TakeManifest {
+  contract: typeof TAKE_ADAPTER;
+  source: { projectId: string; sceneId: string; takeId: string; takeNumber: number; sceneRevision: number };
+  frame: typeof SOURCE_FRAME;
+  color: { configDigest: string; display: string; view: string };
+  meshes: TakeMesh[];
+  materials: TakeMaterial[];
+  instances: TakeInstance[];
+  cameras: TakeCamera[];
+  lights: TakeLight[];
+  files: TakeFile[];
+  tracks?: TakeTrack[];
+  manualCues?: TakeManualCue[];
+}
+/** A mesh file: indexed triangles with per-vertex UVs, in the units it declares. */
+export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]; uvs: number[]; indices: number[] }
+/** A texture file: 8-bit sRGB-encoded RGB, row-major from the top-left. */
+export interface TextureFile { width: number; height: number; rgb: number[] }
+
+export class TakeError extends Error {
+  constructor(readonly code: 'digest' | 'frame' | 'file' | 'missing' | 'reference' | 'proxy' | 'camera' | 'color', message: string, readonly assetId?: string) { super(message); this.name = 'TakeError'; }
+}
+
+const byId = <T extends { id: string }>(xs: T[]) => [...xs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+/** Unordered collections are sorted by identity before hashing, so equal takes have equal digests. */
+export function normalizeManifest(m: TakeManifest): TakeManifest {
+  return { ...m, ...(m.tracks ? { tracks: byId(m.tracks) } : {}), ...(m.manualCues ? { manualCues: byId(m.manualCues) } : {}), meshes: byId(m.meshes), materials: byId(m.materials), instances: byId(m.instances), cameras: byId(m.cameras), lights: byId(m.lights), files: [...m.files].sort((a, b) => (a.path < b.path ? -1 : 1)) };
+}
+export const manifestDigest = (m: TakeManifest) => sha(canonicalJson(normalizeManifest(m)));
+
+/** A frozen take as transported to a node: the manifest and the bytes it lists. */
+export interface TakeBundle { manifest: TakeManifest; files: Record<string, string /* base64 */> }
+export const encodeBundle = (b: TakeBundle) => Buffer.from(canonicalJson(b));
+
+export interface VerifiedTake { manifest: TakeManifest; digest: string; files: Map<string, Uint8Array>; meshes: Map<string, MeshFile>; textures: Map<string, TextureFile> }
+
+/**
+ * Verifies a take before anything is prepared: the manifest digest against the
+ * one the job pinned, the frame, every file's length and SHA-256, and every
+ * cross-reference. Missing or corrupt required inputs name the affected asset.
+ */
+export function readTake(bundleBytes: Uint8Array, expectedDigest: string): VerifiedTake {
+  const bundle = JSON.parse(Buffer.from(bundleBytes).toString('utf8')) as TakeBundle;
+  const m = bundle.manifest;
+  if (m?.contract !== TAKE_ADAPTER) throw new TakeError('digest', 'Unknown take manifest contract');
+  const digest = manifestDigest(m);
+  if (digest !== expectedDigest) throw new TakeError('digest', `Take manifest digest ${digest.slice(0, 12)} does not match the frozen take ${expectedDigest.slice(0, 12)}`);
+  if (canonicalJson(m.frame) !== canonicalJson(SOURCE_FRAME)) throw new TakeError('frame', 'Take is not in the scene frame (metres, +Y up, right-handed, XYZ degrees)');
+  if (m.color.configDigest !== COLOR_CONFIG_DIGEST) throw new TakeError('color', `Take pins colour configuration ${m.color.configDigest.slice(0, 12)}, this renderer has ${COLOR_CONFIG_DIGEST.slice(0, 12)}`);
+  const files = new Map<string, Uint8Array>();
+  for (const f of m.files) {
+    const b64 = bundle.files?.[f.path];
+    if (b64 === undefined) throw new TakeError('missing', `Required file ${f.path} is missing`, f.path);
+    const bytes = Buffer.from(b64, 'base64');
+    if (bytes.length !== f.bytes || sha(bytes) !== f.sha256) throw new TakeError('file', `File ${f.path} does not match its frozen length and SHA-256`, f.path);
+    files.set(f.path, bytes);
+  }
+  const listed = new Set(m.files.map(f => f.path));
+  const meshes = new Map<string, MeshFile>(), textures = new Map<string, TextureFile>();
+  for (const mesh of m.meshes) {
+    if (!listed.has(mesh.file)) throw new TakeError('missing', `Mesh ${mesh.id} refers to ${mesh.file}, which the take does not contain`, mesh.id);
+    const data = JSON.parse(Buffer.from(files.get(mesh.file)!).toString('utf8')) as MeshFile;
+    if (data.indices.length === 0 || data.positions.length === 0) throw new TakeError('missing', `Mesh ${mesh.id} is empty`, mesh.id);
+    meshes.set(mesh.id, data);
+  }
+  for (const mat of m.materials) if (mat.texture) {
+    if (!listed.has(mat.texture.file)) throw new TakeError('missing', `Texture for material ${mat.id} is missing`, mat.id);
+    textures.set(mat.texture.file, JSON.parse(Buffer.from(files.get(mat.texture.file)!).toString('utf8')) as TextureFile);
+  }
+  const meshIds = new Set(m.meshes.map(x => x.id)), matIds = new Set(m.materials.map(x => x.id)), instIds = new Set(m.instances.map(x => x.id));
+  for (const i of m.instances) {
+    if (!meshIds.has(i.meshId)) throw new TakeError('missing', `Instance ${i.id} refers to mesh ${i.meshId}, which the take does not contain`, i.meshId);
+    if (!matIds.has(i.materialId)) throw new TakeError('reference', `Instance ${i.id} refers to unknown material ${i.materialId}`, i.materialId);
+    if (i.parentId !== null && !instIds.has(i.parentId)) throw new TakeError('reference', `Instance ${i.id} has unknown parent ${i.parentId}`, i.parentId);
+  }
+  for (const t of m.tracks ?? []) {
+    const known = t.target.kind === 'instance' ? instIds.has(t.target.id) : m.lights.some(l => l.id === t.target.id);
+    if (!known) throw new TakeError('reference', `Track ${t.id} targets unknown ${t.target.kind} ${t.target.id}`, t.target.id);
+    if (!t.keys.length || t.keys.some((k, i) => !Number.isSafeInteger(k.tick) || k.tick < 0 || (i > 0 && k.tick <= t.keys[i - 1].tick))) throw new TakeError('reference', `Track ${t.id} keys must have increasing whole ticks`, t.id);
+  }
+  return { manifest: m, digest, files, meshes, textures };
+}
+
+export const fileEntry = (path: string, mediaType: string, bytes: Uint8Array): TakeFile => ({ path, mediaType, bytes: bytes.length, sha256: sha(bytes) });

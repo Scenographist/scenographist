@@ -1,0 +1,93 @@
+# Native render recipes (#391 F5, #392 H2)
+
+Owner: Session 07. This folder holds the render recipes only. The node
+agent that runs them is `native/agent/` (#388).
+
+Run:
+
+```bash
+node --import tsx --test native/render/*.test.ts
+```
+
+Type check:
+
+```bash
+npx tsc -p tsconfig.native.json
+```
+
+**Fixture results are not acceptance.** Everything here runs on the CPU
+reference renderer, against a synthetic take and local adapters.
+
+## Ownership and adapters
+
+| Need | Owner | Status | Here |
+| --- | --- | --- | --- |
+| Immutable take manifest (A1) | S05, #374 | unpublished | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
+| Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
+| Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
+| Score clock and ticks (T1) | S09, #380 | open PR #397 | `timebase.ts`, a local port of #397's ticks; tracks sampled locally (#392) |
+| Settlement (F7) and shot publication | S06, S05 | unpublished | `settlement.ts`: `MockSettlement`, `LocalShotPublications` |
+| Shared acceptance fixture | S12, #150 Q1 | identities only | `testing/fixture.ts` |
+
+Each adapter carries only what these recipes read. None is a proposal for
+the owner's protocol. When the owner publishes, replace the adapter.
+
+## Still recipe `render.still@1`
+
+**Inputs.** One input, `take`: the frozen manifest plus every file it lists.
+Parameters: `takeDigest`, `cameraId`, optional `cameraRevision`, `profile`,
+optional size and samples, `seed`, and optional `approvedProxies` (preview
+only).
+
+**Verification before rendering.**
+- The manifest digest matches the job's.
+- The take is in `SOURCE_FRAME`.
+- The colour configuration matches.
+- Every file matches its length and SHA-256.
+- Every mesh, material, texture and parent reference resolves.
+
+Missing or corrupt inputs name the affected asset.
+
+**Units.** Mesh units are converted to metres once per vertex, in
+`scene.ts`. Instance transforms compose with their parents, and scale
+composes too, as in glTF.
+
+**Profiles.**
+
+| Profile | Default | Maximum | Samples | Proxies |
+| --- | --- | --- | --- | --- |
+| preview | 320×180 | 640×360 | 1–4 | approved ones, rendered with a magenta hatch and listed in `proxies` |
+| final | 1280×720 | 4096×2304 | 4–64 | none |
+
+Size and samples are validated before the take is read or a buffer is
+allocated.
+
+**Colour.**
+- Working space: `lin_rec709`.
+- Output: display `sRGB`, view `Standard` (clamp, then the sRGB encoding, once).
+- The configuration digest is pinned in the take and written into each PNG and its metadata.
+
+**Outputs.**
+- `still`: the PNG. Its `tEXt` chunks carry take, camera, frame, renderer and colour. The file holds no timestamps, so equal inputs give equal bytes.
+- `still-meta`: JSON with the renderer name, version and engine digest, the backend, take, camera and revision, light and material versions, profile, dimensions, samples, seed, colour, proxies, elapsed time per phase, byte count and SHA-256.
+- A `binding` digest over {take, camera, frame, output}.
+
+## Shot recipe and frames (#392)
+
+See `FILM-RECEIVING.md`.
+
+## Tolerances used by the tests
+
+| Check | Tolerance |
+| --- | --- |
+| Landmark under projected point (ID pass) | exact instance |
+| Panel bounding box vs camera projection | ±1.5 px |
+| Rotated rail angle (opening, 90° about +Y) | 7–10° (computed 8.6°; 0° if unrotated) |
+| Unlit colour patches | ±1 code value per channel |
+| Lit red panel vs Lambert prediction | ±2 code values per channel |
+| "Not blank" | at least 16 code values between darkest and brightest channel |
+
+## Evidence classes
+
+- `cpu-fixture`: everything in this folder. Its backend is `cpu-reference`, with platform, architecture, runtime and CPU model.
+- **Owned-GPU acceptance:** none recorded. See `GPU-STILL-CHECKLIST.md`. A GPU result is recorded separately and is never inferred from CPU output.
