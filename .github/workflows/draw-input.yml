@@ -24,6 +24,13 @@ on:
       # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
+      - tests/e2e/site-visit-handoff.spec.ts
+      - client/src/pages/files.tsx
+      - client/src/pages/tasks.tsx
+      - client/src/lib/last-project.ts
+      - client/src/lib/unconfirmed-uploads.ts
+      - client/src/lib/project-file-upload.ts
       - scripts/ci/draw-specs.sh
       - scripts/e2e-diagnostics.mjs
       - package.json
@@ -56,6 +63,13 @@ on:
       # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
+      - tests/e2e/site-visit-handoff.spec.ts
+      - client/src/pages/files.tsx
+      - client/src/pages/tasks.tsx
+      - client/src/lib/last-project.ts
+      - client/src/lib/unconfirmed-uploads.ts
+      - client/src/lib/project-file-upload.ts
       - scripts/ci/draw-specs.sh
       - scripts/e2e-diagnostics.mjs
       - package.json
@@ -82,7 +96,11 @@ jobs:
       # or a selected spec is missing. Studio Plan tests open /studio and run
       # in ci.yml's studio-e2e shards instead.
       - id: specs
-        run: echo "list=$(scripts/ci/draw-specs.sh | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+        # Assign first: a failed selection then fails this step instead of
+        # passing an empty list, which would run the whole suite.
+        run: |
+          list=$(scripts/ci/draw-specs.sh)
+          echo "list=$(echo "$list" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # The full Studio job still executes these cases for integration coverage.

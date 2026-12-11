@@ -18,6 +18,27 @@ their normal native defaults. Header
 wrapping and a scrollable rail fit narrow/short layouts; button dimensions and
 hit-area work remain in #155. No schema, migration or dependency changes.
 
+## Markup over a site photo (#158, owner decision D9)
+
+Files offers **Mark up** on an image; it opens `/draw?project=<id>&file=<id>`.
+Draw reads that file with the owner's session and letterboxes it, whole and
+uncropped, into the 800 × 600 document. Markup is painted on its own layer, so
+the eraser removes markup and never the photo. **Save to project** uploads one
+flattened PNG (`<photo name>-markup.png`) to the same project through
+`uploadProjectFile`; identical bytes are not stored twice and the photo itself
+is never changed. The label reads *Not saved* until a validated receipt, then
+*Saved to <project>*; a failure keeps the strokes and offers **Retry save**.
+Leaving with unsaved markup asks first.
+
+An unknown file, another account's file or a missing project shows *Photo
+unavailable*: nothing is saved and Generate stays disabled. From a photo,
+Generate saves the markup first and opens the photo's own project with that
+markup attached; it never creates a project. While a save is running, Save and
+Generate cannot start a second upload. Opening a photo makes its project the
+remembered one, so New Task defaults to it. At 320 px the two Generate buttons
+wrap instead of running off the screen. Without `?project=&file=`, Draw
+behaves as before. Evidence: `tests/e2e/site-visit-handoff.spec.ts`.
+
 ## Acceptance evidence
 
 `tests/e2e/draw-pointers.spec.ts` uses the production client/local Worker server.

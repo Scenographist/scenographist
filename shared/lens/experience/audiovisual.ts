@@ -99,6 +99,7 @@ export function viewingAnalysis(viewer: Vec3, raw: FlatSurface) {
       "Angular spans are orthogonal horizontal/vertical projections, not a solid angle, sightline/occlusion test or viewing-quality recommendation.",
   };
 }
+const RANGE_TOLERANCE_M = 1e-9;
 /** Ratio uses lens reference-to-screen distance / image width. No near-field lens offsets are inferred. */
 export function projectionGeometry(raw: ProjectionInput) {
   const p = z
@@ -154,9 +155,13 @@ export function projectionGeometry(raw: ProjectionInput) {
     impliedOnAxisThrowRatio: onAxis && normalDistanceM > 0 ? ratio : null,
     onAxis,
     side: local.z > 0 ? "front" : local.z < 0 ? "back" : "coplanar",
+    // Compare distances, not a divided ratio: a lens measured exactly at width × ratio
+    // (3 m × 1.1 = 3.3 m, or 23 ft converted to metres) must not fall one rounding
+    // step outside its own range. The tolerance is far below the 0.5 mm reporting step.
     withinInputRatioRange:
       onAxis && normalDistanceM > 0
-        ? ratio >= p.throwRatio.min && ratio <= p.throwRatio.max
+        ? normalDistanceM >= p.surface.widthM * p.throwRatio.min - RANGE_TOLERANCE_M &&
+          normalDistanceM <= p.surface.widthM * p.throwRatio.max + RANGE_TOLERANCE_M
         : null,
     inputEvidence: p.throwRatio.evidence,
     notice:

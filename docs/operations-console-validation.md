@@ -112,6 +112,34 @@ Scope items: incident by correlation id, audit with filters, keyboard reach
 Not covered by local fixtures (owner/environment): real Google OAuth sign-in,
 deployed telemetry freshness and physical assistive technology.
 
+## Edge states (11 December 2026)
+
+Main `961a9e9`; jsdom unit tests in `admin.test.tsx` "edge states (11 Dec)" and
+`admin-edge-states.spec.ts` (Chromium, 1440×900 and 390×844, default full-page
+axe, synthetic responses). Four defects found and fixed:
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Items queued but no oldest wait reported | "nothing queued" beside a non-zero Queued count | "not reported"; "nothing queued" only when nothing is; a real `0` stays "0 s" |
+| A refresh adds a newer error above a focused incident link | rows were keyed by position, so the focused link silently pointed at another incident | rows keyed by correlation id; focus stays on the same incident |
+| Correlation id containing `%` (with `/`, `?`, `#`) | wouter's `decodeURI` location made the id unreadable, so it was encoded twice and the wrong id requested | the id is read from the address as written; heading, request and Back return are exact |
+| The server refuses a later view (a tab press after the session lost its grant) | the focused tab was removed and focus fell to the page body | focus moves to the access-denied heading, only when focus was inside the console |
+
+Already correct and now pinned: stale only past exactly 5 min (5:00 is not
+stale); a section without `asOf` says "time not reported" and is not called
+fresh or stale; an `asOf` ahead of the browser clock reads "just now" with its
+absolute UTC time, never a negative age; one card recovers while another stays
+stale, and stale stays labelled while a refresh runs; a late audit page after
+the filters changed is not appended; leaving while audit history loads shows
+nothing stray; two filters together, one cleared alone, Clear restores the
+original rows, with rows either side of midnight UTC; letter shortcuts do not
+fire inside console fields; every view sends GET only.
+
+Design dependencies (not changed): the overview's `role=status` line
+re-announces "Refreshing…" and a new "Generated …" time on every 60 s refresh;
+whether that should be quieter is a design call. Sub-second waits round to
+"0 s" because the contract reports whole seconds.
+
 ## Staging check (owner-approved operator)
 
 **Where.** The repository has no separate staging environment: the supported
