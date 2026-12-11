@@ -145,7 +145,7 @@ describe.each([true, false])("world placement in a frozen handoff, flipY %s (#14
     const glb = readGlbJson(engine.files.get("engine/collision.glb")!);
     const nodes = (glb.nodes as { name: string }[]).map((n) => n.name);
     const declared = manifest.objects.flatMap((o: { collision: { node: string } | null }) => (o.collision ? [o.collision.node] : []));
-    expect(nodes.filter((n) => n.startsWith("UCX_")).sort()).toEqual(declared.sort());
+    expect([...nodes].sort()).toEqual(declared.sort());
     expect(glb.extras).toMatchObject({ units: "metres", upAxis: "Y", fidelity: "exact" });
     // Observed units, scale and provenance for the plate, as readiness states them.
     expect(previs.readiness.files.find((f) => f.path === "previs/world/scan.ply")!.units).toBe("as captured (not rescaled)");
