@@ -17,7 +17,9 @@ export class MockControlPlane implements ControlPlane {
   now = () => Date.now();
   leaseMs = 2000;
   codes = new Map<string, Code>();
-  nodes = new Map<string, { environment: string; pool: string; credential: string; revoked: boolean }>();
+  nodes = new Map<string, { environment: string; pool: string; credential: string; revoked: boolean; capabilities: Capabilities }>();
+  /** When set, a cloud-ephemeral node whose image revision is not listed is refused at enrollment (#415). */
+  acceptedImageRevisions: Set<string> | null = null;
   jobs = new Map<string, Job>();
   blobs = new Map<string, Uint8Array>();
   uploads: { jobId: string; attemptId: string; name: string; bytes: number }[] = [];
@@ -71,9 +73,11 @@ export class MockControlPlane implements ControlPlane {
     if (code.used) throw new ProtocolError('reused', 'Enrollment code already used');
     if (code.expiresAt <= this.now()) throw new ProtocolError('expired', 'Enrollment code expired');
     if (code.environment !== request.environment || code.pool !== request.pool) throw new ProtocolError('rejected', 'Code is scoped to another environment or pool');
+    const image = request.capabilities.host?.image.revision;
+    if (image !== undefined && this.acceptedImageRevisions && !this.acceptedImageRevisions.has(image)) throw new ProtocolError('rejected', `Image revision ${image} is not supported`);
     code.used = true;
     const nodeId = `node-${randomUUID()}`, credential = `cred-${randomUUID()}`;
-    this.nodes.set(nodeId, { environment: code.environment, pool: code.pool, credential, revoked: false });
+    this.nodes.set(nodeId, { environment: code.environment, pool: code.pool, credential, revoked: false, capabilities: request.capabilities });
     return { nodeId, environment: code.environment, pool: code.pool, credential, credentialExpiresAt: new Date(this.now() + 86_400_000).toISOString() };
   }
   async rotate(identity: NodeIdentity): Promise<NodeIdentity> {
