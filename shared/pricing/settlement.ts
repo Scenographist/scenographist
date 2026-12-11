@@ -23,6 +23,11 @@ export interface Authorization {
   /** Most the customer can be charged for this job, retries included. */
   capRetailUsd: string;
   estimate: boolean;
+  /**
+   * "model unit" pairs the quote priced. Usage in any other unit is a changed
+   * scope that needs a fresh quote. Absent on authorizations made before it existed.
+   */
+  scope?: string[];
 }
 
 export type AuthorizeResult = { ok: true; authorization: Authorization } | { ok: false; reason: "quote-unavailable" | "cap-below-quote" | "cap-required-for-estimate" };
@@ -47,10 +52,16 @@ export function authorize(q: Quote, ids: { accountingEventId: string; logicalJob
       quotedRetailUsd: pub.totalRetailUsd,
       capRetailUsd: toExactString(cap),
       estimate: pub.estimate,
+      scope: Array.from(new Set(pub.lines.map((l) => `${l.model} ${l.unit}`))).sort(),
     }),
   };
 }
 
+/**
+ * How the provider attested a quantity. Only "metered" can be charged: an
+ * "estimated" quantity at settlement is not observed consumption, so its line
+ * stays unresolved like a missing meter.
+ */
 export type UsageSource = "metered" | "estimated" | "missing";
 
 export interface AttemptUsage {
@@ -95,7 +106,7 @@ export interface Receipt {
   neuronTelemetry: number;
 }
 
-export type SettleResult = { ok: true; receipt: Receipt } | { ok: false; reason: "model-substituted" | "invalid-usage" | "rate-unavailable"; detail: string };
+export type SettleResult = { ok: true; receipt: Receipt } | { ok: false; reason: "model-substituted" | "scope-changed" | "invalid-usage" | "rate-unavailable"; detail: string };
 
 export function settle(catalog: Catalog, auth: Authorization, attempts: Attempt[]): SettleResult {
   const lines: ReceiptLine[] = [];
@@ -116,10 +127,13 @@ export function settle(catalog: Catalog, auth: Authorization, attempts: Attempt[
         if (u.quantity !== undefined && Number.isSafeInteger(u.quantity) && u.quantity >= 0) neuronTelemetry += u.quantity;
         continue;
       }
+      if (auth.scope && !auth.scope.includes(`${attempt.model} ${u.unit}`))
+        return { ok: false, reason: "scope-changed", detail: `${attempt.model} ${u.unit} was not in the authorized quote; quote again` };
       const payer = attempt.outcome === "completed" ? "customer" : "operator";
-      if (u.source === "missing" || u.quantity === undefined) {
+      if (u.source !== "metered" || u.quantity === undefined) {
         unresolved = true;
-        lines.push({ attemptId: attempt.attemptId, model: attempt.model, unit: u.unit, usageSource: "missing", billedQuantity: null, retailUsd: null, payer });
+        const usageSource = u.source === "estimated" && u.quantity !== undefined ? "estimated" : "missing";
+        lines.push({ attemptId: attempt.attemptId, model: attempt.model, unit: u.unit, usageSource, billedQuantity: null, retailUsd: null, payer });
         continue;
       }
       if (!Number.isSafeInteger(u.quantity) || u.quantity < 0)
