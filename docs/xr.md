@@ -16,3 +16,24 @@ All XR code shares the scene convention: metres, right-handed, +Y up, plan north
 - **`unfilledHeadsetRecord()`:** the record a physical-headset run must fill in. It stays `pending`, with null fields, until observed.
 
 Tests: `worker/test/xr-vr.test.ts`. Fixtures: `tests/fixtures/xr/landmarks.ts`, with landmarks at (0,0,0), (0,0,−2) and (3,0,−2) m, and `tests/fixtures/xr/mock-xr.ts`. These are emulated results only. No headset, camera or location was used.
+
+# Calibrated on-site AR (#385)
+
+- **`shared/xr/ar-session.ts`:**
+  - `enterAr(xr)` asks for `immersive-ar` with hit-test. With no WebXR, no AR support, or a refusal, it returns `{mode: "plan"}` with a reason, and the 2D plan opens.
+  - `HitReader` returns hit poses only between `begin(frame)` and `end()`. Empty results ask for manual placement.
+  - A hit pose is never a surveyed reference.
+- **`shared/xr/calibration.ts`:**
+  - `solveCalibration` takes exactly two verified, surveyed references, each with units (m, cm, mm, ft or in) and provenance.
+    - Up comes from the floor normal. A floor tilted more than 10° is refused.
+    - The take and site baselines are projected onto the floor to give yaw and translation, at a fixed 1:1 scale.
+    - It refuses, with a retry instruction: baselines under 0.5 m, slopes over 30°, unverified references and hit-test-only anchors.
+  - The result is a separate `scenographist.ar-calibration/1` record tied to the take ID. A recalibration is a new record (`supersedes`), and the take is never rewritten.
+  - `checkpoint` needs an independent third point.
+  - Confidence shows "Accuracy unknown" until a checkpoint is measured.
+  - `driftReport` compares initial and post-walk checkpoint errors.
+  - Tracking loss or a restart sets `needs-realignment`. Restored tracking alone does not re-validate.
+  - Tolerances are per use (visual review 0.10 m, layout check 0.05 m, setting-out 0.01 m) and must be declared before measuring.
+  - `unfilledDeviceRecord()` stays `pending` until a named device run is observed.
+
+Tests: `worker/test/xr-ar.test.ts`, using the #385 fixture: A=(0,0,0), B=(1,0,0), C=(0,0,1); yaw 0; translation (2,0,3); C measured at (2.03,0,4.04) gives a 0.05 m residual. These are fixture maths only. No camera, location or AR device was used.
