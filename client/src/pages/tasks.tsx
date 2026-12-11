@@ -64,6 +64,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { SprintBoardStatus, sprintBoardState } from "@/components/tasks/sprint-board-status";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Task, Sprint, TaskStatus, TaskPriority, Project } from "@shared/schema";
 import { readLastProject } from "@/lib/last-project";
@@ -582,9 +583,19 @@ export default function TasksPage() {
     queryKey: ["/api/tasks"],
   });
 
-  const { data: sprints = [] } = useQuery<Sprint[]>({
+  const sprintsQuery = useQuery<Sprint[]>({
     queryKey: ["/api/sprints"],
   });
+  const sprints = sprintsQuery.data ?? [];
+  const sprintState = sprintBoardState(sprintsQuery);
+  const showKanban = () => {
+    setView("kanban");
+    // Keep focus on the control that now names the visible board.
+    requestAnimationFrame(() => {
+      const tab = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tab-kanban"]')).find((el) => el.offsetParent !== null);
+      tab?.focus();
+    });
+  };
 
   const updateTaskMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: TaskStatus }) => {
@@ -721,7 +732,16 @@ export default function TasksPage() {
         </div>
       ) : (
         <ScrollArea className="flex-1">
-          <SprintView tasks={filteredTasks} sprints={sprints} />
+          {sprintState.kind === "active" ? (
+            <SprintView tasks={filteredTasks} sprints={sprints} />
+          ) : (
+            <SprintBoardStatus
+              state={sprintState.kind}
+              retrying={sprintsQuery.isFetching}
+              onRetry={() => void sprintsQuery.refetch()}
+              onShowKanban={showKanban}
+            />
+          )}
         </ScrollArea>
       )}
     </div>
