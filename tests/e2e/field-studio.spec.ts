@@ -487,3 +487,35 @@ test('a stale sheet entry reached by Forward or left by a reload is skipped, so 
     await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
   } finally { await context.close(); }
 });
+
+// Session 09 (#156 release check): the Share overlay in landscape against short portrait.
+// Same controls by name in both; every control stays inside the viewport when focused by keyboard.
+test('Share for review offers the same controls in 844×390 landscape as in 390×460 portrait, each in view when focused', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const seen: Record<string, string[]> = {};
+  for (const [width, height] of [[390, 460], [844, 390]] as const) {
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    try {
+      const page = await context.newPage();const f = await fixture(context);
+      await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+      await key(action(page, 'Select'));await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
+      await key(action(page, 'Comment'));
+      const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
+      const box = (await sheet.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(-1);expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      const controls = sheet.locator('button:visible, input:visible, select:visible, textarea:visible, [role="combobox"]:visible');
+      const names: string[] = [];
+      for (let i = 0; i < await controls.count(); i++) {
+        const c = controls.nth(i);
+        names.push(`${await c.evaluate(el => el.tagName.toLowerCase())}:${(await c.getAttribute('aria-label')) ?? (await c.textContent())?.trim() ?? ''}`);
+        await c.focus();
+        await expect.poll(async () => { const b = await c.boundingBox();return !!b && b.y >= 0 && b.y + b.height <= height + 1 && b.x >= -1 && b.x + b.width <= width + 1; }, { message: `${names[i]} in view at ${width}×${height}` }).toBe(true);
+      }
+      seen[`${width}x${height}`] = names;
+      await close(page);await expect(action(page, 'Comment')).toBeFocused();
+      expect((await f.read()).objects).toEqual(f.scene.objects);
+    } finally { await context.close(); }
+  }
+  expect(seen['844x390'].length).toBeGreaterThan(2);
+  expect(seen['844x390']).toEqual(seen['390x460']);
+});
