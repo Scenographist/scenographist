@@ -23,7 +23,7 @@ node --import tsx --test native/render/*.test.ts
   - renderer name, version and engine digest;
   - the recorded trace.
 - **Boundary semantics:** frame *i* covers output time [*i*/24, (*i*+1)/24). The shutter opens at the frame start. Samples sit at the midpoints of equal parts of the open interval. A 360° shutter never samples the next frame.
-- **Timebase:** the T1 tick model from #397 (705,600,000 ticks/s) through `timebase.ts`, a local port until #397 merges. `timebase.test` pins the values that must agree.
+- **Timebase:** T1's tick model (705,600,000 ticks/s) from `shared/playback/ticks` (#397, merged), re-exported by `timebase.ts`. The shot tests pin the values the recipe relies on.
 - **Holds:** a manual cue at project tick H holds project time until the recorded Go (`wallMs` → ticks), then resumes from H.
 - **Tracks:** sampled linearly by a local stand-in for #397's `sampleTracks`.
 - **H2 fixture:** exhibit 2 moves at 4.8 m/s and crosses the centre marker at project time 0.5 s = frame 12. The take also has an unlit patch chart and an HDR beacon (scene-linear 4, 2, 1).
@@ -81,4 +81,4 @@ This recipe produces no USD and reads no USD. Isolation:
 1. On an owned GPU: render frames 0–23, interrupt frame 12, requeue it alone, confirm the 23 other hashes, and record driver/runtime, wall time and peak VRAM.
 2. A duplicate completion and settlement reply on the real F2/F7 services: one publication, one logical charge under the quote.
 3. Import into a named, versioned film receiver: 24 frames, one-second duration, cue at frame 12, framing and colour transform within these tolerances. Record receiver settings, outcome and losses under #148.
-4. Replace the T1 port with `shared/playback` once #397 merges, the A1 adapter with S05's manifest, and the settlement mock with S06's F7.
+4. Replace the A1 adapter with S05's manifest and the settlement mock with S06's F7. (The T1 port was replaced by `shared/playback/ticks` once #397 merged.)

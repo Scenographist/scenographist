@@ -25,7 +25,7 @@ reference renderer, against a synthetic take and local adapters.
 | Immutable take manifest (A1) | S05, #374 | unpublished | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
-| Score clock and ticks (T1) | S09, #380 | open PR #397 | `timebase.ts`, a local port of #397's ticks; tracks sampled locally (#392) |
+| Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks`; tracks still sampled locally (#392) |
 | Settlement (F7) and shot publication | S06, S05 | unpublished | `settlement.ts`: `MockSettlement`, `LocalShotPublications` |
 | Shared acceptance fixture | S12, #150 Q1 | identities only | `testing/fixture.ts` |
 
