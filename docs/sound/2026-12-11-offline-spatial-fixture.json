@@ -1,0 +1,112 @@
+{
+  "date": "2026-12-11",
+  "kind": "offline-fixture",
+  "issue": 387,
+  "notAcceptance": "Fixture evidence from Scenographist's own offline renderer on synthetic impulse signals. Not a browser measurement, not a physical speaker or headphone check, and not a room measurement.",
+  "browserMeasured": false,
+  "physicalHeadphonesValidated": false,
+  "physicalSpeakersValidated": false,
+  "roomAcoustics": "unmeasured",
+  "signals": "Impulse trains at 100 per second (amplitude 0.5), single-sample impulses and a one-sample sync click. No music, recordings or tones.",
+  "sampleRate": 44100,
+  "timeBase": {
+    "ticksPerSecond": 240000,
+    "frameRate": {
+      "numerator": 25,
+      "denominator": 1
+    }
+  },
+  "distanceModel": {
+    "model": "inverse",
+    "refDistanceM": 1,
+    "maxDistanceM": 50,
+    "rolloff": 1
+  },
+  "panning": "equal power on the listener's horizontal plane",
+  "leftRight": {
+    "leftSource": {
+      "position": [
+        -2,
+        1.6,
+        -2
+      ],
+      "balanceDb": -12.608884
+    },
+    "mirroredRightSource": {
+      "position": [
+        2,
+        1.6,
+        -2
+      ],
+      "balanceDb": 12.608884
+    },
+    "mirrorErrorDb": 0,
+    "bothSourcesBalanceDb": -0.000001
+  },
+  "distance": {
+    "nearM": 1,
+    "farM": 4,
+    "measuredEnergyRatio": 16,
+    "expectedEnergyRatio": 16,
+    "errorDb": 0
+  },
+  "movingListener": {
+    "path": "x from −6 to +6 m at z = 0, facing −Z, over one second",
+    "quarters": [
+      {
+        "fromX": -6,
+        "toX": -3,
+        "balanceDb": 14.76385
+      },
+      {
+        "fromX": -3,
+        "toX": 0,
+        "balanceDb": 2.769394
+      },
+      {
+        "fromX": 0,
+        "toX": 3,
+        "balanceDb": -2.421435
+      },
+      {
+        "fromX": 3,
+        "toX": 6,
+        "balanceDb": -13.908636
+      }
+    ]
+  },
+  "zoneTrigger": {
+    "zoneId": "sound_zone",
+    "pathSampling": "listener position recorded every 1/48 s (0.25 m); the entry is the first recorded point inside",
+    "entries": 1,
+    "entryTick": 100000,
+    "expectedSample": 18375,
+    "observedSample": 18375
+  },
+  "syncClick": {
+    "expectedSample": 0,
+    "observedLeft": 0,
+    "observedRight": 0
+  },
+  "seek": {
+    "seekTick": 60000,
+    "clickTick": 168003,
+    "expectedOffsetSamples": 19845,
+    "observedOffsetSamples": 19845,
+    "firedAfterSeek": [
+      "click"
+    ]
+  },
+  "endOfRun": {
+    "runSeconds": 600,
+    "endTick": 143999999,
+    "expectedSample": 26459999,
+    "observedSample": 26459999,
+    "driftSamples": 0
+  },
+  "replay": {
+    "toleranceAbs": 0,
+    "maxDifferenceLeft": 0,
+    "maxDifferenceRight": 0
+  }
+}

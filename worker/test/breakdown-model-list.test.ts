@@ -29,7 +29,7 @@ const brief =
 const fixture: Breakdown = {
   id: "fixture", projectId: "fixture", sceneId: null, brief: cases[0].brief, discipline: "stage",
   fixedDimensions: cases[0].fixedDimensions, referenceKeys: [], header: cases[0].response.header, rows: [],
-  status: "working", modelId: BREAKDOWN_MODEL, durationMs: null, error: null, quotedCredits: 1, createdAt: "", updatedAt: "",
+  status: "working", modelId: BREAKDOWN_MODEL, durationMs: null, error: null, quotedCredits: 1, createdAt: "", updatedAt: "", proposal: null,
 };
 const counting = () => {
   const calls: unknown[][] = [];

@@ -4,7 +4,7 @@ import { defaultBreakdownModel, BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL, BREAKDO
 import type { Env } from '../env';
 import type { Breakdown } from '../../shared/breakdown';
 import cases from '../../evals/breakdown/cases.json';
-const breakdown: Breakdown = { id:'fixture',projectId:'fixture',sceneId:null,brief:cases[0].brief,discipline:'stage',fixedDimensions:cases[0].fixedDimensions,referenceKeys:[],header:cases[0].response.header,rows:[],status:'working',modelId:BREAKDOWN_MODEL,durationMs:null,error:null,quotedCredits:1,createdAt:'',updatedAt:'' };
+const breakdown: Breakdown = { id:'fixture',projectId:'fixture',sceneId:null,brief:cases[0].brief,discipline:'stage',fixedDimensions:cases[0].fixedDimensions,referenceKeys:[],header:cases[0].response.header,rows:[],status:'working',modelId:BREAKDOWN_MODEL,durationMs:null,error:null,quotedCredits:1,createdAt:'',updatedAt:'',proposal:null };
 // Request shape only: stand in an approved text model (the configured id is retired; see breakdown-model-list.test.ts).
 let restore: () => void;
 beforeAll(() => { restore = overrideAssistanceModel({ ...assistanceModel(BREAKDOWN_MODEL)!, status: 'available', retiredOn: null }); });

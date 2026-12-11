@@ -11,6 +11,7 @@ import {
   type Breakdown,
 } from "../../shared/breakdown";
 import { validateScene, type Scene } from "../../shared/scene";
+import { proposalIssues } from "../../shared/breakdown-proposal";
 import { parseBody, ownedProject } from "./projects";
 import { createScene } from "./scenes";
 import { sceneRequest, writeScene } from "../services/scene";
@@ -68,6 +69,8 @@ const response = (b: Breakdown) => ({
   ...b,
   summary: breakdownSummary(b.rows, b.fixedDimensions),
   price: breakdownPrice(b.referenceKeys.length),
+  /** What blocks preview in the stored proposal; empty when there is none or it is valid. */
+  proposalIssues: b.proposal ? proposalIssues(b.proposal, b.brief, b.rows.length) : [],
 });
 export function createBreakdownRoutes(model?: BreakdownModel) {
   const routes = new Hono<AppEnv>();
@@ -188,26 +191,37 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         );
       }
     const header = body.header ?? current.header;
+    const proposal = body.proposal ?? current.proposal;
+    // An edited proposal is stored only when every reference resolves. A rows
+    // edit alone may leave the stored proposal pointing at a removed row: it is
+    // kept, reported in proposalIssues, and blocks confirmation until fixed.
+    if (body.proposal) {
+      const issues = proposalIssues(body.proposal, current.brief, rows.length);
+      if (issues.length) throw new ApiError(422, "The proposal refers to rooms or rows that do not exist", issues);
+    }
     // An edit that leaves the draft as it is writes nothing and keeps updatedAt:
     // another tab's review stays valid, and a retried edit that already landed
     // (its stamp now old) succeeds instead of reading as a conflict.
     if (
       JSON.stringify(rows) === JSON.stringify(current.rows) &&
-      JSON.stringify(header) === JSON.stringify(current.header)
+      JSON.stringify(header) === JSON.stringify(current.header) &&
+      JSON.stringify(proposal) === JSON.stringify(current.proposal)
     )
       return c.json(response(current));
     assertUnchanged(current, body.expectedUpdatedAt);
     const update = await c.env.DB.prepare(
-      "UPDATE breakdowns SET rows=?,header=?,updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
+      "UPDATE breakdowns SET rows=?,header=?,proposal=?,updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=? AND proposal IS ?",
     )
       .bind(
         JSON.stringify(rows),
         JSON.stringify(header),
+        proposal ? JSON.stringify(proposal) : null,
         nextStamp(current.updatedAt),
         current.id,
         c.get("userId"),
         record.rows,
         record.header,
+        record.proposal ?? null,
       )
       .run();
     if (!update.meta.changes)
@@ -235,6 +249,12 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       throw new ApiError(409, "Breakdown must be a draft before confirmation");
     // After the confirmed cases, so a retry after a lost acknowledgement still opens its scene.
     assertUnchanged(current, body.expectedUpdatedAt);
+    // A proposal whose references no longer resolve (for example after a rows
+    // edit removed a placed row) is never previewed or built.
+    if (current.proposal) {
+      const issues = proposalIssues(current.proposal, current.brief, current.rows.length);
+      if (issues.length) throw new ApiError(422, "Fix the room proposal before confirming", issues);
+    }
     let layout;
     try {
       layout = layoutBreakdown(current.rows, current.fixedDimensions);
@@ -262,11 +282,12 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         violations,
       );
     const claimed = await c.env.DB.prepare(
-      "UPDATE breakdowns SET status='working', updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=?",
+      "UPDATE breakdowns SET status='working', updated_at=? WHERE id=? AND user_id=? AND status='draft' AND rows=? AND header=? AND proposal IS ?",
     )
       .bind(
         new Date().toISOString(), current.id, userId,
         JSON.stringify(current.rows), JSON.stringify(current.header),
+        current.proposal ? JSON.stringify(current.proposal) : null,
       )
       .run();
     if (!claimed.meta.changes)
