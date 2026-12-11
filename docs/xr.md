@@ -1,0 +1,18 @@
+# VR review of a frozen take (#384)
+
+All XR code shares the scene convention: metres, right-handed, +Y up, plan north −Z (the same as WebXR and three.js).
+
+- **`shared/xr/space.ts`:** a rig (the world pose of the reference-space origin: yaw plus translation), and conversions between world and reference space.
+- **`shared/xr/navigation.ts`:**
+  - `xrWorldFromSnapshot(takeId, scene, viewpoints)` gives a frozen, read-only view of a take: the desktop review viewpoints, the route stops (at their zone centroids, facing along the route), the walkable floor (experience zones) and teleport blockers (objects standing on the floor). Its `source` is `"double"` until A1 #374 and G2 #379 provide frozen transforms.
+  - Reference space preference: standing tries `local-floor`, then `local`; seated tries `local`, then `local-floor`. `local` standing gives an *estimated* floor, so distances are not measurements until calibrated (#385). The seated eye height is 1.2 m.
+  - `teleport` goes only to walkable, unblocked floor; a refusal keeps the rig. `snapTurn` pivots about the viewer's world position.
+- **`shared/xr/vr-session.ts`:** `VrController` drives a WebXR-shaped system (`navigator.xr` through `client/src/lib/xr-system.ts`, or a mock in tests).
+  - **Entry:** explicit only. Without WebXR, or when entry is refused or cancelled, the desktop review stays and focus returns to it.
+  - **Tracking:** loss (a null or emulated pose, or a hidden session) suspends teleport and turning until a tracked pose returns.
+  - **Exit:** returns the same take ID and origin viewpoint or stop, and removes both session listeners.
+  - **T1 binding:** viewer floor position feeds T1 as `presence` inputs, only when the zone set changes.
+  - **Frame stats:** median and p95 frame times and a dropped-frame count, from the session's timestamps.
+- **`unfilledHeadsetRecord()`:** the record a physical-headset run must fill in. It stays `pending`, with null fields, until observed.
+
+Tests: `worker/test/xr-vr.test.ts`. Fixtures: `tests/fixtures/xr/landmarks.ts`, with landmarks at (0,0,0), (0,0,−2) and (3,0,−2) m, and `tests/fixtures/xr/mock-xr.ts`. These are emulated results only. No headset, camera or location was used.
