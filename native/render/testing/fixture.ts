@@ -13,6 +13,7 @@
 import { COLOR_CONFIG, COLOR_CONFIG_DIGEST } from '../color';
 import { encodeBundle, fileEntry, manifestDigest, TAKE_ADAPTER, type MeshFile, type TakeBundle, type TakeInstance, type TakeManifest, type TextureFile, type Xyz } from '../take-manifest';
 import { SOURCE_FRAME } from '../../../shared/export/take-publication';
+import { TICKS_PER_SECOND } from '../timebase';
 
 const xyz = (x: number, y: number, z: number): Xyz => ({ x, y, z });
 
@@ -72,7 +73,15 @@ export interface FixtureOptions {
   /** Override instance transforms (#392 shot frames move an exhibit). */
   instances?: (list: TakeInstance[]) => TakeInstance[];
   dropFile?: string;
+  /** #392 shot elements: a centre marker, an HDR beacon, and exhibit-2 crossing the marker at project time 0.5 s. */
+  shot?: boolean;
+  /** S12's transition: the key light fades 60 → 15 cd over 1.5 s, and a manual cue holds project time at 0.5 s. */
+  transition?: boolean;
 }
+
+/** Exhibit-2 moves along X at 4.8 m/s: x = -2.4 m at 0 s, 0 at 0.5 s (frame 12 at 24 fps), +2.4 m at 1 s. */
+export const SHOT_MOTION = { startX: -2.4, endX: 2.4, z: 0.6, crossingSeconds: 0.5 };
+export const HDR_BEACON: [number, number, number] = [4, 2, 1];
 
 export const EXHIBIT_SCALE = 0.7;
 export function fixtureTake(o: FixtureOptions = {}): { bundle: Uint8Array; manifest: TakeManifest; digest: string; raw: TakeBundle } {
@@ -104,6 +113,13 @@ export function fixtureTake(o: FixtureOptions = {}): { bundle: Uint8Array; manif
     inst('graphic', 'Arrival graphic', 'box-unit', 'patch-chart', xyz(2.2, 1.7, -2.9), xyz(1.2, 0.6, 0.02)),
     inst('speaker', 'Audio speaker', o.proxySpeaker ? 'speaker-scan' : 'box-unit', 'speaker-black', xyz(3.4, 0.5, -2.2), xyz(0.5, 1, 0.5)),
   ];
+  if (o.shot || o.transition) {
+    instances = instances.map(i => (i.id === 'exhibit-2' ? { ...i, position_m: xyz(SHOT_MOTION.startX, 0.35, SHOT_MOTION.z), rotation_deg: xyz(0, 0, 0) } : i));
+    instances.push(
+      inst('centre-marker', 'Centre marker', 'box-unit', 'marker-white', xyz(0, 0.005, SHOT_MOTION.z + 0.6), xyz(0.1, 0.01, 0.6)),
+      inst('beacon', 'HDR beacon', 'box-unit', 'beacon-hdr', xyz(-1.9, 2.75, -2.9), xyz(0.3, 0.3, 0.02)),
+    );
+  }
   if (o.instances) instances = o.instances(instances);
   if (o.dropFile) delete files[o.dropFile];
   const manifest: TakeManifest = {
@@ -127,6 +143,11 @@ export function fixtureTake(o: FixtureOptions = {}): { bundle: Uint8Array; manif
       { id: 'opening-white', version: 1, baseColorLinear: [0.7, 0.7, 0.7] },
       { id: 'patch-chart', version: 1, baseColorLinear: [1, 1, 1], unlit: true, texture: { file: 'textures/patch-chart-v1.json', version: 1 } },
       { id: 'speaker-black', version: 1, baseColorLinear: [0.05, 0.05, 0.05] },
+      ...(o.shot || o.transition ? [
+        { id: 'marker-white', version: 1, baseColorLinear: [1, 1, 1] as [number, number, number], unlit: true },
+        // Emission above 1.0 in scene-linear: it must survive in the half-float master and clip once in the review.
+        { id: 'beacon-hdr', version: 1, baseColorLinear: HDR_BEACON, unlit: true },
+      ] : []),
     ],
     instances,
     cameras: [
@@ -135,6 +156,11 @@ export function fixtureTake(o: FixtureOptions = {}): { bundle: Uint8Array; manif
     ],
     lights: [{ id: 'key-light', revision: B ? 2 : 1, kind: 'point', position_m: xyz(1.5, 4, 2), colorLinear: [1, 1, 1], intensityCd: B ? 90 : 60 }],
     files: Object.entries(files).map(([p, b]) => fileEntry(p, mediaType(p), b)),
+    ...(o.shot || o.transition ? { tracks: [
+      { id: 'trk-exhibit-2-x', target: { kind: 'instance' as const, id: 'exhibit-2' }, param: 'position.x' as const, curve: 'linear' as const, keys: [{ tick: 0, value: SHOT_MOTION.startX }, { tick: TICKS_PER_SECOND, value: SHOT_MOTION.endX }] },
+      ...(o.transition ? [{ id: 'trk-key-fade', target: { kind: 'light' as const, id: 'key-light' }, param: 'intensityCd' as const, curve: 'linear' as const, keys: [{ tick: 0, value: 60 }, { tick: TICKS_PER_SECOND * 1.5, value: 15 }] }] : []),
+    ] } : {}),
+    ...(o.transition ? { manualCues: [{ id: 'cue-hold-b', tick: TICKS_PER_SECOND / 2 }] } : {}),
   };
   if (o.dropFile) manifest.files.push(fileEntry(o.dropFile, mediaType(o.dropFile), Buffer.from('placeholder')));
   const raw: TakeBundle = { manifest, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };

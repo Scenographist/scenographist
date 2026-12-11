@@ -25,7 +25,8 @@ reference renderer, against a synthetic take and local adapters.
 | Immutable take manifest (A1) | S05, #374 | unpublished | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
-| Score clock and ticks (T1) | S09, #380 | open PR #397 | used by the shot recipe through a local port (#392) |
+| Score clock and ticks (T1) | S09, #380 | open PR #397 | `timebase.ts`, a local port of #397's ticks; tracks sampled locally (#392) |
+| Settlement (F7) and shot publication | S06, S05 | unpublished | `settlement.ts`: `MockSettlement`, `LocalShotPublications` |
 | Shared acceptance fixture | S12, #150 Q1 | identities only | `testing/fixture.ts` |
 
 Each adapter carries only what these recipes read. None is a proposal for
@@ -70,6 +71,10 @@ allocated.
 - `still`: the PNG. Its `tEXt` chunks carry take, camera, frame, renderer and colour. The file holds no timestamps, so equal inputs give equal bytes.
 - `still-meta`: JSON with the renderer name, version and engine digest, the backend, take, camera and revision, light and material versions, profile, dimensions, samples, seed, colour, proxies, elapsed time per phase, byte count and SHA-256.
 - A `binding` digest over {take, camera, frame, output}.
+
+## Shot recipe and frames (#392)
+
+See `FILM-RECEIVING.md`.
 
 ## Tolerances used by the tests
 
