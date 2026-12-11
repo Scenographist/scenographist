@@ -21,7 +21,7 @@ rising above it, stops at the solid wall, passes the 1 m gap, stops at a jamb it
 overlaps by 0.1 m and passes one it clears by 0.05 m, settles on the floor when
 dropped from 1 m, and never falls. Every render MeshInstance3D must be visible. The ue5 packages are
 recorded, not imported as Godot collision: Godot makes no bodies of UCX_ nodes.
-A missing readback is "not run", never a pass. --self-test also checks that
+A missing readback is "not run" and a malformed one "fail", never a pass. --self-test also checks that
 broken readbacks are rejected.
 """
 import copy, hashlib, json, os, re, sys
@@ -278,7 +278,12 @@ def main(argv):
         Path(record).write_text(json.dumps({"status": "not run", "reason": "no Godot readback"}, indent=2))
         print("Godot readback: not run (no readback file); this is not a pass", file=sys.stderr)
         return 2
-    readback, walk = json.loads(Path(readback_path).read_text()), json.loads(Path(walk_path).read_text())
+    try:
+        readback, walk = json.loads(Path(readback_path).read_text()), json.loads(Path(walk_path).read_text())
+    except ValueError as e:
+        Path(record).write_text(json.dumps({"status": "fail", "reason": f"readback or walk is not valid JSON: {e}"}, indent=2))
+        print(f"Godot readback: FAIL readback or walk is not valid JSON: {e}", file=sys.stderr)
+        return 1
     try:
         result = check(packages, project, readback, walk)
         if "--self-test" in argv:
