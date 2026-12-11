@@ -81,3 +81,17 @@ cost and is never a retail line.
 3. **Model selection (S11).** No user-facing Workers AI model picker exists, because the models are fixed constants. `pricedModels(card)` is the list a picker should offer, and models absent from it should show as unavailable.
 4. **Credit conversion.** This needs the owner's approval of a conversion version before any credit amount derived from the catalog is shown.
 5. **Landing and Settings copy (#361 checklist).** This waits for 2 and 4. `tests/e2e/landing-price-units.spec.ts` should be extended once a quote is served.
+
+## Infrastructure cost record (#361 scope of 12 December, #415)
+
+`shared/pricing/infrastructure-cost.ts` attributes what first-party compute cost. It never prices anything for a user: the 25% hosted-model margin above does not set a GPU tariff, and the cost record has no retail field.
+
+- Each line names environment, workload, node, attempt, component (boot, warm compute, idle, retry, failed attempt, storage, transfer, teardown), currency, time window and rate provenance (`fixture`, `dated-offer` or `dated-bill`).
+- An unknown amount is `null`, counted in `unknownLines`, and makes the unit cost `incomplete`. It is never treated as zero.
+- The unit cost divides the known total, failed attempts included, by accepted deliverables. With none accepted it is `undefined-zero-accepted`.
+- `billStatus` stays `pending-bill` until every line comes from a dated bill.
+- `pilotGate` admits a pilot only when compute, storage and transfer are all bounded, an owner approval is recorded (tooling never fills it), the approval's fingerprint matches the offer's material terms, and the cap covers the estimate. It reports the first unmet step in a fixed order. A changed region, hardware, driver, price, duration, image or input set voids a prior cap.
+- `acceleratedEvidence` refuses CPU evidence (including a CPU recipe on a GPU host, or a software fallback) for an accelerated target.
+- `shareableSummary` keeps totals only, and `privateFields` lists account or credential-like keys in anything about to be shared.
+
+Reservations, balances and customer settlement stay with #360. All test amounts and offers are synthetic.
