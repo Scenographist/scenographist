@@ -1,0 +1,273 @@
+/**
+ * #385 AR interaction and re-alignment, on #407's calibration result shape.
+ *
+ * One flow per take. It reads the take's known reference points, never writes
+ * the take, and keeps each calibration as a separate observation. Accuracy is
+ * carried from the inputs: a reference without a declared measurement accuracy
+ * has no basis, and every displayed distance is rounded to what the inputs can
+ * support. Pure state and maths: no camera, location or device access.
+ */
+import {
+  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, driftReport, onTracking, realign as markRealigned, solveCalibration, toMetres,
+  type Alignment, type Calibration, type CheckpointResult, type Confidence, type Declared, type SurveyedReference, type Unit, type Use,
+} from "./calibration";
+import { horizontal, length, vec, type Vec3 } from "./space";
+
+/** A known reference point offered for calibration. `accuracy` is ± in `unit`, as declared by whoever measured it. */
+export interface Candidate extends Partial<Omit<SurveyedReference, "id" | "take">> { id: string; label: string; take: Vec3; accuracy?: number | null }
+
+export interface BasisIssue { id: string; message: string }
+/** What stops a candidate from being a measured reference. Missing data is named, never defaulted. */
+export function basisIssues(c: Candidate): BasisIssue[] {
+  const out: BasisIssue[] = [];
+  const say = (message: string) => out.push({ id: c.id, message: `${c.label}: ${message}` });
+  if (!c.site) say("no site measurement yet");
+  if (!c.unit) say("no unit declared for the site measurement");
+  if (!c.provenance) say("no record of how or when it was measured");
+  else if (c.provenance.method === "hit-test") say("only a hit-test pose, which is not a survey");
+  if (c.accuracy == null || !(c.accuracy > 0)) say("no measurement accuracy declared, so its error cannot be bounded");
+  if (c.verified !== true) say("not yet verified against the survey");
+  return out;
+}
+/** A length given in `unit`, in metres. */
+const inMetres = (v: number, unit: Unit) => toMetres(vec(v, 0, 0), unit).x;
+const accuracyM = (c: Candidate) => (c.accuracy && c.unit ? inMetres(c.accuracy, c.unit) : null);
+
+/** Decimal places supported by an accuracy in metres: 0.01 → 2, 0.002 → 3, 0.05 → 2. */
+export function placesFor(accM: number) { return Math.max(0, Math.min(4, Math.ceil(-Math.log10(accM) - 1e-9))); }
+/** A distance shown no more precisely than its inputs. */
+export function formatM(valueM: number, accM: number | null) {
+  if (accM == null) return `${valueM.toFixed(2)} m (accuracy unknown)`;
+  const p = placesFor(accM);
+  return `${valueM.toFixed(p)} m ±${accM.toFixed(p)}`;
+}
+
+/**
+ * First-order bound on the placement error at `p` from two references measured to ±σ
+ * over a horizontal baseline L: σ for the translation plus the heading error (≈2σ/L)
+ * swung over the distance from the baseline midpoint.
+ */
+export function placementBoundM(a: Vec3, b: Vec3, sigmaM: number, p: Vec3) {
+  const L = horizontal(a, b), mid = vec((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+  return sigmaM * (1 + (2 * horizontal(mid, p)) / L);
+}
+
+export type Verdict = "pass" | "fail" | "inconclusive";
+export interface CheckpointView extends CheckpointResult { phase: "initial" | "after-walk"; uncertaintyM: number; verdict: Verdict; text: string }
+
+export type FloorCheck = { ok: true; tiltDeg: number; text: string } | { ok: false; tiltDeg: number | null; text: string };
+export function floorCheck(normal: Vec3 | null | undefined, unit: Unit | null): FloorCheck {
+  if (!normal || length(normal) === 0) return { ok: false, tiltDeg: null, text: "No floor detected yet; point the device at the floor" };
+  const n = vec(normal.x / length(normal), normal.y / length(normal), normal.z / length(normal));
+  const tilt = (Math.acos(Math.min(1, Math.abs(n.y))) * 180) / Math.PI;
+  if (n.y <= 0) return { ok: false, tiltDeg: tilt, text: "The detected surface faces down; scan the floor, not the ceiling" };
+  const units = unit ? `site units ${unit}, shown in metres` : "site units not declared";
+  if (tilt > 10) return { ok: false, tiltDeg: tilt, text: `Floor up direction is ${tilt.toFixed(1)}° from vertical (limit 10°); find a level floor area · ${units}` };
+  return { ok: true, tiltDeg: tilt, text: `Floor up direction ${tilt.toFixed(1)}° from vertical · ${units}` };
+}
+
+export type Status =
+  | { kind: "idle" }
+  | { kind: "aligned"; calibrationId: string }
+  /** The last calibration is kept for reference but labelled stale; nothing is placed from it. */
+  | { kind: "stale"; lastCalibrationId: string; reason: string; tracking: "lost" | "restored" };
+
+export interface ArReceipt {
+  format: "scenographist.ar-receipt/1";
+  kind: "fixture" | "device";
+  takeId: string;
+  calibrationId: string | null;
+  supersedes: string | null;
+  references: { id: string; method: string | null; unit: Unit | null; accuracyM: number | null }[];
+  use: Use | null; toleranceM: number | null; declaredAt: string | null;
+  floorTiltDeg: number | null;
+  /** Translation error at the independent checkpoint, before and after the walk. */
+  initialCheckpointM: number | null; afterWalkCheckpointM: number | null; driftM: number | null;
+  /** Heading error of the re-measured baseline, recorded separately from translation. */
+  orientationErrorDeg: number | null;
+  uncertaintyM: number | null; verdict: Verdict | null;
+  trackingLossEvents: number; realignments: number;
+  device: string | null; browser: string | null; operator: string | null; observedAt: string | null; captureRef: string | null;
+}
+
+export class ArCalibrationFlow {
+  private picked: string[] = [];
+  private declared: Declared | null = null;
+  private cal: Calibration | null = null;
+  private committed: Calibration | null = null;
+  private alignment: Alignment = { state: "unaligned" };
+  private trackingNow: "tracking" | "lost" = "tracking";
+  private checkpoints: Partial<Record<"initial" | "after-walk", CheckpointView>> = {};
+  private orientationDeg: number | null = null;
+  private floor: FloorCheck | null = null;
+  private losses = 0;
+  private realignments = 0;
+
+  constructor(private take: string, private candidates: Candidate[], private extent: Vec3[] = []) {}
+
+  get takeId() { return this.take; }
+  get selected() { return [...this.picked]; }
+  get calibration() { return this.cal; }
+  get declaration() { return this.declared; }
+
+  /** Switch to another take: everything measured for the previous take is dropped. */
+  switchTake(takeId: string, candidates: Candidate[], extent: Vec3[] = []) {
+    Object.assign(this, new ArCalibrationFlow(takeId, candidates, extent));
+  }
+
+  /** Choose exactly two known references. Returns the reasons they cannot be used yet. */
+  select(ids: string[]): BasisIssue[] {
+    const unknown = ids.filter((id) => !this.candidates.some((c) => c.id === id));
+    if (unknown.length) return unknown.map((id) => ({ id, message: `${id} is not a reference point in take ${this.take}` }));
+    if (new Set(ids).size !== ids.length) return [{ id: ids[0], message: "Pick two different reference points" }];
+    this.picked = ids.slice(0, 2);
+    return this.issues();
+  }
+  issues(): BasisIssue[] {
+    const out = this.picked.flatMap((id) => basisIssues(this.candidate(id)));
+    if (this.picked.length < 2) out.push({ id: "", message: `Pick ${2 - this.picked.length} more reference point${this.picked.length === 1 ? "" : "s"}` });
+    return out;
+  }
+  private candidate(id: string) { return this.candidates.find((c) => c.id === id)!; }
+  /** The worse of the two references' declared accuracies, in metres. */
+  sigmaM(): number | null {
+    if (this.picked.length < 2) return null;
+    const s = this.picked.map((id) => accuracyM(this.candidate(id)));
+    return s.some((x) => x == null) ? null : Math.max(...(s as number[]));
+  }
+
+  declare(use: Use, at: string) { this.declared = declareTolerance(use, at); return this.declared; }
+
+  /** Warn before measuring when the chosen pair cannot hold the declared tolerance across the take. */
+  spacingWarning(): string | null {
+    const sigma = this.sigmaM();
+    if (!this.declared || sigma == null || this.picked.length < 2) return null;
+    const [a, b] = this.picked.map((id) => this.candidate(id).take);
+    const far = [a, b, ...this.extent].reduce((w, p) => Math.max(w, placementBoundM(a, b, sigma, p)), 0);
+    if (far <= this.declared.toleranceM) return null;
+    const p = placesFor(sigma), m = (v: number) => `${v.toFixed(p)} m`;
+    return `These references are ${m(horizontal(a, b))} apart. With ±${m(sigma)} measurements the farthest part of the take could be off by about ${m(far)}, more than the ${this.declared.toleranceM} m tolerance for ${this.declared.use}. Pick references farther apart or measure them more accurately.`;
+  }
+
+  checkFloor(normal: Vec3 | null | undefined) {
+    this.floor = floorCheck(normal, this.picked.length ? this.candidate(this.picked[0]).unit ?? null : null);
+    return this.floor;
+  }
+
+  /** Solve a calibration draft. It is not in use until `commit`. Refused while tracking is lost. */
+  solve(input: { floorNormal: Vec3; observedAt: string; id: string }): { ok: true; calibration: Calibration } | { ok: false; error: string } {
+    if (this.trackingNow === "lost") return { ok: false, error: "Tracking is lost; wait for it to return before calibrating" };
+    const issues = this.issues();
+    if (issues.length) return { ok: false, error: issues.map((i) => i.message).join("; ") };
+    const floor = this.checkFloor(input.floorNormal);
+    if (!floor.ok) return { ok: false, error: floor.text };
+    const refs = this.picked.map((id) => { const c = this.candidate(id); return { id: c.id, take: c.take, site: c.site!, unit: c.unit!, provenance: c.provenance!, verified: true }; });
+    const r = solveCalibration({ takeId: this.take, references: refs, floorNormal: input.floorNormal, observedAt: input.observedAt, id: input.id, supersedes: this.committed?.id ?? null });
+    if (r.ok) { this.cal = r.calibration; this.checkpoints = {}; this.orientationDeg = null; }
+    return r;
+  }
+
+  /** Use the draft. An earlier calibration stays on record through `supersedes`. */
+  commit() {
+    if (!this.cal) throw new Error("Calibrate before using the alignment");
+    if (this.trackingNow === "lost") throw new Error("Tracking is lost; wait for it to return before using the alignment");
+    if (this.alignment.state === "needs-realignment") this.realignments++;
+    this.committed = this.cal;
+    this.alignment = markRealigned(this.alignment, this.cal);
+    return this.status();
+  }
+
+  /** Abandon the draft: the committed calibration (or none) and the take are unchanged. */
+  cancel() { this.cal = this.committed; return this.status(); }
+
+  /** Forget the alignment on this device. Only placement is reset; the take and earlier records are untouched. */
+  reset() {
+    this.cal = null; this.committed = null; this.alignment = { state: "unaligned" };
+    this.checkpoints = {}; this.orientationDeg = null;
+    return this.status();
+  }
+
+  tracking(event: "lost" | "restored" | "restarted") {
+    if (event === "lost" || event === "restarted") { if (this.trackingNow !== "lost") this.losses++; this.trackingNow = event === "lost" ? "lost" : "tracking"; }
+    else this.trackingNow = "tracking";
+    this.alignment = onTracking(this.alignment, event);
+    return this.status();
+  }
+
+  status(): Status {
+    if (this.alignment.state === "aligned") return { kind: "aligned", calibrationId: this.alignment.calibrationId };
+    if (this.alignment.state === "needs-realignment") return { kind: "stale", lastCalibrationId: this.alignment.lastCalibrationId, reason: this.alignment.reason, tracking: this.trackingNow === "lost" ? "lost" : "restored" };
+    return { kind: "idle" };
+  }
+
+  statusText(): string {
+    const s = this.status();
+    if (s.kind === "idle") return "Not aligned: the 2D plan and take are shown without site placement";
+    if (s.kind === "aligned") return `Aligned to take ${this.take} by calibration ${s.calibrationId}`;
+    return s.tracking === "lost"
+      ? `Stale: ${s.reason}. Last alignment ${s.lastCalibrationId} is shown for reference only.`
+      : `Stale: ${s.reason}. Tracking is back; realign before relying on positions (last alignment ${s.lastCalibrationId}).`;
+  }
+
+  /** Measure the independent checkpoint and judge it against the declared tolerance with its uncertainty. */
+  measure(point: { id: string; take: Vec3; site: Vec3; unit: Unit; accuracy: number | null }, phase: "initial" | "after-walk", at: string): CheckpointView | { error: string } {
+    const cal = this.cal;
+    if (!cal || this.status().kind !== "aligned") return { error: "Align before measuring a checkpoint" };
+    if (!this.declared) return { error: "Declare the intended use and tolerance before measuring" };
+    if (Date.parse(at) <= Date.parse(this.declared.declaredAt)) return { error: "Declare the tolerance before measuring" };
+    const r = checkpoint(cal, point);
+    if ("error" in r) return r;
+    const sigma = this.sigmaM();
+    const own = point.accuracy != null && point.accuracy > 0 ? inMetres(point.accuracy, point.unit) : null;
+    if (sigma == null || own == null) return { error: "The checkpoint or a reference has no declared accuracy, so its result cannot be judged" };
+    const [a, b] = this.picked.map((id) => this.candidate(id).take);
+    const u = Math.hypot(placementBoundM(a, b, sigma, point.take), own);
+    const tol = this.declared.toleranceM;
+    const verdict: Verdict = r.horizontalM + u <= tol ? "pass" : r.horizontalM - u > tol ? "fail" : "inconclusive";
+    const said = verdict === "pass" ? "within" : verdict === "fail" ? "outside" : "too close to call against";
+    const text = `${phase === "initial" ? "Checkpoint" : "After walking"}: ${formatM(r.horizontalM, u)} — ${said} the ${tol} m tolerance${verdict === "inconclusive" ? "; measure more accurately to decide" : ""}`;
+    const view: CheckpointView = { ...r, phase, uncertaintyM: u, verdict, text };
+    this.checkpoints[phase] = view;
+    return view;
+  }
+
+  /** Heading error from a re-measured baseline (site units), kept apart from the translation residual. */
+  measureOrientation(a: Vec3, b: Vec3, unit: Unit) {
+    if (!this.cal) return { error: "Align before measuring orientation" } as const;
+    this.orientationDeg = baselineOrientationErrorDeg(this.cal, toMetres(a, unit), toMetres(b, unit));
+    return { deg: this.orientationDeg } as const;
+  }
+
+  confidence(): Confidence {
+    const c = this.checkpoints["after-walk"] ?? this.checkpoints.initial;
+    return c ? { kind: "measured", checkpointM: c.horizontalM, at: c.phase } : { kind: "unknown" };
+  }
+  confidenceText() {
+    const c = this.checkpoints["after-walk"] ?? this.checkpoints.initial;
+    return c ? `${c.text}` : confidenceText({ kind: "unknown" });
+  }
+
+  drift() {
+    const i = this.checkpoints.initial, w = this.checkpoints["after-walk"];
+    return i && w ? driftReport(i, w) : null;
+  }
+
+  /** The record S12 attaches to a physical AR receipt. Device fields stay null until a person observes them. */
+  receipt(device: Partial<Pick<ArReceipt, "device" | "browser" | "operator" | "observedAt" | "captureRef">> = {}): ArReceipt {
+    const cal = this.committed;
+    const last = this.checkpoints["after-walk"] ?? this.checkpoints.initial ?? null;
+    const observed = device.device != null && device.operator != null && device.observedAt != null;
+    return {
+      format: "scenographist.ar-receipt/1", kind: observed ? "device" : "fixture",
+      takeId: this.take, calibrationId: cal?.id ?? null, supersedes: cal?.supersedes ?? null,
+      references: this.picked.map((id) => { const c = this.candidate(id); return { id, method: c.provenance?.method ?? null, unit: c.unit ?? null, accuracyM: accuracyM(c) }; }),
+      use: this.declared?.use ?? null, toleranceM: this.declared?.toleranceM ?? null, declaredAt: this.declared?.declaredAt ?? null,
+      floorTiltDeg: this.floor?.tiltDeg ?? null,
+      initialCheckpointM: this.checkpoints.initial?.horizontalM ?? null, afterWalkCheckpointM: this.checkpoints["after-walk"]?.horizontalM ?? null,
+      driftM: this.drift()?.driftM ?? null, orientationErrorDeg: this.orientationDeg,
+      uncertaintyM: last?.uncertaintyM ?? null, verdict: last?.verdict ?? null,
+      trackingLossEvents: this.losses, realignments: this.realignments,
+      device: device.device ?? null, browser: device.browser ?? null, operator: device.operator ?? null, observedAt: device.observedAt ?? null, captureRef: device.captureRef ?? null,
+    };
+  }
+}
