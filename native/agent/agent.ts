@@ -1,0 +1,169 @@
+/**
+ * The outbound agent loop (#388): enroll or load an identity, recover any
+ * attempt interrupted by a restart, then pull compatible work with back-off.
+ * It never listens on a port; every exchange is a request it initiates.
+ */
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
+import { AGENT_VERSION, type AgentConfig } from './config';
+import { attemptDir, runAttempt } from './execute';
+import type { Logger } from './log';
+import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
+import { RECIPES, type RecipeEntry } from './recipes';
+import { readIdentity, readState, writeIdentity, writeState, type RestartState } from './state';
+
+export interface AgentOptions {
+  config: AgentConfig;
+  control: ControlPlane;
+  log: Logger;
+  probes?: Probes;
+  registry?: readonly RecipeEntry[];
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  random?: () => number;
+  renewEveryMs?: number;
+}
+
+export const abortableSleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
+  if (signal.aborted) return resolve();
+  const timer = setTimeout(resolve, ms);
+  signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+
+/** Exponential back-off with full jitter, capped. */
+export function nextDelay(previous: number, initial: number, max: number, random = Math.random) {
+  const ceiling = Math.min(max, previous ? previous * 2 : initial);
+  return Math.max(initial, Math.floor(ceiling * (0.5 + random() / 2)));
+}
+
+export class Agent {
+  identity: NodeIdentity | null = null;
+  capabilities: Capabilities | null = null;
+  stopped: string | null = null;
+  readonly results: FinalResult[] = [];
+  readonly delays: number[] = [];
+  private state: RestartState = { version: 1, nodeId: null, active: [] };
+  private readonly running = new Map<string, AbortController>();
+  private readonly stop = new AbortController();
+  constructor(private readonly o: AgentOptions) {}
+
+  secrets = () => (this.identity ? [this.identity.credential] : []);
+
+  async start(enrollmentCode?: string) {
+    const { config, control } = this.o;
+    this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, this.o.registry ?? RECIPES);
+    this.identity = await readIdentity(config.identityFile);
+    if (this.identity && (this.identity.environment !== config.environment || this.identity.pool !== config.pool)) {
+      // An identity is bound to one environment and pool; a config change never reuses it.
+      this.o.log('error', 'stored identity belongs to another environment or pool; refusing to use it', { nodeId: this.identity.nodeId });
+      this.identity = null;
+      throw new ProtocolError('rejected', 'Stored identity does not match the configured environment and pool');
+    }
+    if (!this.identity) {
+      if (!enrollmentCode) throw new ProtocolError('rejected', 'Not enrolled: an enrollment code is required');
+      const identity = await control.enroll({ code: enrollmentCode, environment: config.environment, pool: config.pool, agentVersion: AGENT_VERSION, capabilities: this.capabilities });
+      if (identity.environment !== config.environment || identity.pool !== config.pool) throw new ProtocolError('rejected', 'Enrollment returned an identity for another environment or pool');
+      this.identity = identity;
+      await writeIdentity(config.identityFile, identity);
+    }
+    this.state = await readState(config.stateFile);
+    this.state.nodeId = this.identity.nodeId;
+    this.o.log('info', 'agent started', { version: AGENT_VERSION, nodeId: this.identity.nodeId, environment: config.environment, pool: config.pool, mode: config.mode });
+    await this.recover();
+  }
+
+  async rotate() {
+    const next = await this.o.control.rotate(this.identity!);
+    if (next.nodeId !== this.identity!.nodeId || next.environment !== this.o.config.environment || next.pool !== this.o.config.pool)
+      throw new ProtocolError('rejected', 'Rotation returned an identity outside this node, environment or pool');
+    this.identity = next;
+    await writeIdentity(this.o.config.identityFile, next);
+  }
+
+  /** After a restart, resume an attempt only if the control plane confirms it is still ours. */
+  private async recover() {
+    for (const active of [...this.state.active]) {
+      let status: 'current' | 'superseded' | 'cancelled';
+      try { status = await this.o.control.attemptStatus(this.identity!, active.jobId, active.attemptId); }
+      catch (e) { if (e instanceof ProtocolError && e.code === 'revoked') { this.halt('identity revoked'); return; } throw e; }
+      this.o.log('info', 'recovering interrupted attempt', { jobId: active.jobId, attemptId: active.attemptId, status, phase: active.phase });
+      // Partial scratch from the interrupted run is never trusted: it is removed either way.
+      await rm(attemptDir(this.o.config.scratchRoot, active), { recursive: true, force: true });
+      await this.forget(active.attemptId);
+      if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
+    }
+  }
+  /** Attempts resumed at start-up after the control plane confirmed they are still ours. */
+  readonly recovered: Promise<FinalResult | null>[] = [];
+
+  private halt(reason: string) {
+    this.stopped = reason;
+    this.o.log('error', 'agent stopped claiming', { reason });
+    this.stop.abort();
+    for (const c of Array.from(this.running.values())) c.abort();
+  }
+  private async forget(attemptId: string) {
+    this.state.active = this.state.active.filter(a => a.attemptId !== attemptId);
+    await this.persist();
+  }
+  /** Serialised: the last write always reflects every slot's latest checkpoint. */
+  private writes: Promise<void> = Promise.resolve();
+  private persist() {
+    this.writes = this.writes.catch(() => {}).then(() => writeState(this.o.config.stateFile, this.state));
+    return this.writes;
+  }
+
+  cancel(jobId: string) { this.running.get(jobId)?.abort(); }
+  shutdown() { this.stop.abort(); for (const c of Array.from(this.running.values())) c.abort(); }
+
+  async runOne(assignment: Assignment, startSequence = 0) {
+    const controller = new AbortController();
+    this.running.set(assignment.jobId, controller);
+    this.state.active.push({ jobId: assignment.jobId, attemptId: assignment.attemptId, sequence: startSequence, phase: 'accepted', assignment });
+    await this.persist();
+    try {
+      const result = await runAttempt(assignment, {
+        control: this.o.control, identity: () => this.identity!, config: this.o.config, log: this.o.log, signal: controller.signal,
+        registry: this.o.registry, startSequence, renewEveryMs: this.o.renewEveryMs,
+        onCheckpoint: async ({ attemptId, sequence, phase }) => {
+          const entry = this.state.active.find(a => a.attemptId === attemptId);
+          if (entry) { entry.sequence = sequence; entry.phase = phase; await this.persist(); }
+        },
+      });
+      if (result) this.results.push(result);
+      return result;
+    } finally {
+      this.running.delete(assignment.jobId);
+      await this.forget(assignment.attemptId);
+    }
+  }
+
+  /** Pull loop. Resolves when stopped, revoked, or after `maxClaims` claims (tests). */
+  async run(maxClaims = Infinity) {
+    const { backoff } = this.o.config, sleep = this.o.sleep ?? abortableSleep, inflight = new Set<Promise<unknown>>();
+    let delay = 0, claims = 0;
+    while (!this.stop.signal.aborted && claims < maxClaims) {
+      if (inflight.size >= this.o.config.slots) { await Promise.race(inflight); continue; }
+      let assignment: Assignment | null = null;
+      try { assignment = await this.o.control.claim(this.identity!, this.capabilities!); claims += 1; }
+      catch (e) {
+        if (e instanceof ProtocolError && (e.code === 'revoked' || e.code === 'expired')) { this.halt(`identity ${e.code}`); break; }
+        if (e instanceof ProtocolError && e.code === 'boundary') { this.halt(e.message); break; }
+        claims += 1;
+        this.o.log('warn', 'claim failed; backing off', { error: (e as Error).message });
+      }
+      if (!assignment) {
+        delay = nextDelay(delay, backoff.initialMs, backoff.maxMs, this.o.random);
+        this.delays.push(delay);
+        await sleep(delay, this.stop.signal);
+        continue;
+      }
+      delay = 0;
+      const task = this.runOne(assignment).catch(e => this.o.log('error', 'attempt crashed', { error: (e as Error).message }));
+      inflight.add(task); task.finally(() => inflight.delete(task));
+    }
+    await Promise.all([...Array.from(inflight), ...this.recovered]);
+  }
+
+  scratchFor(a: Pick<Assignment, 'jobId' | 'attemptId'>) { return path.resolve(attemptDir(this.o.config.scratchRoot, a)); }
+}
