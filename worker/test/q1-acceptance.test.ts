@@ -5,7 +5,6 @@
  */
 import { describe, expect, it } from "vitest";
 import museum from "../../tests/fixtures/experience/museum.json";
-import museumText from "../../tests/fixtures/experience/museum.json?raw";
 import { parseDecimal, toExactString } from "../../shared/pricing/exact";
 import {
   Q1_TARGETS,
@@ -26,11 +25,13 @@ import {
 } from "../../shared/acceptance/q1";
 
 const FPS = { n: 24 };
+const PINNED_MUSEUM_CONTENT = "4d847aee60a938846e5c6d9d312eeb80f554ecd60a1975817befe1dd9df39887";
 
 describe("Q1 fixture pin (#150 61–67)", () => {
   it("reuses the canonical three-room fixture at a pinned digest", async () => {
-    // tests/fixtures/experience/museum.json, last changed in 30b92dbf; blob af666600.
-    expect(await sha256Hex(museumText)).toBe("3d2b414919f96440976d477a91fe44364598ba2dc838eb3c8c64d04fcd374eff");
+    // tests/fixtures/experience/museum.json, last changed in 30b92dbf (blob af666600, file
+    // SHA-256 3d2b4149…74eff). Pinned here by its content: the SHA-256 of its canonical JSON.
+    expect(await sha256Hex(canonicalJson(museum))).toBe(PINNED_MUSEUM_CONTENT);
   });
 
   it("traces the route through the three rooms", () => {
