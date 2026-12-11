@@ -92,8 +92,8 @@
           "area": "analysis",
           "label": "Brief breakdown",
           "state": "disabled",
-          "reason": "model_retired",
-          "message": "Brief breakdown is not offered yet.",
+          "reason": "runtime_not_permitted",
+          "message": "Brief breakdown does not run here. You can still write it by hand.",
           "since": null
         },
         {
@@ -216,8 +216,8 @@
           "area": "analysis",
           "label": "Brief breakdown",
           "state": "disabled",
-          "reason": "model_retired",
-          "message": "Brief breakdown is not offered yet.",
+          "reason": "runtime_not_permitted",
+          "message": "Brief breakdown does not run here. You can still write it by hand.",
           "since": null
         },
         {
@@ -340,8 +340,8 @@
           "area": "analysis",
           "label": "Brief breakdown",
           "state": "disabled",
-          "reason": "model_retired",
-          "message": "Brief breakdown is not offered yet.",
+          "reason": "runtime_not_permitted",
+          "message": "Brief breakdown does not run here. You can still write it by hand.",
           "since": null
         },
         {

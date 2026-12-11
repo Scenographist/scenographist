@@ -2,28 +2,42 @@
 
 The brief breakdown may send only the model ids on the versioned list in
 `worker/services/assistanceModels.ts` (`ASSISTANCE_MODEL_LIST_VERSION`
-`2026-12-11.1`), and only those the runtime policy allows. Any other id
-fails closed before a run is stored, quoted or dispatched:
+`2026-12-12.1`), and only those the runtime policy allows. The default policy
+follows the 2026-12-12 draft amendment on #372 and the #6 replacement
+milestone: a Workers AI binding is hosted model execution, so a configured
+binding yields **zero model calls** and manual authoring stays the path. Any
+refused id fails closed before a run is stored, quoted or dispatched, and every
+refusal ends with the same manual next step: "Write the breakdown rows by
+hand; nothing was charged."
 
 | Case | Route (create, retry) | Dispatch (`defaultBreakdownModel`) | `GET /api/capabilities` |
 | --- | --- | --- | --- |
 | No `AI` binding | 503 `binding_missing`, no row | not reached | `unconfigured` / `binding_missing` |
-| Binding present, model retired | 503 `model_retired`, no row | refused before `env.AI.run` | `disabled` / `model_retired` |
-| Binding present, id not listed, listed for another role, or host denied by policy | 503 `model_not_allowed`, no row | refused before `env.AI.run` | `disabled` / `model_not_allowed` |
-| Binding present, model listed and available | runs as before | calls the binding | `available` / `ok` |
+| Binding present, host not allowed by the runtime policy (the default), or a policy that cannot answer | 503 `runtime_not_permitted`, no row | refused before `env.AI.run` | `disabled` / `runtime_not_permitted`, "Brief breakdown does not run here. You can still write it by hand." |
+| Binding present, policy allows the host, model retired | 503 `model_retired`, no row | refused before `env.AI.run` | `disabled` / `model_retired` |
+| Binding present, id not listed, listed for another role, or a list record of unexpected shape | 503 `model_not_allowed`, no row | refused before `env.AI.run` | `disabled` / `model_not_allowed` |
+| Policy allows the host and the model is listed and available | runs as before | calls the binding | `available` / `ok` |
+| Model retired after the route check, before dispatch | 503; the run is kept as `failed` with `{breakdownId, capability, reason}` | refused before `env.AI.run` | follows the list |
 
 An absent binding is checked first and keeps its own reason, so a deployment
 that lacks the binding is never reported as a model refusal.
 Proof: `worker/test/breakdown-model-list.test.ts` (fake binding, zero calls
 for every refused id) and `worker/test/capabilities.test.ts`.
 
-## Catalog evidence (read 2026-12-11)
+## Catalog evidence (read 2026-12-11, rechecked 2026-12-12)
 
 Sources: the Workers AI models catalog
 (<https://developers.cloudflare.com/workers-ai/models/>), the Cloudflare
 changelog (<https://developers.cloudflare.com/changelog/>) and the Workers AI
 JSON mode page (updated 2026-09-14). Read through Cloudflare's documentation search, not a live
 account: what a given account can call is still unverified.
+
+Recheck on 2026-12-12, same method: the 2026-05-08 deprecation notice lists
+`@cf/meta/llama-3.1-8b-instruct` under "Models deprecated on May 30, 2026";
+the errors page gives HTTP 410, code 5028, for a deprecated model; the
+`mistral-small-3.1-24b-instruct` page shows no planned deprecation, and the
+model is absent from the 2026-11-05 notice (models deprecated on
+2026-11-20). Both list entries match the documentation.
 
 | Model id | Used for | Catalog status on 2026-12-11 | Notes |
 | --- | --- | --- | --- |
@@ -48,15 +62,25 @@ recorded cases (`evals/breakdown/`) against the new response shape.
 ## Runtime policy
 
 S01 owns the runtime policy (#372). Its interface is not published yet, so
-`localRuntimePolicy` (`local-adapter/1`) stands in: it allows Cloudflare-hosted
-Workers AI models for assistance and denies every other host. When S01
-publishes the policy, `AssistanceRuntimePolicy.allowsHost` is the one seam to
-replace; the list and the guards do not change.
+`localRuntimePolicy` stands in. Since 2026-12-12 it is `local-adapter/2`,
+following the draft amendment on #372 ("A direct Workers AI binding executes
+a hosted model") and the #6 replacement milestone ("A configured Workers AI
+binding or cloud API key yields zero model calls and no reservation"): it
+allows no hosted host. `local-adapter/1` (Workers AI allowed) is kept only as
+`workersAiAllowedPolicy`, for tests that model an owner re-allowing a host.
+
+A policy that throws, answers anything but `true`, or lacks `allowsHost` is
+treated as a refusal. When S01 publishes the policy,
+`AssistanceRuntimePolicy.allowsHost` is the one seam to replace; the list and
+the guards do not change. No environment variable selects the policy, so
+permission stays with S01's contract.
 
 ## Quote
 
 The quote is read through the existing price table (`priceFor` in
-`worker/services/pricing.ts`). `assistanceReadiness` reports binding, model
+`worker/services/pricing.ts`). S12's rate catalog (`shared/pricing/`, #401) is
+not wired in; a test uses it with fake cards only, to show that a missing rate
+is `unavailable`, never free, and that `canSubmit` refuses it. `assistanceReadiness` reports binding, model
 decision and quote separately: a refused model has no quote, and an allowed
 model whose provider has no price row reads `price_missing`. The
 `GET /api/breakdowns/price` response is unchanged.
@@ -66,8 +90,10 @@ model whose provider has no price row reads `price_missing`. The
 Named environments omit the `AI` binding on purpose (`wrangler.toml`: "AI is
 deliberately absent here until model/access/terms are approved"). This is the
 change a release reviewer would apply to preview once the model, access and
-terms are approved. It is not applied here, and applying it alone would still
-read `disabled` / `model_retired` until the text model is replaced.
+terms are approved. It is not applied here. Applying it alone would still
+read `disabled` / `runtime_not_permitted` under the current policy, and
+`model_retired` until the text model is replaced. The 2026-12-12 drafts on
+#6 and #372 supersede the paid preview this diff was prepared for.
 
 ```diff
  [env.preview.vars]

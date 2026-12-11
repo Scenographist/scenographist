@@ -28,7 +28,7 @@ States are evaluated in this order; the first that applies wins.
 | --- | --- | --- | --- |
 | `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
-| `disabled` | `model_retired`, `model_not_allowed` | The binding is present, but the model it would be asked for is retired at the catalog or is not on the assistance model list or allowed by runtime policy (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. | null |
+| `disabled` | `runtime_not_permitted`, `model_retired`, `model_not_allowed` | The binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
 | `available` | `ok` | | null |
 
@@ -55,8 +55,9 @@ provider register or a missing adapter setting; image layout; split into parts;
 brief breakdown create and retry without the AI binding (`analysis.breakdown`,
 `binding_missing`), refused before a run is stored or quoted; and, with the
 binding present, create and retry whose model is retired or not allowed
-(`model_retired`, `model_not_allowed`), refused at the same point and again
-before the binding is called.
+(`runtime_not_permitted`, `model_retired`, `model_not_allowed`), refused at the
+same point and again before the binding is called. Each of these refusals ends
+with the manual next step and stores, quotes and charges nothing.
 
 ## What a response never carries
 

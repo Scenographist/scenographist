@@ -88,7 +88,7 @@ describe("evaluation per environment", () => {
         "generation.video": "disabled:not_offered",
         "analysis.reference-images": "disabled:terms_unconfirmed",
         // The binding is present; the configured text model is retired (assistanceModels.ts).
-        "analysis.breakdown": "disabled:model_retired",
+        "analysis.breakdown": "disabled:runtime_not_permitted",
       });
   });
 

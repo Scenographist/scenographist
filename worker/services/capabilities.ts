@@ -47,6 +47,7 @@ export type CapabilityReason =
   | "binding_missing"
   | "model_retired"
   | "model_not_allowed"
+  | "runtime_not_permitted"
   | "provider_failing";
 
 export interface Capability {
@@ -102,8 +103,10 @@ const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
   price_missing: (l) => `${l} is not offered yet.`,
   setting_missing: (l) => `${l} is not set up here yet.`,
   binding_missing: (l) => `${l} is not set up here yet.`,
-  model_retired: (l) => `${l} is not offered yet.`,
-  model_not_allowed: (l) => `${l} is not offered yet.`,
+  // Only analysis capabilities carry these three; each names the manual path.
+  model_retired: (l) => `${l} is not offered yet. You can still write it by hand.`,
+  model_not_allowed: (l) => `${l} is not offered yet. You can still write it by hand.`,
+  runtime_not_permitted: (l) => `${l} does not run here. You can still write it by hand.`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 

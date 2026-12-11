@@ -7,7 +7,9 @@
  * - an id that is not on the list: model_not_allowed;
  * - an id that is on the list but retired at the catalog: model_retired;
  * - an id listed for another role (text vs vision): model_not_allowed;
- * - a host the runtime policy does not allow: model_not_allowed.
+ * - an entry whose status is anything but "available" or "retired": model_not_allowed;
+ * - a host the runtime policy does not allow, or a policy that cannot answer:
+ *   runtime_not_permitted.
  *
  * The evidence column is what the hosted catalog said on the date given. It is
  * a record, not a live lookup: the list changes only by a reviewed edit that
@@ -19,7 +21,7 @@
 import type { ProviderId } from "./providers";
 import { priceFor } from "./pricing";
 
-export const ASSISTANCE_MODEL_LIST_VERSION = "2026-12-11.1";
+export const ASSISTANCE_MODEL_LIST_VERSION = "2026-12-12.1";
 
 export type AssistanceRole = "structured-text" | "vision";
 export type CatalogStatus = "available" | "retired";
@@ -43,7 +45,10 @@ export interface AssistanceModelEntry {
 }
 
 const MODELS_PAGE = "https://developers.cloudflare.com/workers-ai/models/";
-const CHANGELOG = "https://developers.cloudflare.com/changelog/";
+const DEPRECATIONS_2026_05 = "https://developers.cloudflare.com/changelog/post/2026-05-08-planned-model-deprecations/";
+const DEPRECATIONS_2026_11 = "https://developers.cloudflare.com/changelog/post/2026-11-05-planned-model-deprecations/";
+const ERRORS_PAGE = "https://developers.cloudflare.com/workers-ai/platform/errors/";
+const VISION_MODEL_PAGE = "https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/";
 
 export const assistanceModels: readonly AssistanceModelEntry[] = [
   {
@@ -54,9 +59,9 @@ export const assistanceModels: readonly AssistanceModelEntry[] = [
     status: "retired",
     retiredOn: "2026-05-30",
     evidence: {
-      checkedOn: "2026-12-11",
-      sources: [MODELS_PAGE, CHANGELOG],
-      note: "Marked Deprecated on the models page; the 2026-05-08 changelog deprecates it on 2026-05-30. Deprecated models answer HTTP 410 (error 5028).",
+      checkedOn: "2026-12-12",
+      sources: [MODELS_PAGE, DEPRECATIONS_2026_05, ERRORS_PAGE],
+      note: "Listed under 'Models deprecated on May 30, 2026' in the 2026-05-08 changelog; the errors page gives HTTP 410, code 5028, for a deprecated model. Rechecked 2026-12-12.",
     },
   },
   {
@@ -67,28 +72,37 @@ export const assistanceModels: readonly AssistanceModelEntry[] = [
     status: "available",
     retiredOn: null,
     evidence: {
-      checkedOn: "2026-12-11",
-      sources: [MODELS_PAGE],
-      note: "Active, no deprecation notice. Its register row stays unconfirmed, so assertProvider still refuses it.",
+      checkedOn: "2026-12-12",
+      sources: [MODELS_PAGE, VISION_MODEL_PAGE, DEPRECATIONS_2026_11],
+      note: "Model page shows no planned deprecation and it is absent from the 2026-11-05 deprecation list. Its register row stays unconfirmed, so assertProvider still refuses it. Rechecked 2026-12-12.",
     },
   },
 ];
 
 export type ModelDecision =
   | { ok: true; entry: AssistanceModelEntry }
-  | { ok: false; reason: "model_retired" | "model_not_allowed"; detail: string };
+  | { ok: false; reason: "model_retired" | "model_not_allowed" | "runtime_not_permitted"; detail: string };
 
 /**
  * Runtime policy seam. S01 owns the runtime policy (#372); until it publishes
- * an interface, this local adapter stands in: it allows Cloudflare-hosted
- * Workers AI models for assistance and denies every other host.
+ * an interface, this local adapter stands in. It follows the 2026-12-12 draft
+ * amendment on #372 and the #6 replacement milestone: a Workers AI binding is
+ * hosted model execution, so no hosted host is allowed and a configured
+ * binding yields zero model calls. Manual and deterministic authoring stay.
+ * The earlier adapter (local-adapter/1, Workers AI allowed) is kept only so
+ * tests can model a deployment whose owner re-allows a host.
  */
 export interface AssistanceRuntimePolicy {
   version: string;
   allowsHost(host: string, role: AssistanceRole): boolean;
 }
 export const localRuntimePolicy: AssistanceRuntimePolicy = {
-  version: "local-adapter/1",
+  version: "local-adapter/2 (#372 draft 2026-12-12: no hosted inference)",
+  allowsHost: () => false,
+};
+/** Test-only: the superseded adapter that allowed Workers AI. Never the default. */
+export const workersAiAllowedPolicy: AssistanceRuntimePolicy = {
+  version: "local-adapter/1 (superseded)",
   allowsHost: (host) => host === "workers-ai",
 };
 
@@ -114,12 +128,24 @@ export function assistanceModelDecision(id: string, role: AssistanceRole): Model
   const entry = assistanceModel(id);
   if (!entry) return { ok: false, reason: "model_not_allowed", detail: "not on the assistance model list" };
   if (entry.role !== role) return { ok: false, reason: "model_not_allowed", detail: `listed for ${entry.role}, not ${role}` };
-  if (!policy.allowsHost(entry.host, role))
-    return { ok: false, reason: "model_not_allowed", detail: `host ${entry.host} is not allowed by runtime policy ${policy.version}` };
+  // Anything the list does not spell out exactly is refused, never treated as available.
+  if (entry.status !== "available" && entry.status !== "retired")
+    return { ok: false, reason: "model_not_allowed", detail: `unrecognised catalog status ${JSON.stringify(entry.status)}` };
+  let allowed = false;
+  try {
+    allowed = policy.allowsHost(entry.host, role) === true;
+  } catch {
+    allowed = false;
+  }
+  if (!allowed)
+    return { ok: false, reason: "runtime_not_permitted", detail: `host ${entry.host} is not allowed by runtime policy ${policy.version}` };
   if (entry.status === "retired")
     return { ok: false, reason: "model_retired", detail: `retired on ${entry.retiredOn} per the catalog read on ${entry.evidence.checkedOn}` };
   return { ok: true, entry };
 }
+
+/** What a person can do instead when assistance is refused. Fixed text, safe to show anyone. */
+export const MANUAL_NEXT_STEP = "Write the breakdown rows by hand; nothing was charged.";
 
 /**
  * Readiness of one assistance model on a deployment, from the three checks

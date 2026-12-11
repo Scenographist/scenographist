@@ -8,7 +8,7 @@ import {
 import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import type { Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
-import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
+import { assistanceModelDecision, MANUAL_NEXT_STEP, type AssistanceRole } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
 import { assertProvider } from "./providers";
 import { sceneRequest } from "./scene";
@@ -114,9 +114,13 @@ export function assertBreakdownModel(id: string, role: AssistanceRole) {
   const decision = assistanceModelDecision(id, role);
   if (!decision.ok)
     throw capabilityRefused(
-      decision.reason === "model_retired"
-        ? "Brief breakdown's model has been retired; no run was started"
-        : "Brief breakdown's model is not allowed; no run was started",
+      `${
+        decision.reason === "model_retired"
+          ? "Brief breakdown's model has been retired"
+          : decision.reason === "runtime_not_permitted"
+            ? "Brief breakdown does not run a hosted model here"
+            : "Brief breakdown's model is not allowed"
+      }; no run was started. ${MANUAL_NEXT_STEP}`,
       "analysis.breakdown",
       decision.reason,
     );
@@ -357,7 +361,12 @@ export async function runBreakdown(
         record.updated_at,
       )
       .run();
-    throw new ApiError(failure.status, failure.message, { breakdownId: id });
+    // A refusal by the model list or runtime policy keeps its capability and reason next to the run id.
+    const refused = failure.details as { capability?: string; reason?: string } | undefined;
+    throw new ApiError(failure.status, failure.message, {
+      breakdownId: id,
+      ...(refused?.capability === "analysis.breakdown" ? { capability: refused.capability, reason: refused.reason } : {}),
+    });
   }
 }
 /**
