@@ -7,8 +7,13 @@ import { newExperience, EXPERIENCE_KEY } from '../../../shared/lens/experience/s
 import { PLAYBACK_SETTINGS_KEY, type Score } from '../../../shared/playback/score';
 import { framesToTicks, seconds } from '../../../shared/playback/ticks';
 
+// Valid per-kind params, so the same scene can also be written through the real scene API (e2e).
+const params: Record<string, object> = {
+  lighting_position: { type: 'bar', label: 'Wash', length: 0.5, height: 3 },
+  camera: { sensorFormat: 'Super 35', sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 35, focusDistance: 5, aperture: 2.8, aspect: '16:9' },
+};
 const box = (id: string, name: string, kind: string, x: number, asset: string | null = null) => ({
-  id, name, parentId: null, kind, group: 'set', role: 'platform', params: {}, position: { x, y: 3, z: 0 }, size: { width: 0.5, height: 0.5, depth: 0.5 },
+  id, name, parentId: null, kind, group: 'set', role: 'platform', params: params[kind] ?? {}, position: { x, y: 3, z: 0 }, size: { width: 0.5, height: 0.5, depth: 0.5 },
   rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset, material: null, notes: null, visible: true, locked: false, provenance: 'exact',
 });
 const room = (id: string, name: string, x0: number, x1: number) => ({ id, name, kind: 'experience' as const, outline: [{ x: x0, z: -3 }, { x: x1, z: -3 }, { x: x1, z: 3 }, { x: x0, z: 3 }], objectIds: [], notes: '' });
