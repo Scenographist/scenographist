@@ -7,8 +7,10 @@
  * stub throws, and the binding-less env has no AI at all.
  */
 import { env } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { createApp } from "../index";
+import { assistanceModel, overrideAssistanceModel } from "../services/assistanceModels";
+import { BREAKDOWN_MODEL } from "../services/breakdown";
 import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./helpers";
 
 const app = createApp();
@@ -25,7 +27,13 @@ async function call(target: typeof env, path: string, init: RequestInit = {}) {
 const count = async () =>
   (await env.DB.prepare("SELECT COUNT(*) AS n FROM breakdowns").first<{ n: number }>())!.n;
 
+// These cases are about the binding, not the model list: stand in an approved
+// text model so the configured (retired) id does not refuse first. The
+// retired-model refusal is covered by breakdown-model-list.test.ts.
+let restoreModel: () => void;
+afterEach(() => restoreModel());
 beforeEach(async () => {
+  restoreModel = overrideAssistanceModel({ ...assistanceModel(BREAKDOWN_MODEL)!, status: "available", retiredOn: null });
   await resetDatabase();
   user = await registerUser("binding@example.test");
   const p = await requestAs(user, "/api/projects", json("POST", { title: "Opera", category: "stage-design", chatType: "concept" }));

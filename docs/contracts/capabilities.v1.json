@@ -91,9 +91,9 @@
           "id": "analysis.breakdown",
           "area": "analysis",
           "label": "Brief breakdown",
-          "state": "available",
-          "reason": "ok",
-          "message": "Brief breakdown is available.",
+          "state": "disabled",
+          "reason": "model_retired",
+          "message": "Brief breakdown is not offered yet.",
           "since": null
         },
         {
@@ -215,9 +215,9 @@
           "id": "analysis.breakdown",
           "area": "analysis",
           "label": "Brief breakdown",
-          "state": "available",
-          "reason": "ok",
-          "message": "Brief breakdown is available.",
+          "state": "disabled",
+          "reason": "model_retired",
+          "message": "Brief breakdown is not offered yet.",
           "since": null
         },
         {
@@ -339,9 +339,9 @@
           "id": "analysis.breakdown",
           "area": "analysis",
           "label": "Brief breakdown",
-          "state": "available",
-          "reason": "ok",
-          "message": "Brief breakdown is available.",
+          "state": "disabled",
+          "reason": "model_retired",
+          "message": "Brief breakdown is not offered yet.",
           "since": null
         },
         {

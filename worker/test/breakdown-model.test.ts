@@ -1,9 +1,14 @@
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { assistanceModel, overrideAssistanceModel } from '../services/assistanceModels';
 import { defaultBreakdownModel, BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL, BREAKDOWN_JSON_SCHEMA } from '../services/breakdown';
 import type { Env } from '../env';
 import type { Breakdown } from '../../shared/breakdown';
 import cases from '../../evals/breakdown/cases.json';
 const breakdown: Breakdown = { id:'fixture',projectId:'fixture',sceneId:null,brief:cases[0].brief,discipline:'stage',fixedDimensions:cases[0].fixedDimensions,referenceKeys:[],header:cases[0].response.header,rows:[],status:'working',modelId:BREAKDOWN_MODEL,durationMs:null,error:null,quotedCredits:1,createdAt:'',updatedAt:'' };
+// Request shape only: stand in an approved text model (the configured id is retired; see breakdown-model-list.test.ts).
+let restore: () => void;
+beforeAll(() => { restore = overrideAssistanceModel({ ...assistanceModel(BREAKDOWN_MODEL)!, status: 'available', retiredOn: null }); });
+afterAll(() => restore());
 it('uses schema-bound text and guided vision requests with recorded responses only', async () => {
   const run = vi.fn(async (..._args: unknown[]) => ({response: JSON.stringify(cases[0].response)}));
   // Deliberately has no network-capable binding or credentials.

@@ -21,6 +21,8 @@ import {
   breakdownPrice,
   breakdownProvider,
   recoverBreakdown,
+  assertBreakdownModel,
+  breakdownDispatch,
   BREAKDOWN_MODEL,
   BREAKDOWN_VISION_MODEL,
   type BreakdownModel,
@@ -75,13 +77,19 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
    * stored or quoted, with the reason GET /api/capabilities already reports,
    * instead of a failed run that says to retry. An injected model (tests) runs.
    */
-  const assertModel = (env: AppEnv["Bindings"]) => {
+  const assertModel = (env: AppEnv["Bindings"], referenceCount: number) => {
     if (!model && !env.AI)
       throw capabilityRefused(
         "Brief breakdown is not configured on this deployment; no run was started",
         "analysis.breakdown",
         "binding_missing",
       );
+    // Same list and policy the dispatch guard applies, checked once the
+    // binding exists so an absent binding keeps its own reason.
+    if (!model) {
+      const { id, role } = breakdownDispatch(referenceCount);
+      assertBreakdownModel(id, role);
+    }
   };
   /** Price before any call: ?references=n prices a brief with n reference images. */
   routes.get("/api/breakdowns/price", (c) => {
@@ -97,7 +105,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       ),
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
-    assertModel(c.env);
+    assertModel(c.env, input.referenceKeys.length);
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
     const id = `breakdown-${crypto.randomUUID()}`,
       time = new Date().toISOString();
@@ -139,7 +147,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       current = await readBreakdown(c.env, c.req.param("id"), userId);
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
-    assertModel(c.env);
+    assertModel(c.env, current.referenceKeys.length);
     const claimed = await c.env.DB.prepare(
       "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
     )

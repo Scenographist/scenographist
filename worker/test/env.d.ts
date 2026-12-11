@@ -24,3 +24,9 @@ declare module "*.md?raw" {
   const text: string;
   export default text;
 }
+
+// Worker source read as text, for static checks over what a module can send.
+declare module "*.ts?raw" {
+  const text: string;
+  export default text;
+}

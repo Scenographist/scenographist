@@ -28,6 +28,7 @@ States are evaluated in this order; the first that applies wins.
 | --- | --- | --- | --- |
 | `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
+| `disabled` | `model_retired`, `model_not_allowed` | The binding is present, but the model it would be asked for is retired at the catalog or is not on the assistance model list or allowed by runtime policy (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
 | `available` | `ok` | | null |
 
@@ -35,7 +36,7 @@ States are evaluated in this order; the first that applies wins.
 
 Nothing is configured twice. Each state comes from a check that already exists:
 
-- `disabled`: the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout and split into parts need an approved row, and split has none yet) and the video routes, which are not offered yet.
+- `disabled`: the assistance model list (`assistanceModels.ts`), the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout and split into parts need an approved row, and split has none yet) and the video routes, which are not offered yet.
 - `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, and the `AI` binding.
 - `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
 
@@ -52,7 +53,10 @@ prices, products, checkout, portal and webhook; Google and X sign-in; video,
 animate and video iteration; prompt generation; every job refused by the
 provider register or a missing adapter setting; image layout; split into parts;
 brief breakdown create and retry without the AI binding (`analysis.breakdown`,
-`binding_missing`), refused before a run is stored or quoted.
+`binding_missing`), refused before a run is stored or quoted; and, with the
+binding present, create and retry whose model is retired or not allowed
+(`model_retired`, `model_not_allowed`), refused at the same point and again
+before the binding is called.
 
 ## What a response never carries
 
