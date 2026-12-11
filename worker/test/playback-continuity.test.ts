@@ -9,17 +9,16 @@ import { venueClock, venueInstant } from '../../shared/playback/venue';
 import { scoredSnapshot, threeRoomScene, threeRoomScore } from '../../tests/fixtures/playback/three-room';
 
 const cues = (events: PlaybackEvent[]) => events.flatMap((e) => (e.type === 'cue' ? [[e.cueId, e.tick, e.pass] as const] : []));
-const light = (score: Score, tick: number): Score => ({
+const light = (cues: Score['cues'], tick: number): Score => ({
   version: 1, frameRate: { num: 30000, den: 1001 }, durationTicks: tick, loop: null,
-  tracks: [{ id: 'trk', target: { kind: 'light', id: 'light-a' }, param: 'intensity', base: 0 }], cues: [],
-  ...score,
+  tracks: [{ id: 'trk', target: { kind: 'light', id: 'light-a' }, param: 'intensity', base: 0 }], cues,
 });
 
 describe('#380 playback continuity', () => {
   it('fires cues on exact integer ticks at 30000/1001 when driven by 60 Hz display frames', () => {
     const rate = { num: 30000, den: 1001 };
     const frames = [1, 299, 17_982]; // 17,982 frames ≈ 10 minutes of NTSC video
-    const score = light({ cues: frames.map((f, i) => ({ id: `cue-${f}`, order: i, trigger: { type: 'time' as const, at: framesToTicks(f, rate) }, changes: [] })) } as unknown as Score, framesToTicks(18_000, rate));
+    const score = light(frames.map((f, i) => ({ id: `cue-${f}`, order: i, trigger: { type: 'time' as const, at: framesToTicks(f, rate) }, changes: [] })), framesToTicks(18_000, rate));
     for (const f of frames) expect(Number.isSafeInteger(framesToTicks(f, rate))).toBe(true);
     const pb = new Playback(score); pb.apply({ kind: 'play' });
     const step = msToTicks(1000 / 60);
