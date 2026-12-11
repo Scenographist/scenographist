@@ -51,8 +51,9 @@ const WRITER_UNITS: Record<string, string> = {
 const PATH_UNITS: Record<string, string> = {
   "experience/graphics-schedule.csv": "metres and degrees",
   "experience/visitor-route.csv": "metres, square metres and seconds",
+  "bim/opening-schedule.csv": "metres and degrees",
 };
-const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf"]);
+const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf", "bim/plan.pdf"]);
 const DRAWING_WRITERS = new Set([
   "stage-drawings",
   "film-plan",

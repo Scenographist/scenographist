@@ -35,6 +35,15 @@ Each row of the #140 acceptance checklist has a test on main `9698583`. The boxe
 | Every power/AV schedule row carries an evidence state; none defaults to measured. | `experience-power-av.test.ts`, "writes one row per relevant saved device with explicit units and evidence", "never shows stale, generated or unbound geometry as measured" and its negative controls |
 | The stand drawing PDF states its units and the revision of the source take. | `experience-packs.test.ts`, "states units and the source take revision on the stand drawing PDF" |
 
+**H3 (11 December): plan and openings from one take, across takes A and B.** `arch-sheets-takes.test.ts` puts two partitions with doors and a window between the three rooms, then freezes take A. It then moves a wall 0.5 m, widens a door from 1.0 to 1.2 m, swaps two stops and freezes B. From the stored BIM packages:
+- `bim/opening-schedule.csv` joined by Opening ID shows exactly those edits (door width; the moved openings' X), and each file names its own take.
+- `bim/plan.pdf` states its units and source take, and dimensions both 12 m partitions.
+- The route sheets keep A's order and B's swap.
+- A exported again after B is the same text.
+- In `bim/scene.ifc` (IFC4), a wall that hosts an opening is a bounding-box proxy, with no `IfcRelVoidsElement` and no `IfcOpeningElement`. That is a semantic loss for an opening, stated in the file's ExportNotice.
+
+The reviewer opening the sheets and a named CAD/BIM receiver run on these packages are **pending**.
+
 All of this is parser-level proof on synthetic fixtures. No installer, spreadsheet application or receiving app has opened these files.
 
 ## Using the files as they ship today

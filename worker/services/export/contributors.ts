@@ -7,7 +7,8 @@ import {experienceOf} from '../../../shared/lens/experience/saved';
 import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
 import { avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
-import { graphicsScheduleCsv, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
+import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
+import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
@@ -31,7 +32,7 @@ import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
 import { collisionFidelity, colliderName, exportColliders, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
-import { filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
+import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
 import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
 import { sectionCut } from "../../../shared/lens/arch/plan";
@@ -512,6 +513,44 @@ registerFileContributor({
   async write(path, scene, _extra, ctx) {
     // The source is read again at write time, from the package's frozen options.
     return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+  },
+});
+/**
+ * Architectural sheets for the BIM pack (#140 H3): the Architecture lens's
+ * dimensioned plan (walls, openings with swings, rooms, one dimension string per
+ * wall) and an opening schedule, both stating the frozen source (take and scene
+ * revision). Written only for a scene with a visible wall or opening.
+ */
+const ARCH_PATHS = { plan: "bim/plan.pdf", openings: "bim/opening-schedule.csv" } as const;
+const archVisible = (s: Scene) => ({ ...s, objects: s.objects.filter((o) => o.visible) });
+const hasArch = (s: Scene) => s.objects.some((o) => o.visible && (o.kind === "wall" || o.kind === "opening"));
+async function writeArchSheet(path: string, scene: Scene, source: PackSource): Promise<Uint8Array | string> {
+  if (path === ARCH_PATHS.plan) return archPlanPdf(archVisible(scene), null, sourceText(source));
+  if (path === ARCH_PATHS.openings) return openingScheduleCsv(scene, source);
+  throw new Error(`arch-sheets does not write ${path}`);
+}
+registerFileContributor({
+  id: "arch-sheets",
+  packs: ["bim"],
+  async load(ctx) {
+    const sizes: Record<string, number> = {};
+    if (!ctx.scene || !hasArch(ctx.scene)) return { sizes };
+    const source = await packSource(ctx);
+    for (const path of Object.values(ARCH_PATHS)) sizes[path] = size(await writeArchSheet(path, ctx.scene, source));
+    return { sizes };
+  },
+  plan(scene, extra) {
+    if (!hasArch(scene)) return [];
+    const sizes = (extra as { sizes?: Record<string, number> } | undefined)?.sizes ?? {};
+    const openings = scene.objects.filter((o) => o.visible && o.kind === "opening");
+    return [
+      { path: ARCH_PATHS.plan, writer: "arch-sheets", estimatedBytes: sizes[ARCH_PATHS.plan] ?? 16384, fidelity: fidelityOfMark(provenanceMark(archVisible(scene).objects)) },
+      { path: ARCH_PATHS.openings, writer: "arch-sheets", estimatedBytes: sizes[ARCH_PATHS.openings] ?? 2048, fidelity: fidelityOf(openings) },
+    ];
+  },
+  async write(path, scene, _extra, ctx) {
+    // As for the experience packs, the source is read again from the package's frozen options.
+    return writeArchSheet(path, scene, await packSource({ ...ctx, scene }));
   },
 });
 /**
