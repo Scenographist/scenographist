@@ -1,4 +1,5 @@
-import { useRef, useState, useLayoutEffect, useCallback, type PointerEvent } from "react";
+import { useRef, useState, useEffect, useLayoutEffect, useCallback, type PointerEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
@@ -15,7 +16,8 @@ import {
   Image,
   FileCode,
   Sparkles,
-  MousePointer2
+  MousePointer2,
+  Save,
 } from "lucide-react";
 import {
   Popover,
@@ -29,6 +31,10 @@ import {
 } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import type { Project } from "@shared/schema";
+import type { ProjectFile } from "@shared/files";
+import { uploadProjectFile } from "@/lib/project-file-upload";
+import { writeLastProject } from "@/lib/last-project";
 
 type Tool = "select" | "pen" | "eraser" | "line" | "rectangle" | "circle";
 
@@ -43,6 +49,8 @@ interface DrawAction {
   color: string;
   strokeWidth: number;
   endPoint?: Point;
+  /** Eraser strokes remove markup and never paint over the photo beneath it. */
+  erase?: boolean;
 }
 
 const colors = [
@@ -54,9 +62,35 @@ const colors = [
 // rotation must not reset the bitmap, crop actions or progressively round points.
 const drawingSize = { width: 800, height: 600 };
 
+/** Opened from Files as /draw?project=&file= (D9, #158): markup over a photo. */
+export function photoSource(search: string): { projectId: string; fileId: string } | null {
+  const params = new URLSearchParams(search);
+  const projectId = params.get("project")?.trim(), fileId = params.get("file")?.trim();
+  return projectId && fileId ? { projectId, fileId } : null;
+}
+
+/** Where a photo sits in the 800 × 600 document: whole, centred, never cropped. */
+export function letterbox(width: number, height: number, into = drawingSize) {
+  const scale = Math.min(into.width / width, into.height / height);
+  const w = width * scale, h = height * scale;
+  return { x: (into.width - w) / 2, y: (into.height - h) / 2, width: w, height: h };
+}
+
+export function markupFileName(photoName: string): string {
+  const base = photoName.replace(/\.[^.]*$/, "") || "photo";
+  return `${base}-markup.png`;
+}
+
+type SaveState =
+  | { kind: "unsaved" }
+  | { kind: "saving" }
+  | { kind: "saved"; file: ProjectFile; actions: DrawAction[] }
+  | { kind: "failed"; message: string };
+
 function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
   const start = action.points[0];
   if (!start) return;
+  ctx.globalCompositeOperation = action.erase ? "destination-out" : "source-over";
   ctx.strokeStyle = action.color;
   ctx.lineWidth = action.strokeWidth;
   ctx.lineCap = "round";
@@ -84,7 +118,10 @@ function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
 }
 
 export default function DrawPage() {
+  const [source] = useState(() => photoSource(window.location.search));
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const layerRef = useRef<HTMLCanvasElement | null>(null);
+  const photoRef = useRef<HTMLImageElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const activeStroke = useRef<{ pointerId: number; action: DrawAction } | null>(null);
   const committedActions = useRef<DrawAction[]>([]);
@@ -96,17 +133,79 @@ export default function DrawPage() {
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
   const [canvasSize, setCanvasSize] = useState(drawingSize);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [photoState, setPhotoState] = useState<"none" | "loading" | "ready" | "unavailable">(source ? "loading" : "none");
+  const [saveState, setSaveState] = useState<SaveState>({ kind: "unsaved" });
+  // One save at a time, even if Save and Generate are pressed in the same frame.
+  const saving = useRef(false);
   const { toast } = useToast();
+
+  // The photo's project and file, read with the owner's session. A project or
+  // file this account cannot read leaves the page with no photo and no save.
+  const projectsQuery = useQuery<Project[]>({ queryKey: ["/api/projects"], enabled: !!source });
+  const filesQuery = useQuery<ProjectFile[]>({
+    queryKey: ["/api/projects", source?.projectId ?? "", "files"],
+    enabled: !!source,
+    retry: false,
+  });
+  const project = projectsQuery.data?.find(p => p.id === source?.projectId);
+  const photo = filesQuery.data?.find(f => f.id === source?.fileId && f.contentType.startsWith("image/"));
 
   const redrawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
+    ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (const action of committedActions.current) paintAction(ctx, action);
-    if (activeStroke.current) paintAction(ctx, activeStroke.current.action);
+    if (photoRef.current) {
+      const img = photoRef.current, box = letterbox(img.naturalWidth, img.naturalHeight);
+      ctx.drawImage(img, box.x, box.y, box.width, box.height);
+    }
+    // Markup is painted on its own layer so the eraser never removes the photo.
+    const layer = layerRef.current ?? (layerRef.current = document.createElement("canvas"));
+    layer.width = canvas.width;
+    layer.height = canvas.height;
+    const layerCtx = layer.getContext("2d");
+    if (!layerCtx) return;
+    for (const action of committedActions.current) paintAction(layerCtx, action);
+    if (activeStroke.current) paintAction(layerCtx, activeStroke.current.action);
+    ctx.drawImage(layer, 0, 0);
   }, []);
+
+  useEffect(() => {
+    if (!source) return;
+    if (projectsQuery.isError || filesQuery.isError) { setPhotoState("unavailable"); return; }
+    if (!projectsQuery.isSuccess || !filesQuery.isSuccess) return;
+    if (!project || !photo) { setPhotoState("unavailable"); return; }
+    let live = true;
+    const img = new window.Image();
+    img.onload = () => {
+      if (!live) return;
+      // The photo's project becomes the remembered one, as in Files, so a task
+      // created next defaults to it (D10 step 1).
+      writeLastProject(project.id);
+      photoRef.current = img;
+      setPhotoState("ready");
+      redrawCanvas();
+    };
+    img.onerror = () => { if (live) setPhotoState("unavailable"); };
+    img.src = photo.url;
+    return () => { live = false; };
+  }, [source, project, photo, projectsQuery.isSuccess, projectsQuery.isError, filesQuery.isSuccess, filesQuery.isError, redrawCanvas]);
+
+  const photoMode = photoState === "ready" && !!source && !!photo && !!project;
+  const saved = saveState.kind === "saved" && saveState.actions === actions;
+  const unsavedMarkup = photoMode && actions.length > 0 && !saved;
+
+  useEffect(() => {
+    if (!unsavedMarkup) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsavedMarkup]);
 
   const releaseStroke = useCallback(() => {
     const stroke = activeStroke.current;
@@ -191,6 +290,7 @@ export default function DrawPage() {
       points: [start], endPoint: start,
       color: tool === "eraser" ? "#ffffff" : color,
       strokeWidth: tool === "eraser" ? strokeWidth * 3 : strokeWidth,
+      erase: tool === "eraser",
     } };
     redrawCanvas();
   };
@@ -249,7 +349,62 @@ export default function DrawPage() {
     link.click();
   };
 
+  /** D9: one flattened PNG (photo plus markup) saved as a file of the photo's
+   * project. The photo is never changed; identical bytes are not stored twice. */
+  const saveMarkup = async (): Promise<ProjectFile | null> => {
+    const canvas = canvasRef.current;
+    if (!canvas || !photoMode || !source || !photo) return null;
+    if (saveState.kind === "saved" && saveState.actions === actions) return saveState.file;
+    if (saving.current) return null;
+    saving.current = true;
+    const snapshot = actions;
+    cancelDrawing();
+    setSaveState({ kind: "saving" });
+    try {
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The markup could not be rendered.");
+      const receipt = await uploadProjectFile(source.projectId, new File([blob], markupFileName(photo.name), { type: "image/png" }));
+      setSaveState({ kind: "saved", file: receipt.file, actions: snapshot });
+      return receipt.file;
+    } catch (error) {
+      setSaveState({ kind: "failed", message: error instanceof Error ? error.message : "Not saved. Try again." });
+      return null;
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  /** Generate from saved markup stays in the photo's project (owner, #158). */
+  const generateFromMarkup = async (type: "vector" | "image") => {
+    if (!source) return;
+    setIsGenerating(true);
+    try {
+      const file = await saveMarkup();
+      if (!file) return;
+      const key = `project_${source.projectId}_human_outputs`;
+      let outputs: Array<{ id: string; name: string; type: string; url: string }> = [];
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
+        if (Array.isArray(parsed)) outputs = parsed;
+      } catch { /* Start a fresh list. */ }
+      outputs = [...outputs.filter(o => o.id !== file.id), { id: file.id, name: file.name, type: "image", url: file.url }];
+      try {
+        localStorage.setItem(key, JSON.stringify(outputs));
+        sessionStorage.setItem(`project_${source.projectId}_initial_prompt`,
+          `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached markup (${file.name}).`);
+      } catch {
+        // The markup is saved; only the hand-off to the project's chat failed.
+        toast({ title: "Markup saved", description: "Open the project to generate from it.", variant: "destructive" });
+        return;
+      }
+      window.location.href = `/projects/${encodeURIComponent(source.projectId)}`;
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const generateFromSketch = async (type: "vector" | "image") => {
+    if (source) return generateFromMarkup(type);
     setIsGenerating(true);
     
     try {
@@ -319,17 +474,55 @@ export default function DrawPage() {
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-semibold">Drawing Board</h1>
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="text-lg font-semibold">{source ? "Mark up photo" : "Drawing Board"}</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
         </div>
-        <div className="flex items-center gap-2">
+        {source && (
+          <div className="flex flex-wrap items-center gap-2 min-w-0 text-sm" data-testid="markup-source">
+            {photoState === "loading" && <span className="text-muted-foreground">Loading photo…</span>}
+            {photoState === "unavailable" && (
+              <span role="alert" className="text-destructive" data-testid="markup-photo-unavailable">
+                Photo unavailable. It may have been deleted or belong to another account.
+              </span>
+            )}
+            {photoMode && (
+              <>
+                <span className="truncate text-muted-foreground" title={`${photo.name} in ${project.title}`}>
+                  {photo.name} · {project.title}
+                </span>
+                <span role="status" data-testid="markup-save-state" data-state={saved ? "saved" : saveState.kind === "saving" ? "saving" : saveState.kind === "failed" ? "failed" : "unsaved"}>
+                  {saved
+                    ? `Saved to ${project.title}`
+                    : saveState.kind === "saving"
+                      ? "Saving…"
+                      : saveState.kind === "failed"
+                        ? `Not saved. ${saveState.message}`
+                        : actions.length > 0 ? "Not saved" : "No markup yet"}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="rounded-full gap-2"
+                  onClick={() => void saveMarkup()}
+                  disabled={actions.length === 0 || saved || saveState.kind === "saving"}
+                  data-testid="button-save-markup"
+                >
+                  <Save className="h-4 w-4" />
+                  {saveState.kind === "failed" ? "Retry save" : "Save to project"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        {/* Wraps at 320 px, where the two Generate buttons are wider than the screen. */}
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
             className="rounded-full"
             onClick={() => generateFromSketch("vector")}
-            disabled={isGenerating || actions.length === 0}
+            disabled={isGenerating || saveState.kind === "saving" || actions.length === 0 || (!!source && !photoMode)}
             data-testid="button-generate-vector"
           >
             <FileCode className="h-4 w-4 mr-2" />
@@ -339,7 +532,7 @@ export default function DrawPage() {
             size="sm"
             className="rounded-full"
             onClick={() => generateFromSketch("image")}
-            disabled={isGenerating || actions.length === 0}
+            disabled={isGenerating || saveState.kind === "saving" || actions.length === 0 || (!!source && !photoMode)}
             data-testid="button-generate-image"
           >
             {isGenerating ? (
