@@ -51,6 +51,12 @@ export type Extrinsics = z.infer<typeof extrinsicsSchema>;
 export interface Camera {
   intrinsics: Intrinsics;
   extrinsics: Extrinsics;
+  /**
+   * Whether the camera height is a known length. "unknown" (for example a
+   * photo with no surveyed camera height) gives relative sizes only: nothing
+   * is reported as measured until a designer states one true length.
+   */
+  scale?: "known" | "unknown";
 }
 
 export interface LabelledMask {
@@ -61,6 +67,8 @@ export interface LabelledMask {
   height: number;
   /** Row-major, one byte per pixel, 0 or 1. */
   bits: Uint8Array;
+  /** Segmentation confidence in [0, 1] if the segmenter gave one; absent means unavailable, never assumed. */
+  confidence?: number;
 }
 
 type V3 = [number, number, number];
@@ -156,7 +164,10 @@ export interface FittedDimension {
   value: number;
   /** False when one view cannot fix it: an estimate, kept visual-only. */
   measured: boolean;
+  /** Observed, but in relative units only: becomes measured once a true length sets the scale. */
+  scaleOnly?: true;
 }
+export type Confidence = { state: "available"; value: number } | { state: "unavailable"; reason: string };
 export interface FittedBox {
   sourceId: string;
   label: string;
@@ -169,49 +180,79 @@ export interface FittedBox {
   review: string[];
   provenance: "visual only";
   contactPoints: number;
+  /** Ground-contact columns hidden behind a nearer object (not used for the fit). */
+  hiddenContacts: number;
+  confidence: Confidence;
 }
 export interface FitOptions {
   /** Depth assumed for an object seen square-on, metres. Never reported as measured. */
   defaultDepth: number;
   /** Ground points closer than this to the front line count as front edge, metres. */
   tolerance: number;
+  /** A side face narrower than this many pixel columns is too foreshortened to measure depth from. */
+  minSideColumns: number;
 }
-export const DEFAULT_FIT: FitOptions = { defaultDepth: 0.5, tolerance: 0.03 };
+export const DEFAULT_FIT: FitOptions = { defaultDepth: 0.5, tolerance: 0.03, minSideColumns: 6 };
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-/** Ground contact points of a mask: the bottom of the lowest set pixel in every column. */
-export function supportPoints(cam: Camera, mask: LabelledMask) {
+/**
+ * Ground contact points of a mask: the bottom of the lowest set pixel in
+ * every column. A column whose lowest pixel sits directly on another mask
+ * (`occluder`), or on the image's bottom edge, may be cut off by something
+ * nearer: it is counted as hidden and never used as a contact.
+ */
+export function supportPoints(cam: Camera, mask: LabelledMask, occluder?: Uint8Array) {
   const out: { u: number; ground: V3 }[] = [];
   for (let u = 0; u < mask.width; u++) {
-    let low = -1;
-    for (let v = mask.height - 1; v >= 0; v--) if (mask.bits[v * mask.width + u]) { low = v; break; }
-    if (low < 0) continue;
+    const low = lowest(mask, u);
+    if (low < 0 || hiddenBelow(mask, u, low, occluder)) continue;
     const g = groundPoint(cam, u + 0.5, low + 1);
     if (g) out.push({ u, ground: g });
   }
   return out;
 }
+function lowest(mask: LabelledMask, u: number) {
+  for (let v = mask.height - 1; v >= 0; v--) if (mask.bits[v * mask.width + u]) return v;
+  return -1;
+}
+function hiddenBelow(mask: LabelledMask, u: number, low: number, occluder?: Uint8Array) {
+  return low === mask.height - 1 || (!!occluder && occluder[(low + 1) * mask.width + u] === 1);
+}
+/** Columns of a mask whose ground contact is hidden. */
+export function hiddenContacts(mask: LabelledMask, occluder?: Uint8Array) {
+  let n = 0;
+  for (let u = 0; u < mask.width; u++) {
+    const low = lowest(mask, u);
+    if (low >= 0 && hiddenBelow(mask, u, low, occluder)) n++;
+  }
+  return n;
+}
 
-export function fitMask(cam: Camera, mask: LabelledMask, opts: FitOptions = DEFAULT_FIT): FittedBox | null {
+export function fitMask(cam: Camera, mask: LabelledMask, opts: FitOptions = DEFAULT_FIT, occluder?: Uint8Array): FittedBox | null {
   const k = intrinsicsSchema.parse(cam.intrinsics);
   if (extrinsicsSchema.parse(cam.extrinsics).pitchDeg !== 0)
     throw new Error(`${FIT_ALGORITHM} needs a level camera (pitch 0); a tilted camera's silhouette tops are not ground contacts`);
   if (mask.width !== k.width || mask.height !== k.height) throw new Error(`Mask ${mask.id} is ${mask.width}x${mask.height}; the image is ${k.width}x${k.height}`);
   if (mask.bits.some((b) => b !== 0 && b !== 1)) throw new Error(`Mask ${mask.id} is not binary`);
-  const pts = supportPoints(cam, mask);
+  if (mask.confidence !== undefined && !(mask.confidence >= 0 && mask.confidence <= 1)) throw new Error(`Mask ${mask.id} confidence must be in [0, 1]`);
+  const pts = supportPoints(cam, mask, occluder);
+  const hidden = hiddenContacts(mask, occluder);
   if (pts.length < 3) return null;
   const zf = Math.max(...pts.map((p) => p.ground[2]));
   const front = pts.filter((p) => zf - p.ground[2] <= opts.tolerance);
   const x0 = Math.min(...pts.map((p) => p.ground[0])), x1 = Math.max(...pts.map((p) => p.ground[0]));
   const zBack = Math.min(...pts.map((p) => p.ground[2]));
   const review: string[] = [];
+  const sideColumns = pts.length - front.length;
   const seenDepth = zf - zBack > opts.tolerance * 2;
-  const depth: FittedDimension = seenDepth ? { value: zf - zBack, measured: true } : { value: opts.defaultDepth, measured: false };
+  const wideEnough = sideColumns >= (opts.minSideColumns ?? DEFAULT_FIT.minSideColumns);
+  const depth: FittedDimension = seenDepth && wideEnough ? { value: zf - zBack, measured: true } : seenDepth ? { value: zf - zBack, measured: false } : { value: opts.defaultDepth, measured: false };
   if (!seenDepth) review.push("depth: no side face visible from this camera");
+  else if (!wideEnough) review.push(`depth: the side face spans ${sideColumns} pixel columns, too few to measure`);
   // Height: top of the silhouette above the front edge, on the front face's plane.
   const tops: number[] = [];
   for (const p of front) {
@@ -225,17 +266,32 @@ export function fitMask(cam: Camera, mask: LabelledMask, opts: FitOptions = DEFA
   const fromAbove = cam.extrinsics.position.y > h;
   const height: FittedDimension = { value: h, measured: !fromAbove };
   if (fromAbove) review.push("height: camera above the object's top; the silhouette top may be its back edge (upper bound)");
+  let width: FittedDimension = { value: x1 - x0, measured: true };
+  let dims = { width, depth, height };
+  if (hidden) {
+    // The visible contacts may not include the true front edge or ends: nothing here is a measurement.
+    review.push(`contacts: ${hidden} of ${hidden + pts.length} ground-contact columns are hidden by something nearer`);
+    dims = { width: { ...width, measured: false }, depth: { ...depth, measured: false }, height: { ...height, measured: false } };
+  }
+  if (cam.scale === "unknown") {
+    review.push("scale: camera height is not a known length; sizes are relative until one true length is stated");
+    const rel = (d: FittedDimension): FittedDimension => (d.measured ? { value: d.value, measured: false, scaleOnly: true } : d);
+    dims = { width: rel(dims.width), depth: rel(dims.depth), height: rel(dims.height) };
+  }
+  width = dims.width;
   return {
     sourceId: mask.id,
     label: mask.label,
     centre: { x: (x0 + x1) / 2, y: h / 2, z: zf - depth.value / 2 },
-    width: { value: x1 - x0, measured: true },
-    depth,
-    height,
+    width,
+    depth: dims.depth,
+    height: dims.height,
     yawDeg: 0,
     review,
     provenance: "visual only",
     contactPoints: pts.length,
+    hiddenContacts: hidden,
+    confidence: mask.confidence === undefined ? { state: "unavailable", reason: "the segmenter gave no confidence for this mask" } : { state: "available", value: mask.confidence },
   };
 }
 
@@ -247,7 +303,11 @@ export function fitAll(cam: Camera, masks: LabelledMask[], opts = DEFAULT_FIT) {
   }
   const fitted: FittedBox[] = [], unfitted: string[] = [];
   for (const m of masks) {
-    const f = fitMask(cam, m, opts);
+    // Every other mask may hide this one's ground contacts; each keeps its own id.
+    const others = masks.filter((o) => o !== m);
+    const occluder = others.length ? new Uint8Array(m.width * m.height) : undefined;
+    for (const o of others) for (let i = 0; i < o.bits.length; i++) if (o.bits[i]) occluder![i] = 1;
+    const f = fitMask(cam, m, opts, occluder);
     if (f) fitted.push(f);
     else unfitted.push(m.id);
   }
@@ -262,11 +322,12 @@ export function fitAll(cam: Camera, masks: LabelledMask[], opts = DEFAULT_FIT) {
 export function correctScale(cam: Camera, fit: FittedBox[], ref: { sourceId: string; axis: "width" | "depth" | "height"; metres: number }) {
   const target = fit.find((f) => f.sourceId === ref.sourceId);
   if (!target) throw new Error(`No fitted object ${ref.sourceId}`);
-  if (!target[ref.axis].measured) throw new Error(`${ref.sourceId} ${ref.axis} was not measured; choose a measured length`);
+  if (!target[ref.axis].measured && !target[ref.axis].scaleOnly) throw new Error(`${ref.sourceId} ${ref.axis} was not measured; choose a measured length`);
   const s = ref.metres / target[ref.axis].value;
   if (!(s > 0.01 && s < 100)) throw new Error("Scale correction is out of range");
   const c = cam.extrinsics.position;
-  const dim = (d: FittedDimension) => ({ ...d, value: d.value * s });
+  // A stated true length fixes the scale: dimensions observed in relative units become measured.
+  const dim = (d: FittedDimension): FittedDimension => (d.scaleOnly ? { value: d.value * s, measured: true } : { ...d, value: d.value * s });
   return {
     scale: s,
     fitted: fit.map((f) => ({
@@ -275,8 +336,65 @@ export function correctScale(cam: Camera, fit: FittedBox[], ref: { sourceId: str
       width: dim(f.width),
       depth: dim(f.depth),
       height: dim(f.height),
+      review: f.review.filter((r) => !r.startsWith("scale:")),
     })),
   };
+}
+
+/** Axis-aligned bounds of the fit in the scene's declared world units. */
+export function worldBounds(fit: FittedBox[]) {
+  if (!fit.length) return null;
+  const lo = (f: FittedBox) => ({ x: f.centre.x - f.width.value / 2, y: 0, z: f.centre.z - f.depth.value / 2 });
+  const hi = (f: FittedBox) => ({ x: f.centre.x + f.width.value / 2, y: f.height.value, z: f.centre.z + f.depth.value / 2 });
+  return {
+    units: "metres" as const,
+    min: { x: Math.min(...fit.map((f) => lo(f).x)), y: 0, z: Math.min(...fit.map((f) => lo(f).z)) },
+    max: { x: Math.max(...fit.map((f) => hi(f).x)), y: Math.max(...fit.map((f) => hi(f).y)), z: Math.max(...fit.map((f) => hi(f).z)) },
+  };
+}
+
+/**
+ * Combine fits of the same objects from several calibrated views. A
+ * dimension measured in any view counts; values measured in two views that
+ * disagree beyond `tolerance` (or centres that disagree, a sign of an
+ * inconsistent camera pose) are not averaged or extrapolated: the object
+ * keeps the first view's values, nothing is measured, and it goes to review.
+ */
+export function fuseViews(views: { name: string; fit: FittedBox[] }[], tolerance = 0.08) {
+  const ids = Array.from(new Set(views.flatMap((v) => v.fit.map((f) => f.sourceId)))).sort();
+  const fused: FittedBox[] = [], inconsistent: { sourceId: string; what: string; values: Record<string, number> }[] = [];
+  for (const id of ids) {
+    const seen = views.flatMap((v) => v.fit.filter((f) => f.sourceId === id).map((f) => ({ view: v.name, f })));
+    const base = seen[0].f, problems: typeof inconsistent = [];
+    const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+    // Compare what each view observes: the centre across, and the front edge (not the depth-dependent centre).
+    const observed = { x: (f: FittedBox) => f.centre.x, "front z": (f: FittedBox) => f.centre.z + f.depth.value / 2 };
+    for (const [what, get] of Object.entries(observed)) {
+      const vals = Object.fromEntries(seen.map((s) => [s.view, get(s.f)]));
+      if (seen.length > 1 && spread(Object.values(vals)) > tolerance) problems.push({ sourceId: id, what, values: vals });
+    }
+    const out: Record<"width" | "depth" | "height", FittedDimension> = { width: base.width, depth: base.depth, height: base.height };
+    for (const axis of ["width", "depth", "height"] as const) {
+      const measured = seen.filter((s) => s.f[axis].measured);
+      if (measured.length > 1 && spread(measured.map((s) => s.f[axis].value)) > tolerance)
+        problems.push({ sourceId: id, what: axis, values: Object.fromEntries(measured.map((s) => [s.view, s.f[axis].value])) });
+      else if (measured.length) out[axis] = { value: measured.reduce((n, s) => n + s.f[axis].value, 0) / measured.length, measured: true };
+    }
+    inconsistent.push(...problems);
+    const review = problems.length
+      ? [`views disagree on ${problems.map((p) => p.what).join(", ")}: check each camera's pose; nothing is measured`]
+      : Array.from(new Set(seen.flatMap((s) => s.f.review))).filter((r) => !(r.startsWith("depth:") && out.depth.measured) && !(r.startsWith("height:") && out.height.measured));
+    const unmeasure = (d: FittedDimension): FittedDimension => ({ value: d.value, measured: false });
+    fused.push({
+      ...base,
+      width: problems.length ? unmeasure(base.width) : out.width,
+      depth: problems.length ? unmeasure(base.depth) : out.depth,
+      height: problems.length ? unmeasure(base.height) : out.height,
+      centre: problems.length ? base.centre : { ...base.centre, z: base.centre.z - base.depth.value / 2 + out.depth.value / 2 },
+      review,
+    });
+  }
+  return { fused, inconsistent };
 }
 
 /** The fit in the host contract's pose shape (rotation, camera-space translation, extent). */

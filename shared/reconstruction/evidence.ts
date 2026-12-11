@@ -5,10 +5,12 @@
  *
  * A1 (#374, frozen take inputs) and A2 (#363, upload verification) have no
  * published interface yet; `TakeInputsPort` is the local stub of what this
- * fit needs from them. F3's assignment (#398) is an unmerged local mock in
- * S07's branch; `toAgentAssignment` maps onto its field names and is the one
- * place to change when it lands.
+ * fit needs from them (integration.ts adapts S05's take publication v1 to it).
+ * F3's assignment landed with #398 (native/agent/protocol.ts); its F1/F2 wire
+ * fields there are still S06's local mock, so this maps onto that type and
+ * is used only through a local executor.
  */
+import type { Assignment } from "../../native/agent/protocol";
 import { FIT_ALGORITHM, type Camera, type FittedBox, type TargetBox } from "./fit";
 
 // ----------------------------------------------------------------- A1/A2 stub
@@ -49,17 +51,8 @@ export async function admitInput(take: TakeInputsPort, name: string, bytes: Uint
 // ------------------------------------------------------------------ F3 mapping
 
 export const RECONSTRUCTION_RECIPE = { id: "native-calibrated-box-fit", version: "1" } as const;
-/** Field names as in #398's Assignment (native/agent/protocol.ts there). */
-export interface AgentAssignmentShape {
-  jobId: string;
-  attemptId: string;
-  leaseExpiresAt: string;
-  recipe: { id: string; version: string };
-  inputs: { name: string; url: string; bytes: number; sha256: string }[];
-  outputs: { name: string; maxBytes: number; mediaType: string }[];
-  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
-  params: Record<string, unknown>;
-}
+/** #398's Assignment, as merged. */
+export type AgentAssignmentShape = Assignment;
 export function toAgentAssignment(req: {
   jobId: string;
   attemptId: string;
@@ -68,6 +61,8 @@ export function toAgentAssignment(req: {
   inputNames: string[];
   urlFor: (name: string) => string;
   camera: Camera;
+  /** Extra recipe parameters, such as the mask layout of a packed input. */
+  params?: Record<string, unknown>;
 }): AgentAssignmentShape {
   const inputs = req.inputNames.map((name) => {
     const a = req.take.asset(name);
@@ -82,7 +77,7 @@ export function toAgentAssignment(req: {
     inputs,
     outputs: [{ name: "fit.json", maxBytes: 1_000_000, mediaType: "application/json" }],
     limits: { wallClockMs: 120_000, scratchBytes: 256 * 1024 * 1024, inputBytes: inputs.reduce((s, i) => s + i.bytes, 0) },
-    params: { takeId: req.take.takeId, takeDigest: req.take.contentDigest, algorithm: FIT_ALGORITHM, camera: req.camera },
+    params: { ...req.params, takeId: req.take.takeId, takeDigest: req.take.contentDigest, algorithm: FIT_ALGORITHM, camera: req.camera },
   };
 }
 
@@ -135,6 +130,15 @@ export function matchObjects(fit: FittedBox[], targets: TargetBox[], radius = 1)
   };
 }
 
+/** Pose residuals (translation and angle), kept apart from dimension residuals. */
+export function poseResiduals(matches: Match[]) {
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null);
+  return {
+    translationMetres: { mean: mean(matches.map((m) => m.translationError)), max: matches.length ? Math.max(...matches.map((m) => m.translationError)) : null, n: matches.length },
+    angleDegrees: { mean: mean(matches.map((m) => m.angularErrorDeg)), max: matches.length ? Math.max(...matches.map((m) => m.angularErrorDeg)) : null, n: matches.length },
+  };
+}
+
 /** Mean absolute residual per axis over measured dimensions only, with how many were measured. */
 export function meanAbsResiduals(matches: Match[]) {
   const m = (k: keyof Match["residuals"]) => {
@@ -153,7 +157,7 @@ export interface RunRecord {
   algorithm: string;
   dataDigest: string;
   takeId: string;
-  metrics: ReturnType<typeof matchObjects> & { meanAbsResiduals: ReturnType<typeof meanAbsResiduals> };
+  metrics: ReturnType<typeof matchObjects> & { meanAbsResiduals: ReturnType<typeof meanAbsResiduals>; poseResiduals: ReturnType<typeof poseResiduals> };
   /** Never estimated: unset until measured on owned hardware. */
   gpuMemoryBytes: null;
   runtimeMs: null;
@@ -171,7 +175,7 @@ export function runRecord(r: { codeRevision: string; dataDigest: string; takeId:
     algorithm: FIT_ALGORITHM,
     dataDigest: r.dataDigest,
     takeId: r.takeId,
-    metrics: { ...metrics, meanAbsResiduals: meanAbsResiduals(metrics.matches) },
+    metrics: { ...metrics, meanAbsResiduals: meanAbsResiduals(metrics.matches), poseResiduals: poseResiduals(metrics.matches) },
     gpuMemoryBytes: null,
     runtimeMs: null,
     hardware: { status: "not-measured", reason: "no owned GPU machine is attached to this session" },
@@ -182,6 +186,8 @@ export function runRecord(r: { codeRevision: string; dataDigest: string; takeId:
         "tape-measured labels for every object",
         "a run on owned hardware (F3 agent) recording GPU memory and runtime",
         "A1 frozen take and A2 verification of the photo",
+        "for a learned (GPU) reconstruction: owner approval of the cloud GPU rental in #150, a named GPU model and memory, pinned weights with licence and digest, and the same held-out photo set scored by this record",
+        "a CPU run of this native fit on the same photos as the baseline the GPU run must beat",
       ],
     },
   };
