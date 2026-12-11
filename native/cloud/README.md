@@ -10,6 +10,7 @@ npx tsc -p tsconfig.native.json
 | File | Purpose |
 | --- | --- |
 | `INVENTORY.md` | Offline inventory, tasks 1–10, with file and line citations and measured sizes. |
+| `HANDOFF.md` | Meter inputs and capacity for S06, runtime-policy dependencies for S01, Q1 receipt mapping for S12, and outstanding GPU and film evidence. |
 | `image.ts` | Versioned build manifest, node readiness (driver, GPU inventory, backend self-check, image revision), provenance, and build and boot timings. |
 | `offer.ts` | Offer record, the seven owner approval gates, the decision record, and the unapplied, credential-free provisioning plan. |
 | `budget.ts` | Bound in integer micro-units through the shutdown deadline, the admission guard, the #361 infrastructure ledger, and local customer settlement (at most once per job). |
