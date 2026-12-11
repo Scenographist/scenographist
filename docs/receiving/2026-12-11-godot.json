@@ -118,7 +118,26 @@
       "shape": "ConvexPolygonShape3D",
       "hullPoints": 6
      }
-    ]
+    ],
+    "render": {
+     "instances": 9,
+     "meshes": {
+      "file": 4,
+      "godot": 3
+     },
+     "renamedNodes": [
+      {
+       "id": "chair",
+       "file": "Chair, \"caf\u00e9\"\rrow",
+       "godot": "Chair, _caf\u00e9_\rrow"
+      },
+      {
+       "id": "chair-copy",
+       "file": "Chair, \"caf\u00e9\"\rrow",
+       "godot": "Chair, _caf\u00e9_\rrow2"
+      }
+     ]
+    }
    },
    "walk": {
     "importSettings": {
@@ -202,7 +221,21 @@
       "shape": "ConvexPolygonShape3D",
       "hullPoints": 8
      }
-    ]
+    ],
+    "render": {
+     "instances": 11,
+     "meshes": {
+      "file": 2,
+      "godot": 1
+     },
+     "renamedNodes": [
+      {
+       "id": "post_a",
+       "file": "Post",
+       "godot": "Post2"
+      }
+     ]
+    }
    }
   },
   "walk": {
@@ -216,6 +249,8 @@
    "a renamed body",
    "a shape moved 5 cm",
    "another Godot version",
+   "a render material without its materialId",
+   "shared meshes imported as copies",
    "a walk that falls",
    "a walk through the solid wall",
    "a file with another digest"
@@ -326,6 +361,6 @@
  "pending": [
   "Unity 6 and Unreal 5 receivers: not run",
   "CI job: none added; this is a local run",
-  "full mesh/material/instance IDs and LOD from the A1 frozen contract (#374): not tested here"
+  "A1 (#374) full-fidelity manifest: not frozen on 11 December (spec only, no branch); render identity here is the current engine scene.glb, not A1"
  ]
 }

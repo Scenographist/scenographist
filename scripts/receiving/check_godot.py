@@ -12,6 +12,10 @@ the Godot project the run imported. Fails unless, for every godot4 package:
     node's translation equal to the manifest's position;
   - no body exists for an object the manifest declares without a collider, and
     collision.glb keeps no render mesh;
+scene.glb (render) imports one MeshInstance3D per manifest object, each with
+its object ID in metadata, the file's materialId on node and material, and the
+file's mesh sharing (instances of one glTF mesh share one Godot mesh); node
+names Godot changed are recorded as losses, not failures;
 and the walk on the walkthrough level climbs the ramp onto the landing, stops at
 the solid wall, passes the 1 m gap and never falls. The ue5 packages are
 recorded, not imported as Godot collision: Godot makes no bodies of UCX_ nodes.
@@ -72,6 +76,37 @@ def import_params(path):
             "use_node_type_suffixes": values.get("nodes/use_node_type_suffixes")}
 
 
+def glb_json(path):
+    b = Path(path).read_bytes()
+    n = int.from_bytes(b[12:16], "little")
+    return json.loads(b[20:20 + n])
+
+
+def check_render(case, packages, readback, manifest):
+    base = f"{case}/godot4/engine"
+    src = glb_json(Path(packages) / base / "scene.glb")
+    got = readback["files"].get(f"res://{base}/scene.glb")
+    need(got and got.get("loaded"), f"{case}: scene.glb was not loaded")
+    inst = [n for n in got["nodes"] if n["class"] == "MeshInstance3D"]
+    ids = [n.get("extras", {}).get("id") for n in inst]
+    want = [o["id"] for o in manifest["objects"]]
+    need(sorted(map(str, ids)) == sorted(want), f"{case}: render ids {ids}, manifest {want}")
+    by_id = {n["extras"]["id"]: n for n in inst}
+    source = {x["extras"]["id"]: x for x in src["nodes"]}
+    # Instances of one glTF mesh share one Godot mesh, and distinct ones stay distinct.
+    pairs = {(source[i]["mesh"], by_id[i]["mesh"]) for i in want}
+    need(len({a for a, _ in pairs}) == len(pairs) == len({b for _, b in pairs}), f"{case}: mesh sharing changed {sorted(pairs)}")
+    renamed = []
+    for i in want:
+        mid = source[i]["extras"].get("materialId")
+        need(by_id[i]["extras"].get("materialId") == mid, f"{case}: {i} node materialId")
+        if mid is not None:
+            need(by_id[i].get("materialExtras", {}).get("materialId") == mid, f"{case}: {i} material lost materialId {mid}")
+        if by_id[i]["name"] != source[i]["name"]:
+            renamed.append({"id": i, "file": source[i]["name"], "godot": by_id[i]["name"]})
+    return {"instances": len(inst), "meshes": {"file": len(src["meshes"]), "godot": got["meshResources"]}, "renamedNodes": renamed}
+
+
 def check_package(case, packages, project, readback, plan):
     base = f"{case}/godot4/engine"
     manifest = json.loads((Path(packages) / base / "manifest.json").read_text())
@@ -114,7 +149,7 @@ def check_package(case, packages, project, readback, plan):
     files = {f"{case}/godot4/engine/{n}": digests[(case, "godot4", f"engine/{n}")] for n in ("collision.glb", "scene.glb", "manifest.json")}
     ids = {b.get("extras", {}).get("objectId") for b in bodies.values()}
     need(ids == {o["id"] for o in declared}, f"{case}: bodies for undeclared objects {sorted(map(str, ids - {o['id'] for o in declared}))}")
-    return {"importSettings": settings, "sha256": files, "colliders": rows}
+    return {"importSettings": settings, "sha256": files, "colliders": rows, "render": check_render(case, packages, readback, manifest)}
 
 
 def check_walk(walk):
@@ -167,6 +202,14 @@ def self_test(packages, project, readback, walk):
     old = copy.deepcopy(readback)
     old["godot"] = "4.3-stable (official)"
     bad.append(("another Godot version", old, walk))
+    lost = copy.deepcopy(readback)
+    for n in lost["files"]["res://contract/godot4/engine/scene.glb"]["nodes"]:
+        n.pop("materialExtras", None)
+    bad.append(("a render material without its materialId", lost, walk))
+    split = copy.deepcopy(readback)
+    for i, n in enumerate(x for x in split["files"]["res://walk/godot4/engine/scene.glb"]["nodes"] if x["class"] == "MeshInstance3D"):
+        n["mesh"] = i
+    bad.append(("shared meshes imported as copies", split, walk))
     fell = copy.deepcopy(walk)
     fell["walks"][0]["minY"] = -3
     bad.append(("a walk that falls", readback, fell))

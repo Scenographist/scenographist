@@ -23,10 +23,20 @@ func _read(path: String) -> Dictionary:
 	# Not added to the tree: node transforms are composed up to the scene root.
 	var scene: Node = packed.instantiate()
 	var nodes := []
+	var meshes := []
 	for n in scene.find_children("*", "", true, false):
 		var row := {"path": str(scene.get_path_to(n)), "class": n.get_class(), "name": str(n.name)}
 		if n.has_meta("extras"):
 			row["extras"] = n.get_meta("extras")
+		if n is MeshInstance3D and n.mesh != null:
+			if not meshes.has(n.mesh):
+				meshes.append(n.mesh)
+			row["mesh"] = meshes.find(n.mesh)
+			var mat: Material = n.mesh.surface_get_material(0) if n.mesh.get_surface_count() > 0 else null
+			if mat != null:
+				row["material"] = mat.resource_name
+				if mat.has_meta("extras"):
+					row["materialExtras"] = mat.get_meta("extras")
 		if n is CollisionShape3D and n.shape != null:
 			row["shape"] = n.shape.get_class()
 			var t := _to_scene(n, scene)
@@ -46,6 +56,7 @@ func _read(path: String) -> Dictionary:
 		"bodies": scene.find_children("*", "StaticBody3D", true, false).size(),
 		"shapes": scene.find_children("*", "CollisionShape3D", true, false).size(),
 		"meshes": scene.find_children("*", "MeshInstance3D", true, false).size(),
+		"meshResources": meshes.size(),
 		"nodes": nodes,
 	}
 	scene.free()

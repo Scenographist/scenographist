@@ -320,13 +320,16 @@ Godot 4.7.2 is the official Linux x86_64 build, run headless with default import
 | --- | --- |
 | Contract `engine/collision.glb` | 5 `StaticBody3D`, each with one convex `CollisionShape3D`. Body names are the manifest node minus the hint. `objectId` is in each body's metadata. Hull vertices are the file's unit box or six-vertex wedge under the node transform, within 5 mm (the flat is rotated on all three axes). No render mesh is kept. |
 | Walkthrough `engine/collision.glb` | 10 bodies. Two IDs that sanitize alike (`post-a`, `post_a`) get `post_a` and `post_a_2`. The door opening gets no body. |
+| Contract and walkthrough `engine/scene.glb` (render) | One `MeshInstance3D` per manifest object, each with its id in metadata. `materialId` comes across on the node and on the material (oak, steel). Instances of one glTF mesh share one Godot mesh. Godot renames some nodes: `Chair, "café"` becomes `Chair, _café_`, and duplicate labels get `2`. Those renames are recorded in the JSON as losses; the id still identifies each node. |
 | Walk: 0.3 × 1.8 m capsule, 1.5 m/s, `move_and_slide` | Climbs the 0.6 m ramp onto the landing, ending at y 0.601. Stops at the solid wall at x 2.599 (face less radius). Passes the 1 m gap to x −4.5. Never falls. |
 
-The checker also rejects seven broken inputs:
+The checker also rejects nine broken inputs:
 - zero shapes (the pre-fix import);
 - a renamed body;
 - a shape moved 5 cm;
 - another Godot version;
+- a render material without its `materialId`;
+- shared meshes imported as copies;
 - a falling walk;
 - a walk through the solid wall;
 - a package file whose digest differs from `plan.json`.
@@ -344,7 +347,10 @@ If no readback exists, the record says "not run" and the checker exits 2. That i
   A fix renames labels in the file, which needs an owner decision. The default fixtures have no such label.
 - **Duplicate labels.** Duplicate render labels import as `Post` and `Post2`; the id in extras still identifies each one. In the Unreal package, `post-a` and `post_a` both become `UCX_post_a`. That is unchanged and needs an Unreal receiver to judge.
 
-**Not covered.** Unity and Unreal receivers. Full mesh, material and instance IDs and LOD from the frozen A1 contract (#374).
+**Not covered.**
+- Unity and Unreal receivers.
+- The A1 full-fidelity manifest (#374): on 11 December it is a specification only. The render identity above is the current engine `scene.glb`, whose layout is boxes only (the ramp renders as a box).
+- LOD files.
 
 ## File validity only (not receiver records)
 
