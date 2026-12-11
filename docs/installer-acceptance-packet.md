@@ -44,6 +44,24 @@ Each row of the #140 acceptance checklist has a test on main `9698583`. The boxe
 
 The reviewer opening the sheets and a named CAD/BIM receiver run on these packages are **pending**.
 
+### H3 reviewer readback (pending: no reviewer has run it)
+
+For an architectural or installer reviewer with the two stored BIM packages (takes A and B). The reviewer is given **only the IDs below**, not the expected values, and finds each item in the sheets and then in Studio. Fill one row per ID and package. Expected values are in `arch-sheets-takes.test.ts` and are compared afterwards, not shown to the reviewer.
+
+| Field | Fill in |
+| --- | --- |
+| Reviewer role (architectural / installer), date | |
+| Package ID and ZIP SHA-256, take number and scene revision (from the plan's subtitle) | |
+| ID looked up (blind): `room-b`, `door-ab`, `wall-bc`, `stop-experience` | |
+| Found on `bim/plan.pdf`? Where | |
+| Found in `bim/opening-schedule.csv` / `experience/visitor-route.csv`? Row | |
+| Observed dimension or order (width, height, bottom, X; stop number) | |
+| Same item found in Studio at that take? | |
+| Loss or mismatch noticed (name, dimension, position, order, missing opening semantics in IFC) | |
+| Receiver and version, if a CAD/BIM file was opened (none approved and reachable for IFC on 11 December) | |
+
+A row counts only when filled by a person. Generated-file checks stay as they are when this sheet is empty.
+
 All of this is parser-level proof on synthetic fixtures. No installer, spreadsheet application or receiving app has opened these files.
 
 ## Using the files as they ship today
