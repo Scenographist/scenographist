@@ -11,10 +11,14 @@ out=${1:?out dir}
 godot=${GODOT:-godot}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-version=$("$godot" --headless --version 2>/dev/null | tail -n 1)
+if ! command -v "$godot" >/dev/null 2>&1; then
+  echo "Godot receiver: not run (no Godot binary at '$godot'; set GODOT). This is not a pass." >&2
+  exit 2
+fi
+version=$("$godot" --headless --version 2>/dev/null | tail -n 1 || true)
 case "$version" in
   4.7.2.stable.official.*) ;;
-  *) echo "Godot 4.7.2 official is required, found: ${version:-none}" >&2; exit 2 ;;
+  *) echo "Godot receiver: not run (Godot 4.7.2 official is required, found: ${version:-none}). This is not a pass." >&2; exit 2 ;;
 esac
 rm -rf "$out"
 mkdir -p "$out"
