@@ -354,6 +354,8 @@
 
   function clear() { results.length = 0; try { localStorage.removeItem(STORE); } catch (e) { /* nothing kept */ } render(); status('Cleared all results on this device.'); }
 
-  window.SGDevice = { version: VERSION, run: run, background: background, finish: finish, copy: copy, show: function () { ui(); render(); }, close: close, clear: clear, results: results, environment: environment };
+  window.SGDevice = { version: VERSION, run: run, background: background, finish: finish, copy: copy, show: function () { ui(); render(); }, close: close, clear: clear, results: results, environment: environment,
+    // Pure helpers, exposed read-only for scripts/device/collector.test.mjs; calling them changes nothing.
+    internals: Object.freeze({ q: q, round: round, resourceTiming: resourceTiming }) };
   ui(); status(results.length ? 'SGDevice ready. Restored ' + results.length + ' result(s) from before the reload; Copy JSON includes them.' : 'SGDevice ready. Call SGDevice.run({...}) from the console.');
 })();

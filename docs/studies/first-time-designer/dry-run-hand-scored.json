@@ -1,0 +1,10 @@
+{
+  "note": "Scored by hand from protocol.md section 5 before comparing with score.mjs. P2 stopped at the #353 header entry: first scene false, so the journey is false; price is unknown because T8 was never reached; no spend was observed in either session. With two of five slots the cohort can only be incomplete.",
+  "source": "dry-run-synthetic.json",
+  "verdict": "incomplete",
+  "participants": [
+    { "slot": "P1", "complete": true, "price": true, "noSpend": true },
+    { "slot": "P2", "complete": false, "price": null, "noSpend": true }
+  ],
+  "criteria": { "journeys": "unknown", "price": "unknown", "noSpend": "unknown" }
+}

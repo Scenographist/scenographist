@@ -127,7 +127,7 @@ reason. The table is `worker/services/export/targets.ts`.
 | Engine | Generated meshes | Built in | `models/{objectId}.glb` | visual only |
 | Engine | Manifest JSON | Built in | `engine/manifest.json` (units metres, Y up, per-engine import note, per-object `fbx`, `lods`, `collision`) | per objects drawn |
 | Engine | FBX | Built in when present | `models/{objectId}.fbx`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
-| Engine | Collision meshes | Built in | `engine/collision.glb`, one `UCX_{objectId}` node per collider from `colliders()` (#17): box, or wedge for ramps | visual only if any collider comes from a generated object |
+| Engine | Collision meshes | Built in | `engine/collision.glb`, one node per collider from `colliders()` (#17): box, or wedge for ramps. Unreal and Unity: `UCX_{objectId}`. Godot (#377): `{objectId}-convcolonly`, unique per package, imported as a `StaticBody3D` with a convex shape | visual only if any collider comes from a generated object |
 | Engine | LODs | Built in | `engine/lods/{objectId}_lod{n}.glb`, copied from the keys #17 persists in `settings["lens-games"].lods` | visual only |
 | Engine | Separate textures | Soon | Textures stay embedded in each generated GLB | |
 | BIM | IFC4 | Built in | `bim/scene.ifc` | per objects drawn |
