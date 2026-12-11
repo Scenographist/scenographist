@@ -1,0 +1,703 @@
+{
+ "evidence": "expectations and file values only; no IFC receiving application was run",
+ "scene": {
+  "id": "validation-reference",
+  "revision": 7,
+  "sha256": "411f17b34e8725a0adc7f18a03b9f7a54a66c32f8f905be7365bfa7e8f443a9d"
+ },
+ "ifc": {
+  "file": "scene.ifc",
+  "sha256": "92102703a5b606044144b7ee3821e982a36ddf87926d06f8b767f902e47d5898",
+  "schema": "IFC4"
+ },
+ "parser": "IfcOpenShell 0.9.0.post1 (entities only, no geometry kernel)",
+ "units": [
+  [
+   "AREAUNIT",
+   null,
+   "SQUARE_METRE"
+  ],
+  [
+   "LENGTHUNIT",
+   null,
+   "METRE"
+  ],
+  [
+   "PLANEANGLEUNIT",
+   null,
+   "RADIAN"
+  ],
+  [
+   "VOLUMEUNIT",
+   null,
+   "CUBIC_METRE"
+  ]
+ ],
+ "objects": [
+  {
+   "id": "deck",
+   "kind": "box",
+   "sceneName": "Deck",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "3njiZQjEHy7_eJtVYHDU69",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Deck",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Deck",
+   "expected": {
+    "worldCentre": [
+     0,
+     0,
+     0.2
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 8,
+     "depth": 4,
+     "height": 0.4
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "worldCentre": [
+     0.0,
+     0.0,
+     0.2
+    ],
+    "extrusion": {
+     "xDim": 8.0,
+     "yDim": 4.0,
+     "depth": 0.4
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "flat",
+   "kind": "box",
+   "sceneName": "Flat",
+   "parentId": "deck",
+   "visible": true,
+   "inIfc": true,
+   "globalId": "1hVRsmql7l8yLAcTQtn7D9",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Flat",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Flat",
+   "expected": {
+    "worldCentre": [
+     -3,
+     1.5,
+     1.9
+    ],
+    "localX": [
+     0.7912401152362238,
+     -0.573576436351046,
+     0.21201214989665462
+    ],
+    "localUp": [
+     -0.4327005511366419,
+     -0.2801664995932355,
+     0.856899623965211
+    ],
+    "size": {
+     "width": 3,
+     "depth": 0.1,
+     "height": 3
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     -2.350949173295,
+     1.92024974939,
+     0.614650564052
+    ],
+    "axis": [
+     -0.43270055113703976,
+     -0.2801664995930257,
+     0.8568996239650787
+    ],
+    "refDirection": [
+     0.7912401152360672,
+     -0.5735764363510981,
+     0.21201214989709904
+    ],
+    "worldCentre": [
+     -3.0000000000005596,
+     1.5000000000004614,
+     1.899999999999618
+    ],
+    "extrusion": {
+     "xDim": 3.0,
+     "yDim": 0.1,
+     "depth": 3.0
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "chair",
+   "kind": "box",
+   "sceneName": "Chair, \"caf\u00e9\"\rrow",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "0ZgYQOWxoaxaKh5u_n3gzL",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Chair, \"caf\u00e9\"\rrow (visual only)",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Chair, \"caf\u00e9\"\rrow (visual only)",
+   "expected": {
+    "worldCentre": [
+     2,
+     -1,
+     0.85
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 0.5,
+     "depth": 0.5,
+     "height": 0.9
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     2.0,
+     -1.0,
+     0.4
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "worldCentre": [
+     2.0,
+     -1.0,
+     0.8500000000000001
+    ],
+    "extrusion": {
+     "xDim": 0.5,
+     "yDim": 0.5,
+     "depth": 0.9
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "lx1",
+   "kind": "lighting_position",
+   "sceneName": "LX1",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "2EMRZE_cV3MCKZij_Za2Wr",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "LX1",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/LX1",
+   "expected": {
+    "worldCentre": [
+     0,
+     2,
+     7
+    ],
+    "localX": [
+     0.9659258262890683,
+     0.25881904510252074,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 10,
+     "depth": 0.1,
+     "height": 0.1
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     0.0,
+     2.0,
+     6.95
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     0.9659258262889439,
+     0.258819045102985,
+     0.0
+    ],
+    "worldCentre": [
+     0.0,
+     2.0,
+     7.0
+    ],
+    "extrusion": {
+     "xDim": 10.0,
+     "yDim": 0.1,
+     "depth": 0.1
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "f1",
+   "kind": "fixture",
+   "sceneName": "Profile 1",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "03sIi6dz2IZMMxH_PYw1Kf",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Profile 1",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Profile 1",
+   "expected": {
+    "worldCentre": [
+     -2.897777478867205,
+     1.2235428646924378,
+     7
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 0.3,
+     "depth": 0.3,
+     "height": 0.4
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     -2.897777478867,
+     1.223542864692,
+     6.8
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "worldCentre": [
+     -2.897777478867,
+     1.223542864692,
+     7.0
+    ],
+    "extrusion": {
+     "xDim": 0.3,
+     "yDim": 0.3,
+     "depth": 0.4
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "f2",
+   "kind": "fixture",
+   "sceneName": "Mover 2",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "02sIbp38lLG_J3Qzs1OoSb",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Mover 2",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Mover 2",
+   "expected": {
+    "worldCentre": [
+     0.9659258262890683,
+     2.2588190451025207,
+     7
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 0.3,
+     "depth": 0.3,
+     "height": 0.4
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     0.965925826289,
+     2.258819045103,
+     6.8
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "worldCentre": [
+     0.965925826289,
+     2.258819045103,
+     7.0
+    ],
+    "extrusion": {
+     "xDim": 0.3,
+     "yDim": 0.3,
+     "depth": 0.4
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "cam",
+   "kind": "camera",
+   "sceneName": "Camera A",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "3W8AVEkKVZF7eZSqz4$9nf",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Camera A",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Camera A",
+   "expected": {
+    "worldCentre": [
+     0,
+     -8,
+     1.6
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 0.3,
+     "depth": 0.5,
+     "height": 0.3
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     0.0,
+     -8.0,
+     1.45
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "worldCentre": [
+     0.0,
+     -8.0,
+     1.5999999999999999
+    ],
+    "extrusion": {
+     "xDim": 0.3,
+     "yDim": 0.5,
+     "depth": 0.3
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "chair-copy",
+   "kind": "box",
+   "sceneName": "Chair, \"caf\u00e9\"\rrow",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "2mebq_XQnkAKQhC$gkrT$X",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Chair, \"caf\u00e9\"\rrow (visual only)",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Chair, \"caf\u00e9\"\rrow (visual only)",
+   "expected": {
+    "worldCentre": [
+     4,
+     -1,
+     0.85
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 0.5,
+     "depth": 0.5,
+     "height": 0.9
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     4.0,
+     -1.0,
+     0.4
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "worldCentre": [
+     4.0,
+     -1.0,
+     0.8500000000000001
+    ],
+    "extrusion": {
+     "xDim": 0.5,
+     "yDim": 0.5,
+     "depth": 0.9
+    }
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": true,
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "wedge",
+   "kind": "ramp",
+   "sceneName": "Ramp",
+   "parentId": null,
+   "visible": true,
+   "inIfc": true,
+   "globalId": "1ddLW5ZIWzYiPg0jP6wl5v",
+   "ifcClass": "IfcBuildingElementProxy",
+   "ifcName": "Ramp",
+   "expectedBonsaiLabel": "IfcBuildingElementProxy/Ramp",
+   "expected": {
+    "worldCentre": [
+     -5,
+     -3,
+     1
+    ],
+    "localX": [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    "localUp": [
+     0.0,
+     -0.0,
+     1.0
+    ],
+    "size": {
+     "width": 2,
+     "depth": 3,
+     "height": 2
+    }
+   },
+   "file": {
+    "placementChain": [
+     "IfcBuildingElementProxy",
+     "IfcBuildingStorey",
+     "IfcBuilding",
+     "IfcSite"
+    ],
+    "placementOrigin": [
+     -5.0,
+     -3.0,
+     0.0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "refDirection": [
+     1.0,
+     0.0,
+     0.0
+    ]
+   },
+   "checks": {
+    "axisIsLocalUp": true,
+    "refDirectionIsLocalX": true,
+    "worldCentre": "not a rectangle extrusion",
+    "placementRelativeToStorey": true
+   }
+  },
+  {
+   "id": "hidden",
+   "kind": "box",
+   "sceneName": "Hidden",
+   "parentId": "deck",
+   "visible": false,
+   "inIfc": false
+  }
+ ],
+ "controls": {
+  "euler-xyz": {
+   "object": "flat",
+   "refused": true
+  },
+  "centimetres": {
+   "object": "flat",
+   "refused": true
+  }
+ }
+}
