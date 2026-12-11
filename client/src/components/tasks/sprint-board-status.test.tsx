@@ -23,6 +23,9 @@ describe("sprintBoardState (#356)", () => {
     expect(sprintBoardState({ data: undefined, isLoading: false, isError: true })).toEqual({ kind: "error" });
     expect(sprintBoardState({ data: [], isLoading: false, isError: true })).toEqual({ kind: "error" });
   });
+  it("stays an error while a retry after a failure is in flight", () => {
+    expect(sprintBoardState({ data: undefined, isLoading: true, isError: false, errorUpdateCount: 1 })).toEqual({ kind: "error" });
+  });
   it("is empty only when the lookup answered with no active sprint", () => {
     expect(sprintBoardState({ data: [], isLoading: false, isError: false })).toEqual({ kind: "empty" });
     expect(

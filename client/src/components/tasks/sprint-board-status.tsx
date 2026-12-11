@@ -18,9 +18,13 @@ export function sprintBoardState(query: {
   data: Sprint[] | undefined;
   isLoading: boolean;
   isError: boolean;
+  /** TanStack Query's count of failed fetches. A retry after a failure with no
+   * data goes back to "pending", which must not swap the error (and its focused
+   * Try again button) for a loading skeleton. */
+  errorUpdateCount?: number;
 }): SprintBoardState {
   if (query.data === undefined) {
-    if (query.isError) return { kind: "error" };
+    if (query.isError || (query.errorUpdateCount ?? 0) > 0) return { kind: "error" };
     return { kind: "loading" };
   }
   const sprint = query.data.find((s) => s.status === "active");
