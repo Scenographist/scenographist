@@ -64,11 +64,11 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { SprintBoardStatus, sprintBoardState } from "@/components/tasks/sprint-board-status";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Task, Sprint, TaskStatus, TaskPriority, Project } from "@shared/schema";
 import { readLastProject } from "@/lib/last-project";
 import { taskStatusInfo, taskPriorityInfo } from "@shared/schema";
+import { SprintBoardStatus, sprintBoardState } from "@/components/tasks/sprint-board-status";
 
 const statusColumns: TaskStatus[] = ["backlog", "todo", "in-progress", "review", "done"];
 
