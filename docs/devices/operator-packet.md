@@ -115,7 +115,7 @@ Why the LAN address is not enough on iOS: the client creates IDs with `crypto.ra
 
 Two things do behave differently over plain http, and are worth one look there if the CA cannot be trusted:
 - **Review comments are expected to post** (S03 row R5): the review page falls back to `crypto.getRandomValues` for its submission key (#319). Record that as R5 in section 8.
-- **Field sheets are not expected to open.** Since #329 merged (main `34c64ba`, 10 December 23:26 UTC), opening a Field sheet calls `crypto.randomUUID()` for its history entry, so it should throw on a plain-http page. That is a reading of the code, reported to Session 09 on 11 December. Record what happens; it is Field Mode's to fix, not a device defect.
+- **Field sheets do not open over plain http on main.** Since #329 merged (main `34c64ba`, 10 December 23:26 UTC), opening a Field sheet calls `crypto.randomUUID()` for its history entry, which is missing on a plain-http page. Session 09 reproduced it in emulation on 11 December: with `crypto.randomUUID` removed, Field mode failed to come up after a sheet entry. The fix is in #365 (open; it replaces the marker with a time-plus-counter token). **Until #365 is on the build under test, do not run Field over the plain-http iPhone fallback;** record those steps `blocked`, linking #365. Neither result has been seen on a real device or a real http LAN origin. Once #365 is in the build, two more checks belong in the spoken rows, not yet claimed as passed: picking a failed object makes the selection line announce "generation failed", and on the comment sheet Create reads as busy, then Retry, with focus staying inside the sheet.
 
 ### Local HTTPS for iPhone and iPad (`local-lan-https`)
 
