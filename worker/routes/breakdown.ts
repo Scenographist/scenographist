@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import {
   createBreakdownSchema,
+  manualBreakdownSchema,
+  MANUAL_BREAKDOWN_MODEL,
   patchBreakdownSchema,
   confirmBreakdownSchema,
   normalizeBreakdownRows,
@@ -92,6 +94,41 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     if (!Number.isInteger(n) || n < 0 || n > 6)
       throw new ApiError(400, "references must be a whole number from 0 to 6");
     return c.json(breakdownPrice(n));
+  });
+  /**
+   * A draft written by hand (#6): no binding, no model call, no quote. Rows,
+   * header and proposal go through the same validation as a model's, and the
+   * draft is then edited and confirmed like any other.
+   */
+  routes.post("/api/breakdowns/manual", async (c) => {
+    const input = await parseBody(await c.req.json().catch(() => null), manualBreakdownSchema),
+      userId = c.get("userId");
+    await ownedProject(c.env.DB, input.projectId, userId);
+    let rows;
+    try {
+      rows = normalizeBreakdownRows(input.rows, input.brief, input.fixedDimensions);
+    } catch (e) {
+      throw new ApiError(400, e instanceof Error ? e.message : "Invalid rows");
+    }
+    if (input.proposal) {
+      const issues = proposalIssues(input.proposal, input.brief, rows.length);
+      if (issues.length) throw new ApiError(422, "The proposal refers to rooms or rows that do not exist", issues);
+    }
+    const id = `breakdown-${crypto.randomUUID()}`,
+      time = new Date().toISOString();
+    await c.env.DB.prepare(
+      "INSERT INTO breakdowns(id,user_id,project_id,brief,discipline,fixed_dimensions,reference_keys,header,rows,proposal,status,model_id,quoted_credits,created_at,updated_at) VALUES(?,?,?,?,?,?,'[]',?,?,?,'draft',?,0,?,?)",
+    )
+      .bind(
+        id, userId, input.projectId, input.brief, input.discipline,
+        input.fixedDimensions ? JSON.stringify(input.fixedDimensions) : null,
+        JSON.stringify(input.header ?? { period: "", mood: "", palette: [], performerCount: 0 }),
+        JSON.stringify(rows),
+        input.proposal ? JSON.stringify(input.proposal) : null,
+        MANUAL_BREAKDOWN_MODEL, time, time,
+      )
+      .run();
+    return c.json(response(await ownedBreakdown(c.env.DB, id, userId)), 201);
   });
   routes.post("/api/breakdowns", rateLimit("RL_GENERATION"), async (c) => {
     const input = await parseBody(
