@@ -14,7 +14,6 @@ import {
   Calendar,
   Shield,
   CreditCard,
-  HardDrive,
   RefreshCw,
   Sparkles,
   Box,
@@ -27,8 +26,8 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Progress } from "@/components/ui/progress";
+import { AccountIdentity } from "@/components/settings/account-identity";
+import { StorageUsage } from "@/components/settings/storage-usage";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -144,7 +143,7 @@ export default function SettingsPage() {
   const [allowChatSharing, setAllowChatSharing] = useState(true);
   const [interfaceDensity, setInterfaceDensity] = useState<"compact" | "default" | "comfortable">("default");
   const [selectedLanguage, setSelectedLanguage] = useState("en");
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const billingUser = (user ?? null) as BillingUser | null;
   const currentPlan = currentTier(billingUser);
   const products = useQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], retry: false });
@@ -236,16 +235,7 @@ export default function SettingsPage() {
         return (
           <div className="space-y-6">
             <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-4">
-                <Avatar className="h-16 w-16">
-                  <AvatarImage src="" />
-                  <AvatarFallback className="text-lg">GL</AvatarFallback>
-                </Avatar>
-                <div>
-                  <p className="font-medium text-lg">Guest User</p>
-                  <p className="text-sm text-muted-foreground">guest@scenographist.app</p>
-                </div>
-              </div>
+              <AccountIdentity user={user} isLoading={authLoading} />
               <Button variant="outline" data-testid="button-manage-account">
                 Manage
               </Button>
@@ -579,14 +569,7 @@ export default function SettingsPage() {
           <div className="space-y-6">
             <ApiTokensPanel />
 
-            <div className="rounded-lg border p-4 space-y-3">
-              <div className="flex items-center gap-3">
-                <HardDrive className="h-5 w-5 text-muted-foreground" />
-                <span className="font-medium">Storage Usage</span>
-              </div>
-              <Progress value={28} className="h-2" />
-              <p className="text-sm text-muted-foreground">296.55 MB used of 1.07 GB</p>
-            </div>
+            <StorageUsage />
             
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div className="flex-1 min-w-0">
