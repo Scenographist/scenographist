@@ -36,3 +36,12 @@ export function closeSheetEntry(): Promise<void> {
 
 /** Forget the entry without moving history, e.g. when Studio unmounts. */
 export function dropSheetEntry() { if (!pending) own = null; }
+
+/** A sheet entry with no open sheet (reached by Forward, or left on top by a
+ * reload) would make the next Back a no-op. Step back past it; it is the same
+ * document and URL, so nothing reloads and no stale sheet reopens. */
+export function skipStaleSheetEntry() {
+  if (pending) return;
+  const id = (history.state as { fieldSheet?: string } | null)?.fieldSheet;
+  if (id && id !== own) history.back();
+}
