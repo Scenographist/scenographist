@@ -7,7 +7,8 @@ import {
 } from "../../shared/breakdown";
 import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import type { Env } from "../env";
-import { ApiError } from "../lib/errors";
+import { ApiError, capabilityRefused } from "../lib/errors";
+import { assistanceModelDecision, MANUAL_NEXT_STEP, type AssistanceRole } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
 import { assertProvider } from "./providers";
 import { sceneRequest } from "./scene";
@@ -104,7 +105,36 @@ export function decodeBreakdownResponse(response: unknown): unknown {
   try { return JSON.parse(response); }
   catch { throw new ApiError(502, "Breakdown model returned malformed JSON"); }
 }
+/**
+ * Refuse a model id the assistance list or runtime policy does not allow
+ * (assistanceModels.ts). Thrown before env.AI.run, so a refused id never
+ * reaches the binding; the route makes the same check before a run is stored.
+ */
+export function assertBreakdownModel(id: string, role: AssistanceRole) {
+  const decision = assistanceModelDecision(id, role);
+  if (!decision.ok)
+    throw capabilityRefused(
+      `${
+        decision.reason === "model_retired"
+          ? "Brief breakdown's model has been retired"
+          : decision.reason === "runtime_not_permitted"
+            ? "Brief breakdown does not run a hosted model here"
+            : "Brief breakdown's model is not allowed"
+      }; no run was started. ${MANUAL_NEXT_STEP}`,
+      "analysis.breakdown",
+      decision.reason,
+    );
+}
+/** The model id and role a breakdown with this many references would dispatch. */
+export function breakdownDispatch(referenceCount: number): { id: string; role: AssistanceRole } {
+  return breakdownProvider(referenceCount) === "workersai-vision"
+    ? { id: BREAKDOWN_VISION_MODEL, role: "vision" }
+    : { id: BREAKDOWN_MODEL, role: "structured-text" };
+}
 export const defaultBreakdownModel: BreakdownModel = async (env, breakdown, run = { model: BREAKDOWN_MODEL, images: [] }) => {
+  // The text path always sends BREAKDOWN_MODEL; the vision path sends run.model.
+  if (run.images.length) assertBreakdownModel(run.model, "vision");
+  else assertBreakdownModel(BREAKDOWN_MODEL, "structured-text");
   const user = JSON.stringify({
     brief: breakdown.brief,
     discipline: breakdown.discipline,
@@ -250,6 +280,9 @@ export async function runBreakdown(
       raw = await model(env, breakdown, run);
     } catch (error) {
       if (error instanceof ApiError && error.status === 502) throw error;
+      // A model the list refuses is not a transient failure: keep its reason.
+      if (error instanceof ApiError && (error.details as { capability?: string } | undefined)?.capability === "analysis.breakdown")
+        throw error;
       throw new ApiError(
         503,
         "Breakdown model is unavailable; retry the brief",
@@ -328,7 +361,12 @@ export async function runBreakdown(
         record.updated_at,
       )
       .run();
-    throw new ApiError(failure.status, failure.message, { breakdownId: id });
+    // A refusal by the model list or runtime policy keeps its capability and reason next to the run id.
+    const refused = failure.details as { capability?: string; reason?: string } | undefined;
+    throw new ApiError(failure.status, failure.message, {
+      breakdownId: id,
+      ...(refused?.capability === "analysis.breakdown" ? { capability: refused.capability, reason: refused.reason } : {}),
+    });
   }
 }
 /**
