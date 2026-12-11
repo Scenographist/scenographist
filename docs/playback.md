@@ -60,3 +60,12 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
   A rejected edit keeps the last valid score and moves focus to the field. Re-committing an unchanged field is not an edit.
 - **One clock** drives play and pause. Scrubbing seeks without dispatching cues. The *G* key fires Go unless focus is in a text field.
 - **Review pins** are `{takeId, cueId, tick}` and reopen only in their own frozen take. A missing cue falls back to the pinned tick, with a notice. The review service is a `ReviewBoundary` port; the tests use a double.
+
+## Continuity rules pinned by tests (`worker/test/playback-continuity.test.ts`)
+
+- **Same-tick order:** an input logged at tick *t* applies before any time cue scheduled at *t*. Advance windows are half-open `[from, to)`, and replay applies inputs the same way. Two inputs at the same tick apply in their logged order. One presence input that enters several zones fires the zone cues in cue order.
+- **Loop boundaries:** the loop end is exclusive. Reaching it wraps to the loop start in the next pass, so an input taken there is logged at `(pass + 1, loop.start)`. A time cue placed exactly at the loop end never fires while the section loops.
+- **Scrubbing a hold:** scrubbing releases a manual hold without firing it. Scrubbing back before the cue holds there again. Scrubbing past it leaves it for the next Go.
+- **Pins:** a pinned tick reopens exactly, even half-way through a frame. Timecode shows the frame the tick falls in.
+- **Backgrounded tabs:** a background tab that resumes with one large step gives the same cues and samples as steady frames.
+- **Removed targets:** replay against a take that lost a target is refused, naming the missing target. A similar object is never substituted.
