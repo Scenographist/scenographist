@@ -1,0 +1,2432 @@
+{
+ "date": "2026-12-10",
+ "evidence": "receiver run: FreeCAD (FreeCADCmd, headless), default import preferences, local file-only (owner approval on #148, 10 December 2026)",
+ "mode": "fresh FreeCADCmd run",
+ "receiver": {
+  "application": "FreeCAD",
+  "version": "1.1.3",
+  "build": [
+   "1",
+   "1",
+   "3",
+   "20260725 (Git shallow)",
+   "Unknown",
+   "2026/07/25 04:52:02",
+   "grafted,grafted",
+   "145529fe741292ff0b3977a01195bf0247425794"
+  ],
+  "occt": "7.9.3",
+  "logBanner": [
+   "1.1.3",
+   "1.1.3",
+   "20260725"
+  ],
+  "occtLibraries": [
+   {
+    "path": "<env>/lib/libTKDESTEP.so.7.9.3",
+    "sha256": "6dd39ee136d25851db7966a85ebcf7da9911a0eb2b6ad9a40227b5fb4b09b34d"
+   },
+   {
+    "path": "<env>/lib/libTKernel.so.7.9.3",
+    "sha256": "2d99f97ca170b4f8be1f3dbba292cb4848f0d9f0c341aabf3b98382380a4ac6a"
+   }
+  ],
+  "conda": {
+   "freecad": {
+    "version": "1.1.3",
+    "build": "py311h1922e53_0",
+    "channel": "conda-forge",
+    "sha256": "398c01ba39ecb918436d1e6db4396bb12a436cbdf1a3999b088546d9c84af25a"
+   },
+   "occt": {
+    "version": "7.9.3",
+    "build": "novtk_hb176d5c_103",
+    "channel": "conda-forge",
+    "sha256": "cf6eb5894a9aa0074623fb14c7c364d89b3da63bee5ab932f0542f6a4866acfa"
+   },
+   "python": {
+    "version": "3.11.18",
+    "build": "h5f976f7_0_cpython",
+    "channel": "conda-forge",
+    "sha256": "eba8fa1b26f90800af3dfda1e1f7626282fe925bb4eeccd64a74f8c90ba32533"
+   }
+  },
+  "guiUp": false,
+  "userConfig": {
+   "path": "<home>/.config/FreeCAD/v1-1/",
+   "exists": true
+  },
+  "importPreferences": {
+   "Mod/Import": [],
+   "Mod/Import/hSTEP": [],
+   "Mod/Part/STEP": []
+  },
+  "unitSchema": "Standard (mm, kg, s, \u00b0)",
+  "call": "Import.insert(<file>, <new document>); doc.recompute()  (headless: no import dialog, no options argument)"
+ },
+ "observedHeadless": [
+  "document objects and their type",
+  "labels",
+  "App::Part container",
+  "shape bounds, volume, faces, edges",
+  "placement",
+  "import preferences in the parameter groups",
+  "unit schema"
+ ],
+ "notObservedGuiOnly": [
+  "ImportGui colours and per-face styles",
+  "tree view nesting and visibility",
+  "the STEP import options dialog FreeCAD's GUI may show",
+  "view-provider display mode",
+  "what a designer reads in the property panel"
+ ],
+ "source": "GET /api/scenes/:id/objects/:objectId/build-sheet.step in the local workers pool (worker/receiver/buildsheet-step.step-drop.ts)",
+ "expectation": "check_step_templates.authored_parts() per part and derive() per piece: from the scene object, mm, Z up",
+ "tolerance_mm": {
+  "bound": 0.001,
+  "difference of two bounds": 0.002,
+  "floatingPointMargin": 1e-09
+ },
+ "inputs": {
+  "A-platform.step": {
+   "sha256": "cd516d70b759d7b8a129fa105a713ce4833f2414f7457f58540f6608e96954a3",
+   "dataSha256": "1ca9725b1018732467b4e5030e04b31dff00818fa9b891587931388110417fb8",
+   "take": "A",
+   "piece": "platform",
+   "source": "route"
+  },
+  "A-stair.step": {
+   "sha256": "759b708c30e776f75d15079e30f2344dd969e756537ea2dbbf224594ba066838",
+   "dataSha256": "7ee434ab95f0d7d51ba9179d3b298325f5c581452fe9f403257720b78610d36b",
+   "take": "A",
+   "piece": "stair",
+   "source": "route"
+  },
+  "A-stepped.step": {
+   "sha256": "27ba55bbdb6437cabc015dca96210fec76045b193481e0657d200c245eb304f5",
+   "dataSha256": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b",
+   "take": "A",
+   "piece": "stepped",
+   "source": "route"
+  },
+  "Aagain-platform.step": {
+   "sha256": "cd516d70b759d7b8a129fa105a713ce4833f2414f7457f58540f6608e96954a3",
+   "dataSha256": "1ca9725b1018732467b4e5030e04b31dff00818fa9b891587931388110417fb8",
+   "take": "A again",
+   "piece": "platform",
+   "source": "route"
+  },
+  "Aagain-stair.step": {
+   "sha256": "759b708c30e776f75d15079e30f2344dd969e756537ea2dbbf224594ba066838",
+   "dataSha256": "7ee434ab95f0d7d51ba9179d3b298325f5c581452fe9f403257720b78610d36b",
+   "take": "A again",
+   "piece": "stair",
+   "source": "route"
+  },
+  "Aagain-stepped.step": {
+   "sha256": "27ba55bbdb6437cabc015dca96210fec76045b193481e0657d200c245eb304f5",
+   "dataSha256": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b",
+   "take": "A again",
+   "piece": "stepped",
+   "source": "route"
+  },
+  "B-platform.step": {
+   "sha256": "5618251b91877daeda5a2f66879abfa610fab1e871258de21d752c63a0bcd087",
+   "dataSha256": "14b5e7ae8afe9d42d3e35e768ffee0a1ab8c3cf43add13dde4460be475953b73",
+   "take": "B",
+   "piece": "platform",
+   "source": "route"
+  },
+  "B-stair.step": {
+   "sha256": "fd7aea82bdd4c59b7a963340ce4bbdf8602218636e5da400ef3cbcc6c7a4fb7b",
+   "dataSha256": "e2aa5dc8b86dd005a6b5597e0450d52f0c572e5d36e363588f9d4c5bec8df01c",
+   "take": "B",
+   "piece": "stair",
+   "source": "route"
+  },
+  "B-stepped.step": {
+   "sha256": "c1cbe7c83bd14c4ee7b0618a73fce98ee78c5e26ca1f1d7381a0c92d3f6cdb21",
+   "dataSha256": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b",
+   "take": "B",
+   "piece": "stepped",
+   "source": "route"
+  },
+  "C-platform.step": {
+   "sha256": "7c93f31dd5f75e7a017ef1da62c77445dd844108ddffd2b441d3a079ca65914d",
+   "dataSha256": "14b5e7ae8afe9d42d3e35e768ffee0a1ab8c3cf43add13dde4460be475953b73",
+   "take": "C",
+   "piece": "platform",
+   "source": "route"
+  },
+  "C-stair.step": {
+   "sha256": "b2a2d126d92a890b87968390d7a311a02f8c06026ebc610023c883427763336e",
+   "dataSha256": "b7ced3f147ad4d2a8a8be71010ed3144e6278e2d5a8c8d886ab117a43a6decc2",
+   "take": "C",
+   "piece": "stair",
+   "source": "route"
+  },
+  "C-stepped.step": {
+   "sha256": "2052d30abdf0c78954b0a3169e0043d1a2bb5d328a111f6c5dcf495f95cc1d92",
+   "dataSha256": "3e9c02dd55f7710a996005d8be27deccd70c3669b2c4b35e6186757a36b9c318",
+   "take": "C",
+   "piece": "stepped",
+   "source": "route"
+  },
+  "M-file-centimetre-unit-platform.step": {
+   "sha256": "56565ee0957dbc6febe61848d9119ff41a96544d411743d2997afbb23a87bc3a",
+   "dataSha256": "327244b84bb8e50959b97185e4b8a5d6abd4519820ed214ecd1cc08214545138",
+   "take": "A",
+   "piece": "platform",
+   "source": "file mutation file-centimetre-unit"
+  },
+  "M-file-centimetre-unit-stair.step": {
+   "sha256": "8a2537772ca2738095cb074c98724d15fb6d3b521b0d8750320926904f2c96c1",
+   "dataSha256": "2c8a1c21db936d7758155b9675c2873cfc9478a401ba9812e8d7ed231f11af5d",
+   "take": "A",
+   "piece": "stair",
+   "source": "file mutation file-centimetre-unit"
+  },
+  "M-file-centimetre-unit-stepped.step": {
+   "sha256": "340b639890ead0f4f61bf11979f5beaa4f4e8438ca687b95cbf2320e24d302df",
+   "dataSha256": "8b5c67aab9c5b940c74562326898f58088809fee01e2173a57df94df6a9fdb45",
+   "take": "A",
+   "piece": "stepped",
+   "source": "file mutation file-centimetre-unit"
+  },
+  "M-file-riser-1mm-taller-stepped.step": {
+   "sha256": "ee61c01bdde3afbc8d955698e98a4c8f16f9c8fd5a4a6e9afc4f00898c8329f1",
+   "dataSha256": "1d9a0845a5438d07aa67f08b0dd0337948eb180ac07bd339749b7b90f7177043",
+   "take": "A",
+   "piece": "stepped",
+   "source": "file mutation file-riser-1mm-taller"
+  },
+  "M-file-part-renamed-stair.step": {
+   "sha256": "19d5da94cd51407f49ebaac8ea6c4a7328a7d3324a2d99ef3793510f36f7244e",
+   "dataSha256": "7acef00566a9799a3c585252ac4cf2690975e0711994dfd6fe1a9a53847b0142",
+   "take": "A",
+   "piece": "stair",
+   "source": "file mutation file-part-renamed"
+  },
+  "M-file-part-renamed-stepped.step": {
+   "sha256": "2b2de03de0c9fc8e87051226fa712c5d8c49acc86585594a246867775798c458",
+   "dataSha256": "938d4a7bec14422b02cc9375696c98ae777c7c4a1909b8be1ea6ec8eda533d88",
+   "take": "A",
+   "piece": "stepped",
+   "source": "file mutation file-part-renamed"
+  },
+  "M-file-deck-frame-names-swapped-platform.step": {
+   "sha256": "95f4c131f5fbd7cdd480b469041d696ebdef00ef5046c86cf76d37e21f98c371",
+   "dataSha256": "d8b3630f081c5f8786fc905829000e763c2808369a315fc07153a7c9c4f55a37",
+   "take": "A",
+   "piece": "platform",
+   "source": "file mutation file-deck-frame-names-swapped"
+  }
+ },
+ "rawDumpSha256": "69b913ed77706ae66c808701f16331e9d75ad1da9681938f909240293ec5a5ba",
+ "pieces": [
+  {
+   "take": "A",
+   "piece": "platform",
+   "file": "A-platform.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "platform",
+    "platform001"
+   ],
+   "authoredNames": [
+    "Deck",
+    "Frame"
+   ],
+   "container": [
+    "platform002"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 2,
+    "expected": 2
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "platform",
+     "minMm": [
+      -1200.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 288000000.0
+    },
+    {
+     "label": "platform001",
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 864000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2400.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ]
+    },
+    "received": {
+     "sizeMm": [
+      2400.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "knownEdge": {
+      "expectedMm": 2400.0,
+      "edgeMm": 2400.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": []
+     },
+     "unitScaleFromEdge": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "A",
+   "piece": "stair",
+   "file": "A-stair.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stair-landing",
+    "stair-landing001",
+    "stair-landing002",
+    "stair-landing003",
+    "stair-landing004",
+    "stair-landing005",
+    "stair-landing006"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Step 4",
+    "Step 5",
+    "Step 6",
+    "Top deck"
+   ],
+   "container": [
+    "stair-landing007"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 7,
+    "expected": 7
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stair-landing",
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0
+    },
+    {
+     "label": "stair-landing001",
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0
+    },
+    {
+     "label": "stair-landing002",
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0
+    },
+    {
+     "label": "stair-landing003",
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0
+    },
+    {
+     "label": "stair-landing004",
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0
+    },
+    {
+     "label": "stair-landing005",
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0
+    },
+    {
+     "label": "stair-landing006",
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 1728000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      1200.0,
+      3000,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 6,
+     "riseMm": 200.0,
+     "treadMm": 300.0,
+     "runMm": 1800.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ],
+     "topMm": 1200.0,
+     "landingMm": 1200.0
+    },
+    "received": {
+     "sizeMm": [
+      1200.0,
+      3000.0,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 6,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      300.0
+     ],
+     "runMm": 1800.0,
+     "topMm": 1200.0,
+     "knownEdge": {
+      "expectedMm": 1200.0,
+      "edgeMm": 1200.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        2,
+        1,
+        0
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "A",
+   "piece": "stepped",
+   "file": "A-stepped.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stepped-landing",
+    "stepped-landing001",
+    "stepped-landing002",
+    "stepped-landing003"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Top deck"
+   ],
+   "container": [
+    "stepped-landing004"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 4,
+    "expected": 4
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stepped-landing",
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0
+    },
+    {
+     "label": "stepped-landing001",
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0
+    },
+    {
+     "label": "stepped-landing002",
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0
+    },
+    {
+     "label": "stepped-landing003",
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2000,
+      2000,
+      1000
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "riseMm": 200.0,
+     "treadMm": 400.0,
+     "runMm": 1200.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "topMm": 1000,
+     "landingMm": 800.0
+    },
+    "received": {
+     "sizeMm": [
+      2000.0,
+      2000.0,
+      1000.0
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      400.0
+     ],
+     "runMm": 1200.0,
+     "topMm": 1000.0,
+     "knownEdge": {
+      "expectedMm": 2000,
+      "edgeMm": 2000.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        1,
+        0,
+        2
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "A again",
+   "piece": "platform",
+   "file": "Aagain-platform.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "platform",
+    "platform001"
+   ],
+   "authoredNames": [
+    "Deck",
+    "Frame"
+   ],
+   "container": [
+    "platform002"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 2,
+    "expected": 2
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "platform",
+     "minMm": [
+      -1200.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 288000000.0
+    },
+    {
+     "label": "platform001",
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 864000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2400.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ]
+    },
+    "received": {
+     "sizeMm": [
+      2400.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "knownEdge": {
+      "expectedMm": 2400.0,
+      "edgeMm": 2400.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": []
+     },
+     "unitScaleFromEdge": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "A again",
+   "piece": "stair",
+   "file": "Aagain-stair.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stair-landing",
+    "stair-landing001",
+    "stair-landing002",
+    "stair-landing003",
+    "stair-landing004",
+    "stair-landing005",
+    "stair-landing006"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Step 4",
+    "Step 5",
+    "Step 6",
+    "Top deck"
+   ],
+   "container": [
+    "stair-landing007"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 7,
+    "expected": 7
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stair-landing",
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0
+    },
+    {
+     "label": "stair-landing001",
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0
+    },
+    {
+     "label": "stair-landing002",
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0
+    },
+    {
+     "label": "stair-landing003",
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0
+    },
+    {
+     "label": "stair-landing004",
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0
+    },
+    {
+     "label": "stair-landing005",
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0
+    },
+    {
+     "label": "stair-landing006",
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 1728000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      1200.0,
+      3000,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 6,
+     "riseMm": 200.0,
+     "treadMm": 300.0,
+     "runMm": 1800.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ],
+     "topMm": 1200.0,
+     "landingMm": 1200.0
+    },
+    "received": {
+     "sizeMm": [
+      1200.0,
+      3000.0,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 6,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      300.0
+     ],
+     "runMm": 1800.0,
+     "topMm": 1200.0,
+     "knownEdge": {
+      "expectedMm": 1200.0,
+      "edgeMm": 1200.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        2,
+        1,
+        0
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "A again",
+   "piece": "stepped",
+   "file": "Aagain-stepped.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stepped-landing",
+    "stepped-landing001",
+    "stepped-landing002",
+    "stepped-landing003"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Top deck"
+   ],
+   "container": [
+    "stepped-landing004"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 4,
+    "expected": 4
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stepped-landing",
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0
+    },
+    {
+     "label": "stepped-landing001",
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0
+    },
+    {
+     "label": "stepped-landing002",
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0
+    },
+    {
+     "label": "stepped-landing003",
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2000,
+      2000,
+      1000
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "riseMm": 200.0,
+     "treadMm": 400.0,
+     "runMm": 1200.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "topMm": 1000,
+     "landingMm": 800.0
+    },
+    "received": {
+     "sizeMm": [
+      2000.0,
+      2000.0,
+      1000.0
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      400.0
+     ],
+     "runMm": 1200.0,
+     "topMm": 1000.0,
+     "knownEdge": {
+      "expectedMm": 2000,
+      "edgeMm": 2000.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        1,
+        0,
+        2
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "B",
+   "piece": "platform",
+   "file": "B-platform.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "platform",
+    "platform001"
+   ],
+   "authoredNames": [
+    "Deck",
+    "Frame"
+   ],
+   "container": [
+    "platform002"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 2,
+    "expected": 2
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "platform",
+     "minMm": [
+      -1250.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 300000000.0
+    },
+    {
+     "label": "platform001",
+     "minMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 900000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2500.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ]
+    },
+    "received": {
+     "sizeMm": [
+      2500.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "knownEdge": {
+      "expectedMm": 2500.0,
+      "edgeMm": 2500.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": []
+     },
+     "unitScaleFromEdge": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "B",
+   "piece": "stair",
+   "file": "B-stair.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stair-landing",
+    "stair-landing001",
+    "stair-landing002",
+    "stair-landing003",
+    "stair-landing004",
+    "stair-landing005",
+    "stair-landing006"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Step 4",
+    "Step 5",
+    "Step 6",
+    "Top deck"
+   ],
+   "container": [
+    "stair-landing007"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 7,
+    "expected": 7
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stair-landing",
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0
+    },
+    {
+     "label": "stair-landing001",
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0
+    },
+    {
+     "label": "stair-landing002",
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0
+    },
+    {
+     "label": "stair-landing003",
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0
+    },
+    {
+     "label": "stair-landing004",
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0
+    },
+    {
+     "label": "stair-landing005",
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0
+    },
+    {
+     "label": "stair-landing006",
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3300.0,
+      1200.0
+     ],
+     "volumeMm3": 2160000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      1200.0,
+      3300.0,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 6,
+     "riseMm": 200.0,
+     "treadMm": 300.0,
+     "runMm": 1800.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ],
+     "topMm": 1200.0,
+     "landingMm": 1500.0
+    },
+    "received": {
+     "sizeMm": [
+      1200.0,
+      3300.0,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 6,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      300.0
+     ],
+     "runMm": 1800.0,
+     "topMm": 1200.0,
+     "knownEdge": {
+      "expectedMm": 1200.0,
+      "edgeMm": 1200.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        2,
+        1,
+        0
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "B",
+   "piece": "stepped",
+   "file": "B-stepped.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stepped-landing",
+    "stepped-landing001",
+    "stepped-landing002",
+    "stepped-landing003"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Top deck"
+   ],
+   "container": [
+    "stepped-landing004"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 4,
+    "expected": 4
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stepped-landing",
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0
+    },
+    {
+     "label": "stepped-landing001",
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0
+    },
+    {
+     "label": "stepped-landing002",
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0
+    },
+    {
+     "label": "stepped-landing003",
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2000,
+      2000,
+      1000
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "riseMm": 200.0,
+     "treadMm": 400.0,
+     "runMm": 1200.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "topMm": 1000,
+     "landingMm": 800.0
+    },
+    "received": {
+     "sizeMm": [
+      2000.0,
+      2000.0,
+      1000.0
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      400.0
+     ],
+     "runMm": 1200.0,
+     "topMm": 1000.0,
+     "knownEdge": {
+      "expectedMm": 2000,
+      "edgeMm": 2000.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        1,
+        0,
+        2
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "C",
+   "piece": "platform",
+   "file": "C-platform.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "platform",
+    "platform001"
+   ],
+   "authoredNames": [
+    "Deck",
+    "Frame"
+   ],
+   "container": [
+    "platform002"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 2,
+    "expected": 2
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "platform",
+     "minMm": [
+      -1250.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 300000000.0
+    },
+    {
+     "label": "platform001",
+     "minMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 900000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2500.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ]
+    },
+    "received": {
+     "sizeMm": [
+      2500.0,
+      1200.0,
+      400.0
+     ],
+     "originMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "knownEdge": {
+      "expectedMm": 2500.0,
+      "edgeMm": 2500.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": []
+     },
+     "unitScaleFromEdge": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "C",
+   "piece": "stair",
+   "file": "C-stair.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stair-landing",
+    "stair-landing001",
+    "stair-landing002",
+    "stair-landing003",
+    "stair-landing004",
+    "stair-landing005"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Step 4",
+    "Step 5",
+    "Top deck"
+   ],
+   "container": [
+    "stair-landing006"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 6,
+    "expected": 6
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stair-landing",
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      240.0
+     ],
+     "volumeMm3": 86400000.0
+    },
+    {
+     "label": "stair-landing001",
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      480.0
+     ],
+     "volumeMm3": 172800000.0
+    },
+    {
+     "label": "stair-landing002",
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      720.0
+     ],
+     "volumeMm3": 259200000.0
+    },
+    {
+     "label": "stair-landing003",
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      960.0
+     ],
+     "volumeMm3": 345600000.0
+    },
+    {
+     "label": "stair-landing004",
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0
+    },
+    {
+     "label": "stair-landing005",
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3300.0,
+      1200.0
+     ],
+     "volumeMm3": 2592000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      1200.0,
+      3300.0,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 5,
+     "riseMm": 240.0,
+     "treadMm": 300.0,
+     "runMm": 1500.0,
+     "levelsMm": [
+      240.0,
+      480.0,
+      720.0,
+      960.0,
+      1200.0
+     ],
+     "topMm": 1200.0,
+     "landingMm": 1800.0
+    },
+    "received": {
+     "sizeMm": [
+      1200.0,
+      3300.0,
+      1200.0
+     ],
+     "originMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "steps": 5,
+     "levelsMm": [
+      240.0,
+      480.0,
+      720.0,
+      960.0,
+      1200.0
+     ],
+     "riseMm": [
+      240.0
+     ],
+     "treadMm": [
+      300.0
+     ],
+     "runMm": 1500.0,
+     "topMm": 1200.0,
+     "knownEdge": {
+      "expectedMm": 1200.0,
+      "edgeMm": 1200.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        2,
+        1,
+        0
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  },
+  {
+   "take": "C",
+   "piece": "stepped",
+   "file": "C-stepped.step",
+   "receiver": "ok",
+   "geometry": "ok",
+   "names": "lost",
+   "labels": [
+    "stepped-landing",
+    "stepped-landing001",
+    "stepped-landing002",
+    "stepped-landing003"
+   ],
+   "authoredNames": [
+    "Step 1",
+    "Step 2",
+    "Step 3",
+    "Top deck"
+   ],
+   "container": [
+    "stepped-landing004"
+   ],
+   "containerIsPieceName": false,
+   "solidCount": {
+    "received": 4,
+    "expected": 4
+   },
+   "residualMm": {
+    "bounds": 0.0,
+    "volumeMm3": 0.0
+   },
+   "parts": [
+    {
+     "label": "stepped-landing",
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0
+    },
+    {
+     "label": "stepped-landing001",
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0
+    },
+    {
+     "label": "stepped-landing002",
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0
+    },
+    {
+     "label": "stepped-landing003",
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1200.0
+     ],
+     "volumeMm3": 1920000000.0
+    }
+   ],
+   "aggregate": {
+    "derived": {
+     "sizeMm": [
+      2000,
+      2000,
+      1200.0
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "riseMm": 200.0,
+     "treadMm": 400.0,
+     "runMm": 1200.0,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "topMm": 1200.0,
+     "landingMm": 800.0
+    },
+    "received": {
+     "sizeMm": [
+      2000.0,
+      2000.0,
+      1200.0
+     ],
+     "originMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "steps": 3,
+     "levelsMm": [
+      200.0,
+      400.0,
+      600.0
+     ],
+     "riseMm": [
+      200.0
+     ],
+     "treadMm": [
+      400.0
+     ],
+     "runMm": 1200.0,
+     "topMm": 1200.0,
+     "knownEdge": {
+      "expectedMm": 2000,
+      "edgeMm": 2000.0,
+      "scale": 1.0
+     }
+    },
+    "checks": {
+     "size": true,
+     "origin": true,
+     "axisOrder": {
+      "xyzIsWidthDepthHeight": true,
+      "otherOrdersThatWouldMatch": [
+       [
+        1,
+        0,
+        2
+       ]
+      ]
+     },
+     "unitScaleFromEdge": true,
+     "steps": true,
+     "levels": true,
+     "rise": true,
+     "tread": true,
+     "run": true,
+     "top": true
+    },
+    "ok": true
+   }
+  }
+ ],
+ "controls": {
+  "take-b-platform-against-take-a": {
+   "kind": "real output",
+   "expected": "differs",
+   "receiver": [
+    "Deck: [-1250.0, 0.0, 300.0]..[1250.0, 1200.0, 400.0] != [-1200.0, 0.0, 300.0]..[1200.0, 1200.0, 400.0]",
+    "Deck: volume 300000000.000000 != 288000000.000000 mm3",
+    "Frame: [-1250.0, 0.0, 0.0]..[1250.0, 1200.0, 300.0] != [-1200.0, 0.0, 0.0]..[1200.0, 1200.0, 300.0]",
+    "Frame: volume 900000000.000000 != 864000000.000000 mm3"
+   ],
+   "ok": true
+  },
+  "take-b-stair-against-take-a": {
+   "kind": "real output",
+   "expected": "differs",
+   "receiver": [
+    "Top deck: [-600.0, 1800.0, 0.0]..[600.0, 3300.0, 1200.0] != [-600.0, 1800.0, 0.0]..[600.0, 3000.0, 1200.0]",
+    "Top deck: volume 2160000000.000000 != 1728000000.000000 mm3"
+   ],
+   "ok": true
+  },
+  "take-b-stepped-against-take-a": {
+   "kind": "real output",
+   "expected": "same",
+   "receiver": "ok",
+   "ok": true
+  },
+  "take-c-stair-against-take-b": {
+   "kind": "real output",
+   "expected": "differs",
+   "receiver": [
+    "6 solid features for 7 authored parts",
+    "Step 1: [-600.0, 0.0, 0.0]..[600.0, 300.0, 240.0] != [-600.0, 0.0, 0.0]..[600.0, 300.0, 200.0]",
+    "Step 1: volume 86400000.000000 != 72000000.000000 mm3",
+    "Step 2: [-600.0, 300.0, 0.0]..[600.0, 600.0, 480.0] != [-600.0, 300.0, 0.0]..[600.0, 600.0, 400.0]",
+    "Step 2: volume 172800000.000000 != 144000000.000000 mm3",
+    "Step 3: [-600.0, 600.0, 0.0]..[600.0, 900.0, 720.0] != [-600.0, 600.0, 0.0]..[600.0, 900.0, 600.0]",
+    "Step 3: volume 259200000.000000 != 216000000.000000 mm3",
+    "Step 4: [-600.0, 900.0, 0.0]..[600.0, 1200.0, 960.0] != [-600.0, 900.0, 0.0]..[600.0, 1200.0, 800.0]",
+    "Step 4: volume 345600000.000000 != 288000000.000000 mm3",
+    "Step 5: [-600.0, 1200.0, 0.0]..[600.0, 1500.0, 1200.0] != [-600.0, 1200.0, 0.0]..[600.0, 1500.0, 1000.0]",
+    "Step 5: volume 432000000.000000 != 360000000.000000 mm3",
+    "Step 6: [-600.0, 1500.0, 0.0]..[600.0, 3300.0, 1200.0] != [-600.0, 1500.0, 0.0]..[600.0, 1800.0, 1200.0]",
+    "Step 6: volume 2592000000.000000 != 432000000.000000 mm3"
+   ],
+   "ok": true
+  },
+  "take-c-stepped-against-take-b": {
+   "kind": "real output",
+   "expected": "differs",
+   "receiver": [
+    "Top deck: [-1000.0, 1200.0, 0.0]..[1000.0, 2000.0, 1200.0] != [-1000.0, 1200.0, 0.0]..[1000.0, 2000.0, 1000.0]",
+    "Top deck: volume 1920000000.000000 != 1600000000.000000 mm3"
+   ],
+   "ok": true
+  },
+  "take-c-platform-against-take-b": {
+   "kind": "real output",
+   "expected": "same",
+   "receiver": "ok",
+   "ok": true
+  },
+  "file-centimetre-unit": {
+   "kind": "file mutation",
+   "expected": "every part 10x larger: caught by bounds",
+   "receiver": {
+    "platform": [
+     "Deck: [-12000.0, 0.0, 3000.0]..[12000.0, 12000.0, 4000.0] != [-1200.0, 0.0, 300.0]..[1200.0, 1200.0, 400.0]",
+     "Deck: volume 288000000000.000000 != 288000000.000000 mm3",
+     "Frame: [-12000.0, 0.0, 0.0]..[12000.0, 12000.0, 3000.0] != [-1200.0, 0.0, 0.0]..[1200.0, 1200.0, 300.0]",
+     "Frame: volume 864000000000.000000 != 864000000.000000 mm3"
+    ],
+    "stair": [
+     "Step 1: [-6000.0, 0.0, 0.0]..[6000.0, 3000.0, 2000.0] != [-600.0, 0.0, 0.0]..[600.0, 300.0, 200.0]",
+     "Step 1: volume 72000000000.000000 != 72000000.000000 mm3",
+     "Step 2: [-6000.0, 3000.0, 0.0]..[6000.0, 6000.0, 4000.0] != [-600.0, 300.0, 0.0]..[600.0, 600.0, 400.0]",
+     "Step 2: volume 144000000000.000000 != 144000000.000000 mm3",
+     "Step 3: [-6000.0, 6000.0, 0.0]..[6000.0, 9000.0, 6000.0] != [-600.0, 600.0, 0.0]..[600.0, 900.0, 600.0]",
+     "Step 3: volume 216000000000.000000 != 216000000.000000 mm3",
+     "Step 4: [-6000.0, 9000.0, 0.0]..[6000.0, 12000.0, 8000.0] != [-600.0, 900.0, 0.0]..[600.0, 1200.0, 800.0]",
+     "Step 4: volume 288000000000.000000 != 288000000.000000 mm3",
+     "Step 5: [-6000.0, 12000.0, 0.0]..[6000.0, 15000.0, 10000.0] != [-600.0, 1200.0, 0.0]..[600.0, 1500.0, 1000.0]",
+     "Step 5: volume 360000000000.000000 != 360000000.000000 mm3",
+     "Step 6: [-6000.0, 15000.0, 0.0]..[6000.0, 18000.0, 12000.0] != [-600.0, 1500.0, 0.0]..[600.0, 1800.0, 1200.0]",
+     "Step 6: volume 432000000000.000000 != 432000000.000000 mm3",
+     "Top deck: [-6000.0, 18000.0, 0.0]..[6000.0, 30000.0, 12000.0] != [-600.0, 1800.0, 0.0]..[600.0, 3000.0, 1200.0]",
+     "Top deck: volume 1728000000000.000000 != 1728000000.000000 mm3"
+    ],
+    "stepped": [
+     "Step 1: [-10000.0, 0.0, 0.0]..[10000.0, 4000.0, 2000.0] != [-1000.0, 0.0, 0.0]..[1000.0, 400.0, 200.0]",
+     "Step 1: volume 159999999999.999969 != 160000000.000000 mm3",
+     "Step 2: [-10000.0, 4000.0, 0.0]..[10000.0, 8000.0, 4000.0] != [-1000.0, 400.0, 0.0]..[1000.0, 800.0, 400.0]",
+     "Step 2: volume 319999999999.999939 != 320000000.000000 mm3",
+     "Step 3: [-10000.0, 8000.0, 0.0]..[10000.0, 12000.0, 6000.0] != [-1000.0, 800.0, 0.0]..[1000.0, 1200.0, 600.0]",
+     "Step 3: volume 480000000000.000000 != 480000000.000000 mm3",
+     "Top deck: [-10000.0, 12000.0, 0.0]..[10000.0, 20000.0, 10000.0] != [-1000.0, 1200.0, 0.0]..[1000.0, 2000.0, 1000.0]",
+     "Top deck: volume 1600000000000.000000 != 1600000000.000000 mm3"
+    ]
+   },
+   "labels": {
+    "platform": [
+     "platform",
+     "platform001"
+    ],
+    "stair": [
+     "stair-landing",
+     "stair-landing001",
+     "stair-landing002",
+     "stair-landing003",
+     "stair-landing004",
+     "stair-landing005",
+     "stair-landing006"
+    ],
+    "stepped": [
+     "stepped-landing",
+     "stepped-landing001",
+     "stepped-landing002",
+     "stepped-landing003"
+    ]
+   },
+   "visibleInReceiver": true,
+   "ok": true
+  },
+  "file-riser-1mm-taller": {
+   "kind": "file mutation",
+   "expected": "Step 2 top at 401 mm: caught by bounds",
+   "receiver": {
+    "stepped": [
+     "Step 2: [-1000.0, 400.0, 0.0]..[1000.0, 800.0, 401.0] != [-1000.0, 400.0, 0.0]..[1000.0, 800.0, 400.0]",
+     "Step 2: volume 320800000.000000 != 320000000.000000 mm3"
+    ]
+   },
+   "labels": {
+    "stepped": [
+     "stepped-landing",
+     "stepped-landing001",
+     "stepped-landing002",
+     "stepped-landing003"
+    ]
+   },
+   "visibleInReceiver": true,
+   "ok": true
+  },
+  "file-part-renamed": {
+   "kind": "file mutation",
+   "expected": "only a solid name changes; FreeCAD shows no solid names",
+   "receiver": {
+    "stair": "ok",
+    "stepped": "ok"
+   },
+   "labels": {
+    "stair": [
+     "stair-landing",
+     "stair-landing001",
+     "stair-landing002",
+     "stair-landing003",
+     "stair-landing004",
+     "stair-landing005",
+     "stair-landing006"
+    ],
+    "stepped": [
+     "stepped-landing",
+     "stepped-landing001",
+     "stepped-landing002",
+     "stepped-landing003"
+    ]
+   },
+   "visibleInReceiver": false,
+   "ok": true
+  },
+  "file-deck-frame-names-swapped": {
+   "kind": "file mutation",
+   "expected": "only solid names change; FreeCAD shows no solid names",
+   "receiver": {
+    "platform": "ok"
+   },
+   "labels": {
+    "platform": [
+     "platform",
+     "platform001"
+    ]
+   },
+   "visibleInReceiver": false,
+   "ok": true
+  }
+ },
+ "stepDataSha256": {
+  "A/platform": "1ca9725b1018732467b4e5030e04b31dff00818fa9b891587931388110417fb8",
+  "A/stair": "7ee434ab95f0d7d51ba9179d3b298325f5c581452fe9f403257720b78610d36b",
+  "A/stepped": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b",
+  "A again/platform": "1ca9725b1018732467b4e5030e04b31dff00818fa9b891587931388110417fb8",
+  "A again/stair": "7ee434ab95f0d7d51ba9179d3b298325f5c581452fe9f403257720b78610d36b",
+  "A again/stepped": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b",
+  "B/platform": "14b5e7ae8afe9d42d3e35e768ffee0a1ab8c3cf43add13dde4460be475953b73",
+  "B/stair": "e2aa5dc8b86dd005a6b5597e0450d52f0c572e5d36e363588f9d4c5bec8df01c",
+  "B/stepped": "22d91426231ed12d286c84f5e7bc1d0a99d7a1413a7399abbe7f84b6de98121b",
+  "C/platform": "14b5e7ae8afe9d42d3e35e768ffee0a1ab8c3cf43add13dde4460be475953b73",
+  "C/stair": "b7ced3f147ad4d2a8a8be71010ed3144e6278e2d5a8c8d886ab117a43a6decc2",
+  "C/stepped": "3e9c02dd55f7710a996005d8be27deccd70c3669b2c4b35e6186757a36b9c318"
+ },
+ "selfTest": {
+  "21-missing-file-entry": {
+   "ok": true,
+   "refused": true
+  },
+  "22-duplicate-file-entry": {
+   "ok": true,
+   "refused": true
+  },
+  "22-duplicate-object-row": {
+   "ok": true,
+   "refused": true
+  },
+  "23-swapped-file-names": {
+   "ok": true,
+   "refused": true
+  },
+  "24-wrong-input-digest": {
+   "ok": true,
+   "refused": true
+  },
+  "25-missing-tool-version": {
+   "ok": true,
+   "refused": true
+  },
+  "25-log-banner-missing": {
+   "ok": true,
+   "refused": true
+  },
+  "26-no-solids-exit-0": {
+   "ok": true,
+   "refused": true
+  },
+  "27-unreadable-dimensions": {
+   "ok": true,
+   "refused": true
+  },
+  "28-metres-not-millimetres": {
+   "ok": true,
+   "refused": true
+  },
+  "29-partial-report": {
+   "ok": true,
+   "refused": true
+  },
+  "29-other-run-nonce": {
+   "ok": true,
+   "refused": true
+  },
+  "19-shift-1.1-um-tolerance-1-um": {
+   "ok": true,
+   "refused": true
+  },
+  "19-shift-exactly-1-um-tolerance": {
+   "ok": true,
+   "refused": false
+  },
+  "9-stale-dump-after-failed-run": {
+   "ok": true,
+   "refused": true
+  },
+  "30-no-synthetic-evidence-rows": {
+   "ok": true,
+   "refused": true
+  }
+ }
+}
