@@ -1,0 +1,260 @@
+/**
+ * Q1 (#150): the cross-session acceptance receipt. These are fixture results:
+ * synthetic evidence records exercise the harness's rules. None of them is
+ * acceptance of a real receiver, device or release.
+ */
+import { describe, expect, it } from "vitest";
+import museum from "../../tests/fixtures/experience/museum.json";
+import museumText from "../../tests/fixtures/experience/museum.json?raw";
+import { parseDecimal, toExactString } from "../../shared/pricing/exact";
+import {
+  Q1_TARGETS,
+  canonicalJson,
+  diffTakes,
+  durationSeconds,
+  evaluate,
+  evaluateTarget,
+  frameAt,
+  framedOpeningVolume,
+  matrixMarkdown,
+  sampleAt,
+  sha256Hex,
+  type EvidenceRecord,
+  type Q1Expectation,
+  type Q1Target,
+  type TakeSnapshot,
+} from "../../shared/acceptance/q1";
+
+const FPS = { n: 24 };
+
+describe("Q1 fixture pin (#150 61–67)", () => {
+  it("reuses the canonical three-room fixture at a pinned digest", async () => {
+    // tests/fixtures/experience/museum.json, last changed in 30b92dbf; blob af666600.
+    expect(await sha256Hex(museumText)).toBe("3d2b414919f96440976d477a91fe44364598ba2dc838eb3c8c64d04fcd374eff");
+  });
+
+  it("traces the route through the three rooms", () => {
+    expect(museum.plan.zones.map((z: { id: string }) => z.id)).toEqual(["zone-0", "zone-1", "zone-2"]);
+    expect(museum.plan.routes).toHaveLength(1);
+    expect(museum.plan.routes[0].points).toHaveLength(4);
+    expect(museum.expected.routeLengthsM).toEqual([18]);
+  });
+
+  it("records what the fixture does not carry yet: opening, cameras, emitters, cues", () => {
+    const kinds = museum.scene.objects.map((o: { kind: string }) => o.kind);
+    expect(kinds).toEqual(["box", "box", "box", "box"]);
+    const text = JSON.stringify(museum);
+    for (const absent of ["opening", "aperture", "camera", "emitter", "cue"]) expect(text.toLowerCase()).not.toContain(`"${absent}`);
+  });
+});
+
+describe("Q1 A/B arithmetic (#150 68, 73, 77)", () => {
+  it("the framed opening loses 0.030 m³ when the aperture widens from 2.00 to 2.20 m", () => {
+    const a = framedOpeningVolume({ w: "3", h: "2", d: "0.10" }, { w: "2.00", h: "1.5" });
+    const b = framedOpeningVolume({ w: "3", h: "2", d: "0.10" }, { w: "2.20", h: "1.5" });
+    expect(toExactString(a)).toBe("0.3");
+    expect(toExactString(b)).toBe("0.27");
+  });
+
+  it("48 frames at 24 fps last 2 s; a cue at 1 s is frame 24 and sample 48,000", () => {
+    expect(toExactString(durationSeconds(48, FPS))).toBe("2");
+    expect(toExactString(frameAt("1", FPS))).toBe("24");
+    expect(toExactString(sampleAt("1", 48000))).toBe("48000");
+    // A 1 s shift moves the cue 24 frames and 48,000 samples.
+    expect(toExactString(frameAt("2", FPS))).toBe("48");
+    expect(toExactString(sampleAt("2", 48000))).toBe("96000");
+    // NTSC-style rational rates stay exact.
+    expect(toExactString(frameAt("1001", { n: 24000, d: 1001 }))).toBe("24000");
+  });
+});
+
+const A: TakeSnapshot = {
+  takeId: "take-synthetic-a",
+  objects: [
+    { id: "obj-entry-frame", transform: [0, 0, 0], features: { "aperture.width": "2.00", "aperture.height": "1.5", "outer.depth": "0.10" } },
+    { id: "obj-exhibit-1", transform: [2, 0, 1] },
+    { id: "obj-exhibit-2", transform: [-2, 0, 1] },
+  ],
+  emitters: [{ id: "emitter-arrival", transform: [0, 2, 0] }, { id: "emitter-dwell", transform: [6, 2, 0] }],
+  cues: [{ id: "cue-transition", trackId: "track-light-sound", at: "1" }],
+};
+
+describe("take B from A (#150 75–79)", () => {
+  it("changes exactly the opening, one emitter and one cue, keeping every ID", async () => {
+    const before = await sha256Hex(canonicalJson(A));
+    const B: TakeSnapshot = structuredClone(A);
+    B.takeId = "take-synthetic-b";
+    B.objects[0].features!["aperture.width"] = "2.20";
+    B.emitters[1].transform = [5, 2, 0.5];
+    B.cues[0].at = "2";
+    const diff = diffTakes(A, B);
+    expect(diff).toEqual({
+      changedObjects: [],
+      changedFeatures: ["obj-entry-frame#aperture.width"],
+      movedEmitters: ["emitter-dwell"],
+      retimedCues: ["cue-transition"],
+      addedIds: [],
+      removedIds: [],
+      retrackedCues: [],
+    });
+    expect(await sha256Hex(canonicalJson(A))).toBe(before); // B never mutates A
+  });
+
+  it("a replaced ID shows as removed and added, never as an edit", () => {
+    const B: TakeSnapshot = structuredClone(A);
+    B.emitters[1] = { id: "emitter-dwell-2", transform: [6, 2, 0] };
+    B.cues[0] = { ...B.cues[0], trackId: "track-other" };
+    const diff = diffTakes(A, B);
+    expect(diff.removedIds).toEqual(["emitter:emitter-dwell"]);
+    expect(diff.addedIds).toEqual(["emitter:emitter-dwell-2"]);
+    expect(diff.retrackedCues).toEqual(["cue-transition"]);
+  });
+
+  it("decimal spellings of the same time are the same cue time", () => {
+    const B: TakeSnapshot = structuredClone(A);
+    B.cues[0].at = "1.000";
+    expect(diffTakes(A, B).retimedCues).toEqual([]);
+  });
+});
+
+// ---- Evidence --------------------------------------------------------------
+
+const TAKE_A = { label: "A" as const, takeId: "take-synthetic-a", digest: "a".repeat(64) };
+const TAKE_B = { label: "B" as const, takeId: "take-synthetic-b", digest: "b".repeat(64) };
+const expectA: Q1Expectation = {
+  release: "release-synthetic-1",
+  worldRevision: 42,
+  take: TAKE_A,
+  otherTake: TAKE_B,
+  identities: {
+    desktop: { objects: ["obj-entry-frame", "obj-exhibit-1", "obj-exhibit-2"], cameras: ["cam-arrival", "cam-dwell"] },
+    game: { objects: ["obj-entry-frame", "obj-exhibit-1", "obj-exhibit-2"], tracks: ["track-light-sound"] },
+    film: { cameras: ["cam-arrival", "cam-dwell"], cues: ["cue-transition"] },
+    sound: { emitters: ["emitter-arrival", "emitter-dwell"], cues: ["cue-transition"] },
+    "cad-installer": { objects: ["obj-entry-frame"] },
+    vr: { objects: ["obj-entry-frame"] },
+    ar: { objects: ["obj-entry-frame"] },
+    farm: { cameras: ["cam-arrival"] },
+  },
+  filmFrames: { start: 24, end: 72 },
+  routeOrder: ["zone-0", "zone-1", "zone-2", "zone-1"],
+};
+
+function record(target: Q1Target, over: Partial<EvidenceRecord> = {}): EvidenceRecord {
+  const ids = expectA.identities[target] ?? {};
+  return {
+    target,
+    takeId: TAKE_A.takeId,
+    takeDigest: TAKE_A.digest,
+    build: { release: "release-synthetic-1", worldRevision: 42 },
+    source: { kind: "receiver", name: `receiver-${target}`, version: "1.0.0" },
+    device: { id: `device-${target}`, requirementRef: "#147" },
+    performance: { ref: "#157 synthetic", release: "release-synthetic-1" },
+    packageDigest: "c".repeat(64),
+    calibration: target === "ar" ? { ref: "synthetic calibration", residualMetres: "0.01" } : undefined,
+    identities: structuredClone(ids),
+    frameRange: target === "film" ? { start: 24, end: 72 } : undefined,
+    routeOrder: target === "cad-installer" ? ["zone-0", "zone-1", "zone-2", "zone-1"] : undefined,
+    checks: [{ name: "synthetic", expected: "x", observed: "x", pass: true }],
+    ...over,
+  };
+}
+const allPass = () => Q1_TARGETS.map((t) => record(t));
+
+describe("Q1 evidence rules (#150 81–99)", () => {
+  it("accepts only when every target passes on receiver evidence", () => {
+    const m = evaluate(expectA, allPass());
+    expect(m.accepted).toBe(true);
+    expect(m.rows.every((r) => r.status === "pass")).toBe(true);
+  });
+
+  it("one missing target prevents overall acceptance", () => {
+    const m = evaluate(expectA, allPass().filter((r) => r.target !== "sound"));
+    expect(m.accepted).toBe(false);
+    expect(m.rows.find((r) => r.target === "sound")).toMatchObject({ status: "pending", firstMismatch: "no evidence recorded" });
+  });
+
+  it("a missing hardware target is awaiting a device, not failed", () => {
+    const row = evaluateTarget(expectA, "vr", []);
+    expect(row).toMatchObject({ status: "awaiting-device", nextAction: expect.stringContaining("#147") });
+  });
+
+  it("mixed A and B records trigger a mismatch", () => {
+    const row = evaluateTarget(expectA, "desktop", [record("desktop"), record("desktop", { takeId: TAKE_B.takeId, takeDigest: TAKE_B.digest })]);
+    expect(row.status).toBe("fail");
+    expect(row.firstMismatch).toMatch(/^mixed takes/);
+  });
+
+  it("a desktop rehearsal must carry the frozen IDs", () => {
+    const row = evaluateTarget(expectA, "desktop", [record("desktop", { identities: { objects: ["obj-entry-frame", "obj-exhibit-1"], cameras: ["cam-arrival", "cam-dwell"] } })]);
+    expect(row).toMatchObject({ status: "fail", firstMismatch: "receiver-desktop: missing objects obj-exhibit-2" });
+  });
+
+  it("VR evidence for another world revision is superseded", () => {
+    const row = evaluateTarget(expectA, "vr", [record("vr", { build: { release: "release-synthetic-1", worldRevision: 41 } })]);
+    expect(row.status).toBe("fail");
+    expect(row.firstMismatch).toMatch(/^superseded/);
+  });
+
+  it("AR is not accepted without calibration evidence", () => {
+    expect(evaluateTarget(expectA, "ar", [record("ar", { calibration: undefined })])).toMatchObject({ status: "awaiting-device" });
+  });
+
+  it("game handoff must keep object and track mapping", () => {
+    const row = evaluateTarget(expectA, "game", [record("game", { identities: { objects: expectA.identities.game!.objects, tracks: [] } })]);
+    expect(row.firstMismatch).toBe("receiver-game: missing tracks track-light-sound");
+  });
+
+  it("film provenance must give the take's frame range", () => {
+    const row = evaluateTarget(expectA, "film", [record("film", { frameRange: { start: 0, end: 48 } })]);
+    expect(row.firstMismatch).toBe("receiver-film: frame range 0-48, expected 24-72");
+  });
+
+  it("installer route order and package digest are checked", () => {
+    expect(evaluateTarget(expectA, "cad-installer", [record("cad-installer", { routeOrder: ["zone-0", "zone-1", "zone-2"] })]).status).toBe("fail");
+    expect(evaluateTarget(expectA, "cad-installer", [record("cad-installer", { packageDigest: undefined })])).toMatchObject({
+      status: "fail", firstMismatch: "receiver-cad-installer: package digest missing (#316)",
+    });
+  });
+
+  it("parser and mock results are kept but never count as a receiver pass", () => {
+    const row = evaluateTarget(expectA, "sound", [record("sound", { source: { kind: "parser", name: "wav-parser", version: "0.1" } })]);
+    expect(row.status).toBe("pending");
+    expect(row.notes).toEqual(["parser result from wav-parser 0.1 is not a receiver pass"]);
+  });
+
+  it("a failed comparison records the first mismatch", () => {
+    const row = evaluateTarget(expectA, "sound", [record("sound", {
+      checks: [
+        { name: "onset sample", expected: "48000", observed: "48000", pass: true },
+        { name: "emitter-dwell position", expected: "[5,2,0.5]", observed: "[6,2,0]", tolerance: "0.01 m", pass: false },
+        { name: "level", expected: "-20 dBFS", observed: "-30 dBFS", pass: false },
+      ],
+    })]);
+    expect(row.firstMismatch).toBe("receiver-sound: emitter-dwell position expected [5,2,0.5], observed [6,2,0]");
+  });
+
+  it("device targets need #157 performance evidence for the same build", () => {
+    const row = evaluateTarget(expectA, "farm", [record("farm", { performance: { ref: "#157", release: "release-synthetic-0" } })]);
+    expect(row.status).toBe("partial");
+  });
+
+  it("known losses make a pass partial and are listed", () => {
+    const row = evaluateTarget(expectA, "cad-installer", [record("cad-installer", { knownLosses: ["object names lost in STEP"] })]);
+    expect(row).toMatchObject({ status: "partial", notes: ["known loss: object names lost in STEP"] });
+  });
+
+  it("renders a local matrix of passed, failed and pending targets", () => {
+    const records = allPass().filter((r) => r.target !== "ar" && r.target !== "film");
+    records.push(record("film", { frameRange: { start: 0, end: 48 } }));
+    const md = matrixMarkdown(evaluate(expectA, records));
+    expect(md).toContain("not accepted");
+    expect(md).toContain("| film | fail | receiver-film: frame range 0-48, expected 24-72 |");
+    expect(md).toContain("| ar | awaiting-device | no evidence recorded |");
+    expect(md).toContain("| desktop | pass | — | — |");
+  });
+
+  it("uses exact decimals for tolerances it is handed", () => {
+    expect(toExactString(parseDecimal("0.010"))).toBe("0.01");
+  });
+});
