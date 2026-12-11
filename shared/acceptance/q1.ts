@@ -59,6 +59,8 @@ export interface EvidenceCheck {
   observed: string | null;
   tolerance?: string;
   pass: boolean;
+  /** How the observed value was obtained. A visual-only value keeps that label and cannot stand in for a measurement (#150). */
+  fidelity?: "exact" | "measured" | "visual-only";
 }
 
 export interface EvidenceRecord {
@@ -66,7 +68,8 @@ export interface EvidenceRecord {
   takeId: string;
   takeDigest: string;
   build: { release: string; worldRevision: number };
-  source: { kind: EvidenceSourceKind; name: string; version: string };
+  /** Receiver identity. Package receivers also record the import/export options they ran with (#148). */
+  source: { kind: EvidenceSourceKind; name: string; version: string; options?: string[] };
   /** Device the run used, and the #147 requirement it satisfies. */
   device?: {
     id: string;
@@ -172,6 +175,7 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
   for (const r of receivers) {
     if (!r.source.name || !r.source.version) return row("fail", "receiver name and version are required (#148)");
     if (PACKAGE_TARGETS.includes(target) && !r.packageDigest) return row("fail", `${r.source.name}: package digest missing (#316)`);
+    if (PACKAGE_TARGETS.includes(target) && !r.source.options) return row("fail", `${r.source.name} ${r.source.version}: tested import/export options not recorded (#148)`);
     if (DEVICE_TARGETS.includes(target) && !r.device) return row("awaiting-device", `${r.source.name}: no #147 device recorded`);
     if (DEVICE_TARGETS.includes(target) && r.device) {
       const d = r.device;
@@ -185,6 +189,11 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
     if (target === "ar" && !r.calibration) return row("awaiting-device", `${r.source.name}: AR placement has no calibration evidence`);
     if (DEVICE_TARGETS.includes(target) && (!r.performance || r.performance.release !== expect.release))
       return row("partial", `${r.source.name}: #157 performance evidence missing for release ${expect.release}`);
+  }
+  const visual = receivers.flatMap((r) => r.checks.filter((c) => c.fidelity === "visual-only").map((c) => `${r.source.name}: ${c.name}`));
+  if (visual.length) {
+    notes.push(...visual.map((v) => `visual-only: ${v}`));
+    return row("partial", `${visual[0]} is visual-only, not a measurement`, "Measure the value in the receiver, or accept it as visual-only.");
   }
   const unpinned = receivers.find((r) => !isPinnedLink(r.evidenceLink));
   if (unpinned) return row("partial", `${unpinned.source.name}: evidence link ${unpinned.evidenceLink ?? "missing"} does not pin a commit SHA or SHA-256`, "Record the evidence at an immutable commit or digest.");

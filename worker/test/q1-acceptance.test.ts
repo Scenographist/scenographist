@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import museum from "../../tests/fixtures/experience/museum.json";
 import { parseDecimal, toExactString } from "../../shared/pricing/exact";
 import {
+  PACKAGE_TARGETS,
   Q1_TARGETS,
   canonicalJson,
   diffTakes,
@@ -149,7 +150,7 @@ function record(target: Q1Target, over: Partial<EvidenceRecord> = {}): EvidenceR
     takeId: TAKE_A.takeId,
     takeDigest: TAKE_A.digest,
     build: { release: "release-synthetic-1", worldRevision: 42 },
-    source: { kind: "receiver", name: `receiver-${target}`, version: "1.0.0" },
+    source: { kind: "receiver", name: `receiver-${target}`, version: "1.0.0", options: PACKAGE_TARGETS.includes(target) ? ["units=metres", "up=+Y"] : undefined },
     device: { id: `device-${target}`, requirementRef: "#147", kind: "physical", observedAt: "2026-12-12T09:00:00Z", backend: target === "farm" ? "vulkan" : undefined },
     performance: { ref: "#157 synthetic", release: "release-synthetic-1" },
     packageDigest: "c".repeat(64),
@@ -275,6 +276,26 @@ describe("Q1 receipt review (#404 tasks 1–10)", () => {
       // A missing receiver version is a fail, not a pass.
       expect(evaluateTarget(expectA, t, [record(t, { source: { kind: "receiver", name: `receiver-${t}`, version: "" } })]).status).toBe("fail");
     }
+  });
+
+  it("a package receiver must record its tested options", () => {
+    for (const t of PACKAGE_TARGETS) {
+      const r = record(t);
+      const row = evaluateTarget(expectA, t, [{ ...r, source: { ...r.source, options: undefined } }]);
+      expect(row).toMatchObject({ status: "fail", firstMismatch: expect.stringContaining("options not recorded") });
+    }
+    // An empty list is a recorded choice of defaults, not a missing record.
+    const r = record("game");
+    expect(evaluateTarget(expectA, "game", [{ ...r, source: { ...r.source, options: [] } }]).status).toBe("pass");
+  });
+
+  it("a visually inferred dimension stays marked visual-only and keeps the row partial", () => {
+    const r = record("cad-installer", { checks: [{ name: "opening width", expected: "2.20", observed: "2.2", pass: true, fidelity: "visual-only" }] });
+    const row = evaluateTarget(expectA, "cad-installer", [r]);
+    expect(row).toMatchObject({ status: "partial", firstMismatch: "receiver-cad-installer: opening width is visual-only, not a measurement" });
+    expect(row.notes).toContain("visual-only: receiver-cad-installer: opening width");
+    const measured = record("cad-installer", { checks: [{ name: "opening width", expected: "2.20", observed: "2.2", pass: true, fidelity: "measured" }] });
+    expect(evaluateTarget(expectA, "cad-installer", [measured]).status).toBe("pass");
   });
 
   it("the matrix keeps the owner decision separate from component evidence", () => {
