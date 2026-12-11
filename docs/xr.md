@@ -16,3 +16,20 @@ All XR code shares the scene convention: metres, right-handed, +Y up, plan north
 - **`unfilledHeadsetRecord()`:** the record a physical-headset run must fill in. It stays `pending`, with null fields, until observed.
 
 Tests: `worker/test/xr-vr.test.ts`. Fixtures: `tests/fixtures/xr/landmarks.ts`, with landmarks at (0,0,0), (0,0,−2) and (3,0,−2) m, and `tests/fixtures/xr/mock-xr.ts`. These are emulated results only. No headset, camera or location was used.
+
+## VR controls and recovery (#384 continuation)
+
+- **`client/src/components/xr/vr-entry.tsx`:** an isolated *Enter VR* control.
+  - Offers a Seated/Standing choice and requests a session only when clicked.
+  - Without WebXR the button is `aria-disabled` and its description routes to the desktop review.
+  - On exit, or a cancelled or refused request, focus returns to *Enter VR*.
+  - It is not mounted in Studio or Review yet; that is the shell owners' decision.
+- **`client/src/lib/xr-take.ts`:** a read-only adapter. With GET requests only, it loads `/api/takes/:id` and that take's viewpoints, and returns the frozen `XrWorld`. A missing take is an error; there is no fallback to the live scene.
+- **`VrController`:**
+  - `setPosture` changes only height, keeping world scale and landmarks.
+  - `resetOrigin` is the explicit *Reset view*; frames never reset on their own.
+  - `goToViewpoint` refuses once the session is ending or tracking is lost.
+  - `selectStop` picks the nearest named stop within 0.75 m of a controller ray's floor hit.
+  - `frameHistogram` counts frames as on time, one interval late, or two or more late.
+- **`fixtureCapture()`:** tags emulated evidence with its runtime and its assumed refresh rate. WebXR has no dropped-frame counter, so dropped frames are inferred from `requestAnimationFrame` timestamp gaps. A physical run must state the method it used.
+- **`HeadsetRecord`:** now has `operator`, `observedAt` and `captureRef`, for independent operator proof. All remain null until a person runs a named headset.

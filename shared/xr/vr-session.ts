@@ -7,8 +7,8 @@
  * review takes over again with the same take.
  */
 import type { Input } from "../playback/engine";
-import { floorKind, presence, referenceSpacePreference, rigAt, snapTurn, spotForViewpoint, teleport, viewerInWorld, type Posture, type Space, type XrWorld } from "./navigation";
-import { vec, type Rig, type Vec3 } from "./space";
+import { floorKind, pickStop, presence, referenceSpacePreference, rigAt, snapTurn, spotForViewpoint, teleport, viewerInWorld, type Posture, type Space, type XrStop, type XrWorld } from "./navigation";
+import { rotateY, toWorld, vec, wrapAngle, type Rig, type Vec3 } from "./space";
 
 export interface PoseLike { transform: { position: { x: number; y: number; z: number }; orientation: { x: number; y: number; z: number; w: number } }; emulatedPosition?: boolean }
 export interface FrameLike { getViewerPose(space: unknown): PoseLike | null | undefined }
@@ -33,7 +33,9 @@ export type VrEvent =
   | { type: "entry-failed"; message: string }
   | { type: "tracking-lost"; atMs: number }
   | { type: "tracking-recovered"; atMs: number }
-  | { type: "exited"; takeId: string; viewpointId: string | null; stopId: string | null };
+  | { type: "exited"; takeId: string; viewpointId: string | null; stopId: string | null }
+  | { type: "posture"; posture: Posture }
+  | { type: "reset" };
 
 /** Where the viewer came from in the desktop review, so exit returns there. */
 export interface Origin { viewpointId?: string | null; stopId?: string | null }
@@ -57,6 +59,9 @@ export class VrController {
   private lastPresence = "";
   private listeners = 0;
   private origin: Origin = {};
+  private posture: Posture = "standing";
+  private spaceKind: Space | null = null;
+  private spot: { position: Vec3; yaw: number } | null = null;
   private onEnd = () => this.ended();
   private onVisibility = () => { if (this.session?.visibilityState === "hidden") this.lose(this.lastTime ?? 0); };
 
@@ -93,6 +98,7 @@ export class VrController {
     const stop = this.world.stops.find((s) => s.id === origin.stopId) ?? this.world.stops[0];
     const spot = vp ? spotForViewpoint(vp) : stop ? { position: stop.position, yaw: stop.yaw } : { position: vec(0, 0, 0), yaw: 0 };
     this.rig = rigAt(this.world, spot, posture, kind);
+    this.posture = posture; this.spaceKind = kind; this.spot = spot;
     this.state = "immersive"; this.lastTime = null; this.lastPresence = "";
     this.events.push({ type: "entered", posture, space: kind, floor: floorKind(posture, kind) });
     session.requestAnimationFrame(this.loop);
@@ -153,6 +159,46 @@ export class VrController {
     return true;
   }
 
+  /** Switch seated/standing in place: only the height changes; world scale and every landmark stay put. */
+  setPosture(posture: Posture): boolean {
+    if (!this.rig || !this.spaceKind || this.state === "desktop") return false;
+    const lifted = rigAt(this.world, { position: this.rig.position, yaw: this.rig.yaw }, posture, this.spaceKind);
+    this.rig = { yaw: this.rig.yaw, position: vec(this.rig.position.x, lifted.position.y, this.rig.position.z) };
+    this.posture = posture;
+    this.events.push({ type: "posture", posture });
+    return true;
+  }
+  get currentPosture() { return this.posture; }
+
+  /** Explicit "Reset view": put the viewer back on the entry spot, facing its direction, wherever they now stand. */
+  resetOrigin(): boolean {
+    if (this.state !== "immersive" || !this.rig || !this.spot) return false;
+    const yaw = wrapAngle(this.spot.yaw - this.headYaw);
+    const head = rotateY(vec(this.head.x, 0, this.head.z), yaw);
+    this.rig = { yaw, position: vec(this.spot.position.x - head.x, this.rig.position.y, this.spot.position.z - head.z) };
+    this.events.push({ type: "reset" });
+    return true;
+  }
+
+  /** Jump to a desktop review viewpoint; refused once the session is ending or tracking is lost. */
+  goToViewpoint(id: string): { ok: boolean; error?: string } {
+    if (this.state !== "immersive" || !this.rig) return { ok: false, error: this.state === "suspended" ? "Tracking lost: hold still until the view returns" : "Not in VR" };
+    const vp = this.world.viewpoints.find((v) => v.id === id);
+    if (!vp) return { ok: false, error: `Viewpoint ${id} is not in take ${this.world.takeId}` };
+    this.spot = spotForViewpoint(vp);
+    this.rig = rigAt(this.world, this.spot, this.posture, this.spaceKind!);
+    return this.resetOrigin() ? { ok: true } : { ok: false, error: "Not in VR" };
+  }
+
+  /** Point a controller ray (in the reference space) at the floor to choose a named review stop, then go there. */
+  selectStop(rayOrigin: Vec3, rayDir: Vec3): { ok: true; stop: XrStop } | { ok: false; error: string } {
+    if (this.state !== "immersive" || !this.rig) return { ok: false, error: this.state === "suspended" ? "Tracking lost: hold still until the view returns" : "Not in VR" };
+    const stop = pickStop(this.world, toWorld(this.rig, rayOrigin), rotateY(rayDir, this.rig.yaw));
+    if (!stop) return { ok: false, error: "Point at a review stop on the floor" };
+    const moved = this.teleport({ x: stop.position.x, z: stop.position.z });
+    return moved.ok ? { ok: true, stop } : { ok: false, error: moved.error ?? "That stop can't be reached" };
+  }
+
   /** The visible Exit control. */
   async exit() { if (this.session) await this.session.end(); }
 
@@ -160,7 +206,7 @@ export class VrController {
     const session = this.session;
     if (!session) return;
     session.removeEventListener("end", this.onEnd); session.removeEventListener("visibilitychange", this.onVisibility); this.listeners -= 2;
-    this.session = null; this.space = null; this.rig = null; this.state = "desktop";
+    this.session = null; this.space = null; this.rig = null; this.state = "desktop"; this.spot = null; this.spaceKind = null;
     this.events.push({ type: "exited", takeId: this.world.takeId, viewpointId: this.origin.viewpointId ?? null, stopId: this.origin.stopId ?? null });
     this.opts.focusDesktop?.();
   }
@@ -176,6 +222,14 @@ export class VrController {
     const dropped = this.intervals.reduce((n, d) => n + Math.max(0, Math.round(d / budget) - 1), 0);
     return { frames: this.intervals.length + (this.lastTime === null ? 0 : 1), medianMs: pick(0.5), p95Ms: pick(0.95), dropped, nominalHz };
   }
+
+  /** Frame-time distribution in whole display intervals: 1 = on time, 2 = one missed, 3+ = more. */
+  frameHistogram(nominalHz = this.session?.frameRate ?? 90) {
+    const budget = 1000 / nominalHz;
+    const bins = { onTime: 0, oneLate: 0, twoOrMoreLate: 0 };
+    for (const d of this.intervals) { const n = Math.max(1, Math.round(d / budget)); if (n === 1) bins.onTime++; else if (n === 2) bins.oneLate++; else bins.twoOrMoreLate++; }
+    return bins;
+  }
 }
 
 /**
@@ -188,8 +242,24 @@ export interface HeadsetRecord {
   workload: string | null; medianFrameMs: number | null; p95FrameMs: number | null; droppedFrames: number | null;
   trackingLossEvents: number | null; reentry: string | null; seatedCompleted: boolean | null;
   landmarks: { seated: boolean | null; standing: boolean | null }; assetBudget: string | null;
+  /** Independent proof: who ran it, when, and where the raw capture is kept. */
+  operator: string | null; observedAt: string | null; captureRef: string | null;
 }
 export function unfilledHeadsetRecord(): HeadsetRecord {
   return { status: "pending", headset: null, runtimeBuild: null, browser: null, refreshHz: null, workload: null, medianFrameMs: null, p95FrameMs: null,
-    droppedFrames: null, trackingLossEvents: null, reentry: null, seatedCompleted: null, landmarks: { seated: null, standing: null }, assetBudget: null };
+    droppedFrames: null, trackingLossEvents: null, reentry: null, seatedCompleted: null, landmarks: { seated: null, standing: null }, assetBudget: null,
+    operator: null, observedAt: null, captureRef: null };
+}
+
+/**
+ * How an emulated capture was made, so it is never mistaken for a headset run.
+ * WebXR has no dropped-frame counter: drops are inferred from the gaps between
+ * XRSession.requestAnimationFrame timestamps against an assumed refresh rate.
+ */
+export function fixtureCapture(stats: ReturnType<VrController["frameStats"]>, histogram: ReturnType<VrController["frameHistogram"]>) {
+  return {
+    kind: "emulated" as const, runtime: "mock WebXR (tests/fixtures/xr/mock-xr.ts)", refreshHzAssumed: stats.nominalHz,
+    droppedFramesMethod: "inferred from requestAnimationFrame timestamp gaps; WebXR exposes no dropped-frame counter",
+    stats, histogram,
+  };
 }

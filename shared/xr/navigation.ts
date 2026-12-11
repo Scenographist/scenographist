@@ -13,7 +13,7 @@ import { insideZone } from "../playback/targets";
 import { axes, horizontal, rotateY, sub, toLocal, toWorld, vec, wrapAngle, yawOf, type Rig, type Vec3 } from "./space";
 
 export interface XrViewpoint { id: string; name: string; position: Vec3; target: Vec3 }
-export interface XrStop { id: string; routeId: string; number: number; zoneId: string; position: Vec3; yaw: number }
+export interface XrStop { id: string; routeId: string; number: number; zoneId: string; position: Vec3; yaw: number; /** "Stop 2 · Room B", as on the desktop review. */ label: string }
 export interface Footprint { id: string; minX: number; maxX: number; minZ: number; maxZ: number }
 export interface Walkable { id: string; outline: { x: number; z: number }[] }
 
@@ -52,7 +52,8 @@ export function xrWorldFromSnapshot(takeId: string, scene: Scene, viewpoints: re
     // Face along the route: toward the next stop, else away from the previous one.
     const next = byZone.get(route.zoneIds?.[i + 1] ?? ""), prev = byZone.get(route.zoneIds?.[i - 1] ?? "");
     const toward = next ? centroid(next.outline) : prev ? { x: 2 * c.x - centroid(prev.outline).x, z: 2 * c.z - centroid(prev.outline).z } : { x: c.x, z: c.z - 1 };
-    return [{ id, routeId: route.id, number: i + 1, zoneId: zone.id, position: vec(c.x, 0, c.z), yaw: yawOf(vec(toward.x - c.x, 0, toward.z - c.z)) }];
+    const zoneName = plan?.zones.find((z) => z.id === zone.id)?.name ?? zone.id;
+    return [{ id, routeId: route.id, number: i + 1, zoneId: zone.id, position: vec(c.x, 0, c.z), yaw: yawOf(vec(toward.x - c.x, 0, toward.z - c.z)), label: `Stop ${i + 1} · ${zoneName}` }];
   }));
   const blocked: Footprint[] = (scene.objects ?? []).filter((o) => o.visible !== false && o.position.y - o.size.height / 2 <= 0.05)
     .map((o) => ({ id: o.id, minX: o.position.x - o.size.width / 2, maxX: o.position.x + o.size.width / 2, minZ: o.position.z - o.size.depth / 2, maxZ: o.position.z + o.size.depth / 2 }));
@@ -138,3 +139,18 @@ export function presence(world: XrWorld, worldPos: Vec3): string[] {
 export const landmarkInSpace = (rig: Rig, p: Vec3) => toLocal(rig, p);
 /** Floor distance from the viewer, for the "same distances as desktop" check. */
 export const floorDistance = horizontal;
+
+/**
+ * The review stop a controller ray points at: where the ray meets the floor,
+ * the nearest stop within `radius` metres. A ray that points level or up
+ * selects nothing.
+ */
+export function pickStop(world: XrWorld, origin: Vec3, dir: Vec3, radius = 0.75): XrStop | null {
+  if (dir.y >= -1e-9) return null;
+  const t = (world.floorY - origin.y) / dir.y;
+  if (t <= 0) return null;
+  const hit = { x: origin.x + dir.x * t, z: origin.z + dir.z * t };
+  let best: XrStop | null = null, bestD = radius;
+  for (const s of world.stops) { const d = Math.hypot(s.position.x - hit.x, s.position.z - hit.z); if (d <= bestD) { best = s; bestD = d; } }
+  return best;
+}
