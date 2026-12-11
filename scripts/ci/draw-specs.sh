@@ -6,7 +6,7 @@
 # studio-e2e shards of ci.yml, not here.
 set -euo pipefail
 root="${1:-tests/e2e}"
-selected=(draw-pointers.spec.ts draw-targets.spec.ts)
+selected=(draw-pointers.spec.ts draw-targets.spec.ts site-visit-handoff.spec.ts)
 found=$( (grep -lE "goto\\(['\"\`]/draw(['\"\`?#/])" "$root"/*.spec.ts || true) | xargs -rn1 basename | sort)
 want=$(printf '%s\n' "${selected[@]}" | sort)
 if [ "$found" != "$want" ]; then

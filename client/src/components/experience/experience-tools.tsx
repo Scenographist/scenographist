@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Scene } from '@shared/scene';
 import type { ExperiencePlan } from '@shared/lens/experience/schema';
-import { experienceOf, experienceOp, newExperience, reorderExperienceStops, routeVenueViolations, validateSavedExperience } from '@shared/lens/experience/saved';
+import { experienceOf, experienceOp, newExperience, reorderExperienceStops, routeVenueViolations, savedExperienceSchema, validateSavedExperience } from '@shared/lens/experience/saved';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/queryClient';
 import { viewportBridge } from '@/components/studio/viewport-bridge';
@@ -82,8 +82,15 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
             }
         }
         catch (e) {
-            setWrite(id, { error: e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.', status: 'Planning edit not saved' });
+            const reason = e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.';
             await client.invalidateQueries({ queryKey: ['/api/scenes', scene.id] });
+            // A reply lost after the server committed must not report "not saved" over
+            // the stored result. Only the stored scene confirms it; history is not
+            // extended, so Undo stays with the revision this client acknowledged.
+            const stored = client.getQueryData<Scene>(['/api/scenes', id]);
+            const attempted = next === null ? { success: true as const, data: null } : savedExperienceSchema.safeParse(next);
+            const confirmed = !!stored && attempted.success && stored.revision > scene.revision && JSON.stringify(experienceOf(stored)) === JSON.stringify(attempted.data);
+            setWrite(id, confirmed ? { status: 'Planning edit saved', error: '' } : { error: reason, status: 'Planning edit not saved' });
         }
         finally {
             setWrite(id, { busy: false });
