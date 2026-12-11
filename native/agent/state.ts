@@ -6,10 +6,11 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Assignment, NodeIdentity, ProgressEvent } from './protocol';
+import type { Assignment, FinalResult, NodeIdentity, ProgressEvent } from './protocol';
 
 /** The assignment is stored so a confirmed-current attempt can resume; preflight guarantees it holds no secret (no query strings or userinfo in URLs). */
-export interface ActiveAttempt { jobId: string; attemptId: string; sequence: number; phase: ProgressEvent['checkpoint']; assignment: Assignment }
+/** `final` is set once outputs are uploaded and before completion is sent: after a restart the same completion is resent, the work is not redone. */
+export interface ActiveAttempt { jobId: string; attemptId: string; sequence: number; phase: ProgressEvent['checkpoint']; assignment: Assignment; final?: FinalResult }
 export interface RestartState { version: 1; nodeId: string | null; active: ActiveAttempt[] }
 
 const empty = (): RestartState => ({ version: 1, nodeId: null, active: [] });
@@ -33,7 +34,10 @@ export async function readState(file: string): Promise<RestartState> {
 
 /** Only whitelisted fields are written, whatever the caller passes. */
 export async function writeState(file: string, state: RestartState) {
-  const clean: RestartState = { version: 1, nodeId: state.nodeId, active: state.active.map(({ jobId, attemptId, sequence, phase, assignment }) => ({ jobId, attemptId, sequence, phase, assignment })) };
+  const clean: RestartState = { version: 1, nodeId: state.nodeId, active: state.active.map(({ jobId, attemptId, sequence, phase, assignment, final }) => ({
+    jobId, attemptId, sequence, phase, assignment,
+    ...(final ? { final: { jobId: final.jobId, attemptId: final.attemptId, status: final.status, outputs: final.outputs.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })), ...(final.reason ? { reason: final.reason } : {}) } } : {}),
+  })) };
   await atomicWrite(file, JSON.stringify(clean, null, 2), 0o600);
 }
 

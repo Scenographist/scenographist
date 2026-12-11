@@ -27,6 +27,10 @@ export class MockControlPlane implements ControlPlane {
   calls: { op: string; credential?: string; body?: unknown }[] = [];
   /** Optional hook to slow or fail downloads. */
   chunkDelayMs = 0;
+  /** Injected faults: the next N downloads reset after this many bytes; the next N completions apply but lose their reply; the next N uploads fail first. */
+  faults = { downloadResets: 0, resetAtByte: 2048, lostCompleteReplies: 0, uploadFailures: 0 };
+  /** Identical repeats of an already accepted final (a retry after a lost reply): acknowledged, never recorded twice. */
+  duplicateFinals = 0;
 
   issueCode(environment: string, pool: string, ttlMs = 60_000) {
     const code = `code-${randomUUID()}`;
@@ -111,10 +115,12 @@ export class MockControlPlane implements ControlPlane {
     this.auth(identity, 'download');
     const bytes = this.blobs.get(ref.url);
     if (!bytes) throw new ProtocolError('rejected', 'No such blob');
-    const delay = this.chunkDelayMs;
+    const delay = this.chunkDelayMs, faults = this.faults, reset = faults.downloadResets > 0;
+    if (reset) faults.downloadResets -= 1;
     return (async function* () {
       for (let i = 0; i < bytes.length; i += 1024) {
         if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        if (reset && i >= faults.resetAtByte) throw new ProtocolError('transient', 'Connection reset during download');
         if (delay) await new Promise(r => setTimeout(r, delay));
         yield bytes.subarray(i, i + 1024);
       }
@@ -124,16 +130,21 @@ export class MockControlPlane implements ControlPlane {
     this.auth(identity, 'upload');
     this.current(identity, a.jobId, a.attemptId);
     if (!a.outputs.some(o => o.name === name)) throw new ProtocolError('rejected', `Output ${name} is not in the contract`);
+    if (this.faults.uploadFailures > 0) { this.faults.uploadFailures -= 1; throw new ProtocolError('transient', 'Upload interrupted'); }
+    // Attempt-scoped and idempotent: a retried part replaces the earlier bytes, it does not add a second artifact.
+    this.uploads = this.uploads.filter(u => !(u.attemptId === a.attemptId && u.name === name));
     this.uploads.push({ jobId: a.jobId, attemptId: a.attemptId, name, bytes: bytes.length });
   }
   async complete(identity: NodeIdentity, result: FinalResult) {
     this.auth(identity, 'complete', result);
     const job = this.jobs.get(result.jobId);
+    if (job?.final && JSON.stringify(job.final) === JSON.stringify(result)) { this.duplicateFinals += 1; return; }
     try {
       if (!job || job.final) throw new ProtocolError('not-current', 'A final result was already accepted');
       this.current(identity, result.jobId, result.attemptId);
     } catch (e) { this.rejectedFinals.push(result); throw e; }
     job.final = result; job.state = 'done';
     this.finals.push(result);
+    if (this.faults.lostCompleteReplies > 0) { this.faults.lostCompleteReplies -= 1; throw new ProtocolError('transient', 'Reply lost after the final was accepted'); }
   }
 }

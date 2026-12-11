@@ -52,6 +52,12 @@ only the interface.
   attempt resumes only if the control plane confirms it is still current;
   otherwise its scratch is removed. A late completion cannot replace an
   accepted result.
+- **Transient failures.** A dropped download restarts that input from byte 0
+  with a fresh digest. Uploads are attempt-scoped and retried in place. A lost
+  completion reply is retried with the same body, and the final is stored in
+  restart state before it is sent, so a restart after upload resends that
+  completion instead of rendering again. Multipart resume for large outputs
+  waits for F2's upload grants (#381).
 
 ## Not shown here (pending)
 

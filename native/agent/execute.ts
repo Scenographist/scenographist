@@ -89,6 +89,10 @@ export interface RunOptions {
   /** Continue the attempt's progress sequence after a restart. */
   startSequence?: number;
   onCheckpoint?: (state: { jobId: string; attemptId: string; sequence: number; phase: ProgressEvent['checkpoint'] }) => Promise<void>;
+  /** Called with the final result before it is sent, so a restart can resend the same completion. */
+  onFinal?: (result: FinalResult) => Promise<void>;
+  /** Delay between retries of a transient failure (tests shorten it). */
+  retryMs?: number;
   /** Lease renewal cadence; defaults to a third of the remaining lease. */
   renewEveryMs?: number;
   pollMs?: number;
@@ -124,7 +128,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await mkdir(path.join(dir, 'in'), { recursive: true, mode: 0o700 });
     await mkdir(path.join(dir, 'out'), { recursive: true, mode: 0o700 });
     await progress('accepted');
-    for (const input of a.inputs) await fetchInput(a, input, dir, o, abort.signal, () => stopReason);
+    for (const input of a.inputs) await retryTransient(() => fetchInput(a, input, dir, o, abort.signal, () => stopReason), o, `download ${input.name}`);
     if (stopReason) throw stopReason;
     await progress('inputs-verified');
     await writeFile(path.join(dir, 'job.json'), JSON.stringify({ recipe: a.recipe, params: a.params, inputs: a.inputs.map(i => ({ name: i.name, path: `in/${i.name}` })), outputs: a.outputs.map(x => ({ name: x.name, path: `out/${x.name}` })) }), { mode: 0o600 });
@@ -161,7 +165,8 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     // Only contract-named outputs leave the node; anything else the recipe wrote stays in scratch and is deleted.
     for (const slot of a.outputs) {
       if (stopReason) throw stopReason;
-      await o.control.upload(o.identity(), a, slot.name, await readFile(path.join(dir, 'out', slot.name)));
+      const body = await readFile(path.join(dir, 'out', slot.name));
+      await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`);
     }
     await progress('uploaded');
     if (stopReason) throw stopReason;
@@ -178,9 +183,32 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await rm(dir, { recursive: true, force: true });
   }
   if (!publishable) return null;
-  try { await o.control.complete(o.identity(), result); }
+  await o.onFinal?.(result);
+  return sendFinal(result, o);
+}
+
+/**
+ * Sends one final result. A transient failure, including a reply lost after
+ * the control plane accepted it, is retried with the same body: the same
+ * completion operation, never a second final. Null when it is no longer ours.
+ */
+export async function sendFinal(result: FinalResult, o: Pick<RunOptions, 'control' | 'identity' | 'log' | 'retryMs'>): Promise<FinalResult | null> {
+  try { await retryTransient(() => o.control.complete(o.identity(), result), o, 'complete'); }
   catch (e) { if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost')) return null; throw e; }
   return result;
+}
+
+const TRANSIENT_TRIES = 4;
+/** Retries only ProtocolError 'transient' (disconnects, 5xx, 429), with doubling delay; anything else is final. */
+export async function retryTransient<T>(op: () => Promise<T>, o: Pick<RunOptions, 'log' | 'retryMs'>, what: string): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await op(); }
+    catch (e) {
+      if (!(e instanceof ProtocolError && e.code === 'transient') || attempt >= TRANSIENT_TRIES) throw e;
+      o.log('warn', 'transient failure, retrying', { what, attempt, error: e.message });
+      await new Promise(r => setTimeout(r, (o.retryMs ?? 250) * 2 ** (attempt - 1)));
+    }
+  }
 }
 
 async function fetchInput(a: Assignment, ref: Assignment['inputs'][number], dir: string, o: RunOptions, signal: AbortSignal, stopped: () => ExecutionError | null) {
@@ -197,6 +225,8 @@ async function fetchInput(a: Assignment, ref: Assignment['inputs'][number], dir:
   } catch (e) {
     if (stopped()) throw stopped();
     if ((e as Error).name === 'AbortError') throw new ExecutionError('cancelled', 'Cancelled during input transfer');
+    // A transient break restarts this input from byte 0 with a fresh file and digest (see retryTransient).
+    if (e instanceof ProtocolError && e.code === 'transient') throw e;
     throw e instanceof ExecutionError ? e : new ExecutionError('input', `Input ${ref.name}: ${(e as Error).message}`);
   } finally {
     await new Promise<void>(r => file.end(() => r()));

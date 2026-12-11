@@ -28,7 +28,7 @@ export async function tempConfig(overrides: Partial<AgentConfig> = {}): Promise<
 export async function enrolledAgent(options: { config?: AgentConfig; mock?: MockControlPlane; agent?: Partial<AgentOptions> } = {}) {
   const config = options.config ?? await tempConfig(), mock = options.mock ?? new MockControlPlane(), lines: string[] = [];
   let agent!: Agent;
-  agent = new Agent({ config, control: mock, probes: fakeProbes, log: createLogger(l => lines.push(l), () => agent.secrets()), renewEveryMs: 100, ...options.agent });
+  agent = new Agent({ config, control: mock, probes: fakeProbes, log: createLogger(l => lines.push(l), () => agent.secrets()), renewEveryMs: 100, retryMs: 5, ...options.agent });
   await agent.start(mock.issueCode(config.environment, config.pool));
   return { agent, mock, config, lines };
 }

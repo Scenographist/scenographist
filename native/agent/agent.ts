@@ -7,7 +7,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
 import { AGENT_VERSION, type AgentConfig } from './config';
-import { attemptDir, runAttempt } from './execute';
+import { attemptDir, runAttempt, sendFinal } from './execute';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
 import { RECIPES, type RecipeEntry } from './recipes';
@@ -22,6 +22,8 @@ export interface AgentOptions {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   random?: () => number;
   renewEveryMs?: number;
+  /** Base delay for retrying transient transfer and completion failures. */
+  retryMs?: number;
 }
 
 export const abortableSleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
@@ -90,8 +92,16 @@ export class Agent {
       // Partial scratch from the interrupted run is never trusted: it is removed either way.
       await rm(attemptDir(this.o.config.scratchRoot, active), { recursive: true, force: true });
       await this.forget(active.attemptId);
-      if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
+      if (active.final) this.recovered.push(this.resendFinal(active.final));
+      else if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
     }
+  }
+  /** Outputs were uploaded before the restart: resend the same completion (idempotent), do not render again. */
+  private async resendFinal(final: FinalResult) {
+    this.o.log('info', 'resending final result after restart', { jobId: final.jobId, attemptId: final.attemptId });
+    const result = await sendFinal(final, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
+    if (result) this.results.push(result);
+    return result;
   }
   /** Attempts resumed at start-up after the control plane confirmed they are still ours. */
   readonly recovered: Promise<FinalResult | null>[] = [];
@@ -124,7 +134,11 @@ export class Agent {
     try {
       const result = await runAttempt(assignment, {
         control: this.o.control, identity: () => this.identity!, config: this.o.config, log: this.o.log, signal: controller.signal,
-        registry: this.o.registry, startSequence, renewEveryMs: this.o.renewEveryMs,
+        registry: this.o.registry, startSequence, renewEveryMs: this.o.renewEveryMs, retryMs: this.o.retryMs,
+        onFinal: async result => {
+          const entry = this.state.active.find(a => a.attemptId === result.attemptId);
+          if (entry) { entry.final = result; await this.persist(); }
+        },
         onCheckpoint: async ({ attemptId, sequence, phase }) => {
           const entry = this.state.active.find(a => a.attemptId === attemptId);
           if (entry) { entry.sequence = sequence; entry.phase = phase; await this.persist(); }

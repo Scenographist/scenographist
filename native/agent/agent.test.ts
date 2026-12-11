@@ -395,7 +395,7 @@ describe('31–40 Recovery and cancellation', () => {
     await waitFor(() => Array.from(pids).every(pid => !alive(pid)), 3000);
     assert.equal((agent as unknown as { running: Map<string, unknown> }).running.size, 0);
   });
-  it('39: an interrupted upload removes partial scratch and publishes nothing', async () => {
+  it('39: an upload still interrupted after its retries removes partial scratch and publishes nothing', async () => {
     const mock = new MockControlPlane();
     const { agent, config } = await enrolledAgent({ mock, agent: { sleep: async () => {} } });
     mock.upload = async () => { throw new ProtocolError('transient', 'connection reset during upload'); };
@@ -405,5 +405,65 @@ describe('31–40 Recovery and cancellation', () => {
     assert.match(agent.results[0].reason!, /connection reset during upload/);
     assert.deepEqual(await readdir(path.join(config.scratchRoot, 'job-upload')), []);
     assert.deepEqual(mock.finals.map(f => f.status), ['failed']);
+  });
+});
+
+describe('#388 acceptance: network loss, lost replies and restart after upload', () => {
+  it('network loss during download restarts that input from byte 0 and still verifies its digest', async () => {
+    const mock = new MockControlPlane();
+    const { agent, lines } = await enrolledAgent({ mock, agent: { sleep: async () => {} } });
+    mock.faults.downloadResets = 2; mock.faults.resetAtByte = 3072;
+    mock.enqueue(copyJob(mock, 'job-netloss', bytes(8192)));
+    await agent.run(1);
+    assert.deepEqual(mock.finals.map(f => [f.status, f.outputs[0]?.sha256]), [['succeeded', sha256(bytes(8192))]]);
+    assert.equal(lines.filter(l => /transient failure, retrying/.test(l) && /download source/.test(l)).length, 2);
+  });
+  it('a transient upload failure is retried as the same attempt-scoped artifact: one visible output', async () => {
+    const mock = new MockControlPlane();
+    const { agent } = await enrolledAgent({ mock, agent: { sleep: async () => {} } });
+    mock.faults.uploadFailures = 1;
+    mock.enqueue(copyJob(mock, 'job-upload-retry', bytes(2048)));
+    await agent.run(1);
+    assert.deepEqual(mock.uploads.map(u => [u.attemptId, u.name]), [['job-upload-retry-a1', 'copy']]);
+    assert.deepEqual(mock.finals.map(f => f.status), ['succeeded']);
+  });
+  it('a lost completion reply is retried with the same body: one accepted final, the repeat acknowledged as a duplicate', async () => {
+    const mock = new MockControlPlane();
+    const { agent } = await enrolledAgent({ mock, agent: { sleep: async () => {} } });
+    mock.faults.lostCompleteReplies = 1;
+    mock.enqueue(copyJob(mock, 'job-lost-reply', bytes(2048)));
+    await agent.run(1);
+    assert.equal(mock.finals.length, 1);
+    assert.equal(mock.duplicateFinals, 1);
+    assert.equal(mock.rejectedFinals.length, 0);
+    assert.deepEqual(agent.results.map(r => r.status), ['succeeded']);
+  });
+  it('a process restart after upload resends the stored completion; the recipe does not run again', async () => {
+    const mock = new MockControlPlane(); mock.leaseMs = 10_000;
+    const config = await tempConfig();
+    const severed = severable(mock);
+    let onDisk = '';
+    const crashing = new Proxy(severed.control, { get: (target, key) => key === 'complete'
+      ? async () => { onDisk = await readFile(config.stateFile, 'utf8'); severed.state.down = true; throw new ProtocolError('transient', 'process killed'); }
+      : Reflect.get(target, key) });
+    const a = await enrolledAgent({ mock, config, agent: { control: crashing, sleep: async () => {} } });
+    mock.enqueue(copyJob(mock, 'job-after-upload', bytes(4096)));
+    await a.agent.run(1);
+    assert.equal(mock.finals.length, 0, 'the crash happened before any completion reached the control plane');
+    const saved = JSON.parse(onDisk);
+    assert.equal(saved.active[0].final.status, 'succeeded');
+    assert.ok(!onDisk.includes(a.agent.identity!.credential));
+    const runningBefore = mock.progressLog.filter(p => p.checkpoint === 'running').length;
+    await writeFile(config.stateFile, onDisk);
+    const b = new Agent({ config, control: mock, probes: fakeProbes, log: () => {}, renewEveryMs: 100, retryMs: 5 });
+    await b.start();
+    await Promise.all(b.recovered);
+    assert.deepEqual(mock.finals.map(f => [f.attemptId, f.outputs[0]?.sha256]), [['job-after-upload-a1', sha256(bytes(4096))]]);
+    assert.equal(mock.progressLog.filter(p => p.checkpoint === 'running').length, runningBefore, 'no second render');
+    assert.equal(mock.uploads.filter(u => u.jobId === 'job-after-upload').length, 1);
+    // A duplicate of that completion (e.g. a third restart) is acknowledged without a second final.
+    await mock.complete(b.identity!, saved.active[0].final);
+    assert.equal(mock.finals.length, 1);
+    assert.deepEqual((await readState(config.stateFile)).active, []);
   });
 });
