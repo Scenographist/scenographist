@@ -134,6 +134,8 @@ reason. The table is `worker/services/export/targets.ts`.
 | BIM | DXF (interim for DWG) | Built in | `bim/scene.dxf` | per objects drawn |
 | BIM | DWG | Desktop only | Proprietary binary; ODA/RealDWG are desktop SDKs and no Worker-side writer was found. Save the DXF as DWG. | |
 | BIM | Schedule CSV | Built in | `bim/schedule.csv`, `scheduleRows`/`scheduleCsv` from lens-arch (#18): furniture grouped by asset, else name, size and finish | exact only if every scheduled object is |
+| BIM | Dimensioned plan PDF | Built in for a scene with a wall or opening | `bim/plan.pdf`, `archPlanPdf` from lens-arch (#18, #140): walls, openings with door swings, rooms with areas, one dimension string per wall. The subtitle states the units and the source take and revision. There is no section: the lens's cut line is not saved in the scene. | per objects drawn |
+| BIM | Opening schedule CSV | Built in for a scene with a wall or opening | `bim/opening-schedule.csv` (#140 H3). One row per visible opening: Opening ID, type, host wall ID and name, width along the opening, height, `Bottom (m)` (= Y − height/2), hinge and swing as saved (or the plan's drawn default), X, Z, yaw, provenance and source take. | exact only if every opening is |
 | BIM | USDZ for AR | Built in when present | `models/{objectId}.usdz`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
 
 A copied file (mesh, variant, LOD, splat) is listed only when its key is under
