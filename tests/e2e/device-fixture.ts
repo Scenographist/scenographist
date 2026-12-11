@@ -1,6 +1,6 @@
 /**
  * Device-operator fixture (#147, #157). Seeds the exact #157 measurement
- * fixtures, plus a small Field Mode scene and a Files project, into a running
+ * fixtures, plus a small Field Mode scene, a Files project and a Journey scene, into a running
  * DISPOSABLE local server (`node scripts/e2e-server.mjs`). It writes a manifest
  * the operator copies into the evidence record.
  *
@@ -18,6 +18,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { largeGridGlb, sha256, venueObjects, VENUE_BOUNDS } from './measurement-fixtures';
+import { savedPreset } from '../fixtures/experience/saved-preset';
+import { avObjects, avSetup } from '../fixtures/experience/av';
+import { experienceOp } from '../../shared/lens/experience/saved';
+import { avOp } from '../../shared/lens/experience/av-scene';
 
 /** Pinned identities: the same bytes as every #157 record since 2026-12-09. */
 export const FIXTURE_IDENTITY = {
@@ -48,7 +52,7 @@ export interface DeviceFixtureManifest {
   identity: typeof FIXTURE_IDENTITY;
   computed: { venueSha256: string; largeAssetSha256: string; largeAssetBytes: number; matchesPinned: boolean };
   account: { email: string; password: string };
-  routes: Record<'landing' | 'projects' | 'venue' | 'largeAsset' | 'field' | 'fieldDirect' | 'files' | 'apps' | 'settings' | 'health', string>;
+  routes: Record<'landing' | 'projects' | 'venue' | 'largeAsset' | 'field' | 'fieldDirect' | 'files' | 'apps' | 'settings' | 'health' | 'journey', string>;
   editable: { venue: string; largeAsset: string };
   fieldStates: { object: string; expected: string }[];
 }
@@ -93,6 +97,12 @@ export async function seedDeviceFixture(baseURL: string): Promise<DeviceFixtureM
   const jobs = await api(`/api/scenes/${field.id}/dress/jobs`);
   for (const s of FIELD_STATES) if (!jobs.jobs.some((j: { objectId: string; status: string }) => j.objectId === s.id && j.status === s.status)) throw new Error(`device fixture: job state for ${s.id} not visible through the API`);
 
+  // Session 07's Journey rows (#135, #136): the same three-stop plan and AV setup as experience-journey.spec.ts.
+  const journey = await api(`/api/projects/${project.id}/scenes`, { method: 'POST', body: { title: 'Journey', bounds: { width: 20, depth: 20, height: 8 } } });
+  const avObjs = avObjects(), setup = avSetup({ ...journey, objects: avObjs }, false);
+  setup.zoneId = 'zone-entry'; setup.routeId = 'route-journey'; setup.input.lensThrowRatio = { state: 'missing' };
+  await api(`/api/scenes/${journey.id}/ops`, { method: 'POST', body: { baseRevision: journey.revision, ops: [...avObjs.map(({ provenance: _p, ...o }) => ({ type: 'add', object: o })), experienceOp(savedPreset(journey)), avOp(setup)] } });
+
   const commit = (await run('git', ['rev-parse', 'HEAD'])).stdout.trim();
   const computed = { venueSha256: sha256(JSON.stringify(objects)), largeAssetSha256: sha256(asset.bytes), largeAssetBytes: asset.bytes.length, matchesPinned: false };
   computed.matchesPinned = computed.venueSha256 === FIXTURE_IDENTITY.venue.sha256 && computed.largeAssetSha256 === FIXTURE_IDENTITY.largeAsset.sha256 && computed.largeAssetBytes === FIXTURE_IDENTITY.largeAsset.bytes;
@@ -102,7 +112,7 @@ export async function seedDeviceFixture(baseURL: string): Promise<DeviceFixtureM
     routes: {
       landing: '/', projects: '/projects', venue: `/studio/${venue.id}`, largeAsset: `/studio/${heavy.id}`,
       field: `/studio/${field.id}`, fieldDirect: `/studio/${field.id}?field=1`, files: `/files?project=${project.id}`,
-      apps: '/apps', settings: '/settings', health: '/api/health',
+      apps: '/apps', settings: '/settings', health: '/api/health', journey: `/studio/${journey.id}`,
     },
     editable: { venue: 'Stage', largeAsset: 'Large grid' },
     fieldStates: FIELD_STATES.map((s) => ({ object: s.id, expected: s.expected })),

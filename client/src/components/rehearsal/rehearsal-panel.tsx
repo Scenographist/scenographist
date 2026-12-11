@@ -1,0 +1,248 @@
+/**
+ * #386 T2: an isolated rehearsal panel over the T1 playback engine. It starts
+ * with three controls (stop, add a light fade, play) and keeps precise timing
+ * behind an explicit disclosure. It owns no storage: edits go to `onScoreChange`,
+ * review pins to `review`, and the clock is injectable. Wiring it into Studio
+ * belongs to the Studio shell owner.
+ */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { Scene } from "@shared/scene";
+import { reviewStops } from "@shared/review-stops";
+import { experienceOf } from "@shared/lens/experience/saved";
+import { Playback } from "@shared/playback/engine";
+import { readScore, type Score, type Trigger } from "@shared/playback/score";
+import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
+import { addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
+import { framesToTicks, msToTicks, ticksToFrames } from "@shared/playback/ticks";
+
+export interface Clock { now(): number; request(cb: () => void): number; cancel(id: number): void }
+const browserClock: Clock = { now: () => performance.now(), request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) };
+/** The review boundary: create a comment pinned to a take, cue and tick. */
+export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
+
+const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, clock = browserClock }: {
+  scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
+  review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
+}) {
+  const history = useRef(new EditHistory(initial));
+  const [score, setScore] = useState(initial);
+  const [, bump] = useState(0);
+  const stops = useMemo(() => reviewStops(scene), [scene]);
+  const lights = useMemo(() => scene.objects.filter((o) => o.kind === "lighting_position"), [scene]);
+  const [stopId, setStopId] = useState(stops[0]?.id ?? "");
+  const [advanced, setAdvanced] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [snapping, setSnapping] = useState(true);
+  const [message, setMessage] = useState<{ text: string; kind: "status" | "alert" } | null>(null);
+  const playback = useRef(new Playback(score));
+  const [tick, setTick] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [held, setHeld] = useState<string | null>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+
+  const validation = useMemo(() => {
+    const read = readScore(score);
+    if (read.status !== "ok") return { ok: false, reason: read.status === "invalid" ? read.issues[0] : "This score can't be played here" };
+    const { targets, zones } = snapshotTargets(scene);
+    const res = resolveTargets(score, { takeId: takeId ?? "live", digest: "", targets, assetDigests: {}, zones, source: "double" });
+    if (!res.ok) return { ok: false, reason: `Missing ${res.dangling[0].target.kind} ${res.dangling[0].target.id}` };
+    if (!score.cues.length) return { ok: false, reason: "Add a cue first" };
+    return { ok: true, reason: "" };
+  }, [score, scene, takeId]);
+
+  const sync = () => { const pb = playback.current; setTick(pb.tick); setPlaying(pb.playing); setHeld(pb.held); };
+  // One clock drives one transport; edits rebuild the transport at the same tick.
+  const rebuild = (next: Score) => {
+    const at = Math.min(playback.current.tick, next.durationTicks);
+    const pb = new Playback(next);
+    if (at) pb.apply({ kind: "seek", to: at });
+    playback.current = pb;
+    sync();
+  };
+  const commit = (result: EditResult, label: string, focusOnRefusal?: HTMLElement | null) => {
+    if (!result.ok) { setMessage({ text: result.error, kind: "alert" }); focusOnRefusal?.focus(); return false; }
+    history.current.apply(result.score, label);
+    setScore(result.score); rebuild(result.score); onScoreChange?.(result.score, label); setMessage(null);
+    return true;
+  };
+  const step = (dir: "undo" | "redo") => {
+    const label = dir === "undo" ? history.current.undoLabel : history.current.redoLabel;
+    if (!(dir === "undo" ? history.current.undo() : history.current.redo())) return;
+    const next = history.current.present;
+    setScore(next); rebuild(next); onScoreChange?.(next, `${dir} ${label}`); bump((n) => n + 1);
+    setMessage({ text: `${dir === "undo" ? "Undid" : "Redid"} ${label}`, kind: "status" });
+  };
+
+  useEffect(() => {
+    if (!playing) return;
+    let last = clock.now(), id = 0;
+    const frame = () => { const now = clock.now(); playback.current.advance(msToTicks(Math.max(0, now - last))); last = now; sync(); id = clock.request(frame); };
+    id = clock.request(frame);
+    return () => clock.cancel(id);
+  }, [playing, clock]);
+
+  useEffect(() => {
+    if (!openAt) return;
+    const opened = reopenPin(openAt, takeId ? { id: takeId, score } : null);
+    if (!opened.ok) { setMessage({ text: opened.error, kind: "alert" }); return; }
+    playback.current.apply({ kind: "seek", to: opened.tick }); setSelected(opened.cueId); setAdvanced(true); sync();
+    setMessage({ text: opened.notice ?? `Opened take ${opened.takeId} at ${formatTimecode(opened.tick, score.frameRate)}`, kind: opened.notice ? "alert" : "status" });
+  }, []);
+
+  const stop = stops.find((s) => s.id === stopId);
+  const lightFor = () => {
+    const plan = (() => { try { return experienceOf(scene); } catch { return null; } })();
+    const zone = plan?.zones.find((z) => z.id === stop?.zoneId);
+    // A light listed in the stop's zone, else one standing inside it, else any light.
+    return lights.find((l) => zone?.objectIds.includes(l.id))
+      ?? lights.find((l) => zone && insideZone({ id: zone.id, outline: zone.outline }, { x: l.position.x, z: l.position.z })) ?? lights[0];
+  };
+  const addFade = () => {
+    if (!stop) return;
+    const light = lightFor();
+    if (!light) { setMessage({ text: "No light to fade. Add a lighting position in the Stage lens, then add the cue.", kind: "alert" }); addRef.current?.focus(); return; }
+    const at = snapTick(playback.current.tick, score.frameRate, snapping);
+    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48 }), "add light fade", addRef.current);
+  };
+  const toggle = () => { playback.current.apply({ kind: playback.current.playing ? "pause" : "play" }); sync(); };
+  const go = () => { playback.current.apply({ kind: "go" }); sync(); const last = playback.current.events.at(-1);
+    setMessage(last?.type === "cue" ? { text: `Fired ${last.cueId}`, kind: "status" } : { text: "No cue is waiting for Go", kind: "status" }); };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "g" || e.key === "G") { e.preventDefault(); go(); }
+  };
+
+  const shown = playing ? cueAtPlayhead(score, tick) : selected;
+  const cue = score.cues.find((c) => c.id === shown) ?? null;
+  const rate = score.frameRate;
+  const heldCue = held ? score.cues.find((c) => c.id === held) : null;
+
+  return (
+    <section aria-label="Rehearsal" className="space-y-3 p-3 text-sm" onKeyDown={onKeyDown} data-testid="rehearsal-panel">
+      <h2 className="font-semibold">Rehearse</h2>
+      {stops.length === 0 ? (
+        <p data-testid="rehearsal-no-stops">This scene has no journey stops yet. Add a visitor route with stops in the Experience plan; each cue is placed at a stop.</p>
+      ) : (
+        <label className="flex items-center gap-2">Stop
+          <select className="h-11 rounded border bg-background px-2" value={stopId} onChange={(e) => setStopId(e.target.value)}>
+            {stops.map((s) => <option key={s.id} value={s.id}>{`${s.routeName} · stop ${s.number} · ${s.zoneName}`}</option>)}
+          </select>
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button ref={addRef} type="button" className="min-h-11 rounded border px-3" disabled={!stop} aria-describedby={message?.kind === "alert" ? "rehearsal-message" : undefined} onClick={addFade}>Add light fade</button>
+        <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!validation.ok || undefined} aria-describedby={validation.ok ? undefined : "rehearsal-play-reason"}
+          onClick={() => { if (validation.ok) toggle(); }}>{playing ? "Pause" : "Play"}</button>
+        {(heldCue || advanced) && <button type="button" className="min-h-11 rounded border px-3" aria-keyshortcuts="G" onClick={go}>Go</button>}
+      </div>
+      {!validation.ok && <p id="rehearsal-play-reason" className="text-muted-foreground">{validation.reason}</p>}
+      <p role="status" data-testid="rehearsal-status">{heldCue ? `Holding for Go at ${heldCue.label ?? heldCue.id}` : playing ? "Playing" : tick ? `Paused at ${formatTimecode(tick, rate)}` : ""}</p>
+      {message && <p id="rehearsal-message" role={message.kind} data-testid="rehearsal-message">{message.text}</p>}
+      <button type="button" className="min-h-11 underline" aria-expanded={advanced} aria-controls="rehearsal-advanced" onClick={() => setAdvanced((v) => !v)}>Timing and cue details</button>
+      {advanced && (
+        <div id="rehearsal-advanced" className="space-y-3">
+          <p data-testid="rehearsal-playhead">Playhead {formatTimecode(tick, rate)}</p>
+          <label className="flex items-center gap-2">Scrub
+            <input type="range" aria-label="Scrub playhead" min={0} max={ticksToFrames(score.durationTicks, rate)} value={ticksToFrames(tick, rate)}
+              onChange={(e) => { playback.current.apply({ kind: "seek", to: framesToTicks(Number(e.target.value), rate) }); sync(); }} />
+          </label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={snapping} onChange={(e) => setSnapping(e.target.checked)} />Snap to frames</label>
+          <p data-testid="rehearsal-snap">{snapping ? `Snapping to ${rate.num}/${rate.den} fps frames` : "Snapping off: cues keep exact ticks"}</p>
+          <div className="flex gap-2">
+            <button type="button" className="min-h-11 rounded border px-3" disabled={!history.current.undoLabel} onClick={() => step("undo")}>{history.current.undoLabel ? `Undo ${history.current.undoLabel}` : "Undo"}</button>
+            <button type="button" className="min-h-11 rounded border px-3" disabled={!history.current.redoLabel} onClick={() => step("redo")}>{history.current.redoLabel ? `Redo ${history.current.redoLabel}` : "Redo"}</button>
+          </div>
+          <h3 className="font-medium">Tracks</h3>
+          <ul aria-label="Tracks">{score.tracks.map((t) => <li key={t.id} data-key={t.id}>{`${t.id} · ${t.target.kind} ${t.target.id} · ${t.param}`}</li>)}</ul>
+          <h3 className="font-medium">Cues</h3>
+          <ul aria-label="Cues">{orderedCues(score).map((c) => (
+            <li key={c.id}><button type="button" className="min-h-11" aria-pressed={c.id === shown} aria-current={c.id === cueAtPlayhead(score, tick) ? "time" : undefined}
+              onClick={() => setSelected(c.id)}>{`${c.label ?? c.id} · ${formatTimecode(cueTick(c), rate)}`}</button></li>))}</ul>
+          <p data-testid="rehearsal-levels">{playback.current.sample(tick).map((v) => `${v.target.id} ${v.param} ${v.value.toFixed(2)}`).join(" · ") || "No tracks yet"}</p>
+          {cue && <CueEditor key={`${cue.id}:${JSON.stringify(cue)}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
+            zone={stops.find((s) => s.id === cue.stopId)?.zoneId ?? null} />}
+          <LoopEditor key={JSON.stringify(score.loop)} score={score} commit={commit} />
+          {review && <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!takeId || undefined} aria-describedby={takeId ? undefined : "rehearsal-pin-reason"}
+            onClick={() => { if (takeId) void review.pin({ takeId, cueId: shown, tick: playback.current.tick }).then(() => setMessage({ text: `Comment pinned at ${formatTimecode(playback.current.tick, rate)}`, kind: "status" })); }}>Pin review comment here</button>}
+          {review && !takeId && <p id="rehearsal-pin-reason">Save a take first: review comments pin to a frozen take.</p>}
+          <table aria-label="Cue sheet" className="w-full text-xs">
+            <thead><tr><th>ID</th><th>Label</th><th>Trigger</th><th>Time</th><th>Ticks</th><th>Changes</th></tr></thead>
+            <tbody>{cueSheet(score).map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.label}</td><td>{r.trigger}</td><td>{r.timecode}</td><td>{r.ticks}</td><td>{r.changes}</td></tr>)}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CueEditor({ score, cueId, snapping, commit, zone }: { score: Score; cueId: string; snapping: boolean; zone: string | null; commit: (r: EditResult, label: string, focus?: HTMLElement | null) => boolean }) {
+  const cue = score.cues.find((c) => c.id === cueId)!;
+  const rate = score.frameRate;
+  const [time, setTime] = useState(formatTimecode(cueTick(cue), rate));
+  const change = cue.changes[0];
+  const [points, setPoints] = useState(change?.points.map((p) => ({ frames: String(ticksToFrames(p.at, rate)), value: String(p.value) })) ?? []);
+  const commitTime = (el: HTMLInputElement) => {
+    const parsed = parseTimecode(time, rate);
+    if (!parsed.ok) { commit({ ok: false, error: parsed.error, score }, "retime", el); setTime(formatTimecode(cueTick(cue), rate)); return; }
+    const tick = snapTick(parsed.tick, rate, snapping);
+    if (tick === cueTick(cue)) return; // unchanged: no edit
+    commit(retime(score, cue.id, tick), "retime", el);
+  };
+  const commitPoints = (el: HTMLInputElement) => {
+    if (!change) return;
+    const next = { ...change, points: points.map((p) => ({ at: Number(p.frames) >= 0 && Number.isInteger(Number(p.frames)) ? framesToTicks(Number(p.frames), rate) : NaN, value: Number(p.value) })) };
+    if (next.points.some((p) => Number.isNaN(p.at))) { commit({ ok: false, error: "Point times are whole frames from 0", score }, "curve edit", el); return reset(); }
+    if (JSON.stringify(next.points) === JSON.stringify(change.points)) return; // unchanged: no edit, keep any message
+    if (!commit(setChange(score, cue.id, next), "curve edit", el)) reset();
+  };
+  const reset = () => setPoints(change.points.map((p) => ({ frames: String(ticksToFrames(p.at, rate)), value: String(p.value) })));
+  const trigger = (type: string) => {
+    const at = cueTick(cue);
+    if (type === "zone-entry" && !zone) { commit({ ok: false, error: "Only a cue placed at a stop can trigger on entering its zone", score }, "trigger change"); return; }
+    const next: Trigger = type === "zone-entry" ? { type: "zone-entry", zoneId: zone!, after: at, rearm: "once" } : { type: type as "manual" | "time", at };
+    commit(setTrigger(score, cue.id, next), "trigger change");
+  };
+  return (
+    <fieldset className="space-y-2 border p-2" aria-label={`Cue ${cue.label ?? cue.id}`}>
+      <legend>{cue.label ?? cue.id}</legend>
+      <label className="flex items-center gap-2">Trigger
+        <select className="h-11 rounded border bg-background px-2" value={cue.trigger.type} onChange={(e) => trigger(e.target.value)}>
+          <option value="manual">Manual (Go)</option><option value="zone-entry">Zone entry</option><option value="time">Time</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-2">Cue time
+        <input className="h-11 rounded border px-2 font-mono" aria-label="Cue time (timecode)" value={time} onChange={(e) => setTime(e.target.value)}
+          onBlur={(e) => commitTime(e.currentTarget)} onKeyDown={(e) => { if (e.key === "Enter") commitTime(e.currentTarget); }} />
+      </label>
+      {points.map((p, i) => (
+        <div key={i} className="flex gap-2">
+          <label>Point {i + 1} frame<input type="number" min={0} step={1} className="ml-1 h-11 w-24 rounded border px-2" value={p.frames}
+            onChange={(e) => setPoints(points.map((q, j) => (j === i ? { ...q, frames: e.target.value } : q)))} onBlur={(e) => commitPoints(e.currentTarget)} /></label>
+          <label>level<input type="number" min={0} max={1} step={0.05} className="ml-1 h-11 w-24 rounded border px-2" value={p.value}
+            onChange={(e) => setPoints(points.map((q, j) => (j === i ? { ...q, value: e.target.value } : q)))} onBlur={(e) => commitPoints(e.currentTarget)} /></label>
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+
+function LoopEditor({ score, commit }: { score: Score; commit: (r: EditResult, label: string, focus?: HTMLElement | null) => boolean }) {
+  const rate = score.frameRate;
+  const [start, setStart] = useState(score.loop ? formatTimecode(score.loop.start, rate) : "");
+  const [end, setEnd] = useState(score.loop ? formatTimecode(score.loop.end, rate) : "");
+  const apply = (el: HTMLElement) => {
+    if (!start && !end) { commit(setLoop(score, null), "clear loop"); return; }
+    const s = parseTimecode(start, rate), e = parseTimecode(end, rate);
+    if (!s.ok || !e.ok) { commit({ ok: false, error: (!s.ok ? s.error : !e.ok ? e.error : ""), score }, "loop", el); return; }
+    commit(setLoop(score, { start: s.tick, end: e.tick }), "loop", el);
+  };
+  return (
+    <fieldset className="flex flex-wrap gap-2 border p-2"><legend>Loop</legend>
+      <label>Start<input className="ml-1 h-11 rounded border px-2 font-mono" aria-label="Loop start (timecode)" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+      <label>End<input className="ml-1 h-11 rounded border px-2 font-mono" aria-label="Loop end (timecode)" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+      <button type="button" className="min-h-11 rounded border px-3" onClick={(e) => apply(e.currentTarget)}>Set loop</button>
+    </fieldset>
+  );
+}

@@ -5,6 +5,7 @@ import {
   MAX_SCENE_OBJECTS,
   type SceneObjectInput,
 } from "./scene";
+import { modelProposalSchema, proposalSchema } from "./breakdown-proposal";
 export const REFERENCE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 export const MAX_REFERENCE_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_REFERENCE_TOTAL_BYTES = 15 * 1024 * 1024;
@@ -43,6 +44,8 @@ export const modelBreakdownSchema = z
     header: breakdownHeaderSchema,
     rows: z.array(breakdownRowInputSchema).max(MAX_SCENE_OBJECTS),
     missing: z.array(z.string().max(300)).max(10),
+    /** Optional rooms, placements, ambience and cues (breakdown-proposal.ts). A response without it is the legacy shape. */
+    proposal: modelProposalSchema.optional(),
   })
   .strict();
 export type BreakdownRow = z.infer<typeof breakdownRowSchema>;
@@ -65,6 +68,7 @@ export const breakdownSchema = z
     quotedCredits: z.number().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
+    proposal: proposalSchema.nullable(),
   })
   .strict();
 export type Breakdown = z.infer<typeof breakdownSchema>;
@@ -85,6 +89,8 @@ export const patchBreakdownSchema = z
       .max(MAX_SCENE_OBJECTS)
       .optional(),
     header: breakdownHeaderSchema.optional(),
+    /** The whole edited proposal; refused if it refers to a missing room or row. */
+    proposal: proposalSchema.optional(),
     /** The draft's updatedAt as the client last read it; a later edit refuses with 409. */
     expectedUpdatedAt: z.string().max(40).optional(),
   })
