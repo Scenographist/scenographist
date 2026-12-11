@@ -42,3 +42,21 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
 - **A record pins:** take ID and digest, score digest, asset digests, a seed, and the ordered inputs with `seq`, `pass`, `tick` and the optional recorded `wallMs`.
 - **Refusal:** `replay` refuses any mismatch.
 - **Driving:** replay drives the transport from simulated display updates at any rate. Inputs apply at their recorded project position, so cue order, resolved targets and sampled state at common ticks don't depend on the display rate.
+
+## Rehearsal panel (#386)
+
+`client/src/components/rehearsal/rehearsal-panel.tsx` is an isolated panel; mounting it in the Studio shell is S02's integration.
+
+- **First path:** choose a stop, choose *Add light fade*, then *Play*. Play is refused (with a stated reason) until the score has a cue. The fade becomes a manual cue bound to the stop (`cue.stopId`), so playback holds there until *Go*.
+- **Advanced controls** sit behind *Timing and cue details*. They cover:
+  - frame snapping;
+  - timecode (`HH:MM:SS:FF`, non-drop);
+  - numeric envelope points;
+  - trigger switch (manual or zone entry);
+  - loop;
+  - undo and redo;
+  - cue sheet.
+
+  A rejected edit keeps the last valid score and moves focus to the field. Re-committing an unchanged field is not an edit.
+- **One clock** drives play and pause. Scrubbing seeks without dispatching cues. The *G* key fires Go unless focus is in a text field.
+- **Review pins** are `{takeId, cueId, tick}` and reopen only in their own frozen take. A missing cue falls back to the pinned tick, with a notice. The review service is a `ReviewBoundary` port; the tests use a double.
