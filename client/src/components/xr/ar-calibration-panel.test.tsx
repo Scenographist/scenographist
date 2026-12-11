@@ -1,0 +1,97 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Candidate } from "@shared/xr/ar-flow";
+import { vec, type Vec3 } from "@shared/xr/space";
+import { ArCalibrationPanel, type ArSensors } from "./ar-calibration-panel";
+import { MockXr } from "../../../../tests/fixtures/xr/mock-xr";
+
+afterEach(cleanup);
+const prov = { method: "total-station" as const, by: "fixture surveyor", at: "2026-12-11T09:00:00Z" };
+const cand = (id: string, label: string, x: number, extra: Partial<Candidate> = {}): Candidate =>
+  ({ id, label, take: vec(x, 0, 0), site: vec(x + 2, 0, 3), unit: "m", provenance: prov, verified: true, accuracy: 0.002, ...extra });
+const CANDS = [cand("A", "Stage-left pin", 0), cand("B", "Stage-right pin", 6), cand("N", "Centre pin", 1), { id: "D", label: "Door jamb", take: vec(3, 0, 0) }];
+const EXTENT = [vec(10, 0, 8)];
+const sensors = (floor: Vec3 | null = vec(0, 1, 0)): ArSensors => {
+  let t = 0, n = 0;
+  return { floorNormal: () => floor, now: () => `2026-12-11T09:${String(10 + t++).padStart(2, "0")}:00Z`, newId: () => `cal-${++n}` };
+};
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const pick = (name: string) => fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(name) }));
+const button = (name: string) => screen.getByRole("button", { name });
+const text = (id: string) => screen.getByTestId(id).textContent;
+
+describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => {
+  it("asks for nothing on mount, falls back to the 2D plan when AR is denied, and keeps Calibrate unavailable", async () => {
+    const xr = new MockXr({ refuse: true });
+    render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={sensors()} xr={xr} />);
+    await settle();
+    expect(xr.requests).toBe(0);
+    expect(screen.getByRole("region", { name: "AR calibration · take take-a" })).toBeTruthy();
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    expect(xr.requests).toBe(1);
+    expect(text("ar-plan")).toBe("AR was not allowed or was cancelled; showing the 2D plan");
+    expect(button("Calibrate").getAttribute("aria-disabled")).toBe("true");
+    expect(text("ar-status")).toBe("Not aligned: the 2D plan and take are shown without site placement");
+  });
+
+  it("names a missing measurement basis and warns about close anchors before measuring", async () => {
+    render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} extent={EXTENT} sensors={sensors()} xr={new MockXr()} />);
+    pick("Stage-left pin"); pick("Door jamb");
+    expect(screen.getByRole("list", { name: "Before calibrating" }).textContent).toContain("Door jamb: no measurement accuracy declared, so its error cannot be bounded");
+    pick("Door jamb"); pick("Centre pin");
+    fireEvent.change(screen.getByRole("combobox", { name: /Intended use/ }), { target: { value: "setting-out" } });
+    expect(text("ar-spacing")).toMatch(/^These references are 1\.000 m apart\. .* more than the 0\.01 m tolerance for setting-out\./);
+  });
+
+  it("calibrates, loses tracking (stale), asks to realign after recovery, and cancel/reset never touch the take", async () => {
+    const props = { takeId: "take-a", candidates: CANDS, extent: EXTENT, sensors: sensors(), xr: new MockXr() };
+    const { rerender } = render(<ArCalibrationPanel {...props} />);
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    expect(text("ar-mode")).toBe("AR open");
+    pick("Stage-left pin"); pick("Stage-right pin");
+    fireEvent.change(screen.getByRole("combobox", { name: /Intended use/ }), { target: { value: "layout-check" } });
+    expect(text("ar-floor")).toBe("Floor up direction 0.0° from vertical · site units m, shown in metres");
+    fireEvent.click(button("Calibrate"));
+    fireEvent.click(button("Use this alignment"));
+    expect(text("ar-status")).toBe("Aligned to take take-a by calibration cal-1");
+    expect(text("ar-confidence")).toBe("Accuracy unknown: measure a checkpoint before relying on positions");
+
+    rerender(<ArCalibrationPanel {...props} tracking="lost" />);
+    expect(text("ar-status")).toBe("Stale: Tracking was lost. Last alignment cal-1 is shown for reference only.");
+    rerender(<ArCalibrationPanel {...props} tracking="tracking" />);
+    expect(text("ar-status")).toBe("Stale: Tracking was lost. Tracking is back; realign before relying on positions (last alignment cal-1).");
+    fireEvent.click(button("Realign"));
+    fireEvent.click(button("Cancel"));
+    expect(text("ar-status")).toContain("Stale"); // cancelling the realignment draft keeps the stale state
+    fireEvent.click(button("Realign"));
+    fireEvent.click(button("Use this alignment"));
+    expect(text("ar-status")).toBe("Aligned to take take-a by calibration cal-3");
+    fireEvent.click(button("Reset alignment on this device"));
+    expect(text("ar-status")).toBe("Not aligned: the 2D plan and take are shown without site placement");
+    expect(screen.getByText("Calibrations are kept on this device as observations. Take take-a is not changed.")).toBeTruthy();
+  });
+
+  it("refuses a tilted floor with a retry instruction and returns focus to Calibrate", async () => {
+    render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={sensors(vec(0, 1, 0.5))} xr={new MockXr()} />);
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    pick("Stage-left pin"); pick("Stage-right pin");
+    fireEvent.click(button("Calibrate"));
+    expect(screen.getByRole("alert").textContent).toBe("Floor up direction is 26.6° from vertical (limit 10°); find a level floor area · site units m, shown in metres");
+    expect(document.activeElement).toBe(button("Calibrate"));
+  });
+
+  it("selecting another take starts clean, without the previous calibration", async () => {
+    const xr = new MockXr();
+    const s = sensors();
+    const { rerender } = render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={s} xr={xr} />);
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    pick("Stage-left pin"); pick("Stage-right pin");
+    fireEvent.click(button("Calibrate"));
+    fireEvent.click(button("Use this alignment"));
+    const other = [cand("P", "Pillar", 0), cand("Q", "Wall corner", 5)];
+    rerender(<ArCalibrationPanel takeId="take-b" candidates={other} sensors={s} xr={xr} />);
+    expect(screen.getByRole("region", { name: "AR calibration · take take-b" })).toBeTruthy();
+    expect(text("ar-status")).toBe("Not aligned: the 2D plan and take are shown without site placement");
+    expect(screen.queryByRole("checkbox", { name: /Stage-left pin/ })).toBeNull();
+  });
+});
