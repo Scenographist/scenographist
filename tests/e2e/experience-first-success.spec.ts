@@ -4,8 +4,7 @@ import { fixtureOwner } from './fixture-auth';
 /**
  * #362 first success, as shipped: a free, empty scene reaches a saved first
  * zone with only planning writes. No generation request, job or credit.
- * The Experience help panel is not mounted here (its integration waits for
- * #364); this pins the walkthrough it describes.
+ * This pins the walkthrough Experience help describes.
  */
 for (const [width, height] of [[1440, 900], [320, 640]] as const)
 test(`a new designer reaches a saved first zone from a free scene with zero provider calls or credits at ${width}px`, async ({ page, context }) => {
@@ -30,7 +29,7 @@ test(`a new designer reaches a saved first zone from a free scene with zero prov
   await expect(page.getByTestId('journey-rail')).toContainText('No journey stops yet.');
   await expect(page.getByRole('button', { name: 'Inspect selected zone AV' })).toBeDisabled();
 
-  await page.getByRole('button', { name: 'Draw zone' }).click();
+  await page.getByRole('button', { name: 'Draw zone', exact: true }).click();
   for (const [x, z] of [[-8, -2], [-4, -2], [-4, 2], [-8, 2]]) {
     await page.getByLabel('Planning X (m)').fill(String(x)); await page.getByLabel('Planning Z (m)').fill(String(z));
     await page.getByRole('button', { name: 'Add point' }).click();
@@ -38,7 +37,7 @@ test(`a new designer reaches a saved first zone from a free scene with zero prov
   await page.getByLabel('Planning name').fill('Entrance');
   // A local draft is not stored: nothing was written while points were added.
   expect(writes).toHaveLength(1);
-  await page.getByRole('button', { name: 'Finish zone' }).click();
+  await page.getByRole('button', { name: 'Finish zone', exact: true }).click();
   await expect(page.getByTestId('journey-save-status')).toHaveText('Planning edit saved');
   await expect(page.getByRole('list', { name: 'Saved zones' })).toContainText('Entrance');
 

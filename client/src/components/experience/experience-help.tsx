@@ -13,6 +13,9 @@ function findControl(label: string): HTMLElement | null {
   return candidates.find(el => !el.closest('[data-experience-help]') && (el.getAttribute('aria-label') === label || el.textContent?.trim() === label)) ?? null;
 }
 
+// Named by topic, never by the control's own label: a name such as “Show Draw
+// zone” would collide with “Draw zone” for assistive technology and for
+// substring locators in existing tests.
 function Topic({ topic, canEdit, onShow, headingLevel = 3 }: { topic: HelpTopic; canEdit: boolean; onShow: (topic: HelpTopic, trigger: HTMLElement) => void; headingLevel?: 3 | 4 }) {
   const Heading = `h${headingLevel}` as 'h3' | 'h4', heading = useId();
   const steps = canEdit ? topic.steps : undefined;
@@ -22,7 +25,7 @@ function Topic({ topic, canEdit, onShow, headingLevel = 3 }: { topic: HelpTopic;
     {steps && <ol className="list-decimal space-y-1 pl-5">{steps.map(step => <li key={step}>{step}</li>)}</ol>}
     {!canEdit && topic.viewOnly && <p>{topic.viewOnly}</p>}
     {topic.advanced && <details><summary className="cursor-pointer focus-visible:outline focus-visible:outline-2">More about {topic.title.toLocaleLowerCase()}</summary><p className="pt-1">{topic.advanced}</p></details>}
-    {topic.control && (canEdit || !topic.steps) && <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-left" onClick={e => onShow(topic, e.currentTarget)}>Show “{topic.control}”</Button>}
+    {topic.control && (canEdit || !topic.steps) && <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-left" data-control={topic.control} onClick={e => onShow(topic, e.currentTarget)}>Show control for {topic.title}</Button>}
   </article>;
 }
 
@@ -36,6 +39,9 @@ export function ExperienceHelp({ plan, zoneId = null, stopId = null, avSaved = f
   // Initial state only: placing the first zone must not collapse help mid-read.
   // Without a plan, help stays a closed summary so ordinary Blockout is unchanged.
   const [initiallyOpen] = useState(() => defaultOpen ?? (!!plan && !plan.zones.length));
+  // Content is rendered only while open: a collapsed help adds no text to the page,
+  // so it cannot collide with the labels it quotes (for people or for locators).
+  const [open, setOpen] = useState(initiallyOpen);
   const hadPlan = useRef(!!plan);
   useEffect(() => {
     // Choosing a preset is the empty-plan dead end (#362): open once, there.
@@ -59,10 +65,10 @@ export function ExperienceHelp({ plan, zoneId = null, stopId = null, avSaved = f
     control.focus();
   };
   const close = () => { if (root.current) root.current.open = false; summary.current?.focus(); };
-  return <details ref={root} data-experience-help open={initiallyOpen} className="shrink-0 border-b px-3 py-2 text-xs font-mono"
+  return <details ref={root} data-experience-help open={initiallyOpen} onToggle={e => setOpen(e.currentTarget.open)} className="shrink-0 border-b px-3 py-2 text-xs font-mono"
     onKeyDown={e => { if (e.key === 'Escape' && root.current?.open && e.target !== summary.current) { e.stopPropagation(); close(); } }}>
     <summary ref={summary} className="cursor-pointer focus-visible:outline focus-visible:outline-2"><span id={title}>Experience help</span></summary>
-    <section aria-labelledby={title} className="max-h-[50vh] space-y-3 overflow-y-auto pt-2 [overflow-wrap:anywhere]">
+    {open && <section aria-labelledby={title} className="max-h-[50vh] space-y-3 overflow-y-auto pt-2 [overflow-wrap:anywhere]">
       <p className="text-muted-foreground">Reading help does not change the plan, the selection or your credits.</p>
       <div aria-label="Next step" role="group" className="rounded border p-2">
         <p className="font-semibold">Next step</p>
@@ -81,6 +87,6 @@ export function ExperienceHelp({ plan, zoneId = null, stopId = null, avSaved = f
         </details>)}
       </div>
       <Button type="button" size="sm" variant="ghost" onClick={close}>Close help</Button>
-    </section>
+    </section>}
   </details>;
 }
