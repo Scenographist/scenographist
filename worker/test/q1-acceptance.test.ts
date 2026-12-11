@@ -13,6 +13,7 @@ import {
   durationSeconds,
   evaluate,
   evaluateTarget,
+  isPinnedLink,
   frameAt,
   framedOpeningVolume,
   matrixMarkdown,
@@ -157,10 +158,87 @@ function record(target: Q1Target, over: Partial<EvidenceRecord> = {}): EvidenceR
     frameRange: target === "film" ? { start: 24, end: 72 } : undefined,
     routeOrder: target === "cad-installer" ? ["zone-0", "zone-1", "zone-2", "zone-1"] : undefined,
     checks: [{ name: "synthetic", expected: "x", observed: "x", pass: true }],
+    evidenceLink: `https://github.com/Scenographist/scenographist/blob/${"d".repeat(40)}/evidence/${target}.json`,
     ...over,
   };
 }
 const allPass = () => Q1_TARGETS.map((t) => record(t));
+
+describe("Q1 receipt review (#404 tasks 1–10)", () => {
+  it("an unknown target name cannot pass, and blocks acceptance", () => {
+    const m = evaluate(expectA, allPass(), [...Q1_TARGETS, "hologram" as Q1Target]);
+    expect(m.accepted).toBe(false);
+    expect(m.rejected).toEqual(["unknown target hologram"]);
+    expect(m.rows.map((r) => r.target)).toEqual([...Q1_TARGETS]);
+  });
+
+  it("a record for an unknown target is reported, not silently dropped", () => {
+    const stray = { ...record("desktop"), target: "hologram" as Q1Target };
+    const m = evaluate(expectA, [...allPass(), stray]);
+    expect(m.accepted).toBe(false);
+    expect(m.rejected).toEqual(["record for unknown target hologram from receiver-desktop"]);
+  });
+
+  it("duplicated target names or records cannot conceal a missing target", () => {
+    const withoutFarm = Q1_TARGETS.filter((t) => t !== "farm");
+    // Eight entries, but farm is missing: the duplicate is rejected and farm still counts.
+    const m = evaluate(expectA, allPass(), [...withoutFarm, "desktop"]);
+    expect(m.accepted).toBe(false);
+    expect(m.rejected).toEqual(["duplicate target desktop"]);
+    // A subset of passing targets is never acceptance of Q1.
+    expect(evaluate(expectA, allPass(), ["desktop"]).accepted).toBe(false);
+    // Two desktop records do not stand in for the absent sound record.
+    const dup = [...allPass().filter((r) => r.target !== "sound"), record("desktop")];
+    const d = evaluate(expectA, dup);
+    expect(d.accepted).toBe(false);
+    expect(d.rows.find((r) => r.target === "sound")).toMatchObject({ status: "pending" });
+  });
+
+  it("take A and B receipts carry their own fixture identity", () => {
+    const expectB: Q1Expectation = { ...expectA, take: TAKE_B, otherTake: TAKE_A };
+    const bRecords = Q1_TARGETS.map((t) => record(t, { takeId: TAKE_B.takeId, takeDigest: TAKE_B.digest }));
+    expect(evaluate(expectB, bRecords).accepted).toBe(true);
+    expect(evaluate(expectA, bRecords).accepted).toBe(false);
+    expect(evaluate(expectB, allPass()).rows.every((r) => r.status === "fail")).toBe(true);
+  });
+
+  it("a digest mismatch reports the expected and observed values", () => {
+    const observed = "e".repeat(64);
+    const row = evaluateTarget(expectA, "game", [record("game", { takeDigest: observed })]);
+    expect(row.status).toBe("fail");
+    expect(row.firstMismatch).toContain(`@${observed}`);
+    expect(row.firstMismatch).toContain(`@${TAKE_A.digest}`);
+  });
+
+  it("a missing dependency leaves an actionable pending row", () => {
+    for (const t of Q1_TARGETS) {
+      const row = evaluateTarget(expectA, t, []);
+      expect(["pending", "awaiting-device"]).toContain(row.status);
+      expect(row.nextAction).toBeTruthy();
+    }
+  });
+
+  it("evidence links must identify exact bytes", () => {
+    expect(isPinnedLink(`https://x/blob/${"0".repeat(40)}/f.json`)).toBe(true);
+    expect(isPinnedLink(`sha256:${"f".repeat(64)}`)).toBe(true);
+    expect(isPinnedLink("https://github.com/Scenographist/scenographist/blob/main/f.json")).toBe(false);
+    expect(isPinnedLink(`https://x/blob/${"0".repeat(39)}/f.json`)).toBe(false);
+    expect(isPinnedLink(undefined)).toBe(false);
+    const row = evaluateTarget(expectA, "sound", [record("sound", { evidenceLink: "https://example.invalid/latest" })]);
+    expect(row).toMatchObject({ status: "partial", nextAction: expect.stringContaining("immutable") });
+  });
+
+  it("the matrix keeps the owner decision separate from component evidence", () => {
+    const m = evaluate(expectA, allPass());
+    expect(m.accepted).toBe(true);
+    expect(matrixMarkdown(m)).toContain("owner decision pending");
+    expect(matrixMarkdown(m)).not.toMatch(/· accepted$/m);
+    // A record cannot vote itself an owner approval past a known loss.
+    const loss = record("game", { knownLosses: ["baked lights"], checks: [{ name: "owner approval", expected: "yes", observed: "yes", pass: true }] });
+    const row = evaluateTarget(expectA, "game", [loss]);
+    expect(row).toMatchObject({ status: "partial", nextAction: expect.stringContaining("Decide") });
+  });
+});
 
 describe("Q1 evidence rules (#150 81–99)", () => {
   it("accepts only when every target passes on receiver evidence", () => {

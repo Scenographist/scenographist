@@ -97,6 +97,13 @@ export interface Q1Matrix {
   takeId: string;
   accepted: boolean;
   rows: Q1Row[];
+  /** Target names or records the matrix could not place: any entry blocks acceptance. */
+  rejected: string[];
+}
+
+/** A link identifies exact bytes only when it carries a full commit SHA or a SHA-256. */
+export function isPinnedLink(link: string | undefined): boolean {
+  return !!link && /(^|[^0-9a-f])([0-9a-f]{40}|[0-9a-f]{64})([^0-9a-f]|$)/i.test(link);
 }
 
 const NEXT: Record<Q1Target, string> = {
@@ -156,6 +163,8 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
     if (DEVICE_TARGETS.includes(target) && (!r.performance || r.performance.release !== expect.release))
       return row("partial", `${r.source.name}: #157 performance evidence missing for release ${expect.release}`);
   }
+  const unpinned = receivers.find((r) => !isPinnedLink(r.evidenceLink));
+  if (unpinned) return row("partial", `${unpinned.source.name}: evidence link ${unpinned.evidenceLink ?? "missing"} does not pin a commit SHA or SHA-256`, "Record the evidence at an immutable commit or digest.");
   const losses = receivers.flatMap((r) => r.knownLosses ?? []);
   if (losses.length) {
     notes.push(...losses.map((l) => `known loss: ${l}`));
@@ -175,13 +184,28 @@ function missingIdentities(expected: IdentitySet, observed: IdentitySet): string
 
 /** The whole matrix. Acceptance needs every target to pass. */
 export function evaluate(expect: Q1Expectation, records: EvidenceRecord[], targets: readonly Q1Target[] = Q1_TARGETS): Q1Matrix {
-  const rows = targets.map((t) => evaluateTarget(expect, t, records));
-  return { release: expect.release, takeId: expect.take.takeId, accepted: rows.every((r) => r.status === "pass"), rows };
+  const known = (t: string): t is Q1Target => (Q1_TARGETS as readonly string[]).includes(t);
+  const rejected: string[] = [];
+  const seen = new Set<string>();
+  const placed: Q1Target[] = [];
+  for (const t of targets) {
+    if (!known(t)) rejected.push(`unknown target ${t}`);
+    else if (seen.has(t)) rejected.push(`duplicate target ${t}`);
+    else placed.push(t);
+    seen.add(t);
+  }
+  for (const r of records) if (!known(r.target)) rejected.push(`record for unknown target ${String(r.target)} from ${r.source?.name ?? "unnamed source"}`);
+  const rows = placed.map((t) => evaluateTarget(expect, t, records));
+  // Acceptance is over all of Q1, never over the subset a caller asked about.
+  const accepted = rejected.length === 0 && Q1_TARGETS.every((t) => rows.some((r) => r.target === t && r.status === "pass"));
+  return { release: expect.release, takeId: expect.take.takeId, accepted, rows, rejected };
 }
 
 export function matrixMarkdown(m: Q1Matrix): string {
   const lines = [
-    `Release ${m.release} · take ${m.takeId} · ${m.accepted ? "accepted" : "not accepted"}`,
+    // The matrix is component evidence; the owner's release decision is recorded elsewhere.
+    `Release ${m.release} · take ${m.takeId} · ${m.accepted ? "every target passes; owner decision pending" : "not accepted"}`,
+    ...m.rejected.map((r) => `Rejected: ${r}`),
     "",
     "| Target | Status | First mismatch | Next action |",
     "| --- | --- | --- | --- |",
