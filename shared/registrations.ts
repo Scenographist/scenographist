@@ -7,3 +7,4 @@ import "./lens/stage/schema";
 import "./lens/games/schema";
 import "./lens/arch/schema";
 import "./lens/experience/registration";
+import "./playback/registration";
