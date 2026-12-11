@@ -47,6 +47,8 @@ export interface Q1Expectation {
   filmFrames?: { start: number; end: number };
   /** Installer: the ordered visits of the route, repeats included. */
   routeOrder?: string[];
+  /** ISO time the release was published; device evidence observed earlier cannot be about it. */
+  releasedAt?: string;
 }
 
 export type EvidenceSourceKind = "receiver" | "parser" | "mock" | "fixture";
@@ -66,7 +68,16 @@ export interface EvidenceRecord {
   build: { release: string; worldRevision: number };
   source: { kind: EvidenceSourceKind; name: string; version: string };
   /** Device the run used, and the #147 requirement it satisfies. */
-  device?: { id: string; requirementRef: string };
+  device?: {
+    id: string;
+    requirementRef: string;
+    /** Only a physical device satisfies a #147 requirement; an emulator is development evidence. */
+    kind: "physical" | "emulated";
+    /** ISO time the device produced the evidence, from the run's own output. */
+    observedAt: string;
+    /** Backend the run reported using, e.g. a GPU API. Required for the farm target. */
+    backend?: string;
+  };
   /** #157 performance evidence for this same build. */
   performance?: { ref: string; release: string };
   /** Digest of the package the receiver read (#316 readback). */
@@ -117,6 +128,9 @@ const NEXT: Record<Q1Target, string> = {
   farm: "Render the take on an enrolled owned GPU and record the device and output digest.",
 };
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const CPU_BACKENDS = ["cpu", "llvmpipe", "swiftshader", "software"];
+
 /** Evaluates one target's records. Every rule names the issue it comes from. */
 export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records: EvidenceRecord[]): Q1Row {
   const mine = records.filter((r) => r.target === target);
@@ -159,6 +173,15 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
     if (!r.source.name || !r.source.version) return row("fail", "receiver name and version are required (#148)");
     if (PACKAGE_TARGETS.includes(target) && !r.packageDigest) return row("fail", `${r.source.name}: package digest missing (#316)`);
     if (DEVICE_TARGETS.includes(target) && !r.device) return row("awaiting-device", `${r.source.name}: no #147 device recorded`);
+    if (DEVICE_TARGETS.includes(target) && r.device) {
+      const d = r.device;
+      if (d.kind !== "physical") return row("awaiting-device", `${r.source.name}: ${d.kind} device ${d.id} cannot satisfy ${d.requirementRef}`);
+      const at = Date.parse(d.observedAt);
+      if (!ISO_TIME.test(d.observedAt) || Number.isNaN(at)) return row("fail", `${r.source.name}: device evidence timestamp ${JSON.stringify(d.observedAt)} is not an ISO time`);
+      if (expect.releasedAt && at < Date.parse(expect.releasedAt)) return row("fail", `${r.source.name}: device evidence observed ${d.observedAt}, before release ${expect.release} at ${expect.releasedAt}`);
+      if (target === "farm" && (!d.backend || CPU_BACKENDS.includes(d.backend.toLowerCase())))
+        return row("awaiting-device", `${r.source.name}: backend ${d.backend ?? "not recorded"} is not GPU evidence for the farm target`);
+    }
     if (target === "ar" && !r.calibration) return row("awaiting-device", `${r.source.name}: AR placement has no calibration evidence`);
     if (DEVICE_TARGETS.includes(target) && (!r.performance || r.performance.release !== expect.release))
       return row("partial", `${r.source.name}: #157 performance evidence missing for release ${expect.release}`);

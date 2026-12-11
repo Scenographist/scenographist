@@ -150,7 +150,7 @@ function record(target: Q1Target, over: Partial<EvidenceRecord> = {}): EvidenceR
     takeDigest: TAKE_A.digest,
     build: { release: "release-synthetic-1", worldRevision: 42 },
     source: { kind: "receiver", name: `receiver-${target}`, version: "1.0.0" },
-    device: { id: `device-${target}`, requirementRef: "#147" },
+    device: { id: `device-${target}`, requirementRef: "#147", kind: "physical", observedAt: "2026-12-12T09:00:00Z", backend: target === "farm" ? "vulkan" : undefined },
     performance: { ref: "#157 synthetic", release: "release-synthetic-1" },
     packageDigest: "c".repeat(64),
     calibration: target === "ar" ? { ref: "synthetic calibration", residualMetres: "0.01" } : undefined,
@@ -226,6 +226,55 @@ describe("Q1 receipt review (#404 tasks 1–10)", () => {
     expect(isPinnedLink(undefined)).toBe(false);
     const row = evaluateTarget(expectA, "sound", [record("sound", { evidenceLink: "https://example.invalid/latest" })]);
     expect(row).toMatchObject({ status: "partial", nextAction: expect.stringContaining("immutable") });
+  });
+
+  it("an emulated device cannot satisfy a headset or device target", () => {
+    for (const t of ["vr", "ar", "farm"] as const) {
+      const r = record(t);
+      const row = evaluateTarget(expectA, t, [{ ...r, device: { ...r.device!, kind: "emulated" } }]);
+      expect(row).toMatchObject({ status: "awaiting-device", firstMismatch: expect.stringContaining("emulated device") });
+    }
+  });
+
+  it("device evidence needs a valid source timestamp, not earlier than the release", () => {
+    const r = record("vr");
+    expect(evaluateTarget(expectA, "vr", [{ ...r, device: { ...r.device!, observedAt: "yesterday" } }])).toMatchObject({ status: "fail", firstMismatch: expect.stringContaining("not an ISO time") });
+    const released = { ...expectA, releasedAt: "2026-12-12T10:00:00Z" };
+    expect(evaluateTarget(released, "vr", [r])).toMatchObject({ status: "fail", firstMismatch: expect.stringContaining("before release") });
+    expect(evaluateTarget(released, "vr", [{ ...r, device: { ...r.device!, observedAt: "2026-12-12T10:30:00+00:00" } }]).status).toBe("pass");
+  });
+
+  it("CPU or unrecorded backend evidence cannot pass the farm GPU target", () => {
+    const r = record("farm");
+    for (const backend of ["cpu", "llvmpipe", undefined]) {
+      const row = evaluateTarget(expectA, "farm", [{ ...r, device: { ...r.device!, backend } }]);
+      expect(row).toMatchObject({ status: "awaiting-device", firstMismatch: expect.stringContaining("not GPU evidence") });
+    }
+  });
+
+  it("removing any one required evidence field keeps each target from passing", () => {
+    const required: Record<Q1Target, (keyof EvidenceRecord)[]> = {
+      desktop: ["evidenceLink"],
+      "cad-installer": ["packageDigest", "routeOrder", "evidenceLink"],
+      game: ["packageDigest", "evidenceLink"],
+      film: ["packageDigest", "frameRange", "evidenceLink"],
+      vr: ["device", "performance", "evidenceLink"],
+      ar: ["device", "performance", "calibration", "evidenceLink"],
+      sound: ["evidenceLink"],
+      farm: ["device", "performance", "evidenceLink"],
+    };
+    for (const t of Q1_TARGETS) {
+      expect(evaluateTarget(expectA, t, [record(t)]).status).toBe("pass");
+      for (const field of required[t]) {
+        const r = record(t);
+        delete (r as Partial<EvidenceRecord>)[field];
+        expect({ t, field, status: evaluateTarget(expectA, t, [r]).status }).not.toMatchObject({ status: "pass" });
+      }
+      // Identities are required wherever the expectation names any.
+      expect(evaluateTarget(expectA, t, [record(t, { identities: {} })]).status).toBe("fail");
+      // A missing receiver version is a fail, not a pass.
+      expect(evaluateTarget(expectA, t, [record(t, { source: { kind: "receiver", name: `receiver-${t}`, version: "" } })]).status).toBe("fail");
+    }
   });
 
   it("the matrix keeps the owner decision separate from component evidence", () => {
