@@ -60,3 +60,18 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
   A rejected edit keeps the last valid score and moves focus to the field. Re-committing an unchanged field is not an edit.
 - **One clock** drives play and pause. Scrubbing seeks without dispatching cues. The *G* key fires Go unless focus is in a text field.
 - **Review pins** are `{takeId, cueId, tick}` and reopen only in their own frozen take. A missing cue falls back to the pinned tick, with a notice. The review service is a `ReviewBoundary` port; the tests use a double.
+
+## Review pins (#386 continuation)
+
+`shared/playback/review-pin.ts` adapts a pin `{takeId, cueId, tick}` to the review service's accepted comment contract, without changing that contract:
+- **Request:** `POST /api/review/:token/comments` with `stopId`, retried under one `Idempotency-Key`.
+- **Anchor:** the comment is anchored to the cue's journey stop.
+- **Position:** carried in one readable line, `Playback: take <id> · cue <id> · tick <n> (HH:MM:SS:FF)`.
+- **Reopening:** a comment reopens only in its own take, through `reopenPin`.
+- **Client:** `client/src/components/rehearsal/review-link-boundary.ts` is the panel's `ReviewBoundary` over a comment link.
+
+**Gaps for the review owner** (not changed here):
+1. Cue and tick are text, not columns. Filtering or sorting threads by cue needs structured fields in `commentSchema` and in `review_comments`.
+2. A cue without a stop cannot be pinned. The contract only accepts a stop, or an object plus anchor.
+3. The idempotency rule compares the body text, so a retry must resend the identical reference line. The boundary does.
+4. Nothing mounts the boundary yet. Studio would need the review link's token and author name, and that wiring is the review and shell owners' decision.
