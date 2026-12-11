@@ -49,12 +49,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -64,6 +58,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { TaskMoveMenu } from "@/components/tasks/task-move-menu";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Task, Sprint, TaskStatus, TaskPriority, Project } from "@shared/schema";
 import { readLastProject } from "@/lib/last-project";
@@ -144,25 +139,7 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
             {priorityIcons[task.priority]}
             <span className="font-medium text-sm truncate">{task.title}</span>
           </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="shrink-0 size-6" data-testid={`button-task-menu-${task.id}`}>
-                <MoreHorizontal className="h-3 w-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {statusColumns.map((status) => (
-                <DropdownMenuItem 
-                  key={status} 
-                  onClick={() => onStatusChange(task.id, status)}
-                  className="gap-2"
-                >
-                  {statusIcons[status]}
-                  Move to {taskStatusInfo[status].name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <TaskMoveMenu taskId={task.id} taskTitle={task.title} status={task.status} onMove={onStatusChange} />
         </div>
         
         {task.description && (
