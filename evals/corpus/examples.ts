@@ -37,7 +37,7 @@ function object(p: Part): SceneObjectInput {
     locked: p.locked ?? false,
   };
 }
-const granted = { status: "granted" as const, basis: "authored", recordedOn: "2026-12-11", recordedBy: "corpus-author" };
+const granted = { status: "granted" as const, scope: ["evaluation", "variants", "training", "publication"] as ("evaluation" | "variants" | "training" | "publication")[], basis: "authored", recordedOn: "2026-12-11", recordedBy: "corpus-author" };
 const camera = { sensorFormat: "Super 35", sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 35, focusDistance: 5, aperture: 2.8, aspect: "2.39:1" };
 
 const venueR0 = {
@@ -189,4 +189,150 @@ export const filmTwoCameras: ExampleInput = {
   checks: [],
 };
 
-export const authoredExamples = [venueMissingClearance, exhibitRoute, filmTwoCameras];
+
+const salleR0 = {
+  discipline: "interior" as const,
+  bounds: { width: 12, depth: 8, height: 4 },
+  objects: [
+    object({ id: "welcome", name: "Welcome panel", group: "set", kind: "wall", at: [-4, -2], size: [1.5, 0.2, 2] }),
+    object({ id: "partition-north", name: "Partition (north)", group: "set", kind: "wall", at: [0, 2.3], size: [0.2, 3.4, 3], locked: true }),
+    object({ id: "partition-south", name: "Partition (south)", group: "set", kind: "wall", at: [0, -2.3], size: [0.2, 3.4, 3], locked: true }),
+    object({ id: "plinth", name: "Plinth", group: "props", kind: "box", at: [0, 0], size: [1, 1, 1.2] }),
+    object({ id: "finale", name: "Finale screen", group: "set", kind: "wall", at: [5, 0], size: [0.2, 3, 2.5] }),
+  ],
+};
+const salleR1 = { ...salleR0, objects: salleR0.objects.map((o) => (o.id === "plinth" ? { ...o, position: { x: 3, y: 0.6, z: 2 } } : o)) };
+
+const exhibitBrief = '🌊 Salle des marées: a 12 m by 8 m gallery split by a partition with one doorway. A plinth was left in the doorway and blocks the route; keep 1 m clear between the plinth and each side of the partition. Visitors pass the welcome panel, then the plinth, then the finale screen.';
+/**
+ * An exhibition whose route is blocked: in r0 a plinth stands in the
+ * partition's only doorway; the edit moves it clear. The brief opens with a
+ * surrogate pair and an accented word, so its measurement spans test UTF-16
+ * offsets rather than byte or code point offsets.
+ */
+export const exhibitBlockedRoute: ExampleInput = {
+  schema: "scenographist.experiential-example/v1",
+  id: "exhibit-salle-blocked",
+  familyId: "fam-salle-marees",
+  domain: "exhibit",
+  brief: exhibitBrief,
+  synthetic: true,
+  privacy: { client: false },
+  references: [{ id: "salle-plan", kind: "drawing", fingerprint: "a7b958014c76f9ccd875b320a7efc1baaab2df8af1439945528cb675abc53e80", source: { origin: "authored", title: "Salle plan (synthetic)" }, permission: granted }],
+  measurements: [
+    { target: "bounds", axis: "width", value: 12, provenance: "brief", referenceId: null, span: { start: 23, end: 27 } },
+    { target: "bounds", axis: "depth", value: 8, provenance: "brief", referenceId: null, span: { start: 31, end: 42 } },
+    { target: "plinth", axis: "clearance", value: 1, provenance: "brief", referenceId: null, span: { start: 142, end: 151 } },
+    { target: "plinth", axis: "width", value: 1, provenance: "drawing", referenceId: "salle-plan" },
+  ],
+  revisions: [
+    { id: "r0", parent: null, recipe: salleR0 },
+    { id: "r1", parent: "r0", recipe: salleR1 },
+  ],
+  constraints: [
+    { kind: "route-order", stops: ["welcome", "plinth", "finale"] },
+    { kind: "min-clearance", between: ["plinth", "partition-north"], metres: 1 },
+    { kind: "min-clearance", between: ["plinth", "partition-south"], metres: 1 },
+  ],
+  time: [],
+  edits: [
+    {
+      id: "clear-doorway",
+      before: "r0",
+      after: "r1",
+      ops: [{ type: "move", id: "plinth", position: { x: 3, y: 0.6, z: 2 } }],
+      rationale: "The plinth leaves 0.10 m beside the partition, so the doorway is blocked; move it 3 m past the doorway.",
+    },
+  ],
+  outcomes: [{ revision: "r1", kind: "preview", result: "produced", note: "Synthetic preview." }],
+  reviews: [],
+  checks: [
+    { revision: "r0", check: "min-clearance", passed: false, detail: "plinth and partition-north are 0.10 m apart" },
+    { revision: "r1", check: "min-clearance", passed: true, detail: "" },
+  ],
+};
+
+/** Source identities this film fixture pins: SHA-256 of "authored:<name>", re-derived in the tests. */
+export const PINNED_FILM_SOURCES = { "stairwell-elevation": "faea6775d7f8e84c91a889d996cf25da793450449ca44132802287ff7076e586", "stairwell-shot-list": "0c41b8acad5d8e943a2305ffc64e6bbe8df3fdfe8885d833c27db409be417eb9" } as const;
+export const filmPinnedSources: ExampleInput = {
+  schema: "scenographist.experiential-example/v1",
+  id: "film-stairwell-chase",
+  familyId: "fam-stairwell",
+  domain: "film",
+  brief: 'A stairwell set on a 16 m by 12 m stage for a chase scene. Camera C sits on the landing; camera D looks up from the foot of the stairs. Source drawings are pinned by fingerprint.',
+  synthetic: true,
+  privacy: { client: false },
+  references: [
+    { id: "stair-elevation", kind: "drawing", fingerprint: PINNED_FILM_SOURCES["stairwell-elevation"], source: { origin: "authored", title: "Stairwell elevation (synthetic)" }, permission: granted },
+    { id: "shot-list", kind: "text", fingerprint: PINNED_FILM_SOURCES["stairwell-shot-list"], source: { origin: "authored", title: "Chase shot list (synthetic)" }, permission: { ...granted, scope: ["evaluation"] } },
+  ],
+  measurements: [
+    { target: "bounds", axis: "width", value: 16, provenance: "brief", referenceId: null },
+    { target: "bounds", axis: "depth", value: 12, provenance: "brief", referenceId: null },
+    { target: "stairs", axis: "height", value: 3, provenance: "drawing", referenceId: "stair-elevation" },
+  ],
+  revisions: [
+    {
+      id: "r0",
+      parent: null,
+      recipe: {
+        discipline: "film",
+        bounds: { width: 16, depth: 12, height: 8 },
+        objects: [
+          object({ id: "stairs", name: "Stair flight", group: "set", kind: "box", at: [0, 0], size: [2, 5, 3] }),
+          object({ id: "landing", name: "Landing", group: "set", kind: "platform", at: [0, -3.5], size: [3, 2, 3], params: { deckThickness: 0.2 } }),
+          object({ id: "cam-c", name: "Camera C (landing)", group: "cameras", kind: "camera", at: [1, -3.5], size: [0.5, 0.5, 0.5], y: 4.5, params: camera }),
+          object({ id: "cam-d", name: "Camera D (foot)", group: "cameras", kind: "camera", at: [0, 4], size: [0.5, 0.5, 0.5], y: 0.6, params: { ...camera, focalLength: 24 } }),
+        ],
+      },
+    },
+  ],
+  constraints: [
+    { kind: "camera-inside", cameraId: "cam-c" },
+    { kind: "camera-inside", cameraId: "cam-d" },
+  ],
+  time: [],
+  edits: [],
+  outcomes: [{ revision: "r0", kind: "take", result: "not-run", note: "No take recorded." }],
+  reviews: [],
+  checks: [],
+};
+
+/** A venue whose required clearance is unknown: the constraint is recorded with metres null. */
+export const venueUnknownClearance: ExampleInput = {
+  schema: "scenographist.experiential-example/v1",
+  id: "venue-loading-bay",
+  familyId: "fam-loading-bay",
+  domain: "venue",
+  brief: 'A loading bay used as a venue: 24 m by 18 m, with a truss tower beside the fire exit. The fire officer has not yet set the clearance needed between the tower and the exit.',
+  synthetic: true,
+  privacy: { client: false },
+  references: [{ id: "bay-plan", kind: "drawing", fingerprint: "d8e8bad9fed8054a2d93d72182657d3f0f1643e3c1261653fd754a96bdb47608", source: { origin: "authored", title: "Loading bay plan (synthetic)" }, permission: granted }],
+  measurements: [
+    { target: "bounds", axis: "width", value: 24, provenance: "brief", referenceId: null },
+    { target: "bounds", axis: "depth", value: 18, provenance: "brief", referenceId: null },
+    { target: "truss-tower", axis: "clearance", value: null, provenance: "unmeasured", referenceId: null },
+  ],
+  revisions: [
+    {
+      id: "r0",
+      parent: null,
+      recipe: {
+        discipline: "stage",
+        bounds: { width: 24, depth: 18, height: 9 },
+        objects: [
+          object({ id: "fire-exit", name: "Fire exit", group: "set", kind: "wall", at: [11, 6], size: [0.2, 1.8, 2.4], locked: true }),
+          object({ id: "truss-tower", name: "Truss tower", group: "set", kind: "box", at: [9.5, 6], size: [0.6, 0.6, 6] }),
+        ],
+      },
+    },
+  ],
+  constraints: [{ kind: "min-clearance", between: ["truss-tower", "fire-exit"], metres: null }],
+  time: [],
+  edits: [],
+  outcomes: [],
+  reviews: [],
+  checks: [],
+};
+
+export const authoredExamples = [venueMissingClearance, exhibitRoute, filmTwoCameras, exhibitBlockedRoute, filmPinnedSources, venueUnknownClearance];

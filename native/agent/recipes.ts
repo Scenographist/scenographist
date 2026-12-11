@@ -1,0 +1,34 @@
+/**
+ * Allowlisted recipes (#388). A recipe id and version map to one fixed
+ * executable entry point inside the agent install; assignments can never name
+ * a path, command or interpreter. Unregistered versions are refused before any
+ * input is fetched.
+ */
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+export const AGENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export interface RecipeEntry {
+  id: string;
+  version: string;
+  /** Path relative to AGENT_ROOT. Fixed at build time. */
+  entry: string;
+  runtime: 'node';
+  /** Inputs the recipe requires, by contract name. */
+  inputs: string[];
+  /** Outputs the recipe may write, by contract name. */
+  outputs: string[];
+}
+
+export const RECIPES: readonly RecipeEntry[] = Object.freeze([
+  // Synthetic fixture: copies its input, writes checkpoints, sleeps between them.
+  // Used for bounded-execution, restart and cancellation tests only.
+  { id: 'fixture.copy', version: '1', entry: 'agent/fixtures/copy-recipe.ts', runtime: 'node', inputs: ['source'], outputs: ['copy'] },
+]);
+
+export function resolveRecipe(id: string, version: string, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {
+  const recipe = registry.find(r => r.id === id && r.version === version);
+  if (!recipe) throw new Error(`Unregistered recipe ${id}@${version}`);
+  return recipe;
+}

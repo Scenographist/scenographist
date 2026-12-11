@@ -295,8 +295,11 @@ export function ShareSheet({
             />
           </div>
           <Button
-            className="w-full"
-            disabled={!target || takes.isLoading || !!takes.error || commentBlocked || state === "working" || (password.length > 0 && password.length < 4)}
+            className="w-full aria-disabled:opacity-50"
+            // Busy stays focusable: disabling the focused button would drop
+            // focus out of the sheet. The pending guard ignores a second press.
+            aria-disabled={state === "working" || undefined}
+            disabled={!target || takes.isLoading || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >

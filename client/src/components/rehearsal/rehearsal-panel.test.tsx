@@ -1,0 +1,219 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi, describe } from "vitest";
+import { RehearsalPanel, type Clock, type ReviewBoundary } from "./rehearsal-panel";
+import { emptyScore, type Score } from "@shared/playback/score";
+import { addStopFade, type PlaybackPin } from "@shared/playback/authoring";
+import { seconds } from "@shared/playback/ticks";
+import { EXPERIENCE_KEY } from "@shared/lens/experience/saved";
+import { deepFreeze, threeRoomScene } from "../../../../tests/fixtures/playback/three-room";
+
+/** A display loop the test steps by hand. */
+function manualClock() {
+  let t = 0, n = 0;
+  const queue = new Map<number, () => void>();
+  const clock: Clock = { now: () => t, request: (cb) => { queue.set(++n, cb); return n; }, cancel: (id) => { queue.delete(id); } };
+  const frames = (count: number, ms = 1000 / 60) => act(() => { for (let i = 0; i < count; i++) { t += ms; const cbs = Array.from(queue.values()); queue.clear(); cbs.forEach((cb) => cb()); } });
+  return { clock, frames, pending: () => queue.size };
+}
+const fetchSpy = vi.fn();
+// Automated journey errors are collected apart from any human study result.
+const automated: { errors: string[] } = { errors: [] };
+const onError = (e: ErrorEvent) => automated.errors.push(e.message);
+beforeEach(() => { vi.stubGlobal("fetch", fetchSpy); window.addEventListener("error", onError); vi.spyOn(console, "error").mockImplementation((...a) => { automated.errors.push(a.map(String).join(" ")); }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.removeEventListener("error", onError); fetchSpy.mockReset(); });
+
+const scored = (): Score => {
+  const r = addStopFade(emptyScore(), { stopId: "stop-b", stopLabel: "stop 2 (Room B)", lightId: "light-b", at: seconds(4), level: 1, frames: 48 });
+  if (!r.ok) throw new Error(r.error);
+  return r.score;
+};
+const panel = (props: Partial<Parameters<typeof RehearsalPanel>[0]> = {}) => {
+  const c = manualClock();
+  const changes: Score[] = [];
+  render(<RehearsalPanel scene={threeRoomScene()} score={emptyScore()} clock={c.clock} onScoreChange={(s) => changes.push(s)} {...props} />);
+  return { ...c, changes };
+};
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const description = (el: HTMLElement) => (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+const press = (el: HTMLElement, key: string) => { el.focus(); fireEvent.keyDown(el, { key }); };
+const openDetails = () => fireEvent.click(button("Timing and cue details"));
+
+describe("#386 first rehearsal (fixture journey, not a user result)", () => {
+  it("goes from select stop to first playback by keyboard, with Go, and no network calls", () => {
+    const { frames, changes } = panel();
+    automated.errors = [];
+    const stop = screen.getByRole("combobox", { name: "Stop" });
+    expect(within(stop).getAllByRole("option").map((o) => o.textContent)).toEqual(["Visit · stop 1 · Room A", "Visit · stop 2 · Room B", "Visit · stop 3 · Room C"]);
+    const play = button("Play");
+    expect(play.getAttribute("aria-disabled")).toBe("true");
+    expect(description(play)).toBe("Add a cue first");
+    expect(screen.queryByRole("button", { name: /Scrub|Undo/ })).toBeNull();
+    expect(button("Timing and cue details").getAttribute("aria-expanded")).toBe("false");
+    stop.focus(); fireEvent.change(stop, { target: { value: "stop-b" } });
+    fireEvent.click(button("Add light fade"));
+    expect(changes).toHaveLength(1);
+    expect(changes[0].cues[0]).toMatchObject({ stopId: "stop-b", label: "Fade at stop 2 (Room B)", trigger: { type: "manual", at: 0 } });
+    expect(changes[0].tracks[0].target).toEqual({ kind: "light", id: "light-b" });
+    expect(play.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(play);
+    frames(3);
+    expect(screen.getByTestId("rehearsal-status").textContent).toBe("Holding for Go at Fade at stop 2 (Room B)");
+    press(screen.getByRole("button", { name: "Go" }), "g");
+    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Fired cue-stop-b-1");
+    frames(120);
+    openDetails();
+    expect(screen.getByTestId("rehearsal-levels").textContent).toBe("light-b intensity 1.00");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(automated.errors).toEqual([]);
+  });
+
+  it("explains how to proceed when the scene has no stops", () => {
+    const scene = threeRoomScene(); scene.settings = {};
+    panel({ scene });
+    expect(screen.getByTestId("rehearsal-no-stops").textContent).toMatch(/no journey stops yet\. Add a visitor route with stops in the Experience plan/);
+    expect((button("Add light fade") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("refuses a fade with no light, says why, and keeps focus on Add", () => {
+    const scene = threeRoomScene(); scene.objects = scene.objects.filter((o) => o.kind !== "lighting_position");
+    const { changes } = panel({ scene });
+    const add = button("Add light fade");
+    add.focus(); fireEvent.click(add);
+    expect(changes).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toBe("No light to fade. Add a lighting position in the Stage lens, then add the cue.");
+    expect(document.activeElement).toBe(add);
+    expect(description(add)).toMatch(/No light to fade/);
+  });
+});
+
+describe("#386 precise authoring", () => {
+  it("lists tracks by stable key, switches the trigger to zone entry, and renders an exact cue sheet", () => {
+    const { changes } = panel({ score: scored() });
+    openDetails();
+    expect(screen.getByRole("list", { name: "Tracks" }).querySelector("li")!.getAttribute("data-key")).toBe("trk-light-b-intensity");
+    fireEvent.click(button(/Fade at stop 2 \(Room B\) · 00:00:04:00/));
+    fireEvent.change(screen.getByRole("combobox", { name: "Trigger" }), { target: { value: "zone-entry" } });
+    expect(changes.at(-1)!.cues[0].trigger).toEqual({ type: "zone-entry", zoneId: "room-b", after: seconds(4), rearm: "once" });
+    const rows = within(screen.getByRole("table", { name: "Cue sheet" })).getAllByRole("row").map((r) => r.textContent);
+    expect(rows[1]).toBe(`cue-stop-b-1Fade at stop 2 (Room B)Zone entry: room-b00:00:04:00${seconds(4)}trk-light-b-intensity linear 00:00:01:23→1`);
+  });
+
+  it("edits curve points numerically, refuses an invalid level without losing the last valid state, and undoes and redoes", () => {
+    const { changes } = panel({ score: scored() });
+    openDetails();
+    fireEvent.click(button(/Fade at stop 2/));
+    const frame = screen.getByRole("spinbutton", { name: "Point 1 frame" });
+    fireEvent.change(frame, { target: { value: "24" } }); fireEvent.blur(frame);
+    expect(changes.at(-1)!.cues[0].changes[0].points).toEqual([{ at: seconds(24 / 25), value: 1 }]);
+    const level = screen.getByRole("spinbutton", { name: "level" });
+    fireEvent.change(level, { target: { value: "2" } }); fireEvent.blur(level);
+    expect(screen.getByRole("alert").textContent).toBe("Levels run from 0 to 1");
+    expect(changes).toHaveLength(1);
+    expect((screen.getByRole("spinbutton", { name: "level" }) as HTMLInputElement).value).toBe("1");
+    const time = screen.getByRole("textbox", { name: "Cue time (timecode)" });
+    fireEvent.change(time, { target: { value: "00:00:05:30" } }); fireEvent.keyDown(time, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe("Frames run from 00 to 24 at this frame rate");
+    fireEvent.change(screen.getByRole("textbox", { name: "Cue time (timecode)" }), { target: { value: "00:00:05:12" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Cue time (timecode)" }), { key: "Enter" });
+    expect(changes.at(-1)!.cues[0].trigger).toEqual({ type: "manual", at: seconds(5.48) });
+    fireEvent.click(button("Undo retime"));
+    expect(changes.at(-1)!.cues[0].trigger).toEqual({ type: "manual", at: seconds(4) });
+    fireEvent.click(button("Undo curve edit"));
+    expect(changes.at(-1)!.cues[0].changes[0].points[0].at).toBe(seconds(48 / 25));
+    // Redo after selecting a different track/cue still redoes the same edit.
+    fireEvent.click(button(/Fade at stop 2/));
+    fireEvent.click(button("Redo curve edit"));
+    expect(changes.at(-1)!.cues[0].changes[0].points[0].at).toBe(seconds(24 / 25));
+    expect((button("Redo retime") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows snapping status and keeps the cue list in step with the playhead while playing", () => {
+    let score = scored();
+    const r = addStopFade(score, { stopId: "stop-c", lightId: "light-c", at: seconds(1), level: 0.5, frames: 0 });
+    if (r.ok) score = r.score;
+    score = { ...score, cues: score.cues.map((c) => ({ ...c, trigger: { type: "time" as const, at: (c.trigger as { at: number }).at } })) };
+    const { frames } = panel({ score });
+    openDetails();
+    expect(screen.getByTestId("rehearsal-snap").textContent).toBe("Snapping to 25/1 fps frames");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Snap to frames" }));
+    expect(screen.getByTestId("rehearsal-snap").textContent).toBe("Snapping off: cues keep exact ticks");
+    fireEvent.click(button("Play"));
+    frames(90);
+    const pressed = () => screen.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
+    expect(pressed()).toEqual(["cue-stop-c-1 · 00:00:01:00"]);
+    frames(200);
+    expect(pressed()).toEqual(["Fade at stop 2 (Room B) · 00:00:04:00"]);
+  });
+});
+
+describe("#386 review continuity", () => {
+  it("drives play and pause from one clock and scrubs without dispatching cues or consuming Go", () => {
+    const { frames, pending } = panel({ score: scored() });
+    openDetails();
+    fireEvent.click(button("Play")); frames(2);
+    expect(pending()).toBe(1);
+    fireEvent.click(button("Pause"));
+    expect(pending()).toBe(0);
+    fireEvent.change(screen.getByRole("slider", { name: "Scrub playhead" }), { target: { value: String(25 * 6) } });
+    expect(screen.getByTestId("rehearsal-playhead").textContent).toBe("Playhead 00:00:06:00");
+    expect(screen.getByTestId("rehearsal-status").textContent).toBe("Paused at 00:00:06:00");
+    expect(screen.queryByText(/Fired/)).toBeNull();
+    // The manual cue scrubbed past is still waiting for Go.
+    fireEvent.click(button("Go"));
+    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Fired cue-stop-b-1");
+  });
+
+  it("validates loop start and end, and ignores the Go shortcut while typing", () => {
+    const { changes } = panel({ score: scored() });
+    openDetails();
+    const start = screen.getByRole("textbox", { name: "Loop start (timecode)" }), end = screen.getByRole("textbox", { name: "Loop end (timecode)" });
+    fireEvent.change(start, { target: { value: "00:00:10:00" } }); fireEvent.change(end, { target: { value: "00:00:05:00" } });
+    fireEvent.click(button("Set loop"));
+    expect(screen.getByRole("alert").textContent).toBe("A loop needs start before end, within the score");
+    expect(changes).toEqual([]);
+    fireEvent.change(end, { target: { value: "00:00:20:00" } }); fireEvent.click(button("Set loop"));
+    expect(changes.at(-1)!.loop).toEqual({ start: seconds(10), end: seconds(20) });
+    press(start, "g");
+    expect(screen.queryByText(/Fired|No cue is waiting/)).toBeNull();
+  });
+
+  it("pins a review comment to take, cue and tick through the review boundary", async () => {
+    const pins: PlaybackPin[] = [];
+    const review: ReviewBoundary = { pin: async (p) => { pins.push(p); } };
+    panel({ score: scored(), review, takeId: "take-a" });
+    openDetails();
+    fireEvent.change(screen.getByRole("slider", { name: "Scrub playhead" }), { target: { value: "150" } });
+    fireEvent.click(button(/Fade at stop 2/));
+    await act(async () => { fireEvent.click(button("Pin review comment here")); });
+    expect(pins).toEqual([{ takeId: "take-a", cueId: "cue-stop-b-1", tick: seconds(6) }]);
+    cleanup();
+    panel({ score: scored(), review });
+    openDetails();
+    expect(button("Pin review comment here").getAttribute("aria-disabled")).toBe("true");
+    expect(description(button("Pin review comment here"))).toBe("Save a take first: review comments pin to a frozen take.");
+  });
+
+  it("reopens frozen take A at its pinned time after B retimes the 48-frame transition, and never redirects a missing cue", () => {
+    const takeA = deepFreeze(scored());
+    // Take B: the live scene revised and the transition retimed.
+    const { changes } = panel({ score: structuredClone(takeA) as Score });
+    openDetails();
+    fireEvent.click(button(/Fade at stop 2/));
+    const frame = screen.getByRole("spinbutton", { name: "Point 1 frame" });
+    fireEvent.change(frame, { target: { value: "24" } }); fireEvent.blur(frame);
+    expect(changes.at(-1)!.cues[0].changes[0].points[0].at).toBe(seconds(24 / 25));
+    expect(takeA.cues[0].changes[0].points[0].at).toBe(seconds(48 / 25));
+    cleanup();
+    panel({ score: takeA, takeId: "take-a", openAt: { takeId: "take-a", cueId: "cue-stop-b-1", tick: seconds(6) } });
+    expect(screen.getByTestId("rehearsal-playhead").textContent).toBe("Playhead 00:00:06:00");
+    expect(screen.getByTestId("rehearsal-status").textContent).toBe("Paused at 00:00:06:00");
+    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Opened take take-a at 00:00:06:00");
+    cleanup();
+    panel({ score: takeA, takeId: "take-a", openAt: { takeId: "take-a", cueId: "cue-gone", tick: seconds(6) } });
+    expect(screen.getByRole("alert").textContent).toBe("Cue cue-gone is not in this take; showing the pinned time instead");
+    expect(screen.getByTestId("rehearsal-playhead").textContent).toBe("Playhead 00:00:06:00");
+    cleanup();
+    panel({ score: takeA, takeId: "take-b", openAt: { takeId: "take-a", cueId: "cue-stop-b-1", tick: seconds(6) } });
+    expect(screen.getByRole("alert").textContent).toBe("Take take-a is not available, so this comment's position cannot be shown");
+  });
+});

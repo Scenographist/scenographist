@@ -1,0 +1,78 @@
+# Spatial sound (#387)
+
+This page covers the native spatial soundscape module. It ingests released stems by digest, places point sources and ambient beds, and gives a listener with distance attenuation. It also covers mute and solo, a stereo or generic-headphone browser preview, tick-based cue timing, and a frozen exchange for independent replay.
+
+**Status:** fixture level. The module runs against local stand-ins for contracts that other sessions own (listed below). Nothing here has been measured in a browser, on physical speakers or headphones, or in a room.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `shared/sound/ports.ts` | The narrow views S10 reads from S05 and S09. These are ports, not those owners' protocols. |
+| `shared/sound/wav.ts` | PCM WAV metadata and sample reader. Also a 16-bit writer used only for silent and impulse test signals. |
+| `shared/sound/stems.ts` | Resolves stems in a fixed order, with an actionable state at each failure: reference → project → S05 authority → bytes → SHA-256 → decode. |
+| `shared/sound/layout.ts` | Emitters and the `sound` scene-setting value. Handles anchors, unit and axis conversion, and the silent versus unavailable status. |
+| `shared/sound/listener.ts` | Camera listener pose, the inverse-clamped distance curve, equal-power panning, and the "room acoustics: unmeasured" label. |
+| `shared/sound/mix.ts` | Mute and solo rules, gain envelopes and ramps. |
+| `shared/sound/timing.ts` | Exact tick-to-sample conversion, the cue transport (seek, pause, loop), zone entries and late decode. |
+| `shared/sound/offline.ts`, `evidence.ts` | Offline renderer, measurements and the fixture scenario. |
+| `shared/sound/exchange.ts` | Frozen exchange `scenographist.sound-layout/v1`, keyed by take digest. |
+| `client/src/lib/sound/preview.ts` | Web Audio preview. It starts only on a user activation and has one monitor bus. |
+| `client/src/components/sound/sound-panel.tsx` | Sound-only panel: numeric positions, mute, solo and monitor choice. |
+| `docs/sound/2026-12-11-offline-spatial-fixture.json` | Fixture record, written by `npx tsx scripts/sound/offline-fixture.ts`. |
+
+## Rules
+
+- **Coordinates.** Metres, Y up, right-handed. Rotation is degrees about X, then Y, then Z, as in `docs/scene-foundation.md`. An emitter may follow an *anchor* object; its position is then an offset in that object's frame. If the anchor is removed, the source stops and says so. It never jumps to its offset or the origin. Scene parenting is unchanged.
+- **Distance.** The Web Audio `inverse` model with explicit limits: `gain = ref / (ref + rolloff · (clamp(d, ref, max) − ref))`. Gain is 1 at and inside the reference distance, so there is no singularity, and it holds at the far limit. The preview configures the same values on each panner.
+- **Panning.** The offline renderer uses equal power on the listener's horizontal plane. The preview uses `equalpower` for stereo and the browser's generic `HRTF` for headphones. Both labels say they have not been checked on physical devices.
+- **Mute and solo.** Mute is saved with each emitter. Solo is a monitor selection and never changes saved mutes. A solo naming a deleted emitter is ignored.
+- **Gain changes.** Gain is always ramped (at least 10 ms). Non-finite envelope or ramp values are refused.
+- **Timing.** `sample = floor(tick · rate / ticksPerSecond)` is computed with integer arithmetic from absolute ticks, so there is no cumulative rounding.
+  - Seeking never fires skipped one-shots.
+  - A backward seek cancels scheduled playback and re-arms later cues.
+  - A loop range is half-open `[start, end)` and fires each cue once per pass.
+  - Zone entries are outside-to-inside transitions on a recorded path.
+- **Silent versus unavailable.** A layout with no playing source is *silent by design*. A placed source whose stem cannot play is *unavailable* and is named. A take with no `sound` setting (every take before this module) has *no sound*.
+- **Fail closed.** The exchange is refused if any stem is unauthorised, missing, altered or unreadable, or if any anchor is missing.
+
+## What S10 needs from other owners
+
+These requirements are returned to their owners. S10 does not edit their manifests or protocols.
+
+**S05 · #374 / #363 (released assets and takes)**
+1. A released asset reference naming `assetId`, `projectId`, an immutable integer `version`, the `sha256` of the bytes, `mediaType` and `byteLength` (`ReleasedAssetReference`).
+2. An authority decision per read `{actorId, projectId, assetId, version}`, answering allowed or one of `not_project_member`, `version_not_released` or `asset_not_found`. S10 asks before reading any bytes.
+3. A byte read by `assetId` and `version` that returns null when the bytes are absent.
+4. A frozen take identity: `takeId`, a content `digest` of the frozen snapshot, and `sceneRevision`. Until A1 defines it, `localTakeIdentity` hashes the canonical snapshot JSON as a stand-in.
+5. Permission to store the layout under the scene-setting key `sound`. Registration (`registerSceneSetting("sound", soundLayoutSchema.nullable())`) belongs in the shared registration import, which S10 has not edited.
+
+**S09 · #380 (score and playback)**
+1. An integer tick clock with an integer `ticksPerSecond` and a rational frame rate (`TimeBase`).
+2. A loop policy as a half-open tick range (`LoopPolicy`).
+3. Seek, pause and play events carrying the playhead tick. The `CueTransport` consumes these and does not define a score format.
+
+## Integration still to do (owners of the shared files)
+
+- Register the `sound` setting as above.
+- Mount `SoundPanel` in Studio and save its `onChange` through the normal scene batch.
+- Pass the listener from the live camera instead of the takes camera.
+- Drive `CueTransport` from S09's playback engine once #380 lands.
+
+## Evidence, and what it is not
+
+`docs/sound/2026-12-11-offline-spatial-fixture.json` records these results:
+- left and right balance, with mirror error 0 dB;
+- near and far energy ratio 16 against an expected 16;
+- a walk past both sources, swinging from +14.8 dB to −13.9 dB;
+- one zone entry, firing on its expected sample;
+- a sync click on sample 0;
+- an offset after seek that matches its expected value;
+- zero end-of-run drift after ten minutes at 44.1 kHz;
+- a bit-identical replay.
+
+These are properties of Scenographist's own renderer on synthetic impulse signals. **They are not acceptance.** The following are still pending and need a person and a device:
+- browser output measured from the preview;
+- listening on physical speakers or headphones;
+- any room measurement (room acoustics are labelled unmeasured everywhere);
+- a rehearsal with a frozen take from S05 and a tick stream from S09.

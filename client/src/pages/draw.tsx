@@ -29,6 +29,16 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  drawActionNames,
+  drawCanvasName,
+  drawClearName,
+  drawColourPickerName,
+  drawColourSwatchProps,
+  drawDownloadName,
+  drawStrokeWidthName,
+  drawToolButtonProps,
+} from "@/components/draw/draw-control-names";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
@@ -554,6 +564,7 @@ export default function DrawPage() {
                   variant={tool === t.id ? "default" : "ghost"}
                   size="icon"
                   onClick={() => { cancelDrawing(); setTool(t.id); }}
+                  {...drawToolButtonProps(t.id, tool)}
                   data-testid={`button-tool-${t.id}`}
                 >
                   <t.icon className="h-4 w-4" />
@@ -572,6 +583,7 @@ export default function DrawPage() {
               <Button 
                 variant="ghost" 
                 size="icon"
+                aria-label={drawColourPickerName(color)}
                 data-testid="button-color-picker"
               >
                 <div 
@@ -590,6 +602,7 @@ export default function DrawPage() {
                     }`}
                     style={{ backgroundColor: c }}
                     onClick={() => setColor(c)}
+                    {...drawColourSwatchProps(c, color)}
                     data-testid={`button-color-${c}`}
                   />
                 ))}
@@ -602,6 +615,7 @@ export default function DrawPage() {
               <Button 
                 variant="ghost" 
                 size="icon"
+                aria-label={drawStrokeWidthName(strokeWidth)}
                 data-testid="button-stroke-width"
               >
                 <div className="flex items-center justify-center">
@@ -624,6 +638,7 @@ export default function DrawPage() {
                   min={1}
                   max={20}
                   step={1}
+                  thumbLabel="Stroke width in px"
                   data-testid="slider-stroke-width"
                 />
               </div>
@@ -639,6 +654,7 @@ export default function DrawPage() {
                 size="icon"
                 onClick={undo}
                 disabled={actions.length === 0}
+                aria-label={drawActionNames.undo}
                 data-testid="button-undo"
               >
                 <Undo2 className="h-4 w-4" />
@@ -656,6 +672,7 @@ export default function DrawPage() {
                 size="icon"
                 onClick={redo}
                 disabled={redoStack.length === 0}
+                aria-label={drawActionNames.redo}
                 data-testid="button-redo"
               >
                 <Redo2 className="h-4 w-4" />
@@ -675,6 +692,7 @@ export default function DrawPage() {
                 size="icon"
                 onClick={downloadImage}
                 disabled={actions.length === 0}
+                aria-label={drawDownloadName(source ? "photo" : "blank")}
                 data-testid="button-download"
               >
                 <Download className="h-4 w-4" />
@@ -692,6 +710,7 @@ export default function DrawPage() {
                 size="icon"
                 onClick={clearCanvas}
                 disabled={actions.length === 0}
+                aria-label={drawClearName(source ? "photo" : "blank")}
                 data-testid="button-clear"
               >
                 <Trash2 className="h-4 w-4" />
@@ -719,7 +738,7 @@ export default function DrawPage() {
               onPointerUp={stopDrawing}
               onPointerCancel={e => cancelDrawing(e.pointerId)}
               onLostPointerCapture={e => cancelDrawing(e.pointerId)}
-              aria-label="Drawing canvas"
+              aria-label={drawCanvasName(source ? "photo" : "blank")}
               data-testid="canvas-drawing"
             />
           </Card>

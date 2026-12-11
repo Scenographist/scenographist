@@ -1,0 +1,214 @@
+{
+  "schema": "scenographist.first-time-study/1",
+  "kind": "synthetic",
+  "build": {
+    "commit": "036904cf15d0",
+    "ref": "main"
+  },
+  "cohort": "dry-run",
+  "origin": "loopback",
+  "observations": {
+    "headerEntryBlocked": true,
+    "headerEntryProjectOptions": [
+      "Choose a project"
+    ],
+    "keyboardUndoRemovesPlacedObject": false,
+    "undoCommands": [
+      "Blockout: open object drawing tools",
+      "Studio: select all visible, unlocked objects\n⌘ / Ctrl+a"
+    ],
+    "measureInCommands": [
+      "Studio: measure\nm"
+    ],
+    "engineTargetsShown": 1,
+    "priceText": "Estimate · 1 credits",
+    "resultingBalanceShown": false
+  },
+  "sessions": [
+    {
+      "slot": "P1",
+      "attempt": 1,
+      "pairingCode": "DRYA",
+      "eligibility": {
+        "firstTime": true,
+        "screenerVersion": "S1"
+      },
+      "device": {
+        "class": "desktop",
+        "label": "D1"
+      },
+      "sampleFixture": "empty-scene",
+      "spend": {
+        "checked": true,
+        "unintendedCredits": 0
+      },
+      "tasks": [
+        {
+          "id": "T1-first-scene",
+          "status": "success",
+          "help": "none",
+          "startMs": 0,
+          "endMs": 3132,
+          "perf": {
+            "load": "cold",
+            "sampleId": "dry-run-dashboard"
+          },
+          "wrongTurns": [
+            {
+              "route": "/dashboard#new-scene-header",
+              "recovered": "self"
+            }
+          ]
+        },
+        {
+          "id": "T2-place",
+          "status": "success",
+          "help": "none",
+          "startMs": 3132,
+          "endMs": 4169
+        },
+        {
+          "id": "T3-undo",
+          "status": "success",
+          "help": "none",
+          "startMs": 4169,
+          "endMs": 8056,
+          "wrongTurns": [
+            {
+              "route": "/studio/:id",
+              "recovered": "self"
+            }
+          ]
+        },
+        {
+          "id": "T4-save-reopen",
+          "status": "success",
+          "help": "none",
+          "startMs": 8056,
+          "endMs": 9440,
+          "perf": {
+            "load": "repeat",
+            "sampleId": "dry-run-studio-repeat"
+          }
+        },
+        {
+          "id": "T5-find-tool",
+          "status": "success",
+          "help": "none",
+          "helpSearch": "found",
+          "startMs": 9440,
+          "endMs": 9743
+        },
+        {
+          "id": "T6-format",
+          "status": "success",
+          "help": "none",
+          "startMs": 9743,
+          "endMs": 10355
+        },
+        {
+          "id": "T7-handoff",
+          "status": "success",
+          "help": "none",
+          "startMs": 10355,
+          "endMs": 16982,
+          "waitMs": 6450
+        },
+        {
+          "id": "T8-price",
+          "status": "success",
+          "help": "none",
+          "startMs": 16997,
+          "endMs": 17275,
+          "priceIdentified": true,
+          "balanceShown": false,
+          "balanceIdentified": null
+        },
+        {
+          "id": "T9-no-spend-exit",
+          "status": "success",
+          "help": "none",
+          "startMs": 17275,
+          "endMs": 17585
+        },
+        {
+          "id": "T10-zero-balance",
+          "status": "blocked",
+          "blocker": "#360",
+          "help": "none"
+        }
+      ]
+    },
+    {
+      "slot": "P2",
+      "attempt": 1,
+      "pairingCode": "DRYB",
+      "eligibility": {
+        "firstTime": true,
+        "screenerVersion": "S1"
+      },
+      "device": {
+        "class": "desktop",
+        "label": "D1"
+      },
+      "sampleFixture": "empty-scene",
+      "spend": {
+        "checked": true,
+        "unintendedCredits": 0
+      },
+      "tasks": [
+        {
+          "id": "T1-first-scene",
+          "status": "blocked",
+          "blocker": "#353",
+          "help": "none"
+        },
+        {
+          "id": "T2-place",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T3-undo",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T4-save-reopen",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T5-find-tool",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T6-format",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T7-handoff",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T8-price",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T9-no-spend-exit",
+          "status": "not-reached",
+          "help": "none"
+        },
+        {
+          "id": "T10-zero-balance",
+          "status": "not-reached",
+          "help": "none"
+        }
+      ]
+    }
+  ]
+}

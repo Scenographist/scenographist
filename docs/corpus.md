@@ -15,28 +15,33 @@ This is S11's data and evaluation program. All of it is **fixture evidence**: th
 An example holds the following:
 
 - **Brief.**
-- **References.** Each one has a SHA-256 fingerprint, an origin (`authored`, `licensed`, `client` or `public-domain`) and a permission record (status, basis, date, and the role that recorded it).
-- **Measurements, per dimension.** Each records its provenance: `surveyed`, `drawing`, `brief`, `estimated` or `unmeasured`. An unmeasured value is null and stays null.
+- **References.** Each one has a SHA-256 fingerprint, an origin (`authored`, `licensed`, `client` or `public-domain`) and a permission record (status, scope, basis, date, and the role that recorded it). The scope lists what the source may be used for: `evaluation`, `variants`, `training` and `publication`.
+- **Measurements, per dimension.** Each records its provenance: `surveyed`, `drawing`, `brief`, `estimated` or `unmeasured`. An unmeasured value is null and stays null. A value read from the brief can carry a `span`: a UTF-16 range of the brief that must not split a surrogate pair and must state the value in metres. Variants drop spans, since their values are estimates.
 - **Revisions of an editable recipe.** The recipe is today's native scene objects, checked by `validateScene`.
 - **Inert sound and time references.** These carry S09 cue IDs and tick targets. They never hold tracks or levels.
 - **Expert edits.** Each edit is a list of native `SceneOp`s that must turn the `before` revision into the `after` revision exactly.
 - **Outcomes, per revision.**
 - **Reviewer judgments.** These come from an anonymous `reviewer-…` code and are kept apart from machine checks.
-- **Hard constraints.** These are `min-clearance`, `route-order` and `camera-inside`.
+- **Hard constraints.** These are `min-clearance`, `route-order` and `camera-inside`. A `min-clearance` whose required gap is not known yet has `metres: null`. `unknownConstraints` reports it, and `constraintFailures` never passes or fails it.
+- **Borrowed recipes.** `derivedFrom` lists other families an example's recipe borrows from. They share its split group.
 
 Refusals and defaults:
 
 - **Permissions.** An example is refused if any reference has a permission that is `unresolved` or `revoked`.
+- **Scope.** Variants are generated only when every reference's scope includes `variants`. An example is training-eligible only when every scope includes `training`.
 - **Client work.** Client work (`privacy.client`) is excluded from training by default. It is included only with `trainingUse: "included"` and a consent record.
 
 G2's composition document (#379, S03) is not published yet. When it is, recipe revisions gain definitions and instances. The provenance fields above do not change.
 
 ## Manifest
 
-- **Splits.** Each family is assigned to train, validation or test (70/15/15) using SHA-256 of `seed:group`. Families that share any source fingerprint form one group, so a source never crosses splits.
+- **Splits.** Each family is assigned to train, validation or test (70/15/15) using SHA-256 of `seed:group`. Families that share any source fingerprint, or that are linked by `derivedFrom`, form one group, so a source never crosses splits.
+- **Held-out families.** `buildManifest` takes the held-out family IDs. Any example whose group contains one is excluded with the reason `shares a split group with held-out family …`, along with its variants.
 - **Variants.** Variants are produced by native `move` and `resize` operations on unlocked, non-camera objects. Shifts are bounded at ±0.5 m and sizes at ±10%. A variant that breaks `validateScene` or a hard constraint is dropped, not repaired. Variants inherit their parent's family, and so its split. Judgments and edits do not transfer to variants.
 - **Revocation.** Revoking a fingerprint excludes every example that cites it and every descendant of those examples. A variant whose parent is absent is never admitted.
-- **Reproducibility.** The manifest records its seed, the generator version (`native-variants/1`) and a SHA-256 digest over canonical JSON.
+- **Reproducibility.** The manifest records the dataset version (`DATASET_VERSION`, now `corpus-2026-12-12.1`), its seed, the generator version (`native-variants/1`) and a SHA-256 digest over canonical JSON. The result does not depend on input order. Parents are handled before variants by ancestor depth, then by ID.
+- **Counts.** `counts` gives entries per split and per domain, variants, training-eligible entries and exclusions.
+- **Authored fixtures.** These are six authored examples. The Dec 12 additions are an exhibition whose route a plinth blocks until the recorded edit moves it, a film set whose source fingerprints are pinned (`PINNED_FILM_SOURCES`), and a venue whose required clearance is unknown. The stairwell's shot list is scoped to evaluation only, so it gets no variants and is not training-eligible. Conformance tests are in `worker/test/corpus-conformance.test.ts`.
 
 ## Evaluation
 

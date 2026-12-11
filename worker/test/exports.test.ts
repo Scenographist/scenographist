@@ -426,13 +426,13 @@ describe("lens writers and stored variants in packages", () => {
     expect(paths).toEqual(expect.arrayContaining(["engine/collision.glb", "engine/lods/chair_lod1.glb", "models/chair.fbx", "models/chair.glb"]));
     expect(plan.files.find((f) => f.path === "engine/collision.glb")!.fidelity).toBe("visual_only");
     const glb = readGlbJson((await written("engine/collision.glb", plan, "engine")) as Uint8Array);
-    expect(glb.nodes.map((n: { name: string }) => n.name)).toContain("UCX_riser");
-    expect(glb.nodes.find((n: { name: string }) => n.name === "UCX_chair").extras.visualOnly).toBe(true);
+    expect(glb.nodes.map((n: { name: string }) => n.name)).toContain("riser-convcolonly");
+    expect(glb.nodes.find((n: { name: string }) => n.name === "chair-convcolonly").extras.visualOnly).toBe(true);
     const manifest = JSON.parse((await written("engine/manifest.json", plan, "engine")) as string);
     expect(manifest.objects.find((o: { id: string }) => o.id === "chair")).toMatchObject({
       fbx: "models/chair.fbx",
       lods: ["engine/lods/chair_lod1.glb"],
-      collision: { node: "UCX_chair", fidelity: "visual_only" },
+      collision: { node: "chair-convcolonly", fidelity: "visual_only" },
     });
     expect(((await written("models/chair.fbx", plan, "engine")) as Uint8Array).byteLength).toBe(30);
   });
