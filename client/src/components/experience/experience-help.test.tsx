@@ -1,0 +1,164 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { afterEach, expect, it, vi } from 'vitest';
+import '@shared/registrations';
+import { applyOps, type Scene } from '@shared/scene';
+import { experienceOf, experienceOp, newExperience } from '@shared/lens/experience/saved';
+import { savedPreset } from '../../../../tests/fixtures/experience/saved-preset';
+import { avScene } from '../../../../tests/fixtures/experience/av';
+import { BlockoutWorkspace } from '../studio/blockout';
+import { ExperienceHelp } from './experience-help';
+import { HELP_TOPICS } from './experience-help-content';
+
+vi.mock('../studio/viewport', () => ({ Viewport: () => <div>Plan viewport</div> }));
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+/** The real Blockout workspace beside help, as a host would place it; nothing in Blockout is changed. */
+function mount({ empty = false, canEdit = true, withPlan = true } = {}) {
+  let server = avScene();
+  if (!withPlan) delete server.settings['lens-experience'];
+  else server.settings = { ...server.settings, ...applyOps(server, [experienceOp(empty ? newExperience(server, 'experiential') : savedPreset(server))]).settings };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), fetch = vi.fn(async () => Response.json(server));
+  client.setQueryData(['/api/scenes', server.id], server);
+  vi.stubGlobal('fetch', fetch);
+  const edits: unknown[] = [];
+  function Harness() {
+    const { data } = useQuery<Scene>({ queryKey: ['/api/scenes', server.id], enabled: false });
+    const [selected, setSelected] = useState<string[]>([]);
+    return <>
+      <ExperienceHelp plan={experienceOf(data!)} canEdit={canEdit} />
+      <BlockoutWorkspace scene={data!} selected={selected} onSelect={id => setSelected([id])} tool="select" disabled={false} assetUrl={k => k} onDress={() => {}} onEdit={ops => edits.push(ops)} />
+    </>;
+  }
+  render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  return { fetch, edits, server };
+}
+const help = () => document.querySelector<HTMLDetailsElement>('[data-experience-help]')!;
+const summary = () => help().querySelector('summary')!;
+
+it('opens on an empty plan at the first-zone step and reveals the existing enabled Draw zone action without using it', () => {
+  const h = mount({ empty: true });
+  expect(help().open).toBe(true);
+  const next = within(screen.getByRole('group', { name: 'Next step' }));
+  expect(next.getByRole('heading', { name: 'Place your first zone' })).toBeTruthy();
+  expect(next.getByText(/Planning preset/)).toBeTruthy();
+  fireEvent.click(next.getByRole('button', { name: 'Show “Draw zone”' }));
+  const draw = screen.getByRole('button', { name: 'Draw zone' });
+  expect(document.activeElement).toBe(draw);
+  expect(draw.closest('details')!.open).toBe(true);
+  expect(draw.getAttribute('aria-pressed')).toBe('false');
+  expect(h.fetch).not.toHaveBeenCalled(); expect(h.edits).toEqual([]);
+});
+
+it('says why Draw zone is not reachable before a preset exists, and keeps focus on the help action', () => {
+  mount({ withPlan: false });
+  const show = within(screen.getByRole('group', { name: 'Next step' })).getByRole('button', { name: 'Show “Draw zone”' });
+  fireEvent.click(show);
+  expect(within(help()).getByRole('status').textContent).toBe('“Draw zone” is not available right now. Choose a Planning preset first.');
+  expect(document.activeElement).toBe(show);
+});
+
+it('moves the next step on as the plan fills, without collapsing help', () => {
+  const { rerender } = render(<ExperienceHelp plan={newExperience({ bounds: { width: 20, depth: 20, height: 8 } }, 'experiential')} canEdit />);
+  expect(help().open).toBe(true);
+  const plan = savedPreset(avScene());
+  rerender(<ExperienceHelp plan={{ ...plan, routes: [] }} canEdit />);
+  expect(help().open).toBe(true);
+  expect(within(screen.getByRole('group', { name: 'Next step' })).getByRole('heading', { name: 'Add a stop' })).toBeTruthy();
+  rerender(<ExperienceHelp plan={plan} zoneId={plan.zones[0].id} stopId={null} canEdit />);
+  expect(within(screen.getByRole('group', { name: 'Next step' })).getByRole('heading', { name: 'A zone with no matching stop' })).toBeTruthy();
+  rerender(<ExperienceHelp plan={{ ...plan, zones: [], routes: [] }} canEdit />);
+  expect(within(screen.getByRole('group', { name: 'Next step' })).getByRole('heading', { name: 'Place your first zone' })).toBeTruthy();
+});
+
+it('is collapsed on a populated plan, expands AV until an AV setup is saved, and keeps advanced AV behind a disclosure', () => {
+  const plan = savedPreset(avScene());
+  render(<ExperienceHelp plan={plan} canEdit />);
+  expect(help().open).toBe(false);
+  const av = () => Array.from(help().querySelectorAll('details')).find(d => d.querySelector('summary')?.textContent === 'AV help')!;
+  expect(av().open).toBe(true);
+  const more = within(av()).getByText('More about throw ratio and throw distance').closest('details')!;
+  expect(more.open).toBe(false);
+  cleanup();
+  render(<ExperienceHelp plan={plan} avSaved canEdit />);
+  expect(av().open).toBe(false);
+});
+
+it('searches synonyms to one topic, maps throw distance to the AV inspector and says when nothing matches', () => {
+  render(<ExperienceHelp plan={null} canEdit defaultOpen />);
+  const search = screen.getByRole('searchbox', { name: 'Search Experience help' });
+  fireEvent.change(search, { target: { value: 'tour' } });
+  expect(help().querySelector('[data-help-topic]:not([role=group] *)')!.getAttribute('data-help-topic')).toBe('journey');
+  fireEvent.change(search, { target: { value: 'throw distance' } });
+  const first = Array.from(help().querySelectorAll('[data-help-topic]')).filter(n => !n.closest('[role=group]'))[0] as HTMLElement;
+  expect(first.dataset.helpTopic).toBe('av-throw');
+  expect(within(first).getByRole('button', { name: 'Show “AV inspector · evidence and geometry”' })).toBeTruthy();
+  fireEvent.change(search, { target: { value: 'xyzzy' } });
+  expect(screen.getByText(/No matching topics/)).toBeTruthy();
+});
+
+it('returns focus to the help summary on Close help and on Escape', () => {
+  render(<ExperienceHelp plan={null} canEdit defaultOpen />);
+  fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
+  expect(help().open).toBe(false); expect(document.activeElement).toBe(summary());
+  help().open = true;
+  const search = screen.getByRole('searchbox', { name: 'Search Experience help' }); search.focus();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(help().open).toBe(false); expect(document.activeElement).toBe(summary());
+});
+
+it('keeps the active journey selection while help is read, searched and closed', () => {
+  mount();
+  const stop = document.querySelector<HTMLButtonElement>('[data-journey-stop="stop-return"]')!;
+  fireEvent.click(stop);
+  const status = screen.getByTestId('journey-selection').textContent;
+  summary().click();
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Experience help' }), { target: { value: 'reorder' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
+  expect(screen.getByTestId('journey-selection').textContent).toBe(status);
+  expect(stop.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('gives a view-only reader no edit instruction or edit action', () => {
+  render(<ExperienceHelp plan={null} canEdit={false} defaultOpen />);
+  const text = help().textContent!;
+  for (const topic of HELP_TOPICS) for (const step of topic.steps ?? []) expect(text, topic.id).not.toContain(step);
+  expect(text).toContain('Ask an editor of this project to place zones.');
+  for (const button of within(help()).queryAllByRole('button', { name: /^Show/ })) expect(button.textContent).not.toMatch(/Draw|Undo/);
+});
+
+it('never calls the network while help is opened, searched or used to show a control', async () => {
+  const h = mount();
+  summary().click();
+  for (const word of ['journey', 'throw distance', 'undo', 'generate']) fireEvent.change(screen.getByRole('searchbox', { name: 'Search Experience help' }), { target: { value: word } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Experience help' }), { target: { value: '' } });
+  for (const button of within(help()).queryAllByRole('button', { name: /^Show/ })) await act(async () => { fireEvent.click(button); });
+  await waitFor(() => expect(h.fetch).not.toHaveBeenCalled());
+  expect(h.edits).toEqual([]);
+});
+
+it('stays a closed summary on a scene without a plan and opens once when a preset creates an empty plan', () => {
+  const { rerender } = render(<ExperienceHelp plan={null} canEdit />);
+  expect(help().open).toBe(false);
+  const empty = newExperience({ bounds: { width: 20, depth: 20, height: 8 } }, 'experiential');
+  rerender(<ExperienceHelp plan={empty} canEdit />);
+  expect(help().open).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
+  rerender(<ExperienceHelp plan={{ ...empty, zones: [] }} canEdit />);
+  expect(help().open).toBe(false);
+});
+
+it('has no axe naming or structure violations with every disclosure open, and exposes its names in the accessibility tree', async () => {
+  const { default: axe } = await import('axe-core');
+  render(<main><ExperienceHelp plan={null} canEdit defaultOpen /></main>);
+  help().querySelectorAll('details').forEach(d => { d.open = true; });
+  const result = await axe.run(help(), { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }, rules: { 'color-contrast': { enabled: false } } });
+  expect(result.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([]);
+  expect(screen.getByRole('region', { name: 'Experience help' })).toBeTruthy();
+  expect(screen.getByRole('group', { name: 'Next step' })).toBeTruthy();
+  expect(screen.getByRole('searchbox', { name: 'Search Experience help' })).toBeTruthy();
+  for (const section of ['Plan help', 'Journey help', 'AV help']) expect(screen.getByText(section).tagName).toBe('SUMMARY');
+  // Keyboard: summaries are native disclosure buttons; every Show action is a real button.
+  for (const button of within(help()).getAllByRole('button', { name: /^Show “/ })) expect(button.tagName).toBe('BUTTON');
+});
