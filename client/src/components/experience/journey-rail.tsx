@@ -4,7 +4,7 @@ import type { SavedExperiencePlan } from '@shared/lens/experience/saved';
 import { routeVenueViolations } from '@shared/lens/experience/saved';
 import { Button } from '@/components/ui/button';
 import { useShortcut } from '@/lib/shortcuts';
-import type { JourneySelection } from './journey-selection';
+import { journeyLabels, type JourneySelection } from './journey-selection';
 
 export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegment, onMove, onInspect, busy, blocked, status, error, undo, redo }: {
   plan: SavedExperiencePlan; selection: JourneySelection;
@@ -13,7 +13,7 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
   onInspect: (target: HTMLElement | null) => void; busy: boolean; blocked: boolean; status: string; error: string;
   undo?: () => void; redo?: () => void;
 }) {
-  const title = useId(), hint = useId(), root = useRef<HTMLElement>(null);
+  const title = useId(), hint = useId(), root = useRef<HTMLElement>(null), names = journeyLabels(plan);
   const route = plan.routes.find(r => r.id === selection.routeId) ?? plan.routes[0];
   const index = route?.stopIds.indexOf(selection.stopId ?? '') ?? -1;
   const focusedStop = useRef<string | null>(null), order = route?.stopIds.join('\0') ?? '';
@@ -41,14 +41,14 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
     <h2 id={title} className="font-serif text-xl">Visitor journey</h2>
     <label className="flex min-w-0 flex-wrap items-center gap-2 lg:mt-2">Route
       <select aria-label="Journey route" className="min-w-0 max-w-full rounded border bg-background p-1" value={route?.id ?? ''} onChange={e => onRoute(e.target.value)}>
-        {!route && <option value="">No routes</option>}{plan.routes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+        {!route && <option value="">No routes</option>}{plan.routes.map(r => <option key={r.id} value={r.id}>{names.routes.get(r.id)}</option>)}
       </select>
     </label>
     </div>
     <p id={hint} className="my-2 text-muted-foreground">Arrows select; Alt+Up/Down reorders. <span className="hidden lg:inline">Undo/Redo restores planning edits.</span></p>
     <ol aria-label="Numbered journey stops" aria-describedby={hint} className="flex max-h-24 gap-1 overflow-auto lg:block lg:max-h-none lg:space-y-1">
       {route?.stopIds.map((id, i) => {
-        const zone = plan.zones.find(z => z.id === route.zoneIds[i]), active = selection.stopId === id;
+        const zone = names.zones.get(route.zoneIds[i]), active = selection.stopId === id;
         return <li key={id} data-stop-id={id} className={`w-40 shrink-0 rounded border p-1 lg:w-auto ${active ? 'border-current bg-primary/10' : 'border-transparent'}`}>
           <Button variant="ghost" size="sm" data-journey-stop={id} aria-roledescription="sortable" aria-describedby={hint} aria-pressed={active} onFocus={() => { focusedStop.current = id; }} onBlur={e => { if (e.relatedTarget) focusedStop.current = null; }} className="h-auto min-h-9 w-full justify-start whitespace-normal text-left" onClick={() => onStop(id)} onKeyDown={e => {
             // Native sortable-widget keys stay local; app commands use the shared registry.
@@ -59,7 +59,7 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
               else if (!e.altKey) focusStop(Math.max(0, Math.min(route.stopIds.length - 1, i + delta)));
             }
             if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); e.stopPropagation(); focusStop(e.key === 'Home' ? 0 : route.stopIds.length - 1); }
-          }}><span className="mr-2 tabular-nums">{i + 1}.</span><span className="min-w-0 [overflow-wrap:anywhere]">{zone?.name ?? 'Missing zone'}{active && <span className="block text-[11px]">Selected</span>}</span>{active && <Check aria-hidden="true" className="ml-auto h-3 w-3 shrink-0" />}</Button>
+          }}><span className="mr-2 tabular-nums">{i + 1}.</span><span className="min-w-0 [overflow-wrap:anywhere]">{zone ?? 'Missing zone'}{active && <span className="block text-[11px]">Selected</span>}</span>{active && <Check aria-hidden="true" className="ml-auto h-3 w-3 shrink-0" />}</Button>
           <div className="hidden justify-end gap-1 lg:flex">
             <Button size="sm" variant="ghost" aria-label={`Move stop ${i + 1} earlier`} disabled={blocked || i === 0} onClick={() => onMove(id, -1)}><ArrowUp aria-hidden="true" className="h-3 w-3" /></Button>
             <Button size="sm" variant="ghost" aria-label={`Move stop ${i + 1} later`} disabled={blocked || i === route.stopIds.length - 1} onClick={() => onMove(id, 1)}><ArrowDown aria-hidden="true" className="h-3 w-3" /></Button>
@@ -78,9 +78,9 @@ export function JourneyRail({ plan, selection, onStop, onZone, onRoute, onSegmen
     <p role="status" className="mt-2" data-testid="journey-save-status">{busy ? 'Saving planning edit…' : status}</p>
     {error && <p role="alert">{error}</p>}
     <details className="mt-3"><summary className="cursor-pointer">Zones and venue checks</summary>
-      <ul aria-label="Journey zones" className="mt-2 space-y-1">{plan.zones.map(z => <li key={z.id}><Button variant="ghost" size="sm" className="h-auto min-h-9 whitespace-normal text-left" aria-pressed={selection.zoneId === z.id} onClick={() => onZone(z.id)}>{z.name}{selection.zoneId === z.id && ' · Selected zone'}</Button></li>)}</ul>
+      <ul aria-label="Journey zones" className="mt-2 space-y-1">{plan.zones.map(z => <li key={z.id}><Button variant="ghost" size="sm" className="h-auto min-h-9 whitespace-normal text-left" aria-pressed={selection.zoneId === z.id} onClick={() => onZone(z.id)}>{names.zones.get(z.id)}{selection.zoneId === z.id && ' · Selected zone'}</Button></li>)}</ul>
       {selection.zoneId && !selection.stopId && <p role="status">Selected zone has no visit on a route.</p>}
-      {routeVenueViolations(plan).map(v => <Button key={`${v.routeId}-${v.segmentId}`} variant="ghost" size="sm" className="h-auto min-h-9 w-full whitespace-normal text-left justify-start" aria-pressed={selection.segmentId === v.segmentId && selection.routeId === v.routeId} onClick={() => onSegment(v.routeId, v.segmentId!)}>Outside venue: {plan.routes.find(r => r.id === v.routeId)?.name}, segment {v.segmentId}. {selection.segmentId === v.segmentId && 'Selected segment.'}</Button>)}
+      {routeVenueViolations(plan).map(v => <Button key={`${v.routeId}-${v.segmentId}`} variant="ghost" size="sm" className="h-auto min-h-9 w-full whitespace-normal text-left justify-start" aria-pressed={selection.segmentId === v.segmentId && selection.routeId === v.routeId} onClick={() => onSegment(v.routeId, v.segmentId!)}>Outside venue: {names.routes.get(v.routeId)}, segment {v.segmentId}. {selection.segmentId === v.segmentId && 'Selected segment.'}</Button>)}
     </details>
   </section>;
 }
