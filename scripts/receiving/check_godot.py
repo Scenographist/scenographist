@@ -1,0 +1,222 @@
+"""Check a Godot 4 headless receiver run of the engine packages (#377).
+
+    python -I scripts/receiving/check_godot.py <packages> <project> <readback.json> <walk.json> <record.json> [--self-test]
+
+<packages> is godot-fixture.ts's output (plan.json with digests); <project> is
+the Godot project the run imported. Fails unless, for every godot4 package:
+  - the imported file's bytes match plan.json's digest (no stale or swapped file);
+  - collision.glb imports as one StaticBody3D per manifest collider, named as
+    the manifest node without the -convcolonly hint, with the object ID in its
+    glTF extras, exactly one convex CollisionShape3D whose hull vertices are
+    the file's unit box or wedge under that node's transform (5 mm), and that
+    node's translation equal to the manifest's position;
+  - no body exists for an object the manifest declares without a collider, and
+    collision.glb keeps no render mesh;
+and the walk on the walkthrough level climbs the ramp onto the landing, stops at
+the solid wall, passes the 1 m gap and never falls. The ue5 packages are
+recorded, not imported as Godot collision: Godot makes no bodies of UCX_ nodes.
+A missing readback is "not run", never a pass. --self-test also checks that
+broken readbacks are rejected.
+"""
+import copy, hashlib, json, os, re, sys
+from pathlib import Path
+
+HINT = "-convcolonly"
+TOL = 0.005
+
+
+class Fail(Exception):
+    pass
+
+
+def need(ok, msg):
+    if not ok:
+        raise Fail(msg)
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+BOX = [(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)]
+# The writer's unit wedge: zero height at local -Z, full height at +Z.
+WEDGE = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, -.5, .5), (-.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)]
+
+
+def glb_nodes(path):
+    b = Path(path).read_bytes()
+    n = int.from_bytes(b[12:16], "little")
+    return {x["name"]: x for x in json.loads(b[20:20 + n])["nodes"]}
+
+
+def place(node, v):
+    """glTF TRS: T + R(q) * (S * v)."""
+    x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+    s = node.get("scale", [1, 1, 1])
+    t = node.get("translation", [0, 0, 0])
+    a, b, c = v[0] * s[0], v[1] * s[1], v[2] * s[2]
+    r = [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ]
+    return [t[i] + r[i][0] * a + r[i][1] * b + r[i][2] * c for i in range(3)]
+
+
+def import_params(path):
+    """The [params] section Godot wrote for a file (its default import settings)."""
+    text = Path(str(path) + ".import").read_text()
+    params = text.split("[params]", 1)[1].strip()
+    values = dict(line.split("=", 1) for line in params.splitlines() if "=" in line)
+    return {"sha256": hashlib.sha256(params.encode()).hexdigest(), "use_name_suffixes": values.get("nodes/use_name_suffixes"),
+            "use_node_type_suffixes": values.get("nodes/use_node_type_suffixes")}
+
+
+def check_package(case, packages, project, readback, plan):
+    base = f"{case}/godot4/engine"
+    manifest = json.loads((Path(packages) / base / "manifest.json").read_text())
+    need(manifest["engine"] == "godot4", f"{case}: manifest engine {manifest['engine']}")
+    digests = {(f["case"], f["target"], f["path"]): f["sha256"] for f in plan["files"]}
+    for name in ("collision.glb", "scene.glb"):
+        want = digests[(case, "godot4", f"engine/{name}")]
+        need(sha(Path(project) / base / name) == want, f"{case}: imported {name} does not match plan.json's digest")
+    settings = import_params(Path(project) / base / "collision.glb")
+    need(settings["use_name_suffixes"] == "true", f"{case}: import ran with use_name_suffixes={settings['use_name_suffixes']}")
+    col = readback["files"].get(f"res://{base}/collision.glb")
+    need(col and col.get("loaded"), f"{case}: collision.glb was not loaded")
+    declared = [o for o in manifest["objects"] if o["collision"]]
+    need(col["bodies"] == len(declared), f"{case}: {col['bodies']} bodies for {len(declared)} colliders")
+    need(col["shapes"] == len(declared), f"{case}: {col['shapes']} shapes for {len(declared)} colliders")
+    need(col["meshes"] == 0, f"{case}: collision.glb kept {col['meshes']} render meshes")
+    nodes = col["nodes"]
+    source = glb_nodes(Path(packages) / base / "collision.glb")
+    bodies = {n["name"]: n for n in nodes if n["class"] == "StaticBody3D"}
+    rows = []
+    for o in declared:
+        node = o["collision"]["node"]
+        need(node.endswith(HINT), f"{o['id']}: node {node} has no Godot hint")
+        name = node[: -len(HINT)]
+        need(name in bodies, f"{o['id']}: no StaticBody3D {name}")
+        need(bodies[name].get("extras", {}).get("objectId") == o["id"], f"{o['id']}: body {name} carries another objectId")
+        shapes = [n for n in nodes if n["class"] == "CollisionShape3D" and n["path"].rsplit("/", 1)[0] == bodies[name]["path"]]
+        need(len(shapes) == 1, f"{o['id']}: {len(shapes)} shapes under {name}")
+        need(shapes[0]["shape"] == "ConvexPolygonShape3D", f"{o['id']}: {shapes[0]['shape']}")
+        pts = shapes[0]["points"]
+        need(node in source, f"{o['id']}: collision.glb has no node {node}")
+        pos = o["position_m"]
+        need(all(abs(a - b) <= 1e-6 for a, b in zip(source[node]["translation"], (pos["x"], pos["y"], pos["z"]))), f"{o['id']}: file and manifest positions differ")
+        unit = WEDGE if o["collision"]["shape"] == "wedge" else BOX
+        need(len(pts) == len(unit), f"{o['id']}: {len(pts)} hull points for {len(unit)}")
+        for v in unit:
+            e = place(source[node], v)
+            need(any(max(abs(p[i] - e[i]) for i in range(3)) <= TOL for p in pts), f"{o['id']}: no hull point at {[round(c, 3) for c in e]}")
+        rows.append({"objectId": o["id"], "node": node, "body": name, "shape": shapes[0]["shape"], "hullPoints": len(pts)})
+    files = {f"{case}/godot4/engine/{n}": digests[(case, "godot4", f"engine/{n}")] for n in ("collision.glb", "scene.glb", "manifest.json")}
+    ids = {b.get("extras", {}).get("objectId") for b in bodies.values()}
+    need(ids == {o["id"] for o in declared}, f"{case}: bodies for undeclared objects {sorted(map(str, ids - {o['id'] for o in declared}))}")
+    return {"importSettings": settings, "sha256": files, "colliders": rows}
+
+
+def check_walk(walk):
+    w = {x["name"]: x for x in walk["walks"]}
+    need(walk["shapes"] > 0, "walk: the level has no collision shapes")
+    for x in walk["walks"]:
+        need(x["minY"] > -0.05, f"walk {x['name']}: fell to y {x['minY']:.3f}")
+    need(abs(w["ramp"]["end"][1] - 0.6) <= 0.02 and w["ramp"]["end"][2] >= 4.9, f"walk ramp: ended at {w['ramp']['end']}")
+    need(2.5 <= w["solid-wall"]["end"][0] <= 2.62, f"walk solid wall: ended at {w['solid-wall']['end']}")
+    need(w["gap"]["end"][0] <= -4.4, f"walk gap: ended at {w['gap']['end']}")
+    door = w["hosted-door"]["end"][2]
+    return {
+        "ramp": "climbed onto the 0.6 m landing", "solid-wall": "stopped at the wall face less the capsule radius",
+        "gap": "passed the 1 m gap", "hosted-door": "blocked at the wall" if door >= -3.62 else "passed",
+    }
+
+
+def check(packages, project, readback, walk):
+    plan = json.loads((Path(packages) / "plan.json").read_text())
+    need(re.match(r"4\.7\.2-stable", readback["godot"]), f"Godot {readback['godot']}, pinned 4.7.2")
+    out = {"godot": readback["godot"], "godotBinarySha256": os.environ.get("GODOT_SHA256"), "packages": {}}
+    for case in ("contract", "walk"):
+        out["packages"][case] = check_package(case, packages, project, readback, plan)
+        ue5 = readback["files"].get(f"res://{case}/ue5/engine/collision.glb")
+        need(ue5 and ue5["bodies"] == 0, f"{case}: ue5 readback missing or has bodies")
+        need(all(n["name"].startswith("UCX_") for n in ue5["nodes"]), f"{case}: ue5 node not UCX_")
+    out["walk"] = check_walk(walk)
+    return out
+
+
+def self_test(packages, project, readback, walk):
+    bad = []
+    zero = copy.deepcopy(readback)
+    for f in zero["files"].values():
+        if f.get("loaded"):
+            f["bodies"] = f["shapes"] = 0
+            f["nodes"] = [n for n in f["nodes"] if n["class"] not in ("StaticBody3D", "CollisionShape3D")]
+    bad.append(("zero shapes (pre-fix import)", zero, walk))
+    renamed = copy.deepcopy(readback)
+    for n in renamed["files"]["res://contract/godot4/engine/collision.glb"]["nodes"]:
+        if n["name"] == "deck":
+            n["name"] = "deck-renamed"
+    bad.append(("a renamed body", renamed, walk))
+    moved = copy.deepcopy(readback)
+    for n in moved["files"]["res://walk/godot4/engine/collision.glb"]["nodes"]:
+        if n.get("points"):
+            n["points"] = [[p[0] + 0.05, p[1], p[2]] for p in n["points"]]
+            break
+    bad.append(("a shape moved 5 cm", moved, walk))
+    old = copy.deepcopy(readback)
+    old["godot"] = "4.3-stable (official)"
+    bad.append(("another Godot version", old, walk))
+    fell = copy.deepcopy(walk)
+    fell["walks"][0]["minY"] = -3
+    bad.append(("a walk that falls", readback, fell))
+    through = copy.deepcopy(walk)
+    for x in through["walks"]:
+        if x["name"] == "solid-wall":
+            x["end"][0] = 4.5
+    bad.append(("a walk through the solid wall", readback, through))
+    for label, r, w in bad:
+        try:
+            check(packages, project, r, w)
+        except Fail:
+            continue
+        raise Fail(f"self-test: {label} was accepted")
+    # A package file that differs from plan.json's digest is rejected.
+    target = Path(project) / "walk/godot4/engine/scene.glb"
+    saved = target.read_bytes()
+    try:
+        target.write_bytes(saved + b" ")
+        try:
+            check(packages, project, readback, walk)
+        except Fail:
+            pass
+        else:
+            raise Fail("self-test: a file with another digest was accepted")
+    finally:
+        target.write_bytes(saved)
+    return [label for label, _, _ in bad] + ["a file with another digest"]
+
+
+def main(argv):
+    packages, project, readback_path, walk_path, record = argv[:5]
+    if not Path(readback_path).exists() or not Path(walk_path).exists():
+        Path(record).write_text(json.dumps({"status": "not run", "reason": "no Godot readback"}, indent=2))
+        print("Godot readback: not run (no readback file); this is not a pass", file=sys.stderr)
+        return 2
+    readback, walk = json.loads(Path(readback_path).read_text()), json.loads(Path(walk_path).read_text())
+    try:
+        result = check(packages, project, readback, walk)
+        if "--self-test" in argv:
+            result["rejected"] = self_test(packages, project, readback, walk)
+    except Fail as e:
+        Path(record).write_text(json.dumps({"status": "fail", "reason": str(e)}, indent=2))
+        print(f"Godot readback: FAIL {e}", file=sys.stderr)
+        return 1
+    result["status"] = "pass"
+    Path(record).write_text(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
