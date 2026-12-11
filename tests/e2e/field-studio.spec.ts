@@ -468,6 +468,8 @@ test('short portrait keeps the bottom bar, selection names its generation state,
 test('a stale sheet entry reached by Forward or left by a reload is skipped, so one Back still leaves Studio', async ({ browser }) => {
   test.setTimeout(120_000);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  // Plain-http LAN origins (device fallback) have no crypto.randomUUID.
+  await context.addInitScript(() => { Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true }); });
   try {
     const page = await context.newPage();const f = await fixture(context, false);
     const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
