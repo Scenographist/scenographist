@@ -88,10 +88,25 @@ export async function prepareEffect(input: {
       state: "blocked",
       reasons: [`Not an owned node: ${input.nodeId}`],
     };
-  const quote = await input.quotes.quote({
-    recipe: input.recipe,
-    modelId: availability.model.modelId,
-  });
+  let quote: QuoteResult;
+  try {
+    quote = await input.quotes.quote({
+      recipe: input.recipe,
+      modelId: availability.model.modelId,
+    });
+  } catch (e) {
+    return {
+      state: "blocked",
+      reasons: [
+        `Pricing could not be read (${e instanceof Error ? e.message : "no quote"}); nothing is submitted.`,
+      ],
+    };
+  }
+  if (!quote || typeof quote !== "object")
+    return {
+      state: "blocked",
+      reasons: ["No quote was returned; nothing is submitted."],
+    };
   if (quote.state !== "quoted")
     return {
       state: "blocked",
@@ -101,6 +116,18 @@ export async function prepareEffect(input: {
     };
   if (!Number.isFinite(quote.credits) || quote.credits < 0)
     return { state: "blocked", reasons: ["The quote has no valid price."] };
+  if (
+    typeof quote.quoteId !== "string" ||
+    !quote.quoteId.trim() ||
+    !Number.isSafeInteger(quote.catalogueVersion) ||
+    quote.catalogueVersion < 1
+  )
+    return {
+      state: "blocked",
+      reasons: [
+        "The quote has no quote ID or catalogue version, so it cannot be settled; nothing is submitted.",
+      ],
+    };
   const identity = await requestIdentity(
     input.actorId,
     input.projectId,
