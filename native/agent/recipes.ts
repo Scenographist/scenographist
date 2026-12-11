@@ -25,6 +25,8 @@ export const RECIPES: readonly RecipeEntry[] = Object.freeze([
   // Synthetic fixture: copies its input, writes checkpoints, sleeps between them.
   // Used for bounded-execution, restart and cancellation tests only.
   { id: 'fixture.copy', version: '1', entry: 'agent/fixtures/copy-recipe.ts', runtime: 'node', inputs: ['source'], outputs: ['copy'] },
+  // #391 F5: reference still from a frozen take (CPU reference renderer; GPU backend pending).
+  { id: 'render.still', version: '1', entry: 'render/still-recipe.ts', runtime: 'node', inputs: ['take'], outputs: ['still', 'still-meta'] },
 ]);
 
 export function resolveRecipe(id: string, version: string, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {
