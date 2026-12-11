@@ -100,7 +100,16 @@ export interface RunOptions {
 
 /** Runs one attempt to a single final result. Returns it, or null when publication was stopped (lease lost / not current). */
 export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalResult | null> {
-  const recipe = preflight(a, o.config, o.registry);
+  let recipe: RecipeEntry;
+  try { recipe = preflight(a, o.config, o.registry); }
+  catch (e) {
+    // Refused before any download or scratch: report it now so the scheduler need not wait for the lease to expire.
+    const reason = e instanceof ExecutionError ? `${e.kind}: ${e.message}` : `preflight: ${(e as Error).message}`;
+    o.log('warn', 'assignment refused', { jobId: a.jobId, attemptId: a.attemptId, reason });
+    const refused: FinalResult = { jobId: a.jobId, attemptId: a.attemptId, status: 'failed', outputs: [], reason };
+    await o.onFinal?.(refused);
+    return sendFinal(refused, o);
+  }
   const dir = attemptDir(o.config.scratchRoot, a);
   let sequence = o.startSequence ?? 0, child: ChildProcess | null = null, stopReason: ExecutionError | null = null, publishable = true;
   const abort = new AbortController();

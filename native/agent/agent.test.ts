@@ -223,9 +223,15 @@ describe('21–30 Bounded execution', () => {
     assert.throws(() => resolveRecipe('fixture.copy', '2'), /Unregistered recipe fixture.copy@2/);
     const { agent, mock } = await enrolledAgent({ agent: { sleep: async () => {} } });
     const job = copyJob(mock, 'job-v2', bytes(10));
-    const result = await agent.runOne({ ...job, recipe: { id: 'fixture.copy', version: '2' }, attemptId: 'job-v2-a1', leaseExpiresAt: new Date(Date.now() + 5000).toISOString() }).catch(e => e);
-    assert.match(String(result), /Unregistered recipe/);
+    const direct = await agent.runOne({ ...job, recipe: { id: 'fixture.copy', version: '2' }, attemptId: 'job-v2-a1', leaseExpiresAt: new Date(Date.now() + 5000).toISOString() });
+    assert.equal(direct, null, 'the control plane never leased this attempt, so the refusal is not published as its result');
     assert.equal(mock.calls.filter(c => c.op === 'download').length, 0);
+    // A claimed assignment the node refuses is reported at once as a failed final, not left to lease expiry.
+    mock.enqueue(copyJob(mock, 'job-too-long', bytes(10), {}, { wallClockMs: 999_999 }));
+    await agent.run(1);
+    assert.equal(mock.calls.filter(c => c.op === 'download').length, 0);
+    assert.deepEqual(mock.finals.map(f => [f.jobId, f.status]), [['job-too-long', 'failed']]);
+    assert.match(mock.finals[0].reason!, /^refused: limits.wallClockMs 999999 exceeds/);
   });
   it('23: validates input sizes, output limits and node limits before allocating scratch', async () => {
     const mock = new MockControlPlane(), config = await tempConfig();
