@@ -1,0 +1,458 @@
+{
+ "format": "scenographist.q1-playback-trace/1",
+ "kind": "fixture",
+ "fixture": {
+  "version": "q1-three-room/1",
+  "sceneId": "authored-museum",
+  "takeId": "take-a",
+  "sceneRevision": 7,
+  "ids": [
+   "key-light",
+   "trk-key-fade",
+   "cue-hold-b",
+   "emitter-speaker",
+   "trk-emitter-speaker-gain"
+  ],
+  "rate": {
+   "num": 24,
+   "den": 1
+  }
+ },
+ "scoreDigest": "sha256:086de4b52945659d5feb3e52fa671e6bab44b843a52313c399d5364a219a4bf9",
+ "inputs": [
+  {
+   "seq": 1,
+   "tick": 0,
+   "kind": "play"
+  },
+  {
+   "seq": 2,
+   "tick": 705600000,
+   "kind": "go"
+  }
+ ],
+ "events": [
+  {
+   "type": "hold",
+   "cueId": "cue-hold-b",
+   "tick": 705600000,
+   "frame": 24,
+   "sample": 48000
+  },
+  {
+   "type": "cue",
+   "cueId": "cue-hold-b",
+   "tick": 705600000,
+   "frame": 24,
+   "sample": 48000
+  },
+  {
+   "type": "end",
+   "cueId": null,
+   "tick": 4233600000,
+   "frame": 144,
+   "sample": 288000
+  }
+ ],
+ "releaseTick": 705600000,
+ "checkpoints": [
+  {
+   "transitionFrame": 0,
+   "tick": 705600000,
+   "frame": 24,
+   "sample": 48000,
+   "light": 0,
+   "gain": 0
+  },
+  {
+   "transitionFrame": 1,
+   "tick": 735000000,
+   "frame": 25,
+   "sample": 50000,
+   "light": 0.020833333333333332,
+   "gain": 0.020833333333333332
+  },
+  {
+   "transitionFrame": 2,
+   "tick": 764400000,
+   "frame": 26,
+   "sample": 52000,
+   "light": 0.041666666666666664,
+   "gain": 0.041666666666666664
+  },
+  {
+   "transitionFrame": 3,
+   "tick": 793800000,
+   "frame": 27,
+   "sample": 54000,
+   "light": 0.0625,
+   "gain": 0.0625
+  },
+  {
+   "transitionFrame": 4,
+   "tick": 823200000,
+   "frame": 28,
+   "sample": 56000,
+   "light": 0.08333333333333333,
+   "gain": 0.08333333333333333
+  },
+  {
+   "transitionFrame": 5,
+   "tick": 852600000,
+   "frame": 29,
+   "sample": 58000,
+   "light": 0.10416666666666667,
+   "gain": 0.10416666666666667
+  },
+  {
+   "transitionFrame": 6,
+   "tick": 882000000,
+   "frame": 30,
+   "sample": 60000,
+   "light": 0.125,
+   "gain": 0.125
+  },
+  {
+   "transitionFrame": 7,
+   "tick": 911400000,
+   "frame": 31,
+   "sample": 62000,
+   "light": 0.14583333333333334,
+   "gain": 0.14583333333333334
+  },
+  {
+   "transitionFrame": 8,
+   "tick": 940800000,
+   "frame": 32,
+   "sample": 64000,
+   "light": 0.16666666666666666,
+   "gain": 0.16666666666666666
+  },
+  {
+   "transitionFrame": 9,
+   "tick": 970200000,
+   "frame": 33,
+   "sample": 66000,
+   "light": 0.1875,
+   "gain": 0.1875
+  },
+  {
+   "transitionFrame": 10,
+   "tick": 999600000,
+   "frame": 34,
+   "sample": 68000,
+   "light": 0.20833333333333334,
+   "gain": 0.20833333333333334
+  },
+  {
+   "transitionFrame": 11,
+   "tick": 1029000000,
+   "frame": 35,
+   "sample": 70000,
+   "light": 0.22916666666666666,
+   "gain": 0.22916666666666666
+  },
+  {
+   "transitionFrame": 12,
+   "tick": 1058400000,
+   "frame": 36,
+   "sample": 72000,
+   "light": 0.25,
+   "gain": 0.25
+  },
+  {
+   "transitionFrame": 13,
+   "tick": 1087800000,
+   "frame": 37,
+   "sample": 74000,
+   "light": 0.2708333333333333,
+   "gain": 0.2708333333333333
+  },
+  {
+   "transitionFrame": 14,
+   "tick": 1117200000,
+   "frame": 38,
+   "sample": 76000,
+   "light": 0.2916666666666667,
+   "gain": 0.2916666666666667
+  },
+  {
+   "transitionFrame": 15,
+   "tick": 1146600000,
+   "frame": 39,
+   "sample": 78000,
+   "light": 0.3125,
+   "gain": 0.3125
+  },
+  {
+   "transitionFrame": 16,
+   "tick": 1176000000,
+   "frame": 40,
+   "sample": 80000,
+   "light": 0.3333333333333333,
+   "gain": 0.3333333333333333
+  },
+  {
+   "transitionFrame": 17,
+   "tick": 1205400000,
+   "frame": 41,
+   "sample": 82000,
+   "light": 0.3541666666666667,
+   "gain": 0.3541666666666667
+  },
+  {
+   "transitionFrame": 18,
+   "tick": 1234800000,
+   "frame": 42,
+   "sample": 84000,
+   "light": 0.375,
+   "gain": 0.375
+  },
+  {
+   "transitionFrame": 19,
+   "tick": 1264200000,
+   "frame": 43,
+   "sample": 86000,
+   "light": 0.3958333333333333,
+   "gain": 0.3958333333333333
+  },
+  {
+   "transitionFrame": 20,
+   "tick": 1293600000,
+   "frame": 44,
+   "sample": 88000,
+   "light": 0.4166666666666667,
+   "gain": 0.4166666666666667
+  },
+  {
+   "transitionFrame": 21,
+   "tick": 1323000000,
+   "frame": 45,
+   "sample": 90000,
+   "light": 0.4375,
+   "gain": 0.4375
+  },
+  {
+   "transitionFrame": 22,
+   "tick": 1352400000,
+   "frame": 46,
+   "sample": 92000,
+   "light": 0.4583333333333333,
+   "gain": 0.4583333333333333
+  },
+  {
+   "transitionFrame": 23,
+   "tick": 1381800000,
+   "frame": 47,
+   "sample": 94000,
+   "light": 0.4791666666666667,
+   "gain": 0.4791666666666667
+  },
+  {
+   "transitionFrame": 24,
+   "tick": 1411200000,
+   "frame": 48,
+   "sample": 96000,
+   "light": 0.5,
+   "gain": 0.5
+  },
+  {
+   "transitionFrame": 25,
+   "tick": 1440600000,
+   "frame": 49,
+   "sample": 98000,
+   "light": 0.5208333333333334,
+   "gain": 0.5208333333333334
+  },
+  {
+   "transitionFrame": 26,
+   "tick": 1470000000,
+   "frame": 50,
+   "sample": 100000,
+   "light": 0.5416666666666666,
+   "gain": 0.5416666666666666
+  },
+  {
+   "transitionFrame": 27,
+   "tick": 1499400000,
+   "frame": 51,
+   "sample": 102000,
+   "light": 0.5625,
+   "gain": 0.5625
+  },
+  {
+   "transitionFrame": 28,
+   "tick": 1528800000,
+   "frame": 52,
+   "sample": 104000,
+   "light": 0.5833333333333334,
+   "gain": 0.5833333333333334
+  },
+  {
+   "transitionFrame": 29,
+   "tick": 1558200000,
+   "frame": 53,
+   "sample": 106000,
+   "light": 0.6041666666666666,
+   "gain": 0.6041666666666666
+  },
+  {
+   "transitionFrame": 30,
+   "tick": 1587600000,
+   "frame": 54,
+   "sample": 108000,
+   "light": 0.625,
+   "gain": 0.625
+  },
+  {
+   "transitionFrame": 31,
+   "tick": 1617000000,
+   "frame": 55,
+   "sample": 110000,
+   "light": 0.6458333333333334,
+   "gain": 0.6458333333333334
+  },
+  {
+   "transitionFrame": 32,
+   "tick": 1646400000,
+   "frame": 56,
+   "sample": 112000,
+   "light": 0.6666666666666666,
+   "gain": 0.6666666666666666
+  },
+  {
+   "transitionFrame": 33,
+   "tick": 1675800000,
+   "frame": 57,
+   "sample": 114000,
+   "light": 0.6875,
+   "gain": 0.6875
+  },
+  {
+   "transitionFrame": 34,
+   "tick": 1705200000,
+   "frame": 58,
+   "sample": 116000,
+   "light": 0.7083333333333334,
+   "gain": 0.7083333333333334
+  },
+  {
+   "transitionFrame": 35,
+   "tick": 1734600000,
+   "frame": 59,
+   "sample": 118000,
+   "light": 0.7291666666666666,
+   "gain": 0.7291666666666666
+  },
+  {
+   "transitionFrame": 36,
+   "tick": 1764000000,
+   "frame": 60,
+   "sample": 120000,
+   "light": 0.75,
+   "gain": 0.75
+  },
+  {
+   "transitionFrame": 37,
+   "tick": 1793400000,
+   "frame": 61,
+   "sample": 122000,
+   "light": 0.7708333333333334,
+   "gain": 0.7708333333333334
+  },
+  {
+   "transitionFrame": 38,
+   "tick": 1822800000,
+   "frame": 62,
+   "sample": 124000,
+   "light": 0.7916666666666666,
+   "gain": 0.7916666666666666
+  },
+  {
+   "transitionFrame": 39,
+   "tick": 1852200000,
+   "frame": 63,
+   "sample": 126000,
+   "light": 0.8125,
+   "gain": 0.8125
+  },
+  {
+   "transitionFrame": 40,
+   "tick": 1881600000,
+   "frame": 64,
+   "sample": 128000,
+   "light": 0.8333333333333334,
+   "gain": 0.8333333333333334
+  },
+  {
+   "transitionFrame": 41,
+   "tick": 1911000000,
+   "frame": 65,
+   "sample": 130000,
+   "light": 0.8541666666666666,
+   "gain": 0.8541666666666666
+  },
+  {
+   "transitionFrame": 42,
+   "tick": 1940400000,
+   "frame": 66,
+   "sample": 132000,
+   "light": 0.875,
+   "gain": 0.875
+  },
+  {
+   "transitionFrame": 43,
+   "tick": 1969800000,
+   "frame": 67,
+   "sample": 134000,
+   "light": 0.8958333333333334,
+   "gain": 0.8958333333333334
+  },
+  {
+   "transitionFrame": 44,
+   "tick": 1999200000,
+   "frame": 68,
+   "sample": 136000,
+   "light": 0.9166666666666666,
+   "gain": 0.9166666666666666
+  },
+  {
+   "transitionFrame": 45,
+   "tick": 2028600000,
+   "frame": 69,
+   "sample": 138000,
+   "light": 0.9375,
+   "gain": 0.9375
+  },
+  {
+   "transitionFrame": 46,
+   "tick": 2058000000,
+   "frame": 70,
+   "sample": 140000,
+   "light": 0.9583333333333334,
+   "gain": 0.9583333333333334
+  },
+  {
+   "transitionFrame": 47,
+   "tick": 2087400000,
+   "frame": 71,
+   "sample": 142000,
+   "light": 0.9791666666666666,
+   "gain": 0.9791666666666666
+  },
+  {
+   "transitionFrame": 48,
+   "tick": 2116800000,
+   "frame": 72,
+   "sample": 144000,
+   "light": 1,
+   "gain": 1
+  }
+ ],
+ "limits": [
+  "Engine fixture run in a test process: not a receiver, renderer, audio device or person.",
+  "Wall time, display rate and operator hold length are excluded by design.",
+  "The take digest awaits S05's frozen-take manifest (#374); scoreDigest identifies the score only.",
+  "trk-emitter-speaker-gain is a proposed ID for the emitter gain lane, open to S10 (#387)."
+ ]
+}
