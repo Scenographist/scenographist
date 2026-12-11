@@ -47,6 +47,13 @@ export interface TakeInstance {
 }
 export interface TakeCamera { id: string; revision: number; name: string; position_m: Xyz; target_m: Xyz; verticalFovDeg: number; near_m: number }
 export interface TakeLight { id: string; revision: number; kind: 'point'; position_m: Xyz; colorLinear: [number, number, number]; intensityCd: number }
+/**
+ * Score extension point (A1 reserves "optional score/stem references"; the
+ * score itself is T1's). Only what a shot reads: keyed linear tracks on
+ * instance positions and light intensity, and manual cue ticks that hold.
+ */
+export interface TakeTrack { id: string; target: { kind: 'instance' | 'light'; id: string }; param: 'position.x' | 'position.y' | 'position.z' | 'intensityCd'; curve: 'linear'; keys: { tick: number; value: number }[] }
+export interface TakeManualCue { id: string; tick: number }
 export interface TakeManifest {
   contract: typeof TAKE_ADAPTER;
   source: { projectId: string; sceneId: string; takeId: string; takeNumber: number; sceneRevision: number };
@@ -58,6 +65,8 @@ export interface TakeManifest {
   cameras: TakeCamera[];
   lights: TakeLight[];
   files: TakeFile[];
+  tracks?: TakeTrack[];
+  manualCues?: TakeManualCue[];
 }
 /** A mesh file: indexed triangles with per-vertex UVs, in the units it declares. */
 export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]; uvs: number[]; indices: number[] }
@@ -71,7 +80,7 @@ export class TakeError extends Error {
 const byId = <T extends { id: string }>(xs: T[]) => [...xs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 /** Unordered collections are sorted by identity before hashing, so equal takes have equal digests. */
 export function normalizeManifest(m: TakeManifest): TakeManifest {
-  return { ...m, meshes: byId(m.meshes), materials: byId(m.materials), instances: byId(m.instances), cameras: byId(m.cameras), lights: byId(m.lights), files: [...m.files].sort((a, b) => (a.path < b.path ? -1 : 1)) };
+  return { ...m, ...(m.tracks ? { tracks: byId(m.tracks) } : {}), ...(m.manualCues ? { manualCues: byId(m.manualCues) } : {}), meshes: byId(m.meshes), materials: byId(m.materials), instances: byId(m.instances), cameras: byId(m.cameras), lights: byId(m.lights), files: [...m.files].sort((a, b) => (a.path < b.path ? -1 : 1)) };
 }
 export const manifestDigest = (m: TakeManifest) => sha(canonicalJson(normalizeManifest(m)));
 
@@ -119,6 +128,11 @@ export function readTake(bundleBytes: Uint8Array, expectedDigest: string): Verif
     if (!meshIds.has(i.meshId)) throw new TakeError('missing', `Instance ${i.id} refers to mesh ${i.meshId}, which the take does not contain`, i.meshId);
     if (!matIds.has(i.materialId)) throw new TakeError('reference', `Instance ${i.id} refers to unknown material ${i.materialId}`, i.materialId);
     if (i.parentId !== null && !instIds.has(i.parentId)) throw new TakeError('reference', `Instance ${i.id} has unknown parent ${i.parentId}`, i.parentId);
+  }
+  for (const t of m.tracks ?? []) {
+    const known = t.target.kind === 'instance' ? instIds.has(t.target.id) : m.lights.some(l => l.id === t.target.id);
+    if (!known) throw new TakeError('reference', `Track ${t.id} targets unknown ${t.target.kind} ${t.target.id}`, t.target.id);
+    if (!t.keys.length || t.keys.some((k, i) => !Number.isSafeInteger(k.tick) || k.tick < 0 || (i > 0 && k.tick <= t.keys[i - 1].tick))) throw new TakeError('reference', `Track ${t.id} keys must have increasing whole ticks`, t.id);
   }
   return { manifest: m, digest, files, meshes, textures };
 }
