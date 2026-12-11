@@ -6,13 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentConfig } from './config';
 import { AGENT_VERSION } from './config';
-import type { Capabilities, GpuInfo, Probed } from './protocol';
+import type { BackendInfo, Capabilities, GpuInfo, Probed } from './protocol';
 import { AGENT_ROOT, RECIPES, type RecipeEntry } from './recipes';
 
 export interface Probes {
   gpus(): Promise<Probed<GpuInfo[]>>;
   runtimes(): Promise<Probed<{ name: string; version: string }[]>>;
   digest(): Promise<Probed<string>>;
+  /** Optional: probe and self-check the render backend. Absent on hosts without one. */
+  backend?(): Promise<Probed<BackendInfo>>;
 }
 
 const MIB = 1024 * 1024;
@@ -62,8 +64,8 @@ export const defaultProbes: Probes = {
   digest: () => installedDigest(),
 };
 
-export async function probeCapabilities(config: Pick<AgentConfig, 'mode' | 'slots'>, probes: Probes = defaultProbes, recipes: readonly RecipeEntry[] = RECIPES): Promise<Capabilities> {
-  const [gpus, runtimes, runtimeDigest] = await Promise.all([probes.gpus(), probes.runtimes(), probes.digest()]);
+export async function probeCapabilities(config: Pick<AgentConfig, 'mode' | 'slots'> & Partial<Pick<AgentConfig, 'host'>>, probes: Probes = defaultProbes, recipes: readonly RecipeEntry[] = RECIPES): Promise<Capabilities> {
+  const [gpus, runtimes, runtimeDigest, backend] = await Promise.all([probes.gpus(), probes.runtimes(), probes.digest(), probes.backend?.()]);
   const slots = Array.from({ length: config.slots }, (_, slot) => {
     if (gpus.state === 'unavailable') return { slot, gpuIndex: null, memory: { state: 'unavailable' as const, reason: `No GPU data: ${gpus.reason}` } };
     const gpuIndex = slot % gpus.value.length, bytes = gpus.value[gpuIndex].memoryBytes;
@@ -76,5 +78,7 @@ export async function probeCapabilities(config: Pick<AgentConfig, 'mode' | 'slot
     os: { platform: os.platform(), release: os.release(), arch: os.arch() },
     gpus, slots, runtimes, runtimeDigest,
     recipes: recipes.map(r => ({ id: r.id, version: r.version, runtime: r.runtime })),
+    ...(config.host ? { host: { class: config.host.class, displayName: config.host.displayName, region: config.host.region, expiresAt: config.host.expiresAt, image: { ...config.host.image } } } : {}),
+    ...(backend ? { backend } : {}),
   };
 }

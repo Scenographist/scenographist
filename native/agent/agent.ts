@@ -6,7 +6,7 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
-import { AGENT_VERSION, type AgentConfig } from './config';
+import { AGENT_VERSION, claimableMs, type AgentConfig } from './config';
 import { attemptDir, runAttempt, sendFinal } from './execute';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
@@ -24,6 +24,14 @@ export interface AgentOptions {
   renewEveryMs?: number;
   /** Base delay for retrying transient transfer and completion failures. */
   retryMs?: number;
+  /** Clock for host-lifetime decisions (tests inject a fake one). */
+  now?: () => number;
+  /**
+   * Readiness gate run on the probed capabilities before enrollment and before
+   * claiming (#415: image, driver and backend self-check). Not ready: the agent
+   * neither enrolls nor claims.
+   */
+  readiness?: (capabilities: Capabilities) => { ready: true } | { ready: false; reasons: string[] };
 }
 
 export const abortableSleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
@@ -50,10 +58,17 @@ export class Agent {
   constructor(private readonly o: AgentOptions) {}
 
   secrets = () => (this.identity ? [this.identity.credential] : []);
+  private now = () => (this.o.now ?? Date.now)();
 
   async start(enrollmentCode?: string) {
     const { config, control } = this.o;
     this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, this.o.registry ?? RECIPES);
+    if (claimableMs(config, this.now()) <= 0) throw new ProtocolError('rejected', 'Host lifetime has ended: not enrolling or claiming');
+    const ready = this.o.readiness?.(this.capabilities);
+    if (ready && !ready.ready) {
+      this.o.log('error', 'node not ready; not enrolling or claiming', { reasons: ready.reasons });
+      throw new ProtocolError('rejected', `Node not ready: ${ready.reasons.join('; ')}`);
+    }
     this.identity = await readIdentity(config.identityFile);
     if (this.identity && (this.identity.environment !== config.environment || this.identity.pool !== config.pool)) {
       // An identity is bound to one environment and pool; a config change never reuses it.
@@ -123,6 +138,13 @@ export class Agent {
     return this.writes;
   }
 
+  /** Stop claiming but let running attempts finish (host draining before its provider-side expiry). */
+  private drain(reason: string) {
+    this.stopped = reason;
+    this.o.log('warn', 'agent draining', { reason });
+    this.stop.abort();
+  }
+
   cancel(jobId: string) { this.running.get(jobId)?.abort(); }
   shutdown() { this.stop.abort(); for (const c of Array.from(this.running.values())) c.abort(); }
 
@@ -158,6 +180,7 @@ export class Agent {
     let delay = 0, claims = 0;
     while (!this.stop.signal.aborted && claims < maxClaims) {
       if (inflight.size >= this.o.config.slots) { await Promise.race(inflight); continue; }
+      if (claimableMs(this.o.config, this.now()) <= 0) { this.drain('host lifetime reached its drain point'); break; }
       let assignment: Assignment | null = null;
       try { assignment = await this.o.control.claim(this.identity!, this.capabilities!); claims += 1; }
       catch (e) {
@@ -173,6 +196,15 @@ export class Agent {
         continue;
       }
       delay = 0;
+      const remaining = claimableMs(this.o.config, this.now());
+      if (assignment.limits.wallClockMs > remaining) {
+        // Would outlive the VM: refuse now so the scheduler can place it elsewhere, instead of losing it at teardown.
+        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
+        this.o.log('warn', 'assignment refused: would outlive host', { jobId: assignment.jobId, attemptId: assignment.attemptId });
+        const sent = await sendFinal(refused, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
+        if (sent) this.results.push(sent);
+        continue;
+      }
       const task = this.runOne(assignment).catch(e => this.o.log('error', 'attempt crashed', { error: (e as Error).message }));
       inflight.add(task); task.finally(() => inflight.delete(task));
     }
