@@ -33,13 +33,44 @@ export async function candidateId(ops: SceneOp[]) {
   return `cand-${(await sha256Hex(canonical(ops.map((o) => operationSchema.parse(o))))).slice(0, 16)}`;
 }
 
+/** Where a candidate came from. Kept through ranking, preview and correction. */
+export interface CandidateSource {
+  kind: "rules" | "ranker" | "geometry" | "designer";
+  ref: string;
+  correctedFrom?: string;
+}
 export interface Candidate {
   id: string;
   ops: SceneOp[];
+  source?: CandidateSource | null;
 }
 export interface Scored extends Candidate {
   score: number;
   hardFailures: number;
+  /** Other inputs that normalized to the same operations, folded into this one. */
+  duplicates?: number;
+}
+
+/** The object an operation targets, if any. */
+export function opTarget(op: SceneOp): string | null {
+  if (op.type === "add") return op.object.id;
+  return "id" in op ? (op as { id: string }).id : null;
+}
+/**
+ * Normalize operations: parse each (fixing key order and defaults) and drop
+ * an operation identical to the last one that touched the same object, since
+ * repeating it changes nothing. Any other repetition is kept as written.
+ */
+export function normalizeOps(ops: SceneOp[]): SceneOp[] {
+  const out: SceneOp[] = [], last = new Map<string, string>();
+  for (const raw of ops) {
+    const op = operationSchema.parse(raw);
+    const target = opTarget(op), key = canonical(op);
+    if (target !== null && last.get(target) === key) continue;
+    if (target !== null) last.set(target, key);
+    out.push(op);
+  }
+  return out;
 }
 /** Highest score first; then fewer hard failures; then candidate id. Total and deterministic. */
 export function rankOrder(a: Scored, b: Scored) {
@@ -94,13 +125,31 @@ export function referenceScore(f: Features) {
   return -10 * f.constraintFailures - 2 * f.failureDelta - 0.5 * f.opCount - 0.1 * f.moved;
 }
 
-export async function rank(input: FeatureInput, candidates: SceneOp[][], score = referenceScore): Promise<Scored[]> {
-  const scored: Scored[] = [];
-  for (const ops of candidates) {
+/**
+ * Score and order candidates. Each is plain operations or operations with a
+ * source; inputs that normalize to the same operations count once (the first
+ * one's source is kept, and `duplicates` says how many were folded in).
+ */
+export async function rank(
+  input: FeatureInput,
+  candidates: (SceneOp[] | { ops: SceneOp[]; source: CandidateSource | null })[],
+  score = referenceScore,
+): Promise<Scored[]> {
+  const byId = new Map<string, Scored>();
+  for (const c of candidates) {
+    const raw = Array.isArray(c) ? c : c.ops, source = Array.isArray(c) ? null : c.source;
+    const normal = normalizeOps(raw);
+    const ops = canonical(normal) === canonical(raw) ? raw : normal;
+    const id = await candidateId(normal);
+    const seen = byId.get(id);
+    if (seen) {
+      seen.duplicates = (seen.duplicates ?? 0) + 1;
+      continue;
+    }
     const f = features(input, ops);
-    scored.push({ id: await candidateId(ops), ops, score: score(f), hardFailures: f.violations + f.constraintFailures });
+    byId.set(id, { id, ops, source, score: score(f), hardFailures: f.violations + f.constraintFailures });
   }
-  return scored.sort(rankOrder);
+  return Array.from(byId.values()).sort(rankOrder);
 }
 
 // ----------------------------------------------------------------- acoustics

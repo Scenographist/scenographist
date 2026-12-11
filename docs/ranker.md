@@ -23,6 +23,25 @@ The ranker orders candidate edits for a recipe. Each candidate is a list of nati
 | Before preview | `checkCandidate`, `previewable` | Checks the base revision, missing objects and parents, and dimensions in (0, 10000] m. Then `applyOps` and `validateScene` cover bounds, cycles and locks. |
 | Diff, cancel, undo | `proposalDiff`, `decide`, `inverseOps` | The diff is read-only. Cancel returns the same scene. Accept advances one revision and returns the exact inverse ops. |
 | Fallback | `chooseRanker` | Uses the newest accepted version whose artifact still matches; otherwise manual mode. |
+| Normalization | `normalizeOps`, `rank` | Each op is parsed, and an op identical to the last one on the same object is dropped. Inputs that normalize to the same ops are one candidate with one ID, and `duplicates` counts the inputs folded into it. |
+| Conflicts | `opConflicts`, `checkCandidate` | Flagged before anything is applied: the same property given two values, an object added twice, or an op on an object the candidate removed. These are `invalid-operation`. |
+| Target identity | `targetsOf`, `targetFingerprint` | A candidate can pin the objects it targets. If a pinned object was replaced or changed, the candidate is stale even at the same revision. The fingerprint is FNV-1a and is not cryptographic. |
+| Preview gate | `previewPlan` | A candidate using an unsupported op (such as `remove` or `set locked`) goes to `manual` and is never previewed. A candidate that fails native validation or any hard constraint goes to `refused`, however well it scored. |
+| Source | `CandidateSource` | `rules`, `ranker`, `geometry` or `designer`, with a reference. It is kept through ranking, the preview gate and correction. |
+| Review flags | `reviewFlags` | A candidate needs review if it touches an unmeasured dimension, or a `min-clearance` whose required gap is unknown. |
+| Approval | `acceptProposal` | Nothing is accepted without a completed assessment that covers every review flag. Otherwise the scene is returned unchanged. |
+| Correction | `correctCandidate` | A designer's correction becomes a new candidate. Its source is `designer` with `correctedFrom`, and it records how many ops changed. The original is untouched. |
+
+Dec 12 tests:
+
+- **`worker/test/ranker-acceptance.test.ts`** covers items 52–66.
+- **`worker/test/ranker-continuity.test.ts`** covers items 67–69:
+  - It applies a ranked, previewed and assessed edit through `POST /api/scenes/:id/ops`.
+  - A retried lost acknowledgement gets 409 and is not applied twice.
+  - It undoes the edit through the same route, and unrelated objects stay identical.
+  - A take frozen before the edit excludes it.
+
+On the second baseline: #150 and the #372 draft (Dec 12) withdraw hosted inference, so the pinned Workers AI baseline cannot be recorded. `compareToBaselines` therefore stays `blocked`. Choosing a replacement second baseline, such as the TS geometry baseline used in #438, is the owner's decision.
 
 **Open:**
 

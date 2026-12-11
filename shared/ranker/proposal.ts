@@ -15,7 +15,9 @@ import {
   type SceneOp,
   type SceneViolation,
 } from "../scene";
-import { VOCABULARY_VERSION, type Scored } from "./spec";
+import { canonical } from "../corpus/corpus";
+import { constraintFailures, type Constraint, type Example, type Recipe } from "../corpus/example";
+import { candidateId, normalizeOps, opTarget, SUPPORTED_OPS, VOCABULARY_VERSION, type CandidateSource, type Scored } from "./spec";
 
 // ------------------------------------------------------------ artifact manifest
 
@@ -63,10 +65,20 @@ const MAX_DIMENSION = 10000;
  * every referenced object, dimension limits, then applyOps and validateScene
  * (bounds, topology, locks). Never mutates the scene.
  */
-export function checkCandidate(scene: Scene, candidate: { id: string; ops: SceneOp[]; baseRevision: number }): CandidateCheck {
+export function checkCandidate(
+  scene: Scene,
+  candidate: { id: string; ops: SceneOp[]; baseRevision: number; targets?: Record<string, string> },
+): CandidateCheck {
   const problems: SceneViolation[] = [];
   if (candidate.baseRevision !== scene.revision)
     problems.push({ code: "invalid-reference", message: `Proposed against revision ${candidate.baseRevision}; the scene is at ${scene.revision}` });
+  for (const c of opConflicts(candidate.ops)) problems.push({ code: "invalid-operation", message: c.message, objectIds: [c.id] });
+  const byId = new Map(scene.objects.map((o) => [o.id, o]));
+  for (const [id, print] of Object.entries(candidate.targets ?? {})) {
+    const now = byId.get(id);
+    if (now && targetFingerprint(now) !== print)
+      problems.push({ code: "invalid-reference", message: `${id} was replaced or changed after the proposal was made`, objectIds: [id] });
+  }
   const ids = new Set(scene.objects.map((o) => o.id));
   for (const raw of candidate.ops) {
     const op = operationSchema.safeParse(raw);
@@ -94,6 +106,136 @@ export function checkCandidate(scene: Scene, candidate: { id: string; ops: Scene
 /** Keep only candidates that pass, in rank order. */
 export function previewable(scene: Scene, ranked: Scored[], baseRevision: number) {
   return ranked.map((c) => ({ candidate: c, check: checkCandidate(scene, { ...c, baseRevision }) })).filter((x) => x.check.ok);
+}
+
+// -------------------------------------------------- conflicts and target identity
+
+const SETTERS = new Set(["move", "resize", "rotate", "rename", "reparent", "set material", "set notes", "set role", "set status", "set locked", "set visible", "set params"]);
+/**
+ * Operations in one candidate that cannot all hold: the same property set to
+ * two different values, an object added twice, or an operation on an object
+ * the candidate already removed. Found before anything is applied.
+ */
+export function opConflicts(ops: SceneOp[]): { id: string; message: string }[] {
+  const out: { id: string; message: string }[] = [];
+  const set = new Map<string, string>(), removed = new Set<string>(), added = new Set<string>();
+  for (const raw of ops) {
+    const parsed = operationSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const op = parsed.data, id = opTarget(op);
+    if (id === null) continue;
+    if (removed.has(id) && op.type !== "add") out.push({ id, message: `${op.type} on ${id} after the candidate removes it` });
+    if (op.type === "remove") removed.add(id);
+    if (op.type === "add") {
+      if (added.has(id)) out.push({ id, message: `${id} is added twice` });
+      added.add(id);
+      removed.delete(id);
+    }
+    if (SETTERS.has(op.type)) {
+      const k = `${op.type}:${id}`, v = canonical(op), prev = set.get(k);
+      if (prev !== undefined && prev !== v) out.push({ id, message: `${op.type} on ${id} is given two different values` });
+      set.set(k, v);
+    }
+  }
+  return out;
+}
+
+/** FNV-1a over the object's canonical fields (not cryptographic): detects a replaced or changed target. */
+export function targetFingerprint(o: SceneObject) {
+  const { provenance: _p, ...fields } = o;
+  let h = 0x811c9dc5;
+  for (const ch of canonical(fields)) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+/** Fingerprints of every object a candidate targets, taken when it is proposed. */
+export function targetsOf(scene: Scene, ops: SceneOp[]) {
+  const byId = new Map(scene.objects.map((o) => [o.id, o]));
+  return Object.fromEntries(
+    Array.from(new Set(ops.map(opTarget).filter((id): id is string => !!id && byId.has(id)))).map((id) => [id, targetFingerprint(byId.get(id)!)]),
+  );
+}
+
+// ---------------------------------------------------------- preview gate
+
+/**
+ * Sort ranked candidates into what may be previewed and what may not:
+ * - manual: uses an operation the ranker does not support (topology and the
+ *   like stay a designer decision, never previewed as a suggestion);
+ * - refused: fails native validation or any hard constraint, however well it
+ *   scored.
+ * Order among previewable candidates is the rank order.
+ */
+export function previewPlan(scene: Scene, ranked: Scored[], baseRevision: number, constraints: Constraint[]) {
+  const previewable: { candidate: Scored; check: CandidateCheck }[] = [];
+  const refused: { id: string; source: CandidateSource | null; reasons: string[] }[] = [];
+  const manual: { id: string; source: CandidateSource | null; reasons: string[] }[] = [];
+  for (const c of ranked) {
+    const unsupported = c.ops.filter((o) => !(SUPPORTED_OPS as readonly string[]).includes(o.type)).map((o) => o.type);
+    if (unsupported.length) {
+      manual.push({ id: c.id, source: c.source ?? null, reasons: Array.from(new Set(unsupported)).map((t) => `${t} is a manual decision`) });
+      continue;
+    }
+    const check = checkCandidate(scene, { ...c, baseRevision });
+    const reasons = check.problems.map((p) => p.message);
+    if (check.ok) reasons.push(...constraintFailures(applyOps(scene, c.ops) as unknown as Recipe, constraints).map((f) => f.message));
+    if (reasons.length) refused.push({ id: c.id, source: c.source ?? null, reasons });
+    else previewable.push({ candidate: c, check });
+  }
+  return { previewable, refused, manual };
+}
+
+// -------------------------------------------------------- review and approval
+
+/**
+ * Reasons a candidate needs a person's assessment before it can be accepted:
+ * it changes an object with an unmeasured dimension, or one bound by a
+ * requirement nobody has set yet.
+ */
+export function reviewFlags(example: Pick<Example, "measurements" | "constraints">, ops: SceneOp[]): string[] {
+  const touched = new Set(ops.map(opTarget).filter((id): id is string => !!id));
+  const flags: string[] = [];
+  for (const m of example.measurements)
+    if (m.value === null && touched.has(m.target)) flags.push(`${m.target} ${m.axis} is unmeasured`);
+  for (const c of example.constraints)
+    if (c.kind === "min-clearance" && c.metres === null && c.between.some((id) => touched.has(id)))
+      flags.push(`required clearance between ${c.between[0]} and ${c.between[1]} is unknown`);
+  return flags;
+}
+
+export interface Assessment {
+  status: "completed" | "pending";
+  by: string;
+  /** The review flags the assessor looked at. */
+  reviewed: string[];
+}
+/**
+ * Accept a previewed candidate. Nothing is approved by default: without a
+ * completed assessment that covers every review flag the scene is returned
+ * unchanged with the reason.
+ */
+export function acceptProposal(scene: Scene, candidate: { ops: SceneOp[]; flags: string[] }, assessment: Assessment | null) {
+  const missing = !assessment ? ["no assessment"] : assessment.status !== "completed" ? ["assessment is not completed"] : candidate.flags.filter((f) => !assessment.reviewed.includes(f)).map((f) => `not assessed: ${f}`);
+  if (missing.length) return { accepted: false as const, scene, undo: null, reasons: missing };
+  return { accepted: true as const, ...decide(scene, candidate.ops, "accept"), reasons: [] as string[] };
+}
+
+/**
+ * A designer's correction of a previewed candidate becomes a new candidate
+ * with its own id. The original is untouched and named in the source, and
+ * the number of changed operations is recorded as correction effort.
+ */
+export async function correctCandidate(original: Scored, corrected: SceneOp[]) {
+  const ops = normalizeOps(corrected), before = normalizeOps(original.ops);
+  const changed = Math.max(ops.length, before.length) - ops.filter((o, i) => before[i] && canonical(before[i]) === canonical(o)).length;
+  return {
+    id: await candidateId(ops),
+    ops,
+    source: { kind: "designer" as const, ref: original.source?.ref ?? original.id, correctedFrom: original.id },
+    correction: { changedOps: changed, originalOps: before.length },
+  };
 }
 
 // ------------------------------------------------------------------ diff / undo
