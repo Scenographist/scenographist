@@ -1,0 +1,82 @@
+/**
+ * Local frame sequence (#392): stable frame files, a journal of accepted
+ * frames, recovery that reruns only missing or damaged frames, and the
+ * ordered sequence manifest. Frames are written to `<file>.partial` and
+ * renamed; a frame counts only once the journal records its digest.
+ */
+import { createHash } from 'node:crypto';
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { canonicalJson } from './canonical';
+import { renderFrame, type FrameMeta } from './frame';
+import { planDigest, ShotError, type ShotPlan } from './shot';
+import type { VerifiedTake } from './take-manifest';
+
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+export interface JournalEntry { index: number; file: string; bytes: number; sha256: string; engineDigest: string; planDigest: string }
+export interface SequenceRun { rendered: number[]; kept: number[]; repaired: number[]; interrupted: number[]; frames: FrameMeta[] }
+
+async function readJournal(file: string): Promise<JournalEntry[]> {
+  try { return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(l => JSON.parse(l) as JournalEntry); } catch { return []; }
+}
+
+/**
+ * Renders frames first..last into `dir/frames`, resuming from `dir/journal.jsonl`.
+ * `interrupt` is a fault hook for tests: called before a frame is committed; returning
+ * 'truncate' leaves half the bytes at the final path with no journal entry, as a frame
+ * worker that died mid-write would, while the other frames carry on.
+ */
+export async function renderSequence(dir: string, take: VerifiedTake, plan: ShotPlan, engineDigest: string, o: { interrupt?: (index: number) => 'truncate' | undefined } = {}): Promise<SequenceRun> {
+  const frames = path.join(dir, 'frames'), journalFile = path.join(dir, 'journal.jsonl'), pd = planDigest(plan);
+  await mkdir(frames, { recursive: true, mode: 0o700 });
+  for (const f of await readdir(frames)) if (f.endsWith('.partial')) await rm(path.join(frames, f));
+  const journal = await readJournal(journalFile);
+  const foreign = journal.find(j => j.planDigest !== pd || j.engineDigest !== engineDigest);
+  if (foreign) throw new ShotError(`Sequence holds frame ${foreign.index} from ${foreign.engineDigest !== engineDigest ? `renderer ${foreign.engineDigest.slice(0, 12)}` : `plan ${foreign.planDigest.slice(0, 12)}`}; refusing to mix it with ${engineDigest.slice(0, 12)}`);
+  const run: SequenceRun = { rendered: [], kept: [], repaired: [], interrupted: [], frames: [] };
+  const latest = new Map(journal.map(j => [j.index, j]));
+  for (let i = plan.frames.first; i <= plan.frames.last; i++) {
+    const entry = latest.get(i), metaFile = path.join(frames, `${path.basename(frameFileOf(plan, i), '.exr')}.json`);
+    if (entry) {
+      const bytes = await readFile(path.join(frames, entry.file)).catch(() => null);
+      if (bytes && bytes.length === entry.bytes && sha(bytes) === entry.sha256) { run.kept.push(i); run.frames.push(JSON.parse(await readFile(metaFile, 'utf8'))); continue; }
+    }
+    const damaged = await readFile(path.join(frames, frameFileOf(plan, i))).then(() => true, () => false);
+    const { exr, meta } = renderFrame(take, plan, i, engineDigest);
+    const target = path.join(frames, meta.file);
+    if (o.interrupt?.(i) === 'truncate') { await writeFile(target, exr.subarray(0, exr.length >> 1)); run.interrupted.push(i); continue; }
+    await writeFile(`${target}.partial`, exr, { mode: 0o600 });
+    await rename(`${target}.partial`, target);
+    await writeFile(metaFile, JSON.stringify(meta, null, 2), { mode: 0o600 });
+    await appendFile(journalFile, `${JSON.stringify({ index: i, file: meta.file, bytes: exr.length, sha256: meta.output.sha256, engineDigest, planDigest: pd } satisfies JournalEntry)}\n`);
+    (damaged || entry ? run.repaired : run.rendered).push(i);
+    run.frames.push(meta);
+  }
+  return run;
+}
+const frameFileOf = (plan: ShotPlan, i: number) => `${plan.shotId}.${String(i).padStart(5, '0')}.exr`;
+
+export interface SequenceManifest {
+  recipe: ShotPlan['recipe']; shotId: string; planDigest: string;
+  take: { takeId: string; takeDigest: string }; camera: { id: string; revision: number };
+  rate: ShotPlan['rate']; frames: { first: number; last: number; count: number }; durationSeconds: string;
+  renderer: FrameMeta['renderer']; evidence: 'cpu-fixture';
+  sequence: { index: number; frameId: string; file: string; outputTick: number; projectTicks: number[]; timeSeconds: string; bytes: number; sha256: string }[];
+  review: { file: string; mediaType: 'video/mp4'; codec: string; silent: true; bytes: number; sha256: string } | null;
+}
+
+/** Ordered manifest; refuses gaps, duplicates, other plans, other takes and mixed renderer builds. */
+export function sequenceManifest(plan: ShotPlan, frames: FrameMeta[], review: SequenceManifest['review'] = null): SequenceManifest {
+  const pd = planDigest(plan), sorted = [...frames].sort((a, b) => a.index - b.index), count = plan.frames.last - plan.frames.first + 1;
+  if (sorted.length !== count || sorted.some((f, k) => f.index !== plan.frames.first + k)) throw new ShotError(`Sequence needs frames ${plan.frames.first}–${plan.frames.last} exactly once`);
+  const renderers = new Set(sorted.map(f => canonicalJson(f.renderer)));
+  if (renderers.size !== 1) throw new ShotError(`Sequence mixes ${renderers.size} renderer builds`);
+  if (sorted.some(f => f.planDigest !== pd || f.take.takeDigest !== plan.take.takeDigest)) throw new ShotError('A frame belongs to a different plan or take');
+  return {
+    recipe: plan.recipe, shotId: plan.shotId, planDigest: pd, take: { takeId: plan.take.takeId, takeDigest: plan.take.takeDigest }, camera: plan.camera,
+    rate: plan.rate, frames: { ...plan.frames, count }, durationSeconds: `${count * plan.rate.den}/${plan.rate.num}`, renderer: sorted[0].renderer, evidence: 'cpu-fixture',
+    sequence: sorted.map(f => ({ index: f.index, frameId: f.frameId, file: f.file, outputTick: f.outputTick, projectTicks: f.projectTicks, timeSeconds: f.timeSeconds, bytes: f.output.bytes, sha256: f.output.sha256 })),
+    review,
+  };
+}
+export const manifestDigestOf = (m: SequenceManifest) => sha(Buffer.from(canonicalJson(m)));
