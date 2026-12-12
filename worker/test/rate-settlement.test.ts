@@ -38,6 +38,7 @@ describe("preauthorization (#361)", () => {
   it("carries the quote's rate version, models and cap", () => {
     expect(auth()).toEqual({
       ...ids(1), rateVersion: CF.version, models: [MISTRAL], quotedRetailUsd: "0.000838", capRetailUsd: "0.000838", estimate: false,
+      scope: [`${MISTRAL} input-token`, `${MISTRAL} output-token`],
     });
   });
 

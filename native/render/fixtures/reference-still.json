@@ -1,0 +1,28 @@
+{
+  "$comment": "#391 pinned CPU reference: take A fixture (native/render/testing/fixture.ts), camera cam-1 revision 3, seed 7, engine digest string \"pinned-reference\". Produced on Node 22.23.5 / linux x64 on 2026-12-11. A renderer change that moves these digests must update this file deliberately.",
+  "engineDigest": "pinned-reference",
+  "seed": 7,
+  "takeDigest": "443d7966f6cc5cc4f21ba7d8004dd7fed368b954bbe8d4f968829cc7e4daa4fb",
+  "preview": {
+    "sha256": "fd596e88f5f2928eae00f635c3189b23b76aee321eb59143586f4d634a3fe02b",
+    "bytes": 10376,
+    "width": 320,
+    "height": 180,
+    "samples": 4,
+    "camera": {
+      "id": "cam-1",
+      "revision": 3
+    }
+  },
+  "final": {
+    "sha256": "5e9d9a68f874736afa7001bd147da3fc929fe5512ca0c2f11cff3d8ad5787be1",
+    "bytes": 44033,
+    "width": 1280,
+    "height": 720,
+    "samples": 16,
+    "camera": {
+      "id": "cam-1",
+      "revision": 3
+    }
+  }
+}
