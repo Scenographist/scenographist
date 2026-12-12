@@ -429,3 +429,61 @@ test('Back closes an open field sheet and stays in Studio; after any other close
     expect((await f.read()).objects).toEqual(f.scene.objects);
   } finally { await context.close(); }
 });
+
+test('short portrait keeps the bottom bar, selection names its generation state, and Share keeps focus and its input in view', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const context = await browser.newContext({ viewport: { width: 390, height: 460 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();const f = await fixture(context);
+    // Browser chrome can leave a portrait phone under 500px tall: only landscape gets the side rail.
+    let jobs: Record<string, unknown>[] = [{ id: 'j1', kind: 'object', status: 'running', objectId: 'Screen', progress: 40, supersededBy: null, assetKey: null, error: null }];
+    await page.route(/\/dress\/jobs$/, route => route.fulfill({ json: { jobs } }));
+    await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+    const canvas = (await page.getByTestId('field-viewport').boundingBox())!, bar = (await actions(page).boundingBox())!;
+    expect(canvas.width).toBe(390);expect(bar.y).toBeGreaterThanOrEqual(canvas.y + canvas.height - 1);
+    // The selection line, not only the chooser, says the object is generating, then that it failed.
+    await action(page, 'Select').tap();await page.getByRole('dialog').getByRole('button', { name: 'Screen · generating 40%' }).tap();
+    await expect(page.getByTestId('field-selection')).toContainText('generating');
+    jobs = [{ ...jobs[0], status: 'failed', error: 'provider down' }];
+    await expect(page.getByTestId('field-selection')).toContainText('generation failed', { timeout: 10_000 });
+    // Comment: a shrinking visible height keeps the focused input in view; a refused link
+    // keeps focus in the sheet through Creating… and Retry, and sends one request per attempt.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await action(page, 'Comment').tap();const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
+    const create = sheet.getByTestId('share-create');await expect(create).toBeEnabled();
+    const password = sheet.getByLabel(/password/i).first();await password.focus();
+    await page.setViewportSize({ width: 320, height: 380 });
+    await expect.poll(async () => { const b = (await password.boundingBox())!;return b.y >= 0 && b.y + b.height <= 380; }).toBe(true);
+    await password.fill('');await page.setViewportSize({ width: 320, height: 568 });
+    let posts = 0;let release!: () => void;const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/review-links$/, async route => { if (route.request().method() !== 'POST') return route.continue();posts++;await held;await route.fulfill({ status: 500, json: { message: 'Review links unavailable' } }); });
+    await create.tap();await expect(create).toHaveText('Creating link…');await expect(create).toBeFocused();
+    await create.tap({ force: true });await create.press('Enter');release();
+    await expect(sheet.getByRole('alert')).toContainText('Review links unavailable');await expect(create).toHaveText('Retry');
+    await expect(create).toBeFocused();await expect(create).toBeEnabled();expect(posts).toBe(1);
+    expect((await f.read()).objects).toEqual(f.scene.objects);
+  } finally { await context.close(); }
+});
+
+test('a stale sheet entry reached by Forward or left by a reload is skipped, so one Back still leaves Studio', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  // Plain-http LAN origins (device fallback) have no crypto.randomUUID.
+  await context.addInitScript(() => { Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true }); });
+  try {
+    const page = await context.newPage();const f = await fixture(context, false);
+    const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
+    const studio = `/studio/${f.scene.id}?field=1`;
+    const fresh = async () => { await page.goto(`/projects/${project}`);await page.goto(studio);await expect(page.getByTestId('studio-field-mode')).toBeVisible(); };
+    const path = () => { const u = new URL(page.url());return u.pathname + u.search; };
+    // Forward onto a dismissed sheet's entry, or a reload with a sheet open, leaves a stale
+    // entry above Studio: it is skipped, so one Back still leaves.
+    await fresh();await action(page, 'More').tap();await expect(page.getByRole('dialog', { name: 'More tools' })).toBeVisible();
+    await page.goBack();await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.goForward();await expect.poll(path).toBe(studio);await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
+    await fresh();await action(page, 'More').tap();await expect(page.getByRole('dialog', { name: 'More tools' })).toBeVisible();
+    await page.reload();await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
+  } finally { await context.close(); }
+});

@@ -1,0 +1,94 @@
+{
+  "schema": "scenographist.corpus-evaluation/v1",
+  "fixtureOnly": true,
+  "summaries": [
+    {
+      "runner": "authored-rules/1",
+      "evidence": [
+        "authored-rules"
+      ],
+      "briefs": 3,
+      "scored": 3,
+      "missing": 0,
+      "coverage": 1,
+      "hardFailures": {
+        "min-clearance": 1
+      },
+      "editSurvival": 1,
+      "meanCueResidualSeconds": 0,
+      "costUsd": 0,
+      "latencyMs": "unknown",
+      "byDomain": {
+        "venue": {
+          "scored": 1,
+          "coverage": 1
+        },
+        "game": {
+          "scored": 1,
+          "coverage": 1
+        },
+        "film": {
+          "scored": 1,
+          "coverage": 1
+        }
+      }
+    },
+    {
+      "runner": "recorded:unpinned@none",
+      "evidence": [],
+      "briefs": 3,
+      "scored": 0,
+      "missing": 3,
+      "coverage": null,
+      "hardFailures": {},
+      "editSurvival": null,
+      "meanCueResidualSeconds": null,
+      "costUsd": "unknown",
+      "latencyMs": "unknown",
+      "byDomain": {
+        "venue": {
+          "scored": 0,
+          "coverage": null
+        },
+        "game": {
+          "scored": 0,
+          "coverage": null
+        },
+        "film": {
+          "scored": 0,
+          "coverage": null
+        }
+      }
+    }
+  ],
+  "failureExamples": [
+    {
+      "runner": "authored-rules/1",
+      "briefId": "heldout-venue-black-box",
+      "domain": "venue",
+      "kind": "min-clearance",
+      "message": "rule-0 and rule-1 are 0.00 m apart; 1 m needed"
+    },
+    {
+      "runner": "recorded:unpinned@none",
+      "briefId": "heldout-venue-black-box",
+      "domain": "venue",
+      "kind": "missing",
+      "message": "no recorded response for this brief"
+    },
+    {
+      "runner": "recorded:unpinned@none",
+      "briefId": "heldout-game-corridor",
+      "domain": "game",
+      "kind": "missing",
+      "message": "no recorded response for this brief"
+    },
+    {
+      "runner": "recorded:unpinned@none",
+      "briefId": "heldout-film-kitchen",
+      "domain": "film",
+      "kind": "missing",
+      "message": "no recorded response for this brief"
+    }
+  ]
+}

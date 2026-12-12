@@ -30,7 +30,7 @@ import {
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
-import { collisionFidelity, colliderName, exportColliders, writeCollisionGlb } from "./collision";
+import { collisionFidelity, colliderNames, exportColliders, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
 import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
@@ -298,7 +298,7 @@ pure("engine-collision", ["engine"], [
     write: writeCollisionGlb,
     fidelity: collisionFidelity,
   },
-]);
+], async (ctx) => ({ target: engineTarget(ctx) }));
 /** LOD1..3 keys persisted by the Games lens (#17); LOD0 is the object's own mesh. */
 const lodPath = (id: string, level: number) => `engine/lods/${fileStem(id)}_lod${level}.glb`;
 copies("engine-lods", ["engine"], async (scene) => {
@@ -310,10 +310,13 @@ copies("engine-lods", ["engine"], async (scene) => {
 
 export const ENGINE_TARGETS = ["ue5", "unity6", "godot4"] as const;
 export type EngineTarget = (typeof ENGINE_TARGETS)[number];
+function engineTarget(ctx: ExportContext): EngineTarget {
+  return ENGINE_TARGETS.includes(ctx.options?.target as EngineTarget) ? (ctx.options!.target as EngineTarget) : "godot4";
+}
 const ENGINE_NOTES: Record<EngineTarget, string> = {
   ue5: "Unreal Engine 5: import engine/scene.glb with the Interchange glTF importer; it converts metres to centimetres and Y up to Z up. engine/collision.glb nodes are named UCX_<object id>.",
   unity6: "Unity 6: import engine/scene.glb with glTFast; Unity is Y up and left handed, the importer flips Z. Use engine/collision.glb nodes as MeshColliders.",
-  godot4: "Godot 4: import engine/scene.glb directly; Godot is Y up, right handed, metres. engine/collision.glb nodes become static bodies with the -col import hint.",
+  godot4: "Godot 4: import engine/scene.glb directly; Godot is Y up, right handed, metres. engine/collision.glb nodes are named <object id>-convcolonly; the importer makes each one a StaticBody3D named <object id> with a convex CollisionShape3D.",
 };
 pure(
   "engine-manifest",
@@ -332,6 +335,7 @@ pure(
         const lods = gamesSettings(scene);
         // collision: false (#160) leaves engine/collision.glb out of the package.
         const solid = new Map(collision === false ? [] : exportColliders(scene).map((c) => [c.objectId, c]));
+        const nodes = colliderNames([...solid.values()], target);
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
@@ -361,7 +365,7 @@ pure(
                 fbx: variants?.[o.id]?.includes("fbx") ? `models/${fileStem(o.id)}.fbx` : null,
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 collision: c
-                  ? { node: colliderName(c), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
+                  ? { node: nodes.get(c.objectId)!, shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
                   : null,
               };
             }),
@@ -373,9 +377,7 @@ pure(
     },
   ],
   async (ctx) => ({
-    target: ENGINE_TARGETS.includes(ctx.options?.target as EngineTarget)
-      ? (ctx.options!.target as EngineTarget)
-      : "godot4",
+    target: engineTarget(ctx),
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
     ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
     ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),

@@ -1,0 +1,36 @@
+{
+  "schema": "scenographist.first-time-study/1",
+  "kind": "synthetic",
+  "build": { "commit": "036904c", "ref": "main" },
+  "cohort": "template",
+  "sessions": [
+    {
+      "slot": "P1",
+      "attempt": 1,
+      "pairingCode": "K7QM",
+      "eligibility": { "firstTime": true, "screenerVersion": "S1" },
+      "device": { "class": "desktop", "label": "D1" },
+      "sampleFixture": "empty-scene",
+      "spend": { "checked": true, "unintendedCredits": 0 },
+      "tasks": [
+        { "id": "T1-first-scene", "status": "success", "help": "none", "startMs": 0, "endMs": 61000, "waitMs": 1500,
+          "perf": { "load": "cold", "sampleId": "D1-dashboard-cold-1" },
+          "wrongTurns": [{ "route": "/dashboard#new-scene-header", "recovered": "self" }],
+          "confusion": ["location-unexpected"], "helpSearch": "not-tried" },
+        { "id": "T2-place", "status": "success", "help": "none", "startMs": 61000, "endMs": 95000, "waitMs": 0 },
+        { "id": "T3-undo", "status": "success-with-help", "help": "instructor", "startMs": 95000, "endMs": 180000, "waitMs": 0,
+          "wrongTurns": [{ "route": "/studio/:id", "recovered": "instructor" }], "confusion": ["feedback-missing"], "helpSearch": "not-found",
+          "observerNote": "pressed the undo keys twice, then searched Commands" },
+        { "id": "T4-save-reopen", "status": "success", "help": "none", "startMs": 180000, "endMs": 214000, "waitMs": 2200,
+          "perf": { "load": "repeat", "sampleId": "D1-studio-repeat-1" } },
+        { "id": "T5-find-tool", "status": "success", "help": "neutral-prompt", "startMs": 214000, "endMs": 262000, "waitMs": 0, "helpSearch": "found" },
+        { "id": "T6-format", "status": "success", "help": "none", "startMs": 262000, "endMs": 300000, "waitMs": 0, "confusion": ["format-unfamiliar"] },
+        { "id": "T7-handoff", "status": "success", "help": "none", "startMs": 300000, "endMs": 331000, "waitMs": 9000 },
+        { "id": "T8-price", "status": "success", "help": "none", "startMs": 331000, "endMs": 349000, "waitMs": 400,
+          "priceIdentified": true, "balanceShown": false, "balanceIdentified": null },
+        { "id": "T9-no-spend-exit", "status": "success", "help": "none", "startMs": 349000, "endMs": 356000, "waitMs": 0 },
+        { "id": "T10-zero-balance", "status": "blocked", "blocker": "#360", "help": "none" }
+      ]
+    }
+  ]
+}

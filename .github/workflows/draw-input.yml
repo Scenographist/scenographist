@@ -22,8 +22,11 @@ on:
       - postcss.config.js
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
+      - tests/e2e/draw-control-names.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Accessible names for the Draw rail (#358).
+      - client/src/components/draw/**
       # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
       - tests/e2e/site-visit-handoff.spec.ts
       - client/src/pages/files.tsx
@@ -61,8 +64,11 @@ on:
       - postcss.config.js
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
+      - tests/e2e/draw-control-names.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Accessible names for the Draw rail (#358).
+      - client/src/components/draw/**
       # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
       - tests/e2e/site-visit-handoff.spec.ts
       - client/src/pages/files.tsx

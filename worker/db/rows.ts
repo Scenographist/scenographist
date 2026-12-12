@@ -295,6 +295,8 @@ export interface BreakdownRowRecord {
   quoted_credits: number | null;
   created_at: string;
   updated_at: string;
+  /** Null for every breakdown without an editable proposal (all rows before migration 0023). */
+  proposal?: string | null;
 }
 export function toBreakdown(
   row: BreakdownRowRecord,
@@ -318,6 +320,7 @@ export function toBreakdown(
     quotedCredits: row.quoted_credits,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    proposal: row.proposal ? JSON.parse(row.proposal) : null,
   };
 }
 

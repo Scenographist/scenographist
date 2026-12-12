@@ -302,6 +302,56 @@ only their outcomes are.
 **Re-check without FreeCAD:** `python scripts/receiving/check_step_freecad.py <out>/buildsheet-step.json <dir> --from-dump docs/receiving/2026-12-10-step-freecad-replay-dump.json --log docs/receiving/2026-12-10-step-freecad-replay.log --self-test --expect docs/receiving/2026-12-10-step-freecad-replay.json`
 re-runs the comparison, not the import.
 
+### 2026-12-11: Godot 4.7.2, engine pack collision (#377) ([`receiving/2026-12-11-godot.json`](receiving/2026-12-11-godot.json))
+
+Godot 4.7.2 is the official Linux x86_64 build, run headless with default import settings (`nodes/use_name_suffixes=true`).
+- Download: SHA-512 `9aa00f7a…ed54c65`, the full digest is in the JSON.
+- Command: `GODOT=<binary> bash scripts/receiving/run_godot.sh <out>`.
+- This is a local run: no CI job runs it.
+
+**Before the fix (main `1da5aae`).** The default import turns every `UCX_` collider into a plain `MeshInstance3D`.
+- Contract scene: 0 bodies and 0 shapes for its 5 colliders.
+- Walkthrough level: 0 for its 10.
+- A capsule dropped on the level falls through the floor.
+
+**After the fix.** A Godot package names each collider `<id>-convcolonly`. Unreal and Unity keep `UCX_<id>`, and their packages are byte-identical to main.
+
+| File | Result |
+| --- | --- |
+| Contract `engine/collision.glb` | 5 `StaticBody3D`, each with one convex `CollisionShape3D`. Body names are the manifest node minus the hint. `objectId` is in each body's metadata. Hull vertices are the file's unit box or six-vertex wedge under the node transform, within 5 mm (the flat is rotated on all three axes). No render mesh is kept. |
+| Walkthrough `engine/collision.glb` | 10 bodies. Two IDs that sanitize alike (`post-a`, `post_a`) get `post_a` and `post_a_2`. The door opening gets no body. |
+| Contract and walkthrough `engine/scene.glb` (render) | One `MeshInstance3D` per manifest object, each with its id in metadata. `materialId` comes across on the node and on the material (oak, steel). Instances of one glTF mesh share one Godot mesh. Godot renames some nodes: `Chair, "café"` becomes `Chair, _café_`, and duplicate labels get `2`. Those renames are recorded in the JSON as losses; the id still identifies each node. |
+| Walk: 0.3 × 1.8 m capsule, 1.5 m/s, `move_and_slide` | Climbs the 0.6 m ramp onto the landing, ending at y 0.601. Stops at the solid wall at x 2.599 (face less radius). Passes the 1 m gap to x −4.5. Never falls. |
+
+The checker also rejects nine broken inputs:
+- zero shapes (the pre-fix import);
+- a renamed body;
+- a shape moved 5 cm;
+- another Godot version;
+- a render material without its `materialId`;
+- shared meshes imported as copies;
+- a falling walk;
+- a walk through the solid wall;
+- a package file whose digest differs from `plan.json`.
+
+If no readback exists, the record says "not run" and the checker exits 2. That is never a pass. Two runs gave byte-identical records.
+
+**Findings, not fixed here**
+- **A door hosted in one wall does not open the collider.** The walk stops 0.3 m before the wall. Openings do not cut colliders (`shared/lens/games/collision.ts`). A fix needs several colliders per object, or a concave mesh that Unreal's convex `UCX_` cannot take. Either way the manifest's one-node-per-object contract changes, so it needs an owner decision. The gap in this level is two wall pieces and a header.
+- **Godot also reads hints in render labels.** `engine/scene.glb` names are user labels, and Godot acts on hints in them:
+  - `Ramp-col` gains a body, and every other box sharing that mesh gains one too.
+  - `Landing_noimp` disappears.
+  - `$navmesh`, `-rigid` and `-occ` change the node type.
+  - Hints are matched after stripping trailing digits and spaces.
+  
+  A fix renames labels in the file, which needs an owner decision. The default fixtures have no such label.
+- **Duplicate labels.** Duplicate render labels import as `Post` and `Post2`; the id in extras still identifies each one. In the Unreal package, `post-a` and `post_a` both become `UCX_post_a`. That is unchanged and needs an Unreal receiver to judge.
+
+**Not covered.**
+- Unity and Unreal receivers.
+- The A1 full-fidelity manifest (#374): on 11 December it is a specification only. The render identity above is the current engine `scene.glb`, whose layout is boxes only (the ramp renders as a box).
+- LOD files.
+
 ## File validity only (not receiver records)
 
 These rows come from a parser or geometry kernel, not from a receiving
@@ -635,7 +685,8 @@ receiver pass.
 | OpenCascade (cadquery-ocp 7.9.3.1.1) | STEP | Kernel only: never a receiver pass | 2026-12-10 | n/a |
 | IfcOpenShell 0.9.0.post1 | IFC | Parser/kernel only: never a receiver pass | 2026-12-09 and 2026-12-10 | n/a |
 | Revit, Archicad, Vectorworks | IFC | Not run | none | Approval and a licensed install |
-| Godot, LibreCAD | engine pack, DXF | Not run | none | Approval and an install |
+| Godot | engine pack collision | **Fixture pass, local** (collision import and walk) | 2026-12-11, Godot 4.7.2 official, headless | A CI job; the A1 (#374) full-fidelity package; owner acceptance |
+| LibreCAD | DXF | Not run | none | Approval and an install |
 
 The Blender and BlenderDMX rows above belong to S06's records and are not
 repeated here.
@@ -645,7 +696,6 @@ repeated here.
 | Tool | For | Status |
 | --- | --- | --- |
 | Unreal Engine 5 | Engine pack (#145) | Not available in this environment: Windows/macOS or a large Linux build behind an Epic account. Needs the owner or a holder of a licensed install. |
-| Godot 4 | Engine pack | Not tried. A candidate for a later row: open source, headless import is possible. |
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
 | Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Bonsai was approved on 10 December for local, file-only runs on `bpy` 5.3.1, but is not reachable: `extensions.blender.org` and GitHub releases are refused by the network policy. Revit and Archicad are not available. Parser-level file validity and the procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
