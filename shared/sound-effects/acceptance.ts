@@ -217,6 +217,24 @@ export class StoredEffects {
   }
 }
 
+/**
+ * Whether a generated effect may appear among the project's choosable
+ * assets. Only a result that passed every check and was then released by S05
+ * with the same digest qualifies. A negative control (a rejected or
+ * unreleased file, or one whose release names other bytes) never does.
+ */
+export function selectableEffect(item: {
+  validation: { state: "pending_release" | "rejected"; sha256: string };
+  release: { assetRef: string; sha256: string } | null;
+}): boolean {
+  return (
+    item.validation.state === "pending_release" &&
+    !!item.release &&
+    !!item.release.assetRef &&
+    item.release.sha256 === item.validation.sha256
+  );
+}
+
 export interface EvidenceItem {
   item: string;
   owner: string;
