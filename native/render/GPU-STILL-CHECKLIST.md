@@ -20,6 +20,8 @@ Run this checklist only on an owner-operated machine. The owner enrolls the node
 
 ## Compare
 - [ ] Decode each image independently and confirm its dimensions.
+- [ ] Run `compareStills` (`compare.ts`) on the preview and final pairs and attach both records. A `blocked` record means the pair was wrong (take, camera, profile or digest). Fix the inputs; do not re-score.
+- [ ] Attach `outputBackendRecord` for each output: `deviceExecution` must be `true` for GPU evidence. A `fallback` record is CPU evidence, even on a GPU VM (#415).
 - [ ] Compare the GPU final with the CPU reference final using the README tolerances: landmarks, occlusion, framing, rail angle, patches.
 - [ ] Record any pixel differences beyond tolerance with crops. Do not adjust tolerances after looking.
 - [ ] Open the released image from take A, and confirm take B cannot resolve it.
