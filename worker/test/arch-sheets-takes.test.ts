@@ -149,10 +149,10 @@ describe("architectural sheets from one take, across takes A and B (#140 H3)", (
     const sourceA = `take ${a.number} "A", scene revision ${a.revision}`, sourceB = `take ${b.number} "B", scene revision ${b.revision}`;
     const oa = rows(first.files.openings, OPENING_HEADER), ob = rows(second.files.openings, OPENING_HEADER);
     // One row per opening, its host wall by ID, dimensions in metres, and its source.
-    expect(oa.map((r) => [r["Opening ID"], r.Type, r["Host wall ID"], r["Width (m)"], r["Height (m)"], r["Bottom (m)"], r.Hinge, r.Swing, r["X (m)"], r.Provenance])).toEqual([
-      ["door-ab", "door", "wall-ab", "1", "2.1", "0", "right", "in (default)", "-5", "exact"],
-      ["door-bc", "door", "wall-bc", "0.9", "2.1", "0", "left (default)", "in (default)", "3.5", "exact"],
-      ["win-bc", "window", "wall-bc", "1.5", "1.2", "1", "", "", "3.5", "exact"],
+    expect(oa.map((r) => [r["Opening ID"], r.Type, r["Host wall ID"], r["Width (m)"], r["Height (m)"], r["Bottom (m)"], r["Head (m)"], r.Hinge, r.Swing, r["X (m)"], r.Fit, r.Provenance])).toEqual([
+      ["door-ab", "door", "wall-ab", "1", "2.1", "0", "2.1", "right", "in (default)", "-5", "within host wall", "exact"],
+      ["door-bc", "door", "wall-bc", "0.9", "2.1", "0", "2.1", "left (default)", "in (default)", "3.5", "within host wall", "exact"],
+      ["win-bc", "window", "wall-bc", "1.5", "1.2", "1", "2.2", "", "", "3.5", "within host wall", "exact"],
     ]);
     expect(new Set(oa.map((r) => r.Source))).toEqual(new Set([sourceA]));
     expect(new Set(ob.map((r) => r.Source))).toEqual(new Set([sourceB]));
