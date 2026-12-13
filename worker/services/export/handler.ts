@@ -1,15 +1,19 @@
 /**
  * Export case of the queue consumer (#20). One message writes one file to R2
  * under users/{userId}/exports/{packageId}/; a final message settles the
- * package. Failures update export_files and export_packages only, never
- * generation_jobs, and no provider secret or model is used.
+ * package. A writer failure is permanent and recorded at once; a storage fault
+ * is retried within STORAGE_RETRY first. Failures update export_files and export_packages only, never
+ * generation_jobs, and no provider secret or model is used. An object stored for
+ * a file that ended failed meanwhile is taken back out through a durable
+ * cleanup record (#489, cleanup.ts).
  */
 import type { Env } from "../../env";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
-import { contributor } from "./registry";
+import { contributor, parseTakeSource } from "./registry";
 import { recomputeStage } from "../stage";
 import { exportScene } from "./options";
+import { discardObject } from "./cleanup";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -23,6 +27,7 @@ interface PackageRow {
   snapshot: string;
   status: string;
   cancelled_at?: string | null;
+  take_source?: string | null;
 }
 interface FileRow {
   id: string;
@@ -34,6 +39,12 @@ interface FileRow {
 
 const now = () => new Date().toISOString();
 
+/**
+ * Bound on storing one file (#471): attempts in one delivery, and the pause
+ * before attempt n+1 (delayMs × n). Tests set delayMs to 0.
+ */
+export const STORAGE_RETRY = { attempts: 3, delayMs: 250 };
+
 /** Process one export message. Returns "retry" when the final message is early. */
 export async function handleExportMessage(
   body: ExportMessage,
@@ -43,12 +54,25 @@ export async function handleExportMessage(
     .bind(body.packageId)
     .first<PackageRow>();
   if (!pkg) return "done"; // package deleted with its scene
-  if (pkg.cancelled_at) return "done"; // cancelled by its owner (#160): write nothing more
+  if (pkg.cancelled_at) {
+    // Cancelled by its owner (#160): write nothing more. A redelivery still
+    // takes out an object an earlier delivery stored and could not delete, or
+    // stopped before deleting (#489); a file written before the cancel is kept.
+    if (!("final" in body)) {
+      const left = await env.DB.prepare("SELECT * FROM export_files WHERE id = ? AND package_id = ?")
+        .bind(body.fileId, pkg.id)
+        .first<FileRow>();
+      if (left?.status === "failed") await discardObject(env, pkg.id, left, false);
+    }
+    return "done";
+  }
   if ("final" in body) return (await settlePackage(env, pkg.id)) ? "done" : "retry";
 
   const file = await env.DB.prepare("SELECT * FROM export_files WHERE id = ? AND package_id = ?")
     .bind(body.fileId, pkg.id)
     .first<FileRow>();
+  // A failed file keeps no object, whichever delivery stored one (#489).
+  if (file?.status === "failed") await discardObject(env, pkg.id, file, false);
   if (!file || file.status === "succeeded" || file.status === "failed") return "done";
   const [started] = await env.DB.batch([
     // Not once the package is cancelled, even if that happened since the read above.
@@ -60,6 +84,11 @@ export async function handleExportMessage(
     ).bind(now(), pkg.id),
   ]);
   if (!started.meta.changes) return "done";
+  const fail = (cause: string) =>
+    env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
+      .bind(cause, file.id)
+      .run();
+  let bytes: Uint8Array | ArrayBuffer | undefined;
   try {
     const writer = contributor(file.writer);
     if (!writer) throw new Error(`No writer is registered for ${file.path}`);
@@ -72,41 +101,64 @@ export async function handleExportMessage(
       sceneId: pkg.scene_id,
       options,
       scene,
+      // Every file of the package states the take as it was captured (#488).
+      take: parseTakeSource(pkg.take_source),
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);
-    const bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
-    if (await cancelled(env, pkg.id)) return "done";
-    const stored = await env.BUCKET.put(file.r2_key, bytes, {
-      httpMetadata: { contentType: contentType(file.path) },
-      // Duplicate deliveries and recovery after a lost acknowledgement reuse
-      // the first complete object, including its actual stored length.
-      onlyIf: { etagDoesNotMatch: "*" },
-    });
-    const saved = stored ?? await env.BUCKET.head(file.r2_key);
-    if (!saved) throw new Error(`Stored output disappeared for ${file.path}`);
-    const done = await env.DB.prepare(
-      "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
-    )
-      .bind(saved.size, file.id)
-      .run();
-    // Cancelled while the object was being stored: take it back out.
-    if (!done.meta.changes) {
-      // Losing to another successful delivery is not cancellation: deleting
-      // here would remove that delivery's manifest file.
-      const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
-        .bind(file.id).first<{ status: string; error: string | null }>();
-      if (current?.status === "failed" && current.error === CANCELLED_FILE && await cancelled(env, pkg.id))
-        await env.BUCKET.delete(file.r2_key);
-      return "done";
-    }
+    bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
   } catch (error) {
     // Writers are deterministic, so a failure is recorded at once, not retried.
     const message = error instanceof Error ? error.message : "The writer failed";
     console.error(`Export ${pkg.id} failed writing ${file.path}:`, error);
-    await env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
-      .bind(`Could not write ${file.path}: ${message}`, file.id)
-      .run();
+    await fail(`Could not write ${file.path}: ${message}`);
+  }
+  if (bytes !== undefined) {
+    if (await cancelled(env, pkg.id)) return "done";
+    let saved: { size: number } | null = null, fault: unknown;
+    // A storage fault is temporary until it has outlasted the bound (#471).
+    for (let attempt = 1; attempt <= STORAGE_RETRY.attempts && !saved; attempt++) {
+      if (attempt > 1 && STORAGE_RETRY.delayMs)
+        await new Promise((resolve) => setTimeout(resolve, STORAGE_RETRY.delayMs * (attempt - 1)));
+      try {
+        const stored = await env.BUCKET.put(file.r2_key, bytes, {
+          httpMetadata: { contentType: contentType(file.path) },
+          // Duplicate deliveries, recovery after a lost acknowledgement and a
+          // retry after a put whose answer was lost all reuse the first
+          // complete object, including its actual stored length.
+          onlyIf: { etagDoesNotMatch: "*" },
+        });
+        saved = stored ?? await env.BUCKET.head(file.r2_key);
+        if (!saved) fault = new Error("the stored output disappeared");
+      } catch (error) {
+        fault = error;
+        console.error(`Export ${pkg.id} storage attempt ${attempt} of ${STORAGE_RETRY.attempts} failed for ${file.path}:`, error);
+      }
+    }
+    if (!saved) {
+      const message = fault instanceof Error ? fault.message : "unknown storage error";
+      await fail(`Could not store ${file.path}: storage was unavailable after ${STORAGE_RETRY.attempts} attempts (${message})`);
+    } else {
+      const done = await env.DB.prepare(
+        "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
+      )
+        .bind(saved.size, file.id)
+        .run();
+      // Cancelled while the object was being stored: take it back out.
+      if (!done.meta.changes) {
+        // Losing to another successful delivery is not cancellation: deleting
+        // here would remove that delivery's manifest file.
+        const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
+          .bind(file.id).first<{ status: string; error: string | null }>();
+        // Recovery may also have given the file up while this late delivery
+        // was writing it, or a duplicate delivery may have failed it: the
+        // package is settled without it. Whatever the cause, a failed file
+        // keeps no object. The intent is recorded before the delete, so a
+        // failed delete or a stopped consumer is finished later.
+        if (current?.status === "failed") await discardObject(env, pkg.id, file, true);
+        return "done";
+      }
+    }
   }
   await settlePackage(env, pkg.id);
   return "done";
@@ -115,6 +167,11 @@ export async function handleExportMessage(
 /** Error text on a cancelled package and on each file it left unwritten (#160). */
 export const CANCELLED_PACKAGE = "Cancelled by its owner. Files written before cancelling are still available.";
 export const CANCELLED_FILE = "Cancelled before it was written.";
+/** Error text on a file that recovery gave up on (#470). */
+export const LOST_FILE =
+  "Lost before it was written: the queue did not finish this file within the recovery budget. Export again.";
+export const UNDISPATCHED_FILE =
+  "Lost before it was written: the file could not be sent to the queue within the recovery budget. Export again.";
 
 async function cancelled(env: Env, packageId: string) {
   const row = await env.DB.prepare("SELECT cancelled_at FROM export_packages WHERE id = ?")

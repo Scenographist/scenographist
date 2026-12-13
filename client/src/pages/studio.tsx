@@ -35,6 +35,7 @@ import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
+import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import type { CameraPose } from "@/components/studio/viewport";
 import { BuildSheet } from "@/components/build-sheet/BuildSheet";
 import {
@@ -819,7 +820,7 @@ export default function Studio() {
       </div>
       <div className="border-t">
         <div className="flex items-center gap-1 p-1 overflow-x-auto [&>button]:shrink-0">
-          {["Console", "Outputs", "Materials", "Viewpoints", "Scene"].map((name) => (
+          {["Console", "Outputs", "Materials", "Viewpoints", "Rehearsal", "Scene"].map((name) => (
             <Button
               size="sm"
               variant={dock === name && dockOpen ? "secondary" : "ghost"}
@@ -860,6 +861,8 @@ export default function Studio() {
                 disabled={query.pending}
                 onDressMode={toDressMode}
               />
+            ) : dock === "Rehearsal" ? (
+              <RehearsalDock scene={scene} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
                 <p role="alert">{jobs.error.message}</p>
