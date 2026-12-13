@@ -76,6 +76,19 @@ class PublicSummary(unittest.TestCase):
             self.assertIn('**Result: failed**', text)
             self.assertNotIn('PRIVATE', text)
 
+    def test_mutation_counts_are_checked_not_trusted_from_the_status(self):
+        good = ({'status': 'passed', 'fixtures': 5}, {'status': 'passed', 'cases': 5})
+        counted = {**MUTATIONS, 'extraMutations': 433, 'extraRejected': 433}
+        result, text = run(*good, STAGES, counted)
+        self.assertTrue(result['passed'])
+        self.assertIn('| 433 of 433 |', text)
+        for wrong in ({**counted, 'rejected': 116}, {**counted, 'extraRejected': 358}):
+            result, text = run(*good, STAGES, wrong)  # status says passed, the counts do not
+            self.assertFalse(result['passed'])
+            self.assertIn('**Result: failed**', text)
+            self.assertNotIn('| Altered copies rejected | 116 of 146', text)
+        self.assertIn('| Altered copies result | 116 of 146 rejected; see log |', run(*good, STAGES, {**counted, 'rejected': 116})[1])
+
     def test_missing_results_and_skipped_stages_are_reported_not_guessed(self):
         result, text = run(None, None, {'geometry-evaluate': 'failure', 'geometry-check': 'skipped'})
         self.assertEqual(result['stages']['av-check'], 'not reported')

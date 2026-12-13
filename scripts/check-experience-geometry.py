@@ -6,7 +6,10 @@ Two comparisons run and both must pass:
    source scene in tests/fixtures/experience/<name>.json. Ordered waypoints,
    route distance, corridor width and its below-target flag are worked out
    again here, and every equipment row is joined to the installation and
-   material schedules and to the scene object it names.
+   material schedules and to the scene object it names. Route names and the
+   per-object conflict list of each journey (clearance, corridor and centreline
+   flags, provenance) are compared too, and the material-hierarchy fixture is
+   compared with its source objects, written out again in `assembly_source`.
 """
 import csv
 import json
@@ -140,6 +143,79 @@ def source_clearance(points, objects):
     return best if math.isfinite(best) else None
 
 
+def source_conflicts(points, target_width, objects):
+    """The objects within half the target width of the authored centreline, in scene order, worked out here."""
+    out = []
+    for o in objects:
+        if o["group"] in NOT_OBSTACLES or o["kind"] in ("volume", "opening"):
+            continue
+        clearance = source_clearance(points, [o])
+        if clearance <= target_width / 2 + TOLERANCE_M:
+            out.append({"objectId": o["id"], "clearanceM": clearance, "corridorIntersects": clearance < target_width / 2 - TOLERANCE_M,
+                        "centrelineIntersects": clearance <= TOLERANCE_M, "approximation": "yaw box", "provenance": o["provenance"]})
+    return out
+
+
+def same_conflicts(reported, expected):
+    if not isinstance(reported, list) or len(reported) != len(expected):
+        return False
+    for got, want in zip(reported, expected):
+        if not isinstance(got, dict) or set(got) != set(want) or not close(got["clearanceM"], want["clearanceM"]):
+            return False
+        for key in ("objectId", "approximation", "provenance"):
+            if got[key] != want[key]:
+                return False
+        for key in ("corridorIntersects", "centrelineIntersects"):
+            if got[key] is not want[key]:
+                return False
+    return True
+
+
+def assembly_source(source):
+    """The material-hierarchy fixture's plan and objects, written out again from tests/fixtures/experience/material-assembly.ts.
+
+    Four graphics items on copies of the first object of experiential.json: three
+    visual-only parts named after their ids and one authored child that keeps
+    the root's name and provenance. `material` is the key each should resolve to.
+    """
+    base = read_json(source / "experiential.json")
+    root, first = base["scene"]["objects"][0], base["plan"]["equipment"][0]
+    authored = [("panel", "panel", "visual only", "panel-finish"), ("inherited-panel", "inherited-panel", "visual only", "panel-finish"),
+                ("root-inherited", "root-inherited", "visual only", "root-wood"), ("authored-child", root["name"], root["provenance"], None)]
+    objects = {key: {"id": key, "name": name, "kind": root["kind"], "size": root["size"], "provenance": provenance, "material": material}
+               for key, name, provenance, material in authored}
+    equipment = {f"item-{index}": {"id": f"item-{index}", "objectId": key, "zoneId": None, "kind": first["kind"], "ratedWatts": first["ratedWatts"],
+                                   "powerSource": first["powerSource"], "notes": first["notes"]}
+                 for index, (key, _name, _provenance, _material) in enumerate(authored)}
+    return equipment, objects
+
+
+def compare_with_scene(schedules, by_id, material_by_id, equipment, objects):
+    """Every schedule row against the authored equipment item and the scene object it names."""
+    WHERE.update(file="installation-components.csv")
+    expect(list(by_id) == list(equipment), "installation schedule does not list the authored equipment")
+    for filename, rows in schedules.items():
+        WHERE.update(file=filename)
+        for row in rows:
+            item = equipment[row["ID"]]
+            expect(row["Object ID"] == item["objectId"] and item["objectId"] in objects, "equipment object id differs from the authored plan")
+            scene_object = objects[item["objectId"]]
+            expect(scene_object["kind"] == "box", "source scene is outside the geometry this checker recomputes")
+            expect([number(row[c]) for c in ("Width (m)", "Depth (m)", "Height (m)")] == [scene_object["size"][k] for k in ("width", "depth", "height")],
+                   "equipment size differs from the source scene")
+            expect(row["Provenance"] == scene_object["provenance"], "exact or visual proxy label differs from the source scene")
+            expect((row["Item"], row["Zone"], row["Material"], row["Power source"], row["Notes"]) ==
+                   (scene_object["name"], item["zoneId"] or "", scene_object["material"] or "", item["powerSource"], item["notes"])
+                   and (row["Rated W (indicative)"] == "" if item["ratedWatts"] is None else number(row["Rated W (indicative)"]) == item["ratedWatts"]),
+                   "equipment row differs from the authored plan and scene")
+    WHERE.update(file="material-assignments.csv")
+    for key, material in material_by_id.items():
+        scene_object = objects[equipment[key]["objectId"]]
+        expect((material["Object ID"], material["Item"], material["Equipment kind"], material["Material key"], material["Provenance"]) ==
+               (scene_object["id"], scene_object["name"], equipment[key]["kind"], scene_object["material"] or "", scene_object["provenance"]),
+               "material row differs from the authored plan and scene")
+
+
 def join_schedules(directory):
     """Every equipment row must be the installation row with that ID and agree with the material row."""
     WHERE.update(file="installation-components.csv")
@@ -213,48 +289,31 @@ def verify_source(root, source=SOURCE):
                 expect(waypoint["index"] == k and waypoint["position"] == points[k], "ordered waypoints differ from the authored journey")
                 expect(close(waypoint["chainageM"], chainage[k]), "waypoint chainage differs from the authored journey")
             expect(close(journey["lengthM"], chainage[-1]), "route distance differs from the authored journey")
+            expect(same_conflicts(journey["conflicts"], source_conflicts(points, route["targetWidthM"], authored["scene"]["objects"])),
+                   "route conflicts differ from the source scene")
             WHERE.update(file="exhibition-layout.json")
+            expect(out["name"] == route["name"], "route name differs from the authored journey")
             expect(close(out["lengthM"], chainage[-1]), "route distance differs from the authored journey")
             expect(out["targetWidthM"] == route["targetWidthM"], "target width differs from the authored journey")
             expect(close(out["clearanceM"], clearance) and close(out["centredCorridorWidthM"], width), "available width differs from the source scene")
             expect(out["underTarget"] is below, "below target flag does not follow the available width")
             WHERE.update(file="visitor-routes.csv")
             row = route_rows[index]
+            expect(row["Name"] == route["name"], "route name differs from the authored journey")
             expect(close(number(row["Distance (m)"]), chainage[-1]), "route distance differs from the authored journey")
             expect(number(row["Target width (m)"]) == route["targetWidthM"], "target width differs from the authored journey")
             expect(close(number(row["Centreline clearance (m)"]), clearance) and close(number(row["Centred corridor width (m)"]), width),
                    "available width differs from the source scene")
         schedules, by_id, material_by_id = join_schedules(directory)
         joined += sum(len(rows) for rows in schedules.values())
-        equipment = {e["id"]: e for e in plan["equipment"]}
-        WHERE.update(file="installation-components.csv")
-        expect(list(by_id) == list(equipment), "installation schedule does not list the authored equipment")
-        for filename, rows in schedules.items():
-            WHERE.update(file=filename)
-            for row in rows:
-                item = equipment[row["ID"]]
-                expect(row["Object ID"] == item["objectId"] and item["objectId"] in objects, "equipment object id differs from the authored plan")
-                scene_object = objects[item["objectId"]]
-                expect(scene_object["kind"] == "box", "source scene is outside the geometry this checker recomputes")
-                expect([number(row[c]) for c in ("Width (m)", "Depth (m)", "Height (m)")] == [scene_object["size"][k] for k in ("width", "depth", "height")],
-                       "equipment size differs from the source scene")
-                expect(row["Provenance"] == scene_object["provenance"], "exact or visual proxy label differs from the source scene")
-                expect((row["Item"], row["Zone"], row["Material"], row["Power source"], row["Notes"]) ==
-                       (scene_object["name"], item["zoneId"] or "", scene_object["material"] or "", item["powerSource"], item["notes"])
-                       and (row["Rated W (indicative)"] == "" if item["ratedWatts"] is None else number(row["Rated W (indicative)"]) == item["ratedWatts"]),
-                       "equipment row differs from the authored plan and scene")
-        WHERE.update(file="material-assignments.csv")
-        for key, material in material_by_id.items():
-            scene_object = objects[equipment[key]["objectId"]]
-            expect((material["Object ID"], material["Item"], material["Equipment kind"], material["Material key"], material["Provenance"]) ==
-                   (scene_object["id"], scene_object["name"], equipment[key]["kind"], scene_object["material"] or "", scene_object["provenance"]),
-                   "material row differs from the authored plan and scene")
+        compare_with_scene(schedules, by_id, material_by_id, {e["id"]: e for e in plan["equipment"]}, objects)
         compare_schedules(schedules, by_id, material_by_id)
-    # The material hierarchy is authored in TypeScript, so only its schedules are joined to each other.
+    # The material hierarchy is authored in TypeScript; its plan and objects are written out again in assembly_source.
     WHERE.update(fixture="authored-material-assembly")
     assembly = join_schedules(root / "authored-material-assembly")
     joined += sum(len(rows) for rows in assembly[0].values())
-    compare_schedules(*assembly)
+    compare_schedules(*assembly)  # first, as before: a schedule that disagrees with the others is named as that
+    compare_with_scene(*assembly, *assembly_source(source))
     WHERE.update(fixture=None, file=None)
     return {"routesCompared": routes, "equipmentRowsJoined": joined}
 
@@ -364,6 +423,13 @@ SOURCE_CONTROLS = [
      "equipment id is not in the installation and material schedules"),
     ("proxy-as-exact", lambda d: _edit_csv(d / "av-equipment.csv", lambda rows: rows[0].update({"Provenance": "exact"})),
      "exact or visual proxy label differs from the source scene"),
+    # Review of #496: a second copy of the width evidence, a route name, and one wrong size written to every schedule.
+    ("conflict-clearance", lambda d: _edit_json(d / "geometry-analysis.json", lambda j: [c.update(clearanceM=9, corridorIntersects=False) for c in j["journeys"]["routes"][0]["conflicts"]]),
+     "route conflicts differ from the source scene"),
+    ("route-name", lambda d: _edit_json(d / "exhibition-layout.json", lambda j: j["routes"][0].update(name="Another route")),
+     "route name differs from the authored journey"),
+    ("assembly-size-everywhere", lambda d: [_edit_csv(d.parent / "authored-material-assembly" / f, lambda rows: rows[0].update({"Width (m)": "30"})) for f in ("graphics.csv", "installation-components.csv")],
+     "equipment size differs from the source scene"),
 ]
 
 
@@ -417,7 +483,8 @@ def self_test(root, source=SOURCE):
     return 6 + len(SOURCE_CONTROLS)
 
 
-CHECK_FUNCTIONS = {"verify", "verify_source", "join_schedules", "compare_schedules", "source_clearance", "read_rows"}
+CHECK_FUNCTIONS = {"verify", "verify_source", "join_schedules", "compare_schedules", "compare_with_scene", "assembly_source", "source_clearance",
+                   "source_conflicts", "read_rows"}
 
 
 def failure(error):

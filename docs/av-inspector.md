@@ -189,8 +189,22 @@ report 116 ways (55 values, 55 evidence labels, 5 duplicated inputs, 1 missing
 lens labelled measured) and requires each to fail with its named reason. The
 command line before #495 accepted 34, 48, 5 and 1 of those. Example: a 5 m
 screen with ratios 1.5 to 2 needs 7.5 to 10 m, so "in range" at 7 m now fails.
-The derivation still trusts the input rows themselves; it does not prove a
-measurement was taken.
+Each result and input row must also carry the label and unit of a fixed table in
+the checker (metres reported as "ft", or the shortest throw labelled longest,
+fails), a measured input needs a survey, manufacturer or drawing source and a
+reference, and a third comparison (`check_inputs`) holds the seven input rows of
+each case to the authored fixture, written out again in the checker. That last
+one refuses an input edited together with the results that follow from it,
+which the derivation alone accepts: of 34 such copies the authored oracles
+accepted 17. Six more controls cover these (24 in total). The same test script
+counts these further classes separately (`extraMutations` / `extraRejected`):
+110 result units and labels, 70 input units and labels, 84 inputs without a
+usable source or reference, 5 ceilings relabelled measured with their results,
+34 inputs edited with their results and 55 changed dependency lists. Every
+`rejected` figure is counted copy by copy from what the checker did, and the
+summary fails if a count falls short even when the status says passed.
+The checker pins the five authored cases; it does not prove a measurement was
+taken, and a new case needs its inputs added to the table.
 
 The checker prints one JSON line. On failure it names the case and row with a
 fixed reason, never a value, and exits 2; an unreadable report exits 3, and an

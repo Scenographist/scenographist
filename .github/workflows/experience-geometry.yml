@@ -46,7 +46,7 @@ jobs:
       - id: av-check
         if: ${{ !cancelled() && steps.av-evaluate.outcome == 'success' }}
         run: python scripts/check-av-inspector.py test-results/experience-geometry/av-inspector.json --self-test | tee test-results/experience-geometry/av-check.json
-      # Alters the passing outputs 146 ways; every altered copy must be rejected by its checker.
+      # Alters the passing outputs 146 ways plus further classes; rejections are counted per copy and all must be rejected.
       - id: mutation-controls
         if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' && steps.av-evaluate.outcome == 'success' }}
         run: python -I scripts/test_experience_checkers.py test-results/experience-geometry | tee test-results/experience-geometry/mutation-controls.json

@@ -19,7 +19,7 @@ OUTCOMES = {'success', 'failure', 'cancelled', 'skipped'}
 GEOMETRY_KEYS = ('fixtures', 'materialFixtures', 'files', 'failures', 'rejectedNegativeControls', 'routesCompared', 'equipmentRowsJoined')
 AV_KEYS = ('status', 'cases', 'resultRowsPerCase', 'failures', 'rejectedControls', 'derivedFromInputs', 'providerCalls', 'distanceToleranceM', 'angleToleranceDegrees')
 AV_INPUTS = {'screenWidthM', 'screenHeightM', 'screenPlacement', 'lensThrowRatio', 'lensPosition', 'viewerEye', 'ceilingHeightM'}
-MUTATION_KEYS = ('mutations', 'rejected', 'acceptedByAuthoredOraclesAlone')
+MUTATION_KEYS = ('mutations', 'rejected', 'acceptedByAuthoredOraclesAlone', 'extraMutations', 'extraRejected')
 AV_IDS = {'known', 'missing', 'generated', 'rolled', 'changed', 'throwDistanceMinM', 'throwDistanceMaxM', 'lensNormalDistanceM',
           'lensWithinThrowRange', 'lensCeilingClearanceM', 'screenTopCeilingClearanceM', 'viewerDistanceM', 'viewerSide',
           'viewerIncidenceDeg', 'viewerHorizontalSpanDeg', 'viewerVerticalSpanDeg'}
@@ -35,7 +35,7 @@ PROVED = [
     'Five authored offline layouts (museum, immersive installation, exhibition, festival, experiential retail) and one material hierarchy, recomputed by an independent stdlib reader: route lengths, zone and venue areas in metres and square metres, CSV row counts, unknown power kept unknown, visual-only provenance and material inheritance.',
     'Five authored AV cases recomputed from triangle geometry: throw range, ceiling clearance and viewer angles within the stated tolerances; a missing lens blocks its results; generated or changed geometry stays assumed; every case and result row is present exactly once.',
     'Each checker rejects its negative controls (wrong area, units, invented power, missing file, wrong inheritance or provenance; wrong throw, blocked value, measured-as-generated, feet, wrong clearance, duplicate or missing case or row).',
-    'A second comparison works every answer out again from its source: each AV value, evidence label and input list from the seven inputs of its case; each ordered waypoint, route distance and below-target width flag from the authored journey and scene; each equipment row joined to the installation and material schedules and to its scene object. The mutation controls alter the passing outputs 146 ways (changed values and labels, duplicated inputs, a missing lens labelled measured, reversed routes, inverted flags, equipment edits, a wrong route distance) and require every one to be rejected.',
+    'A second comparison works every answer out again from its source: each AV value, evidence label and input list from the seven inputs of its case; each ordered waypoint, route distance and below-target width flag from the authored journey and scene; each equipment row joined to the installation and material schedules and to its scene object. The mutation controls alter the passing outputs 146 ways (changed values and labels, duplicated inputs, a missing lens labelled measured, reversed routes, inverted flags, equipment edits, a wrong route distance) and require every one to be rejected; the rejected count is taken from what the checkers did with each copy.',
 ]
 NOT_PROVED = [
     'No provider, device, receiving application or site survey is used (0 provider calls). Values are authored fixtures, not measurements.',
@@ -98,7 +98,10 @@ def build(results, stages):
         summary['mutationControls']['status'] = mutation['status']
     summary['passed'] = (all(summary['stages'][s] == 'success' for s in STAGES)
                          and summary['geometry'].get('status') == 'passed' and summary['av'].get('status') == 'passed'
-                         and summary['mutationControls'].get('status') == 'passed')
+                         and summary['mutationControls'].get('status') == 'passed'
+                         # The counts are measured per altered copy; a passed status with a copy accepted is not a pass.
+                         and summary['mutationControls'].get('rejected') == summary['mutationControls'].get('mutations')
+                         and summary['mutationControls'].get('extraRejected') == summary['mutationControls'].get('extraMutations'))
     return summary
 
 
@@ -133,10 +136,12 @@ def markdown(summary):
     else:
         lines.append('| AV readback | no result |')
     m = summary['mutationControls']
-    if m.get('status') == 'passed':
+    if m.get('status') == 'passed' and summary['passed']:
         lines.append(f"| Altered copies rejected | {m.get('rejected')} of {m.get('mutations')} ({m.get('acceptedByAuthoredOraclesAlone')} would pass the authored totals alone) |")
     elif m:
-        lines.append(f"| Altered copies {m.get('status', 'result')} | {m.get('rejected')} of {m.get('mutations')} rejected; see log |")
+        lines.append(f"| Altered copies {m.get('status', 'result') if m.get('status') != 'passed' else 'result'} | {m.get('rejected')} of {m.get('mutations')} rejected; see log |")
+    if 'extraMutations' in m:
+        lines.append(f"| Further altered copies rejected (units, labels, input sources, inputs edited with results, conflict lists, route names, shared errors) | {m.get('extraRejected')} of {m.get('extraMutations')} |")
     else:
         lines.append('| Altered copies | no result |')
     lines += ['', '**What this run proved**', ''] + [f'- {x}' for x in PROVED]

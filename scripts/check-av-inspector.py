@@ -8,6 +8,12 @@ Two comparisons run, in this order, and both must pass:
 2. `check_derived` (#495): every answer, evidence label, dependency list and
    blocked/missing list is derived again from the seven input rows of the same
    case by the code below, which shares nothing with the TypeScript inspector.
+   Each row's label and unit must be the one in the fixed tables below, and a
+   measured input needs a survey, manufacturer or drawing source and a reference.
+3. `check_inputs`: the seven input rows of each case against the authored
+   fixture (tests/fixtures/experience/av.ts and script/evaluate-av-inspector.ts),
+   written out again here, so an input cannot be edited together with the
+   results that follow from it.
 """
 import argparse
 import copy
@@ -38,6 +44,58 @@ DEPENDS = {
     'viewerIncidenceDeg': _VIEW,
     'viewerHorizontalSpanDeg': _VIEW,
     'viewerVerticalSpanDeg': _VIEW,
+}
+# Fixed text of every row: id -> (label, unit). A relabelled or re-united row is a changed answer.
+RESULT_TEXT = {
+    'throwDistanceMinM': ('Throw distance, shortest', 'm'),
+    'throwDistanceMaxM': ('Throw distance, longest', 'm'),
+    'lensNormalDistanceM': ('Lens to screen plane', 'm'),
+    'lensWithinThrowRange': ('Lens within throw range', 'yes/no'),
+    'lensCeilingClearanceM': ('Ceiling above lens', 'm'),
+    'screenTopCeilingClearanceM': ('Ceiling above screen top', 'm'),
+    'viewerDistanceM': ('Viewer to screen centre', 'm'),
+    'viewerSide': ('Viewer side of screen', 'front/back/coplanar'),
+    'viewerIncidenceDeg': ('Viewing angle off the screen axis', 'degrees'),
+    'viewerHorizontalSpanDeg': ('Horizontal angle the screen fills', 'degrees'),
+    'viewerVerticalSpanDeg': ('Vertical angle the screen fills', 'degrees'),
+}
+INPUT_TEXT = {
+    'screenWidthM': ('Screen width', 'm'),
+    'screenHeightM': ('Screen height', 'm'),
+    'screenPlacement': ('Screen placement', 'm, degrees'),
+    'lensThrowRatio': ('Lens throw ratio', 'ratio'),
+    'lensPosition': ('Lens position', 'm'),
+    'viewerEye': ('Viewer eye position', 'm'),
+    'ceilingHeightM': ('Ceiling height', 'm'),
+}
+ASSUMED_SOURCES = {'survey', 'manufacturer', 'drawing', 'estimate', 'generated'}
+MEASURED_SOURCES = {'survey', 'manufacturer', 'drawing'}  # an estimate or generated value is never a measurement
+
+
+def _placement(roll=0):
+    return {'position': {'x': 0, 'y': 2, 'z': 0}, 'rotationDegrees': {'x': 0, 'y': 0, 'z': roll}}
+
+
+# The authored inputs of each case: id -> (state, source, value). Written out
+# from the fixture, not read from the report or imported from the application.
+_AUTHORED = {
+    'screenWidthM': ('measured', 'survey', 4),
+    'screenHeightM': ('measured', 'survey', 2.25),
+    'screenPlacement': ('measured', 'survey', _placement()),
+    'lensThrowRatio': ('measured', 'manufacturer', {'min': 1.5, 'max': 2}),
+    'lensPosition': ('measured', 'survey', {'x': 0, 'y': 2, 'z': 7}),
+    'viewerEye': ('measured', 'survey', {'x': 0, 'y': 1.2, 'z': 6}),
+    'ceilingHeightM': ('assumed', 'estimate', 3.2),
+}
+AUTHORED_INPUTS = {
+    'known': _AUTHORED,
+    'missing': _AUTHORED | {'lensThrowRatio': ('missing', None, None)},
+    # A visual-only screen object: its size and placement are generated, so never measured.
+    'generated': _AUTHORED | {'screenWidthM': ('assumed', 'generated', 4), 'screenHeightM': ('assumed', 'generated', 2.25),
+                              'screenPlacement': ('assumed', 'generated', _placement())},
+    'rolled': _AUTHORED | {'screenPlacement': ('measured', 'survey', _placement(90))},
+    # The scene screen was widened to 5 m after the 4 m measurement, so the width is a drawing value.
+    'changed': _AUTHORED | {'screenWidthM': ('assumed', 'drawing', 5)},
 }
 ANGLE_ROWS = {'viewerIncidenceDeg', 'viewerHorizontalSpanDeg', 'viewerVerticalSpanDeg'}
 DISTANCE_TOLERANCE_M, ANGLE_TOLERANCE_DEG, RANGE_TOLERANCE_M, ON_AXIS_TOLERANCE_M = .0005, .005, 1e-9, 1e-8
@@ -222,12 +280,19 @@ def check_derived(data):
             item = inputs[key]
             state = item.get('state')
             require(state in {'measured', 'assumed', 'missing'}, 'input state is not measured, assumed or missing', name, None, key)
+            require((item.get('label'), item.get('unit')) == INPUT_TEXT[key], 'input label or unit differs from the fixed table', name, None, key)
             if state == 'missing':
                 require(item.get('value') is None, 'missing input has a value', name, None, key)
+                require(item.get('source') is None and item.get('reference') is None, 'missing input has a source or reference', name, None, key)
             else:
                 require(_input_value_ok(key, item.get('value')), 'input value is not usable', name, None, key)
-                require(not (state == 'measured' and item.get('source') in {'generated', 'estimate'}),
+                source = item.get('source')
+                require(not (state == 'measured' and source in {'generated', 'estimate'}),
                         'generated or estimated input labelled measured', name, None, key)
+                require(isinstance(source, str) and source in (MEASURED_SOURCES if state == 'measured' else ASSUMED_SOURCES),
+                        'measured input without a measured source' if state == 'measured' else 'input source is not a known source', name, None, key)
+                reference = item.get('reference')
+                require(isinstance(reference, str) and reference.strip() != '', 'input has no reference', name, None, key)
         values = {key: item.get('value') for key, item in inputs.items()}
         results = report.get('results')
         require(isinstance(results, list), 'result rows are not a list', name)
@@ -237,6 +302,7 @@ def check_derived(data):
             require(key in DEPENDS, 'unexpected result row', name, key if isinstance(key, str) else None)
             require(key not in seen, 'duplicate result row id', name, key)
             seen.add(key)
+            require((row.get('label'), row.get('unit')) == RESULT_TEXT[key], 'result label or unit differs from the fixed table', name, key)
             needs = DEPENDS[key]
             # Dependencies first: everything below is judged against the inputs the row must use.
             require(row.get('inputs') == list(needs), 'result does not depend on its required inputs', name, key)
@@ -260,10 +326,37 @@ def check_derived(data):
     return len(data['cases']) * len(DEPENDS)
 
 
+def _same_input(reported, authored):
+    if isinstance(authored, dict):
+        return isinstance(reported, dict) and set(reported) == set(authored) and all(_same_input(reported[k], authored[k]) for k in authored)
+    if authored is None:
+        return reported is None
+    return _number(reported) and abs(reported - authored) <= RANGE_TOLERANCE_M
+
+
+def check_inputs(data):
+    """The seven inputs of each case against the authored fixture, so inputs and results cannot be edited together."""
+    require(isinstance(data, dict) and isinstance(data.get('cases'), list), 'report is not an object')
+    compared = 0
+    for case in data['cases']:
+        name, report = (case.get('id'), case.get('report')) if isinstance(case, dict) else (None, None)
+        require(isinstance(name, str) and name in AUTHORED_INPUTS, 'unexpected case', name if isinstance(name, str) else None)
+        rows = report.get('inputs') if isinstance(report, dict) else None
+        require(isinstance(rows, list) and all(isinstance(i, dict) for i in rows), 'expected 7 inputs', name)
+        require([i.get('id') for i in rows] == list(INPUT_IDS), 'inputs are not the seven authored inputs in order', name)
+        for item in rows:
+            state, source, value = AUTHORED_INPUTS[name][item['id']]
+            require((item.get('state'), item.get('source')) == (state, source), 'input state or source differs from the authored case', name, None, item['id'])
+            require(_same_input(item.get('value'), value), 'input value differs from the authored case', name, None, item['id'])
+            compared += 1
+    return compared
+
+
 def check_all(data):
-    """Both comparisons; the authored oracles first, then the derivation from inputs."""
+    """All comparisons; the authored oracles first, then the derivation from inputs, then the inputs themselves."""
     count = check(data)
     check_derived(data)
+    check_inputs(data)
     return count
 
 
@@ -295,6 +388,16 @@ def _duplicate_input(d):
     inputs[-1] = copy.deepcopy(inputs[0])  # still seven rows, but the ceiling is gone and the width is twice
 
 
+def _move_viewer_with_results(d):
+    """The viewer moved 1 m sideways and the five viewer rows worked out again: consistent, but not the authored case."""
+    report = next(c for c in d['cases'] if c['id'] == 'rolled')['report']
+    values = {i['id']: i['value'] for i in report['inputs']}
+    values['viewerEye']['x'] += 1
+    for row in report['results']:
+        if 'viewerEye' in DEPENDS[row['id']]:
+            row['value'] = derive(row['id'], values)
+
+
 # (name, corruption, expected public failure). Each must fail with exactly this case/row/reason.
 CONTROLS = [
     ('wrong throw', lambda d: _row(d, 'known', 'throwDistanceMinM').update(value=9), ('known', 'throwDistanceMinM', 'value outside tolerance')),
@@ -323,6 +426,18 @@ CONTROLS = [
      ('known', 'throwDistanceMinM', 'result does not depend on its required inputs')),
     ('generated input reported measured', lambda d: d['cases'][2]['report']['inputs'][0].update(state='measured'),
      ('generated', None, 'generated or estimated input labelled measured')),
+    # Review of #495: a changed unit or label, a measured input without a measured source, and inputs edited with their results.
+    ('metres reported as feet', lambda d: _row(d, 'known', 'viewerDistanceM').update(unit='ft'),
+     ('known', 'viewerDistanceM', 'result label or unit differs from the fixed table')),
+    ('shortest throw labelled longest', lambda d: _row(d, 'rolled', 'throwDistanceMinM').update(label='Throw distance, longest'),
+     ('rolled', 'throwDistanceMinM', 'result label or unit differs from the fixed table')),
+    ('measured input with an unknown source', lambda d: d['cases'][0]['report']['inputs'][0].update(source='bogus'),
+     ('known', None, 'measured input without a measured source')),
+    ('measured input without a reference', lambda d: d['cases'][4]['report']['inputs'][5].update(reference=None),
+     ('changed', None, 'input has no reference')),
+    ('assumed ceiling relabelled measured', lambda d: d['cases'][2]['report']['inputs'][6].update(state='measured', source='survey'),
+     ('generated', 'lensCeilingClearanceM', 'evidence label does not follow the inputs')),
+    ('input and its results edited together', _move_viewer_with_results, ('rolled', None, 'input value differs from the authored case')),
 ]
 
 
