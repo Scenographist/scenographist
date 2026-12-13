@@ -16,12 +16,12 @@
  */
 import type { Env } from "../env";
 import type { Scene } from "../../shared/scene";
-import { publicationExchangeReceipt, type Publication } from "../../shared/export/take-publication";
+import { SOURCE_FRAME, publicationExchangeReceipt, type Publication } from "../../shared/export/take-publication";
 import type { ExchangeReceipt } from "../../shared/connect-contract";
 import { ApiError, notFound } from "../lib/errors";
 import { id, now } from "../lib/ids";
 import { ownedTake } from "./takes";
-import { PublicationError, publicationPaths, publishFrozenTake } from "./export/take-publication";
+import { PublicationError, publicationOutline, publicationPaths, publishFrozenTake } from "./export/take-publication";
 
 export interface StoredPublication {
   takeId: string;
@@ -75,13 +75,82 @@ export async function storedPublication(env: Env, userId: string, takeId: string
 /** The take's newest finished, uncancelled engine package: the only source of publication bytes. */
 async function takePackage(env: Env, userId: string, take: { id: string; scene_id: string }) {
   return env.DB.prepare(
-    `SELECT id FROM export_packages
+    `SELECT id, created_at FROM export_packages
      WHERE user_id = ? AND scene_id = ? AND kind = 'engine' AND status = 'succeeded' AND cancelled_at IS NULL
        AND json_extract(options, '$.takeId') = ?
      ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   )
     .bind(userId, take.scene_id, take.id)
-    .first<{ id: string }>();
+    .first<{ id: string; created_at: string }>();
+}
+
+/** The take's newest engine package of any state, so the sheet can say one is still running. */
+async function latestTakePackage(env: Env, userId: string, take: { id: string; scene_id: string }) {
+  return env.DB.prepare(
+    `SELECT id, status, cancelled_at FROM export_packages
+     WHERE user_id = ? AND scene_id = ? AND kind = 'engine' AND json_extract(options, '$.takeId') = ?
+     ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+  )
+    .bind(userId, take.scene_id, take.id)
+    .first<{ id: string; status: string; cancelled_at: string | null }>();
+}
+
+export interface PublicationPreview {
+  takeId: string;
+  sceneId: string;
+  takeNumber: number;
+  takeName: string;
+  sceneRevision: number;
+  frozenAt: string;
+  frame: typeof SOURCE_FRAME;
+  paths: string[];
+  objects: { id: string; name: string; kind: string; fidelity: "exact" | "visual_only" }[];
+  materials: { id: string; name: string }[];
+  /** The finished package Publish would seal, or null. */
+  package: { id: string; createdAt: string } | null;
+  /** The newest engine package of this take when none has finished: queued, running, failed or cancelled. */
+  pendingPackage: { id: string; status: string } | null;
+  /** The stored publication, once there is one; Publish then answers unchanged. */
+  published: { publicationId: string; digest: string; publishedAt: string } | null;
+  /** Why Publish cannot run now, with the next step; null when it can. */
+  blocked: string | null;
+}
+
+/**
+ * What Publish would seal, read before anything is written: the take's source,
+ * frame, paths, objects (proxies marked visual_only) and materials, and whether
+ * a finished engine package exists. Reads only; renders, hashes and stores nothing.
+ */
+export async function publicationPreview(env: Env, userId: string, takeId: string): Promise<PublicationPreview> {
+  const take = await ownedTake(env, userId, takeId);
+  const snapshot = JSON.parse(take.snapshot) as Scene;
+  const outline = publicationOutline(snapshot);
+  const [pkg, stored] = await Promise.all([takePackage(env, userId, take), storedPublication(env, userId, take.id)]);
+  const latest = pkg ? null : await latestTakePackage(env, userId, take);
+  const pendingPackage = latest ? { id: latest.id, status: latest.cancelled_at ? "cancelled" : latest.status } : null;
+  let blocked: string | null = null;
+  if (!stored && !outline.objects.length) blocked = "The take has no visible objects to publish.";
+  else if (!stored && !pkg)
+    blocked =
+      pendingPackage && (pendingPackage.status === "queued" || pendingPackage.status === "running")
+        ? `Take ${take.number}'s engine export is ${pendingPackage.status}. Publish when it finishes.`
+        : `Take ${take.number} has no finished engine package. Export the take (engine) first.`;
+  return {
+    takeId: take.id,
+    sceneId: take.scene_id,
+    takeNumber: take.number,
+    takeName: take.name,
+    sceneRevision: take.scene_revision,
+    frozenAt: take.created_at,
+    frame: SOURCE_FRAME,
+    paths: publicationPaths(snapshot),
+    objects: outline.objects.map(({ id, name, kind, fidelity }) => ({ id, name, kind, fidelity })),
+    materials: outline.materials.map(({ id, name }) => ({ id, name })),
+    package: pkg ? { id: pkg.id, createdAt: pkg.created_at } : null,
+    pendingPackage,
+    published: stored ? { publicationId: stored.publicationId, digest: stored.digest, publishedAt: stored.createdAt } : null,
+    blocked,
+  };
 }
 
 export async function publishTake(

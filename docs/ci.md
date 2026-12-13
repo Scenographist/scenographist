@@ -235,7 +235,7 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   Other jobs keep their existing bounds.
 - Unchanged:
   - local-only Wrangler dry runs;
-  - the restore drill in `deployment-preflight`;
+  - the restore drill in `deployment-preflight`. Since #473/#474 that job also runs the drill cases (`scripts/drills/restore-local.cases.ts`) and installs Chromium for the release smoke's browser step; its bound is 20 minutes;
   - the CPU-only SAM3D jobs and the BuildKit `--check`;
   - the receiver job steps.
 
