@@ -14,9 +14,41 @@
    A concurrent duplicate cannot repeat the account write. If either write or
    the transaction commit fails, both roll back and the response is 500, so a
    later retry can process it without leaving a partially applied plan.
-4. Retains the existing strictly-older `created` timestamp filter on subscription
-   changes (`users.subscription_event_at`). This is a limited stale-event guard,
-   not a guarantee of complete event ordering.
+4. Orders subscription changes by the event's `created` time against
+   `users.subscription_event_at`; see the next section for equal timestamps.
+
+## Delivery order and events before linking (#472)
+
+Stripe does not deliver in order and `created` has one-second resolution.
+
+- A strictly newer subscription event is applied; a strictly older one is
+  ignored. Neither reads Stripe.
+- A tie is never settled by arrival order. When events with the same `created`
+  (or an undated event against a dated account) say different things, the
+  Worker reads the subscription back (`GET /v1/subscriptions/{id}`, the only
+  Stripe call the webhook makes) and stores that status and price. Update then
+  delete and delete then update therefore end on the same plan. If the read
+  fails, the subscription belongs to another customer, or the event names no
+  subscription, the response is non-2xx, no receipt is written and Stripe
+  retries. A tying event that repeats the stored plan changes nothing.
+- A subscription event whose customer is not linked to any account, and which
+  carries no usable `metadata.userId`, is stored in `stripe_pending_events`
+  with its receipt (`{ received: true, pending: true }`). The delivery that
+  links the customer (`checkout.session.completed`, or a subscription event
+  carrying the user id) applies the pending events by the same ordering rules
+  and deletes them in the same transaction. Pending rows are pruned after 30
+  days.
+- Every write after the receipt is conditional on this delivery's claim token
+  (`stripe_events.claim`), and the receipt itself is written only if the account
+  row and pending events are still what the delivery was planned from;
+  otherwise it is planned again (four attempts, then 503 and Stripe retries).
+  One event has one effect; a replay has none and makes no Stripe call.
+
+Migration `0024_stripe_pending_events.sql` is additive (a table and a nullable
+column) and must be applied before this Worker is deployed. Rollback: redeploy
+the previous Worker; it ignores both, and rows still pending are not applied.
+`worker/test/billing-order.test.ts` covers this with locally signed synthetic
+events and a stubbed Stripe read; it was not checked against a Stripe account.
 
 Ledger rows older than 30 days are pruned as new events arrive; Stripe stops
 retrying well before that.
@@ -65,10 +97,10 @@ products/keys and the real account check above remain outstanding.
 
 [Stripe documents duplicate deliveries and unordered events](https://docs.stripe.com/webhooks#event-ordering).
 Event creation timestamps have second resolution; distinct events can share one.
-The retained timestamp guard cannot resolve same-second conflicting events or
-missing timestamps. Complete authoritative-state reconciliation is not claimed
-by this atomic-receipt change. Validate that behavior with the configured test
-account before treating webhook ordering as fully reconciled. Event mode is
+The #132 change alone could not resolve same-second conflicting events or
+missing timestamps; #472 (above) reconciles those against the subscription,
+tested with a stubbed read only. Validate it with the configured test account
+before treating webhook ordering as fully reconciled. Event mode is
 identified by [the `livemode` field](https://docs.stripe.com/api/events/object).
 
 [D1 batches commit their statements together or roll them back](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch).
