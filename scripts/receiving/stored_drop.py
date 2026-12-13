@@ -30,18 +30,25 @@ no ZIP may hold two entries with one path, no file list (a package's, or the
 published manifest's) two rows with one path, and no JSON object two members
 with one name; every ZIP path must be a plain relative one. A dict built from
 such input keeps the last value and hides the first, so these stop the run
-with the duplicated path named and nothing unpacked.
+with the duplicated path named and nothing unpacked. That includes each take's
+engine/manifest.json and the published publication.json and receipt.json, read
+here whenever the ZIP holds them once.
 
 Identity (#491). Generated ids (user, take, package) are never compared with
 fixed values, but they must agree with each other wherever they appear:
   - each take: its package id, the package's scene and take id, each file's
     download link, the snapshot's scene and revision, and the scene named in
-    the ZIP's engine/manifest.json;
+    the ZIP's engine/manifest.json, which must be there;
+  - across takes: one scene and project; take b is another take than a; no two
+    of the three exports share a package id;
   - published: the receipt (shared/export/take-publication.ts,
     publicationExchangeReceipt) and the manifest's source in the route's
     archive, against take a's row, the snapshot's project and scene and the
     signed-in owner; the two publication ids the route answered against the
     archive's publication.json; the package it sealed against take a's packages.
+    The receipt's revision, error and target are null as the route writes
+    them, and its time is a timestamp not before the take was frozen.
+A member that is absent never agrees with anything, another absent one included.
 Each disagreement is reported as "identity_mismatch: <field>: ...". The scene's
 own object and material ids, the manifest digest and the file hashes are
 checked later by check_publication.py. Exit 1 on any failure.
@@ -56,10 +63,22 @@ import posixpath
 import sys
 import zipfile
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 TAKES = ("a", "b", "again")
 PUBLICATION_JSON, RECEIPT_JSON = "publication.json", "receipt.json"
+ENGINE_MANIFEST = "engine/manifest.json"
+
+
+class _Missing:
+    """What at() returns for an absent member. No value read from a drop can be this object."""
+
+    def __repr__(self) -> str:
+        return "<missing>"
+
+
+MISSING = _Missing()
 
 
 def load_json(text: str | bytes, where: str, fails: list[str]):
@@ -100,17 +119,21 @@ def preflight(drop: dict) -> list[str]:
         fails += duplicate_paths(names, "duplicate_zip_entry", f"take {key} ZIP")
         fails += unsafe_paths(names, f"take {key} ZIP")
         fails += duplicate_paths([f["path"] for f in t["package"]["files"]], "duplicate_manifest_row", f"take {key} file list")
+        if names.count(ENGINE_MANIFEST) == 1:
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(t["archive"]))) as z:
+                load_json(z.read(ENGINE_MANIFEST), f"take {key} {ENGINE_MANIFEST}", fails)
     if "published" in drop:
         raw = drop["published"]["archive"]
         names = zip_names(raw)
-        dup = duplicate_paths(names, "duplicate_zip_entry", "published ZIP")
-        fails += dup + unsafe_paths(names, "published ZIP")
-        if not dup and PUBLICATION_JSON in names:
-            with zipfile.ZipFile(io.BytesIO(base64.b64decode(raw))) as z:
+        fails += duplicate_paths(names, "duplicate_zip_entry", "published ZIP")
+        fails += unsafe_paths(names, "published ZIP")
+        # Each document is read when the ZIP holds it once, whatever else is duplicated.
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(raw))) as z:
+            if names.count(PUBLICATION_JSON) == 1:
                 pub = load_json(z.read(PUBLICATION_JSON), "published publication.json", fails)
-                if RECEIPT_JSON in names:
-                    load_json(z.read(RECEIPT_JSON), "published receipt.json", fails)
-            fails += duplicate_paths([f["path"] for f in pub["manifest"]["files"]], "duplicate_manifest_row", "published manifest files")
+                fails += duplicate_paths([f["path"] for f in pub["manifest"]["files"]], "duplicate_manifest_row", "published manifest files")
+            if names.count(RECEIPT_JSON) == 1:
+                load_json(z.read(RECEIPT_JSON), "published receipt.json", fails)
     return fails
 
 
@@ -121,19 +144,20 @@ class Joins:
         self.fails: list[str] = []
 
     def same(self, field: str, got, source: str, want) -> None:
-        if type(got) is not type(want) or got != want:
+        # An absent member (MISSING) agrees with nothing; against a present value the types already differ.
+        if got is MISSING or type(got) is not type(want) or got != want:
             self.fails.append(f"identity_mismatch: {field}: {got!r}, but {source} is {want!r}")
 
 
 def at(value, *path):
-    """Nested lookup; a missing member reads as the string '<missing>', which equals nothing real."""
+    """Nested lookup; an absent member reads as MISSING, which Joins.same never accepts on either side."""
     for k in path:
         if isinstance(value, dict) and k in value:
             value = value[k]
         elif isinstance(value, list) and isinstance(k, int) and k < len(value):
             value = value[k]
         else:
-            return "<missing>"
+            return MISSING
     return value
 
 
@@ -148,10 +172,23 @@ def take_identity(key: str, t: dict, files: dict[str, bytes], j: Joins) -> None:
     j.same(f"{w} snapshot.revision", at(snap, "revision"), f"{w} take.sceneRevision", take["sceneRevision"])
     for i, f in enumerate(pkg["files"]):
         j.same(f"{w} package.files[{i}].url", at(f, "url"), "this package's link for that path", f"/api/exports/{t['packageId']}/files/{f['path']}")
-    if "engine/manifest.json" in files:
-        scene = at(load_json(files["engine/manifest.json"], f"{w} engine/manifest.json", j.fails), "scene")
+    if ENGINE_MANIFEST not in files:
+        j.fails.append(f"identity_mismatch: {w} {ENGINE_MANIFEST}: not in the ZIP, so nothing in it names {w}'s scene and revision")
+    else:
+        scene = at(load_json(files[ENGINE_MANIFEST], f"{w} {ENGINE_MANIFEST}", j.fails), "scene")
         j.same(f"{w} engine/manifest.json scene.id", at(scene, "id"), f"{w} take.sceneId", take["sceneId"])
         j.same(f"{w} engine/manifest.json scene.revision", at(scene, "revision"), f"{w} take.sceneRevision", take["sceneRevision"])
+
+
+def instant(value) -> datetime | None:
+    """An ISO 8601 timestamp with its offset (Z as the route writes it), or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
@@ -184,7 +221,7 @@ def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
     j.same(f"{m}.sceneRevision", at(src, "sceneRevision"), "take a take.sceneRevision", take["sceneRevision"])
     j.same(f"{m}.frozenAt", at(src, "frozenAt"), "take a take.createdAt", take["createdAt"])
     j.same(f"{m}.sceneId", at(src, "sceneId"), "take a take.sceneId", take["sceneId"])
-    j.same(f"{m}.projectId", at(src, "projectId"), "take a snapshot.projectId", snap["projectId"])
+    j.same(f"{m}.projectId", at(src, "projectId"), "take a snapshot.projectId", at(snap, "projectId"))
 
     # The receipt, field by field as publicationExchangeReceipt and the publish route write it.
     r = "receipt.json"
@@ -193,18 +230,22 @@ def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
     j.same(f"{r} direction", at(receipt, "direction"), "a publication's direction", "out")
     j.same(f"{r} status", at(receipt, "status"), "the first publish answer", at(p, "status", 0))
     j.same(f"{r} error", at(receipt, "error"), "an applied receipt's error", None)
+    j.same(f"{r} revision", at(receipt, "revision"), "a publication receipt's revision", None)
     j.same(f"{r} target", at(receipt, "target"), "an unverified target", None)
     j.same(f"{r} source.system", at(receipt, "source", "system"), "the take source system", "scenographist-take")
     j.same(f"{r} source.versionId", at(receipt, "source", "versionId"), "take a take.id", take["id"])
     j.same(f"{r} source.label", at(receipt, "source", "label"), "take a take.name", take["name"])
     j.same(f"{r} source.createdAt", at(receipt, "source", "createdAt"), "take a take.createdAt", take["createdAt"])
-    j.same(f"{r} scope.projectId", at(receipt, "scope", "projectId"), "take a snapshot.projectId", snap["projectId"])
+    j.same(f"{r} scope.projectId", at(receipt, "scope", "projectId"), "take a snapshot.projectId", at(snap, "projectId"))
     j.same(f"{r} scope.sceneId", at(receipt, "scope", "sceneId"), "take a take.sceneId", take["sceneId"])
     j.same(f"{r} ownerId", at(receipt, "ownerId"), "the drop's ownerId", drop["ownerId"])
     j.same(f"{r} connectionId", at(receipt, "connectionId"), "the frozen-takes connection of take a's scene", f"frozen-takes:{take['sceneId']}")
     exchange = at(receipt, "exchangeId")
-    if not isinstance(exchange, str) or not exchange or exchange == "<missing>":
+    if not isinstance(exchange, str) or not exchange:
         j.fails.append(f"identity_mismatch: {r} exchangeId: {exchange!r} is not an exchange id")
+    stamp, frozen = instant(at(receipt, "at")), instant(take["createdAt"])
+    if stamp is None or frozen is None or stamp < frozen:
+        j.fails.append(f"identity_mismatch: {r} at: {at(receipt, 'at')!r} is not a time at or after take a take.createdAt {take['createdAt']!r}")
 
     # The archive holds exactly the two documents and the manifest's files.
     listed = {"files/" + f["path"] for f in at(pub, "manifest", "files")} | {PUBLICATION_JSON, RECEIPT_JSON}
@@ -307,6 +348,10 @@ def main() -> int:
         joins.same(f"take {key} snapshot.projectId", at(drop[key]["snapshot"], "projectId"), "take a snapshot.projectId", at(drop["a"]["snapshot"], "projectId"))
     if drop["b"]["take"]["id"] == drop["a"]["take"]["id"]:
         joins.fails.append(f"identity_mismatch: take b take.id: {drop['b']['take']['id']!r} is take a's id")
+    # Three exports, three packages. (a and its second export keep the earlier message above.)
+    for key, other in (("b", "a"), ("b", "again")):
+        if drop[key]["packageId"] == drop[other]["packageId"]:
+            joins.fails.append(f"identity_mismatch: take {key} packageId: {drop[key]['packageId']!r} is take {other}'s package")
     if not joins.fails:
         print("identity: each take's package, links, snapshot and engine manifest name that take and scene"
               + ("; the receipt, the manifest source and both reply ids name take a, its scene, project, owner and the archive's publication" if "published" in drop else ""))

@@ -92,14 +92,46 @@ def put(value, path: str, new) -> None:
     value[keys[-1]] = new
 
 
-def run(drop: dict | str) -> tuple[int, list[str], str]:
-    """The checker as CI runs it: exit status, FAIL lines, all output."""
+def run_full(drop: dict | str) -> tuple[int, list[str], str, list[str]]:
+    """The checker as CI runs it: exit status, FAIL lines, all output, and every file it wrote."""
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "stored-drop.json"
         source.write_text(drop if isinstance(drop, str) else json.dumps(drop, indent=1) + "\n")
-        r = subprocess.run([sys.executable, str(CHECKER), str(source), str(Path(tmp) / "out")], capture_output=True, text=True)
+        out = Path(tmp) / "out"
+        r = subprocess.run([sys.executable, str(CHECKER), str(source), str(out)], capture_output=True, text=True)
+        written = sorted(str(f.relative_to(out)) for f in out.rglob("*") if f.is_file()) if out.exists() else []
     fails = [line[5:] for line in r.stdout.splitlines() if line.startswith("FAIL ")]
-    return r.returncode, fails, r.stdout + r.stderr
+    return r.returncode, fails, r.stdout + r.stderr, written
+
+
+def run(drop: dict | str) -> tuple[int, list[str], str]:
+    return run_full(drop)[:3]
+
+
+def set_take_file(drop: dict, key: str, name: str, data: bytes | None) -> None:
+    """Replace (or with None, remove) one file of a take in its ZIP, its file list and its own download together."""
+    t = drop[key]
+    items = unzip(t["archive"])
+    assert name in dict(items), name
+    if data is None:
+        t["archive"] = rezip([i for i in items if i[0] != name])
+        t["package"]["files"] = [f for f in t["package"]["files"] if f["path"] != name]
+        del t["downloads"][name]
+        return
+    t["archive"] = rezip([(n, data if n == name else x) for n, x in items])
+    t["downloads"][name] = base64.b64encode(data).decode()
+    for f in t["package"]["files"]:
+        if f["path"] == name:
+            f["sizeBytes"] = len(data)
+
+
+def use_package(drop: dict, key: str, package_id: str) -> None:
+    """Make a take name another package id everywhere it names its own: packageId, package.id and every link."""
+    t = drop[key]
+    old = t["packageId"]
+    t["packageId"] = t["package"]["id"] = package_id
+    for f in t["package"]["files"]:
+        f["url"] = f["url"].replace(old, package_id)
 
 
 def codes(fails: list[str]) -> set[str]:
@@ -142,7 +174,8 @@ def duplicate_manifest_rows(base: dict) -> list[tuple[str, dict, str]]:
     return out
 
 
-def duplicate_both(base: dict) -> list[tuple[str, dict, str]]:
+def duplicate_both(base: dict) -> list[tuple[str, dict, str, str]]:
+    """(label, drop, the path twice in the ZIP, the path twice in the list)."""
     out = []
     for key in TAKES:
         items = unzip(base[key]["archive"])
@@ -151,7 +184,17 @@ def duplicate_both(base: dict) -> list[tuple[str, dict, str]]:
             d[key]["package"]["files"].insert(i, {**row, "status": "failed", "sizeBytes": 0, "error": "decoy"})
             at = [n for n, _ in items].index(row["path"])
             d[key]["archive"] = rezip(items[:at] + [(row["path"], decoy(items[at][1]))] + items[at:])
-            out.append((f"take {key} {row['path']} twice in the ZIP and in the file list", d, row["path"]))
+            out.append((f"take {key} {row['path']} twice in the ZIP and in the file list", d, row["path"], row["path"]))
+    # The published archive: files/<path> twice in the ZIP, <path> twice in publication.json's manifest.
+    items = unzip(base["published"]["archive"])
+    pub = json.loads(dict(items)["publication.json"])
+    for i, row in enumerate(pub["manifest"]["files"]):
+        d = copy.deepcopy(base)
+        edit_entry(d, "published", "publication.json", lambda p, i=i, row=row: p["manifest"]["files"].insert(i, {**row, "sha256": "0" * 64}))
+        again = unzip(d["published"]["archive"])
+        at = [n for n, _ in again].index("files/" + row["path"])
+        d["published"]["archive"] = rezip(again[:at] + [(again[at][0], decoy(again[at][1]))] + again[at:])
+        out.append((f"published {row['path']} twice in the ZIP and in the manifest", d, "files/" + row["path"], row["path"]))
     return out
 
 
@@ -174,6 +217,16 @@ def duplicate_json_keys(base: dict) -> list[tuple[str, dict | str, str]]:
                 raw_entry("publication.json", "{", '{"publicationId": "%s",' % OTHER_PUBLICATION), "publicationId"))
     text = json.dumps(base, indent=1) + "\n"
     out.append(("stored-drop.json ownerId twice", text.replace("{", '{"ownerId": "%s",' % OTHER_OWNER, 1), "ownerId"))
+    # A take's engine/manifest.json naming its scene twice (decoy first), in the ZIP, its download and
+    # its listed size alike. Take a and its second export change together, to stay byte-identical.
+    for keys in (("a", "again"), ("b",)):
+        d = copy.deepcopy(base)
+        for key in keys:
+            text = dict(unzip(d[key]["archive"]))["engine/manifest.json"].decode()
+            old = '"scene": {'
+            assert text.count(old) == 1
+            set_take_file(d, key, "engine/manifest.json", text.replace(old, old + '"id": "%s",' % OTHER_SCENE).encode())
+        out.append((f"take {' and '.join(keys)} engine/manifest.json scene.id twice", d, "id"))
     return out
 
 
@@ -182,10 +235,19 @@ def unsafe_zip_paths(base: dict) -> list[tuple[str, dict, str]]:
     out = []
     items = unzip(base["published"]["archive"])
     genuine = dict(items)["files/materials.json"]
-    for name in ("files/./materials.json", "files/engine/../materials.json", "files/../../escape.txt", "/files/materials.json"):
+    for name in ("files/./materials.json", "files/engine/../materials.json", "files/../../escape.txt", "/files/materials.json",
+                 # one per remaining clause of the rule: a backslash, a colon, a leading "..", ".." alone, no name
+                 "files\\materials.json", "C:/files/materials.json", "../escape.txt", "..", ""):
         d = copy.deepcopy(base)
         d["published"]["archive"] = rezip(items + [(name, decoy(genuine))])
-        out.append((f"published ZIP also holds {name}", d, name))
+        out.append((f"published ZIP also holds {name!r}", d, name))
+    # The takes' own ZIPs: an alias of a listed file, and a path that leaves the take's folder.
+    for key in TAKES:
+        items = unzip(base[key]["archive"])
+        for name in ("engine/./manifest.json", "../escape.txt"):
+            d = copy.deepcopy(base)
+            d[key]["archive"] = rezip(items + [(name, decoy(dict(items)["engine/manifest.json"]))])
+            out.append((f"take {key} ZIP also holds {name!r}", d, name))
     return out
 
 
@@ -228,6 +290,13 @@ def identity_mismatches(base: dict) -> list[tuple[str, dict, set[str]]]:
     receipt("receipt's source is another system", {r + "source.system"}, {"source.system": "speckle"})
     receipt("receipt reports unchanged", {r + "status"}, {"status": "unchanged"})
     receipt("receipt carries an error", {r + "error"}, {"error": "source_unavailable"})
+    receipt("receipt is of another connector", {r + "connector"}, {"connector": "speckle"})
+    receipt("receipt names a target application", {r + "target"}, {"target": {"application": "synthetic-editor", "version": "0.0.0"}})
+    receipt("receipt carries take B's revision", {r + "revision"}, {"revision": b["take"]["sceneRevision"]})
+    receipt("receipt is dated before the take was frozen", {r + "at"}, {"at": "2000-01-01T00:00:00.000Z"})
+    receipt("receipt's time is not a timestamp", {r + "at"}, {"at": "soon"})
+    receipt("receipt's time has no offset", {r + "at"}, {"at": "2999-01-01T00:00:00.000"})
+    case("receipt has no time", {r + "at"}, lambda d: edit_entry(d, "published", "receipt.json", lambda x: x.pop("at")))
 
     # The manifest's source against the take's row and the snapshot.
     source("manifest names take B's id", {m + "takeId"}, {"takeId": b["take"]["id"]})
@@ -238,6 +307,10 @@ def identity_mismatches(base: dict) -> list[tuple[str, dict, set[str]]]:
     source("manifest carries take B's freeze time", {m + "frozenAt"}, {"frozenAt": b["take"]["createdAt"]})
     source("manifest names another scene", {m + "sceneId"}, {"sceneId": OTHER_SCENE})
     source("manifest names another project", {m + "projectId"}, {"projectId": OTHER_PROJECT})
+    source("manifest's source is another system", {m + "system"}, {"system": "speckle"})
+    # Equal as numbers, not as JSON values: 2.0 is not the take's 2.
+    source("manifest carries the take number as a float", {m + "takeNumber"}, {"takeNumber": float(a["take"]["number"])})
+    source("manifest carries the revision as a float", {m + "sceneRevision"}, {"sceneRevision": float(a["take"]["sceneRevision"])})
 
     def both_b(d: dict) -> None:
         edit_entry(d, "published", "receipt.json", lambda x: [put(x, k, v) for k, v in take_b.items()])
@@ -260,6 +333,28 @@ def identity_mismatches(base: dict) -> list[tuple[str, dict, set[str]]]:
         edit_entry(d, "published", "publication.json", lambda p: p.update(publicationId=OTHER_PUBLICATION))
     case("replies and archive agree on an id its digest does not give", {"publication.json publicationId"}, all_three)
     case("the route sealed take B's package", {"published.packageId"}, lambda d: d["published"].update(packageId=b["packageId"]))
+
+    # An absent member agrees with nothing: not with the text "<missing>", not with another absent one.
+    def owner_sentinel(d: dict) -> None:
+        d["ownerId"] = "<missing>"
+        edit_entry(d, "published", "receipt.json", lambda x: x.pop("ownerId"))
+    case("receipt has no owner and the drop's owner is the text <missing>", {r + "ownerId"}, owner_sentinel)
+
+    def no_project(d: dict, everywhere: bool = False) -> None:
+        for key in TAKES:
+            del d[key]["snapshot"]["projectId"]
+        if everywhere:
+            edit_entry(d, "published", "receipt.json", lambda x: x["scope"].pop("projectId"))
+            edit_entry(d, "published", "publication.json", lambda p: p["manifest"]["source"].pop("projectId"))
+    all_projects = {r + "scope.projectId", m + "projectId", "take b snapshot.projectId", "take again snapshot.projectId"}
+    case("no snapshot names a project", all_projects, no_project)
+    case("no snapshot, receipt or manifest names a project", all_projects, lambda d: no_project(d, True))
+
+    def no_project_unpublished(d: dict) -> None:
+        del d["published"]
+        no_project(d)
+    case("no snapshot names a project, in a drop without the published section",
+         {"take b snapshot.projectId", "take again snapshot.projectId"}, no_project_unpublished)
 
     # The same joins from the other side: the drop's own rows moved, the archive unchanged.
     case("the drop names another owner", {r + "ownerId"}, lambda d: d.update(ownerId=OTHER_OWNER))
@@ -286,9 +381,22 @@ def identity_mismatches(base: dict) -> list[tuple[str, dict, set[str]]]:
         case(f"{w}package is not an engine package", {w + "package.kind"}, lambda d, key=key: d[key]["package"].update(kind="handoff"))
         case(f"{w}snapshot is of another scene", {w + "snapshot.id"}, lambda d, key=key: d[key]["snapshot"].update(id=OTHER_SCENE))
         case(f"{w}snapshot is of another revision", {w + "snapshot.revision"}, lambda d, key=key, t=t: d[key]["snapshot"].update(revision=t["snapshot"]["revision"] + 1))
-        link = t["package"]["files"][0]["url"].replace(t["packageId"], other["packageId"])
-        case(f"{w}first file links to another package", {w + "package.files[0].url"}, lambda d, key=key, link=link: d[key]["package"]["files"][0].update(url=link))
+        case(f"{w}snapshot carries the revision as a float", {w + "snapshot.revision"}, lambda d, key=key, t=t: d[key]["snapshot"].update(revision=float(t["snapshot"]["revision"])))
+        for i, row in enumerate(t["package"]["files"]):
+            link = row["url"].replace(t["packageId"], other["packageId"])
+            case(f"{w}file {i} ({row['path']}) links to another package", {w + f"package.files[{i}].url"}, lambda d, key=key, i=i, link=link: d[key]["package"]["files"][i].update(url=link))
 
+    # Across takes: b must be another take than a, and no two exports share a package.
+    def b_is_a(d: dict) -> None:
+        d["b"]["take"]["id"] = d["b"]["package"]["options"]["takeId"] = a["take"]["id"]
+    case("take b carries take a's id, its package agreeing", {"take b take.id"}, b_is_a)
+    for other in ("a", "again"):
+        case(f"take b names take {other}'s package throughout", {"take b packageId"}, lambda d, other=other: use_package(d, "b", base[other]["packageId"]))
+
+    # engine/manifest.json taken out of the ZIP, the file list and the downloads together.
+    for keys in (("a", "again"), ("b",)):
+        case(f"take {' and '.join(keys)} without engine/manifest.json", {f"take {k} engine/manifest.json" for k in keys},
+             lambda d, keys=keys: [set_take_file(d, k, "engine/manifest.json", None) for k in keys])
 
     # engine/manifest.json in the ZIP and in its own download, changed together and to the same
     # length. Take a and its second export change together, as they must stay byte-identical.
@@ -314,6 +422,16 @@ def identity_mismatches(base: dict) -> list[tuple[str, dict, set[str]]]:
     def b_elsewhere(d: dict) -> None:
         d["b"]["take"]["sceneId"] = d["b"]["package"]["sceneId"] = d["b"]["snapshot"]["id"] = OTHER_SCENE
     case("take b is consistently of another scene", {"take b take.sceneId", "take b engine/manifest.json scene.id"}, b_elsewhere)
+    return out
+
+
+def mismatched_reply_ids(base: dict) -> list[tuple[str, dict, str]]:
+    """(label, drop, the reply that disagrees with the archive). The two reply ids differ from each other."""
+    out = []
+    for i in (0, 1):
+        d = copy.deepcopy(base)
+        d["published"]["publicationId"][i] = OTHER_PUBLICATION
+        out.append((f"reply {i} names another publication than reply {1 - i}", d, f"published.publicationId[{i}]"))
     return out
 
 
@@ -361,14 +479,16 @@ CLASSES = {
     "duplicate JSON member": duplicate_json_keys,
     "unsafe ZIP path": unsafe_zip_paths,
     "identity mismatch": identity_mismatches,
+    "mismatched reply ids": mismatched_reply_ids,
 }
 EXPECTED_COUNTS = {
     "duplicate ZIP entry": 32,
     "duplicate manifest row": 14,
-    "duplicate ZIP entry and manifest row": 12,
-    "duplicate JSON member": 4,
-    "unsafe ZIP path": 4,
-    "identity mismatch": 61,
+    "duplicate ZIP entry and manifest row": 14,
+    "duplicate JSON member": 6,
+    "unsafe ZIP path": 15,
+    "identity mismatch": 92,
+    "mismatched reply ids": 2,
 }
 
 
@@ -418,11 +538,12 @@ class StoredDrop(unittest.TestCase):
         refused = 0
         for label, drop, path in cases:
             with self.subTest(label):
-                rc, fails, text = run(drop)
+                rc, fails, text, written = run_full(drop)
                 self.assertEqual(rc, 1, f"accepted: {label}\n{text}")
                 self.assertEqual(codes(fails), {code}, text)
                 self.assertTrue(any(where(path) in f for f in fails), f"{path} is not named\n{text}")
                 self.assertNotIn("ZIP entries match", text, "something was indexed before the refusal")
+                self.assertEqual(written, [], "something was unpacked before the refusal")
                 refused += 1
         self.assertEqual(refused, len(cases))
 
@@ -435,12 +556,15 @@ class StoredDrop(unittest.TestCase):
     def test_duplicate_in_both_names_both(self) -> None:
         cases = duplicate_both(self.base)
         refused = 0
-        for label, drop, path in cases:
+        for label, drop, in_zip, in_list in cases:
             with self.subTest(label):
-                rc, fails, text = run(drop)
+                rc, fails, text, written = run_full(drop)
                 self.assertEqual(rc, 1, f"accepted: {label}\n{text}")
                 self.assertEqual(codes(fails), {"duplicate_zip_entry", "duplicate_manifest_row"}, text)
-                self.assertEqual(sorted(f.split(": ")[2] for f in fails), [f"{path} appears 2 times"] * 2, text)
+                self.assertEqual(sorted(f.split(": ")[2] for f in fails), sorted([f"{in_zip} appears 2 times", f"{in_list} appears 2 times"]), text)
+                self.assertEqual({f.split(":")[0]: f.split(": ")[2] for f in fails},
+                                 {"duplicate_zip_entry": f"{in_zip} appears 2 times", "duplicate_manifest_row": f"{in_list} appears 2 times"}, text)
+                self.assertEqual(written, [], "something was unpacked before the refusal")
                 refused += 1
         self.assertEqual(refused, len(cases))
 
@@ -462,6 +586,20 @@ class StoredDrop(unittest.TestCase):
                 refused += 1
         self.assertEqual(refused, len(cases))
 
+    def test_mismatched_reply_ids_name_the_reply(self) -> None:
+        cases = mismatched_reply_ids(self.base)
+        refused = 0
+        for label, drop, field in cases:
+            with self.subTest(label):
+                rc, fails, text = run(drop)
+                self.assertEqual(rc, 1, f"accepted: {label}\n{text}")
+                # The earlier check keeps its own message; the join names which reply left the archive.
+                self.assertEqual(codes(fails), {"publish twice gave two publications", "identity_mismatch"}, text)
+                self.assertEqual(len(fails), 2, text)
+                self.assertEqual(fields(fails), {field}, text)
+                refused += 1
+        self.assertEqual(refused, len(cases))
+
 
 def tally() -> None:
     base = baseline()
@@ -473,7 +611,7 @@ def tally() -> None:
         rc, fails, _ = run(drop)
         print(f"control (must fail as before): {label}: exit {rc}, own message {'kept' if any(message in f for f in fails) else 'missing'}")
     for name, make in CLASSES.items():
-        results = [(label, run(drop)[0]) for label, drop, _ in make(base)]
+        results = [(c[0], run(c[1])[0]) for c in make(base)]
         print(f"{name}: {sum(1 for _, rc in results if rc == 1)} of {len(results)} rejected, {sum(1 for _, rc in results if rc == 0)} accepted")
         for label, rc in results:
             if rc not in (0, 1):
