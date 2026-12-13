@@ -346,7 +346,13 @@ jobs:
       - run: npm run test:deployment
       - run: node --import tsx --test scripts/drills/*.test.ts
       - run: node --import tsx scripts/drills/restore-local.ts --record test-results/recovery-local.json
-      - run: npm run preflight -- --target local --json
+      # Migration history is compared with the base commit's own Git objects
+      # (docs/deployment.md), which this change cannot rewrite.
+      - env:
+          HISTORY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$HISTORY_BASE"
+          npm run preflight -- --target local --json --history-base "$HISTORY_BASE"
       # No account token, provisioning, inference or remote deployment.
       - run: npm run build
       - run: npx wrangler deploy --dry-run --outdir test-results/deployment/default
