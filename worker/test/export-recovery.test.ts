@@ -12,6 +12,7 @@ import { handleQueueBatch, MAX_START_ATTEMPTS, type QueueBody } from "../queue";
 import { contributor, contributorsFor } from "../services/export/registry";
 import { STORAGE_RETRY, type ExportMessage } from "../services/export/handler";
 import {
+  abandonExportPackage,
   EXPORT_RECOVERY,
   LOST_FILE,
   MAX_REPAIR_ATTEMPTS,
@@ -852,5 +853,179 @@ describe("storage faults (#471)", () => {
     expect(calls).toBe(2);
     expect(await fileRow(body.id!)).toEqual({ status: "succeeded", error: null, size_bytes: content(path(0)).length });
     await expectOutcome(body.id!, 1, "succeeded");
+  });
+});
+
+describe("cleanup of a cancelled upload (#489)", () => {
+  const CLEANUP = "cleanup";
+  const fileRows = (packageId: string) =>
+    env.DB.prepare("SELECT id, path, r2_key, status, error FROM export_files WHERE package_id = ? ORDER BY path").bind(packageId)
+      .all<{ id: string; path: string; r2_key: string; status: string; error: string | null }>().then((r) => r.results);
+  const cleanups = async (packageId: string) => (await repairs(packageId)).filter((r) => r.reason === CLEANUP);
+  const messageFor = (fileId: string) => accepted.find((m) => "fileId" in m && m.fileId === fileId)!;
+
+  /**
+   * The owner cancels while the object of `path` is being stored, and the
+   * first `failures` deletes of any object fail. Returns the delete spy.
+   */
+  function cancelDuringWrite(packageId: string, cancelPath: string, failures: number) {
+    const put = env.BUCKET.put.bind(env.BUCKET);
+    vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+      const object = await put(...args);
+      if (String(args[0]).endsWith(cancelPath))
+        expect((await requestAs(owner, `/api/exports/${packageId}/cancel`, json("POST", {}))).status).toBe(200);
+      return object;
+    }) as R2Bucket["put"]);
+    const remove = env.BUCKET.delete.bind(env.BUCKET);
+    let left = failures;
+    return vi.spyOn(env.BUCKET, "delete").mockImplementation((async (...args: Parameters<R2Bucket["delete"]>) => {
+      if (left-- > 0) throw new Error("synthetic storage outage on delete");
+      return remove(...args);
+    }) as R2Bucket["delete"]);
+  }
+  const apiStatus = async (packageId: string) =>
+    ((await (await requestAs(owner, `/api/exports/${packageId}`)).json()) as { status: string }).status;
+
+  it("a failed delete is recorded, and the redelivery leaves no object for the cancelled file", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    const deletes = cancelDuringWrite(body.id!, path(0), 1);
+    const first = deliver([messageFor(file.id)]);
+    await handleQueueBatch(first, env);
+    // The object is still stored, so the message is not acknowledged as finished work.
+    expect(first.messages[0]).toMatchObject({ acked: false, retried: true });
+    expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
+    expect(await cleanups(body.id!)).toMatchObject([{ target: `cleanup:${file.id}`, resolved_at: null }]);
+
+    const second = deliver([messageFor(file.id)], 2);
+    await handleQueueBatch(second, env);
+    expect(second.messages[0]).toMatchObject({ acked: true, retried: false });
+    expect(await env.BUCKET.head(file.r2_key)).toBeNull();
+    expect(await stored(body.id!)).toEqual({});
+    expect((await cleanups(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+    expect(await apiStatus(body.id!)).toBe("cancelled");
+
+    // Repeat delivery after the cleanup finished: nothing is left, nothing is written, no error.
+    const third = deliver([messageFor(file.id)], 3);
+    await handleQueueBatch(third, env);
+    expect(third.messages[0]).toMatchObject({ acked: true, retried: false });
+    expect(deletes.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(await stored(body.id!)).toEqual({});
+    expect(writes.get(path(0))).toBe(1);
+  });
+
+  it("a consumer that stops between the write and its cleanup record leaves no object after redelivery", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    cancelDuringWrite(body.id!, path(0), 0);
+    // The delivery dies right after the object is stored: nothing is recorded.
+    let down = true;
+    const fault = faultDatabase((sql) => sql.startsWith("UPDATE export_files SET status = 'succeeded'"), () => down);
+    const first = deliver([messageFor(file.id)]);
+    await handleQueueBatch(first, env);
+    down = false;
+    fault.mockRestore();
+    expect(first.messages[0]).toMatchObject({ acked: false, retried: true });
+    expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
+    expect(await repairs(body.id!)).toEqual([]);
+    const second = deliver([messageFor(file.id)], 2);
+    await handleQueueBatch(second, env);
+    expect(second.messages[0]).toMatchObject({ acked: true, retried: false });
+    expect(await stored(body.id!)).toEqual({});
+  });
+
+  it("after a restart with no redelivery, the recovery alarm finishes the cleanup", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    cancelDuringWrite(body.id!, path(0), 1);
+    await handleQueueBatch(deliver([messageFor(file.id)]), env);
+    expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
+    // The consumer is gone and the message is never delivered again.
+    await alarm(body.id!);
+    expect(await stored(body.id!)).toEqual({});
+    expect((await cleanups(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+    expect((await fileRows(body.id!))[0]).toMatchObject({ status: "failed" });
+    expect(await apiStatus(body.id!)).toBe("cancelled");
+  });
+
+  it("a delete that keeps failing stays recorded through every delivery, and the sweep finishes it later", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    // The first delivery and both redeliveries each fail their delete.
+    cancelDuringWrite(body.id!, path(0), MAX_START_ATTEMPTS);
+    for (let attempt = 1; attempt <= MAX_START_ATTEMPTS; attempt++) {
+      const b = deliver([messageFor(file.id)], attempt);
+      await handleQueueBatch(b, env);
+      expect(b.messages[0].acked !== b.messages[0].retried).toBe(true);
+      expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
+    }
+    expect((await cleanups(body.id!))[0]).toMatchObject({ target: `cleanup:${file.id}`, resolved_at: null });
+    // Storage is back: the hourly sweep picks the open record up.
+    await recoverExports(env);
+    expect(await stored(body.id!)).toEqual({});
+    expect((await repairs(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+    expect(await apiStatus(body.id!)).toBe("cancelled");
+  });
+
+  it("an object that is already missing during cleanup is not an error", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    const remove = env.BUCKET.delete.bind(env.BUCKET);
+    cancelDuringWrite(body.id!, path(0), 1);
+    await handleQueueBatch(deliver([messageFor(file.id)]), env);
+    expect(await cleanups(body.id!)).toMatchObject([{ resolved_at: null }]);
+    // Something else removed the object, and the store answers a delete of it with an error.
+    await remove(file.r2_key);
+    vi.mocked(env.BUCKET.delete).mockRejectedValue(new Error("synthetic: no such object"));
+    const again = deliver([messageFor(file.id)], 2);
+    await handleQueueBatch(again, env);
+    expect(again.messages[0]).toMatchObject({ acked: true, retried: false });
+    expect((await cleanups(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+    expect(await recoverExportPackage(env, body.id!)).toBe("done");
+  });
+
+  it("a file completed before the cancel is kept, with its bytes, while the cancelled file's object is removed", async () => {
+    const { body } = await create(2);
+    const [done, late] = await fileRows(body.id!);
+    await handleQueueBatch(deliver([messageFor(done.id)]), env);
+    const kept = await hex(await (await env.BUCKET.get(done.r2_key))!.arrayBuffer());
+    cancelDuringWrite(body.id!, path(1), 1);
+    await handleQueueBatch(deliver([messageFor(late.id)]), env);
+    expect(Object.keys(await stored(body.id!)).sort()).toEqual([path(0), path(1)]);
+    // Redelivery of both messages, then recovery: only the cancelled file's object goes.
+    await handleQueueBatch(deliver([messageFor(done.id), messageFor(late.id)], 2), env);
+    await alarm(body.id!);
+    await recoverExports(env);
+    expect(await stored(body.id!)).toEqual({ [path(0)]: kept });
+    expect(kept).toBe((await expectedHashes(1))[path(0)]);
+    expect((await fileRows(body.id!)).map((f) => f.status)).toEqual(["succeeded", "failed"]);
+    const download = await requestAs(owner, `/api/exports/${body.id}/files/${path(0)}`);
+    expect(download.status).toBe(200);
+    expect(await download.text()).toBe(content(path(0)));
+  });
+
+  it("a cleanup record never removes the object of a file a writer finished", async () => {
+    const { body } = await create(2);
+    const [done, late] = await fileRows(body.id!);
+    await handleQueueBatch(deliver([messageFor(done.id)]), env);
+    cancelDuringWrite(body.id!, path(1), 1);
+    await handleQueueBatch(deliver([messageFor(late.id)]), env);
+    // A record that names the finished file (a stale or mistaken one) must be refused.
+    await env.DB.prepare("INSERT INTO export_repairs (id, package_id, target, reason) VALUES ('exprep-stray', ?, ?, 'cleanup')")
+      .bind(body.id, `cleanup:${done.id}`).run();
+    await recoverExports(env);
+    expect(Object.keys(await stored(body.id!))).toEqual([path(0)]);
+    expect((await repairs(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+  });
+
+  it("a spent recovery budget does not drop an unfinished cleanup", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    cancelDuringWrite(body.id!, path(0), 1);
+    await handleQueueBatch(deliver([messageFor(file.id)]), env);
+    await abandonExportPackage(env, body.id!);
+    expect(await cleanups(body.id!)).toMatchObject([{ resolved_at: null }]);
+    await recoverExports(env);
+    expect(await stored(body.id!)).toEqual({});
   });
 });

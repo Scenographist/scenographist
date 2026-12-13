@@ -99,6 +99,32 @@ final message retries while files are pending, and the last file message also
 settles the package. Failures never touch `generation_jobs`. No second queue
 was needed (see spike).
 
+## Take identity and cancelled uploads (#488, #489)
+
+Migration `0026_export_take_source_cleanup.sql` adds
+`export_packages.take_source` and the `export_repairs` reason `cleanup` (the
+table is rebuilt with its rows, because a CHECK cannot be altered). Apply it
+before deploying a Worker with this code: without the column
+`POST /api/scenes/:id/exports` fails with 500. A previous Worker ignores the
+column and resolves a `cleanup` row without acting on it.
+
+- **One take per package.** A package created from a take stores the take's
+  id, number, name and scene revision in `take_source`, read from the same row
+  as the snapshot. Every writer and the readiness view state the take from
+  that record, including on a retry and after the take is renamed or deleted;
+  a package created later carries the name the take has then. A package
+  stored before the column reads the take row, as before.
+- **Cancelled uploads.** When a file ends failed while its object is being
+  stored (the package was cancelled, or recovery gave the file up), the
+  consumer writes an `export_repairs` row (`reason` `cleanup`, `target`
+  `cleanup:{fileId}`) before it deletes the object. If the delete fails the
+  message is retried, not acknowledged. A redelivered message of a failed file
+  deletes its object again, with or without a row. The recovery alarm and the
+  hourly sweep finish open rows; they are not subject to the repair budget
+  and stay open until the object is gone. An object is deleted only while its
+  file row is `failed`; a file written before the cancel is `succeeded` and
+  is kept. An object that is already missing counts as cleaned.
+
 ## Dispatch and repair (#469, #470, #471)
 
 Migration `0025_export_dispatch.sql` adds `export_dispatches` and

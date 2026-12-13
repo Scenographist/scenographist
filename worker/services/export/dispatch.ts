@@ -16,11 +16,16 @@
  * EXPORT_RECOVERY.stallMs; only such a stall is counted, at most
  * MAX_REPAIR_ATTEMPTS times, before the file is marked lost and the package
  * settled. A package that is merely slow is never failed.
+ *
+ * Cleanup records (#489, cleanup.ts) share the table, the alarm and the sweep
+ * but not the budget: they are finished on every pass and stay open, whatever
+ * state the package is in, until the object is gone.
  */
 import type { Env } from "../../env";
 import { id } from "../../lib/ids";
 import { ApiError } from "../../lib/errors";
 import { LOST_FILE, settlePackage, UNDISPATCHED_FILE, type ExportMessage } from "./handler";
+import { CLEANUP_REASON, finishCleanup } from "./cleanup";
 
 export { LOST_FILE, UNDISPATCHED_FILE };
 
@@ -38,6 +43,7 @@ export const EXPORT_RECOVERY = { stallMs: 30 * 60_000 };
 /** The repair target of the final message; file messages use the file id. */
 export const FINAL_TARGET = "final";
 
+/** Reasons recordExportRepair writes; 'cleanup' rows are written by cleanup.ts. */
 export type RepairReason = "lost_file" | "lost_finaliser" | "waiting_finaliser" | "stalled";
 /** "waiting": nothing to do yet and nothing counted; call again later. */
 export type RecoveryOutcome = "done" | "pending" | "waiting" | "missing";
@@ -207,8 +213,9 @@ export async function abandonExportPackage(env: Env, packageId: string) {
     .bind(time, packageId)
     .run();
   await abandonFiles(env, packageId, dispatch?.state === "pending" ? UNDISPATCHED_FILE : LOST_FILE);
-  await env.DB.prepare("UPDATE export_repairs SET resolved_at = ?, updated_at = ? WHERE package_id = ? AND resolved_at IS NULL")
-    .bind(time, time, packageId)
+  // An unfinished cleanup outlives the package's budget: the sweep keeps it.
+  await env.DB.prepare("UPDATE export_repairs SET resolved_at = ?, updated_at = ? WHERE package_id = ? AND resolved_at IS NULL AND reason != ?")
+    .bind(time, time, packageId, CLEANUP_REASON)
     .run();
 }
 
@@ -220,6 +227,14 @@ export async function abandonExportPackage(env: Env, packageId: string) {
  * (not yet, or no longer).
  */
 export async function recoverExportPackage(env: Env, packageId: string): Promise<RecoveryOutcome> {
+  const outcome = await recoverRepairs(env, packageId);
+  if (outcome === "missing") return outcome;
+  // Objects of failed files still to be deleted (#489): "pending" until gone.
+  const unfinished = await finishCleanup(env, packageId);
+  return unfinished && outcome === "done" ? "pending" : outcome;
+}
+
+async function recoverRepairs(env: Env, packageId: string): Promise<RecoveryOutcome> {
   const exists = await env.DB.prepare("SELECT id FROM export_packages WHERE id = ?").bind(packageId).first();
   if (!exists) return "missing";
   try {
@@ -229,9 +244,9 @@ export async function recoverExportPackage(env: Env, packageId: string): Promise
     return "pending";
   }
   const { results: repairs } = await env.DB.prepare(
-    "SELECT id, target, attempts, progress, waiting_since FROM export_repairs WHERE package_id = ? AND resolved_at IS NULL",
+    "SELECT id, target, attempts, progress, waiting_since FROM export_repairs WHERE package_id = ? AND resolved_at IS NULL AND reason != ?",
   )
-    .bind(packageId)
+    .bind(packageId, CLEANUP_REASON)
     .all<RepairRow>();
   if (!repairs.length) return "done";
   // D1 binds at most 100 values per statement.

@@ -12,7 +12,7 @@ import { loadExtras, planPackage } from "../services/export/manifest";
 import { exportScene, optionWarnings } from "../services/export/options";
 import { CANCELLED_FILE } from "../services/export/handler";
 import { packageReadiness } from "../services/export/readiness";
-import type { PackKind } from "../services/export/registry";
+import { parseTakeSource, type PackKind } from "../services/export/registry";
 
 type PackageRow = {
   id: string;
@@ -24,6 +24,7 @@ type PackageRow = {
   status: string;
   error: string | null;
   cancelled_at: string | null;
+  take_source?: string | null;
   created_at: string;
 };
 type FileRow = {
@@ -54,7 +55,11 @@ app.get("/api/exports/:id/readiness", async (c) => {
   const options = JSON.parse(pkg.options) as Record<string, unknown>;
   const scene = JSON.parse(pkg.snapshot) as Scene;
   const takeId = typeof options.takeId === "string" ? options.takeId : null;
-  const take = takeId
+  // The take as the package captured it (#488), so this view names what the
+  // files name. The row is still read, to say whether the take exists and for
+  // packages stored before the record.
+  const captured = parseTakeSource(pkg.take_source);
+  const row = takeId
     ? await c.env.DB.prepare(
         "SELECT id, number, name, scene_revision FROM takes WHERE id = ? AND user_id = ?",
       )
@@ -66,6 +71,10 @@ app.get("/api/exports/:id/readiness", async (c) => {
           scene_revision: number;
         }>()
     : undefined;
+  const take =
+    captured?.id === takeId && takeId
+      ? { id: captured.id, number: captured.number, name: captured.name, scene_revision: captured.revision, available: !!row }
+      : row;
   const stored = new Set<string>();
   for (const f of files)
     if (f.status === "succeeded" && (await c.env.BUCKET.head(f.r2_key)))
@@ -81,7 +90,7 @@ app.get("/api/exports/:id/readiness", async (c) => {
   const kind = pkg.kind as PackKind;
   const exported = exportScene(scene, options);
   const extras = await loadExtras(
-    { env: c.env, userId, sceneId: pkg.scene_id, options, scene: exported },
+    { env: c.env, userId, sceneId: pkg.scene_id, options, scene: exported, take: captured },
     kind,
   );
   const assumptions = [

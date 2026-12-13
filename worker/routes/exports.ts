@@ -18,7 +18,7 @@ import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
 import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
 import { markHandedOff } from "../services/export/handler";
-import { PACK_KINDS, type PackKind } from "../services/export/registry";
+import { PACK_KINDS, type PackKind, type TakeSource } from "../services/export/registry";
 import { ENGINE_TARGETS } from "../services/export/contributors";
 import { contentType } from "../services/export/handler";
 import { dispatchIntent, dispatchPackage, packageForRequest, registerExportRecovery } from "../services/export/dispatch";
@@ -43,20 +43,27 @@ export const exportRequestSchema = z
   })
   .strict();
 
-async function snapshot(env: Env, userId: string, sceneId: string, takeId?: string) {
+/**
+ * The scene to export and, for a take, its identity from the same row read
+ * (#488): the name, number and revision every file of the package will state.
+ */
+async function snapshot(env: Env, userId: string, sceneId: string, takeId?: string): Promise<{ scene: Scene; take?: TakeSource }> {
   if (takeId) {
     const take = await ownedTake(env, userId, takeId);
     if (take.scene_id !== sceneId) throw notFound("Take not found");
-    return JSON.parse(take.snapshot) as Scene;
+    return {
+      scene: JSON.parse(take.snapshot) as Scene,
+      take: { id: take.id, number: take.number, name: take.name, revision: take.scene_revision },
+    };
   }
   const res = await sceneRequest(env, userId, sceneId, "/snapshot");
   if (!res.ok) throw notFound("Scene not found");
-  return (await res.json()) as Scene;
+  return { scene: (await res.json()) as Scene };
 }
 
 async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typeof exportRequestSchema>) {
   await ownedScene(env.DB, sceneId, userId);
-  const scene = await snapshot(env, userId, sceneId, body.options.takeId);
+  const { scene, take } = await snapshot(env, userId, sceneId, body.options.takeId);
   // The snapshot is stored as read; options are applied again at write time.
   const exported = exportScene(scene, body.options);
   if (body.kind === "stage") {
@@ -69,11 +76,11 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
   if(body.kind==='bim') {
     try {inspectIfc(exported);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
   }
-  const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene: exported }, body.kind);
+  const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene: exported, take }, body.kind);
   const result = planPackage(exported, body.kind, extras, body.options);
   const extra = optionWarnings(body.kind, body.options, scene, exported);
   if (extra.length) result.warnings.push(...extra);
-  return { scene, plan: result };
+  return { scene, take, plan: result };
 }
 
 /** The status the API reports: a cancelled package reads 'cancelled' (#160). */
@@ -92,7 +99,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   const userId = c.get("userId"),
     sceneId = c.req.param("id");
   const body = await parseBody(await c.req.json().catch(() => null), exportRequestSchema);
-  const { scene, plan: result } = await plan(c.env, userId, sceneId, body);
+  const { scene, take, plan: result } = await plan(c.env, userId, sceneId, body);
   // The caller's Idempotency-Key, when sent, names this request (#469): a
   // repeat answers with the package the first attempt created. The key belongs
   // to that request: used again for another scene, kind or options it is
@@ -118,7 +125,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
     // One transaction: the package, its file rows and the dispatch intent.
     await c.env.DB.batch([
       c.env.DB.prepare(
-        "INSERT INTO export_packages (id, user_id, scene_id, kind, options, snapshot, status, r2_prefix, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO export_packages (id, user_id, scene_id, kind, options, snapshot, take_source, status, r2_prefix, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).bind(
         packageId,
         userId,
@@ -126,6 +133,8 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
         body.kind,
         JSON.stringify(body.options),
         JSON.stringify(scene),
+        // Captured once, with the snapshot; the writers never read the take row again.
+        take ? JSON.stringify(take) : null,
         files.length ? "queued" : "succeeded",
         prefix,
         time,
