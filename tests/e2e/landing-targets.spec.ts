@@ -41,6 +41,10 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
     await page.setViewportSize({width,height});
     await page.goto('/');
     await expect(page.getByRole('group',{name:'Choose image'}).getByRole('button').first()).toBeVisible();
+    // The plan links render only once GET /api/stripe/products settles (success or
+    // error); until then #plans shows skeletons with aria-busy=true. Count after it.
+    await expect(page.locator('#plans')).toHaveAttribute('aria-busy','false');
+    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(3);
     const header=page.getByRole('banner');
     for(const link of await header.getByRole('link').all()){
       if(!await link.isVisible())continue;

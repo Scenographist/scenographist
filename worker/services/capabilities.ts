@@ -13,6 +13,10 @@
  *   offered yet, or no approved price). Each of these is a refusal a route
  *   already enforces, so "disabled" never describes something that would run.
  * - unconfigured: a setting or binding this environment needs is absent.
+ * - disabled (model_retired, model_not_allowed): the binding is present but
+ *   the model it would be asked for is retired or not on the assistance model
+ *   list (assistanceModels.ts). Checked after the binding, so an absent
+ *   binding keeps its own reason, as the breakdown route does.
  * - unavailable: configured and allowed, but its provider is failing now
  *   (its last FAILING_RUN finished jobs in the last FAILING_WINDOW_MS failed).
  * - available.
@@ -26,6 +30,8 @@ import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapter
 import { providerEntry, isProviderId, type ProviderId } from "./providers";
 import { priceTable } from "./pricing";
 import "./adapters";
+import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
+import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
 
 export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
 
@@ -39,6 +45,9 @@ export type CapabilityReason =
   | "price_missing"
   | "setting_missing"
   | "binding_missing"
+  | "model_retired"
+  | "model_not_allowed"
+  | "runtime_not_permitted"
   | "provider_failing";
 
 export interface Capability {
@@ -94,6 +103,10 @@ const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
   price_missing: (l) => `${l} is not offered yet.`,
   setting_missing: (l) => `${l} is not set up here yet.`,
   binding_missing: (l) => `${l} is not set up here yet.`,
+  // Only analysis capabilities carry these three; each names the manual path.
+  model_retired: (l) => `${l} is not offered yet. You can still write it by hand.`,
+  model_not_allowed: (l) => `${l} is not offered yet. You can still write it by hand.`,
+  runtime_not_permitted: (l) => `${l} does not run here. You can still write it by hand.`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 
@@ -101,6 +114,8 @@ type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "m
   /** Product decision that keeps it off, with the date it was recorded. */
   off?: { reason: "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing"; since: string | null };
   bindings?: string[];
+  /** Model the binding would be asked for (assistanceModels.ts); checked once the binding is present. */
+  model?: { id: string; role: AssistanceRole };
 };
 
 function providerOff(id: ProviderId): Spec["off"] {
@@ -158,6 +173,7 @@ function specs(): Spec[] {
       provider: "workersai",
       requires: ["AI"],
       bindings: ["AI"],
+      model: { id: BREAKDOWN_MODEL, role: "structured-text" },
       off: providerOff("workersai"),
     },
     {
@@ -167,6 +183,7 @@ function specs(): Spec[] {
       provider: "workersai-vision",
       requires: ["AI"],
       bindings: ["AI"],
+      model: { id: BREAKDOWN_VISION_MODEL, role: "vision" },
       off: providerOff("workersai-vision"),
     },
     { id: "sign-in.google", area: "sign-in", label: "Google sign-in", provider: "google", requires: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
@@ -206,13 +223,16 @@ export function evaluateCapabilities(
   const capabilities = specs().map((s): CapabilityDetail => {
     const missing = s.requires.filter((n) => !present(env, n));
     let state: CapabilityState, reason: CapabilityReason, since: string | null = null;
+    let decision: ReturnType<typeof assistanceModelDecision>;
     if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
     else if (missing.length)
       [state, reason] = ["unconfigured", missing.some((n) => s.bindings?.includes(n)) ? "binding_missing" : "setting_missing"];
+    else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
+      [state, reason] = ["disabled", decision.reason];
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
-    const { off: _off, bindings: _b, ...rest } = s;
+    const { off: _off, bindings: _b, model: _m, ...rest } = s;
     return { ...rest, state, reason, since, missing, message: MESSAGE[reason](s.label) };
   });
   return {
