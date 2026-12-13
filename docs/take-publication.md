@@ -225,6 +225,51 @@ and any editor add-on or live hand-off.
   after the live edits and take B. It checks the route's drop with
   pygltflib and Blender 5.3.1, and requires the same publication id the host
   sealed from take A's stored bytes.
+- `scripts/receiving/stored_drop.py` reads that run's drop before anything else
+  does, and stops with nothing unpacked when (#490):
+  - a ZIP holds one path twice (`duplicate_zip_entry`), or a path that is not
+    plain and relative (`unsafe_zip_path`);
+  - a package's file list or the published manifest's `files` lists one path
+    twice (`duplicate_manifest_row`);
+  - a JSON object names one member twice (`duplicate_json_key`): the drop
+    itself, each take's `engine/manifest.json`, and the published
+    `publication.json` and `receipt.json`. A document that its ZIP holds twice
+    is reported as the duplicate entry and not read.
+
+  It then joins the ids (#491), reporting `identity_mismatch: <field>`:
+  - each take's package, every download link, snapshot and
+    `engine/manifest.json` against that take's row; a take without
+    `engine/manifest.json` fails;
+  - across takes: one scene and project, take B another take than A, and no
+    two of the three exports sharing a package id;
+  - the route's `receipt.json` and the manifest's `source` against take A's
+    row, the snapshot's project and scene, and the signed-in owner;
+  - both publication ids the route answered against the archive's
+    `publication.json`, and the sealed package against take A's packages;
+  - the receipt's `revision`, `error` and `target` null, as
+    `publicationExchangeReceipt` writes them, and its `at` a timestamp with an
+    offset, not before the take was frozen.
+
+  Values must agree as JSON values (`2.0` is not `2`), and an absent member
+  agrees with nothing, another absent member included.
+
+  Generated ids are still never compared with fixed values. The manifest
+  digest, the file hashes and the Blender import stay in
+  `check_publication.py`, unchanged.
+- `scripts/receiving/test_stored_drop.py` runs in the same script, on that
+  run's drop. It builds 175 altered copies (32 duplicate ZIP entries, 14
+  duplicate rows, 14 with both, 6 duplicate JSON members, 15 unsafe paths, 92
+  identity mismatches, 2 with the two reply ids differing) and requires each
+  to be refused for its named reason only, the #490 ones with no file
+  written, with three controls that must pass and three earlier failures that
+  must keep their own message. `--tally` against the checker at `c629d6e`:
+  it accepted 165. It stopped on 8 unsafe paths, none for being unsafe (6 in
+  take ZIPs as files not listed, after writing them, `../escape.txt` outside
+  the take's folder; 2 with a Python error), and already refused the 2
+  differing reply ids, without saying which reply left the archive.
+  Not checked: an entry present in the ZIP's local headers but absent from
+  its central directory, and paths that differ only by letter case. No field
+  in the drop is 0 or 1, so `true` against a number is not among the copies.
 
 ## Operator interaction (steps 1–3 not built in the app)
 

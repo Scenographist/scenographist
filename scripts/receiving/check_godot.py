@@ -16,10 +16,12 @@ scene.glb (render) imports one MeshInstance3D per manifest object, each with
 its object ID in metadata, the file's materialId on node and material, and the
 file's mesh sharing (instances of one glTF mesh share one Godot mesh); node
 names Godot changed are recorded as losses, not failures;
-and the walk on the walkthrough level climbs the ramp onto the landing, stops at
-the solid wall, passes the 1 m gap and never falls. The ue5 packages are
+and the walk on the walkthrough level climbs the ramp onto the landing without
+rising above it, stops at the solid wall, passes the 1 m gap, stops at a jamb it
+overlaps by 0.1 m and passes one it clears by 0.05 m, settles on the floor when
+dropped from 1 m, and never falls. Every render MeshInstance3D must be visible. The ue5 packages are
 recorded, not imported as Godot collision: Godot makes no bodies of UCX_ nodes.
-A missing readback is "not run", never a pass. --self-test also checks that
+A missing readback is "not run" and a malformed one "fail", never a pass. --self-test also checks that
 broken readbacks are rejected.
 """
 import copy, hashlib, json, os, re, sys
@@ -102,9 +104,12 @@ def check_render(case, packages, readback, manifest):
         need(by_id[i]["extras"].get("materialId") == mid, f"{case}: {i} node materialId")
         if mid is not None:
             need(by_id[i].get("materialExtras", {}).get("materialId") == mid, f"{case}: {i} material lost materialId {mid}")
+        need(by_id[i].get("visible") is True, f"{case}: {i} render node is hidden after import")
         if by_id[i]["name"] != source[i]["name"]:
             renamed.append({"id": i, "file": source[i]["name"], "godot": by_id[i]["name"]})
-    return {"instances": len(inst), "meshes": {"file": len(src["meshes"]), "godot": got["meshResources"]}, "renamedNodes": renamed}
+    lods = sorted({n.get("lods", -1) for n in inst})
+    return {"instances": len(inst), "visible": len(inst), "meshes": {"file": len(src["meshes"]), "godot": got["meshResources"]},
+            "lodCounts": lods, "renamedNodes": renamed}
 
 
 def check_package(case, packages, project, readback, plan):
@@ -159,11 +164,22 @@ def check_walk(walk):
         need(x["minY"] > -0.05, f"walk {x['name']}: fell to y {x['minY']:.3f}")
     need(abs(w["ramp"]["end"][1] - 0.6) <= 0.02 and w["ramp"]["end"][2] >= 4.9, f"walk ramp: ended at {w['ramp']['end']}")
     need(2.5 <= w["solid-wall"]["end"][0] <= 2.62, f"walk solid wall: ended at {w['solid-wall']['end']}")
+    need(w["ramp"]["maxY"] <= 0.62, f"walk ramp: rose to y {w['ramp']['maxY']:.3f} above the 0.6 m landing")
     need(w["gap"]["end"][0] <= -4.4, f"walk gap: ended at {w['gap']['end']}")
-    door = w["hosted-door"]["end"][2]
+    # The jamb (gap wall face x = -2.9): 0.1 m overlap stops at -2.6; 0.05 m clear passes.
+    need(-2.62 <= w["jamb"]["end"][0] <= -2.5, f"walk jamb: ended at {w['jamb']['end']}")
+    need(w["jamb-clear"]["end"][0] <= -4.4, f"walk jamb-clear: ended at {w['jamb-clear']['end']}")
+    # Dropped from 1 m: on the floor top (y 0), never above the start.
+    need(abs(w["drop"]["end"][1]) <= 0.02 and w["drop"]["onFloor"], f"walk drop: ended at {w['drop']['end']} onFloor={w['drop']['onFloor']}")
+    need(w["drop"]["maxY"] <= 1.0 + 1e-6, f"walk drop: rose to {w['drop']['maxY']:.3f}")
+    door, back = w["hosted-door"]["end"][2], w["hosted-door-back"]["end"][2]
+    # Both sides of the hosted door are recorded as observed; the faces are z -3.9 and -4.1.
     return {
         "ramp": "climbed onto the 0.6 m landing", "solid-wall": "stopped at the wall face less the capsule radius",
         "gap": "passed the 1 m gap", "hosted-door": "blocked at the wall" if door >= -3.62 else "passed",
+        "hosted-door-back": "blocked at the wall" if back <= -4.38 else "passed",
+        "jamb": "stopped at the jamb it overlaps by 0.1 m", "jamb-clear": "passed 0.05 m clear of the jamb",
+        "drop": "settled on the floor from 1 m",
     }
 
 
@@ -218,6 +234,22 @@ def self_test(packages, project, readback, walk):
         if x["name"] == "solid-wall":
             x["end"][0] = 4.5
     bad.append(("a walk through the solid wall", readback, through))
+    jammed = copy.deepcopy(walk)
+    for x in jammed["walks"]:
+        if x["name"] == "jamb":
+            x["end"][0] = -4.5
+    bad.append(("a walk through the jamb it overlaps", readback, jammed))
+    sank = copy.deepcopy(walk)
+    for x in sank["walks"]:
+        if x["name"] == "drop":
+            x["end"][1], x["onFloor"] = -0.2, False
+    bad.append(("a drop that sinks through the floor", readback, sank))
+    hidden = copy.deepcopy(readback)
+    for n in hidden["files"]["res://walk/godot4/engine/scene.glb"]["nodes"]:
+        if n["class"] == "MeshInstance3D":
+            n["visible"] = False
+            break
+    bad.append(("a hidden render node", hidden, walk))
     for label, r, w in bad:
         try:
             check(packages, project, r, w)
@@ -246,7 +278,12 @@ def main(argv):
         Path(record).write_text(json.dumps({"status": "not run", "reason": "no Godot readback"}, indent=2))
         print("Godot readback: not run (no readback file); this is not a pass", file=sys.stderr)
         return 2
-    readback, walk = json.loads(Path(readback_path).read_text()), json.loads(Path(walk_path).read_text())
+    try:
+        readback, walk = json.loads(Path(readback_path).read_text()), json.loads(Path(walk_path).read_text())
+    except ValueError as e:
+        Path(record).write_text(json.dumps({"status": "fail", "reason": f"readback or walk is not valid JSON: {e}"}, indent=2))
+        print(f"Godot readback: FAIL readback or walk is not valid JSON: {e}", file=sys.stderr)
+        return 1
     try:
         result = check(packages, project, readback, walk)
         if "--self-test" in argv:
