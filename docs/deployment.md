@@ -39,7 +39,7 @@ npm run check
 
 `npm run dev` builds the client and uses a temporary, local-only Wrangler config. It excludes AI and third-party/service credentials, all remote-binding switches and public routing; a private temporary signing key supports local signed grants. No root `.dev.vars` is copied. Local D1/R2/DO state persists under `.wrangler/state`; restarting rotates the development signing key; database-backed login sessions retain their stored expiry. Populate real provider secrets only in an owner-approved remote environment after readiness gates, not to make the default local loop work. Direct raw Wrangler use can access remote AI, so it is not the default developer command.
 
-Secrets files are ignored by Git; `.dev.vars.example` contains no usable value. Do not prefix a secret with `VITE_`, which exposes it to the browser build. Local checks do not prove remote account/resource state. The CI smoke initializes disposable local D1, exports/restores a witness row and boots the compiled Worker against the restored database, with no AI binding.
+Secrets files are ignored by Git; `.dev.vars.example` contains no usable value. Do not prefix a secret with `VITE_`, which exposes it to the browser build. Local checks do not prove remote account/resource state. The CI smoke initializes disposable local D1, exports/restores a witness row and boots the compiled Worker against the restored database, with no AI binding. It then requires the build id, entry script digest and deep-link shell of the local `dist/public/build.json` (Runtime smoke, below).
 
 ## Preview deployment
 
@@ -70,7 +70,35 @@ npm run deploy -- --target production --intent deployment/production.local.json 
 npm run smoke:deployment -- https://OWNER_APPROVED_PRODUCTION_ORIGIN production
 ```
 
-Use `--secrets-file` only for an explicitly reviewed secret change/initial Worker. A read-scoped token passing preflight does not prove deployment write permission. CI does not contain such a token or a deploy trigger. GET-only smoke checks health's environment, anonymous API denial and the SPA; it does **not** register users, write data, call models, submit provider tasks or establish complete binding/provider functionality. Owner-approved authenticated preview acceptance is separate. Review error rates, queue state and resource telemetry before ending the change window.
+Use `--secrets-file` only for an explicitly reviewed secret change/initial Worker. A read-scoped token passing preflight does not prove deployment write permission. CI does not contain such a token or a deploy trigger. GET-only smoke checks health's environment, anonymous API denial, the application shell, the build id, the entry script and a hydrated deep link (see "Runtime smoke" below); it does **not** register users, write data, call models, submit provider tasks or establish complete binding/provider functionality. Owner-approved authenticated preview acceptance is separate. Review error rates, queue state and resource telemetry before ending the change window.
+
+## Runtime smoke (#474)
+
+`npm run smoke:deployment -- <origin> [environment] [--build <build.json>] [--static-only]` passes only when the origin serves **the build that was just deployed** and that build runs. It compares the deployment with the local `dist/public/build.json` that `npm run build` (and so `npm run deploy`) wrote, so run it from the checkout that deployed.
+
+**How the build id is exposed.** `vite build` seals the client build (`scripts/deployment/build-manifest.ts`): it hashes the entry script that `index.html` loads, writes `<meta name="scenographist-build" content="<id>">` into the shell and writes `build.json` next to it. Workers Static Assets serves it at `GET /build.json`:
+
+```json
+{ "contract": "scenographist.build/v1", "buildId": "46a6b9d02d1de601", "entry": "/assets/index-….js", "entrySha256": "<64 hex>" }
+```
+
+The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` is unchanged: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
+
+| Check, in order | Failure code |
+| --- | --- |
+| `/api/health` answers 200 with `status: "ok"` | `SMOKE_HEALTH` |
+| health reports the expected environment | `SMOKE_ENVIRONMENT` |
+| anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
+| the root is the application shell (mount element and one module script), not a maintenance or placeholder page | `SMOKE_SHELL` |
+| `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
+| the shell loads the expected entry, and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
+| the entry is served 200 as JavaScript and is not empty; in the browser, it does not fail before mounting | `SMOKE_BROKEN_SCRIPT` |
+| a deep link (`/projects`) returns the same shell | `SMOKE_DEEP_LINK` |
+| headless Chromium opens the deep link and the application mounts into `#root` | `SMOKE_NOT_HYDRATED` |
+
+Each failure prints `ERROR <code>: <fixed message>` and exits 1; URLs, response bodies and exception details stay suppressed. The browser step uses Playwright's Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` is honoured) and aborts every non-GET request the page attempts. Without a browser the smoke fails with `SMOKE_HYDRATION_UNAVAILABLE`; `--static-only` leaves the browser out explicitly and the output then says hydration was **not** run. A script that has the right digest but throws at runtime is caught only by the browser step.
+
+`scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The three real-browser cases are skipped where `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names no Chromium. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs no browser, so CI does not run the hydration step.
 
 ## Reviewer connections during rollout
 

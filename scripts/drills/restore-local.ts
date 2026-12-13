@@ -2,9 +2,13 @@
  * Restore drill for #131, local and disposable.
  *
  * 1. Seed environment A: a Worker on a fresh local state directory. One user,
- *    one project, one scene, and one uploaded asset set on a scene object.
+ *    one project, one scene, and one uploaded asset set on a scene object;
+ *    and (#473) a project upload, a frozen take, the take's engine export
+ *    package and its publication.
  * 2. Export A's D1 database (`wrangler d1 export`). Write an R2 manifest of
- *    every key that D1 references, with the size and SHA-256 of each object.
+ *    every key that D1 references (scene assets, generation outputs, export
+ *    files, take publications and thumbnails) and of every project upload,
+ *    with the size and SHA-256 of each object.
  * 3. Restore into environment B, a separate, empty state directory: import the
  *    D1 export, then copy each manifest object.
  * 4. Start B, sign in with the seeded synthetic credentials, reopen the scene
@@ -18,7 +22,9 @@
  *
  * Run: node --import tsx scripts/drills/restore-local.ts [--record file.json]
  * Negative control: add --skip-r2 to restore D1 only; the drill must then fail
- * on the asset check, which shows the check can fail.
+ * on the asset check, which shows the check can fail. --lose <store> leaves one
+ * object of export-files, archived-takes or project-uploads out of the restore;
+ * the drill must then fail and name that store.
  */
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -33,18 +39,30 @@ import { prepareLocal } from "../deployment/local";
 import { startLocalWorker } from "./local-worker";
 import { BACKUP_CONTRACT, JOURNAL_FILE, restorePreflight, type BackupManifest, type RestoreEndpoint, type RestoreJournal, type TargetState } from "./restore-preflight";
 
+/** Where a restored object lives. Each store is inventoried, restored, verified and reported on its own. */
+export const STORES = ["scene-assets", "generation-outputs", "export-files", "archived-takes", "project-uploads"] as const;
+export type Store = (typeof STORES)[number];
+/** The stores --lose can drop one object from (#473). */
+export const LOSABLE_STORES = ["export-files", "archived-takes", "project-uploads"] as const;
+export type LosableStore = (typeof LOSABLE_STORES)[number];
+
 export function parseRestoreArgs(args: string[]) {
   let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false, keepBackup: string | null = null;
+  let lose: LosableStore | null = null;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--record" && !recordPath && args[i + 1] && !args[i + 1].startsWith("--")) recordPath = args[++i];
     else if (args[i] === "--skip-r2" && !skipR2) skipR2 = true;
     else if (args[i] === "--with-faults" && !withFaults) withFaults = true;
     else if (args[i] === "--interrupt-after-d1" && !interruptAfterD1) interruptAfterD1 = true;
     else if (args[i] === "--keep-backup" && !keepBackup && args[i + 1] && !args[i + 1].startsWith("--")) keepBackup = args[++i];
+    else if (args[i] === "--lose" && !lose && (LOSABLE_STORES as readonly string[]).includes(args[i + 1])) lose = args[++i] as LosableStore;
     else if (args[i] === "--help") help = true;
     else throw new Error("Unsupported or incomplete argument. This drill is local-only; remote/staging execution is not implemented.");
   }
-  return { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup };
+  // `lose` is present only when given, so callers that compare the whole result are unaffected.
+  return { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup, ...(lose ? { lose } : {}) } as {
+    recordPath: string | null; skipR2: boolean; help: boolean; withFaults: boolean; interruptAfterD1: boolean; keepBackup: string | null; lose?: LosableStore;
+  };
 }
 
 interface Step {
@@ -69,10 +87,20 @@ function wranglerNames() {
   };
 }
 
+/** The unit an object belongs to inside a store, and the scene revision that unit was written at. */
+export interface StoreUnit {
+  store: Store;
+  /** Redacted scene, job, package, take or project. */
+  unit: string;
+  /** Null: the store carries no scene revision. */
+  revision: number | null;
+}
 export interface ManifestEntry {
   key: string;
-  /** What needs the object: "scene <hash> object <hash>" or "job <hash>". */
+  /** What needs the object: "scene <hash> object <hash>", "job <hash>", "export <hash> file <hash>", "take <hash> publication", "take <hash> thumbnail" or "project <hash> upload". */
   owners: string[];
+  /** Every store that needs the object; a key shared between stores is still one entry. */
+  units: StoreUnit[];
   file: string | null;
   bytes: number | null;
   /** Null: the source no longer holds this object. */
@@ -80,6 +108,8 @@ export interface ManifestEntry {
 }
 export interface Affected {
   owner: string;
+  /** Absent only for callers that classify entries without store units. */
+  store?: Store;
   object: string;
   reason: "missing in source" | "not restored" | "bytes differ";
 }
@@ -115,14 +145,150 @@ export function referencedKeys(
 }
 
 /** Each manifest object that did not come back byte-identical, with who needs it. */
-export function classifyRestore(manifest: Pick<ManifestEntry, "key" | "owners" | "sha256">[], restored: Map<string, string | null>): Affected[] {
+export function classifyRestore(manifest: (Pick<ManifestEntry, "key" | "owners" | "sha256"> & { units?: StoreUnit[] })[], restored: Map<string, string | null>): Affected[] {
   const out: Affected[] = [];
   for (const m of manifest) {
     const got = restored.get(m.key) ?? null;
     const reason = m.sha256 === null ? "missing in source" : got === null ? "not restored" : got !== m.sha256 ? "bytes differ" : null;
-    if (reason) for (const owner of m.owners) out.push({ owner, object: redact(m.key), reason });
+    if (reason) for (const [i, owner] of m.owners.entries()) {
+      const store = m.units?.[i]?.store;
+      out.push({ owner, ...(store ? { store } : {}), object: redact(m.key), reason });
+    }
   }
   return out;
+}
+
+const UPLOAD_KEY = /^users\/([^/]+)\/projects\/([^/]+)\/files\/([0-9a-f]{64})$/;
+/** The SHA-256 a project upload's key promises (#152: the file id is the digest of its bytes), else null. */
+export const uploadDigest = (key: string) => UPLOAD_KEY.exec(key)?.[3] ?? null;
+
+/** Which owned store an object key belongs to by its prefix, for objects no row or project claims. */
+export function storeOfKey(key: string): Store | null {
+  const parts = key.split("/");
+  if (parts[0] !== "users" || parts.length < 4) return null;
+  if (parts[2] === "exports") return "export-files";
+  if (parts[2] === "publications") return "archived-takes";
+  if (UPLOAD_KEY.test(key)) return "project-uploads";
+  if (["models", "layouts"].includes(parts[2]) || (parts[2] === "worlds" && parts[3] !== "scans")) return "generation-outputs";
+  return null;
+}
+
+export interface InventoryInput {
+  scenes: { id: string; graph: string | null; revision?: number | null }[];
+  jobs: { id: string; outputKeys: string | null }[];
+  /** export_files joined to their package: only written files have an object. */
+  exportFiles: { packageId: string; path: string; r2Key: string; status: string; revision: number | null }[];
+  /** take_publications joined to their take. `manifest` is the stored JSON with its file list. */
+  publications: { takeId: string; r2Prefix: string; manifest: string | null; revision: number | null }[];
+  /** takes with a thumbnail key. */
+  thumbnails: { takeId: string; key: string; revision: number | null }[];
+  projects: { id: string; userId: string }[];
+  /** Every object key the source bucket holds. Project uploads have no row: they are found here. */
+  objectKeys: string[];
+}
+
+/**
+ * The restore inventory: every R2 key the application needs, with each owner
+ * and the store it belongs to. Scene assets and job outputs as before
+ * (referencedKeys); plus (#473) written export files, take publications
+ * (publication.json and each listed file) and take thumbnails, all from D1; and
+ * project uploads, from the bucket listing, kept only when the project in the
+ * key exists and belongs to the user in the key.
+ */
+export function restoreInventory(input: InventoryInput): Map<string, { owners: string[]; units: StoreUnit[] }> {
+  const out = new Map<string, { owners: string[]; units: StoreUnit[] }>();
+  const add = (key: string, owner: string, unit: StoreUnit) => {
+    const entry = out.get(key) ?? { owners: [], units: [] };
+    if (!entry.owners.includes(owner)) {
+      entry.owners.push(owner);
+      entry.units.push(unit);
+    }
+    out.set(key, entry);
+  };
+  const sceneRevision = new Map(input.scenes.map((s) => [redact(s.id), s.revision ?? null]));
+  for (const [key, owners] of referencedKeys(input.scenes, input.jobs)) {
+    for (const owner of owners) {
+      const [kind, unit] = owner.split(" ");
+      add(key, owner, kind === "job" ? { store: "generation-outputs", unit, revision: null } : { store: "scene-assets", unit, revision: sceneRevision.get(unit) ?? null });
+    }
+  }
+  const owned = (key: unknown): key is string => typeof key === "string" && key.startsWith("users/");
+  for (const f of input.exportFiles) {
+    if (f.status !== "succeeded" || !owned(f.r2Key)) continue;
+    add(f.r2Key, `export ${redact(f.packageId)} file ${redact(f.path)}`, { store: "export-files", unit: redact(f.packageId), revision: f.revision });
+  }
+  for (const p of input.publications) {
+    if (!owned(p.r2Prefix)) continue;
+    const unit: StoreUnit = { store: "archived-takes", unit: redact(p.takeId), revision: p.revision };
+    add(`${p.r2Prefix}publication.json`, `take ${redact(p.takeId)} publication`, unit);
+    let files: unknown = [];
+    try { files = (JSON.parse(p.manifest ?? "{}") as { files?: unknown }).files ?? []; } catch { files = []; }
+    for (const f of Array.isArray(files) ? files : []) {
+      const path = (f as { path?: unknown } | null)?.path;
+      if (typeof path === "string" && path) add(`${p.r2Prefix}files/${path}`, `take ${redact(p.takeId)} publication file ${redact(path)}`, unit);
+    }
+  }
+  for (const t of input.thumbnails)
+    if (owned(t.key)) add(t.key, `take ${redact(t.takeId)} thumbnail`, { store: "archived-takes", unit: redact(t.takeId), revision: t.revision });
+  const projects = new Set(input.projects.map((p) => `${p.userId}/${p.id}`));
+  for (const key of input.objectKeys) {
+    const match = UPLOAD_KEY.exec(key);
+    if (match && projects.has(`${match[1]}/${match[2]}`))
+      add(key, `project ${redact(match[2])} upload ${redact(match[3])}`, { store: "project-uploads", unit: redact(match[2]), revision: null });
+  }
+  return out;
+}
+
+export interface StoreReport {
+  store: Store;
+  /** Objects the inventory lists for this store. */
+  objects: number;
+  /** Of those, restored with the SHA-256 the manifest recorded. */
+  restored: number;
+  /** Owners in this store whose object is missing, not restored or different. */
+  affected: number;
+  /** The highest scene revision of a unit in this store whose every object came back identical. */
+  lastConsistentRevision: number | null;
+  revisionBasis: string;
+  /** Seconds from the first write to the target until this store's last object was verified. */
+  recoverySeconds: number | null;
+}
+const REVISION_BASIS: Record<Store, string> = {
+  "scene-assets": "revision of a scene in the exported D1 whose referenced assets all came back",
+  "generation-outputs": "none: a job's outputs carry no scene revision",
+  "export-files": "scene revision frozen in the snapshot of a package whose files all came back",
+  "archived-takes": "scene revision a take was frozen at, for a take whose stored objects all came back",
+  "project-uploads": "none: uploads carry no scene revision; each key is the SHA-256 of its bytes",
+};
+
+/** One line per store: what was inventoried, what came back, and the last revision it is consistent at. */
+export function storeReports(
+  manifest: Pick<ManifestEntry, "key" | "sha256" | "units">[],
+  restored: Map<string, string | null>,
+  recoverySeconds: Partial<Record<Store, number>> = {},
+): StoreReport[] {
+  return STORES.map((store) => {
+    const entries = manifest.filter((m) => m.units.some((u) => u.store === store));
+    const good = (m: (typeof entries)[number]) => m.sha256 !== null && restored.get(m.key) === m.sha256;
+    const units = new Map<string, { revision: number | null; ok: boolean }>();
+    let affected = 0;
+    for (const m of entries)
+      for (const u of m.units.filter((x) => x.store === store)) {
+        const seen = units.get(u.unit) ?? { revision: u.revision, ok: true };
+        units.set(u.unit, { revision: seen.revision ?? u.revision, ok: seen.ok && good(m) });
+        if (!good(m)) affected++;
+      }
+    const revisions = [...units.values()].filter((u) => u.ok && u.revision !== null).map((u) => u.revision!);
+    return {
+      store,
+      objects: entries.length,
+      restored: entries.filter(good).length,
+      affected,
+      lastConsistentRevision: revisions.length ? Math.max(...revisions) : null,
+      revisionBasis: REVISION_BASIS[store],
+      recoverySeconds: recoverySeconds[store] ?? null,
+    };
+  });
 }
 
 /** Wrangler's answer for a key that does not exist (wrangler 4.x, local and remote). */
@@ -232,9 +398,9 @@ async function main(args: string[]) {
     process.exitCode = 2;
     return;
   }
-  const { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup } = options;
+  const { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup, lose } = options;
   if (help) {
-    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import, shows the rerun refused, then resumes into a new empty target. --keep-backup <dir> keeps the disposable export, manifest, endpoint intents, target states and journal for a dry run of docs/staging-restore-handoff.md (synthetic data; never commit it).");
+    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --lose <export-files|archived-takes|project-uploads> leaves one object of that store out of the restore and must fail naming it. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import, shows the rerun refused, then resumes into a new empty target. --keep-backup <dir> keeps the disposable export, manifest, endpoint intents, target states and journal for a dry run of docs/staging-restore-handoff.md (synthetic data; never commit it).");
     return;
   }
   const names = wranglerNames();
@@ -248,16 +414,19 @@ async function main(args: string[]) {
     console.log(`${ok ? "ok" : "FAIL"}  ${step}: ${result}`);
   };
   const started = new Date().toISOString();
-  let passed = false, reopened = false, refused = false;
+  let passed = false, reopened = false, refused = false, reopenedStores = false;
   let affected: Affected[] = [];
-  let unreferencedReport = { source: 0, restored: 0 };
+  let unreferencedReport: { source: number; restored: number; byStore: Partial<Record<Store | "other", number>> } = { source: 0, restored: 0, byStore: {} };
+  let stores: (StoreReport | { store: "d1"; lastConsistentRevision: number | null; revisionBasis: string; recoverySeconds: number | null })[] = [];
+  let recoverySeconds: number | null = null;
+  let oldPackageUnchanged: boolean | null = null;
   /** Files for --keep-backup, written before the temporary state is removed. */
   const kept: Record<string, string> = {};
   const intentFor = (e: RestoreEndpoint) => JSON.stringify({
     target: "preview", accountId: "local", workerName: e.workerName, databaseId: e.databaseId, bucketName: e.bucketName,
     queueName: e.queueName, deadLetterQueue: e.deadLetterQueue, publicOrigin: "http://127.0.0.1", newWorker: false,
   }, null, 2);
-  const faults: { lostKey?: string; orphanKey?: string; userId?: string; interrupted?: string; sharedKey?: string; sharedSha?: string } = {};
+  const faults: { lostKey?: string; orphanKey?: string; userId?: string; interrupted?: string; sharedKey?: string; sharedSha?: string; storeOrphans?: string[]; lostStoreKeys?: string[]; corruptUpload?: string } = {};
   try {
     const a = environment(base, "source");
     const b = environment(base, "restored");
@@ -287,6 +456,8 @@ async function main(args: string[]) {
     const password = randomBytes(12).toString("hex");
     const serverA = await a.serve();
     let expected: { sceneId: string; revision: number; title: string; objectId: string; asset: string; assetSha: string };
+    /** #473: what the source served for each store, by R2 key, read over HTTP before the export. */
+    let seeded: { userId: string; projectId: string; takeId: string; packageId: string; publicationDigest: string; items: { store: LosableStore; key: string; url: string; sha256: string }[] };
     try {
       const api = client(serverA.origin);
       const reg = await api("/api/auth/register", body({ email, password }));
@@ -313,6 +484,50 @@ async function main(args: string[]) {
       }
       const set = await api(`/api/scenes/${scene.id}/ops`, body({ baseRevision: revision, ops: [{ type: "set asset", id: objectId, asset: key }] }));
       if (set.status !== 200) throw new Error(`set asset ${set.status}: ${(await set.text()).slice(0, 200)}`);
+      // #473: a project upload, a frozen take, the take's engine package and its publication.
+      const userId = ((await (await api("/api/auth/user")).json()) as { id: string }).id;
+      const served = async (url: string) => {
+        const res = await api(url);
+        if (res.status !== 200) throw new Error(`seeded ${url.split("/").slice(0, 3).join("/")} read ${res.status}`);
+        return sha(new Uint8Array(await res.arrayBuffer()));
+      };
+      const items: typeof seeded.items = [];
+      const uploadBytes = Buffer.concat([Buffer.from(png), Buffer.from("drill-upload")]);
+      const uploaded = await api(`/api/projects/${project.id}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "drill-upload.png" }, body: uploadBytes });
+      if (uploaded.status !== 201) throw new Error(`project upload ${uploaded.status}`);
+      const uploadId = ((await uploaded.json()) as { id: string }).id;
+      if (uploadId !== sha(uploadBytes)) throw new Error("project upload id is not the SHA-256 of its bytes");
+      items.push({ store: "project-uploads", key: `users/${userId}/projects/${project.id}/files/${uploadId}`, url: `/api/projects/${project.id}/files/${uploadId}`, sha256: await served(`/api/projects/${project.id}/files/${uploadId}`) });
+      const frozen = await api(`/api/scenes/${scene.id}/takes`, body({ name: "Restore drill take" }));
+      if (frozen.status !== 201) throw new Error(`take ${frozen.status}: ${(await frozen.text()).slice(0, 200)}`);
+      const takeId = ((await frozen.json()) as { id: string }).id;
+      const exported = await api(`/api/scenes/${scene.id}/exports`, body({ kind: "engine", options: { takeId } }));
+      if (exported.status !== 202) throw new Error(`export ${exported.status}: ${(await exported.text()).slice(0, 200)}`);
+      const packageId = ((await exported.json()) as { id: string }).id;
+      let pkg: { status: string; files: { path: string; status: string }[] } = { status: "queued", files: [] };
+      for (const until = Date.now() + 90_000; Date.now() < until; ) {
+        pkg = (await (await api(`/api/exports/${packageId}`)).json()) as typeof pkg;
+        if (pkg.status !== "queued" && pkg.status !== "running") break;
+        await new Promise((done) => setTimeout(done, 500));
+      }
+      if (pkg.status !== "succeeded" || !pkg.files.length || pkg.files.some((f) => f.status !== "succeeded"))
+        throw new Error(`export package ended ${pkg.status} with ${pkg.files.filter((f) => f.status === "succeeded").length} of ${pkg.files.length} file(s) written`);
+      for (const f of pkg.files)
+        items.push({ store: "export-files", key: `users/${userId}/exports/${packageId}/${f.path}`, url: `/api/exports/${packageId}/files/${f.path}`, sha256: await served(`/api/exports/${packageId}/files/${f.path}`) });
+      const published = await api(`/api/takes/${takeId}/publication`, body({}));
+      if (published.status !== 201) throw new Error(`publish take ${published.status}: ${(await published.text()).slice(0, 200)}`);
+      const publication = (await published.json()) as { publicationId: string; digest: string; manifest: { files: { path: string; sha256: string }[] } };
+      for (const f of publication.manifest.files) {
+        const url = `/api/takes/${takeId}/publication/files/${f.path}`;
+        const got = await served(url);
+        if (got !== f.sha256) throw new Error("a published file does not match the publication manifest in the source");
+        items.push({ store: "archived-takes", key: `users/${userId}/publications/${publication.publicationId}/files/${f.path}`, url, sha256: got });
+      }
+      seeded = { userId, projectId: project.id, takeId, packageId, publicationDigest: publication.digest, items };
+      const count = (store: LosableStore) => items.filter((x) => x.store === store).length;
+      record("Seed stores", "POST /api/projects/:id/files, /api/scenes/:id/takes, /api/scenes/:id/exports (engine, takeId), /api/takes/:id/publication",
+        `project ${redact(project.id)}: ${count("project-uploads")} upload; take ${redact(takeId)}; package ${redact(packageId)} with ${count("export-files")} file(s); publication with ${count("archived-takes")} file(s)`,
+        count("project-uploads") === 1 && count("export-files") > 0 && count("archived-takes") > 0);
       const reopened = (await (await api(`/api/scenes/${scene.id}`)).json()) as { revision: number; title: string };
       expected = { sceneId: scene.id, revision: reopened.revision, title: reopened.title, objectId, asset: key, assetSha: sha(png) };
       record("Seed source", "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops", `scene ${redact(scene.id)} at revision ${reopened.revision}; asset ${redact(key)} (${png.length} bytes)`);
@@ -358,6 +573,22 @@ async function main(args: string[]) {
       writeFileSync(orphanFile, "synthetic orphan, no owning job row");
       faults.orphanKey = `users/${faults.userId}/models/job-drill-orphan.glb`;
       a.run(["r2", "object", "put", `${names.bucket}/${faults.orphanKey}`, "--file", orphanFile]);
+      // #473: in each of the three stores, one object nothing owns, and one owned object damaged.
+      faults.storeOrphans = [
+        `users/${faults.userId}/exports/exp-drill-orphan/scene.glb`,
+        `users/${faults.userId}/publications/pub-drill-orphan/files/scene.glb`,
+        `users/${faults.userId}/projects/proj-drill-orphan/files/${sha(readFileSync(orphanFile))}`,
+      ];
+      for (const key of faults.storeOrphans) a.run(["r2", "object", "put", `${names.bucket}/${key}`, "--file", orphanFile]);
+      // An export file and a published file are deleted (D1 still names them). An
+      // upload has no row, so its loss cannot be seen in the source: instead its
+      // bytes are replaced, which its content-addressed key exposes.
+      faults.lostStoreKeys = (["export-files", "archived-takes"] as const).map((store) => seeded.items.find((x) => x.store === store)!.key);
+      for (const key of faults.lostStoreKeys) a.run(["r2", "object", "delete", `${names.bucket}/${key}`]);
+      faults.corruptUpload = seeded.items.find((x) => x.store === "project-uploads")!.key;
+      a.run(["r2", "object", "put", `${names.bucket}/${faults.corruptUpload}`, "--file", orphanFile]);
+      record("Seed store faults", "wrangler r2 object put <orphan> in exports/, publications/ and projects/<unknown>/files/; r2 object delete <one export file>, <one published file>; r2 object put <other bytes> over one upload",
+        `3 orphans; export file ${redact(faults.lostStoreKeys[0])} and published file ${redact(faults.lostStoreKeys[1])} deleted; upload ${redact(faults.corruptUpload)} overwritten`);
       const scans = localR2Keys(a.state).filter((k) => k.includes("/worlds/scans/"));
       record("Seed faults", "wrangler r2 object delete <lost asset>; wrangler r2 object put <orphan under models/>; PUT /api/worlds/scans/upload (1024 declared, 512 sent, dropped)",
         `object ${redact("drill-object-lost")} references a deleted blob ${redact(faults.lostKey!)}; orphan ${redact(faults.orphanKey)} has no row; interrupted upload: ${faults.interrupted}, ${scans.length} scan object(s) stored`, scans.length === 0);
@@ -371,25 +602,44 @@ async function main(args: string[]) {
     a.run(["d1", "export", names.database, "--output", dump]);
     record("Export D1", `wrangler d1 export ${names.database} --local --output d1-export.sql (source config folder)`, `${readFileSync(dump).length} bytes`);
 
-    // The R2 manifest: every key D1 references, from scene graphs and job
-    // outputs, with which scene object or job needs it. A key the source no
-    // longer holds is recorded as missing instead of aborting the drill.
-    const rows = (sql: string) => (JSON.parse(a.run(["d1", "execute", names.database, "--json", "--command", sql])) as { results: Record<string, string | null>[] }[])[0].results;
-    const refs = referencedKeys(
-      rows("SELECT id, graph FROM scenes").map((r) => ({ id: r.id!, graph: r.graph })),
-      rows("SELECT id, output_keys FROM generation_jobs").map((r) => ({ id: r.id!, outputKeys: r.output_keys })),
-    );
+    // The R2 manifest: every key D1 references (scene graphs, job outputs,
+    // export files, take publications and thumbnails) plus every project upload
+    // in the bucket, with which owner needs it and in which store. A key the
+    // source no longer holds is recorded as missing instead of aborting the drill.
+    const rows = (sql: string) => (JSON.parse(a.run(["d1", "execute", names.database, "--json", "--command", sql])) as { results: Record<string, string | number | null>[] }[])[0].results;
+    const text = (v: string | number | null) => (v === null ? null : String(v));
+    const revisionOf = (v: string | number | null) => (v === null || !Number.isInteger(Number(v)) ? null : Number(v));
+    const sourceKeys = localR2Keys(a.state).filter((k) => k.startsWith("users/"));
+    const refs = restoreInventory({
+      scenes: rows("SELECT id, graph, revision FROM scenes").map((r) => ({ id: text(r.id)!, graph: text(r.graph), revision: revisionOf(r.revision) })),
+      jobs: rows("SELECT id, output_keys FROM generation_jobs").map((r) => ({ id: text(r.id)!, outputKeys: text(r.output_keys) })),
+      exportFiles: rows("SELECT f.package_id, f.path, f.r2_key, f.status, json_extract(p.snapshot, '$.revision') AS revision FROM export_files f JOIN export_packages p ON p.id = f.package_id")
+        .map((r) => ({ packageId: text(r.package_id)!, path: text(r.path)!, r2Key: text(r.r2_key)!, status: text(r.status)!, revision: revisionOf(r.revision) })),
+      publications: rows("SELECT p.take_id, p.r2_prefix, p.manifest, t.scene_revision FROM take_publications p JOIN takes t ON t.id = p.take_id")
+        .map((r) => ({ takeId: text(r.take_id)!, r2Prefix: text(r.r2_prefix)!, manifest: text(r.manifest), revision: revisionOf(r.scene_revision) })),
+      thumbnails: rows("SELECT id, thumbnail_r2_key, scene_revision FROM takes WHERE thumbnail_r2_key IS NOT NULL")
+        .map((r) => ({ takeId: text(r.id)!, key: text(r.thumbnail_r2_key)!, revision: revisionOf(r.scene_revision) })),
+      projects: rows("SELECT id, user_id FROM projects").map((r) => ({ id: text(r.id)!, userId: text(r.user_id)! })),
+      objectKeys: sourceKeys,
+    });
     const manifest: ManifestEntry[] = [];
-    for (const [key, owners] of refs) {
+    for (const [key, { owners, units }] of refs) {
       const file = join(backupDir, `object-${manifest.length}`);
       if (a.get(names.bucket, key, file) === "ok") {
         const data = readFileSync(file);
-        manifest.push({ key, owners, file, bytes: data.length, sha256: sha(data) });
-      } else manifest.push({ key, owners, file: null, bytes: null, sha256: null });
+        // An upload's key is the SHA-256 of its bytes: that digest is what must come back.
+        manifest.push({ key, owners, units, file, bytes: data.length, sha256: uploadDigest(key) ?? sha(data) });
+      } else manifest.push({ key, owners, units, file: null, bytes: null, sha256: null });
     }
     const missingInSource = manifest.filter((m) => m.sha256 === null).length;
-    const sourceKeys = localR2Keys(a.state).filter((k) => k.startsWith("users/"));
     const unreferenced = sourceKeys.filter((k) => !refs.has(k));
+    const unreferencedByStore: Partial<Record<Store | "other", number>> = {};
+    for (const k of unreferenced) unreferencedByStore[storeOfKey(k) ?? "other"] = (unreferencedByStore[storeOfKey(k) ?? "other"] ?? 0) + 1;
+    const inStore = (store: Store) => manifest.filter((m) => m.units.some((u) => u.store === store));
+    const inventoried = seeded!.items.every((x) => refs.get(x.key)?.units.some((u) => u.store === x.store));
+    record("Inventory stores", "restoreInventory(D1 rows, source bucket listing)",
+      STORES.map((store) => `${store} ${inStore(store).length}`).join(", ") + `; every seeded upload, export file and published file is listed: ${inventoried ? "yes" : "no"}`, inventoried);
+    if (!inventoried) throw new Error("The restore inventory does not list every seeded object of the three stores.");
     // The backup manifest names its source and the export it was taken with,
     // and is marked complete only once every object has been read.
     const exportSha256 = sha(readFileSync(dump));
@@ -405,11 +655,17 @@ async function main(args: string[]) {
     writeFileSync(join(base, "r2-manifest.json"), JSON.stringify(backup, null, 2));
     if (withFaults) {
       const shared = manifest.find((m) => m.key === faults.sharedKey);
-      const identity = manifest.length === 3 && new Set(manifest.map((m) => m.key)).size === 3 && shared?.owners.length === 2 && shared.sha256 === faults.sharedSha
-        && backup.objectCount === 3 && backup.source.databaseId === source.databaseId;
+      // As before for the scene's own assets; the three stores of #473 add their own entries.
+      const sceneAssets = inStore("scene-assets");
+      const identity = sceneAssets.length === 3 && new Set(manifest.map((m) => m.key)).size === manifest.length && shared?.owners.length === 2 && shared.sha256 === faults.sharedSha
+        && backup.objectCount === manifest.length && backup.source.databaseId === source.databaseId;
       record("Manifest identity", "backup manifest: source, export, one entry per key with every owner",
-        `${manifest.length} key(s) for 4 referencing objects; shared asset ${redact(faults.sharedKey!)} listed once with ${shared?.owners.length ?? 0} owners; source ${redact(backup.source.databaseId)}, export ${backup.exportSha256.slice(0, 12)}`, identity);
+        `${sceneAssets.length} scene asset key(s) for 4 referencing objects, ${manifest.length} key(s) in all; shared asset ${redact(faults.sharedKey!)} listed once with ${shared?.owners.length ?? 0} owners; source ${redact(backup.source.databaseId)}, export ${backup.exportSha256.slice(0, 12)}`, identity);
       if (!identity) throw new Error("Backup manifest identity did not match the seeded references.");
+      const orphansOut = faults.storeOrphans!.every((k) => !refs.has(k) && unreferenced.includes(k)) && !refs.has(faults.orphanKey!);
+      record("Orphans by store", "objects under exports/, publications/ and projects/<unknown>/files/ that no row or project owns",
+        `unreferenced: ${Object.entries(unreferencedByStore).map(([k, n]) => `${k} ${n}`).join(", ")}; none of the 4 seeded orphans is in the manifest: ${orphansOut ? "yes" : "no"}`, orphansOut);
+      if (!orphansOut) throw new Error("A seeded orphan was inventoried as owned.");
     }
     record("Write R2 manifest", `wrangler d1 execute ${names.database} --json (referenced keys); wrangler r2 object get ${names.bucket}/<key> --local --persist-to <source>`,
       `${manifest.length} referenced object(s), ${missingInSource} missing in source; ${unreferenced.length} unreferenced object(s) not in the manifest`, missingInSource === 0);
@@ -434,6 +690,9 @@ async function main(args: string[]) {
     writeFileSync(join(b.folder, JOURNAL_FILE), JSON.stringify(journal));
     if (interruptAfterD1) record("Journal", `${JOURNAL_FILE} in the target`, `run ${journal.runId} started`);
 
+    // Recovery time is measured from the first write to a target, interruption included.
+    const restoreStarted = Date.now();
+    const elapsed = () => Math.round((Date.now() - restoreStarted) / 100) / 10;
     b.run(["d1", "execute", names.database, "--file", dump, "--yes"]);
     if (interruptAfterD1) {
       // Simulate the operator's session ending here: the journal says started.
@@ -456,24 +715,64 @@ async function main(args: string[]) {
       writeFileSync(join(t.folder, JOURNAL_FILE), JSON.stringify(journal));
       t.run(["d1", "execute", names.database, "--file", dump, "--yes"]);
     }
+    const d1Seconds = elapsed();
     record("Restore D1", `wrangler d1 execute ${names.database} --local --persist-to <restored> --file d1-export.sql`, "imported into an empty state directory");
+    // --lose: one object of the named store is left out, as a copy that dropped it would.
+    // A published file is preferred over publication.json so the reopen check sees it too.
+    const lost = lose ? (inStore(lose).find((m) => m.file && m.key.includes("/files/")) ?? inStore(lose).find((m) => m.file)) : undefined;
+    if (lose && !lost) throw new Error(`--lose ${lose}: the manifest holds no object of that store.`);
+    // Copy and verify store by store (an entry shared between stores goes with its
+    // first), so each store has its own recovery time. Every manifest object is
+    // verified in the restored state, not only the known asset.
     let copied = 0;
-    for (const item of skipR2 ? [] : manifest) {
-      if (!item.file) continue;
-      t.run(["r2", "object", "put", `${names.bucket}/${item.key}`, "--file", item.file]);
-      copied++;
-    }
-    record("Restore R2", `wrangler r2 object put ${names.bucket}/<key> --local --persist-to <restored> (per manifest entry)`, skipR2 ? "skipped (negative control)" : `${copied} object(s) copied`);
-
-    // Verify every manifest object in the restored state, not only the known asset.
     const restored = new Map<string, string | null>();
-    for (const [i, item] of manifest.entries()) {
-      const file = join(verifyDir, `object-${i}`);
-      restored.set(item.key, t.get(names.bucket, item.key, file) === "ok" ? sha(readFileSync(file)) : null);
+    const storeSeconds: Partial<Record<Store, number>> = {};
+    const position = new Map(manifest.map((m, i) => [m.key, i]));
+    for (const store of STORES) {
+      const own = manifest.filter((m) => m.units[0].store === store);
+      for (const item of skipR2 ? [] : own) {
+        if (!item.file || item === lost) continue;
+        t.run(["r2", "object", "put", `${names.bucket}/${item.key}`, "--file", item.file]);
+        copied++;
+      }
+      for (const item of own) {
+        const file = join(verifyDir, `object-${position.get(item.key)}`);
+        restored.set(item.key, t.get(names.bucket, item.key, file) === "ok" ? sha(readFileSync(file)) : null);
+      }
+      if (own.length) storeSeconds[store] = elapsed();
     }
+    record("Restore R2", `wrangler r2 object put ${names.bucket}/<key> --local --persist-to <restored> (per manifest entry, store by store)`,
+      skipR2 ? "skipped (negative control)" : `${copied} object(s) copied${lost ? `; one ${lose} object ${redact(lost.key)} left out (negative control)` : ""}`);
     affected = classifyRestore(manifest, restored);
     const restoredKeys = new Set(localR2Keys(t.state));
-    unreferencedReport = { source: unreferenced.length, restored: unreferenced.filter((k) => restoredKeys.has(k)).length };
+    unreferencedReport = { source: unreferenced.length, restored: unreferenced.filter((k) => restoredKeys.has(k)).length, byStore: unreferencedByStore };
+    stores = [
+      { store: "d1", lastConsistentRevision: null, revisionBasis: "revision of the known scene in the restored database, set once it reopens", recoverySeconds: d1Seconds },
+      ...storeReports(manifest, restored, storeSeconds),
+    ];
+    for (const report of stores)
+      if (report.store !== "d1") record(`Store ${report.store}`, "manifest entries of this store, restored and read back",
+        `${report.restored} of ${report.objects} object(s) restored with matching SHA-256; last consistent revision ${report.lastConsistentRevision ?? "none"}; verified ${report.recoverySeconds ?? "-"} s after the first write`,
+        report.affected === 0);
+    if (withFaults) {
+      // Exactly the damage that was seeded, each in its own store, and nothing else.
+      const want = new Map<string, string>([
+        [`scene-assets ${redact(faults.lostKey!)}`, "missing in source"],
+        [`export-files ${redact(faults.lostStoreKeys![0])}`, "missing in source"],
+        [`archived-takes ${redact(faults.lostStoreKeys![1])}`, "missing in source"],
+        [`project-uploads ${redact(faults.corruptUpload!)}`, "bytes differ"],
+      ]);
+      const got = new Map(affected.map((x) => [`${x.store} ${x.object}`, x.reason as string]));
+      const exact = got.size === want.size && [...want].every(([k, reason]) => got.get(k) === reason);
+      record("Fault classification", "affected owners against the seeded damage",
+        `${[...got].map(([k, reason]) => `${k.split(" ")[0]} ${reason}`).sort().join("; ")}; exactly the 4 seeded faults: ${exact ? "yes" : "no"}`, exact);
+      if (!exact) throw new Error("The affected owners are not exactly the seeded damage.");
+    }
+    if (lost) {
+      const named = affected.length > 0 && affected.every((x) => x.store === lose && x.object === redact(lost.key) && x.reason === "not restored");
+      record("Lost object named", `affected owners after leaving one ${lose} object out`, `${affected.length} affected, all in ${lose} as not restored: ${named ? "yes" : "no"}`, named);
+      if (!named) throw new Error(`The object left out of ${lose} was not the only one reported.`);
+    }
     record("Verify restored objects", `wrangler r2 object get ${names.bucket}/<key> --local --persist-to <restored> (every manifest entry)`,
       affected.length
         ? affected.map((x) => `${x.owner} ${x.reason}`).join("; ")
@@ -503,6 +802,45 @@ async function main(args: string[]) {
         Object.assign(checks, { shared: sharedObjects === 2 && shared.status === 200 && sha(new Uint8Array(await shared.arrayBuffer())) === faults.sharedSha });
       }
       reopened = Object.values(checks).every(Boolean);
+      if (checks.revision) stores[0].lastConsistentRevision = scene.revision;
+      recoverySeconds = elapsed();
+      // #473: every seeded upload, export file and published file is read over
+      // HTTP. Each must come back with the bytes the source served, unless the
+      // verification above already named it as affected: then it must not.
+      const damaged = new Set(affected.map((x) => x.object));
+      const servedSha = async (url: string) => {
+        const res = await api(url);
+        return res.status === 200 ? sha(new Uint8Array(await res.arrayBuffer())) : null;
+      };
+      const agree = async (store: LosableStore) => {
+        let same = 0, lostHere = 0, wrong = 0;
+        for (const item of seeded.items.filter((x) => x.store === store)) {
+          const ok = (await servedSha(item.url)) === item.sha256;
+          if (ok && !damaged.has(redact(item.key))) same++;
+          else if (!ok && damaged.has(redact(item.key))) lostHere++;
+          else wrong++;
+        }
+        return { same, lostHere, wrong };
+      };
+      const before = { uploads: await agree("project-uploads"), exports: await agree("export-files"), takes: await agree("archived-takes") };
+      const publication = await api(`/api/takes/${seeded.takeId}/publication`);
+      const digestSame = publication.status === 200 && ((await publication.json()) as { digest: string }).digest === seeded.publicationDigest;
+      const storesOk = digestSame && Object.values(before).every((x) => x.wrong === 0);
+      record("Reopen stores in restored environment", "GET /api/projects/:id/files/:id; GET /api/exports/:id/files/<path>; GET /api/takes/:id/publication and its files",
+        `uploads ${before.uploads.same} match, ${before.uploads.lostHere} affected; export files ${before.exports.same} match, ${before.exports.lostHere} affected; published files ${before.takes.same} match, ${before.takes.lostHere} affected; publication digest ${digestSame ? "matches" : "differs"}; unexpected: ${Object.values(before).reduce((n, x) => n + x.wrong, 0)}`, storesOk);
+      // An old package reopened after a scene edit: the scene moves on, the package's files do not.
+      const edit = await api(`/api/scenes/${expected.sceneId}/ops`, body({
+        baseRevision: scene.revision,
+        ops: [{ type: "add", object: { id: "drill-after-restore", parentId: null, name: "Added after restore", group: "set", role: "", kind: "box", params: {}, position: { x: 4, y: 0.5, z: 4 }, size: { width: 1, depth: 1, height: 1 }, rotation: { x: 0, y: 0, z: 0 }, status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false } }],
+      }));
+      const edited = edit.status === 200 ? ((await edit.json()) as { revision: number }).revision : null;
+      const afterEdit = { exports: await agree("export-files"), takes: await agree("archived-takes") };
+      oldPackageUnchanged = edited !== null && edited > scene.revision
+        && afterEdit.exports.wrong === 0 && afterEdit.takes.wrong === 0
+        && afterEdit.exports.same === before.exports.same && afterEdit.takes.same === before.takes.same;
+      record("Old package after a scene edit", "POST /api/scenes/:id/ops (add an object); GET /api/exports/:id/files/<path> and the published files again",
+        `scene revision ${scene.revision} -> ${edited ?? `HTTP ${edit.status}`}; ${afterEdit.exports.same} export file(s) and ${afterEdit.takes.same} published file(s) still have the SHA-256 the source served`, oldPackageUnchanged);
+      reopenedStores = storesOk && oldPackageUnchanged;
       record("Reopen in restored environment", "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
         `scene ${redact(expected.sceneId)}: revision ${checks.revision ? "matches" : "differs"}, title ${checks.title ? "matches" : "differs"}, object asset ${checks.object ? "matches" : "differs"}, asset bytes ${checks.asset ? "match" : "differ"} (HTTP ${asset.status})${"shared" in checks ? `, shared asset on both objects ${checks.shared ? "matches" : "differs"}` : ""}`, reopened);
     } finally {
@@ -520,7 +858,7 @@ async function main(args: string[]) {
     });
     const repeatRefused = !repeat.ok && repeat.findings.some((f) => f.code === "repeated_run") && repeat.findings.some((f) => f.code === "target_not_empty");
     record("Repeat refused", "restorePreflight on the same, now restored target", repeat.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), repeatRefused);
-    passed = reopened && affected.length === 0 && repeatRefused;
+    passed = reopened && reopenedStores && affected.length === 0 && repeatRefused;
   } catch (error) {
     record("Drill aborted", "-", error instanceof Error ? error.message : String(error), false);
   } finally {
@@ -546,6 +884,12 @@ async function main(args: string[]) {
     exit: passed ? 0 : refused ? 3 : 1,
     passed,
     knownSceneReopened: reopened,
+    // #473. Seconds on this machine's local emulation, not a recovery-time objective.
+    recoverySeconds,
+    stores,
+    storesReopened: reopenedStores,
+    oldPackageUnchangedAfterEdit: oldPackageUnchanged,
+    lostStore: lose ?? null,
     affected,
     unreferencedObjects: unreferencedReport,
     steps,

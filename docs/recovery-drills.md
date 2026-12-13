@@ -46,10 +46,24 @@ npm run build:client   # optional; the drill uses only the API
 node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recovery-drills/<date>-restore-local.json
 ```
 
-1. Seeds a source Worker (fresh local state): user, project, scene, and an uploaded asset set on a scene object.
-2. `wrangler d1 export` the database. Writes an R2 manifest (key, size, SHA-256) of every key D1 references.
-3. Imports the export into an **empty** second state directory and copies each manifest object.
-4. Starts the restored Worker, signs in with the seeded credentials, reopens the scene and downloads the asset.
+1. Seeds a source Worker (fresh local state): user, project, scene, and an uploaded asset set on a scene object; plus (#473) a project upload, a frozen take, the take's engine export package and its publication.
+2. `wrangler d1 export` the database. Writes an R2 manifest (key, size, SHA-256) of every key in the restore inventory (below).
+3. Imports the export into an **empty** second state directory and copies each manifest object, store by store.
+4. Starts the restored Worker, signs in with the seeded credentials, reopens the scene and downloads the asset; downloads the upload, every export file and every published file; then edits the scene and downloads the package's files again.
+
+**Restore inventory (#473).** `restoreInventory` lists every object the application needs, with its owner and store:
+
+| Store | Found from | Owner in the record |
+| --- | --- | --- |
+| `scene-assets` | keys in `scenes.graph` | `scene <h> object <h>` |
+| `generation-outputs` | `generation_jobs.output_keys` | `job <h>` |
+| `export-files` | `export_files.r2_key` of written (`succeeded`) files | `export <h> file <h>` |
+| `archived-takes` | `take_publications.r2_prefix`: `publication.json` and each file in the stored manifest; `takes.thumbnail_r2_key` | `take <h> publication…`, `take <h> thumbnail` |
+| `project-uploads` | the bucket listing, `users/<u>/projects/<p>/files/<sha256>`, kept when project `<p>` exists and belongs to `<u>` (uploads have no row) | `project <h> upload <h>` |
+
+A key needed by several owners or stores is one manifest entry with every owner. An object under `exports/`, `publications/` or `projects/<p>/files/` that no row or project owns is an orphan: counted per store in `unreferencedObjects.byStore`, never restored. An upload's key is the SHA-256 of its bytes, so that digest is what must come back: a source object with other bytes is reported as `bytes differ`. Because uploads have no row, an upload already deleted from the source cannot be seen. Brief drafts (`projects/<p>/brief-draft.json`) are not in the inventory.
+
+**Per-store report.** The record's `stores` has one line for D1 and one per store: `objects`, `restored`, `affected`, `recoverySeconds` (seconds from the first write to a target until that store's last object was read back; an interruption is included) and `lastConsistentRevision` with its `revisionBasis`. That is the highest scene revision of a unit whose every object came back identical: the scene's revision for `scene-assets`, the revision frozen in the package snapshot for `export-files`, the revision the take was frozen at for `archived-takes`. Jobs and uploads carry no scene revision, so theirs is `null` and the basis says why. `recoverySeconds` at the top is the time until the known scene reopened. These are seconds on a local emulation, not a recovery-time objective. `oldPackageUnchangedAfterEdit` is true when, after one more scene edit in the restored environment, every export file and published file still has the SHA-256 the source served.
 
 It passes when revision, title, object asset and asset bytes match **and every
 referenced object in the manifest comes back byte-identical**. The record's
@@ -96,13 +110,19 @@ verified and reopened. The abandoned target is left for the owner to discard.
 `--skip-r2` is the negative control: restoring D1 alone must end `incomplete`,
 name the known scene's object as `not restored`, and fail the asset check (404).
 
+`--lose <export-files|archived-takes|project-uploads>` leaves one object of that store out of the R2 copy. The run must end `incomplete` (exit 1) and name only that object, in that store, as `not restored`.
+
+`--with-faults` and `--interrupt-after-d1` each run on their own (and still together). Since #473 `--with-faults` also puts one orphan in each of the three stores, deletes one export file and one published file from the source, and overwrites one upload with other bytes; the run must name exactly four affected owners (the scene object with the lost blob, the export file and the published file as `missing in source`, the upload as `bytes differ`), which the `Fault classification` step checks.
+
+`scripts/drills/restore-local.cases.ts` runs the real drill once per case (clean, `--lose` for each store, `--with-faults`, `--interrupt-after-d1`, `--skip-r2`) and checks the exit status, the failed steps and the per-store report: `node --import tsx --test scripts/drills/restore-local.cases.ts` (about four minutes; not run in CI, which runs the unit tests and one clean drill).
+
 `--with-faults` is a local rehearsal of a damaged source. Before the export it
 adds a second object whose asset blob is then deleted, a healthy asset shared by
 two more objects, an orphan object under `models/` with no job row, and a scan
 upload that declares 1024 bytes, sends 512 and drops the connection. The
-manifest must hold three keys for the four referencing objects, the shared key
-once with both owners. The run must end `incomplete` and name only the object
-with the lost blob; both objects of the shared asset must reopen with its bytes;
+manifest must hold three scene asset keys for the four referencing objects, the shared key
+once with both owners. The run must end `incomplete`; of the scene's own
+assets it names only the object with the lost blob; both objects of the shared asset must reopen with its bytes;
 the interrupted upload must leave no stored object.
 
 `--keep-backup <dir>` keeps the disposable export, manifest, endpoint intents, target states and journal, so the [staging handoff](staging-restore-handoff.md#7-local-dry-run-of-this-handoff-10-december-2026) commands can be run against a real known-scene backup. Its contents are synthetic but include raw keys: keep it in scratch space.
