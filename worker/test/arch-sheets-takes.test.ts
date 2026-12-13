@@ -21,7 +21,11 @@
  * schedule's 17 columns is compared for every row, with missing, extra and
  * repeated rows refused. Altered copies of the stored sheets (a stale plan under
  * the other take's label, moved vertices, changed cells and rows) must each
- * fail for a named reason.
+ * fail for a named reason. After review, the plan check also compares which way
+ * round each wall and opening lies, accounts for every solid rectangle on the
+ * sheet (a wall's outline, an opening, an object of the scene, or stray), reads
+ * door or window, hinge end and swing side from the door swings, and takes the
+ * label only as the subtitle's last two whole parts.
  * Synthetic fixture only: no real venue, receiver or reviewer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,8 +36,8 @@ import { handleQueueBatch, type QueueBody } from "../queue";
 import type { PackageReadiness } from "../services/export/readiness";
 import { parseCsv } from "../services/export/csv";
 import { pdfText } from "./pdf-text";
-import { moveVertices, relabel } from "./pdf-vectors";
-import { SCHEDULE_COLUMNS, editSchedule, expectedScheduleRows, measurePlan, planGeometryProblems, planLabelProblems, scheduleProblems, type Problem } from "./arch-sheet-oracle";
+import { appendContent, dropStrokes, moveVertices, relabel, strokedOutline, type Pt } from "./pdf-vectors";
+import { SCHEDULE_COLUMNS, editSchedule, expectedScheduleRows, measurePlan, planGeometryProblems, planLabelProblems, planSwingProblems, scheduleProblems, type Problem, type SheetRect } from "./arch-sheet-oracle";
 import { experienceOf, experienceOp, reorderExperienceStops, savedExperienceSchema, type SavedExperiencePlan } from "../../shared/lens/experience/saved";
 import { ROUTE_HEADER } from "../../shared/lens/experience/packs";
 import { OPENING_HEADER, openingScheduleCsv } from "../../shared/lens/arch/openings";
@@ -354,6 +358,191 @@ describe("architectural sheets from one take, across takes A and B (#140 H3)", (
     }
     expect({ repeated, missing, extra }).toEqual({ repeated: 6, missing: 3, extra: 3 });
     expect(refused).toBe(3 + 51 + 12);
+
+    // Row order: every other order of the three stored rows (two swapped, rotated, reversed) is refused for that alone.
+    const orders = [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let reordered = 0;
+    for (const order of orders) {
+      const found = check(editSchedule(stored, (r) => order.map((i) => r[i])));
+      expect(found, order.join()).toEqual([
+        { kind: "row order", message: `rows are ordered ${order.map((i) => expectedB[i]["Opening ID"]).join(", ")}; expected door-ab, door-bc, win-bc` },
+      ]);
+      reordered += found.length;
+    }
+    expect(reordered).toBe(5);
+  });
+
+  it("refuses turned walls and openings, stray and missing outlines, wrong door swings and a loosely matched label (B110 review)", async () => {
+    const { first, second, again, sceneA, sceneB, sourceA, sourceB } = await takesAB();
+    const ma = await measurePlan(first.files.plan), mb = await measurePlan(second.files.plan), mAgain = await measurePlan(again.files.plan);
+    const stored = second.files.plan;
+    const geometry = async (bytes: Uint8Array) => planGeometryProblems(await measurePlan(bytes), sceneB.objects);
+    const swing = async (bytes: Uint8Array) => planSwingProblems(await measurePlan(bytes), sceneB.objects);
+    const label = async (bytes: Uint8Array) => planLabelProblems((await measurePlan(bytes)).texts, sourceB);
+
+    // Baselines. Every solid rectangle on each stored sheet is accounted for, and the door swings agree with the scene.
+    for (const [m, objects] of [[ma, sceneA.objects], [mb, sceneB.objects], [mAgain, sceneA.objects]] as const) {
+      expect(planGeometryProblems(m, objects)).toEqual([]);
+      expect(planSwingProblems(m, objects)).toEqual([]);
+      expect({ walls: m.walls.length, wallOutlines: m.wallOutlines.length, openings: m.openings.length, others: m.others.length, unreadable: m.unreadable, swings: m.swings.length })
+        .toEqual({ walls: 2, wallOutlines: 2, openings: 3, others: 4, unreadable: 0, swings: 2 });
+    }
+    // Each take's swings are refused for the other take (door A/B's ends moved when it widened).
+    expect(kinds(planSwingProblems(ma, sceneB.objects))).toEqual(["opening type", "stray swing"]);
+
+    const pointsPerMetre = (1000 / mb.statedScale) * (72 / 25.4);
+    const near = (v: number, w: number) => Math.abs(v - w) < 1e-6;
+    type Bounds = SheetRect["pt"];
+    // Stroked linework is written in page points; the wall fills under a flipped matrix (y negated).
+    const corner = (p: Pt, b: Bounds) => (near(p.x, b.minX) || near(p.x, b.maxX)) && (near(Math.abs(p.y), b.minY) || near(Math.abs(p.y), b.maxY));
+    const corners = (b: Bounds): Pt[] => [{ x: b.minX, y: b.maxY }, { x: b.maxX, y: b.maxY }, { x: b.maxX, y: b.minY }, { x: b.minX, y: b.minY }];
+    const shifted = (b: Bounds, dx: number, dy = 0): Bounds => ({ minX: b.minX + dx * pointsPerMetre, maxX: b.maxX + dx * pointsPerMetre, minY: b.minY + dy * pointsPerMetre, maxY: b.maxY + dy * pointsPerMetre });
+    /** The rectangle turned 90 degrees about its own centre: its fill, its outline, or both. */
+    const turn = (b: Bounds, part: "fill" | "outline" | "both") => {
+      const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+      return moveVertices(stored, (p) => {
+        const fill = p.y < 0;
+        if (!corner(p, b) || (part !== "both" && (part === "fill") !== fill)) return null;
+        const x = cx + (Math.abs(p.y) - cy), y = cy + (p.x - cx);
+        return { x, y: fill ? -y : y };
+      });
+    };
+    /** The rectangle's stroked outline moved, its fill (if any) left where it is. */
+    const moveOutline = (b: Bounds, dx: number) => moveVertices(stored, (p) => (p.y > 0 && corner(p, b) ? { x: p.x + dx * pointsPerMetre, y: p.y } : null));
+    const dropOutline = (b: Bounds) => dropStrokes(stored, (points, dash) => dash.length === 0 && points.every((p) => p.y > 0 && corner(p, b)));
+
+    // 1. Turned in place: same centre, same long and short side, the other way round.
+    let turned = 0;
+    for (const [i, id] of (["door-ab", "door-bc", "win-bc"] as const).entries()) {
+      const bytes = await turn(mb.openings[i].pt, "outline");
+      const found = await geometry(bytes);
+      expect(found, id).toEqual([{ kind: "opening orientation", message: `${id} is drawn with its long side across the sheet (scene X), the scene has it up the sheet (scene Z)` }]);
+      expect(await label(bytes)).toEqual([]);
+      turned += found.length;
+    }
+    // A 12 m partition drawn across the venue instead of along it, with its door left as it was.
+    const wallAb = await geometry(await turn(mb.walls[0].pt, "both"));
+    expect(wallAb).toEqual([{ kind: "wall orientation", message: "wall-ab is drawn with its long side across the sheet (scene X), the scene has it up the sheet (scene Z)" }]);
+    const wallBc = await geometry(await turn(mb.walls[1].pt, "both"));
+    expect(wallBc.filter((p) => p.kind === "wall orientation").map((p) => p.message)).toEqual(["wall-bc is drawn with its long side across the sheet (scene X), the scene has it up the sheet (scene Z)"]);
+    // … and with its door turned with it.
+    const both = await geometry(await moveVertices(await turn(mb.walls[0].pt, "both"), (p) => {
+      const b = mb.openings[0].pt, cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+      return p.y > 0 && corner(p, b) ? { x: cx + (p.y - cy), y: cy + (p.x - cx) } : null;
+    }));
+    expect(kinds(both)).toEqual(["opening orientation", "wall orientation"]);
+    turned += wallAb.length + wallBc.filter((p) => p.kind === "wall orientation").length;
+    expect(turned).toBe(5);
+    // Only the fill, or only the outline, turned: the wall no longer has its outline on it.
+    for (const wall of mb.walls)
+      for (const part of ["fill", "outline"] as const) expect(kinds(await geometry(await turn(wall.pt, part))), part).toContain("wall outline");
+
+    // 2. Stale and stray linework. A wall's outline left behind where its fill is not (a ghost partition).
+    let ghosts = 0, strays = 0, objects = 0;
+    for (const [i, id] of (["wall-ab", "wall-bc"] as const).entries())
+      for (const d of [-0.5, -0.25, 0.25, 0.5]) {
+        const found = await geometry(await moveOutline(mb.walls[i].pt, d));
+        expect(found.map((p) => p.kind).sort(), `${id} outline moved ${d} m`).toEqual(["stray outline", "wall outline"]);
+        expect(found.find((p) => p.kind === "wall outline")!.message).toBe(`${id}'s fill has 0 outlines on it, expected 1`);
+        ghosts++;
+      }
+    expect(await geometry(await moveOutline(mb.walls[1].pt, 0.5))).toContainEqual({
+      kind: "stray outline", message: "a solid rectangle 0.200 m × 12.000 m is drawn 8.50 m from wall-ab; it is no wall outline, opening or object of the scene",
+    });
+    // A wall's outline removed, and drawn twice.
+    for (const wall of mb.walls) {
+      const removed = await dropOutline(wall.pt);
+      expect(removed.dropped).toBe(4);
+      expect(kinds(await geometry(removed.bytes))).toEqual(["wall outline"]);
+      expect(kinds(await geometry(await appendContent(stored, strokedOutline(corners(wall.pt), 1))))).toEqual(["wall outline"]);
+    }
+    // A whole extra rectangle that is on no wall: a 12 m partition's outline at take A's position and elsewhere,
+    // a door-sized outline off the walls, and a closed outline that is not a rectangle.
+    const extras: Pt[][] = [
+      ...[0.5, -0.5, 2, -3].map((d) => corners(shifted(mb.walls[1].pt, d))),
+      ...[[1, 0], [-1, 0], [2.5, 3], [-4, -2]].map(([dx, dy]) => corners(shifted(mb.openings[0].pt, dx, dy))),
+      [{ x: 700, y: 500 }, { x: 760, y: 500 }, { x: 730, y: 560 }],
+    ];
+    for (const [i, outline] of extras.entries()) {
+      const bytes = await appendContent(stored, strokedOutline(outline, 0.4));
+      const found = await geometry(bytes);
+      expect(found.map((p) => p.kind), `extra outline ${i}`).toEqual(["stray outline"]);
+      expect(await label(bytes)).toEqual([]);
+      strays++;
+    }
+    // Each of the scene's other objects: its outline moved (missing where the scene has it, stray where it is), and removed.
+    const named = new Set<string>();
+    for (const other of mb.others) {
+      const moved = await geometry(await moveOutline(other.pt, 0.25));
+      expect(moved.map((p) => p.kind), "object moved").toEqual(["object outline", "stray outline"]);
+      const removed = await dropOutline(other.pt);
+      expect(removed.dropped).toBe(4);
+      const found = await geometry(removed.bytes);
+      expect(found.map((p) => p.kind), "object removed").toEqual(["object outline"]);
+      expect(found[0].message).toBe(moved[0].message);
+      named.add(found[0].message.split(" ")[0]);
+      objects += 2;
+    }
+    expect([...named].sort()).toEqual(["graphic", "screen", "speaker", "stand"]);
+    expect({ ghosts, strays, objects }).toEqual({ ghosts: 8, strays: 9, objects: 8 });
+
+    // 3. Door or window, hinge end and swing side, from the swings. Both doors run up the sheet and swing to the right.
+    const DASH = [2.83, 1.7];
+    const reach = (door: Bounds) => {
+      const hingeX = (door.minX + door.maxX) / 2, radius = door.maxY - door.minY;
+      return (p: Pt) => p.y > door.minY - 1e-6 && p.y < door.maxY + 1e-6 && (near(p.x, hingeX) || (p.x > door.maxX + 1e-6 && p.x < hingeX + radius + 1e-6));
+    };
+    const arc = (hinge: Pt, to: Pt, turnBy: number) => [hinge, ...Array.from({ length: 13 }, (_, i) => {
+      const t = Math.atan2(to.y - hinge.y, to.x - hinge.x) + (turnBy * i) / 12, r = Math.hypot(to.x - hinge.x, to.y - hinge.y);
+      return { x: hinge.x + r * Math.cos(t), y: hinge.y + r * Math.sin(t) };
+    })];
+    let swings = 0;
+    for (const [i, id] of (["door-ab", "door-bc"] as const).entries()) {
+      const door = mb.openings[i].pt, within = reach(door), hingeX = (door.minX + door.maxX) / 2;
+      // No swing: the door is drawn as a plain outline, as a window is.
+      const plain = await dropStrokes(stored, (points, dash) => dash.length > 0 && points.every(within));
+      expect(plain.dropped).toBe(14);
+      expect(await swing(plain.bytes), id).toEqual([{ kind: "opening type", message: `${id} is a door in the scene and is drawn without a door swing` }]);
+      expect(await geometry(plain.bytes)).toEqual([]);
+      // Hinged at the other end; swinging to the other side.
+      const scene = id === "door-ab" ? "right" : "left", other = id === "door-ab" ? "left" : "right";
+      expect(await swing(await moveVertices(stored, (p) => (within(p) ? { x: p.x, y: door.minY + door.maxY - p.y } : null))), id)
+        .toEqual([{ kind: "door hinge", message: `${id} is drawn hinged at its ${other} end, the scene has ${scene}` }]);
+      expect(await swing(await moveVertices(stored, (p) => (within(p) ? { x: 2 * hingeX - p.x, y: p.y } : null))), id)
+        .toEqual([{ kind: "door swing", message: `${id} is not drawn swinging in, as the scene has it` }]);
+      // A second swing on the same door.
+      const top = { x: hingeX, y: door.maxY }, bottom = { x: hingeX, y: door.minY };
+      expect(await swing(await appendContent(stored, strokedOutline(arc(top, bottom, -Math.PI / 2), 0.3, DASH))), id)
+        .toEqual([{ kind: "door swing", message: `${id} is drawn with 2 door swings` }]);
+      swings += 4;
+    }
+    // The window drawn with a swing, and a swing on no opening.
+    const win = mb.openings[2].pt, winX = (win.minX + win.maxX) / 2;
+    expect(await swing(await appendContent(stored, strokedOutline(arc({ x: winX, y: win.maxY }, { x: winX, y: win.minY }, Math.PI / 2), 0.3, DASH))))
+      .toEqual([{ kind: "opening type", message: "win-bc is a window in the scene and is drawn with a door swing" }]);
+    const loose = await appendContent(stored, strokedOutline(arc({ x: 700, y: 500 }, { x: 700, y: 560 }, Math.PI / 2), 0.3, DASH));
+    expect(await swing(loose)).toEqual([{ kind: "stray swing", message: "1 door swing(s) span no opening of the scene" }]);
+    expect(await geometry(loose)).toEqual([]);
+    swings += 2;
+    expect(swings).toBe(10);
+
+    // 4. The label is the subtitle's last two parts, whole: these read like take B's label at the end and are not it.
+    const want = `Units: metres · Source: ${sourceB}`;
+    const loosely: [string, string, string][] = [
+      ["Units: metres", "Sub-Units: metres", `Sub-Units: metres · Source: ${sourceB}`],
+      ["not a survey · Units: metres", "not a survey Units: metres", `Dimensioned plan; geometric drawing from the scene, not a survey Units: metres · Source: ${sourceB}`],
+      ["Dimensioned plan;", `Source: ${sourceA} · Dimensioned plan;`, want],
+      ["Dimensioned plan;", "Units: feet and inches · Dimensioned plan;", want],
+    ];
+    let labels = 0;
+    for (const [from, to, said] of loosely) {
+      const bytes = await relabel(stored, from, to);
+      expect((await pdfText(bytes)).text.split("\n").filter((l) => l.endsWith(want)), to).toHaveLength(1);
+      expect(await label(bytes), to).toEqual([{ kind: "source label", message: `the sheet says "${said}", expected "${want}"` }]);
+      expect(await geometry(bytes)).toEqual([]);
+      labels++;
+    }
+    expect(labels).toBe(4);
   });
 
   it("marks a reconstructed opening as visual only, and a scene with no walls or openings gets no sheets", async () => {

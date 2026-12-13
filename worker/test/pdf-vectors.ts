@@ -240,3 +240,43 @@ export function moveVertices(bytes: Uint8Array, move: (p: Pt) => Pt | null) {
     }),
   );
 }
+
+const number = (v: number) => String(Number(v.toFixed(6)));
+/**
+ * Content-stream operators for one more stroked outline through `points` (page
+ * points), closed, at the given line width and dash; for `appendContent`.
+ */
+export function strokedOutline(points: Pt[], width: number, dash: number[] = []): string {
+  const [first, ...rest] = points;
+  return ["q", "0 0 0 RG", `${number(width)} w`, `[${dash.map(number).join(" ")}] 0 d`, `${number(first.x)} ${number(first.y)} m`, ...rest.map((p) => `${number(p.x)} ${number(p.y)} l`), "h", "S", "Q"].join("\n");
+}
+/** The same sheet with more operators drawn after everything else. */
+export function appendContent(bytes: Uint8Array, operators: string) {
+  return rewriteContent(bytes, (content) => `${content.replace(/\s+$/, "")}\n${operators}\n`);
+}
+/**
+ * Remove stroked paths: each top-level `q … S Q` group whose vertices and dash
+ * `drop` accepts is taken out of the stream. Returns the sheet and how many
+ * groups were removed.
+ */
+export async function dropStrokes(bytes: Uint8Array, drop: (points: Pt[], dash: number[]) => boolean): Promise<{ bytes: Uint8Array; dropped: number }> {
+  let dropped = 0;
+  const out = await rewriteContent(bytes, (content) => {
+    const kept: string[] = [];
+    let group: string[] | null = null, depth = 0;
+    for (const line of content.split("\n")) {
+      if (line === "q" && depth++ === 0) { group = [line]; continue; }
+      if (!group) { kept.push(line); continue; }
+      group.push(line);
+      if (line !== "Q" || --depth > 0) continue;
+      const points = group.flatMap((l) => { const m = /^(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) [ml]$/.exec(l); return m ? [{ x: Number(m[1]), y: Number(m[2]) }] : []; });
+      const dash = group.map((l) => /^\[([^\]]*)\] \S+ d$/.exec(l)).filter((m) => m).map((m) => m![1].trim().split(/\s+/).filter(Boolean).map(Number)).pop() ?? [];
+      if (group.includes("S") && points.length && drop(points, dash)) dropped++;
+      else kept.push(...group);
+      group = null;
+    }
+    if (group) kept.push(...group);
+    return kept.join("\n");
+  });
+  return { bytes: out, dropped };
+}
