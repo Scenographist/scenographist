@@ -47,8 +47,16 @@ async function recordCreates(page: Page, context: BrowserContext, fallThrough = 
   });
   return state;
 }
-async function briefFromDashboard(page: Page, brief: string) {
+async function briefFromDashboard(page: Page, brief: string, projectId?: string) {
   await page.goto('/dashboard');
+  if (projectId) {
+    // The Brief's default project depends on whether GET /api/projects has
+    // loaded (none: the sheet creates one; loaded: the most recent). Choose it.
+    const project = page.getByRole('region', { name: 'Brief' }).getByRole('combobox', { name: 'Project' });
+    await expect(project.locator(`option[value="${projectId}"]`)).toHaveCount(1);
+    await project.selectOption(projectId);
+    await expect(project).toHaveValue(projectId);
+  }
   await page.getByRole('textbox', { name: 'Brief' }).fill(brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
@@ -83,13 +91,16 @@ test('a pending breakdown survives backing out: the response lands once and reop
 test('a pending breakdown keeps its project when the user moves to another project', async ({ page, context }) => {
   test.setTimeout(120_000);
   await fixtureOwner(context, 'breakdown-lifecycle');
-  const other = await (await context.request.post('/api/projects', { data: { title: 'Another production', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+  const newProject = async (title: string) => (await (await context.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json()) as { id: string };
+  const first = await newProject('Brief production');
+  const other = await newProject('Another production');
   const creates = await recordCreates(page, context);
   let release!: () => void;
   creates.hold = new Promise<void>((resolve) => (release = resolve));
-  await briefFromDashboard(page, fixture.brief);
+  await briefFromDashboard(page, fixture.brief, first.id);
   await expect.poll(() => creates.posts).toBe(1);
   expect(creates.projects[0]).not.toBe(other.id);
+  expect(creates.projects[0]).toBe(first.id);
   await page.keyboard.press('Escape');
   await page.evaluate((url) => { history.pushState(null, '', url); dispatchEvent(new PopStateEvent('popstate')); }, `/projects/${other.id}`);
   release();
