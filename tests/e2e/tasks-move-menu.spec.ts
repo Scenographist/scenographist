@@ -23,6 +23,34 @@ async function counts(page: Page) {
   return out;
 }
 
+// #458: the error text is in the DOM twice for a second, once in the visible
+// toast and once in Radix's visually hidden live region. Only the toast
+// description carries the marker, and exactly one may match: no `.first()`.
+async function expectOneVisualError(page: Page, text: string, timeout?: number) {
+  const errors = page.getByTestId('toast-description').filter({ hasText: text });
+  await expect(errors).toHaveCount(1, { timeout });
+  await expect(errors).toBeVisible({ timeout });
+  await expect(errors).toHaveText(text, { timeout });
+}
+// Records the assistive announcement whenever it appears; it lasts one second.
+const watchAnnouncements = (page: Page, text: string) => page.evaluate((expected) => {
+  const seen = () => [...document.querySelectorAll('[role="status"][aria-live="assertive"], [role="status"][aria-live="polite"]')]
+    .some(region => !region.querySelector('[data-testid="toast-description"]') && region.textContent?.includes(expected));
+  const state = window as unknown as { announcedError?: boolean };
+  state.announcedError = seen();
+  new MutationObserver(() => { if (seen()) state.announcedError = true; }).observe(document.body, { childList: true, subtree: true, characterData: true });
+}, text);
+const announced = (page: Page) => page.evaluate(() => (window as unknown as { announcedError?: boolean }).announcedError === true);
+async function rejectFirstMove(page: Page, id: string) {
+  const state = { rejected: 0 };
+  await page.route(`**/api/tasks/${id}`, route => {
+    if (route.request().method() !== 'PATCH' || state.rejected > 0) return route.fallback();
+    state.rejected += 1;
+    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"synthetic failure"}' });
+  });
+  return state;
+}
+
 test('pointer click on Move to Done moves a new task once and it survives reload', async ({ page, context }) => {
   await fixtureOwner(context, 'tasks-move-menu');
   await page.goto('/tasks');
@@ -78,16 +106,14 @@ test('a rejected move keeps the card where it was and the menu usable', async ({
   await fixtureOwner(context, 'tasks-move-menu-reject');
   await page.goto('/tasks');
   const id = await newTask(page, `Synthetic reject ${Date.now()}`);
-  let rejected = 0;
-  await page.route(`**/api/tasks/${id}`, route => {
-    if (route.request().method() !== 'PATCH' || rejected > 0) return route.fallback();
-    rejected += 1;
-    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"synthetic failure"}' });
-  });
+  const move = await rejectFirstMove(page, id);
+  await watchAnnouncements(page, 'Failed to update task.');
   await page.getByTestId(`button-task-menu-${id}`).click();
   await page.getByRole('menuitem', { name: 'Move to Done' }).click();
-  await expect(page.getByText('Failed to update task.')).toBeVisible();
-  expect(rejected).toBe(1);
+  await expectOneVisualError(page, 'Failed to update task.');
+  // The live region still announces the error to assistive technology.
+  await expect.poll(() => announced(page)).toBe(true);
+  expect(move.rejected).toBe(1);
   await expect(column(page, 'Backlog').getByTestId(`card-task-${id}`)).toBeVisible();
   await expect(page.getByTestId(`button-task-menu-${id}`)).toBeFocused();
 
@@ -96,6 +122,31 @@ test('a rejected move keeps the card where it was and the menu usable', async ({
   await page.getByRole('menuitem', { name: 'Move to Done' }).click();
   expect((await retried).status()).toBe(200);
   await expect(column(page, 'Done').getByTestId(`card-task-${id}`)).toBeVisible();
+});
+
+test('negative control: two simultaneous visual errors fail the one-error assertion', async ({ page, context }) => {
+  await fixtureOwner(context, 'tasks-move-menu-reject');
+  await page.goto('/tasks');
+  const id = await newTask(page, `Synthetic two errors ${Date.now()}`);
+  await rejectFirstMove(page, id);
+  await page.getByTestId(`button-task-menu-${id}`).click();
+  await page.getByRole('menuitem', { name: 'Move to Done' }).click();
+  await expectOneVisualError(page, 'Failed to update task.');
+  // The toaster shows one toast at a time, so the second visual error is a
+  // synthetic copy of the first, placed beside it in the toast viewport.
+  await page.getByTestId('toast-description').evaluate((description) => {
+    const toast = description.closest('li')!;
+    toast.parentElement!.append(toast.cloneNode(true));
+  });
+  const errors = page.getByTestId('toast-description').filter({ hasText: 'Failed to update task.' });
+  await expect(errors).toHaveCount(2);
+  for (const error of await errors.all()) await expect(error).toBeVisible();
+  let failure = '';
+  await expectOneVisualError(page, 'Failed to update task.', 1_000).catch((error: Error) => { failure = error.message; });
+  expect(failure).toContain('toHaveCount');
+  // A non-matching error beside the real one does not count against it.
+  await errors.last().evaluate((copy) => { copy.textContent = 'Another synthetic error.'; });
+  await expectOneVisualError(page, 'Failed to update task.');
 });
 
 test('the card body still drags by pointer and by keyboard', async ({ page, context }) => {
