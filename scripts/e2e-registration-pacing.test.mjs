@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -126,4 +126,80 @@ test('a refused registration names the limiter and prints no body or credential'
   const fine = api(201, 200);
   await registerPaced(fine, account, options());
   assert.deepEqual(fine.calls, ['POST /api/auth/register']);
+});
+
+test('a held lock makes a reservation wait, and it then sees what the holder wrote', async () => {
+  const file = ledger();
+  await writeFile(`${file}.lock`, ''); // another process is inside the reservation
+  let settled = false;
+  const reservation = reserveRegistrationSlot({ file, now: () => 50 }).finally(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(settled, false, 'the reservation must not read or write the ledger while the lock is held');
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+  await writeFile(file, JSON.stringify({ last: 1_000 })); // the holder records its slot, then releases
+  await unlink(`${file}.lock`);
+  assert.equal(await reservation, 1_000 + REGISTRATION_SPACING_MS);
+});
+
+test('contending processes never reserve the same slot', async () => {
+  const file = ledger(), go = `${file}.go`, processes = 8, each = 150, spacing = 10;
+  const runs = Array.from({ length: processes }, () => {
+    const run = spawn(process.execPath, ['--import', 'tsx', join(root, 'tests/fixtures/e2e/reservation-process.ts'), file, go, String(each), String(spacing)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '', ready;
+    const started = new Promise((resolve) => { ready = resolve; });
+    run.stdout.on('data', (d) => { out += d; if (out.includes('\n')) ready(); });
+    run.stderr.on('data', (d) => { err += d; });
+    const done = new Promise((resolve, reject) => {
+      run.once('error', reject);
+      run.once('exit', (code) => (code === 0 ? resolve(JSON.parse(out.slice(out.indexOf('\n') + 1))) : reject(new Error(`reservation process exited ${code}: ${err.slice(0, 400)}`))));
+    });
+    return { started: Promise.race([started, done]), done };
+  });
+  await Promise.all(runs.map((run) => run.started));
+  await writeFile(go, ''); // every process is loaded: release them together
+  const slots = (await Promise.all(runs.map((run) => run.done))).flat().sort((a, b) => a - b);
+  // The clock never moves, so with exclusive reservations the slots are exactly
+  // 0, 10, 20, …; one lost update repeats a slot and shortens the sequence.
+  assert.deepEqual(slots, Array.from({ length: processes * each }, (_, i) => i * spacing));
+});
+
+// The module above is only useful if the fixtures go through it. This loads the
+// real tests/e2e/fixture-auth.ts in a process of its own, as a worker would.
+test('fixtureOwner and authSlot pace through the ledger of the configured local server', async () => {
+  const tmp = join(scratch, 'worker-tmp');
+  await mkdir(tmp);
+  // ledgerFor('127.0.0.1:<port>') under the child's TMPDIR, spelled out here.
+  const file = join(tmp, 'scenographist-e2e-registrations-127-0-0-1-45180.json');
+  const age = REGISTRATION_SPACING_MS - 250; // a registration 6.75 s ago: 250 ms left to wait
+  const run = spawn(process.execPath, ['--import', 'tsx', join(root, 'tests/fixtures/e2e/fixture-owner-process.ts'), file, String(age)], {
+    cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: tmp, SCENOGRAPHIST_E2E_PORT: '45180' },
+  });
+  let out = '', err = '';
+  run.stdout.on('data', (d) => { out += d; });
+  run.stderr.on('data', (d) => { err += d; });
+  const code = await new Promise((resolve, reject) => { run.once('error', reject); run.once('exit', resolve); });
+  assert.equal(code, 0, err.slice(0, 600));
+  const seen = JSON.parse(out);
+  // One registration for the group, in the slot one spacing after the recorded
+  // one, and not before that slot; the second use of the group registers nothing.
+  assert.deepEqual(seen.calls.map((entry) => entry.call), ['POST /api/auth/register pacing-wiring-<uuid>@example.test', 'addCookies']);
+  assert.equal(seen.afterOwner, seen.before + REGISTRATION_SPACING_MS);
+  assert.ok(seen.calls[0].at >= seen.afterOwner - 5, `registered ${seen.afterOwner - seen.calls[0].at} ms before its slot`);
+  assert.equal(seen.afterReuse, seen.afterOwner);
+  // authSlot (brief-draft-recovery and mcp-oauth) takes the next slot from the same ledger and waits for it.
+  assert.equal(seen.slot.slot, seen.beforeSlot + REGISTRATION_SPACING_MS);
+  assert.equal(seen.afterSlot, seen.slot.slot);
+  assert.ok(seen.slot.waited > 0 && seen.slot.waited <= 250);
+  assert.ok(seen.slotReturnedAt >= seen.slot.slot - 5);
+});
+
+test('specs that register or authorise on their own take their slot from fixture-auth', async () => {
+  for (const spec of ['brief-draft-recovery.spec.ts', 'mcp-oauth.spec.ts']) {
+    const source = await readFile(join(root, 'tests/e2e', spec), 'utf8');
+    assert.match(source, /import \{ ?authSlot, ?fixtureOwner ?\} from '\.\/fixture-auth'/, `${spec} must import authSlot from fixture-auth`);
+    assert.match(source, /await authSlot\(\)/, `${spec} must wait for a shared slot`);
+    // No pacing of its own: a local authSlot, or a sleep of the spacing.
+    assert.doesNotMatch(source, /(const|let|function) authSlot\b/, `${spec} must not define its own pacer`);
+    assert.doesNotMatch(source, /7_?000/, `${spec} must not sleep the spacing itself`);
+  }
 });

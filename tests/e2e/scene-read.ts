@@ -10,8 +10,9 @@ export interface SceneResponse {
   json(): Promise<unknown>;
 }
 
-// The category and, at most, a status code, a media type or a JS type name.
-// Never a response body, a header value other than the media type, or an id.
+// The category and, at most, a status code or a JS type name. Never a response
+// body, a header value or an id: the content type is reported as one of three
+// fixed words, not as the text the server sent.
 const refuse = (category: string): never => { throw new Error(`scene read failed: ${category}`); };
 
 /** Returns the scene only if the response is a 200 JSON scene with this id and an objects array. */
@@ -21,7 +22,7 @@ export async function checkedScene(response: SceneResponse, sceneId: string): Pr
   if (status === 429) refuse('rate limited (HTTP 429)');
   if (status !== 200) refuse(`unexpected status (HTTP ${status})`);
   const mediaType = (response.headers()['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-  if (mediaType !== 'application/json') refuse(`not JSON (content type ${/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mediaType) ? mediaType : 'missing or malformed'})`);
+  if (mediaType !== 'application/json') refuse(`not JSON (${mediaType === '' ? 'no content type' : mediaType === 'text/html' ? 'an HTML response' : 'another content type'})`);
   const body = await response.json().catch(() => refuse('undecodable JSON'));
   if (typeof body !== 'object' || body === null || Array.isArray(body)) refuse('not a scene (the response is not an object)');
   const scene = body as { id?: unknown; objects?: unknown };

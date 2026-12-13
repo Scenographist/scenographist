@@ -44,7 +44,7 @@ test('the scene read helper names a 401, a 429 and a wrong scene, and leaves an 
   const failure = async (response: ReturnType<typeof injected>) => {
     const error = await checkedScene(response, baseline.id).then(() => null, (e: Error) => e);
     expect(error, 'the injected response must be refused by the helper').not.toBeNull();
-    expect(error!.message).not.toContain(secret);
+    expect(error!.message.toLowerCase()).not.toContain(secret.toLowerCase());
     expect(error!.message).not.toContain(marker);
     expect(error!.stack ?? '').not.toContain(marker);
     return error!.message;
@@ -54,7 +54,10 @@ test('the scene read helper names a 401, a 429 and a wrong scene, and leaves an 
   expect(await failure(injected(200, { ...baseline, id: `other-${marker}` }))).toBe('scene read failed: wrong scene (the response is for a different scene id)');
   // The neighbouring categories, so that none of them can pass as another.
   expect(await failure(injected(503, { error: marker }))).toBe('scene read failed: unexpected status (HTTP 503)');
-  expect(await failure(injected(200, `<html>${marker}</html>`, 'text/html'))).toBe('scene read failed: not JSON (content type text/html)');
+  expect(await failure(injected(200, `<html>${marker}</html>`, 'text/html; charset=utf-8'))).toBe('scene read failed: not JSON (an HTML response)');
+  // The content type is a header value too: it is classified, never echoed.
+  expect(await failure(injected(200, marker, `text/${secret.toLowerCase()}`))).toBe('scene read failed: not JSON (another content type)');
+  expect(await failure(injected(200, marker, ''))).toBe('scene read failed: not JSON (no content type)');
   expect(await failure(injected(200, marker))).toBe('scene read failed: undecodable JSON');
   expect(await failure(injected(200, [marker]))).toBe('scene read failed: not a scene (the response is not an object)');
   expect(await failure(injected(200, { id: baseline.id, error: marker }))).toBe('scene read failed: objects missing (objects is undefined, not an array)');
@@ -68,6 +71,44 @@ test('the scene read helper names a 401, a 429 and a wrong scene, and leaves an 
   try { expect(altered.objects).toEqual(baseline.objects); } catch (error) { compared = (error as Error).message; }
   expect(compared).toContain('toEqual');
   expect(compared).not.toContain('scene read failed');
+});
+
+// #459: the cases only benefit if `fixture().read` goes through the helper.
+// The real fixture runs against the local server; afterwards its scene reads
+// are answered with an injected refusal, which `read` must report by category.
+test('the fixture read refuses an injected 401 instead of returning it as a scene', async ({ browser }) => {
+  const context = await browser.newContext();
+  const marker = 'SYNTHETIC-BODY-MARKER';
+  let refuse = false, intercepted = 0;
+  const request = new Proxy(context.request, {
+    get(target, property) {
+      const value = Reflect.get(target, property) as unknown;
+      if (property === 'get') return async (url: string, ...rest: unknown[]) => {
+        const real = await target.get(url, ...rest as []);
+        if (!refuse || !/^\/api\/scenes\/[^/]+$/.test(url)) return real;
+        intercepted += 1;
+        return { status: () => 401, headers: () => ({ 'content-type': 'application/json' }), json: async () => ({ error: marker }) };
+      };
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const wrapped = new Proxy(context, {
+    get(target, property) {
+      if (property === 'request') return request;
+      const value = Reflect.get(target, property) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const { scene, read } = await fixture(wrapped, false);
+  // A valid response still reaches the comparison the cases make.
+  expect((await read()).objects).toEqual(scene.objects);
+  refuse = true;
+  const error = await read().then(() => null, (e: Error) => e);
+  expect(intercepted).toBe(1);
+  expect(error, 'read() must not hand a refused response to the comparison').not.toBeNull();
+  expect(error!.message).toBe('scene read failed: unauthorized (HTTP 401)');
+  expect(error!.message).not.toContain(marker);
+  await context.close();
 });
 const key = async (control: Locator) => { await control.focus();await control.press('Enter'); };
 const actions = (page: Page) => page.getByRole('navigation', { name: 'Field actions' });

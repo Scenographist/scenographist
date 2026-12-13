@@ -107,15 +107,22 @@ Retries stay at zero and no rate limit changed.
   marker, so `tests/e2e/tasks-move-menu.spec.ts` asserts exactly one marked,
   visible match and separately that the live region announced the text. A second
   case puts two visual errors on screen and expects the assertion to fail.
+  The old `getByText(...).toBeVisible()` was the assertion that matched both
+  copies, so it is replaced, not kept: there was no separate live-region
+  assertion before, and the announcement check (a `MutationObserver` on the
+  status regions) is new. The toaster shows one toast at a time, so the second
+  visual error in the control is a DOM copy of the first toast.
   `client/src/components/ui/toaster.test.tsx` checks the marker and the
   announcement without a browser.
 - **Scene reads (#459).** `tests/e2e/scene-read.ts` checks status, JSON content
   type, scene id and the `objects` array before a Field Studio case compares a
-  scene. A failure reads `scene read failed: <category>`, with a status code,
-  media type or type name at most; never a body, an id or a header value. The
+  scene. A failure reads `scene read failed: <category>`, with a status code or
+  type name at most; never a body, an id or a header value (a wrong content type
+  is reported as no content type, an HTML response or another content type). The
   first case in `field-studio.spec.ts` injects a 401, a 429, a wrong scene id and
   a valid but altered scene; the last one passes the helper and fails at the
-  comparison.
+  comparison. The second case runs the real fixture and then answers its scene
+  read with an injected 401, so the fixture cannot go back to casting.
 - **Registration pacing (#460).** `tests/e2e/registration-pacing.ts` reserves
   each registration slot under a lock in
   `$TMPDIR/scenographist-e2e-registrations-<host>-<port>.json`, so a restarted
@@ -126,7 +133,12 @@ Retries stay at zero and no rate limit changed.
   `brief-draft-recovery.spec.ts` and `mcp-oauth.spec.ts` take slots from the same
   ledger. `scripts/e2e-registration-pacing.test.mjs` (in `validate`) starts
   fixture processes back to back with controlled time; a ledger left by an
-  earlier server on the same port costs one spacing at most.
+  earlier server on the same port costs one spacing at most. The same file
+  holds the lock while a reservation waits, races eight processes for 1200
+  slots, and loads the real `fixture-auth.ts` in a process of its own to check
+  that `fixtureOwner` and `authSlot` use the ledger of the configured port.
+  `worker/test/rateLimit.test.ts` alternates registration and login and expects
+  the eleventh request to be the first refused: one budget, still 10.
 - **Worker test phases (#461).** The 60-mesh review case prints
   `[review 60-mesh] seed … ms, request … ms, assertion … ms (183 of 183 responses)`,
   and on a failure the same line with the phase it stopped in. All 183 responses
