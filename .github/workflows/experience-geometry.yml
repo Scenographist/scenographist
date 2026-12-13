@@ -17,12 +17,14 @@ jobs:
         # pipefail so a checker's exit code survives the tee into its result file.
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.13'
       # The public summary copies allowlisted fields only; injected text must not reach it.
@@ -31,6 +33,8 @@ jobs:
         run: npm ci
       - id: geometry-evaluate
         run: node --import tsx script/evaluate-experience-geometry.ts test-results/experience-geometry
+      # Each checker runs two comparisons and exits non-zero if either fails: the authored
+      # totals, then every value worked out again from the source scene or inputs (#495, #496).
       - id: geometry-check
         if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' }}
         run: python scripts/check-experience-geometry.py test-results/experience-geometry --self-test | tee test-results/experience-geometry/geometry-check.json
@@ -44,6 +48,10 @@ jobs:
       - id: av-check
         if: ${{ !cancelled() && steps.av-evaluate.outcome == 'success' }}
         run: python scripts/check-av-inspector.py test-results/experience-geometry/av-inspector.json --self-test | tee test-results/experience-geometry/av-check.json
+      # Alters the passing outputs 146 ways plus further classes; rejections are counted per copy and all must be rejected.
+      - id: mutation-controls
+        if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' && steps.av-evaluate.outcome == 'success' }}
+        run: python -I scripts/test_experience_checkers.py test-results/experience-geometry | tee test-results/experience-geometry/mutation-controls.json
       # Allowlisted counts, ids and fixed reasons only; see the script header.
       - if: ${{ always() }}
         env:
@@ -51,12 +59,13 @@ jobs:
           GEOMETRY_CHECK: ${{ steps.geometry-check.outcome }}
           AV_EVALUATE: ${{ steps.av-evaluate.outcome }}
           AV_CHECK: ${{ steps.av-check.outcome }}
+          MUTATION_CONTROLS: ${{ steps.mutation-controls.outcome }}
         run: |
           mkdir -p test-results/experience-geometry
-          stages=(--stage "geometry-evaluate=$GEOMETRY_EVALUATE" --stage "geometry-check=$GEOMETRY_CHECK" --stage "av-evaluate=$AV_EVALUATE" --stage "av-check=$AV_CHECK")
+          stages=(--stage "geometry-evaluate=$GEOMETRY_EVALUATE" --stage "geometry-check=$GEOMETRY_CHECK" --stage "av-evaluate=$AV_EVALUATE" --stage "av-check=$AV_CHECK" --stage "mutation-controls=$MUTATION_CONTROLS")
           python scripts/experience-geometry-summary.py test-results/experience-geometry "${stages[@]}" > test-results/experience-geometry/public-summary.json
           python scripts/experience-geometry-summary.py test-results/experience-geometry "${stages[@]}" --markdown >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: experience-geometry

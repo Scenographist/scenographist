@@ -1,0 +1,366 @@
+{
+ "date": "2026-12-11",
+ "issue": "#377",
+ "kind": "receiver run (local, headless); not CI, not an acceptance sign-off",
+ "receiver": {
+  "name": "Godot",
+  "version": "4.7.2-stable (official)",
+  "build": "official Linux x86_64",
+  "download": "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip",
+  "zipSha512": "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65",
+  "binarySha256": "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+  "mode": "--headless --import, default import settings (no .import supplied)"
+ },
+ "command": "GODOT=<binary> bash scripts/receiving/run_godot.sh <out>",
+ "base": "main 1da5aae",
+ "baseline": {
+  "source": "main 1da5aae writers, same fixtures (UCX_ names for every target)",
+  "files": {
+   "res://contract/godot4/engine/collision.glb": {
+    "bodies": 0,
+    "shapes": 0,
+    "meshes": 5
+   },
+   "res://walk/godot4/engine/collision.glb": {
+    "bodies": 0,
+    "shapes": 0,
+    "meshes": 10
+   }
+  },
+  "walk": [
+   {
+    "name": "ramp",
+    "end": [
+     0.0,
+     -78.674,
+     5.0
+    ],
+    "fell": true
+   },
+   {
+    "name": "solid-wall",
+    "end": [
+     4.5,
+     -78.677,
+     0.0
+    ],
+    "fell": true
+   },
+   {
+    "name": "gap",
+    "end": [
+     -4.5,
+     -78.677,
+     0.0
+    ],
+    "fell": true
+   },
+   {
+    "name": "hosted-door",
+    "end": [
+     0.0,
+     -78.677,
+     -5.5
+    ],
+    "fell": true
+   }
+  ],
+  "checker": "FAIL contract: 0 bodies for 5 colliders"
+ },
+ "result": {
+  "godot": "4.7.2-stable (official)",
+  "godotBinarySha256": "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+  "packages": {
+   "contract": {
+    "importSettings": {
+     "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+     "use_name_suffixes": "true",
+     "use_node_type_suffixes": "true"
+    },
+    "sha256": {
+     "contract/godot4/engine/collision.glb": "d5cd2106a519b85aafe181513f1e604a1034a199c094eb78421390236a3e133d",
+     "contract/godot4/engine/scene.glb": "4cabab745a19411c3fd25198230a93de9812a51ec66f79e5cc37d966542d6afb",
+     "contract/godot4/engine/manifest.json": "744886b29a6c386916603c6ed0ea0e1228f806715ecf86742dba05e7571ec4b8"
+    },
+    "colliders": [
+     {
+      "objectId": "deck",
+      "node": "deck-convcolonly",
+      "body": "deck",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "flat",
+      "node": "flat-convcolonly",
+      "body": "flat",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "chair",
+      "node": "chair-convcolonly",
+      "body": "chair",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "chair-copy",
+      "node": "chair_copy-convcolonly",
+      "body": "chair_copy",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "wedge",
+      "node": "wedge-convcolonly",
+      "body": "wedge",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 6
+     }
+    ],
+    "render": {
+     "instances": 9,
+     "meshes": {
+      "file": 4,
+      "godot": 3
+     },
+     "renamedNodes": [
+      {
+       "id": "chair",
+       "file": "Chair, \"caf\u00e9\"\rrow",
+       "godot": "Chair, _caf\u00e9_\rrow"
+      },
+      {
+       "id": "chair-copy",
+       "file": "Chair, \"caf\u00e9\"\rrow",
+       "godot": "Chair, _caf\u00e9_\rrow2"
+      }
+     ]
+    }
+   },
+   "walk": {
+    "importSettings": {
+     "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+     "use_name_suffixes": "true",
+     "use_node_type_suffixes": "true"
+    },
+    "sha256": {
+     "walk/godot4/engine/collision.glb": "842a24448b47be4846e43107fae17f8e79f6e8b2c234d66c6ec4dc345f93bc13",
+     "walk/godot4/engine/scene.glb": "9274b2598e8200cc959c132cacd59d97dc7ef65c2f27e6a3f4a3d5b169cc057f",
+     "walk/godot4/engine/manifest.json": "b4d884aa84187115c925ec4648acadcee094b5619076ac7c4de5c88be78a2bff"
+    },
+    "colliders": [
+     {
+      "objectId": "floor",
+      "node": "floor-convcolonly",
+      "body": "floor",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "ramp",
+      "node": "ramp-convcolonly",
+      "body": "ramp",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 6
+     },
+     {
+      "objectId": "landing",
+      "node": "landing-convcolonly",
+      "body": "landing",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "wall-solid",
+      "node": "wall_solid-convcolonly",
+      "body": "wall_solid",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "gap-left",
+      "node": "gap_left-convcolonly",
+      "body": "gap_left",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "gap-right",
+      "node": "gap_right-convcolonly",
+      "body": "gap_right",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "gap-head",
+      "node": "gap_head-convcolonly",
+      "body": "gap_head",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "door-wall",
+      "node": "door_wall-convcolonly",
+      "body": "door_wall",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "post-a",
+      "node": "post_a-convcolonly",
+      "body": "post_a",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     },
+     {
+      "objectId": "post_a",
+      "node": "post_a_2-convcolonly",
+      "body": "post_a_2",
+      "shape": "ConvexPolygonShape3D",
+      "hullPoints": 8
+     }
+    ],
+    "render": {
+     "instances": 11,
+     "meshes": {
+      "file": 2,
+      "godot": 1
+     },
+     "renamedNodes": [
+      {
+       "id": "post_a",
+       "file": "Post",
+       "godot": "Post2"
+      }
+     ]
+    }
+   }
+  },
+  "walk": {
+   "ramp": "climbed onto the 0.6 m landing",
+   "solid-wall": "stopped at the wall face less the capsule radius",
+   "gap": "passed the 1 m gap",
+   "hosted-door": "blocked at the wall"
+  },
+  "rejected": [
+   "zero shapes (pre-fix import)",
+   "a renamed body",
+   "a shape moved 5 cm",
+   "another Godot version",
+   "a render material without its materialId",
+   "shared meshes imported as copies",
+   "a walk that falls",
+   "a walk through the solid wall",
+   "a file with another digest"
+  ],
+  "status": "pass"
+ },
+ "walk": {
+  "capsule": {
+   "height": 1.8,
+   "radius": 0.3
+  },
+  "speed": 1.5,
+  "frames": 240,
+  "physicsHz": 60,
+  "shapes": 10,
+  "walks": [
+   {
+    "name": "ramp",
+    "start": [
+     0.0,
+     0.05,
+     0.0
+    ],
+    "distance": 5.0,
+    "end": [
+     0.0,
+     0.601,
+     5.011
+    ],
+    "minY": -0.001,
+    "onFloor": true
+   },
+   {
+    "name": "solid-wall",
+    "start": [
+     1.5,
+     0.05,
+     0.0
+    ],
+    "distance": 3.0,
+    "end": [
+     2.599,
+     0.0,
+     0.0
+    ],
+    "minY": 0.0,
+    "onFloor": true
+   },
+   {
+    "name": "gap",
+    "start": [
+     -1.5,
+     0.05,
+     0.0
+    ],
+    "distance": 3.0,
+    "end": [
+     -4.5,
+     0.001,
+     0.0
+    ],
+    "minY": 0.0,
+    "onFloor": true
+   },
+   {
+    "name": "hosted-door",
+    "start": [
+     0.0,
+     0.05,
+     -2.5
+    ],
+    "distance": 3.0,
+    "end": [
+     0.0,
+     0.0,
+     -3.599
+    ],
+    "minY": 0.0,
+    "onFloor": true
+   }
+  ]
+ },
+ "unreal": "ue5 collision.glb, manifest.json and scene.glb are byte-identical to main 1da5aae for both scenes; Godot makes no bodies of UCX_ nodes (expected). No Unreal receiver was run.",
+ "findings": [
+  {
+   "id": "hosted-opening",
+   "observed": "A door (kind opening, parentId door-wall) does not cut its host wall's collider: the walk stops at z -3.599, 0.3 m before the wall face.",
+   "owner": "Games lens colliders (shared/lens/games/collision.ts, #17)",
+   "why not fixed here": "Cutting it needs several colliders per object or a concave mesh; Unreal UCX_ must be convex, and the manifest has one collision node per object. That is a contract decision."
+  },
+  {
+   "id": "render-label-hints",
+   "observed": "Godot also reads import hints in engine/scene.glb render names, which are the user's labels: 'Ramp-col' adds a StaticBody3D, 'Landing_noimp' drops the object, 'Gap $navmesh left' becomes a NavigationRegion3D, 'Truss 2-rigid' a RigidBody3D, 'Header-occ' an occluder without its mesh, 'Door wall-colonly 3' a body without its mesh (trailing digits and spaces are stripped first). Because render nodes share one box mesh, one '-col' label gave every other box on that mesh a StaticBody3D too.",
+   "owner": "Godot package (S08) with an owner decision",
+   "why not fixed here": "Any fix changes the visible label text in the file (Godot strips the hint); renaming user labels needs an owner decision. Not seen in the default fixtures, whose labels have no hint."
+  },
+  {
+   "id": "duplicate-render-labels",
+   "observed": "Two render nodes labelled 'Post' import as 'Post' and 'Post2'; the id in each node's extras still tells them apart.",
+   "owner": "none (identity holds through extras)"
+  },
+  {
+   "id": "unreal-duplicate-names",
+   "observed": "IDs post-a and post_a both become UCX_post_a in the ue5 package (unchanged from main). Godot names are de-duplicated (post_a_2-convcolonly).",
+   "owner": "Unreal target; needs an Unreal receiver to judge"
+  }
+ ],
+ "pending": [
+  "Unity 6 and Unreal 5 receivers: not run",
+  "CI job: none added; this is a local run",
+  "A1 (#374) full-fidelity manifest: not frozen on 11 December (spec only, no branch); render identity here is the current engine scene.glb, not A1"
+ ]
+}

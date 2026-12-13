@@ -1,0 +1,428 @@
+{
+  "date": "2026-12-12",
+  "issue": "#377",
+  "kind": "local receiver run (fixture result, not acceptance)",
+  "receiver": {
+    "name": "Godot",
+    "version": "4.7.2-stable (official)",
+    "build": "official Linux x86_64",
+    "download": "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip",
+    "zipSha512": "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65",
+    "binarySha256": "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+    "mode": "--headless --import, default import settings (no .import supplied)"
+  },
+  "command": "GODOT=<binary> bash scripts/receiving/run_godot.sh <out>",
+  "base": "main 1c9712e plus this branch's fixture, readback and checker changes (no writer change)",
+  "repeat": "Run twice from clean output directories: readback.json, walk.json, record.json and plan.json byte-identical.",
+  "importDefaults": {
+    "nodes/use_name_suffixes": "true",
+    "nodes/use_node_type_suffixes": "true",
+    "meshes/generate_lods": "true",
+    "meshes/create_shadow_meshes": "true",
+    "materials/extract": "0",
+    "gltf/embedded_image_handling": "1",
+    "array_mesh/deduplicate_surfaces": "true"
+  },
+  "result": {
+    "godot": "4.7.2-stable (official)",
+    "godotBinarySha256": "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+    "packages": {
+      "contract": {
+        "importSettings": {
+          "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+          "use_name_suffixes": "true",
+          "use_node_type_suffixes": "true"
+        },
+        "sha256": {
+          "contract/godot4/engine/collision.glb": "d5cd2106a519b85aafe181513f1e604a1034a199c094eb78421390236a3e133d",
+          "contract/godot4/engine/scene.glb": "4cabab745a19411c3fd25198230a93de9812a51ec66f79e5cc37d966542d6afb",
+          "contract/godot4/engine/manifest.json": "744886b29a6c386916603c6ed0ea0e1228f806715ecf86742dba05e7571ec4b8"
+        },
+        "colliders": [
+          {
+            "objectId": "deck",
+            "node": "deck-convcolonly",
+            "body": "deck",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "flat",
+            "node": "flat-convcolonly",
+            "body": "flat",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "chair",
+            "node": "chair-convcolonly",
+            "body": "chair",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "chair-copy",
+            "node": "chair_copy-convcolonly",
+            "body": "chair_copy",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "wedge",
+            "node": "wedge-convcolonly",
+            "body": "wedge",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 6
+          }
+        ],
+        "render": {
+          "instances": 9,
+          "visible": 9,
+          "meshes": {
+            "file": 4,
+            "godot": 3
+          },
+          "lodCounts": [
+            -1
+          ],
+          "renamedNodes": [
+            {
+              "id": "chair",
+              "file": "Chair, \"caf\u00e9\"\rrow",
+              "godot": "Chair, _caf\u00e9_\rrow"
+            },
+            {
+              "id": "chair-copy",
+              "file": "Chair, \"caf\u00e9\"\rrow",
+              "godot": "Chair, _caf\u00e9_\rrow2"
+            }
+          ]
+        }
+      },
+      "walk": {
+        "importSettings": {
+          "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+          "use_name_suffixes": "true",
+          "use_node_type_suffixes": "true"
+        },
+        "sha256": {
+          "walk/godot4/engine/collision.glb": "736f0b803902a55bb3ce34f28f27ff0407f813f3a46a7982b18e5dd6314101d9",
+          "walk/godot4/engine/scene.glb": "e638640559c8bf8fee0b232dcea22a8a1e8d017f9641bb23f411d4a08e35cb00",
+          "walk/godot4/engine/manifest.json": "c73acb13752ce28c31e6348a577b1207912a4c3f2b02b8a9898d7cadbd48dce6"
+        },
+        "colliders": [
+          {
+            "objectId": "floor",
+            "node": "floor-convcolonly",
+            "body": "floor",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "ramp",
+            "node": "ramp-convcolonly",
+            "body": "ramp",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 6
+          },
+          {
+            "objectId": "landing",
+            "node": "landing-convcolonly",
+            "body": "landing",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "wall-solid",
+            "node": "wall_solid-convcolonly",
+            "body": "wall_solid",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "gap-left",
+            "node": "gap_left-convcolonly",
+            "body": "gap_left",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "gap-right",
+            "node": "gap_right-convcolonly",
+            "body": "gap_right",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "gap-head",
+            "node": "gap_head-convcolonly",
+            "body": "gap_head",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "door-wall",
+            "node": "door_wall-convcolonly",
+            "body": "door_wall",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "post-turned",
+            "node": "post_turned-convcolonly",
+            "body": "post_turned",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "beam",
+            "node": "beam-convcolonly",
+            "body": "beam",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "post-a",
+            "node": "post_a-convcolonly",
+            "body": "post_a",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "post_a",
+            "node": "post_a_2-convcolonly",
+            "body": "post_a_2",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          }
+        ],
+        "render": {
+          "instances": 13,
+          "visible": 13,
+          "meshes": {
+            "file": 2,
+            "godot": 1
+          },
+          "lodCounts": [
+            -1
+          ],
+          "renamedNodes": [
+            {
+              "id": "post-a",
+              "file": "Post",
+              "godot": "Post2"
+            },
+            {
+              "id": "post_a",
+              "file": "Post",
+              "godot": "Post3"
+            }
+          ]
+        }
+      }
+    },
+    "walk": {
+      "ramp": "climbed onto the 0.6 m landing",
+      "solid-wall": "stopped at the wall face less the capsule radius",
+      "gap": "passed the 1 m gap",
+      "hosted-door": "blocked at the wall",
+      "hosted-door-back": "blocked at the wall",
+      "jamb": "stopped at the jamb it overlaps by 0.1 m",
+      "jamb-clear": "passed 0.05 m clear of the jamb",
+      "drop": "settled on the floor from 1 m"
+    },
+    "rejected": [
+      "zero shapes (pre-fix import)",
+      "a renamed body",
+      "a shape moved 5 cm",
+      "another Godot version",
+      "a render material without its materialId",
+      "shared meshes imported as copies",
+      "a walk that falls",
+      "a walk through the solid wall",
+      "a walk through the jamb it overlaps",
+      "a drop that sinks through the floor",
+      "a hidden render node",
+      "a file with another digest"
+    ],
+    "status": "pass"
+  },
+  "walk": {
+    "capsule": {
+      "height": 1.8,
+      "radius": 0.3
+    },
+    "file": "res://walk/godot4/engine/collision.glb",
+    "frames": 240,
+    "godot": "4.7.2-stable (official)",
+    "physicsHz": 60,
+    "shapes": 12,
+    "speed": 1.5,
+    "walks": [
+      {
+        "distance": 5.0,
+        "end": [
+          0.0,
+          0.600820481777191,
+          5.01081132888794
+        ],
+        "maxY": 0.600950658321381,
+        "minY": -0.000503514835145324,
+        "name": "ramp",
+        "onFloor": true,
+        "start": [
+          0.0,
+          0.0500000007450581,
+          0.0
+        ]
+      },
+      {
+        "distance": 3.0,
+        "end": [
+          2.5999972820282,
+          0.000202499621082097,
+          0.0
+        ],
+        "maxY": 0.0500000007450581,
+        "minY": 0.000202499621082097,
+        "name": "solid-wall",
+        "onFloor": true,
+        "start": [
+          1.5,
+          0.0500000007450581,
+          0.0
+        ]
+      },
+      {
+        "distance": 3.0,
+        "end": [
+          -4.50000381469727,
+          0.000829644617624581,
+          0.0
+        ],
+        "maxY": 0.0500000007450581,
+        "minY": 0.000402778387069702,
+        "name": "gap",
+        "onFloor": true,
+        "start": [
+          -1.5,
+          0.0500000007450581,
+          0.0
+        ]
+      },
+      {
+        "distance": 3.0,
+        "end": [
+          0.0,
+          4.1356950532645e-05,
+          -3.59906625747681
+        ],
+        "maxY": 0.0500000007450581,
+        "minY": 4.1356950532645e-05,
+        "name": "hosted-door",
+        "onFloor": true,
+        "start": [
+          0.0,
+          0.0500000007450581,
+          -2.5
+        ]
+      },
+      {
+        "distance": 3.0,
+        "end": [
+          0.0,
+          0.000202093040570617,
+          -4.4000129699707
+        ],
+        "maxY": 0.0500000007450581,
+        "minY": 0.000202093040570617,
+        "name": "hosted-door-back",
+        "onFloor": true,
+        "start": [
+          0.0,
+          0.0500000007450581,
+          -5.5
+        ]
+      },
+      {
+        "distance": 3.0,
+        "end": [
+          -2.59906625747681,
+          5.23117487318814e-05,
+          0.699999988079071
+        ],
+        "maxY": 0.0500000007450581,
+        "minY": 5.23117487318814e-05,
+        "name": "jamb",
+        "onFloor": true,
+        "start": [
+          -1.5,
+          0.0500000007450581,
+          0.699999988079071
+        ]
+      },
+      {
+        "distance": 3.0,
+        "end": [
+          -4.50000286102295,
+          0.000830600620247424,
+          0.150000005960464
+        ],
+        "maxY": 0.0500000007450581,
+        "minY": 0.000402778387069702,
+        "name": "jamb-clear",
+        "onFloor": true,
+        "start": [
+          -1.5,
+          0.0500000007450581,
+          0.150000005960464
+        ]
+      },
+      {
+        "distance": 0.0,
+        "end": [
+          4.0,
+          0.000284984707832336,
+          3.0
+        ],
+        "maxY": 1.0,
+        "minY": 0.000284984707832336,
+        "name": "drop",
+        "onFloor": true,
+        "start": [
+          4.0,
+          1.0,
+          3.0
+        ]
+      }
+    ]
+  },
+  "findings": [
+    {
+      "id": "hosted-door-both-sides",
+      "observed": "The hosted door blocks from both sides: z -3.599 from +Z and -4.400 from -Z, each 0.3 m (the capsule radius) from the wall faces at -3.9 and -4.1. Unchanged finding from 2026-12-11: openings do not cut colliders.",
+      "owner": "Games lens colliders (#17)"
+    },
+    {
+      "id": "jamb",
+      "observed": "A capsule path overlapping the 1 m gap's jamb by 0.1 m stops at x -2.599 (face -2.9 less radius); one clearing it by 0.05 m passes to x -4.5. Collider extents hold at the jamb to the 5 cm the fixture distinguishes."
+    },
+    {
+      "id": "shared-mesh-rotated-instance",
+      "observed": "post-turned (45\u00b0) and post-a/post_a share one glTF mesh; each gets its own convex body whose hull matches its own node rotation within 5 mm. The render side keeps one shared Godot mesh for all three."
+    },
+    {
+      "id": "non-uniform-scale",
+      "observed": "beam (2.5 x 0.25 x 0.4 m, turned 20\u00b0) is a unit box under a non-uniform node scale; its hull points match the scaled, rotated corners within 5 mm."
+    },
+    {
+      "id": "lod-and-materials",
+      "observed": "meshes/generate_lods is true by default, but the per-surface LOD count is not readable from GDScript in 4.7.2 (readback records -1), so LOD behaviour is not measured. The fixture meshes are 12-triangle boxes and wedges. materials/extract is 0, so materials stay embedded; materialId metadata survives as recorded on 2026-12-11. Textures are not exercised: the engine scene.glb carries no images."
+    }
+  ],
+  "pending": [
+    "Unity 6 and Unreal 5 receivers: not run (no local install)",
+    "CI job: none; this is a local run",
+    "LOD count after import: not measurable with this readback"
+  ]
+}

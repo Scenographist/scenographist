@@ -13,7 +13,7 @@ Workers AI model, creates a generation job, or spends credits.
 | Route | Purpose |
 | --- | --- |
 | `POST /api/scenes/:id/exports/plan` `{kind, options}` | The exact file tree, sizes, fidelity, warnings and target badges. Writes nothing. |
-| `POST /api/scenes/:id/exports` | 202 `{id}`. Inserts the package and one `export_files` row per planned file, sends one queue message per file and a final message. `RL_GENERATION`. |
+| `POST /api/scenes/:id/exports` | 202 `{id}`. Inserts the package, one `export_files` row per planned file and the dispatch intent in one batch, then sends one queue message per file and a final message. Once the rows exist the answer is always 202 with the package id, even when a send fails; recovery finishes the dispatch (see [Dispatch and repair](#dispatch-and-repair-469-470-471)). 503 with nothing written when recovery cannot be registered. An optional `Idempotency-Key` header (1 to 200 characters) names the request: a repeat by the same account answers with the first package. `RL_GENERATION`. |
 | `GET /api/exports/:id` | Status (queued, running, succeeded, failed, cancelled), error, and each file with its status and download URL. |
 | `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. For the owner, a file that cannot be served is also 404, with a message naming the path and package and the reason: not written yet, could not be written (with the writer error), cancelled before it was written, link expired (the stored file is gone), or no such file in the package. The reasons match the readiness file states, so a copied link that is opened later still identifies its package. |
 | `POST /api/exports/:id/cancel` | Cancels a queued or running package (#160). Owner only (404 otherwise); 409 once it has succeeded or failed; repeating it is harmless. |
@@ -96,8 +96,150 @@ eventual union and adapter dispatch. A writer failure is deterministic, so the
 file is marked failed at once; when every file has finished the package is
 settled as succeeded, or failed with a message naming each failed file. The
 final message retries while files are pending, and the last file message also
-settles the package, so the final message running out of retries is harmless.
-Failures never touch `generation_jobs`. No second queue was needed (see spike).
+settles the package. Failures never touch `generation_jobs`. No second queue
+was needed (see spike).
+
+## Take identity and cancelled uploads (#488, #489)
+
+Migration `0026_export_take_source_cleanup.sql` adds
+`export_packages.take_source` and the `export_repairs` reason `cleanup` (the
+table is rebuilt with its rows, because a CHECK cannot be altered). Apply it
+before deploying a Worker with this code: without the column
+`POST /api/scenes/:id/exports` fails with 500. A previous Worker ignores the
+column and resolves a `cleanup` row without acting on it.
+
+Rolling back to a Worker without this code therefore drops unfinished
+cleanup: its recovery resolves every open `cleanup` row of a package it
+looks at (a `cleanup:` target never names a pending file), and abandoning a
+package resolves them too, without deleting the object. The object stays in R2 under the package prefix with no record, and
+redeploying this Worker does not reopen the row. No file a package kept is
+affected. The previous Worker's stall query also counts an open `cleanup` row
+as an open repair, so it does not open a `stalled` record for that package.
+Before rolling back, list what would be left:
+`SELECT package_id, target FROM export_repairs WHERE reason = 'cleanup' AND resolved_at IS NULL`;
+after rolling back, delete those objects by hand (key: the package's
+`r2_prefix` and the file's `path`) or redeploy this Worker first.
+
+- **One take per package.** A package created from a take stores the take's
+  id, number, name and scene revision in `take_source`, read from the same row
+  as the snapshot. Every writer and the readiness view state the take from
+  that record, including on a retry and after the take is renamed or deleted;
+  a package created later carries the name the take has then. A package
+  stored before the column reads the take row, as before.
+- **Cancelled uploads.** When a file ends failed while its object is being
+  stored (the package was cancelled, recovery gave the file up, or a duplicate
+  delivery failed it), the consumer writes an `export_repairs` row (`reason`
+  `cleanup`, `target` `cleanup:{fileId}`) before it deletes the object. If the delete fails the
+  message is retried, not acknowledged. A redelivered message of a failed file
+  deletes its object again, with or without a row. The recovery alarm and the
+  hourly sweep finish open rows; they are not subject to the repair budget
+  and stay open until the object is gone. An object is deleted only while its
+  file row is `failed`; a file written before the cancel is `succeeded` and
+  is kept. An object that is already missing counts as cleaned. Recording a
+  row arms the package's recovery alarm. An open row is not counted against
+  the package's recovery budget, and it does not stop the sweep from opening
+  a `stalled` record for a package whose messages were lost.
+- **Cost.** The file rows do not say whether a cancelled file reached the
+  storage step, so every file message of a cancelled package reads its file
+  row and, for a failed file, deletes its object (usually absent) and closes
+  any open row. During a storage outage each such message is retried to its
+  last attempt and leaves a `cleanup` row (and a `lost_file` row, which
+  recovery resolves at once for a cancelled package). The alarm and the sweep
+  work through at most 25 `cleanup` rows of a package per pass
+  (`CLEANUP_BATCH`), least recently tried first, and leave the rest for the
+  next pass. One sweep (up to 50 packages) can thus add up to 1,250 cleanup
+  attempts, each an R2 delete, an R2 head when the delete fails and a D1
+  write: about 3,750 subrequests during a storage outage, on top of the
+  sweep's other work. That fits the paid plan's limit but not the free plan's.
+  While any `cleanup` row of a package stays open its recovery alarm re-arms
+  every 60 seconds, without limit, since nothing else deletes the object; each
+  failed attempt increments the row's `attempts` and stores the error in
+  `detail`, so a delete that keeps failing shows there (and in the Worker log)
+  and is an operator's to resolve.
+
+## Dispatch and repair (#469, #470, #471)
+
+Migration `0025_export_dispatch.sql` adds `export_dispatches` and
+`export_repairs`. Apply it before deploying a Worker with this code: without
+the tables `POST /api/scenes/:id/exports` fails with 500. Rolling the Worker
+back needs no schema change; the previous Worker ignores both tables.
+
+- **Dispatch.** The producer registers a recovery alarm (a `GenerationJob`
+  object named `export:{packageId}`, storing only the package id) before it
+  writes anything, as generation jobs do. `export_dispatches` is inserted in
+  the same batch as the package and file rows; `sent` counts the messages
+  (files in insertion order, then the final message) the queue has accepted.
+  A failed send leaves the row `pending`. The alarm fires after 60 seconds and
+  then every 60 seconds, up to 240 times (alarms that only wait on a
+  repair are not counted), and sends from `sent` onwards; the
+  hourly cron re-arms the alarm for every pending row. Sends are at least
+  once: after a lost acknowledgement a batch is sent twice, the consumer skips
+  finished files and R2 keeps the first object. A cancelled package sends
+  nothing more and its row becomes `abandoned`. When the budget runs out the
+  unsent files are marked failed and the package is settled.
+- **Idempotency-Key** (optional, 1 to 200 characters) names the request for
+  its user: a repeat with the same scene, kind and options answers with the
+  first package. The same key with a different scene, kind or options is
+  refused with 409 and creates nothing.
+- **Consumer.** An export message is acknowledged on its last attempt
+  (`MAX_START_ATTEMPTS`) only after an `export_repairs` row is written.
+  `reason` is `waiting_finaliser` (files still pending, nothing failed),
+  `lost_finaliser` or `lost_file` (the attempt threw, for example on a
+  database error; `detail` holds the message). If the row cannot be written
+  the message is retried instead, so the consumer's `dead_letter_queue` in
+  `wrangler.toml` receives it. A fault before a file is started is retried
+  with the file written once; after that point a redelivery runs the
+  (deterministic) writer again and R2 keeps the first object.
+- **Repair.** A slow package is never failed; only a stall is counted.
+  - A file message the consumer gave up on (`lost_file`) is not in the queue,
+    so the alarm sends it again at once, with a final message.
+  - A final record (`waiting_finaliser`, `lost_finaliser`, `stalled`) only
+    watches: its files' messages were sent and may still be queued, so nothing
+    is sent again while any file changes state. The last file message settles
+    the package, as before, however late it arrives.
+  - A stall is 30 minutes (`EXPORT_RECOVERY.stallMs`) in which no file of the
+    package changed state, or in which a message that was sent again did not
+    finish its file. On a stall the unfinished files and a final message are
+    sent again and `attempts` goes up; any file changing state sets a final
+    record's count back to 0. After `MAX_REPAIR_ATTEMPTS` (3) stalled resends
+    and one more stall, the files still unfinished are marked failed with
+    "Lost before it was written…" and the package is settled as failed. A
+    consumer invocation cannot outlast a stall, so no write is in flight then;
+    a delivery that turns up afterwards writes nothing, and one that was
+    mid-write removes its object.
+  - A repair whose file or package has finished is resolved without sending.
+- **Sweep and dead letters.** The hourly cron works through pending
+  dispatches and open repairs, least recently swept first (50 per run). It
+  also gives a `stalled` final record to any dispatched package still queued
+  or running whose `updated_at` is older than the stall budget and that has no
+  open record. That covers messages that went to the dead-letter queue (for
+  example the whole database was down, so no repair row could be written) or
+  were lost: the stall rule above then sends the files again, roughly 30 to
+  90 minutes after the outage, or fails the package after the budget. Nothing
+  consumes the dead-letter queue itself, and nothing needs replaying from it;
+  inspect or purge it in the Cloudflare dashboard (Queues), and to act sooner
+  than the sweep, cancel the package and export again.
+- **Finalising** is repeatable: settling only changes a package that is still
+  queued or running, so a duplicate final message leaves status, error and
+  `updated_at` as they were.
+- **Storage.** A failed R2 write is retried in the same delivery, 3 attempts
+  with 250 ms and 500 ms pauses (`STORAGE_RETRY`). Writes stay conditional, so
+  a retry after a lost answer keeps the first stored object. A fault that
+  outlasts the bound fails the file with "Could not store {path}: storage was
+  unavailable after 3 attempts (…)". A writer error is still recorded at once
+  as "Could not write {path}: …" and storage is not touched. A storage fault
+  inside a writer (reading a source mesh) is a writer error and is not retried.
+
+`worker/test/export-recovery.test.ts` injects every fault locally: packages of
+0, 1, 99, 100 and 101 files, a rejected send on each batch, a lost
+acknowledgement, a failed cursor update, duplicate finalisation, a database
+read failing once or on every attempt, and R2 failing once or always. Each
+case ends by checking one package row, the SHA-256 of every stored file and
+one terminal status.
+
+Not covered: the alarm's 240-attempt budget and the cron trigger are not
+driven end to end, and no test runs against Cloudflare's own Queues retry and
+dead-letter delivery.
 
 At-least-once deliveries can resume a running file after interruption. R2 writes
 use conditional create (`etagDoesNotMatch: "*"`), so a duplicate reuses the first
@@ -127,13 +269,15 @@ reason. The table is `worker/services/export/targets.ts`.
 | Engine | Generated meshes | Built in | `models/{objectId}.glb` | visual only |
 | Engine | Manifest JSON | Built in | `engine/manifest.json` (units metres, Y up, per-engine import note, per-object `fbx`, `lods`, `collision`) | per objects drawn |
 | Engine | FBX | Built in when present | `models/{objectId}.fbx`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
-| Engine | Collision meshes | Built in | `engine/collision.glb`, one `UCX_{objectId}` node per collider from `colliders()` (#17): box, or wedge for ramps | visual only if any collider comes from a generated object |
+| Engine | Collision meshes | Built in | `engine/collision.glb`, one node per collider from `colliders()` (#17): box, or wedge for ramps. Unreal and Unity: `UCX_{objectId}`. Godot (#377): `{objectId}-convcolonly`, unique per package, imported as a `StaticBody3D` with a convex shape | visual only if any collider comes from a generated object |
 | Engine | LODs | Built in | `engine/lods/{objectId}_lod{n}.glb`, copied from the keys #17 persists in `settings["lens-games"].lods` | visual only |
 | Engine | Separate textures | Soon | Textures stay embedded in each generated GLB | |
 | BIM | IFC4 | Built in | `bim/scene.ifc` | per objects drawn |
 | BIM | DXF (interim for DWG) | Built in | `bim/scene.dxf` | per objects drawn |
 | BIM | DWG | Desktop only | Proprietary binary; ODA/RealDWG are desktop SDKs and no Worker-side writer was found. Save the DXF as DWG. | |
 | BIM | Schedule CSV | Built in | `bim/schedule.csv`, `scheduleRows`/`scheduleCsv` from lens-arch (#18): furniture grouped by asset, else name, size and finish | exact only if every scheduled object is |
+| BIM | Dimensioned plan PDF | Built in for a scene with a wall or opening | `bim/plan.pdf`, `archPlanPdf` from lens-arch (#18, #140): walls, openings with door swings, rooms with areas, one dimension string per wall. The subtitle states the units and the source take and revision. There is no section: the lens's cut line is not saved in the scene. | per objects drawn |
+| BIM | Opening schedule CSV | Built in for a scene with a wall or opening | `bim/opening-schedule.csv` (#140 H3). One row per visible opening: Opening ID, type, host wall ID and name, width along the opening, height, `Bottom (m)` (= Y − height/2) and `Head (m)` (= bottom + height), hinge and swing as saved (or the plan's drawn default), X, Z, yaw, `Fit`, provenance and source take. `Fit` reads `within host wall`, or one note per way the opening leaves its wall, measured in the wall's own frame to the millimetre: past a wall end, off the wall's centre line, sill below the wall's base, head above its top; or `no host wall` / `host wall hidden`. | exact only if every opening is |
 | BIM | USDZ for AR | Built in when present | `models/{objectId}.usdz`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
 
 A copied file (mesh, variant, LOD, splat) is listed only when its key is under

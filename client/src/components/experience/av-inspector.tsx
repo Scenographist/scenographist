@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { formatLength, useDisplayUnits } from '@/lib/units';
 import { registerShortcut } from '@/lib/shortcuts';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import type { JourneySelection } from './journey-selection';
+import { journeyLabels, type JourneySelection } from './journey-selection';
 import type { RefusedEdit } from '@/hooks/use-scene';
 
 const field = 'rounded border bg-background px-2 py-1 text-xs min-w-0 max-w-full';
@@ -39,12 +39,16 @@ function AvDiagram({ scene, setup, selected, onSelect, elevation }: { scene: Sce
       const object = scene.objects.find(o => o.id === setup[bindings[role]]);
       if (!object) return null;
       const [cx, cy] = project(object.position), active = selected.includes(object.id);
-      return <g key={role} role="button" tabIndex={0} aria-pressed={active} aria-label={`Select ${labels[role]} ${object.name} in ${elevation ? 'elevation' : 'plan'}`}
-        className="cursor-pointer focus-visible:outline focus-visible:outline-2" onClick={() => onSelect(object.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onSelect(object.id); } }}>
-        <circle cx={cx} cy={cy} r={active ? 8 : 6} fill="hsl(var(--background))" stroke="currentColor" strokeWidth={active ? 3 : 1} />
-        <rect x={16 + index * 100} y="0" width="96" height="24" fill="transparent" />
-        <line x1={cx} y1={cy} x2={40 + index * 100} y2="16" stroke="currentColor" opacity=".35" />
-        <text x={20 + index * 100} y="12" fill="currentColor" fontSize="10">{role}{active ? ' selected' : ''}</text>
+      // The visible role label sits outside the button: its "selected" suffix repeats aria-pressed and
+      // must not become visible text that the accessible name lacks (WCAG 2.5.3). Clicks pass through it.
+      return <g key={role}>
+        <g role="button" tabIndex={0} aria-pressed={active} aria-label={`Select ${labels[role]} ${object.name} in ${elevation ? 'elevation' : 'plan'}`}
+          className="cursor-pointer focus-visible:outline focus-visible:outline-2" onClick={() => onSelect(object.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onSelect(object.id); } }}>
+          <circle cx={cx} cy={cy} r={active ? 8 : 6} fill="hsl(var(--background))" stroke="currentColor" strokeWidth={active ? 3 : 1} />
+          <rect x={16 + index * 100} y="0" width="96" height="24" fill="transparent" />
+          <line x1={cx} y1={cy} x2={40 + index * 100} y2="16" stroke="currentColor" opacity=".35" />
+        </g>
+        <text aria-hidden="true" pointerEvents="none" x={20 + index * 100} y="12" fill="currentColor" fontSize="10">{role}{active ? ' selected' : ''}</text>
       </g>;
     })}
     <text x="20" y="145" fontSize="10" fill="currentColor">X → · {elevation ? 'Y ↑ · floor y=0' : 'Z ↓'} · m</text>
@@ -109,7 +113,7 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
     return next;
   });
   // A removed zone/route stays a visible stale reference (#135 missing question), never "None".
-  const avZone = plan.zones.find(z => z.id === draft.zoneId), avRoute = plan.routes.find(r => r.id === draft.routeId);
+  const names = journeyLabels(plan), avZone = plan.zones.find(z => z.id === draft.zoneId), avRoute = plan.routes.find(r => r.id === draft.routeId);
   const numeric = (n: number | undefined) => n !== undefined && Number.isFinite(n) ? String(n) : '';
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="ghost" size="sm" className="shrink-0 justify-start border-b text-left h-auto whitespace-normal py-2">AV inspector · evidence and geometry</Button></DialogTrigger>
@@ -117,8 +121,8 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
     <DialogHeader><DialogTitle>AV inspector</DialogTitle><DialogDescription>Screen, lens and viewer · evidence and geometry</DialogDescription></DialogHeader>
     <div className="space-y-3 pt-2">
       {journey?.zoneId && <section aria-label="Journey AV context" className="border-b pb-2 space-y-2">
-        <p>Selected journey zone: <strong>{plan.zones.find(z => z.id === journey.zoneId)?.name}</strong>{journey.stopId && ` · Stop ${plan.routes.find(r => r.id === journey.routeId)!.stopIds.indexOf(journey.stopId) + 1}`}.</p>
-        <p>{draft.zoneId === journey.zoneId ? 'AV inputs below are associated with this zone.' : `AV inputs below belong to ${avZone ? avZone.name : draft.zoneId ? `a missing zone (${draft.zoneId}); its evidence is not moved to another zone` : 'no zone'}. Selecting a stop does not reassign or save AV evidence.`}</p>
+        <p>Selected journey zone: <strong>{names.zones.get(journey.zoneId)}</strong>{journey.stopId && ` · Stop ${plan.routes.find(r => r.id === journey.routeId)!.stopIds.indexOf(journey.stopId) + 1}`}.</p>
+        <p>{draft.zoneId === journey.zoneId ? 'AV inputs below are associated with this zone.' : `AV inputs below belong to ${avZone ? names.zones.get(avZone.id) : draft.zoneId ? `a missing zone (${draft.zoneId}); its evidence is not moved to another zone` : 'no zone'}. Selecting a stop does not reassign or save AV evidence.`}</p>
         <Button size="sm" variant="outline" disabled={disabled || saving || (draft.zoneId === journey.zoneId && draft.routeId === journey.routeId)} onClick={() => setDraft({ ...draft, zoneId: journey.zoneId, routeId: journey.routeId })}>Use selected journey zone for AV</Button>
       </section>}
       <p className="text-muted-foreground">Inputs/projections: canonical metres, Y up, degrees. Result lengths follow scene display units. Assigned dimensions and centres are assumptions until supported by measurement. Viewer eye uses the selected position; no eye-height offset is added. No installation fit is certified.</p>
@@ -129,8 +133,8 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
           </select></label>
           <Button size="sm" variant="outline" disabled={selected.length !== 1} onClick={() => select(role, selected[0])}>Use selection as {labels[role]}</Button>
         </div>)}
-        <label className="flex flex-wrap gap-2">Zone <select aria-label="AV zone" className={field} value={draft.zoneId ?? ''} onChange={e => { const id = e.target.value || null; setDraft({ ...draft, zoneId: id }); onJourneyZone?.(id, draft.routeId); }}><option value="">None</option>{draft.zoneId && !avZone && <option value={draft.zoneId} disabled>Missing zone · {draft.zoneId}</option>}{plan.zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
-        <label className="flex flex-wrap gap-2">Route <select aria-label="AV route" className={field} value={draft.routeId ?? ''} onChange={e => { const id = e.target.value || null; setDraft({ ...draft, routeId: id }); if (draft.zoneId) onJourneyZone?.(draft.zoneId, id); }}><option value="">None</option>{draft.routeId && !avRoute && <option value={draft.routeId} disabled>Missing route · {draft.routeId}</option>}{plan.routes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+        <label className="flex flex-wrap gap-2">Zone <select aria-label="AV zone" className={field} value={draft.zoneId ?? ''} onChange={e => { const id = e.target.value || null; setDraft({ ...draft, zoneId: id }); onJourneyZone?.(id, draft.routeId); }}><option value="">None</option>{draft.zoneId && !avZone && <option value={draft.zoneId} disabled>Missing zone · {draft.zoneId}</option>}{plan.zones.map(z => <option key={z.id} value={z.id}>{names.zones.get(z.id)}</option>)}</select></label>
+        <label className="flex flex-wrap gap-2">Route <select aria-label="AV route" className={field} value={draft.routeId ?? ''} onChange={e => { const id = e.target.value || null; setDraft({ ...draft, routeId: id }); if (draft.zoneId) onJourneyZone?.(draft.zoneId, id); }}><option value="">None</option>{draft.routeId && !avRoute && <option value={draft.routeId} disabled>Missing route · {draft.routeId}</option>}{plan.routes.map(r => <option key={r.id} value={r.id}>{names.routes.get(r.id)}</option>)}</select></label>
         <div className="flex flex-wrap gap-2">
           <label>Lens minimum ratio <input aria-label="Lens minimum ratio" className={`${field} w-24`} type="number" step="any" disabled={!scene.objects.some(o => o.id === draft.lensObjectId)} value={numeric(draft.input.lensThrowRatio.state === 'missing' ? undefined : draft.input.lensThrowRatio.value.min)} onChange={e => number('lensThrowRatio', e.target.value, 'min')} /></label>
           <label>Lens maximum ratio <input aria-label="Lens maximum ratio" className={`${field} w-24`} type="number" step="any" disabled={!scene.objects.some(o => o.id === draft.lensObjectId)} value={numeric(draft.input.lensThrowRatio.state === 'missing' ? undefined : draft.input.lensThrowRatio.value.max)} onChange={e => number('lensThrowRatio', e.target.value, 'max')} /></label>

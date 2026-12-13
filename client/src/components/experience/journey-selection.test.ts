@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { savedPreset } from '../../../../tests/fixtures/experience/saved-preset';
 import { reorderExperienceStops } from '@shared/lens/experience/saved';
-import { journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone } from './journey-selection';
+import { journeyLabels, journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone } from './journey-selection';
 const fixture = () => savedPreset({ bounds: { width: 20, depth: 12, height: 8 } });
 it('selects a specific visit, preserves it when its zone is picked and defaults to the first visit otherwise', () => {
   const plan = fixture(), visit = selectJourneyStop(plan, 'stop-return');
@@ -41,4 +41,18 @@ it('keeps a selected geometry segment independent of visits and clears a deleted
   expect(reconcileJourneySelection(plan, selected)).toEqual(selected);
   plan.routes = [];
   expect(reconcileJourneySelection(plan, selected)).toEqual(noJourneySelection);
+});
+it('labels namesake zones and routes by stable ID, leaves unique names and revisits unchanged (#136)', () => {
+  const plan = fixture();
+  expect([...journeyLabels(plan).zones.values()]).toEqual(['Entry', 'Immersive room / Exit']);
+  expect(journeyLabels(plan).routes.get('route-journey')).toBe('Visitor journey');
+  plan.zones.push({ ...structuredClone(plan.zones[0]), id: 'zone-entry-annex', name: ' entry ' });
+  plan.routes.push({ ...structuredClone(plan.routes[0]), id: 'route-late' });
+  const names = journeyLabels(plan);
+  expect(names.zones.get('zone-entry')).toBe('Entry · zone-entry');
+  expect(names.zones.get('zone-entry-annex')).toBe(' entry  · zone-entry-annex');
+  expect(names.zones.get('zone-immersive-exit')).toBe('Immersive room / Exit');
+  expect([names.routes.get('route-journey'), names.routes.get('route-late')]).toEqual(['Visitor journey · route-journey', 'Visitor journey · route-late']);
+  // The revisit of zone-entry keeps the same label as its first visit; the namesake does not.
+  expect(plan.routes[0].zoneIds.map(id => names.zones.get(id))).toEqual(['Entry · zone-entry', 'Immersive room / Exit', 'Entry · zone-entry']);
 });
