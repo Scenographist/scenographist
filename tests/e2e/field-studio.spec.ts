@@ -599,6 +599,22 @@ test('Share for review offers the same controls in 844×390 landscape as in 390�
       await key(action(page, 'Select'));await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
       await key(action(page, 'Comment'));
       const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
+      // Ready state before reading names: the takes picker has loaded (it reads "Loading
+      // takes…" until then), the comment target is verified in that take, and the links
+      // and review sections have loaded (their errors would add Retry buttons).
+      await expect(sheet.getByTestId('share-take')).not.toContainText('Loading takes…');
+      await expect(sheet.getByRole('region', { name: 'Comment target' })).toContainText(/Take \d+ · revision \d+ · Screen/);
+      await expect(sheet.getByTestId('share-create')).toBeEnabled();
+      await expect(sheet.getByText('No links yet.')).toBeVisible();
+      await expect(sheet.getByTestId('review-summary')).toContainText('No decisions or comments yet.');
+      // Measure after layout settles: until a frame starts the slide-in, Chromium holds
+      // it at its first keyframe (translateX(100%)) even under reduced motion, so a
+      // late frame reads as a sheet off the right edge. Wait for its animations to end.
+      // Bounded: a sheet animation that never finishes fails here, by name, not at the test timeout.
+      expect(await sheet.evaluate(el => Promise.race([
+        Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => undefined))).then(() => 'settled'),
+        new Promise((r) => setTimeout(() => r('share sheet animations still running after 10 s'), 10_000)),
+      ]))).toBe('settled');await settle(page);
       const box = (await sheet.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(-1);expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       const controls = sheet.locator('button:visible, input:visible, select:visible, textarea:visible, [role="combobox"]:visible');
