@@ -16,7 +16,12 @@ type View = {
   packageId: string;
   publicationId: string;
   digest: string;
-  manifest: { source: Record<string, unknown>; files: { path: string; bytes: number; sha256: string }[] };
+  manifest: {
+    source: Record<string, unknown>;
+    files: { path: string; bytes: number; sha256: string }[];
+    objects: { id: string; name: string; kind: string; fidelity: string }[];
+    materials: { id: string }[];
+  };
   receipt: Record<string, unknown>;
   files: { path: string; url: string }[];
   archiveUrl: string;
@@ -233,5 +238,72 @@ describe("POST /api/takes/:id/publication", () => {
     const unpublished = await requestAs(owner, `/api/takes/${takeId}/publication`);
     expect(unpublished.status).toBe(404);
     expect(((await unpublished.json()) as { error: string }).error).toMatch(/has not been published/);
+  });
+});
+
+type Preview = {
+  takeNumber: number;
+  takeName: string;
+  sceneRevision: number;
+  frame: { units: string; upAxis: string };
+  paths: string[];
+  objects: { id: string; name: string; kind: string; fidelity: string }[];
+  materials: { id: string; name: string }[];
+  package: { id: string } | null;
+  pendingPackage: { id: string; status: string } | null;
+  published: { publicationId: string } | null;
+  blocked: string | null;
+};
+const preview = async (takeId: string, user = owner) => {
+  const res = await requestAs(user, `/api/takes/${takeId}/publication/preview`);
+  return { status: res.status, body: (await res.json()) as Preview };
+};
+
+describe("GET /api/takes/:id/publication/preview", () => {
+  it("shows what Publish would seal before anything is written, and says what is missing", async () => {
+    const takeId = await freeze("Preview me");
+    const put = vi.spyOn(env.BUCKET, "put");
+    const before = await preview(takeId);
+    expect(before.status).toBe(200);
+    expect(before.body).toMatchObject({
+      takeNumber: expect.any(Number),
+      takeName: "Preview me",
+      frame: { units: "metres", upAxis: "Y" },
+      paths: ["engine/scene.glb", "materials.json"],
+      package: null,
+      pendingPackage: null,
+      published: null,
+    });
+    expect(before.body.objects.map((o) => o.name).sort()).toEqual(["Chair", "Plinth"]);
+    expect(before.body.materials.length).toBeGreaterThan(0);
+    expect(before.body.blocked).toMatch(/has no finished engine package\. Export the take \(engine\) first\./);
+
+    const queued = await requestAs(owner, `/api/scenes/${sceneId}/exports`, json("POST", { kind: "engine", options: { takeId } }));
+    const queuedId = ((await queued.json()) as { id: string }).id;
+    const waiting = await preview(takeId);
+    expect(waiting.body.pendingPackage).toEqual({ id: queuedId, status: "queued" });
+    expect(waiting.body.blocked).toMatch(/engine export is queued\. Publish when it finishes\./);
+    expect(put).not.toHaveBeenCalled();
+    expect(await rows()).toBe(0);
+  });
+
+  it("names the finished package, then the stored publication, and agrees with what Publish seals", async () => {
+    const takeId = await freeze("Ready");
+    const packageId = await exportTake(takeId);
+    const ready = await preview(takeId);
+    expect(ready.body).toMatchObject({ package: { id: packageId }, pendingPackage: null, published: null, blocked: null });
+    const pub = (await (await publish(takeId)).json()) as View;
+    expect(ready.body.objects).toEqual(pub.manifest.objects.map(({ id, name, kind, fidelity }) => ({ id, name, kind, fidelity })));
+    expect(ready.body.materials.map((m) => m.id)).toEqual(pub.manifest.materials.map((m) => m.id));
+    expect(ready.body.paths).toEqual(pub.manifest.files.map((f) => f.path));
+    const after = await preview(takeId);
+    expect(after.body.published).toMatchObject({ publicationId: pub.publicationId });
+    expect(after.body.blocked).toBeNull();
+  });
+
+  it("is the owner's only", async () => {
+    const takeId = await freeze("Private");
+    const other = await registerUser("peek@example.test");
+    expect((await preview(takeId, other)).status).toBe(404);
   });
 });

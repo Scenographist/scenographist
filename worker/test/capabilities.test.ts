@@ -87,7 +87,8 @@ describe("evaluation per environment", () => {
         "generation.image_layout.sam3d": "disabled:terms_unconfirmed",
         "generation.video": "disabled:not_offered",
         "analysis.reference-images": "disabled:terms_unconfirmed",
-        "analysis.breakdown": "available:ok",
+        // The binding is present; the configured text model is retired (assistanceModels.ts).
+        "analysis.breakdown": "disabled:runtime_not_permitted",
       });
   });
 
