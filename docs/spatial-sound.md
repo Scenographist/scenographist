@@ -76,3 +76,18 @@ These are properties of Scenographist's own renderer on synthetic impulse signal
 - listening on physical speakers or headphones;
 - any room measurement (room acoustics are labelled unmeasured everywhere);
 - a rehearsal with a frozen take from S05 and a tick stream from S09.
+
+## Frozen take and S09 clock (12 December)
+
+Code: `shared/sound/take-sound.ts`, `client/src/lib/sound/take-clock.ts`, `client/src/components/sound/take-sound-view.tsx`, `shared/sound/q1-record.ts`. Tests: `client/src/test/sound/take-sound.test.tsx`, `client/src/test/sound/take-clock.test.ts`. Fixture results, not acceptance.
+
+- **One project, one frozen take.** `loadTakeSound` refuses a take of another project before any lookup. It reads the sound extension only from the take's snapshot, and resolves each distinct stem once through a `ReleaseAdapter` (S05's lookup; a local double in tests).
+- **Per-source states.** A stem that cannot play is listed against its source with a next step: `pending_release` for an unreleased version, `unavailable` otherwise. The other sources still play, and with none playable the silent preview still works.
+- **Mounting.** `TakeSoundView` wraps the landed panel for one take. Mounting it in the Studio shell is S02's integration, as for the rehearsal panel. Switching project or take remounts the panel, which closes the old audio context and stops its sources. Mute and solo here are listening choices; the frozen take is never written.
+- **S09 clock.** `s09TimeBase` uses S09's 705,600,000 ticks per second and its rational frame rates. `soundFiresFromPlayback` maps S09's fire log (`Playback.fires`) to sound cues by stable cue ID. Chased fires after a seek never start a one-shot. `sustainedAfterSeek` names the beds that rejoin part-way in.
+- **Scheduler.** `TakeScheduler` anchors to one clock reading: `AudioContext.currentTime`, or page time for the silent path. A start lands at `anchorTime + (sample(cueTick) − anchorSample) / rate`, from absolute ticks with loop passes unwrapped.
+  - A second play for the same press schedules nothing.
+  - A stem decoded late joins at its intended offset. While paused it waits for play.
+  - A seek starts present beds at their offset, names missing ones, and never plays a skipped one-shot.
+  - Known limit: when lookahead has crossed a loop end at the moment of a pause, the transport's pass label can run one ahead. Nothing sounds twice.
+- **Q1.** `soundEvidence` builds a record with #404's `EvidenceRecord` fields for the `sound` target: onsets in samples, emitter positions with 0.01 m tolerance, and silent-fallback positions. It is declared structurally until #404 lands. Listener observations are a separate type and never a check.
