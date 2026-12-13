@@ -13,10 +13,13 @@ INJECTED = 'PRIVATE-NOT-FOR-PUBLIC https://claude.ai/chat/secret#artboard-x'
 STAGES = {name: 'success' for name in summary.STAGES}
 
 
-def run(geometry, av, stages=STAGES):
+MUTATIONS = {'status': 'passed', 'mutations': 146, 'rejected': 146, 'acceptedByAuthoredOraclesAlone': 118}
+
+
+def run(geometry, av, stages=STAGES, mutations=MUTATIONS):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        for name, value in [('geometry-check.json', geometry), ('av-check.json', av)]:
+        for name, value in [('geometry-check.json', geometry), ('av-check.json', av), ('mutation-controls.json', mutations)]:
             if value is not None:
                 (root / name).write_text(value if isinstance(value, str) else json.dumps(value) + '\n')
         result = summary.build(root, stages)
@@ -48,6 +51,30 @@ class PublicSummary(unittest.TestCase):
             self.assertNotIn('PRIVATE', json.dumps(result) + text)
             self.assertNotIn('claude.ai', json.dumps(result) + text)
             self.assertFalse(result['passed'])
+
+    def test_source_comparison_failures_are_reported_with_their_fixed_reason(self):
+        result, text = run({'status': 'failed', 'fixture': 'authored-museum', 'file': 'av-equipment.csv', 'checkLine': 200, 'error': 'Mismatch',
+                            'reason': 'equipment size differs from the source scene'},
+                           {'status': 'failed', 'case': 'known', 'row': None, 'input': 'screenWidthM', 'reason': 'duplicate input id'},
+                           {**STAGES, 'geometry-check': 'failure', 'av-check': 'failure'})
+        self.assertFalse(result['passed'])
+        self.assertIn('**Result: failed**', text)
+        self.assertIn('authored-museum / av-equipment.csv: equipment size differs from the source scene; check at', text)
+        self.assertIn('(Mismatch)', text)
+        self.assertIn('| AV failed | known / screenWidthM: duplicate input id |', text)
+
+    def test_mutation_controls_must_pass_and_report_counts(self):
+        good = ({'status': 'passed', 'fixtures': 5}, {'status': 'passed', 'cases': 5})
+        result, text = run(*good)
+        self.assertTrue(result['passed'])
+        self.assertIn('| Altered copies rejected | 146 of 146 (118 would pass the authored totals alone) |', text)
+        for mutations, stages in [({'status': 'failed', 'mutations': 146, 'rejected': 145}, {**STAGES, 'mutation-controls': 'failure'}),
+                                  ({'status': 'failed', 'mutations': 146, 'rejected': 145}, STAGES), (None, STAGES),
+                                  ({'status': INJECTED, 'mutations': INJECTED}, STAGES)]:
+            result, text = run(*good, stages, mutations)
+            self.assertFalse(result['passed'])
+            self.assertIn('**Result: failed**', text)
+            self.assertNotIn('PRIVATE', text)
 
     def test_missing_results_and_skipped_stages_are_reported_not_guessed(self):
         result, text = run(None, None, {'geometry-evaluate': 'failure', 'geometry-check': 'skipped'})

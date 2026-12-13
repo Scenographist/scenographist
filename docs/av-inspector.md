@@ -176,6 +176,22 @@ Five more refuse a repeated case, a repeated result row (a later valid copy can
 no longer hide a corrupted one), a missing case, and a missing result row,
 checked or not. Each control must fail with its exact case, row and reason.
 
+Since #495 the checker makes a second comparison after the authored oracles.
+For every case it derives all eleven answers again from that case's seven input
+rows (throw range = screen width × throw ratios, lens and viewer positions in the
+screen's own axes, ceiling clearances) with its own stdlib code, and compares
+value, evidence label, the input ids each result depends on and the blocked /
+missing lists. A repeated input id is refused, a result with a missing required
+input must be blocked, and measured is accepted only when every input it depends
+on is measured. Eight more controls cover these (18 in total), and
+`python3 -I scripts/test_experience_checkers.py <results-dir>` alters the passing
+report 116 ways (55 values, 55 evidence labels, 5 duplicated inputs, 1 missing
+lens labelled measured) and requires each to fail with its named reason. The
+command line before #495 accepted 34, 48, 5 and 1 of those. Example: a 5 m
+screen with ratios 1.5 to 2 needs 7.5 to 10 m, so "in range" at 7 m now fails.
+The derivation still trusts the input rows themselves; it does not prove a
+measurement was taken.
+
 The checker prints one JSON line. On failure it names the case and row with a
 fixed reason, never a value, and exits 2; an unreadable report exits 3, and an
 accepted negative control exits 4. CI runs it alongside the independent
