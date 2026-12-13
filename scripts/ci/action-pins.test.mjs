@@ -27,13 +27,15 @@ test('the repository workflows: every reference pinned, every checkout without c
   assert.deepEqual(r.problems, []);
   // #466 counted 53 references and 20 checkouts in those six files; #467
   // then added setup-node and setup-python to workflow-lint (53 + 2).
+  // Merging main added the studio-e2e reconcile job: one checkout and one
+  // download-artifact (55 + 2).
   const six = r.refs.filter((x) => !x.file.endsWith('/dependency-review.yml'));
-  assert.equal(six.length, 55);
+  assert.equal(six.length, 57);
   const ciText = workflows.find((w) => w.file.endsWith('/ci.yml')).text;
   const lint = ciText.slice(ciText.indexOf('\n  workflow-lint:\n'), ciText.indexOf('\n  mvr-interop:\n'));
   assert.deepEqual(lint.match(/uses: actions\/setup-(node|python)@/g), ['uses: actions/setup-node@', 'uses: actions/setup-python@']);
-  assert.equal(six.length - 2, 53);
-  assert.equal(six.filter((x) => x.action === 'actions/checkout').length, 20);
+  assert.equal(six.length - 4, 53);
+  assert.equal(six.filter((x) => x.action === 'actions/checkout').length, 21);
   // Nothing was missed by the reader: every `uses:` line is one recognised reference.
   const raw = workflows.reduce((n, w) => n + w.text.split('\n').filter((l) => /^\s*(-\s+)?uses:/.test(l)).length, 0);
   assert.equal(r.refs.length, raw);
