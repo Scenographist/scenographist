@@ -1,6 +1,6 @@
 import { createServer, connect, type Socket } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { cubeGlb } from './fixture-glb';
 import { largeGridGlb, venueObjects, VENUE_BOUNDS } from './measurement-fixtures';
@@ -120,18 +120,24 @@ for (const heavy of [false, true]) {
   });
 }
 
+/** One request/response on the paced link, as the proxy saw it on the wire. */
+type Exchange = { path: string; range?: string; status?: number; contentRange?: string; down: number; head: string };
 /**
  * A loopback proxy that paces what the server sends (bytes per 50 ms tick)
  * and counts it: a slow link the browser cannot see through, unlike CDP
- * throttling, which still fills the HTTP cache at loopback speed.
+ * throttling, which still fills the HTTP cache at loopback speed. It also
+ * attributes the bytes it sends to each HTTP/1.1 exchange (Chromium does not
+ * pipeline, so a connection carries one request at a time).
  */
 async function pacedProxy(target: URL, bytesPerTick: number) {
   let down = 0;
+  const exchanges: Exchange[] = [];
   const sockets = new Set<Socket>();
   const server = createServer((client) => {
     const upstream = connect(Number(target.port), target.hostname);
     sockets.add(client); sockets.add(upstream);
     const queue: Buffer[] = [];
+    let current: Exchange | null = null;
     let timer: NodeJS.Timeout | null = null;
     const pump = () => {
       let budget = bytesPerTick;
@@ -140,6 +146,19 @@ async function pacedProxy(target: URL, bytesPerTick: number) {
         const part = head.subarray(0, budget);
         if (part.length === head.length) queue.shift(); else queue[0] = head.subarray(part.length);
         budget -= part.length; down += part.length;
+        if (current) {
+          current.down += part.length;
+          if (current.status === undefined) {
+            current.head += part.toString('latin1');
+            const end = current.head.indexOf('\r\n\r\n');
+            if (end >= 0) {
+              const headers = current.head.slice(0, end);
+              current.status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(headers)?.[1]);
+              current.contentRange = /\r\ncontent-range: *([^\r]*)/i.exec(headers)?.[1];
+              current.head = '';
+            }
+          }
+        }
         if (!client.destroyed) client.write(part);
       }
       if (!queue.length && timer) { clearInterval(timer); timer = null; upstream.resume(); }
@@ -149,6 +168,11 @@ async function pacedProxy(target: URL, bytesPerTick: number) {
       if (queue.length > 8) upstream.pause();
       timer ??= setInterval(pump, 50);
     });
+    client.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('latin1', 0, 4096);
+      const line = /^[A-Z]+ (\S+) HTTP\/1\.[01]\r\n/.exec(text);
+      if (line) exchanges.push(current = { path: line[1], range: /\r\nrange: *([^\r]*)/i.exec(text)?.[1], down: 0, head: '' });
+    });
     client.pipe(upstream);
     const end = () => { if (timer) clearInterval(timer); client.destroy(); upstream.destroy(); sockets.delete(client); sockets.delete(upstream); };
     client.on('error', end); upstream.on('error', end); client.on('close', end); upstream.on('close', end);
@@ -157,8 +181,28 @@ async function pacedProxy(target: URL, bytesPerTick: number) {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     read: () => down,
+    /** Exchanges for paths containing `part` that got a response on the wire. */
+    exchanges: (part: string) => exchanges.filter((x) => x.path.includes(part) && x.status !== undefined).map(({ head: _head, ...x }) => x),
     close: async () => { for (const s of sockets) s.destroy(); await new Promise((r) => server.close(r)); },
   };
+}
+
+type Read = { status?: number; fromDiskCache?: boolean; failed?: string; wireStatus?: number; bodyBytes: number };
+/**
+ * Records each browser request for the asset: CDP's status and fromDiskCache,
+ * the wire status (responseReceivedExtraInfo is sent only for a response that
+ * came from the network) and the body bytes the page received.
+ */
+async function assetReads(cdp: CDPSession, key: string) {
+  const all = new Map<string, Read>();
+  const order: string[] = [];
+  const entry = (id: string) => { let r = all.get(id); if (!r) { r = { bodyBytes: 0 }; all.set(id, r); } return r; };
+  cdp.on('Network.requestWillBeSent', (e) => { entry(e.requestId); if (e.request.url.includes(key) && !order.includes(e.requestId)) order.push(e.requestId); });
+  cdp.on('Network.responseReceivedExtraInfo', (e) => { entry(e.requestId).wireStatus = e.statusCode; });
+  cdp.on('Network.responseReceived', (e) => { const r = entry(e.requestId); r.status = e.response.status; r.fromDiskCache = !!e.response.fromDiskCache; });
+  cdp.on('Network.dataReceived', (e) => { entry(e.requestId).bodyBytes += e.dataLength; });
+  cdp.on('Network.loadingFailed', (e) => { entry(e.requestId).failed = e.errorText; });
+  return () => order.map((id) => ({ ...all.get(id)! }));
 }
 
 /** Generous allowance for the app shell and API traffic on a cold load (the small scene measured 1.04 MB). */
@@ -175,15 +219,11 @@ for (const flow of ['small-dress', 'dress', 'loss-restart-in-flight', 'loss-rest
     const proxy = await pacedProxy(new URL(baseURL!), 40_000); // about 800 kB/s
     try {
       const page = await context.newPage();
-      const reads: { failed?: string; fromDiskCache?: boolean }[] = [];
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       const cdp = await context.newCDPSession(page);
       await cdp.send('Network.enable');
-      const ids = new Map<string, { failed?: string; fromDiskCache?: boolean }>();
-      cdp.on('Network.requestWillBeSent', (e) => { if (e.request.url.includes(key)) { const r = {}; ids.set(e.requestId, r); reads.push(r); } });
-      cdp.on('Network.responseReceived', (e) => { const r = ids.get(e.requestId); if (r) r.fromDiskCache = !!e.response.fromDiskCache; });
-      cdp.on('Network.loadingFailed', (e) => { const r = ids.get(e.requestId); if (r) r.failed = e.errorText; });
+      const assetRequests = await assetReads(cdp, key);
       const opened = Date.now();
       await page.goto(`${proxy.url}/studio/${scene.id}`);
       await expect(page.getByRole('button', { name: 'Target', exact: true })).toBeEnabled({ timeout: 120_000 });
@@ -214,12 +254,38 @@ for (const flow of ['small-dress', 'dress', 'loss-restart-in-flight', 'loss-rest
         resumedAt = Date.now();
       }
       await expect.poll(() => tris(page), { timeout: 240_000, intervals: [250] }).toBeGreaterThan(heavy ? 180_000 : 12);
-      const result = { flow, editableMs, glbBytes: bytes, wireTotal: proxy.read(), wireBeforeEditable: atEditable, wireAfterEditable: proxy.read() - atEditable, visibleAfterResumeMs: resumedAt && Date.now() - resumedAt, reads };
-      // One network read at most: later reads, aborted or not, come from the
-      // HTTP cache entry the first read fills (Chromium's cache lock).
-      expect(reads.filter((r) => r.fromDiskCache === false)).toHaveLength(1);
+      const reads = assetRequests();
+      const wire = proxy.exchanges(key);
+      const result = { flow, editableMs, glbBytes: bytes, wireTotal: proxy.read(), wireBeforeEditable: atEditable, wireAfterEditable: proxy.read() - atEditable, visibleAfterResumeMs: resumedAt && Date.now() - resumedAt, reads, wire };
+      const evidence = JSON.stringify({ reads, wire });
+      // The GLB crosses the wire once, judged at the wire rather than by CDP's
+      // fromDiskCache flag. Chromium resumes a partial cache entry left by an
+      // aborted read with Range requests (wire 206s that CDP reports as a 200
+      // with fromDiskCache false), and a request that joins the cache writer
+      // never reaches the wire. So: exactly one full 200 on the wire, and it
+      // comes first; every later response for the GLB is a 206 to the end of
+      // the GLB that starts at or after the bytes the page already received;
+      // and all GLB responses together put at most 5% more than one GLB on the
+      // wire. The browser's record of network responses must say the same.
+      expect(wire.filter((x) => x.status === 200), evidence).toHaveLength(1);
+      expect(wire[0], evidence).toMatchObject({ status: 200, range: undefined });
+      const onWire = reads.filter((r) => r.wireStatus !== undefined);
+      expect(onWire.map((r) => r.wireStatus), evidence).toEqual([200, ...onWire.slice(1).map(() => 206)]);
+      expect(onWire.length, evidence).toBeLessThanOrEqual(wire.length);
+      let received = onWire[0].bodyBytes;
+      for (const resume of wire.slice(1)) {
+        expect(resume.status, evidence).toBe(206);
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(resume.contentRange ?? '');
+        expect(range, evidence).not.toBeNull();
+        const [first, last, total] = range!.slice(1).map(Number);
+        expect(total, evidence).toBe(bytes);
+        expect(last, evidence).toBeLessThanOrEqual(bytes - 1);
+        expect(first, evidence).toBeGreaterThanOrEqual(received);
+        received = first;
+      }
+      expect(wire.reduce((sum, x) => sum + x.down, 0), evidence).toBeLessThanOrEqual(bytes * 1.05);
       expect(errors).toEqual([]);
-      if (heavy) expect(proxy.read()).toBeLessThan(wireShell(flow) + bytes * 1.1);
+      expect(proxy.read()).toBeLessThan(wireShell(flow) + bytes * 1.1);
       await test.info().attach(`paced-${flow}`, { body: JSON.stringify(result, null, 2), contentType: 'application/json' });
     } finally {
       await proxy.close();
