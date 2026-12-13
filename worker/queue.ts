@@ -18,6 +18,7 @@ import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
+import { recordExportRepair } from "./services/export/dispatch";
 import { recentTripoSource } from "./services/tripo";
 
 interface Base {
@@ -102,18 +103,36 @@ export async function handleQueueBatch(
   for (const message of batch.messages) {
     const body = message.body;
     if (body.kind === "export") {
+      let outcome: "done" | "retry" | undefined, failure: unknown;
       try {
-        const outcome = await handleExportMessage(body, env);
-        // The final message waits for the file messages; when retries run out
-        // the last file message settles the package itself.
-        if (outcome === "retry" && message.attempts < MAX_START_ATTEMPTS)
-          message.retry({ delaySeconds: 5 * message.attempts });
-        else message.ack();
+        outcome = await handleExportMessage(body, env);
       } catch (error) {
         console.error(`Export message failed for ${body.packageId}:`, error);
-        if (message.attempts < MAX_START_ATTEMPTS)
+        failure = error ?? new Error("Export message failed");
+      }
+      if (outcome === "done") message.ack();
+      else if (message.attempts < MAX_START_ATTEMPTS)
+        // The final message waits for the file messages (5 s steps); a failed
+        // attempt, usually a database fault, backs off longer.
+        message.retry({ delaySeconds: (failure ? 10 : 5) * message.attempts });
+      else {
+        // Last attempt (#470). An acknowledgement stops redelivery, so it is
+        // given only once a durable repair record exists. A finaliser that is
+        // still waiting is recorded apart from work lost to a failure.
+        try {
+          await recordExportRepair(
+            env,
+            body,
+            failure === undefined ? "waiting_finaliser" : "final" in body ? "lost_finaliser" : "lost_file",
+            failure,
+          );
+          message.ack();
+        } catch (error) {
+          // No record could be written: leave the message unacknowledged so
+          // the consumer's dead-letter queue (wrangler.toml) receives it.
+          console.error(`Export repair record failed for ${body.packageId}; leaving the message to the dead-letter queue:`, error);
           message.retry({ delaySeconds: 10 * message.attempts });
-        else message.ack();
+        }
       }
     } else generation.push(message as Message<GenerationMessage>);
   }

@@ -55,6 +55,7 @@ test("pull request and push triggers are identical and include the shared harnes
     "scripts/e2e-diagnostics.mjs",
     "scripts/e2e-selection.test.mjs",
     "tests/e2e/fixture-auth.ts",
+    "tests/e2e/registration-pacing.ts",
     "tests/fixtures/experience/av.ts",
   ])
     assert.ok(triggered([harness]), `${harness} must trigger the journey run`);

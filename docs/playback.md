@@ -42,3 +42,35 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
 - **A record pins:** take ID and digest, score digest, asset digests, a seed, and the ordered inputs with `seq`, `pass`, `tick` and the optional recorded `wallMs`.
 - **Refusal:** `replay` refuses any mismatch.
 - **Driving:** replay drives the transport from simulated display updates at any rate. Inputs apply at their recorded project position, so cue order, resolved targets and sampled state at common ticks don't depend on the display rate.
+
+## Rehearsal panel (#386)
+
+`client/src/components/rehearsal/rehearsal-panel.tsx` is an isolated panel; mounting it in the Studio shell is S02's integration.
+
+- **First path:** choose a stop, choose *Add light fade*, then *Play*. Play is refused (with a stated reason) until the score has a cue. The fade becomes a manual cue bound to the stop (`cue.stopId`), so playback holds there until *Go*.
+- **Advanced controls** sit behind *Timing and cue details*. They cover:
+  - frame snapping;
+  - timecode (`HH:MM:SS:FF`, non-drop);
+  - numeric envelope points;
+  - trigger switch (manual or zone entry);
+  - loop;
+  - undo and redo;
+  - cue sheet.
+
+  A rejected edit keeps the last valid score and moves focus to the field. Re-committing an unchanged field is not an edit.
+- **One clock** drives play and pause. Scrubbing seeks without dispatching cues. The *G* key fires Go unless focus is in a text field.
+- **Review pins** are `{takeId, cueId, tick}` and reopen only in their own frozen take. A missing cue falls back to the pinned tick, with a notice. The review service is a `ReviewBoundary` port; the tests use a double.
+
+## Q1 shared playback trace (#150)
+
+`shared/playback/q1-trace.ts` runs one hold and release on the Q1 three-room transition. It uses S12's canonical IDs (#424 `q1-three-room/1`): `key-light`, `trk-key-fade` and `cue-hold-b`, at 24 fps, with a 48-frame transition and 48 kHz audio. Take B moves the hold by 1 s.
+
+The trace records project ticks with their frame and sample numbers. It includes no wall time, display rate or hold length, so a 400 ms or a 10 s operator hold at 60, 90 or 144 Hz gives identical bytes.
+
+Checkpoints cover transition frames 0–48:
+- S07 uses the frame start ticks.
+- S10 uses the sample offsets and the emitter gain. The gain lane ID `trk-emitter-speaker-gain` is proposed, not agreed.
+
+The committed trace for take A is `tests/fixtures/playback/q1-trace-a.json`. Its canonical digest is `sha256:36c27e87…0230`; take B's is `sha256:d3ebd695…97c1`.
+
+This is engine fixture evidence, not a receiver pass. It carries no take digest until #374 lands.

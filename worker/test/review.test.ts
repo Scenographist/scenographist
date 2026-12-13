@@ -452,24 +452,121 @@ describe("rate limits", () => {
     expect(calls.strict).toHaveLength(1);
   });
 
-  it("a 60-mesh take loads for three reviewers behind one address without a 429", async () => {
-    const objects = Array.from({ length: 60 }, (_, i) => {
-      const key = `users/${owner.id}/models/m${i}.glb`;
-      return object(`m${i}`, -9 + (i % 10) * 2, -6 + Math.floor(i / 10) * 2, key);
-    });
-    for (const o of objects) await env.BUCKET.put(o.asset!, "glb");
-    await addObjects(objects);
-    const { token } = await link({ access: "view" });
-    const ip = "198.51.100.41";
-    const statuses: number[] = [];
-    for (let reviewer = 0; reviewer < 3; reviewer++) {
-      statuses.push((await request(`/api/review/${token}`, { headers: { "cf-connecting-ip": ip } })).status);
-      for (const o of objects)
-        statuses.push((await request(`/api/review/${token}/assets/${o.asset}`, { headers: { "cf-connecting-ip": ip } })).status);
+  it("a 60-mesh take loads for three reviewers behind one address without a 429", async ({ onTestFailed }) => {
+    // #461: seed, request and assertion time are reported apart, so a slow
+    // host reads as a long phase and a refused read as a contract failure.
+    const progress = newLoadProgress();
+    onTestFailed(() => console.log(`[review 60-mesh] failed: ${describeLoad(progress)}`));
+    await loadSixtyMeshTake(progress);
+    progress.assertionStarted = performance.now();
+    expectLoadContract(progress.responses);
+    progress.assertionEnded = performance.now();
+    console.log(`[review 60-mesh] ${describeLoad(progress)}`);
+  });
+
+  it("a refused read in the 60-mesh load fails the contract by position and status, not by timeout", async () => {
+    // Negative control: the asset limiter refuses exactly one read (the 100th).
+    let assetReads = 0;
+    const refuseOne = { limit: async () => ({ success: ++assetReads !== 100 }) };
+    const progress = newLoadProgress();
+    await loadSixtyMeshTake(progress, { ...env, RL_REVIEW_ASSETS: refuseOne } as typeof env);
+    expect(progress.responses).toHaveLength(SIXTY_MESH_RESPONSES);
+    let failure = "";
+    try {
+      expectLoadContract(progress.responses);
+    } catch (error) {
+      failure = String((error as Error).message);
     }
-    expect(statuses.filter((s) => s !== 200)).toEqual([]);
+    // Reviewer 1 takes responses #0-#60 (scene, then 60 assets), so the 100th
+    // asset read is reviewer 2's 40th asset: response 61 + 40 = #101 (0-based).
+    expect(failure).toBe(
+      "review load contract: 1 of 183 responses were not 200: #101 reviewer 2 asset 40 -> 429",
+    );
+  });
+
+  it("a short or empty response list fails the 183-response contract", () => {
+    const ok = Array.from({ length: SIXTY_MESH_RESPONSES }, (_, i) => ({ label: `#${i}`, status: 200 }));
+    expect(() => expectLoadContract(ok)).not.toThrow();
+    expect(() => expectLoadContract(ok.slice(1))).toThrow("review load contract: expected 183 responses, saw 182");
+    expect(() => expectLoadContract([])).toThrow("review load contract: expected 183 responses, saw 0");
+  });
+
+  it("an unfinished 60-mesh load is described by the phase it stopped in", () => {
+    const progress = newLoadProgress();
+    progress.seedStarted = 0;
+    expect(describeLoad(progress, 40)).toBe("seed unfinished after 40 ms, request not started, assertion not started (0 of 183 responses)");
+    progress.requestStarted = 100;
+    progress.responses.push({ label: "#0 reviewer 1 scene", status: 200 });
+    expect(describeLoad(progress, 4100)).toBe("seed 100 ms, request unfinished after 4000 ms, assertion not started (1 of 183 responses)");
+    progress.requestEnded = 900;
+    progress.assertionStarted = 900;
+    progress.assertionEnded = 901;
+    expect(describeLoad(progress, 4100)).toBe("seed 100 ms, request 800 ms, assertion 1 ms (1 of 183 responses)");
   });
 });
+
+// #461. Three reviewers each read the scene and its 60 assets: 3 x 61 = 183.
+// The case keeps the default test limit: docs/ci.md ("Worker test phases").
+const SIXTY_MESH_RESPONSES = 183;
+type LoadResponse = { label: string; status: number };
+type LoadProgress = {
+  responses: LoadResponse[];
+  seedStarted?: number;
+  requestStarted?: number;
+  requestEnded?: number;
+  assertionStarted?: number;
+  assertionEnded?: number;
+};
+const newLoadProgress = (): LoadProgress => ({ responses: [] });
+
+/** The three phase durations, or where an unfinished load stopped. Counts and times only. */
+function describeLoad(p: LoadProgress, now = performance.now()) {
+  const phase = (from?: number, to?: number) =>
+    from === undefined ? "not started" : to === undefined ? `unfinished after ${Math.round(now - from)} ms` : `${Math.round(to - from)} ms`;
+  return (
+    `seed ${phase(p.seedStarted, p.requestStarted)}, request ${phase(p.requestStarted, p.requestEnded)}, ` +
+    `assertion ${phase(p.assertionStarted, p.assertionEnded)} (${p.responses.length} of ${SIXTY_MESH_RESPONSES} responses)`
+  );
+}
+
+/** Seeds the 60-mesh take, then performs every read; `progress` is filled as it goes. */
+async function loadSixtyMeshTake(progress: LoadProgress, testEnv: typeof env = env) {
+  progress.seedStarted = performance.now();
+  const objects = Array.from({ length: 60 }, (_, i) => {
+    const key = `users/${owner.id}/models/m${i}.glb`;
+    return object(`m${i}`, -9 + (i % 10) * 2, -6 + Math.floor(i / 10) * 2, key);
+  });
+  for (const o of objects) await env.BUCKET.put(o.asset!, "glb");
+  await addObjects(objects);
+  const { token } = await link({ access: "view" });
+  progress.requestStarted = performance.now();
+  const ip = "198.51.100.41";
+  const read = async (path: string) =>
+    (await app.fetch(new Request(`https://example.com${path}`, { headers: { "cf-connecting-ip": ip } }), testEnv)).status;
+  const { responses } = progress;
+  for (let reviewer = 1; reviewer <= 3; reviewer++) {
+    responses.push({ label: `#${responses.length} reviewer ${reviewer} scene`, status: await read(`/api/review/${token}`) });
+    for (const [i, o] of objects.entries())
+      responses.push({
+        label: `#${responses.length} reviewer ${reviewer} asset ${i + 1}`,
+        status: await read(`/api/review/${token}/assets/${o.asset}`),
+      });
+  }
+  progress.requestEnded = performance.now();
+}
+
+/** Every one of the 183 responses must be present and 200. Statuses only; no bodies. */
+function expectLoadContract(responses: LoadResponse[]) {
+  if (responses.length !== SIXTY_MESH_RESPONSES)
+    throw new Error(`review load contract: expected ${SIXTY_MESH_RESPONSES} responses, saw ${responses.length}`);
+  const refused = responses.filter((r) => r.status !== 200);
+  if (refused.length)
+    throw new Error(
+      `review load contract: ${refused.length} of ${responses.length} responses were not 200: ` +
+        refused.slice(0, 5).map((r) => `${r.label} -> ${r.status}`).join(", ") +
+        (refused.length > 5 ? ", ..." : ""),
+    );
+}
 
 function pin2() {
   return json("POST", { authorName: "Ada", body: "Here", objectId: "a", anchor: { x: 0, y: 0, z: 0 } });
