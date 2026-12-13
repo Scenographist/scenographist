@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyRestore, parseRestoreArgs, r2KeyAbsent, referencedKeys, restoreInventory, storeOfKey, storeReports, uploadDigest, type InventoryInput } from "./restore-local";
+import { FAILING_MIGRATION, classifyRestore, failedMigrationProblems, parseRestoreArgs, r2KeyAbsent, referencedKeys, restoreInventory, storeOfKey, storeReports, uploadDigest, type InventoryInput } from "./restore-local";
 
 test("--with-faults is a local option and cannot be repeated", () => {
   assert.equal(parseRestoreArgs(["--with-faults"]).withFaults, true);
@@ -182,4 +182,39 @@ test("each store reports its recovery time and the last revision it is consisten
   none.set(`${U}/publications/pub-1/publication.json`, null);
   none.set(`${U}/takes/take-2.png`, null);
   assert.equal(by(none)["archived-takes"].lastConsistentRevision, null);
+});
+
+test("a publication whose stored manifest cannot be read fails the inventory instead of dropping its files", () => {
+  for (const manifest of ["not json", null, "{}", JSON.stringify({ files: "scene.glb" }), JSON.stringify({ files: [{ bytes: 3 }] }), JSON.stringify({ files: [{ path: "" }] })]) {
+    const input = fixture();
+    input.publications[0].manifest = manifest;
+    assert.throws(() => restoreInventory(input), /^Error: The stored publication manifest of take sha256:\w{12} cannot be read/, String(manifest));
+  }
+  // A publication with no files is still readable: only publication.json is listed.
+  const input = fixture();
+  input.publications[0].manifest = JSON.stringify({ files: [] });
+  const inv = restoreInventory(input);
+  assert.equal(inv.has(`${U}/publications/pub-1/publication.json`), true);
+  assert.equal(inv.has(`${U}/publications/pub-1/files/scene.glb`), false);
+});
+
+test("--fail-migration is a local option, accepted on its own and once", () => {
+  assert.equal(parseRestoreArgs(["--fail-migration"]).failMigration, true);
+  assert.equal(parseRestoreArgs([]).failMigration, undefined);
+  assert.deepEqual([parseRestoreArgs(["--fail-migration"]).withFaults, parseRestoreArgs(["--fail-migration"]).interruptAfterD1], [false, false]);
+  assert.throws(() => parseRestoreArgs(["--fail-migration", "--fail-migration"]), /local-only/);
+});
+
+test("a failed migration is safe only when it failed, is not recorded, left nothing behind and changed nothing", () => {
+  const safe = { exitStatus: 1, recorded: false, partialTableLeft: false, stateAsExpected: true };
+  assert.deepEqual(failedMigrationProblems(safe), []);
+  // Negative controls: each way the failure could go unnoticed is named on its own.
+  assert.deepEqual(failedMigrationProblems({ ...safe, exitStatus: 0 }), ["the migration command reported success"]);
+  assert.deepEqual(failedMigrationProblems({ ...safe, recorded: true }), ["the failed migration is recorded as applied"]);
+  assert.deepEqual(failedMigrationProblems({ ...safe, partialTableLeft: true }), ["the failed migration's first statement was left behind"]);
+  assert.deepEqual(failedMigrationProblems({ ...safe, stateAsExpected: false }), ["the target is not in the state it had before the failed migration"]);
+  assert.equal(failedMigrationProblems({ exitStatus: 0, recorded: true, partialTableLeft: true, stateAsExpected: false }).length, 4);
+  // The synthetic migration sorts after every real one and its first statement is valid on its own.
+  assert.match(FAILING_MIGRATION.name, /^9999_[a-z_]+\.sql$/);
+  assert.match(FAILING_MIGRATION.sql, new RegExp(`^CREATE TABLE ${FAILING_MIGRATION.table} `));
 });

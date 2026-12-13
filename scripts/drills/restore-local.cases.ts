@@ -24,6 +24,10 @@ interface DrillRecord {
   storesReopened: boolean;
   oldPackageUnchangedAfterEdit: boolean | null;
   lostStore: string | null;
+  failedMigration: null | {
+    emptyTarget: { exitStatus: number | null; recorded: boolean; partialTableLeft: boolean; stateAsExpected: boolean; preflightRefused: boolean };
+    restoredTarget: { exitStatus: number | null; recorded: boolean; partialTableLeft: boolean; stateAsExpected: boolean };
+  };
   stores: { store: string; objects?: number; restored?: number; affected?: number; lastConsistentRevision: number | null; recoverySeconds: number | null }[];
   affected: { owner: string; store?: string; object: string; reason: string }[];
   unreferencedObjects: { source: number; restored: number; byStore: Record<string, number> };
@@ -64,6 +68,10 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
     for (const s of record.stores.filter((x) => x.store !== "d1")) assert.deepEqual([s.affected, s.restored], [0, s.objects], s.store);
     assert.equal(record.storesReopened, true);
     assert.equal(record.oldPackageUnchangedAfterEdit, true);
+    assert.equal(record.failedMigration, null);
+    // The seeded take has a thumbnail besides publication.json and the published file.
+    assert.match(record.steps.find((s) => s.step === "Seed stores")!.result, /with a thumbnail/);
+    assert(store(record, "archived-takes").objects! >= 3);
     for (const name of ["d1", "scene-assets", "export-files", "archived-takes"]) assert.equal(typeof store(record, name).lastConsistentRevision, "number", name);
     assert.equal(store(record, "project-uploads").lastConsistentRevision, null);
     // The take was frozen, exported and published before the scene's last revision.
@@ -111,6 +119,24 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
     reported(record);
     for (const s of record.stores.filter((x) => x.store !== "d1")) assert.equal(s.affected, 0, s.store);
     assert.equal(record.oldPackageUnchangedAfterEdit, true);
+  });
+
+  test("--fail-migration on its own: the migration fails on both disposable targets, nothing changes, the restore still completes", async () => {
+    const { code, record } = await drill("--fail-migration");
+    assert.equal(code, 0);
+    assert.deepEqual([record.status, record.passed, failed(record)], ["complete", true, []]);
+    for (const step of ["Failed migration on an empty target", "Failed migration on the restored target"]) assert(record.steps.some((s) => s.step === step && s.ok), step);
+    const { emptyTarget, restoredTarget } = record.failedMigration!;
+    for (const attempt of [emptyTarget, restoredTarget]) {
+      assert.notEqual(attempt.exitStatus, 0);
+      assert.deepEqual([attempt.recorded, attempt.partialTableLeft, attempt.stateAsExpected], [false, false, true]);
+    }
+    // The half-prepared target holds tables, so a restore into it is refused.
+    assert.equal(emptyTarget.preflightRefused, true);
+    assert.match(record.steps.find((s) => s.step === "Failed migration on an empty target")!.result, /target_not_empty/);
+    // The restored target still serves everything after the failed migration.
+    reported(record);
+    assert.deepEqual([record.knownSceneReopened, record.storesReopened, record.oldPackageUnchangedAfterEdit], [true, true, true]);
   });
 
   test("--skip-r2: D1 alone fails every store that holds an object", async () => {

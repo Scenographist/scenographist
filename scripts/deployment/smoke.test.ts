@@ -138,6 +138,27 @@ test("negative control: a stale bundle fails as SMOKE_STALE_BUNDLE", async () =>
   await failsWith(run(d), "SMOKE_STALE_BUNDLE");
 });
 
+test("the shell must name the build's entry exactly, and so must the deployed manifest", async () => {
+  // Same path and bytes, but another URL: only the entry comparison can see it.
+  await failsWith(run({ ...correct(), shell: shellFor(`${EXPECTED.entry}?v=old`, EXPECTED.buildId) }), "SMOKE_STALE_BUNDLE");
+  await failsWith(run({ ...correct(), shell: shellFor(`${EXPECTED.entry}#old`, EXPECTED.buildId) }), "SMOKE_STALE_BUNDLE");
+  // The shell and the served bytes are right, but the deployed manifest names another entry.
+  const d = correct();
+  d.files["/build.json"] = ["application/json", JSON.stringify({ ...EXPECTED, entry: "/assets/index-other.js" })];
+  await failsWith(run(d), "SMOKE_STALE_BUNDLE");
+});
+
+test("shell markup inside an HTML comment is not a shell", async () => {
+  // A maintenance page that kept the old shell commented out, build meta included.
+  const commented = `<!doctype html><html><head><meta name="scenographist-build" content="${EXPECTED.buildId}"></head><body><h1>Back soon</h1><!-- <div id="root"></div><script type="module" src="${EXPECTED.entry}"></script> --></body></html>`;
+  await failsWith(run({ ...correct(), shell: commented }), "SMOKE_SHELL");
+  assert.deepEqual(describeShell(commented), { mount: false, entry: null, buildId: EXPECTED.buildId });
+  // An unclosed comment hides everything after it.
+  assert.deepEqual(describeShell(`<html><head></head><body><!-- <div id="root"></div><script type="module" src="/a.js"></script>`), { mount: false, entry: null, buildId: null });
+  // A comment elsewhere does not hide the real shell.
+  assert.equal((await run({ ...correct(), shell: shellFor(EXPECTED.entry, EXPECTED.buildId).replace("<body>", "<body><!-- note -->") })).spa, true);
+});
+
 test("negative control: a broken script fails as SMOKE_BROKEN_SCRIPT", async () => {
   // The entry file is gone, so the SPA fallback answers 200 text/html for it.
   const missing = correct();
@@ -204,12 +225,34 @@ test("hydration: mounted passes; not mounted, a page error or another build fail
   await failsWith(run(correct(), "production", probe({ mounted: false, errors: 0, buildId: EXPECTED.buildId })), "SMOKE_NOT_HYDRATED");
   await failsWith(run(correct(), "production", probe({ mounted: false, errors: 1, buildId: EXPECTED.buildId })), "SMOKE_BROKEN_SCRIPT");
   await failsWith(run(correct(), "production", probe({ mounted: true, errors: 0, buildId: "build-2026-12-12-a" })), "SMOKE_BUILD_ID");
+  // Something was rendered, but the page also threw: not a working build.
+  await failsWith(run(correct(), "production", probe({ mounted: true, errors: 5, buildId: EXPECTED.buildId })), "SMOKE_BROKEN_SCRIPT");
 });
 
-// A real browser: Chromium for Playwright must be installed. Elsewhere these are
-// skipped and say so; the mapping above is still covered with a stand-in probe.
+test("leaving hydrate out does not skip hydration: only an explicit null does", async () => {
+  // No usable browser for this call, so the default probe must fail loudly instead of reporting not-run.
+  const saved = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = join(tmpdir(), "scenographist-no-such-chromium");
+  try {
+    deployment = correct();
+    await failsWith(smoke(origin, "production", fetch, { build: EXPECTED }), "SMOKE_HYDRATION_UNAVAILABLE");
+    await failsWith(smoke(origin, "production", fetch, { build: EXPECTED, hydrate: undefined }), "SMOKE_HYDRATION_UNAVAILABLE");
+  } finally {
+    if (saved === undefined) delete process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+    else process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = saved;
+  }
+  assert.equal((await smoke(origin, "production", fetch, { build: EXPECTED, hydrate: null })).hydration, "not-run");
+});
+
+// A real browser: Chromium for Playwright must be installed. With
+// SCENOGRAPHIST_SMOKE_HYDRATE=1 (CI) these always run, and fail when no browser
+// starts. Elsewhere they are skipped where PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+// names no Chromium, and say so; the mapping above is still covered with a stand-in probe.
 const chromiumPath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-const noBrowser = chromiumPath && existsSync(chromiumPath) ? false : "no Chromium at PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH";
+const noBrowser =
+  process.env.SCENOGRAPHIST_SMOKE_HYDRATE === "1" || (chromiumPath && existsSync(chromiumPath))
+    ? false
+    : "no Chromium at PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH and SCENOGRAPHIST_SMOKE_HYDRATE is not 1";
 const servedWith = (code: string): { d: Deployment; build: BuildManifest } => {
   const build = manifestFor(EXPECTED.buildId, EXPECTED.entry, code);
   return { d: correct(code), build };
@@ -235,6 +278,21 @@ test("browser negative control: an entry script with the right digest that throw
 test("browser negative control: an entry script that mounts nothing fails as SMOKE_NOT_HYDRATED", { skip: noBrowser, timeout: 60_000 }, async () => {
   const { d, build } = servedWith(INERT);
   deployment = d;
+  await failsWith(smoke(origin, "production", fetch, { build, hydrate: browserHydrationFor(3_000) }), "SMOKE_NOT_HYDRATED");
+});
+
+test("browser negative control: an entry script that renders and then throws fails as SMOKE_BROKEN_SCRIPT", { skip: noBrowser }, async () => {
+  const { d, build } = servedWith(APP + THROWS);
+  deployment = d;
+  await failsWith(smoke(origin, "production", fetch, { build, hydrate: browserHydrationFor(3_000) }), "SMOKE_BROKEN_SCRIPT");
+});
+
+test("browser negative control: an application mounted into a hidden #root fails as SMOKE_NOT_HYDRATED", { skip: noBrowser, timeout: 60_000 }, async () => {
+  // A maintenance page that kept a hidden mount element and the module script: every static check passes.
+  const { d, build } = servedWith(APP);
+  d.shell = d.shell.replace('<div id="root">', '<h1>Back soon</h1><div id="root" hidden>');
+  deployment = d;
+  assert.equal((await smoke(origin, "production", fetch, { build, hydrate: null })).deepLink, true);
   await failsWith(smoke(origin, "production", fetch, { build, hydrate: browserHydrationFor(3_000) }), "SMOKE_NOT_HYDRATED");
 });
 

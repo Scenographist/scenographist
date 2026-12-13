@@ -47,7 +47,9 @@ function attributes(tag: string): Map<string, string> {
 }
 
 /** What an application shell says about itself; null fields when it is not one. */
-export function describeShell(html: string) {
+export function describeShell(source: string) {
+  // Markup inside an HTML comment is not part of the page (an unclosed comment runs to the end).
+  const html = source.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
   const scripts = Array.from(html.matchAll(/<script\b([^>]*)>/gi))
     .map((m) => attributes(m[1]))
     .filter((a) => a.get("type") === "module" && a.get("src"))

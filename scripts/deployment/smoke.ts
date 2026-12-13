@@ -9,8 +9,9 @@
  * 4. `/build.json` and the shell name the expected build id;
  * 5. the entry script the shell loads is served as JavaScript and its SHA-256
  *    is the expected build's;
- * 6. a deep link returns the same shell, and (unless hydration is explicitly
- *    left out) a browser opening that deep link mounts the application.
+ * 6. a deep link returns the same shell, and a browser opening that deep link
+ *    mounts the application without an uncaught error. Hydration runs unless
+ *    the caller passes `hydrate: null`; leaving the field out does not skip it.
  *
  * Every failure is a SmokeError with its own code and a fixed message: no URL,
  * response body or exception detail is printed.
@@ -38,7 +39,7 @@ export const SMOKE_MESSAGES = {
   SMOKE_BROKEN_SCRIPT:
     "The entry script is broken: it is missing, is not served as JavaScript, or failed while the page loaded.",
   SMOKE_DEEP_LINK: "A deep link did not return the application shell of the expected build.",
-  SMOKE_NOT_HYDRATED: "The deep link loaded but the application did not mount.",
+  SMOKE_NOT_HYDRATED: "The deep link loaded but the application did not mount into a rendered #root.",
   SMOKE_HYDRATION_UNAVAILABLE:
     "The hydration check could not start a browser. Install Chromium for Playwright, or pass --static-only to leave hydration out explicitly.",
   SMOKE_EXPECTED_BUILD:
@@ -55,7 +56,7 @@ export class SmokeError extends Error {
 
 /** What a browser saw at the deep link. */
 export interface Hydration {
-  /** The mount element has rendered children. */
+  /** The mount element is rendered (not hidden or removed) and has children. */
   mounted: boolean;
   /** Uncaught page errors while loading. */
   errors: number;
@@ -67,7 +68,10 @@ export type HydrationProbe = (url: URL) => Promise<Hydration>;
 export interface ReleaseExpectation {
   /** The build that was deployed: the local dist/public/build.json. */
   build?: Pick<BuildManifest, "buildId" | "entry" | "entrySha256">;
-  /** Opens the deep link in a browser. Null leaves hydration out, and the result says so. */
+  /**
+   * Opens the deep link in a browser. Omitted: headless Chromium (browserHydration).
+   * Only an explicit null leaves hydration out, and the result then says "not-run".
+   */
   hydrate?: HydrationProbe | null;
   /** A client-side route with no static file behind it. */
   deepLink?: string;
@@ -198,10 +202,11 @@ export async function smoke(
   result.buildId = true;
 
   // The entry script: the one this build produced, served as JavaScript, byte-identical.
-  const entryUrl = new URL(shell.entry, base);
-  if (entryUrl.origin !== base.origin || entryUrl.pathname !== build.entry || deployed.entry !== build.entry)
+  // The shell must name it exactly as the build did: the same path with a query
+  // or fragment (`?v=old`) is another URL, which a cache may answer differently.
+  if (shell.entry !== build.entry || deployed.entry !== build.entry)
     throw new SmokeError("SMOKE_STALE_BUNDLE");
-  const asset = await get(entryUrl.pathname);
+  const asset = await get(build.entry);
   if (asset.status !== 200 || !/\b(java|ecma)script\b/i.test(asset.headers.get("Content-Type") ?? "")) {
     await asset.body?.cancel();
     throw new SmokeError("SMOKE_BROKEN_SCRIPT");
@@ -223,9 +228,12 @@ export async function smoke(
     throw new SmokeError("SMOKE_DEEP_LINK");
   result.deepLink = true;
 
-  if (release.hydrate) {
-    const seen = await release.hydrate(new URL(deepLink, base));
-    if (!seen.mounted) throw new SmokeError(seen.errors > 0 ? "SMOKE_BROKEN_SCRIPT" : "SMOKE_NOT_HYDRATED");
+  const hydrate = release.hydrate === undefined ? browserHydration : release.hydrate;
+  if (hydrate) {
+    const seen = await hydrate(new URL(deepLink, base));
+    // An uncaught error is a failure even when something was rendered first.
+    if (seen.errors > 0) throw new SmokeError("SMOKE_BROKEN_SCRIPT");
+    if (!seen.mounted) throw new SmokeError("SMOKE_NOT_HYDRATED");
     if (seen.buildId !== build.buildId) throw new SmokeError("SMOKE_BUILD_ID");
     result.hydration = "passed";
   }
@@ -259,12 +267,16 @@ export const browserHydrationFor = (mountTimeoutMs = 20_000): HydrationProbe => 
     let mounted = false;
     try {
       await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30_000 });
-      await page.waitForFunction(
-        () => (document.getElementById("root")?.childElementCount ?? 0) > 0,
-        undefined,
-        { timeout: mountTimeoutMs },
-      );
-      mounted = true;
+      // Rendered, not only present: a hidden or detached #root has no client rects.
+      const rendered = () => {
+        const root = document.getElementById("root");
+        return !!root && root.childElementCount > 0 && root.getClientRects().length > 0;
+      };
+      await page.waitForFunction(rendered, undefined, { timeout: mountTimeoutMs });
+      // Let the document finish loading, so an error thrown after the first
+      // render is counted and a page that then removes #root is seen.
+      await page.waitForLoadState("load", { timeout: mountTimeoutMs });
+      mounted = await page.evaluate(rendered);
     } catch {
       mounted = false;
     }

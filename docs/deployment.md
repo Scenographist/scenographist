@@ -89,16 +89,18 @@ The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits,
 | `/api/health` answers 200 with `status: "ok"` | `SMOKE_HEALTH` |
 | health reports the expected environment | `SMOKE_ENVIRONMENT` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
-| the root is the application shell (mount element and one module script), not a maintenance or placeholder page | `SMOKE_SHELL` |
+| the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
-| the shell loads the expected entry, and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
-| the entry is served 200 as JavaScript and is not empty; in the browser, it does not fail before mounting | `SMOKE_BROKEN_SCRIPT` |
+| the shell and the deployed `build.json` name the expected entry exactly (no query or fragment), and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
+| the entry is served 200 as JavaScript and is not empty; in the browser, no uncaught error occurs while the page loads, even when something was rendered | `SMOKE_BROKEN_SCRIPT` |
 | a deep link (`/projects`) returns the same shell | `SMOKE_DEEP_LINK` |
-| headless Chromium opens the deep link and the application mounts into `#root` | `SMOKE_NOT_HYDRATED` |
+| headless Chromium opens the deep link and the application mounts into a rendered (not hidden or removed) `#root` | `SMOKE_NOT_HYDRATED` |
 
-Each failure prints `ERROR <code>: <fixed message>` and exits 1; URLs, response bodies and exception details stay suppressed. The browser step uses Playwright's Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` is honoured) and aborts every non-GET request the page attempts. Without a browser the smoke fails with `SMOKE_HYDRATION_UNAVAILABLE`; `--static-only` leaves the browser out explicitly and the output then says hydration was **not** run. A script that has the right digest but throws at runtime is caught only by the browser step.
+Each failure prints `ERROR <code>: <fixed message>` and exits 1; URLs, response bodies and exception details stay suppressed. The browser step uses Playwright's Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` is honoured) and aborts every non-GET request the page attempts. Without a browser the smoke fails with `SMOKE_HYDRATION_UNAVAILABLE`; `--static-only` leaves the browser out explicitly and the output then says hydration was **not** run. A script that has the right digest but throws at runtime is caught only by the browser step. Called from code, `smoke()` runs the browser step unless `hydrate: null` is passed; leaving the field out does not skip it.
 
-`scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The three real-browser cases are skipped where `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names no Chromium. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs no browser, so CI does not run the hydration step.
+The static checks read the HTML with patterns, not a browser. A page that keeps a `#root` and the module script but replaces its content from another script passes them; only the browser step can see that, which is why it is the default and runs in CI. Scripts other than the entry are not rejected, because a host may add its own to the HTML.
+
+`scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
 
 ## Reviewer connections during rollout
 

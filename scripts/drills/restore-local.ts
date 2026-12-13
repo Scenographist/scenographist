@@ -24,9 +24,12 @@
  * Negative control: add --skip-r2 to restore D1 only; the drill must then fail
  * on the asset check, which shows the check can fail. --lose <store> leaves one
  * object of export-files, archived-takes or project-uploads out of the restore;
- * the drill must then fail and name that store.
+ * the drill must then fail and name that store. --fail-migration applies a
+ * migration that fails to an empty disposable target and to the restored one:
+ * the target must be left unchanged, and the half-prepared empty target must be
+ * refused by the restore preflight.
  */
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -34,7 +37,7 @@ import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { parse } from "smol-toml";
+import { parse, stringify } from "smol-toml";
 import { prepareLocal } from "../deployment/local";
 import { startLocalWorker } from "./local-worker";
 import { BACKUP_CONTRACT, JOURNAL_FILE, restorePreflight, type BackupManifest, type RestoreEndpoint, type RestoreJournal, type TargetState } from "./restore-preflight";
@@ -47,7 +50,7 @@ export const LOSABLE_STORES = ["export-files", "archived-takes", "project-upload
 export type LosableStore = (typeof LOSABLE_STORES)[number];
 
 export function parseRestoreArgs(args: string[]) {
-  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false, keepBackup: string | null = null;
+  let recordPath: string | null = null, skipR2 = false, help = false, withFaults = false, interruptAfterD1 = false, keepBackup: string | null = null, failMigration = false;
   let lose: LosableStore | null = null;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--record" && !recordPath && args[i + 1] && !args[i + 1].startsWith("--")) recordPath = args[++i];
@@ -56,12 +59,13 @@ export function parseRestoreArgs(args: string[]) {
     else if (args[i] === "--interrupt-after-d1" && !interruptAfterD1) interruptAfterD1 = true;
     else if (args[i] === "--keep-backup" && !keepBackup && args[i + 1] && !args[i + 1].startsWith("--")) keepBackup = args[++i];
     else if (args[i] === "--lose" && !lose && (LOSABLE_STORES as readonly string[]).includes(args[i + 1])) lose = args[++i] as LosableStore;
+    else if (args[i] === "--fail-migration" && !failMigration) failMigration = true;
     else if (args[i] === "--help") help = true;
     else throw new Error("Unsupported or incomplete argument. This drill is local-only; remote/staging execution is not implemented.");
   }
-  // `lose` is present only when given, so callers that compare the whole result are unaffected.
-  return { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup, ...(lose ? { lose } : {}) } as {
-    recordPath: string | null; skipR2: boolean; help: boolean; withFaults: boolean; interruptAfterD1: boolean; keepBackup: string | null; lose?: LosableStore;
+  // `lose` and `failMigration` are present only when given, so callers that compare the whole result are unaffected.
+  return { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup, ...(lose ? { lose } : {}), ...(failMigration ? { failMigration } : {}) } as {
+    recordPath: string | null; skipR2: boolean; help: boolean; withFaults: boolean; interruptAfterD1: boolean; keepBackup: string | null; lose?: LosableStore; failMigration?: true;
   };
 }
 
@@ -194,6 +198,9 @@ export interface InventoryInput {
  * (publication.json and each listed file) and take thumbnails, all from D1; and
  * project uploads, from the bucket listing, kept only when the project in the
  * key exists and belongs to the user in the key.
+ *
+ * A publication whose stored manifest cannot be read is an error, not an empty
+ * file list: its files would otherwise drop out of the backup unnoticed.
  */
 export function restoreInventory(input: InventoryInput): Map<string, { owners: string[]; units: StoreUnit[] }> {
   const out = new Map<string, { owners: string[]; units: StoreUnit[] }>();
@@ -221,11 +228,13 @@ export function restoreInventory(input: InventoryInput): Map<string, { owners: s
     if (!owned(p.r2Prefix)) continue;
     const unit: StoreUnit = { store: "archived-takes", unit: redact(p.takeId), revision: p.revision };
     add(`${p.r2Prefix}publication.json`, `take ${redact(p.takeId)} publication`, unit);
-    let files: unknown = [];
-    try { files = (JSON.parse(p.manifest ?? "{}") as { files?: unknown }).files ?? []; } catch { files = []; }
-    for (const f of Array.isArray(files) ? files : []) {
-      const path = (f as { path?: unknown } | null)?.path;
-      if (typeof path === "string" && path) add(`${p.r2Prefix}files/${path}`, `take ${redact(p.takeId)} publication file ${redact(path)}`, unit);
+    let files: unknown;
+    try { files = (JSON.parse(p.manifest ?? "null") as { files?: unknown } | null)?.files; } catch { files = undefined; }
+    const paths = Array.isArray(files) ? files.map((f) => (f as { path?: unknown } | null)?.path) : null;
+    if (!paths || paths.some((path) => typeof path !== "string" || !path))
+      throw new Error(`The stored publication manifest of take ${redact(p.takeId)} cannot be read, so its files cannot be inventoried.`);
+    for (const path of paths as string[]) {
+      add(`${p.r2Prefix}files/${path}`, `take ${redact(p.takeId)} publication file ${redact(path)}`, unit);
     }
   }
   for (const t of input.thumbnails)
@@ -291,6 +300,36 @@ export function storeReports(
   });
 }
 
+/**
+ * The synthetic migration --fail-migration applies after the real ones (#473).
+ * Its first statement is valid and its second cannot run, so a migration that
+ * is not rolled back as a whole leaves `table` behind.
+ */
+export const FAILING_MIGRATION = {
+  name: "9999_drill_failing_migration.sql",
+  table: "drill_migration_partial",
+  sql: "CREATE TABLE drill_migration_partial (id TEXT PRIMARY KEY);\nINSERT INTO drill_migration_no_such_table (id) VALUES ('synthetic');\n",
+} as const;
+export interface MigrationAttempt {
+  /** Exit status of `wrangler d1 migrations apply`. */
+  exitStatus: number | null;
+  /** d1_migrations lists the failed migration as applied. */
+  recorded: boolean;
+  /** The failed migration's first statement survived. */
+  partialTableLeft: boolean;
+  /** Tables, applied migrations, scenes and their revisions are what they were before (restored target), or the real migrations alone (empty target). */
+  stateAsExpected: boolean;
+}
+/** Why a failed migration was not handled safely; empty when it was. */
+export function failedMigrationProblems(attempt: MigrationAttempt): string[] {
+  const out: string[] = [];
+  if (attempt.exitStatus === 0) out.push("the migration command reported success");
+  if (attempt.recorded) out.push("the failed migration is recorded as applied");
+  if (attempt.partialTableLeft) out.push("the failed migration's first statement was left behind");
+  if (!attempt.stateAsExpected) out.push("the target is not in the state it had before the failed migration");
+  return out;
+}
+
 /** Wrangler's answer for a key that does not exist (wrangler 4.x, local and remote). */
 export const r2KeyAbsent = (output: string) => /The specified key does not exist/.test(output.replace(/\x1b\[[0-9;]*m/g, ""));
 
@@ -325,12 +364,24 @@ function environment(base: string, name: string) {
     if (r2KeyAbsent(`${result.stderr}\n${result.stdout}`)) return "absent";
     throw new Error(`wrangler r2 object get failed: ${(result.stderr || result.stdout).slice(-400)}`);
   };
+  /** `wrangler d1 migrations apply` with another migrations directory; never throws on a failed migration. */
+  const migrate = (database: string, migrationsDir: string) => {
+    const config = parse(readFileSync(prepared.configPath, "utf8")) as { d1_databases: { migrations_dir?: string }[] };
+    for (const db of config.d1_databases) db.migrations_dir = migrationsDir;
+    const configPath = join(folder, "wrangler.migration.toml");
+    writeFileSync(configPath, stringify(config));
+    return spawnSync(
+      process.execPath,
+      [prepared.wrangler, "d1", "migrations", "apply", database, "--local", "--config", configPath, "--persist-to", state],
+      { cwd: folder, env: { ...prepared.env, CI: "1" }, encoding: "utf8" },
+    ).status;
+  };
   const serve = () => startLocalWorker({
     command: process.execPath,
     args: [prepared.wrangler, "dev", "--local", "--config", prepared.configPath, "--persist-to", state, "--port", "0", "--inspector-port", "0", "--ip", "127.0.0.1"],
     cwd: folder, env: prepared.env,
   });
-  return { folder, state, run, get, serve };
+  return { folder, state, run, get, serve, migrate };
 }
 
 /** A tiny cookie-carrying client for one origin. */
@@ -398,9 +449,9 @@ async function main(args: string[]) {
     process.exitCode = 2;
     return;
   }
-  const { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup, lose } = options;
+  const { recordPath, skipR2, help, withFaults, interruptAfterD1, keepBackup, lose, failMigration } = options;
   if (help) {
-    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --lose <export-files|archived-takes|project-uploads> leaves one object of that store out of the restore and must fail naming it. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import, shows the rerun refused, then resumes into a new empty target. --keep-backup <dir> keeps the disposable export, manifest, endpoint intents, target states and journal for a dry run of docs/staging-restore-handoff.md (synthetic data; never commit it).");
+    console.log("Local-only disposable restore drill. Usage: node --import tsx scripts/drills/restore-local.ts [--record file.json] [--skip-r2]\nNo --remote, --env or existing state is accepted. --skip-r2 must fail the asset check. --lose <export-files|archived-takes|project-uploads> leaves one object of that store out of the restore and must fail naming it. --fail-migration applies a migration that fails to an empty disposable target and to the restored target; both must be left as they were, and the half-prepared empty target must be refused by the preflight. --with-faults damages the source first. --interrupt-after-d1 stops after the D1 import, shows the rerun refused, then resumes into a new empty target. --keep-backup <dir> keeps the disposable export, manifest, endpoint intents, target states and journal for a dry run of docs/staging-restore-handoff.md (synthetic data; never commit it).");
     return;
   }
   const names = wranglerNames();
@@ -420,6 +471,7 @@ async function main(args: string[]) {
   let stores: (StoreReport | { store: "d1"; lastConsistentRevision: number | null; revisionBasis: string; recoverySeconds: number | null })[] = [];
   let recoverySeconds: number | null = null;
   let oldPackageUnchanged: boolean | null = null;
+  let failedMigration: { emptyTarget: MigrationAttempt & { preflightRefused: boolean }; restoredTarget: MigrationAttempt } | null = null;
   /** Files for --keep-backup, written before the temporary state is removed. */
   const kept: Record<string, string> = {};
   const intentFor = (e: RestoreEndpoint) => JSON.stringify({
@@ -523,11 +575,19 @@ async function main(args: string[]) {
         if (got !== f.sha256) throw new Error("a published file does not match the publication manifest in the source");
         items.push({ store: "archived-takes", key: `users/${userId}/publications/${publication.publicationId}/files/${f.path}`, url, sha256: got });
       }
+      // The take's thumbnail: one of the user's assets, named by takes.thumbnail_r2_key.
+      const thumbBytes = Buffer.concat([Buffer.from(png), Buffer.from("drill-thumbnail")]);
+      const thumbUpload = await api("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: thumbBytes });
+      if (thumbUpload.status !== 201) throw new Error(`thumbnail upload ${thumbUpload.status}`);
+      const thumbKey = ((await thumbUpload.json()) as { key: string }).key;
+      const thumbSet = await api(`/api/takes/${takeId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thumbnailKey: thumbKey }) });
+      if (thumbSet.status !== 200) throw new Error(`take thumbnail ${thumbSet.status}: ${(await thumbSet.text()).slice(0, 200)}`);
+      items.push({ store: "archived-takes", key: thumbKey, url: `/api/assets/${thumbKey}`, sha256: await served(`/api/assets/${thumbKey}`) });
       seeded = { userId, projectId: project.id, takeId, packageId, publicationDigest: publication.digest, items };
       const count = (store: LosableStore) => items.filter((x) => x.store === store).length;
-      record("Seed stores", "POST /api/projects/:id/files, /api/scenes/:id/takes, /api/scenes/:id/exports (engine, takeId), /api/takes/:id/publication",
-        `project ${redact(project.id)}: ${count("project-uploads")} upload; take ${redact(takeId)}; package ${redact(packageId)} with ${count("export-files")} file(s); publication with ${count("archived-takes")} file(s)`,
-        count("project-uploads") === 1 && count("export-files") > 0 && count("archived-takes") > 0);
+      record("Seed stores", "POST /api/projects/:id/files, /api/scenes/:id/takes, /api/scenes/:id/exports (engine, takeId), /api/takes/:id/publication; POST /api/assets and PATCH /api/takes/:id (thumbnail)",
+        `project ${redact(project.id)}: ${count("project-uploads")} upload; take ${redact(takeId)} with a thumbnail; package ${redact(packageId)} with ${count("export-files")} file(s); publication with ${count("archived-takes") - 1} file(s)`,
+        count("project-uploads") === 1 && count("export-files") > 0 && count("archived-takes") > 1);
       const reopened = (await (await api(`/api/scenes/${scene.id}`)).json()) as { revision: number; title: string };
       expected = { sceneId: scene.id, revision: reopened.revision, title: reopened.title, objectId, asset: key, assetSha: sha(png) };
       record("Seed source", "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops", `scene ${redact(scene.id)} at revision ${reopened.revision}; asset ${redact(key)} (${png.length} bytes)`);
@@ -779,6 +839,52 @@ async function main(args: string[]) {
         : `all ${manifest.length} referenced object(s) restored with matching SHA-256; ${unreferencedReport.restored} of ${unreferencedReport.source} unreferenced object(s) restored`,
       affected.length === 0);
 
+    if (failMigration) {
+      // #473: a migration that fails, on two disposable targets. The real
+      // migrations plus one synthetic migration whose second statement cannot run.
+      const migrationsDir = join(base, "migrations-failing");
+      cpSync(join(root, "migrations"), migrationsDir, { recursive: true });
+      writeFileSync(join(migrationsDir, FAILING_MIGRATION.name), FAILING_MIGRATION.sql);
+      const real = readdirSync(join(root, "migrations")).filter((f) => f.endsWith(".sql")).length;
+      const one = (env: typeof t, sql: string) =>
+        (JSON.parse(env.run(["d1", "execute", names.database, "--json", "--command", sql])) as { results: Record<string, number>[] }[])[0].results[0];
+      const state = (env: typeof t) => one(env,
+        "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%') AS tables, (SELECT COUNT(*) FROM d1_migrations) AS migrations, (SELECT COUNT(*) FROM scenes) AS scenes, (SELECT COALESCE(SUM(revision), 0) FROM scenes) AS revisions");
+      const after = (env: typeof t, exitStatus: number | null, stateAsExpected: boolean): MigrationAttempt => ({
+        exitStatus,
+        recorded: one(env, `SELECT COUNT(*) AS n FROM d1_migrations WHERE name = '${FAILING_MIGRATION.name}'`).n > 0,
+        partialTableLeft: one(env, `SELECT COUNT(*) AS n FROM sqlite_master WHERE name = '${FAILING_MIGRATION.table}'`).n > 0,
+        stateAsExpected,
+      });
+      const say = (a: MigrationAttempt) => `wrangler exit ${a.exitStatus}; recorded as applied: ${a.recorded ? "yes" : "no"}; first statement left behind: ${a.partialTableLeft ? "yes" : "no"}`;
+      const command = `wrangler d1 migrations apply ${names.database} --local (real migrations plus ${FAILING_MIGRATION.name})`;
+
+      // 1. An empty target being prepared: the real migrations apply, the last one fails.
+      // What is left is not an empty target, so the restore preflight must refuse it.
+      const m = environment(base, "migration-target");
+      const mStatus = m.migrate(names.database, migrationsDir);
+      const mState = state(m);
+      const empty = after(m, mStatus, mState.migrations === real && mState.scenes === 0);
+      const mPreflight = preflightFor(endpoint("migration-target", m.state))(targetState(m));
+      const preflightRefused = !mPreflight.ok && mPreflight.findings.some((f) => f.code === "target_not_empty");
+      const emptyProblems = [...failedMigrationProblems(empty), ...(preflightRefused ? [] : ["the restore preflight accepted the half-prepared target"])];
+      record("Failed migration on an empty target", `${command}; restorePreflight on that target`,
+        `${say(empty)}; ${mState.migrations} of ${real} real migration(s) applied; preflight: ${mPreflight.findings.filter((f) => f.level === "error").map((f) => f.code).join(", ") || "passes"}${emptyProblems.length ? `; ${emptyProblems.join("; ")}` : ""}`,
+        emptyProblems.length === 0);
+
+      // 2. The restored target: the failed migration must change nothing. The
+      // reopen checks below then run against this same target.
+      const before = state(t);
+      const tStatus = t.migrate(names.database, migrationsDir);
+      const now = state(t);
+      const restoredAttempt = after(t, tStatus, JSON.stringify(now) === JSON.stringify(before) && before.scenes > 0);
+      const restoredProblems = failedMigrationProblems(restoredAttempt);
+      record("Failed migration on the restored target", command,
+        `${say(restoredAttempt)}; tables ${before.tables} -> ${now.tables}, applied migrations ${before.migrations} -> ${now.migrations}, scenes ${before.scenes} -> ${now.scenes}, revision sum ${before.revisions} -> ${now.revisions}${restoredProblems.length ? `; ${restoredProblems.join("; ")}` : ""}`,
+        restoredProblems.length === 0);
+      failedMigration = { emptyTarget: { ...empty, preflightRefused }, restoredTarget: restoredAttempt };
+    }
+
     const serverB = await t.serve();
     try {
       const api = client(serverB.origin);
@@ -858,7 +964,9 @@ async function main(args: string[]) {
     });
     const repeatRefused = !repeat.ok && repeat.findings.some((f) => f.code === "repeated_run") && repeat.findings.some((f) => f.code === "target_not_empty");
     record("Repeat refused", "restorePreflight on the same, now restored target", repeat.findings.filter((f) => f.level === "error").map((f) => f.code).join(", "), repeatRefused);
-    passed = reopened && reopenedStores && affected.length === 0 && repeatRefused;
+    const migrationOk = !failMigration || (!!failedMigration && failedMigration.emptyTarget.preflightRefused
+      && failedMigrationProblems(failedMigration.emptyTarget).length === 0 && failedMigrationProblems(failedMigration.restoredTarget).length === 0);
+    passed = reopened && reopenedStores && affected.length === 0 && repeatRefused && migrationOk;
   } catch (error) {
     record("Drill aborted", "-", error instanceof Error ? error.message : String(error), false);
   } finally {
@@ -890,6 +998,8 @@ async function main(args: string[]) {
     storesReopened: reopenedStores,
     oldPackageUnchangedAfterEdit: oldPackageUnchanged,
     lostStore: lose ?? null,
+    // Null unless --fail-migration was given.
+    failedMigration,
     affected,
     unreferencedObjects: unreferencedReport,
     steps,
