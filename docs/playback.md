@@ -70,6 +70,21 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
 - **Backgrounded tabs:** a background tab that resumes with one large step gives the same cues and samples as steady frames.
 - **Removed targets:** replay against a take that lost a target is refused, naming the missing target. A similar object is never substituted.
 
+## Review pins (#386 continuation)
+
+`shared/playback/review-pin.ts` adapts a pin `{takeId, cueId, tick}` to the review service's accepted comment contract, without changing that contract:
+- **Request:** `POST /api/review/:token/comments` with `stopId`, retried under one `Idempotency-Key`.
+- **Anchor:** the comment is anchored to the cue's journey stop.
+- **Position:** carried in one readable line, `Playback: take <id> · cue <id> · tick <n> (HH:MM:SS:FF)`.
+- **Reopening:** a comment reopens only in its own take, through `reopenPin`.
+- **Client:** `client/src/components/rehearsal/review-link-boundary.ts` is the panel's `ReviewBoundary` over a comment link.
+
+**Gaps for the review owner** (not changed here):
+1. Cue and tick are text, not columns. Filtering or sorting threads by cue needs structured fields in `commentSchema` and in `review_comments`.
+2. A cue without a stop cannot be pinned. The contract only accepts a stop, or an object plus anchor.
+3. The idempotency rule compares the body text, so a retry must resend the identical reference line. The boundary does.
+4. Nothing mounts the boundary yet. Studio would need the review link's token and author name, and that wiring is the review and shell owners' decision.
+
 ## Q1 shared playback trace (#150)
 
 `shared/playback/q1-trace.ts` runs one hold and release on the Q1 three-room transition. It uses S12's canonical IDs (#424 `q1-three-room/1`): `key-light`, `trk-key-fade` and `cue-hold-b`, at 24 fps, with a 48-frame transition and 48 kHz audio. Take B moves the hold by 1 s.
