@@ -110,6 +110,8 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs
+      # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
+      - run: node --import tsx --test native/cloud/*.test.ts
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       - run: npm run build
