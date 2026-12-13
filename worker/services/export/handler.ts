@@ -3,14 +3,17 @@
  * under users/{userId}/exports/{packageId}/; a final message settles the
  * package. A writer failure is permanent and recorded at once; a storage fault
  * is retried within STORAGE_RETRY first. Failures update export_files and export_packages only, never
- * generation_jobs, and no provider secret or model is used.
+ * generation_jobs, and no provider secret or model is used. An object stored for
+ * a file that ended failed meanwhile is taken back out through a durable
+ * cleanup record (#489, cleanup.ts).
  */
 import type { Env } from "../../env";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
-import { contributor } from "./registry";
+import { contributor, parseTakeSource } from "./registry";
 import { recomputeStage } from "../stage";
 import { exportScene } from "./options";
+import { discardObject } from "./cleanup";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -24,6 +27,7 @@ interface PackageRow {
   snapshot: string;
   status: string;
   cancelled_at?: string | null;
+  take_source?: string | null;
 }
 interface FileRow {
   id: string;
@@ -50,12 +54,25 @@ export async function handleExportMessage(
     .bind(body.packageId)
     .first<PackageRow>();
   if (!pkg) return "done"; // package deleted with its scene
-  if (pkg.cancelled_at) return "done"; // cancelled by its owner (#160): write nothing more
+  if (pkg.cancelled_at) {
+    // Cancelled by its owner (#160): write nothing more. A redelivery still
+    // takes out an object an earlier delivery stored and could not delete, or
+    // stopped before deleting (#489); a file written before the cancel is kept.
+    if (!("final" in body)) {
+      const left = await env.DB.prepare("SELECT * FROM export_files WHERE id = ? AND package_id = ?")
+        .bind(body.fileId, pkg.id)
+        .first<FileRow>();
+      if (left?.status === "failed") await discardObject(env, pkg.id, left, false);
+    }
+    return "done";
+  }
   if ("final" in body) return (await settlePackage(env, pkg.id)) ? "done" : "retry";
 
   const file = await env.DB.prepare("SELECT * FROM export_files WHERE id = ? AND package_id = ?")
     .bind(body.fileId, pkg.id)
     .first<FileRow>();
+  // A failed file keeps no object, whichever delivery stored one (#489).
+  if (file?.status === "failed") await discardObject(env, pkg.id, file, false);
   if (!file || file.status === "succeeded" || file.status === "failed") return "done";
   const [started] = await env.DB.batch([
     // Not once the package is cancelled, even if that happened since the read above.
@@ -84,6 +101,8 @@ export async function handleExportMessage(
       sceneId: pkg.scene_id,
       options,
       scene,
+      // Every file of the package states the take as it was captured (#488).
+      take: parseTakeSource(pkg.take_source),
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);
@@ -131,12 +150,12 @@ export async function handleExportMessage(
         // here would remove that delivery's manifest file.
         const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
           .bind(file.id).first<{ status: string; error: string | null }>();
-        if (current?.status === "failed" && current.error === CANCELLED_FILE && await cancelled(env, pkg.id))
-          await env.BUCKET.delete(file.r2_key);
-        // Recovery gave the file up while this late delivery was writing it:
-        // the package is settled without it, so a failed file keeps no object.
-        else if (current?.status === "failed" && (current.error === LOST_FILE || current.error === UNDISPATCHED_FILE))
-          await env.BUCKET.delete(file.r2_key);
+        // Recovery may also have given the file up while this late delivery
+        // was writing it, or a duplicate delivery may have failed it: the
+        // package is settled without it. Whatever the cause, a failed file
+        // keeps no object. The intent is recorded before the delete, so a
+        // failed delete or a stopped consumer is finished later.
+        if (current?.status === "failed") await discardObject(env, pkg.id, file, true);
         return "done";
       }
     }

@@ -28,6 +28,33 @@ export interface ExportContext {
   options?: Record<string, unknown>;
   /** The scene document being exported (the package snapshot). */
   scene?: Scene;
+  /**
+   * The take the package was created from, captured once at creation (#488).
+   * Undefined for a package stored before the record existed: the take row is
+   * read instead, as it was then.
+   */
+  take?: TakeSource;
+}
+
+/** A take's identity as a package froze it: every file states this, not the live row. */
+export interface TakeSource {
+  id: string;
+  number: number;
+  name: string;
+  revision: number;
+}
+
+/** Read export_packages.take_source; undefined when absent or not a record. */
+export function parseTakeSource(stored: string | null | undefined): TakeSource | undefined {
+  if (!stored) return undefined;
+  try {
+    const t = JSON.parse(stored) as Partial<TakeSource> | null;
+    return t && typeof t.id === "string" && typeof t.number === "number" && typeof t.name === "string" && typeof t.revision === "number"
+      ? { id: t.id, number: t.number, name: t.name, revision: t.revision }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface FileContributor {
