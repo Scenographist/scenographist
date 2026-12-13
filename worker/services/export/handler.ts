@@ -1,7 +1,8 @@
 /**
  * Export case of the queue consumer (#20). One message writes one file to R2
  * under users/{userId}/exports/{packageId}/; a final message settles the
- * package. Failures update export_files and export_packages only, never
+ * package. A writer failure is permanent and recorded at once; a storage fault
+ * is retried within STORAGE_RETRY first. Failures update export_files and export_packages only, never
  * generation_jobs, and no provider secret or model is used.
  */
 import type { Env } from "../../env";
@@ -34,6 +35,12 @@ interface FileRow {
 
 const now = () => new Date().toISOString();
 
+/**
+ * Bound on storing one file (#471): attempts in one delivery, and the pause
+ * before attempt n+1 (delayMs × n). Tests set delayMs to 0.
+ */
+export const STORAGE_RETRY = { attempts: 3, delayMs: 250 };
+
 /** Process one export message. Returns "retry" when the final message is early. */
 export async function handleExportMessage(
   body: ExportMessage,
@@ -60,6 +67,11 @@ export async function handleExportMessage(
     ).bind(now(), pkg.id),
   ]);
   if (!started.meta.changes) return "done";
+  const fail = (cause: string) =>
+    env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
+      .bind(cause, file.id)
+      .run();
+  let bytes: Uint8Array | ArrayBuffer | undefined;
   try {
     const writer = contributor(file.writer);
     if (!writer) throw new Error(`No writer is registered for ${file.path}`);
@@ -75,38 +87,55 @@ export async function handleExportMessage(
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);
-    const bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
-    if (await cancelled(env, pkg.id)) return "done";
-    const stored = await env.BUCKET.put(file.r2_key, bytes, {
-      httpMetadata: { contentType: contentType(file.path) },
-      // Duplicate deliveries and recovery after a lost acknowledgement reuse
-      // the first complete object, including its actual stored length.
-      onlyIf: { etagDoesNotMatch: "*" },
-    });
-    const saved = stored ?? await env.BUCKET.head(file.r2_key);
-    if (!saved) throw new Error(`Stored output disappeared for ${file.path}`);
-    const done = await env.DB.prepare(
-      "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
-    )
-      .bind(saved.size, file.id)
-      .run();
-    // Cancelled while the object was being stored: take it back out.
-    if (!done.meta.changes) {
-      // Losing to another successful delivery is not cancellation: deleting
-      // here would remove that delivery's manifest file.
-      const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
-        .bind(file.id).first<{ status: string; error: string | null }>();
-      if (current?.status === "failed" && current.error === CANCELLED_FILE && await cancelled(env, pkg.id))
-        await env.BUCKET.delete(file.r2_key);
-      return "done";
-    }
+    bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
   } catch (error) {
     // Writers are deterministic, so a failure is recorded at once, not retried.
     const message = error instanceof Error ? error.message : "The writer failed";
     console.error(`Export ${pkg.id} failed writing ${file.path}:`, error);
-    await env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
-      .bind(`Could not write ${file.path}: ${message}`, file.id)
-      .run();
+    await fail(`Could not write ${file.path}: ${message}`);
+  }
+  if (bytes !== undefined) {
+    if (await cancelled(env, pkg.id)) return "done";
+    let saved: { size: number } | null = null, fault: unknown;
+    // A storage fault is temporary until it has outlasted the bound (#471).
+    for (let attempt = 1; attempt <= STORAGE_RETRY.attempts && !saved; attempt++) {
+      if (attempt > 1 && STORAGE_RETRY.delayMs)
+        await new Promise((resolve) => setTimeout(resolve, STORAGE_RETRY.delayMs * (attempt - 1)));
+      try {
+        const stored = await env.BUCKET.put(file.r2_key, bytes, {
+          httpMetadata: { contentType: contentType(file.path) },
+          // Duplicate deliveries, recovery after a lost acknowledgement and a
+          // retry after a put whose answer was lost all reuse the first
+          // complete object, including its actual stored length.
+          onlyIf: { etagDoesNotMatch: "*" },
+        });
+        saved = stored ?? await env.BUCKET.head(file.r2_key);
+        if (!saved) fault = new Error("the stored output disappeared");
+      } catch (error) {
+        fault = error;
+        console.error(`Export ${pkg.id} storage attempt ${attempt} of ${STORAGE_RETRY.attempts} failed for ${file.path}:`, error);
+      }
+    }
+    if (!saved) {
+      const message = fault instanceof Error ? fault.message : "unknown storage error";
+      await fail(`Could not store ${file.path}: storage was unavailable after ${STORAGE_RETRY.attempts} attempts (${message})`);
+    } else {
+      const done = await env.DB.prepare(
+        "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
+      )
+        .bind(saved.size, file.id)
+        .run();
+      // Cancelled while the object was being stored: take it back out.
+      if (!done.meta.changes) {
+        // Losing to another successful delivery is not cancellation: deleting
+        // here would remove that delivery's manifest file.
+        const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
+          .bind(file.id).first<{ status: string; error: string | null }>();
+        if (current?.status === "failed" && current.error === CANCELLED_FILE && await cancelled(env, pkg.id))
+          await env.BUCKET.delete(file.r2_key);
+        return "done";
+      }
+    }
   }
   await settlePackage(env, pkg.id);
   return "done";
