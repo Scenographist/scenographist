@@ -62,3 +62,10 @@ These are local stand-ins. None of these protocols is forked here.
 **Prerequisites:** the approved model, provenance, capacity, quote and release path listed above, plus #387 (S1) merged.
 
 Every check here runs on synthetic numeric arrays. **None of it is acceptance.**
+
+## Release rehearsal (12 December)
+
+`client/src/test/sound-effects/rehearsal.test.ts` chains the landed helpers end to end with local fakes: availability, quote, confirm, a lost job receipt, one job, validation, completion and selection. Fixture results, not acceptance.
+- **Quotes:** `prepareEffect` now blocks, with nothing submitted, when the quote port throws, returns nothing, or returns a quote without a quote ID or catalogue version. Such a quote could not be settled.
+- **Selection:** `selectableEffect` lets a generated effect into the project's choosable assets only after it has passed every check and S05 has released it with the same digest. Negative controls are never selectable: a clipped buffer, a digest mismatch, an unreleased file, or a release that names other bytes.
+- **Gate:** real nonmusical generation stays behind the approved prerequisites listed by `missingEvidence`.
