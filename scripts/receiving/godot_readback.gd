@@ -29,6 +29,8 @@ func _read(path: String) -> Dictionary:
 		if n.has_meta("extras"):
 			row["extras"] = n.get_meta("extras")
 		if n is MeshInstance3D and n.mesh != null:
+			row["visible"] = _shown(n, scene)
+			row["lods"] = n.mesh.surface_get_lod_count(0) if n.mesh is ArrayMesh and n.mesh.get_surface_count() > 0 and n.mesh.has_method("surface_get_lod_count") else -1
 			if not meshes.has(n.mesh):
 				meshes.append(n.mesh)
 			row["mesh"] = meshes.find(n.mesh)
@@ -69,3 +71,13 @@ func _to_scene(n: Node, scene: Node) -> Transform3D:
 		t = (at as Node3D).transform * t
 		at = at.get_parent()
 	return t
+
+func _shown(n: Node, scene: Node) -> bool:
+	var at := n
+	while at != null and at is Node3D:
+		if not (at as Node3D).visible:
+			return false
+		if at == scene:
+			break
+		at = at.get_parent()
+	return true

@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { rendererInfo } from './renderer-info';
+import { checkedScene } from './scene-read';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 let group = 0;
@@ -24,9 +25,91 @@ async function fixture(context: BrowserContext, saved = true) {
     const take = await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Site visit take' } });
     expect(take.status()).toBe(201);takeId = (await take.json()).id;
   }
-  const read = async () => await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
+  const read = async () => checkedScene(await api.get(`/api/scenes/${scene.id}`), scene.id);
   return { scene: await read(), read, takeId };
 }
+
+// #459: four injected responses for the read helper. No browser, no server:
+// the three refusals fail in the helper, each at its own check, and the altered
+// scene passes the helper and fails at the same comparison the cases use.
+test('the scene read helper names a 401, a 429 and a wrong scene, and leaves an altered scene to the comparison', async () => {
+  const object = { id: 'Screen', name: 'Screen', position: { x: 3, y: 1, z: 0 } };
+  const baseline = { id: 'scene-synthetic', revision: 4, objects: [object] };
+  const secret = 'SYNTHETIC-CREDENTIAL', marker = 'SYNTHETIC-BODY-MARKER';
+  const injected = (status: number, body: unknown, contentType = 'application/json; charset=utf-8') => ({
+    status: () => status,
+    headers: () => ({ 'content-type': contentType, 'set-cookie': `session=${secret}` }),
+    json: async () => { if (typeof body === 'string') throw new SyntaxError(`Unexpected token in ${body}`); return body; },
+  });
+  const failure = async (response: ReturnType<typeof injected>) => {
+    const error = await checkedScene(response, baseline.id).then(() => null, (e: Error) => e);
+    expect(error, 'the injected response must be refused by the helper').not.toBeNull();
+    expect(error!.message.toLowerCase()).not.toContain(secret.toLowerCase());
+    expect(error!.message).not.toContain(marker);
+    expect(error!.stack ?? '').not.toContain(marker);
+    return error!.message;
+  };
+  expect(await failure(injected(401, { error: marker }))).toBe('scene read failed: unauthorized (HTTP 401)');
+  expect(await failure(injected(429, { error: marker }))).toBe('scene read failed: rate limited (HTTP 429)');
+  expect(await failure(injected(200, { ...baseline, id: `other-${marker}` }))).toBe('scene read failed: wrong scene (the response is for a different scene id)');
+  // The neighbouring categories, so that none of them can pass as another.
+  expect(await failure(injected(503, { error: marker }))).toBe('scene read failed: unexpected status (HTTP 503)');
+  expect(await failure(injected(200, `<html>${marker}</html>`, 'text/html; charset=utf-8'))).toBe('scene read failed: not JSON (an HTML response)');
+  // The content type is a header value too: it is classified, never echoed.
+  expect(await failure(injected(200, marker, `text/${secret.toLowerCase()}`))).toBe('scene read failed: not JSON (another content type)');
+  expect(await failure(injected(200, marker, ''))).toBe('scene read failed: not JSON (no content type)');
+  expect(await failure(injected(200, marker))).toBe('scene read failed: undecodable JSON');
+  expect(await failure(injected(200, [marker]))).toBe('scene read failed: not a scene (the response is not an object)');
+  expect(await failure(injected(200, { id: baseline.id, error: marker }))).toBe('scene read failed: objects missing (objects is undefined, not an array)');
+  expect(await failure(injected(200, { id: baseline.id, objects: { [marker]: 1 } }))).toBe('scene read failed: objects missing (objects is object, not an array)');
+
+  // A valid response reaches the comparison and passes it.
+  expect((await checkedScene(injected(200, structuredClone(baseline)), baseline.id)).objects).toEqual(baseline.objects);
+  // A valid but altered scene is not the helper's business: the comparison fails.
+  const altered = await checkedScene(injected(200, { ...baseline, objects: [{ ...object, position: { ...object.position, x: 5 } }] }), baseline.id);
+  let compared = '';
+  try { expect(altered.objects).toEqual(baseline.objects); } catch (error) { compared = (error as Error).message; }
+  expect(compared).toContain('toEqual');
+  expect(compared).not.toContain('scene read failed');
+});
+
+// #459: the cases only benefit if `fixture().read` goes through the helper.
+// The real fixture runs against the local server; afterwards its scene reads
+// are answered with an injected refusal, which `read` must report by category.
+test('the fixture read refuses an injected 401 instead of returning it as a scene', async ({ browser }) => {
+  const context = await browser.newContext();
+  const marker = 'SYNTHETIC-BODY-MARKER';
+  let refuse = false, intercepted = 0;
+  const request = new Proxy(context.request, {
+    get(target, property) {
+      const value = Reflect.get(target, property) as unknown;
+      if (property === 'get') return async (url: string, ...rest: unknown[]) => {
+        const real = await target.get(url, ...rest as []);
+        if (!refuse || !/^\/api\/scenes\/[^/]+$/.test(url)) return real;
+        intercepted += 1;
+        return { status: () => 401, headers: () => ({ 'content-type': 'application/json' }), json: async () => ({ error: marker }) };
+      };
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const wrapped = new Proxy(context, {
+    get(target, property) {
+      if (property === 'request') return request;
+      const value = Reflect.get(target, property) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const { scene, read } = await fixture(wrapped, false);
+  // A valid response still reaches the comparison the cases make.
+  expect((await read()).objects).toEqual(scene.objects);
+  refuse = true;
+  const error = await read().then(() => null, (e: Error) => e);
+  expect(intercepted).toBe(1);
+  expect(error, 'read() must not hand a refused response to the comparison').not.toBeNull();
+  expect(error!.message).toBe('scene read failed: unauthorized (HTTP 401)');
+  expect(error!.message).not.toContain(marker);
+  await context.close();
+});
 const key = async (control: Locator) => { await control.focus();await control.press('Enter'); };
 const actions = (page: Page) => page.getByRole('navigation', { name: 'Field actions' });
 const action = (page: Page, name: string) => actions(page).getByRole('button', { name: new RegExp(`^${name}`) });
@@ -385,13 +468,23 @@ test('a sheet keeps the scene inert, scopes an abandoned draft to its object, an
 
 test('Back closes an open field sheet and stays in Studio; after any other close one Back leaves, and exits are not undone', async ({ browser }) => {
   test.setTimeout(150_000);
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
-  try {
-    const page = await context.newPage();const f = await fixture(context);
-    const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
-    const studio = `/studio/${f.scene.id}?field=1`;
-    const fresh = async () => { await page.goto(`/projects/${project}`);await page.goto(studio);await expect(page.getByTestId('studio-field-mode')).toBeVisible(); };
-    const path = () => { const u = new URL(page.url());return u.pathname + u.search; };
+  // The four parts below are independent. Each fresh() (project page, then Studio)
+  // spends about ten RL_DEFAULT requests; one fixture owner for all seven reached
+  // 76 in 9 s locally and was refused (429) in CI, so each part gets its own
+  // context and fixture owner (its own budget), never a raised limit.
+  const part = async (run: (s: { page: Page, f: Awaited<ReturnType<typeof fixture>>, project: string, studio: string, fresh: () => Promise<void>, path: () => string }) => Promise<void>) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    try {
+      const page = await context.newPage();const f = await fixture(context);
+      const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
+      const studio = `/studio/${f.scene.id}?field=1`;
+      const fresh = async () => { await page.goto(`/projects/${project}`);await page.goto(studio);await expect(page.getByTestId('studio-field-mode')).toBeVisible(); };
+      const path = () => { const u = new URL(page.url());return u.pathname + u.search; };
+      await run({ page, f, project, studio, fresh, path });
+      expect((await f.read()).objects).toEqual(f.scene.objects);
+    } finally { await context.close(); }
+  };
+  await part(async ({ page, studio, fresh, path }) => {
     await fresh();
     await action(page, 'Select').tap();await page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }).tap();
     await expect(page.getByTestId('field-selection')).toContainText('Screen');
@@ -403,7 +496,9 @@ test('Back closes an open field sheet and stays in Studio; after any other close
       await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByTestId('field-selection')).toContainText('Screen');
       await expect(action(page, name)).toBeFocused();
     }
-    // Closed by Close, Escape or a choice, the entry is gone: one Back leaves Studio.
+  });
+  // Closed by Close, Escape or a choice, the entry is gone: one Back leaves Studio.
+  await part(async ({ page, project, studio, fresh, path }) => {
     for (const how of ['close', 'escape', 'choice'] as const) {
       await fresh();
       if (how === 'choice') { await action(page, 'Select').tap();await page.getByRole('dialog').getByRole('button', { name: 'Plinth', exact: true }).tap(); }
@@ -412,8 +507,10 @@ test('Back closes an open field sheet and stays in Studio; after any other close
       await expect(page.getByRole('dialog')).toHaveCount(0);await expect.poll(path).toBe(studio);
       await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
     }
-    // Leaving field mode with a sheet open (Shift+B, the sheet's Full Studio) is not undone by
-    // the sheet's entry, and the next Back leaves Studio rather than returning to field mode.
+  });
+  // Leaving field mode with a sheet open (Shift+B, the sheet's Full Studio) is not undone by
+  // the sheet's entry, and the next Back leaves Studio rather than returning to field mode.
+  await part(async ({ page, f, project, fresh, path }) => {
     for (const how of ['shortcut', 'button'] as const) {
       await fresh();await action(page, 'More').tap();const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
       if (how === 'shortcut') { await more.getByRole('button', { name: /^Takes/ }).focus();await page.keyboard.press('Shift+B'); }
@@ -423,11 +520,12 @@ test('Back closes an open field sheet and stays in Studio; after any other close
       await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
       await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
     }
-    // A handoff (Takes) waits for the entry to go, then opens its own dialog in Studio.
+  });
+  // A handoff (Takes) waits for the entry to go, then opens its own dialog in Studio.
+  await part(async ({ page, studio, fresh, path }) => {
     await fresh();await action(page, 'More').tap();await page.getByRole('dialog', { name: 'More tools' }).getByRole('button', { name: /^Takes/ }).tap();
     await expect(page.getByRole('dialog', { name: 'Takes', exact: true })).toBeVisible();expect(path()).toBe(studio);
-    expect((await f.read()).objects).toEqual(f.scene.objects);
-  } finally { await context.close(); }
+  });
 });
 
 test('short portrait keeps the bottom bar, selection names its generation state, and Share keeps focus and its input in view', async ({ browser }) => {
@@ -486,4 +584,36 @@ test('a stale sheet entry reached by Forward or left by a reload is skipped, so 
     await page.reload();await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
   } finally { await context.close(); }
+});
+
+// Session 09 (#156 release check): the Share overlay in landscape against short portrait.
+// Same controls by name in both; every control stays inside the viewport when focused by keyboard.
+test('Share for review offers the same controls in 844×390 landscape as in 390×460 portrait, each in view when focused', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const seen: Record<string, string[]> = {};
+  for (const [width, height] of [[390, 460], [844, 390]] as const) {
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    try {
+      const page = await context.newPage();const f = await fixture(context);
+      await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
+      await key(action(page, 'Select'));await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
+      await key(action(page, 'Comment'));
+      const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
+      const box = (await sheet.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(-1);expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      const controls = sheet.locator('button:visible, input:visible, select:visible, textarea:visible, [role="combobox"]:visible');
+      const names: string[] = [];
+      for (let i = 0; i < await controls.count(); i++) {
+        const c = controls.nth(i);
+        names.push(`${await c.evaluate(el => el.tagName.toLowerCase())}:${(await c.getAttribute('aria-label')) ?? (await c.textContent())?.trim() ?? ''}`);
+        await c.focus();
+        await expect.poll(async () => { const b = await c.boundingBox();return !!b && b.y >= 0 && b.y + b.height <= height + 1 && b.x >= -1 && b.x + b.width <= width + 1; }, { message: `${names[i]} in view at ${width}×${height}` }).toBe(true);
+      }
+      seen[`${width}x${height}`] = names;
+      await close(page);await expect(action(page, 'Comment')).toBeFocused();
+      expect((await f.read()).objects).toEqual(f.scene.objects);
+    } finally { await context.close(); }
+  }
+  expect(seen['844x390'].length).toBeGreaterThan(2);
+  expect(seen['844x390']).toEqual(seen['390x460']);
 });

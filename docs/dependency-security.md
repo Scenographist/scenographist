@@ -50,6 +50,8 @@ current Cloudflare type package; all three existing TypeScript targets pass.
 
 Reproduce the full check with `npm audit --json` after `npm ci`. CI checks all
 dependency classes with `npm audit --audit-level=low`; no finding is excluded.
+The step summary reports registry availability and findings separately, and
+pull requests get an advisory dependency review (docs/ci.md).
 The clean registry report does not replace runtime tests or establish the safety
 of arbitrary images, geometry or third-party inputs. The complete Worker/client,
 TypeScript, security smoke, production build and Chromium suites validate the

@@ -19,7 +19,9 @@ export function Toaster() {
             <div className="grid gap-1">
               {title && <ToastTitle>{title}</ToastTitle>}
               {description && (
-                <ToastDescription>{description}</ToastDescription>
+                // The marker lets tests target the visible text; Radix's
+                // live-region copy of it carries no marker (#458).
+                <ToastDescription data-testid="toast-description">{description}</ToastDescription>
               )}
             </div>
             {action}

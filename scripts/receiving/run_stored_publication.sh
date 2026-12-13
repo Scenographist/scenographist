@@ -5,6 +5,9 @@
 #      GET /api/exports/:id and GET /api/exports/:id/archive.
 #   2. stored_drop.py checks each ZIP against its package's file list and unpacks it.
 #      Negative control: take a's list against take b's ZIP must disagree.
+#      It first refuses duplicate paths (#490), then joins every id (#491).
+#      test_stored_drop.py then alters copies of this run's drop; each must be refused
+#      for its named reason.
 #   3. publication-fixture.ts --stored seals each take from the retrieved bytes.
 #   4. check_publication.py reads the GLB (pygltflib, Z up, --self-test). With --blender,
 #      Blender (bpy 5.3.1, the #148 receiver, default glTF options) imports the same
@@ -27,6 +30,7 @@ mkdir -p "$out"
 (cd "$root" && npx vitest run --config vitest.receiver.config.ts -u)
 cp "$root/worker/receiver/.out/stored-drop.json" "$out/stored-drop.json"
 python "$here/stored_drop.py" "$out/stored-drop.json" "$out"
+STORED_DROP="$out/stored-drop.json" python "$here/test_stored_drop.py"
 check() { python "$here/check_publication.py" "$@"; }
 for key in a b; do
   rm -rf "$out/$key/drop"

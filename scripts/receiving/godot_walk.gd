@@ -14,6 +14,14 @@ const WALKS := [
 	{"name": "solid-wall", "start": Vector3(1.5, 0.05, 0), "dir": Vector3(1, 0, 0), "distance": 3.0},
 	{"name": "gap", "start": Vector3(-1.5, 0.05, 0), "dir": Vector3(-1, 0, 0), "distance": 3.0},
 	{"name": "hosted-door", "start": Vector3(0, 0.05, -2.5), "dir": Vector3(0, 0, -1), "distance": 3.0},
+	# The same door from the other side: that wall face is z = -4.1.
+	{"name": "hosted-door-back", "start": Vector3(0, 0.05, -5.5), "dir": Vector3(0, 0, 1), "distance": 3.0},
+	# The gap at x = -3 is z -0.5 … 0.5. Capsule centred at z 0.7 spans 0.4 … 1.0:
+	# 0.1 m into the right jamb. Centred at z 0.15 it spans -0.15 … 0.45: 0.05 m clear.
+	{"name": "jamb", "start": Vector3(-1.5, 0.05, 0.7), "dir": Vector3(-1, 0, 0), "distance": 3.0},
+	{"name": "jamb-clear", "start": Vector3(-1.5, 0.05, 0.15), "dir": Vector3(-1, 0, 0), "distance": 3.0},
+	# Dropped from 1 m above the floor top (y 0); no horizontal movement.
+	{"name": "drop", "start": Vector3(4, 1.0, 3), "dir": Vector3(0, 0, 0), "distance": 0.0},
 ]
 
 var _out := {}
@@ -21,6 +29,7 @@ var _walk := -1
 var _frame := 0
 var _body: CharacterBody3D
 var _min_y := INF
+var _max_y := -INF
 var _level: Node
 
 func _initialize() -> void:
@@ -47,6 +56,7 @@ func _next() -> void:
 	_walk += 1
 	_frame = 0
 	_min_y = INF
+	_max_y = -INF
 	if _walk < WALKS.size():
 		_body.global_position = WALKS[_walk]["start"]
 		_body.velocity = Vector3.ZERO
@@ -60,6 +70,7 @@ func _physics_process(delta: float) -> bool:
 	var w: Dictionary = WALKS[_walk]
 	var covered: float = (_body.global_position - w["start"]).dot(w["dir"])
 	var v: Vector3 = w["dir"] * SPEED if covered < w["distance"] else Vector3.ZERO
+	_max_y = max(_max_y, _body.global_position.y)
 	v.y = _body.velocity.y - 9.8 * delta
 	_body.velocity = v
 	_body.move_and_slide()
@@ -68,6 +79,6 @@ func _physics_process(delta: float) -> bool:
 	if _frame >= FRAMES:
 		var p := _body.global_position
 		_out["walks"].append({"name": w["name"], "start": [w["start"].x, w["start"].y, w["start"].z],
-			"distance": w["distance"], "end": [p.x, p.y, p.z], "minY": _min_y, "onFloor": _body.is_on_floor()})
+			"distance": w["distance"], "end": [p.x, p.y, p.z], "minY": _min_y, "maxY": _max_y, "onFloor": _body.is_on_floor()})
 		_next()
 	return false

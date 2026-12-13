@@ -35,7 +35,9 @@ const box = (id: string, over: Partial<SceneObject>): SceneObject => ({
  * 1.8 m capsule should: climb the ramp (0.6 m over 3 m along +Z, 11.3°) onto
  * the landing; stop at the solid wall at x = 2.9; walk through the 1 m gap in
  * the wall at x = −3 (head height 2.1 m); stop at the single wall at z = −4
- * that hosts a door opening, because openings do not cut colliders.
+ * that hosts a door opening, because openings do not cut colliders, from either
+ * side; stop at the gap's jamb when its path overlaps the jamb by 0.1 m, and pass
+ * when it clears the jamb by 0.05 m; and, dropped from 1 m, settle on the floor.
  */
 export const walkScene: Scene = {
   id: "godot-walk", projectId: "godot-walk", title: "Godot walkthrough", discipline: "architecture",
@@ -50,6 +52,12 @@ export const walkScene: Scene = {
     box("gap-head", { name: "Gap header", size: { width: 0.2, depth: 1, height: 0.9 }, position: { x: -3, y: 2.55, z: 0 } }),
     box("door-wall", { name: "Door wall", size: { width: 4, depth: 0.2, height: 3 }, position: { x: 0, y: 1.5, z: -4 } }),
     box("door", { name: "Door", kind: "opening", parentId: "door-wall", params: { type: "door" }, size: { width: 1, depth: 0.2, height: 2.1 }, position: { x: 0, y: 1.05, z: -4 } }),
+    // Edge cases, all off the walk paths except where a walk names them:
+    // the post again, turned 45° (a second instance of the same glTF mesh under
+    // another rotation); a beam with three different sizes, turned 20° (non-uniform
+    // node scale under rotation); a 1 m-high slab the drop walk lands beside.
+    box("post-turned", { name: "Post", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: 0 }, rotation: { x: 0, y: 45, z: 0 } }),
+    box("beam", { name: "Beam", kind: "column", size: { width: 2.5, depth: 0.4, height: 0.25 }, position: { x: -4.5, y: 0.125, z: 4 }, rotation: { x: 0, y: 20, z: 0 } }),
     // Two IDs that sanitize alike; both sit outside the walk paths.
     box("post-a", { name: "Post", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: 5 } }),
     box("post_a", { name: "Post", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: -5 } }),
