@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
+import { PublishTake } from "./publish-take";
 
 const THUMB = { width: 320, height: 200 };
 const assetUrl = (key: string) =>
@@ -407,7 +408,8 @@ export function TakesPanel({
     [renameError, setRenameError] = useState(""),
     [failure, setFailure] = useState<{ request: TakeRequest; reason: string } | null>(null),
     [link, setLink] = useState<{ take: Take; url: string; copied: boolean } | null>(null),
-    [rendering, setRendering] = useState<string | null>(null);
+    [rendering, setRendering] = useState<string | null>(null),
+    [publishing, setPublishing] = useState<string | null>(null);
   useEffect(() => {
     if (open && initialTakeId) setFocus(initialTakeId);
   }, [initialTakeId, open]);
@@ -728,6 +730,15 @@ export function TakesPanel({
                         <Button size="sm" variant="ghost" onClick={() => void copyLink(take)}>
                           Copy link <kbd className="ml-1 text-muted-foreground">L</kbd>
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending}
+                          aria-expanded={publishing === take.id}
+                          onClick={() => setPublishing(publishing === take.id ? null : take.id)}
+                        >
+                          Publish…
+                        </Button>
                       </div>
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
@@ -735,6 +746,7 @@ export function TakesPanel({
                           {approveWhy && <span id={`approve-why-${take.id}`}>Approve is off · {approveWhy}.</span>}
                         </p>
                       )}
+                      {publishing === take.id && <PublishTake take={take} onClose={() => setPublishing(null)} />}
                     </div>
                   </li>
                 );

@@ -5,7 +5,8 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { smoke } from "./smoke";
+import { SmokeError, browserHydration, smoke } from "./smoke";
+import { readBuildManifest } from "./build-manifest";
 import { prepareLocal } from "./local";
 const temporary = mkdtempSync(
   join(tmpdir(), "scenographist-deployment-smoke-"),
@@ -131,13 +132,25 @@ try {
     await new Promise((done) => setTimeout(done, 250));
   }
   if (!ready) throw new Error();
-  await smoke(`http://127.0.0.1:${port}`, "development");
+  stage = "release";
+  // The build this Worker serves: `npm run build` wrote it next to the shell.
+  const build = readBuildManifest(join(process.cwd(), "dist/public/build.json"));
+  // A browser is used only when asked for (SCENOGRAPHIST_SMOKE_HYDRATE=1 and Chromium for Playwright installed).
+  const hydrate = process.env.SCENOGRAPHIST_SMOKE_HYDRATE === "1";
+  const result = await smoke(`http://127.0.0.1:${port}`, "development", fetch, {
+    build,
+    hydrate: hydrate ? browserHydration : null,
+  });
   console.log(
-    "Local compiled Worker smoke passed against restored local D1: health environment, anonymous API denial and SPA. AI/remote credentials/bindings were excluded.",
+    `Local compiled Worker smoke passed against restored local D1: health environment, anonymous API denial, application shell, build id ${build.buildId}, entry script SHA-256 and deep-link shell. ${
+      result.hydration === "passed"
+        ? "A browser opened the deep link and the application mounted."
+        : "Hydration was NOT run: no browser executed the entry script (set SCENOGRAPHIST_SMOKE_HYDRATE=1 with Chromium installed)."
+    } AI/remote credentials/bindings were excluded.`,
   );
-} catch {
+} catch (error) {
   console.error(
-    `ERROR LOCAL_SMOKE: Local stage ${stage} failed; raw process details are suppressed.`,
+    `ERROR LOCAL_SMOKE: Local stage ${stage} failed${error instanceof SmokeError ? ` (${error.code}: ${error.message})` : ""}; raw process details are suppressed.`,
   );
   process.exitCode = 1;
 } finally {
