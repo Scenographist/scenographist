@@ -88,8 +88,13 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
     flags are on the command line, so `vite.config.ts` and `dist/public` are
     unchanged (the build with the manifest was byte-identical apart from
     `.vite/manifest.json` at `c629d6e`) and the same command measures the base.
-  - Base: the pull request's base commit, or the previous commit on a push,
-    built the same way in a temporary worktree. With the same
+  - Base: on a pull request, the first parent of the checked-out merge
+    commit (the base branch tip this run was merged into; the event's
+    `pull_request.base.sha` can be older, and what landed on the base branch
+    since would then be counted as the pull request's change). On a push, or
+    when the head is not a two-parent merge, `BASE_SHA` (the event's base or
+    previous commit). The base is fetched if absent and built the same way in
+    a temporary worktree. With the same
     `package-lock.json` the installed `node_modules` is hard-linked, otherwise
     `npm ci` runs there. If the base cannot be built the summary says
     **No comparison** and lists this build's sizes.
@@ -104,14 +109,23 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
       "all client files" only.
   - A row is flagged only when it grew by more than both 8 KiB and 2%.
   - It never fails the gate: the script exits 0 on every path, the step has
-    `continue-on-error: true` and a 6-minute bound, and the script stops
-    building after 5 minutes. Rollback: remove the step.
+    `continue-on-error: true` and a 3-minute bound, and the script stops
+    building after 2 minutes. `continue-on-error` does not cover the job's own
+    15-minute bound: with the slowest sampled `validate` run (7.37 min) the
+    step leaves at least 4.6 min. Rollback: remove the step.
   - `scripts/ci/build-size.test.mjs` runs in `workflow-lint` with synthetic
-    manifests and the manifest shape of `c629d6e`.
+    manifests and the manifest shape of `c629d6e`. It also runs the `ci`
+    subcommand end to end in a synthetic git repository with stand-ins for
+    vite, wrangler and npm (merge commit with a stale event base, push, no
+    base, another lockfile, failed dry run, spent budget, shallow clone), and
+    checks the step's `env` and bounds in `ci.yml`.
+  - Not yet observed on GitHub: the step has only run locally and in that
+    synthetic repository. Check the first pull-request run's summary (base
+    commit shown, time taken).
   - Measured at `c629d6e` (local, Node 22): Studio startup 2,987,072 raw /
     922,144 gzip; Review startup 2,141,858 / 609,445; landing startup
     1,101,734 / 324,482; Worker 2,868,838 / 652,192. Both builds and the
-    comparison took 24 s.
+    comparison took 24 s (36 s in a later local run).
 - Bounds, set from the latest 21 completed CI runs (2026-12-10). Max is the
   longest observed duration:
 

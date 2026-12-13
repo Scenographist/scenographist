@@ -94,8 +94,9 @@ jobs:
       # Advisory build-size report (#497): job summary only, never fails the job.
       - run: node scripts/ci/build-size.mjs ci
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 3
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
       - uses: actions/upload-artifact@v4
         if: always()

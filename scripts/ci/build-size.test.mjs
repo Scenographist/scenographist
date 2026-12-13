@@ -3,13 +3,13 @@
 // Run with `node --test scripts/ci/*.test.mjs` (no npm install needed).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROUTES, SCHEMA, THRESHOLDS, analyze, compare, exceeds, measure, metrics, summarize } from './build-size.mjs';
+import { BUDGET_MS, ROUTES, budgetMs, SCHEMA, THRESHOLDS, analyze, baseCommit, compare, exceeds, measure, metrics, summarize } from './build-size.mjs';
 
 // ---- baseline: `vite build --manifest` at c629d6e ---------------------------
 
@@ -566,4 +566,448 @@ test('ci.yml: one advisory step in validate, after the build, that cannot fail t
   const build = lines.findIndex((l, i) => i > jobStart && l === '      - run: npm run build');
   assert.ok(build > jobStart && build < at);
   assert.ok(!/^ {2}build-size:/m.test(text));
+});
+
+/** The step's keys and its env entries, read from the ci.yml text. */
+function buildSizeStep(text) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.includes('scripts/ci/build-size.mjs'));
+  const keys = {};
+  const env = {};
+  for (let i = at + 1; i < lines.length && /^ {8,}\S/.test(lines[i]); i += 1) {
+    const m = /^( {8}| {10})([A-Za-z_-]+):\s*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    if (m[1].length === 8) keys[m[2]] = m[3];
+    else if ('env' in keys) env[m[2]] = m[3];
+  }
+  const jobStart = lines.findLastIndex((l, i) => i < at && /^ {2}[A-Za-z0-9_-]+:\s*$/.test(l));
+  const jobTimeout = lines.slice(jobStart, at).find((l) => /^ {4}timeout-minutes:/.test(l));
+  return { keys, env, jobTimeout: Number(jobTimeout?.split(':')[1]) };
+}
+
+/** Why the step would not compare with the right base or could use up the job's time; [] when sound. */
+function stepProblems(text) {
+  const { keys, env, jobTimeout } = buildSizeStep(text);
+  const problems = [];
+  if (env.BASE_SHA === undefined) problems.push('no BASE_SHA');
+  else if (env.BASE_SHA !== '${{ github.event.pull_request.base.sha || github.event.before }}') problems.push('BASE_SHA is not the base commit');
+  if (env.EVENT_NAME === undefined) problems.push('no EVENT_NAME');
+  else if (env.EVENT_NAME !== '${{ github.event_name }}') problems.push('EVENT_NAME is not the event name');
+  const minutes = Number(keys['timeout-minutes']);
+  if (!(minutes <= 3)) problems.push('step bound above 3 minutes');
+  else if (minutes * 60_000 - BUDGET_MS < 60_000) problems.push('step bound less than a minute above the script budget');
+  if (jobTimeout !== 15) problems.push('validate is not bounded at 15 minutes');
+  return problems;
+}
+
+test('ci.yml: the step names the base commit and the event, and leaves the job its time', () => {
+  const text = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.deepEqual(stepProblems(text), []);
+  // docs/ci.md: validate's slowest sampled run was 7.37 min of 15. The step may
+  // add 3, the script stops building after 2.
+  assert.equal(BUDGET_MS, 120_000);
+  assert.equal(budgetMs({}), 120_000);
+  for (const bad of ['', 'soon', '-1', 'Infinity', 'NaN']) assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: bad }), 120_000, bad);
+  assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: '0' }), 0);
+  assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: '45000' }), 45000);
+  assert.ok(7.37 + Number(buildSizeStep(text).keys['timeout-minutes']) <= 15 - 4);
+
+  // Mutations of the workflow text, each rejected for its own reason.
+  const envBlock = /        env:\n          EVENT_NAME: .*\n          BASE_SHA: .*\n/;
+  assert.match(text, envBlock);
+  const mutations = [
+    ['no BASE_SHA+no EVENT_NAME', text.replace(envBlock, '')],
+    ['no BASE_SHA', text.replace(/\n          BASE_SHA: .*\n/, '\n')],
+    ['BASE_SHA is not the base commit', text.replace(/(\n          BASE_SHA: ).*\n/, '$1${{ github.sha }}\n')],
+    ['BASE_SHA is not the base commit', text.replace(/(\n          BASE_SHA: ).*\n/, '$1${{ github.event.pull_request.head.sha }}\n')],
+    ['no EVENT_NAME', text.replace(/\n          EVENT_NAME: .*\n/, '\n')],
+    ['EVENT_NAME is not the event name', text.replace(/(\n          EVENT_NAME: ).*\n/, '$1push\n')],
+    ['step bound above 3 minutes', text.replace(/(build-size\.mjs ci\n(?:.*\n)?        timeout-minutes: )\d+/, '$16')],
+    ['step bound above 3 minutes', text.replace(/(build-size\.mjs ci\n(?:.*\n)?)        timeout-minutes: \d+\n/, '$1')],
+    ['step bound less than a minute above the script budget', text.replace(/(build-size\.mjs ci\n(?:.*\n)?        timeout-minutes: )\d+/, '$12')],
+  ];
+  for (const [reason, mutated] of mutations) {
+    assert.notEqual(mutated, text, reason);
+    assert.deepEqual(stepProblems(mutated), reason.split('+'));
+  }
+  assert.equal(mutations.length, 9);
+});
+
+// ---- the base commit ---------------------------------------------------------
+
+const sha = (c) => c.repeat(40);
+const commitText = (parents, message = 'synthetic') => `tree ${sha('e')}\n${parents.map((p) => `parent ${p}\n`).join('')}author t <t@example.invalid> 0 +0000\ncommitter t <t@example.invalid> 0 +0000\n\n${message}\n`;
+
+test('base commit: a pull request compares with the first parent of its merge commit, a push with BASE_SHA', () => {
+  const merge = commitText([sha('a'), sha('b')]);
+  const first = { sha: sha('a'), source: 'the first parent of the merge commit' };
+  const given = { sha: sha('c'), source: 'BASE_SHA' };
+  const none = { sha: null, source: null };
+  const cases = [
+    // A stale pull_request.base.sha does not win over the merge commit's first parent.
+    [{ event: 'pull_request', baseSha: sha('c'), headCommit: merge }, first],
+    [{ event: 'pull_request', baseSha: undefined, headCommit: merge }, first],
+    // A signed merge commit: the header continues after the parents.
+    [{ event: 'pull_request', baseSha: sha('c'), headCommit: merge.replace('\n\n', '\ngpgsig -----BEGIN-----\n abc\n -----END-----\n\n') }, first],
+    // Not a pull request: the merge commit's parents are not consulted.
+    [{ event: 'push', baseSha: sha('c'), headCommit: merge }, given],
+    [{ event: undefined, baseSha: sha('c'), headCommit: merge }, given],
+    // A pull request whose head is not a two-parent merge: BASE_SHA.
+    [{ event: 'pull_request', baseSha: sha('c'), headCommit: commitText([sha('a')]) }, given],
+    [{ event: 'pull_request', baseSha: sha('c'), headCommit: commitText([sha('a'), sha('b'), sha('d')]) }, given],
+    [{ event: 'pull_request', baseSha: sha('c'), headCommit: null }, given],
+    // "parent" lines in the message are not parents.
+    [{ event: 'pull_request', baseSha: sha('c'), headCommit: commitText([sha('a')], `x\nparent ${sha('b')}`) }, given],
+    // No usable commit: all zeros (a new branch), empty, short, not hex.
+    [{ event: 'push', baseSha: sha('0'), headCommit: merge }, none],
+    [{ event: 'push', baseSha: '', headCommit: merge }, none],
+    [{ event: 'push', baseSha: undefined, headCommit: merge }, none],
+    [{ event: 'push', baseSha: 'abc1234', headCommit: merge }, none],
+    [{ event: 'push', baseSha: `${sha('a')} --upload-pack=x`, headCommit: merge }, none],
+    [{ event: 'pull_request', baseSha: '', headCommit: commitText([sha('0'), sha('b')]) }, none],
+  ];
+  for (const [input, want] of cases) assert.deepEqual(baseCommit(input), want, JSON.stringify(input).slice(0, 120));
+  assert.equal(cases.length, 15);
+});
+
+// ---- the `ci` subcommand, end to end ------------------------------------------
+// A synthetic git repository with stand-ins for vite, wrangler and npm, so the
+// real `ci` code runs: both builds, the base worktree, the node_modules link
+// and the head/base comparison. No network, no installed packages.
+
+/** Deterministic, poorly compressible bytes; also embedded in the stand-ins. */
+function stubBytes(length, seed) {
+  const out = Buffer.alloc(length);
+  let x = seed >>> 0 || 1;
+  for (let i = 0; i < length; i += 1) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    out[i] = x >>> 24;
+  }
+  return out;
+}
+
+const STUB_HEAD = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+${stubBytes.toString()}
+const args = process.argv.slice(2);
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const read = (name) => JSON.parse(fs.readFileSync(path.join(process.cwd(), name), 'utf8'));
+const log = (tool) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ tool, cwd: fs.realpathSync(process.cwd()), args, self: fs.realpathSync(process.argv[1]), nlink: fs.statSync(process.argv[1]).nlink }) + '\\n');
+`;
+// vite: builds what site.json and sizes.json of the checkout describe; the
+// manifest is written only when --manifest was asked for.
+const STUB_VITE = `${STUB_HEAD}log('vite');
+if (args[0] !== 'build' || !flag('--outDir')) { console.error('stub vite: unexpected arguments'); process.exit(2); }
+const out = flag('--outDir');
+const site = read('site.json');
+const sizes = read('sizes.json');
+for (const [file, seed] of Object.entries(site.files)) {
+  fs.mkdirSync(path.dirname(path.join(out, file)), { recursive: true });
+  fs.writeFileSync(path.join(out, file), stubBytes(sizes[file], seed));
+}
+if (args.includes('--manifest')) {
+  fs.mkdirSync(path.join(out, '.vite'), { recursive: true });
+  fs.writeFileSync(path.join(out, '.vite', 'manifest.json'), JSON.stringify(site.manifest));
+}
+`;
+const STUB_WRANGLER = `${STUB_HEAD}log('wrangler');
+if (process.env.STUB_WRANGLER_FAIL) { console.error('stub wrangler: refused'); process.exit(1); }
+if (args[0] !== 'deploy' || !args.includes('--dry-run') || !flag('--assets') || !flag('--outdir')) { console.error('stub wrangler: unexpected arguments'); process.exit(2); }
+const out = flag('--outdir');
+fs.mkdirSync(out, { recursive: true });
+fs.writeFileSync(path.join(out, 'index.js'), stubBytes(read('sizes.json').worker, 99));
+fs.writeFileSync(path.join(out, 'index.js.map'), stubBytes(70000, 98));
+fs.writeFileSync(path.join(out, 'README.md'), 'synthetic');
+`;
+// npm: `npm ci` copies the stand-ins into the checkout it runs in.
+const STUB_NPM = `${STUB_HEAD}log('npm');
+if (args[0] !== 'ci') process.exit(2);
+fs.mkdirSync(path.join(process.cwd(), 'node_modules', '.bin'), { recursive: true });
+for (const name of ['vite', 'wrangler']) fs.copyFileSync(path.join(__dirname, '..', 'stubs', name), path.join(process.cwd(), 'node_modules', '.bin', name), fs.constants.COPYFILE_FICLONE);
+for (const name of ['vite', 'wrangler']) fs.chmodSync(path.join(process.cwd(), 'node_modules', '.bin', name), 0o755);
+`;
+
+const SITE_FILES = { 'index.html': 1, 'assets/index.js': 2, 'assets/index.css': 3, 'assets/studio.js': 4, 'assets/review.js': 5, 'assets/panel.js': 6 };
+const siteOf = (panelLazy) => ({
+  files: SITE_FILES,
+  manifest: {
+    'index.html': { file: 'assets/index.js', isEntry: true, css: ['assets/index.css'], dynamicImports: ['src/pages/studio.tsx', 'src/pages/review.tsx'] },
+    'src/pages/studio.tsx': { file: 'assets/studio.js', isDynamicEntry: true, imports: panelLazy ? ['index.html'] : ['index.html', 'src/panel.tsx'], dynamicImports: panelLazy ? ['src/panel.tsx'] : [] },
+    'src/pages/review.tsx': { file: 'assets/review.js', isDynamicEntry: true, imports: ['index.html'] },
+    'src/panel.tsx': { file: 'assets/panel.js', imports: ['index.html'] },
+  },
+});
+const sizesOfSite = (index) => ({ 'index.html': 300, 'assets/index.js': index, 'assets/index.css': 9000, 'assets/studio.js': 100000, 'assets/review.js': 50000, 'assets/panel.js': 20000, worker: 500000 });
+const PANEL_GZIP = gzipSync(stubBytes(20000, SITE_FILES['assets/panel.js']), { level: 9 }).length;
+const indexGzip = (length) => gzipSync(stubBytes(length, SITE_FILES['assets/index.js']), { level: 9 }).length;
+
+/**
+ * The repository:  A (panel lazy) -- B (index.js +50,000, "landed on main")
+ *                    \                \
+ *                     F (panel moved to startup) -- M (merge of F into B, like a pull request's merge ref)
+ * and L on top of B with another package-lock.json.
+ */
+function makeRepo(tmp) {
+  const repo = join(tmp, 'repo');
+  mkdirSync(repo);
+  const env = { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
+  const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (name, value) => writeFileSync(join(repo, name), `${JSON.stringify(value, null, 1)}\n`);
+  const commit = (message) => {
+    git('add', '-A');
+    git('commit', '-q', '-m', message);
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, '.gitignore'), 'node_modules\nscripts\ntest-results\n');
+  write('package-lock.json', { lockfileVersion: 3, synthetic: 1 });
+  write('site.json', siteOf(true));
+  write('sizes.json', sizesOfSite(300000));
+  const A = commit('A');
+  git('checkout', '-q', '-b', 'feature');
+  write('site.json', siteOf(false));
+  const F = commit('F');
+  git('checkout', '-q', 'main');
+  write('sizes.json', sizesOfSite(350000));
+  const B = commit('B');
+  git('checkout', '-q', '-b', 'merge');
+  git('merge', '-q', '--no-ff', '-m', 'M', 'feature');
+  const M = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-b', 'lock', 'main');
+  write('package-lock.json', { lockfileVersion: 3, synthetic: 2 });
+  const L = commit('L');
+  // The stand-ins: untracked, as node_modules and the head's script are on CI.
+  mkdirSync(join(tmp, 'stubs'));
+  mkdirSync(join(tmp, 'bin'));
+  for (const [dir, name, text] of [['stubs', 'vite', STUB_VITE], ['stubs', 'wrangler', STUB_WRANGLER], ['bin', 'npm', STUB_NPM]]) {
+    writeFileSync(join(tmp, dir, name), text);
+    chmodSync(join(tmp, dir, name), 0o755);
+  }
+  const install = (dir) => {
+    mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+    for (const name of ['vite', 'wrangler']) {
+      copyFileSync(join(tmp, 'stubs', name), join(dir, 'node_modules', '.bin', name));
+      chmodSync(join(dir, 'node_modules', '.bin', name), 0o755);
+    }
+    mkdirSync(join(dir, 'scripts', 'ci'), { recursive: true });
+    copyFileSync(CLI, join(dir, 'scripts', 'ci', 'build-size.mjs'));
+  };
+  install(repo);
+  return { repo, git, env, install, commits: { A, B, F, M, L } };
+}
+
+/** Runs `build-size.mjs ci` in a checkout; returns the status, the summary and what the stand-ins were asked. */
+function runCi(tmp, dir, name, extra = {}) {
+  const out = join(tmp, `out-${name}`);
+  const log = join(tmp, `log-${name}.jsonl`);
+  const summary = join(tmp, `summary-${name}.md`);
+  const env = { PATH: `${join(tmp, 'bin')}:${process.env.PATH}`, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', RUNNER_TEMP: tmp, BUILD_SIZE_OUT: out, STUB_LOG: log, GITHUB_STEP_SUMMARY: summary, ...extra };
+  for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
+  let status = 0;
+  let stdout = '';
+  try {
+    stdout = execFileSync(process.execPath, [join(dir, 'scripts', 'ci', 'build-size.mjs'), 'ci'], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    status = e.status ?? -1;
+    stdout = String(e.stdout ?? '');
+  }
+  const json = (file) => (existsSync(join(env.BUILD_SIZE_OUT ?? out, file)) ? JSON.parse(readFileSync(join(env.BUILD_SIZE_OUT ?? out, file), 'utf8')) : null);
+  return {
+    status,
+    stdout,
+    summary: existsSync(summary) ? readFileSync(summary, 'utf8') : '',
+    calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [],
+    comparison: json('comparison.json'),
+    head: json('head/report.json'),
+    base: json('base/report.json'),
+  };
+}
+
+const deltas = (comparison) => Object.fromEntries(comparison.rows.filter((r) => r.delta !== 0).map((r) => [`${r.metric}/${r.kind}`, r.delta]));
+const leftovers = (tmp) => readdirSync(tmp).filter((n) => n.startsWith('build-size-base-'));
+
+test('ci subcommand: builds head and base, compares head against base, in a synthetic repository', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'build-size-ci-'));
+  try {
+    const { repo, git, env: gitEnv, install, commits } = makeRepo(tmp);
+    const real = (p) => execFileSync('realpath', [p], { encoding: 'utf8' }).trim();
+    const moved = { 'studio: startup/raw': 20000, 'studio: startup/gzip': PANEL_GZIP, 'studio: lazy/raw': -20000, 'studio: lazy/gzip': -PANEL_GZIP };
+    const indexGrowth = indexGzip(350000) - indexGzip(300000);
+    assert.ok(PANEL_GZIP > THRESHOLDS.bytes && indexGrowth > THRESHOLDS.bytes);
+
+    // 1. A pull request: HEAD is the merge commit M of F into B, and the
+    //    event's base commit is the older A. The base is B, so only the
+    //    pull request's own change is reported: the 20,000-byte move.
+    git('checkout', '-q', '--detach', commits.M);
+    let r = runCi(tmp, repo, 'pr', { EVENT_NAME: 'pull_request', BASE_SHA: commits.A });
+    assert.equal(r.status, 0);
+    assert.equal(r.comparison.status, 'compared');
+    assert.equal(r.comparison.baseCommit, commits.B);
+    assert.equal(r.head.commit, commits.M);
+    assert.equal(r.base.commit, commits.B);
+    assert.deepEqual(deltas(r.comparison), moved);
+    assert.deepEqual(flagsOf(r.comparison), ['studio: startup/gzip', 'studio: startup/raw']);
+    assert.equal(row(r.comparison, 'studio: startup', 'raw').base, 350000 + 9000 + 100000);
+    assert.equal(row(r.comparison, 'studio: startup', 'raw').head, 350000 + 9000 + 100000 + 20000);
+    assert.equal(row(r.comparison, 'client: all files', 'raw').head, 300 + 350000 + 9000 + 100000 + 50000 + 20000);
+    // The Worker row is the dry-run bundle without its source map and README.
+    assert.deepEqual([row(r.comparison, 'worker: dry-run bundle', 'raw').base, row(r.comparison, 'worker: dry-run bundle', 'raw').head], [500000, 500000]);
+    assert.match(r.summary, /\*\*2 metric\(s\) grew by more than 8 KiB and more than 2%\*\*/);
+    assert.ok(r.summary.includes(`Base \`${commits.B.slice(0, 7)}\` against head \`${commits.M.slice(0, 7)}\``));
+    assert.ok(r.summary.includes('| studio: startup | raw | 459,000 | 479,000 | +20,000 | +4.36% | yes |'));
+    assert.equal(r.stdout.trim(), r.summary.trim());
+    // Both sides were built the same way: vite with the manifest, then the
+    // Worker dry run on that client build; head in the checkout, base in a
+    // temporary worktree whose node_modules are hard links, not an install.
+    assert.deepEqual(r.calls.map((c) => c.tool), ['vite', 'wrangler', 'vite', 'wrangler']);
+    for (const c of r.calls.filter((c) => c.tool === 'vite')) assert.deepEqual(c.args.slice(0, 3), ['build', '--manifest', '--outDir']);
+    for (const c of r.calls.filter((c) => c.tool === 'wrangler')) assert.deepEqual(c.args.slice(0, 3), ['deploy', '--dry-run', '--assets']);
+    assert.equal(r.calls[0].cwd, real(repo));
+    assert.equal(r.calls[1].cwd, real(repo));
+    assert.notEqual(r.calls[2].cwd, real(repo));
+    assert.match(r.calls[2].cwd, /build-size-base-/);
+    assert.equal(r.calls[3].cwd, r.calls[2].cwd);
+    assert.ok(r.calls[2].self.startsWith(`${r.calls[2].cwd}/node_modules/.bin/`), 'the base runs its own copy of the tool path, not a symlink into the head');
+    assert.equal(r.calls[0].nlink, 1);
+    assert.ok(r.calls[2].nlink >= 2, 'hard-linked');
+    // The worktree is gone afterwards.
+    assert.deepEqual(leftovers(tmp), []);
+    assert.equal(git('worktree', 'list').split('\n').length, 1);
+    assert.equal(git('rev-parse', 'HEAD'), commits.M);
+
+    // 2. The same checkout as a push with BASE_SHA = A: what landed on main
+    //    (index.js +50,000) is in the comparison. This is what the stale
+    //    pull-request base would have attributed to the pull request.
+    r = runCi(tmp, repo, 'push', { EVENT_NAME: 'push', BASE_SHA: commits.A });
+    assert.equal(r.status, 0);
+    assert.equal(r.comparison.baseCommit, commits.A);
+    assert.deepEqual(deltas(r.comparison), {
+      'client: all files/raw': 50000, 'client: all files/gzip': indexGrowth,
+      'client: JS and CSS/raw': 50000, 'client: JS and CSS/gzip': indexGrowth,
+      'landing: startup/raw': 50000, 'landing: startup/gzip': indexGrowth,
+      'studio: startup/raw': 70000, 'studio: startup/gzip': indexGrowth + PANEL_GZIP,
+      'studio: lazy/raw': -20000, 'studio: lazy/gzip': -PANEL_GZIP,
+      'review: startup/raw': 50000, 'review: startup/gzip': indexGrowth,
+    });
+    assert.equal(r.comparison.flagged.length, 10);
+
+    // 3. Head compared with itself changes nothing (why BASE_SHA must not be the head).
+    r = runCi(tmp, repo, 'self', { EVENT_NAME: 'push', BASE_SHA: commits.M });
+    assert.equal(r.comparison.status, 'compared');
+    assert.deepEqual(deltas(r.comparison), {});
+
+    // 4. No base commit: no comparison, this build's sizes, exit 0. Without
+    //    BUILD_SIZE_OUT the files go to test-results/build-size in the checkout.
+    const noBase = [undefined, '', '0'.repeat(40), 'main', commits.A.slice(0, 12)];
+    for (const [i, BASE_SHA] of noBase.entries()) {
+      r = runCi(tmp, repo, `none-${i}`, { EVENT_NAME: 'push', BASE_SHA, BUILD_SIZE_OUT: i === 0 ? undefined : join(tmp, `out-none-${i}`) });
+      assert.equal(r.status, 0);
+      assert.match(r.summary, /\*\*No comparison\*\*: the base build was not available \(no base commit for this event\)\./);
+      assert.ok(r.summary.includes('| studio: startup | 4 | 479,000 |'));
+      assert.deepEqual(r.calls.map((c) => c.tool), ['vite', 'wrangler']);
+    }
+    assert.equal(JSON.parse(readFileSync(join(repo, 'test-results', 'build-size', 'comparison.json'), 'utf8')).status, 'no comparison');
+    assert.equal(git('status', '--porcelain'), '', 'the default output directory is ignored');
+    // A base commit the repository does not have and cannot fetch.
+    r = runCi(tmp, repo, 'absent', { EVENT_NAME: 'push', BASE_SHA: 'd'.repeat(40) });
+    assert.equal(r.status, 0);
+    assert.match(r.summary, /\*\*No comparison\*\*: the base build was not available \(/);
+    assert.deepEqual(leftovers(tmp), []);
+
+    // 5. Another package-lock.json on the base: `npm ci` runs in the base
+    //    worktree instead of the hard link, and the comparison is still made.
+    git('checkout', '-q', '--detach', commits.L);
+    r = runCi(tmp, repo, 'lock', { EVENT_NAME: 'push', BASE_SHA: commits.B });
+    assert.equal(r.status, 0);
+    assert.equal(r.comparison.status, 'compared');
+    assert.deepEqual(deltas(r.comparison), {});
+    assert.deepEqual(r.calls.map((c) => c.tool), ['vite', 'wrangler', 'npm', 'vite', 'wrangler']);
+    assert.deepEqual(r.calls[2].args.slice(0, 1), ['ci']);
+    assert.equal(r.calls[2].cwd, r.calls[3].cwd);
+    assert.match(r.calls[2].cwd, /build-size-base-/);
+    assert.equal(r.calls[3].nlink, 1, 'installed, not linked');
+    assert.deepEqual(leftovers(tmp), []);
+
+    // 6. The Worker dry run fails on both sides: said in the notes, the client
+    //    rows are still compared, and the Worker row is absent.
+    git('checkout', '-q', '--detach', commits.M);
+    r = runCi(tmp, repo, 'worker', { EVENT_NAME: 'pull_request', BASE_SHA: commits.A, STUB_WRANGLER_FAIL: '1' });
+    assert.equal(r.status, 0);
+    assert.deepEqual(deltas(r.comparison), moved);
+    assert.equal(r.head.worker, null);
+    assert.equal(row(r.comparison, 'worker: dry-run bundle', 'raw'), undefined);
+    assert.ok(r.summary.includes(`- Worker dry run failed for ${commits.M}: `));
+    assert.ok(r.summary.includes(`- Worker dry run failed for ${commits.B}: `));
+
+    // 7. The time budget is used up: nothing is built, "No report", exit 0.
+    r = runCi(tmp, repo, 'budget', { EVENT_NAME: 'pull_request', BASE_SHA: commits.A, BUILD_SIZE_BUDGET_MS: '0' });
+    assert.equal(r.status, 0);
+    assert.match(r.summary, /No report: the time budget for this step ran out\./);
+    assert.deepEqual(r.calls, []);
+
+    // 8. A shallow clone of the merge commit, as actions/checkout makes it:
+    //    the first parent is read from the commit object and fetched.
+    const shallow = join(tmp, 'shallow');
+    execFileSync('git', ['clone', '-q', '--depth=1', '--branch', 'merge', `file://${repo}`, shallow], { env: gitEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    install(shallow);
+    writeFileSync(join(shallow, '.git', 'info', 'exclude'), 'node_modules\nscripts\n');
+    const inShallow = (...args) => execFileSync('git', args, { cwd: shallow, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    assert.equal(inShallow('rev-list', '--count', 'HEAD'), '1');
+    assert.throws(() => inShallow('cat-file', '-e', `${commits.B}^{commit}`));
+    r = runCi(tmp, shallow, 'shallow', { EVENT_NAME: 'pull_request', BASE_SHA: commits.A });
+    assert.equal(r.status, 0);
+    assert.equal(r.comparison.status, 'compared');
+    assert.equal(r.comparison.baseCommit, commits.B);
+    assert.deepEqual(deltas(r.comparison), moved);
+    assert.deepEqual(leftovers(tmp), []);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---- what is measured on disk -------------------------------------------------
+
+test('on disk: gzip is level 9 per file, and .js, .mjs and .css are the code files', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'build-size-gzip-'));
+  try {
+    // Text-like bytes, for which gzip level 9 and the default level differ.
+    const next = rng(7);
+    const words = Array.from({ length: 400 }, () => Array.from({ length: 3 + Math.floor(next() * 9) }, () => String.fromCharCode(97 + Math.floor(next() * 26))).join(''));
+    const text = (n) => Buffer.from(Array.from({ length: n }, () => words[Math.floor(next() * next() * words.length)]).join(' '));
+    const contents = {
+      'index.html': text(40),
+      'assets/index.js': text(60000),
+      'assets/worker-helper.mjs': text(30000),
+      'assets/index.css': text(8000),
+      'assets/index.js.map': text(5000),
+      'assets/data.json': text(5000),
+      'assets/font.woff2': text(5000),
+      'assets/notjs': text(5000),
+      'assets/x.cjs': text(5000),
+    };
+    const manifest = { 'index.html': { file: 'assets/index.js', isEntry: true, css: ['assets/index.css'] } };
+    writeBuild(tmp, manifest, contents, { 'index.js': text(20000), 'index.js.map': text(9000), 'README.md': 'synthetic' });
+    const at = (level) => (names) => names.reduce((n, f) => n + gzipSync(contents[f], level === null ? {} : { level }).length, 0);
+    const all = Object.keys(contents);
+    const code = ['assets/index.js', 'assets/worker-helper.mjs', 'assets/index.css'];
+    // The fixture tells the levels apart, for every file set asserted below.
+    for (const names of [all, code, ['assets/index.js', 'assets/index.css']]) {
+      assert.notEqual(at(9)(names), at(null)(names));
+      assert.notEqual(at(9)(names), at(1)(names));
+    }
+    const report = measure({ clientDir: join(tmp, 'client'), workerDir: join(tmp, 'worker'), routes: { landing: [] } });
+    const raw = (names) => names.reduce((n, f) => n + contents[f].length, 0);
+    assert.deepEqual(report.client.total, { files: all.length, raw: raw(all), gzip: at(9)(all) });
+    assert.deepEqual(report.client.code, { files: 3, raw: raw(code), gzip: at(9)(code) });
+    const startup = report.client.routes.landing.startup;
+    assert.equal(report.worker.files, 1);
+    assert.equal(report.worker.raw, readFileSync(join(tmp, 'worker', 'index.js')).length);
+    assert.equal(report.worker.gzip, gzipSync(readFileSync(join(tmp, 'worker', 'index.js')), { level: 9 }).length);
+    assert.notEqual(report.worker.gzip, gzipSync(readFileSync(join(tmp, 'worker', 'index.js'))).length);
+    assert.deepEqual([startup.files, startup.raw, startup.gzip], [2, raw(['assets/index.js', 'assets/index.css']), at(9)(['assets/index.js', 'assets/index.css'])]);
+    assert.deepEqual(report.problems, []);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

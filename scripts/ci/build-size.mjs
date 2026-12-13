@@ -15,7 +15,9 @@
 //
 //   node scripts/ci/build-size.mjs measure --client DIR [--worker DIR] --out FILE
 //   node scripts/ci/build-size.mjs compare --head FILE [--base FILE]
-//   node scripts/ci/build-size.mjs ci      (BASE_SHA=<commit> builds both sides)
+//   node scripts/ci/build-size.mjs ci      (BASE_SHA=<commit> builds both sides;
+//                                           on a pull request the base is the
+//                                           first parent of the merge commit)
 
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -31,6 +33,18 @@ export const THRESHOLDS = { bytes: 8 * 1024, ratio: 0.02 };
  * Route entries: the manifest keys of the lazily loaded page modules a route
  * needs on top of the HTML entry (client/src/App.tsx). Landing is the entry alone.
  */
+/**
+ * Time budget of the `ci` subcommand for both builds, in ms. The step in
+ * ci.yml is bounded one minute above it (cleanup has its own 30 s bound), so
+ * the step cannot use up the 15-minute bound of the `validate` job.
+ */
+export const BUDGET_MS = 2 * 60_000;
+/** The budget in ms: BUILD_SIZE_BUDGET_MS when it is a number, else BUDGET_MS. */
+export function budgetMs(env = process.env) {
+  const given = env.BUILD_SIZE_BUDGET_MS;
+  const n = given === undefined || given === '' ? NaN : Number(given);
+  return Number.isFinite(n) && n >= 0 ? n : BUDGET_MS;
+}
 export const ROUTES = {
   landing: [],
   studio: ['src/pages/studio.tsx'],
@@ -310,11 +324,35 @@ function buildAndMeasure(cwd, out, commit, run) {
 
 const firstLine = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 200);
 
+/**
+ * The commit to compare with.
+ *
+ * On a pull request the checkout is GitHub's merge commit: its first parent is
+ * the base branch tip the pull request was merged into for this run. The
+ * event's `pull_request.base.sha` can be an older commit of the base branch,
+ * and then whatever landed on the base branch in between would be counted as
+ * this pull request's change. So for a pull request whose head commit has two
+ * parents the first parent wins; `headCommit` is the raw commit object
+ * (`git cat-file commit HEAD`), which names the parents in a shallow clone too.
+ * Otherwise (a push, or no merge commit) it is `baseSha`.
+ * Returns { sha, source } or { sha: null, source: null } when there is none.
+ */
+export function baseCommit({ event, baseSha, headCommit }) {
+  const sha40 = (s) => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s) && !/^0+$/.test(s);
+  if (event === 'pull_request' && typeof headCommit === 'string') {
+    const header = headCommit.split('\n\n')[0].split('\n');
+    const parents = header.filter((l) => l.startsWith('parent ')).map((l) => l.slice(7).trim());
+    if (parents.length === 2 && parents.every(sha40)) return { sha: parents[0], source: 'the first parent of the merge commit' };
+  }
+  if (sha40(baseSha)) return { sha: baseSha, source: 'BASE_SHA' };
+  return { sha: null, source: null };
+}
+
 function ci() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   const out = resolve(root, process.env.BUILD_SIZE_OUT ?? 'test-results/build-size');
   // One budget for the whole step, so it cannot use up the job's time.
-  const deadline = Date.now() + Number(process.env.BUILD_SIZE_BUDGET_MS ?? 5 * 60_000);
+  const deadline = Date.now() + budgetMs();
   const run = (cmd, args, cwd) => {
     const left = deadline - Date.now();
     if (left <= 1000) throw new Error('the time budget for this step ran out');
@@ -334,10 +372,16 @@ function ci() {
 
   let base = null;
   let reason = null;
-  const baseSha = process.env.BASE_SHA ?? '';
   let tree = null;
   try {
-    if (!/^[0-9a-f]{40}$/.test(baseSha) || /^0+$/.test(baseSha)) throw new Error('no base commit for this event');
+    let headCommit = null;
+    try {
+      headCommit = run('git', ['cat-file', 'commit', 'HEAD'], root);
+    } catch {
+      // no merge parents to read: BASE_SHA decides
+    }
+    const { sha: baseSha } = baseCommit({ event: process.env.EVENT_NAME, baseSha: process.env.BASE_SHA, headCommit });
+    if (!baseSha) throw new Error('no base commit for this event');
     try {
       git('cat-file', '-e', `${baseSha}^{commit}`);
     } catch {
