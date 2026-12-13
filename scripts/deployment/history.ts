@@ -11,11 +11,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 
 export const MANIFEST_PATH = "deployment/migration-history.json";
+/** The one D1 migration directory the preflight accepts (MIGRATION_PATH). */
+export const MIGRATIONS_DIR = "migrations";
 /** The only duplicated numeric prefix that predates this check. Both stay. */
 export const HISTORIC_DUPLICATES: readonly string[] = [
   "0004_generation_jobs_objects.sql",
@@ -255,13 +257,30 @@ export function durableObjectHistory(
   return Array.isArray(value) ? value : [];
 }
 
+/** The configuration path relative to the project root; throws outside it. */
+function projectRelative(root: string, config: string) {
+  const path = relative(resolve(root), resolve(root, config))
+    .split(sep)
+    .join("/");
+  if (!path || path.startsWith("../") || path === ".." || isAbsolute(path))
+    throw new Error();
+  return path;
+}
+
 /**
+ * The base's configuration is the same file the preflight inspects
+ * (`--config`), and its migrations are the one accepted directory.
  * Reads the history of a base commit from Git objects, never from the working
  * tree. Throws when the ref is not a commit this repository has; the caller
  * reports that as a failure rather than skipping the comparison.
  */
-export function readHistoryBase(root: string, ref: string): HistoryBase {
+export function readHistoryBase(
+  root: string,
+  ref: string,
+  config = "wrangler.toml",
+): HistoryBase {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,199}$/.test(ref)) throw new Error();
+  const configPath = projectRelative(root, config);
   const git = (args: string[]) =>
     execFileSync("git", ["-C", root, ...args], {
       maxBuffer: 8 * 1024 * 1024,
@@ -279,7 +298,7 @@ export function readHistoryBase(root: string, ref: string): HistoryBase {
       return false;
     }
   };
-  const d1 = git(["ls-tree", "-z", "--name-only", commit, "migrations/"])
+  const d1 = git(["ls-tree", "-z", "--name-only", commit, `${MIGRATIONS_DIR}/`])
     .toString("utf8")
     .split("\0")
     .filter((path) => path.endsWith(".sql"))
@@ -288,9 +307,9 @@ export function readHistoryBase(root: string, ref: string): HistoryBase {
       sha256: sha256(git(["show", `${commit}:./${path}`])),
     }))
     .sort((a, b) => (a.name < b.name ? -1 : 1));
-  const config = exists("wrangler.toml")
+  const parsed = exists(configPath)
     ? (parse(
-        git(["show", `${commit}:./wrangler.toml`]).toString("utf8"),
+        git(["show", `${commit}:./${configPath}`]).toString("utf8"),
       ) as Record<string, any>)
     : {};
   const manifest = exists(MANIFEST_PATH)
@@ -298,14 +317,14 @@ export function readHistoryBase(root: string, ref: string): HistoryBase {
         JSON.parse(git(["show", `${commit}:./${MANIFEST_PATH}`]).toString()),
       )
     : null;
-  return { d1, config, manifest };
+  return { d1, config: parsed, manifest };
 }
 
 /**
  * Appends unrecorded migrations to the manifest. Existing entries are never
  * rewritten: a mismatch stops the command so it cannot bless an edit.
  */
-export function record(root: string) {
+export function record(root: string, config = "wrangler.toml") {
   const path = resolve(root, MANIFEST_PATH);
   let manifest: Manifest = { version: 1, d1: [], durableObjects: [] };
   try {
@@ -313,7 +332,7 @@ export function record(root: string) {
   } catch (error: any) {
     if (error?.code !== "ENOENT") throw new Error("invalid manifest");
   }
-  const directory = resolve(root, "migrations");
+  const directory = resolve(root, MIGRATIONS_DIR);
   const files = readdirSync(directory)
     .filter((f) => f.endsWith(".sql"))
     .sort()
@@ -321,10 +340,10 @@ export function record(root: string) {
       name,
       sha256: sha256(readFileSync(join(directory, name))),
     }));
-  const config = parse(
-    readFileSync(resolve(root, "wrangler.toml"), "utf8"),
+  const parsed = parse(
+    readFileSync(resolve(root, projectRelative(root, config)), "utf8"),
   ) as Record<string, any>;
-  const objects = durableObjectHistory(config, "local") as Record<
+  const objects = durableObjectHistory(parsed, "local") as Record<
     string,
     unknown
   >[];
@@ -358,7 +377,7 @@ if (
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   try {
-    const added = record(process.cwd());
+    const added = record(process.cwd(), process.argv[2]);
     console.log(
       `Recorded ${added.d1} D1 and ${added.durableObjects} Durable Object migration(s) in ${MANIFEST_PATH}.`,
     );

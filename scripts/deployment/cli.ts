@@ -80,7 +80,11 @@ export function argumentsFor(argv: string[], root = process.cwd()): CliOptions {
   let historyBase: HistoryBase | "unavailable" | undefined;
   if (values["history-base"] !== undefined)
     try {
-      historyBase = readHistoryBase(root, values["history-base"]);
+      historyBase = readHistoryBase(
+        root,
+        values["history-base"],
+        values.config,
+      );
     } catch {
       historyBase = "unavailable";
     }

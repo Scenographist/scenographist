@@ -311,6 +311,125 @@ test("DO: a named environment cannot replace the inherited history", () => {
   assert(found.includes("DO_HISTORY_ORDER"));
 });
 
+// Review follow-up: CI inspects one target (`local`), so history that only
+// another environment selects must be compared whatever the target is.
+test("DO: an override in an environment other than the selected target is still compared", () => {
+  const f = fixture();
+  // Negative control: no environment override, nothing reported.
+  assert.deepEqual(historyErrors({ ...f.options, historyBase: f.base }), []);
+  f.config.env.production.migrations = [...f.config.migrations].reverse();
+  f.save();
+  for (const options of [f.options, { ...f.options, historyBase: f.base }]) {
+    const found = historyErrors(options);
+    assert(found.includes("DO_HISTORY_ORDER"), found.join(" "));
+    assert(found.includes("DO_HISTORY_ENVIRONMENT"));
+    assert.equal(inspect(options).report.ok, false);
+  }
+  // Selecting a third target changes nothing either.
+  assert(
+    historyErrors({ ...f.options, target: "preview" }).includes(
+      "DO_HISTORY_ORDER",
+    ),
+  );
+});
+
+test("DO: an environment-level list is rejected even when it repeats the inherited history", () => {
+  const f = fixture();
+  f.config.env.production.migrations = structuredClone(f.config.migrations);
+  f.save();
+  assert.deepEqual(historyErrors({ ...f.options, historyBase: f.base }), [
+    "DO_HISTORY_ENVIRONMENT",
+  ]);
+});
+
+test("DO: a base that itself has an environment override keeps that environment's sequence", () => {
+  const f = fixture();
+  // The base commit gave preview one more applied migration than the default.
+  f.base.config.env.preview.migrations = [
+    ...f.base.config.migrations,
+    { tag: "v3", new_sqlite_classes: ["Extra"] },
+  ];
+  // The candidate drops the override, so preview would lose v3.
+  for (const target of ["preview", "local", "production"] as const)
+    assert.deepEqual(
+      historyErrors({ ...f.options, target, historyBase: f.base }).filter((c) =>
+        c.startsWith("DO_HISTORY"),
+      ),
+      ["DO_HISTORY_REMOVED"],
+      target,
+    );
+  // Negative control: the same base without the override reports nothing.
+  delete f.base.config.env.preview.migrations;
+  assert.deepEqual(
+    historyErrors({ ...f.options, historyBase: f.base }).filter((c) =>
+      c.startsWith("DO_HISTORY"),
+    ),
+    [],
+  );
+});
+
+test("D1: a migration directory named only by another environment is rejected", () => {
+  const f = fixture();
+  mkdirSync(join(f.root, "migrations-copy"));
+  for (const [name, sql] of Object.entries(BASE_SQL))
+    writeFileSync(
+      join(f.root, "migrations-copy", name),
+      name === "0002_second.sql" ? "DROP TABLE second;" : sql,
+    );
+  // Negative control: the copy alone, which no environment names, is ignored.
+  assert.equal(inspect({ ...f.options, historyBase: f.base }).report.ok, true);
+  f.config.env.production.d1_databases[0].migrations_dir = "migrations-copy";
+  f.save();
+  const report = inspect({ ...f.options, historyBase: f.base }).report;
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.findings
+      .filter((x) => x.level === "error")
+      .map((x) => [x.code, x.field]),
+    [["MIGRATION_PATH", "d1_databases"]],
+  );
+});
+
+test("D1: a manifest that lost an entry is not reported as a migration to renumber", () => {
+  const f = fixture();
+  const kept = f.manifest();
+  kept.d1 = kept.d1.filter((e) => e.name !== "0002_second.sql");
+  writeFileSync(join(f.root, MANIFEST_PATH), JSON.stringify(kept));
+  // Without a base the file may be new or the entry lost; the text says both.
+  const alone = inspect(f.options).report.findings.filter(
+    (x) => x.level === "error",
+  );
+  assert.deepEqual(
+    alone.map((x) => [x.code, x.field]),
+    [["MIGRATION_ORDER", "0002_second.sql"]],
+  );
+  assert.match(alone[0].message, /restore that entry/);
+  // The base commit has the file, so only the manifest is at fault.
+  const based = inspect({ ...f.options, historyBase: f.base }).report.findings;
+  assert.deepEqual(
+    based
+      .filter((x) => x.level === "error")
+      .map((x) => [x.code, x.field])
+      .sort(),
+    [
+      ["MIGRATION_MANIFEST_INCOMPLETE", "0002_second.sql"],
+      ["MIGRATION_MANIFEST_REWRITTEN", MANIFEST_PATH],
+    ],
+  );
+  // Negative control: a new low-numbered file is still told to move.
+  const g = fixture();
+  writeFileSync(g.sql("0003_late.sql"), "CREATE TABLE late (x);");
+  const late = inspect({
+    ...g.options,
+    historyBase: g.base,
+  }).report.findings.filter((x) => x.field === "0003_late.sql");
+  assert.deepEqual(
+    late.map((x) => x.code),
+    ["MIGRATION_ORDER"],
+  );
+  assert.match(late[0].message, /appended after the newest/);
+});
+
 // The base is read from Git objects of the named commit, not the working tree.
 function git(root: string, ...args: string[]) {
   const result = spawnSync("git", ["-C", root, ...args], {
@@ -389,7 +508,8 @@ test("CLI --history-base: unchanged and appended exit 0; a rewrite and an unknow
   const codes = JSON.parse(rewritten.stdout).findings.map((x: any) => x.code);
   assert(codes.includes("MIGRATION_DELETED"));
   assert(codes.includes("MIGRATION_MANIFEST_REWRITTEN"));
-  for (const ref of ["0".repeat(40), "no-such-ref", "HEAD@{1}"]) {
+  // An empty ref (an unset CI variable) fails closed like any unreadable one.
+  for (const ref of ["0".repeat(40), "no-such-ref", "HEAD@{1}", ""]) {
     const missing = cli(f.root, "--history-base", ref);
     assert.equal(missing.status, 1, ref);
     assert(
@@ -416,4 +536,47 @@ test("a base commit that predates the manifest is still compared file by file", 
     }),
     ["MIGRATION_RENAMED"],
   );
+});
+
+test("CI shape: --target local with a Git base reports another environment's reversed history", () => {
+  const f = committed();
+  f.config.env.production.migrations = [...f.config.migrations].reverse();
+  f.save();
+  const result = cli(f.root, "--history-base", "HEAD");
+  assert.equal(result.status, 1, result.stdout);
+  const codes = JSON.parse(result.stdout).findings.map((x: any) => x.code);
+  assert(codes.includes("DO_HISTORY_ORDER"));
+  assert(codes.includes("DO_HISTORY_ENVIRONMENT"));
+});
+
+test("the Git base and the recorder read the configuration that --config names", () => {
+  const f = fixture();
+  renameSync(join(f.root, "wrangler.toml"), join(f.root, "alternate.toml"));
+  git(f.root, "init", "--quiet");
+  git(f.root, "add", "-A");
+  git(f.root, "commit", "--quiet", "-m", "base");
+  assert.deepEqual(
+    plain(readHistoryBase(f.root, "HEAD", "alternate.toml").config),
+    plain(f.config),
+  );
+  // Negative control: the default name is absent at this commit.
+  assert.deepEqual(readHistoryBase(f.root, "HEAD").config, {});
+  assert.throws(() => readHistoryBase(f.root, "HEAD", "../alternate.toml"));
+  f.config.migrations.reverse();
+  writeFileSync(join(f.root, "alternate.toml"), stringify(f.config));
+  const result = cli(
+    f.root,
+    "--config",
+    "alternate.toml",
+    "--history-base",
+    "HEAD",
+  );
+  assert.equal(result.status, 1);
+  assert(
+    JSON.parse(result.stdout).findings.some(
+      (x: any) => x.code === "DO_HISTORY_ORDER",
+    ),
+  );
+  assert.throws(() => record(f.root, "alternate.toml"), /DO_HISTORY_ORDER/);
+  assert.throws(() => record(f.root), /invalid manifest|ENOENT/);
 });

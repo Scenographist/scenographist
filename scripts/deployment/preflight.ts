@@ -14,6 +14,7 @@ import ts from "typescript";
 import { parse } from "smol-toml";
 import {
   MANIFEST_PATH,
+  MIGRATIONS_DIR,
   compareD1,
   compareDurableObjects,
   compareManifests,
@@ -540,15 +541,38 @@ export function inspect(options: Options): Inspection {
       "unsafe",
       "Rate-limit namespaces must be distinct.",
     );
+  // The merge gate inspects one target, so a migration directory that only
+  // another environment names would escape the history comparison (#485).
+  const otherDatabases = [
+    ...(remote ? (raw.d1_databases ?? []) : []),
+    ...Object.entries(raw.env ?? {}).flatMap(([name, value]: [string, any]) =>
+      name === options.target ? [] : (value?.d1_databases ?? []),
+    ),
+  ];
+  if (
+    otherDatabases.some(
+      (binding: any) =>
+        !projectPath(
+          resolve(dirname(configPath), binding?.migrations_dir ?? MIGRATIONS_DIR),
+          MIGRATIONS_DIR,
+        ),
+    )
+  )
+    add(
+      "MIGRATION_PATH",
+      "error",
+      "d1_databases",
+      "Every environment must use this project migration directory, including environments other than the selected target.",
+    );
   let migrationDigest: string | undefined;
   const migrationFiles: D1Entry[] = [];
   let migrationsRead = false;
   try {
     const directory = resolve(
       dirname(configPath),
-      d1?.migrations_dir ?? "migrations",
+      d1?.migrations_dir ?? MIGRATIONS_DIR,
     );
-    if (!projectPath(directory, "migrations")) {
+    if (!projectPath(directory, MIGRATIONS_DIR)) {
       add(
         "MIGRATION_PATH",
         "error",
@@ -619,6 +643,28 @@ export function inspect(options: Options): Inspection {
   const objectHistory: unknown[] = Array.isArray(effective.migrations)
     ? effective.migrations
     : [];
+  // Every target's sequence is compared, not only the selected one: CI runs a
+  // single target, and an environment-level `migrations` key replaces the
+  // inherited list for that environment alone (#486).
+  const base = options.historyBase;
+  const targets = [
+    ...new Set([
+      "local",
+      ...Object.keys(raw.env ?? {}),
+      ...Object.keys((base && base !== "unavailable" && base.config?.env) || {}),
+    ]),
+  ].filter((name) => name !== options.target);
+  if (
+    Object.values(raw.env ?? {}).some(
+      (value: any) => value && Object.hasOwn(value, "migrations"),
+    )
+  )
+    add(
+      "DO_HISTORY_ENVIRONMENT",
+      "error",
+      "env.migrations",
+      "A named environment declares its own Durable Object migrations. All targets share the one top-level history; remove the environment-level list.",
+    );
   let manifest: Manifest | undefined;
   try {
     const path = resolve(options.root, MANIFEST_PATH);
@@ -635,16 +681,63 @@ export function inspect(options: Options): Inspection {
   if (manifest) {
     if (migrationsRead) {
       const d1 = compareD1(manifest.d1, migrationFiles);
-      history(d1.findings);
+      // A file the manifest does not list is either new or an entry the
+      // manifest lost. Only the base commit can tell the two apart.
+      const atBase = new Map(
+        base && base !== "unavailable"
+          ? base.d1.map((entry) => [entry.name, entry.sha256])
+          : [],
+      );
+      const lost = new Set(
+        migrationFiles
+          .filter(
+            (file) =>
+              d1.additions.includes(file.name) &&
+              atBase.get(file.name) === file.sha256,
+          )
+          .map((file) => file.name),
+      );
+      const misordered = new Set<string>();
+      for (const finding of d1.findings) {
+        if (finding.code !== "MIGRATION_ORDER") history([finding]);
+        else if (lost.has(finding.field)) continue;
+        else {
+          misordered.add(finding.field);
+          history([
+            base && base !== "unavailable"
+              ? finding
+              : {
+                  ...finding,
+                  message:
+                    "A D1 migration that the manifest does not record is numbered before the newest recorded one. If it is new, number it after the newest. If it already existed, the manifest lost its entry: restore that entry and leave the file as it is.",
+                },
+          ]);
+        }
+      }
       for (const name of d1.additions)
-        add(
-          "MIGRATION_UNRECORDED",
-          "error",
-          name,
-          "A D1 migration is not in the history manifest. Append it with npm run history:record.",
-        );
+        if (lost.has(name))
+          add(
+            "MIGRATION_MANIFEST_INCOMPLETE",
+            "error",
+            name,
+            "A D1 migration that exists unchanged at the base commit has no manifest entry. Restore the entry; the migration itself must not be renumbered.",
+          );
+        else if (!misordered.has(name))
+          add(
+            "MIGRATION_UNRECORDED",
+            "error",
+            name,
+            "A D1 migration is not in the history manifest. Append it with npm run history:record.",
+          );
     }
     history(compareDurableObjects(manifest.durableObjects, objectHistory));
+    for (const name of targets)
+      history(
+        compareDurableObjects(
+          manifest.durableObjects,
+          durableObjectHistory(raw, name),
+        ),
+      );
     if (objectHistory.length > manifest.durableObjects.length)
       add(
         "DO_HISTORY_UNRECORDED",
@@ -653,7 +746,6 @@ export function inspect(options: Options): Inspection {
         "A Durable Object migration is not in the history manifest. Append it with npm run history:record.",
       );
   }
-  const base = options.historyBase;
   if (base === "unavailable")
     add(
       "HISTORY_BASE",
@@ -669,6 +761,13 @@ export function inspect(options: Options): Inspection {
         objectHistory,
       ),
     );
+    for (const name of targets)
+      history(
+        compareDurableObjects(
+          durableObjectHistory(base.config, name),
+          durableObjectHistory(raw, name),
+        ),
+      );
     if (base.manifest && manifest)
       history(compareManifests(base.manifest, manifest));
   }
