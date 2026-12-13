@@ -16,11 +16,17 @@
  * EXPORT_RECOVERY.stallMs; only such a stall is counted, at most
  * MAX_REPAIR_ATTEMPTS times, before the file is marked lost and the package
  * settled. A package that is merely slow is never failed.
+ *
+ * Cleanup records (#489, cleanup.ts) share the table, the alarm and the sweep
+ * but not the budget: each pass works through a bounded batch of them, an open
+ * one never counts toward the budget or hides a stall, and they stay open,
+ * whatever state the package is in, until the object is gone.
  */
 import type { Env } from "../../env";
 import { id } from "../../lib/ids";
 import { ApiError } from "../../lib/errors";
 import { LOST_FILE, settlePackage, UNDISPATCHED_FILE, type ExportMessage } from "./handler";
+import { CLEANUP_REASON, finishCleanup } from "./cleanup";
 
 export { LOST_FILE, UNDISPATCHED_FILE };
 
@@ -38,6 +44,7 @@ export const EXPORT_RECOVERY = { stallMs: 30 * 60_000 };
 /** The repair target of the final message; file messages use the file id. */
 export const FINAL_TARGET = "final";
 
+/** Reasons recordExportRepair writes; 'cleanup' rows are written by cleanup.ts. */
 export type RepairReason = "lost_file" | "lost_finaliser" | "waiting_finaliser" | "stalled";
 /** "waiting": nothing to do yet and nothing counted; call again later. */
 export type RecoveryOutcome = "done" | "pending" | "waiting" | "missing";
@@ -207,8 +214,9 @@ export async function abandonExportPackage(env: Env, packageId: string) {
     .bind(time, packageId)
     .run();
   await abandonFiles(env, packageId, dispatch?.state === "pending" ? UNDISPATCHED_FILE : LOST_FILE);
-  await env.DB.prepare("UPDATE export_repairs SET resolved_at = ?, updated_at = ? WHERE package_id = ? AND resolved_at IS NULL")
-    .bind(time, time, packageId)
+  // An unfinished cleanup outlives the package's budget: the sweep keeps it.
+  await env.DB.prepare("UPDATE export_repairs SET resolved_at = ?, updated_at = ? WHERE package_id = ? AND resolved_at IS NULL AND reason != ?")
+    .bind(time, time, packageId, CLEANUP_REASON)
     .run();
 }
 
@@ -220,6 +228,16 @@ export async function abandonExportPackage(env: Env, packageId: string) {
  * (not yet, or no longer).
  */
 export async function recoverExportPackage(env: Env, packageId: string): Promise<RecoveryOutcome> {
+  const outcome = await recoverRepairs(env, packageId);
+  if (outcome === "missing") return outcome;
+  // Objects of failed files still to be deleted (#489): "waiting" until gone.
+  // Only an outstanding delete is left, so nothing is counted toward the
+  // package's recovery budget, which would otherwise end its live files lost.
+  const unfinished = await finishCleanup(env, packageId);
+  return unfinished && outcome === "done" ? "waiting" : outcome;
+}
+
+async function recoverRepairs(env: Env, packageId: string): Promise<RecoveryOutcome> {
   const exists = await env.DB.prepare("SELECT id FROM export_packages WHERE id = ?").bind(packageId).first();
   if (!exists) return "missing";
   try {
@@ -229,9 +247,9 @@ export async function recoverExportPackage(env: Env, packageId: string): Promise
     return "pending";
   }
   const { results: repairs } = await env.DB.prepare(
-    "SELECT id, target, attempts, progress, waiting_since FROM export_repairs WHERE package_id = ? AND resolved_at IS NULL",
+    "SELECT id, target, attempts, progress, waiting_since FROM export_repairs WHERE package_id = ? AND resolved_at IS NULL AND reason != ?",
   )
-    .bind(packageId)
+    .bind(packageId, CLEANUP_REASON)
     .all<RepairRow>();
   if (!repairs.length) return "done";
   // D1 binds at most 100 values per statement.
@@ -370,10 +388,11 @@ export async function recoverExports(env: Env, limit = 50) {
   const { results: stale } = await env.DB.prepare(
     `SELECT p.id FROM export_packages p JOIN export_dispatches d ON d.package_id = p.id
      WHERE p.status IN ('queued','running') AND p.cancelled_at IS NULL AND d.state = 'dispatched' AND p.updated_at < ?
-       AND NOT EXISTS (SELECT 1 FROM export_repairs r WHERE r.package_id = p.id AND r.resolved_at IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM export_repairs r WHERE r.package_id = p.id AND r.resolved_at IS NULL AND r.reason != ?)
      ORDER BY p.updated_at, p.id LIMIT ?`,
   )
-    .bind(new Date(Date.now() - EXPORT_RECOVERY.stallMs).toISOString(), limit)
+    // An open cleanup record watches one object, not the package's messages.
+    .bind(new Date(Date.now() - EXPORT_RECOVERY.stallMs).toISOString(), CLEANUP_REASON, limit)
     .all<{ id: string }>();
   for (const row of stale)
     await recordExportRepair(env, { kind: "export", packageId: row.id, final: true }, "stalled").catch((error) =>
