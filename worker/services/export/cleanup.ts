@@ -12,23 +12,40 @@
  */
 import type { Env } from "../../env";
 import { id } from "../../lib/ids";
+import { registerExportRecovery } from "./dispatch";
 
 export const CLEANUP_REASON = "cleanup";
 const PREFIX = "cleanup:";
 export const cleanupTarget = (fileId: string) => PREFIX + fileId;
 
+/**
+ * Cleanup records finishCleanup works through in one invocation. Each costs an
+ * R2 delete (and a head when it fails) and a D1 write; the rest are left for
+ * the next alarm or sweep, least recently tried first.
+ */
+export const CLEANUP_BATCH = 25;
+
 const now = () => new Date().toISOString();
 
-/** Record that the file's stored object still has to be deleted. Throws when it cannot be written. */
+/**
+ * Record that the file's stored object still has to be deleted, and arm the
+ * package's recovery alarm so the record is finished without a redelivery.
+ * Throws when the record cannot be written.
+ */
 export async function recordCleanup(env: Env, packageId: string, fileId: string) {
   const time = now();
-  await env.DB.prepare(
+  const written = await env.DB.prepare(
     `INSERT INTO export_repairs (id, package_id, target, reason, created_at, updated_at)
      SELECT ?, id, ?, ?, ?, ? FROM export_packages WHERE id = ?
      ON CONFLICT (package_id, target) DO UPDATE SET updated_at = excluded.updated_at, resolved_at = NULL`,
   )
     .bind(id("exprep"), cleanupTarget(fileId), CLEANUP_REASON, time, time, packageId)
     .run();
+  if (written.meta.changes)
+    await registerExportRecovery(env, packageId).catch(() => {
+      // The hourly cron also sweeps open cleanup records.
+      console.error(`Export cleanup alarm deferred for ${packageId}`);
+    });
 }
 
 /** Delete one object. Returns the fault when it may still be stored; a missing object is not one. */
@@ -70,8 +87,9 @@ export async function discardObject(env: Env, packageId: string, file: { id: str
 }
 
 /**
- * Work through the package's open cleanup records and return how many are
- * still unfinished.
+ * Work through at most CLEANUP_BATCH of the package's open cleanup records,
+ * least recently tried first, and return a nonzero count while any record is
+ * still open.
  *
  * An object is deleted only when its file row is 'failed'. That state is
  * terminal and no writer can have finished the file, so no download, archive
@@ -83,12 +101,14 @@ export async function finishCleanup(env: Env, packageId: string): Promise<number
   const { results } = await env.DB.prepare(
     `SELECT r.id, f.r2_key, f.status FROM export_repairs r
      LEFT JOIN export_files f ON f.package_id = r.package_id AND f.id = substr(r.target, ${PREFIX.length + 1})
-     WHERE r.package_id = ? AND r.reason = ? AND r.resolved_at IS NULL`,
+     WHERE r.package_id = ? AND r.reason = ? AND r.resolved_at IS NULL
+     ORDER BY r.updated_at, r.id LIMIT ?`,
   )
-    .bind(packageId, CLEANUP_REASON)
+    .bind(packageId, CLEANUP_REASON, CLEANUP_BATCH + 1)
     .all<{ id: string; r2_key: string | null; status: string | null }>();
-  let unfinished = 0;
-  for (const record of results) {
+  // Records past the batch are left open for the next pass.
+  let unfinished = Math.max(results.length - CLEANUP_BATCH, 0);
+  for (const record of results.slice(0, CLEANUP_BATCH)) {
     const fault = record.r2_key && record.status === "failed" ? await remove(env, record.r2_key) : undefined;
     const time = now();
     if (fault === undefined)

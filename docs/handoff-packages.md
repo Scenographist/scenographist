@@ -123,7 +123,19 @@ column and resolves a `cleanup` row without acting on it.
   hourly sweep finish open rows; they are not subject to the repair budget
   and stay open until the object is gone. An object is deleted only while its
   file row is `failed`; a file written before the cancel is `succeeded` and
-  is kept. An object that is already missing counts as cleaned.
+  is kept. An object that is already missing counts as cleaned. Recording a
+  row arms the package's recovery alarm. An open row is not counted against
+  the package's recovery budget, and it does not stop the sweep from opening
+  a `stalled` record for a package whose messages were lost.
+- **Cost.** The file rows do not say whether a cancelled file reached the
+  storage step, so every file message of a cancelled package reads its file
+  row and, for a failed file, deletes its object (usually absent) and closes
+  any open row. During a storage outage each such message is retried to its
+  last attempt and leaves a `cleanup` row (and a `lost_file` row, which
+  recovery resolves at once for a cancelled package). The alarm and the sweep
+  work through at most 25 `cleanup` rows of a package per pass
+  (`CLEANUP_BATCH`), least recently tried first, and leave the rest for the
+  next pass.
 
 ## Dispatch and repair (#469, #470, #471)
 
