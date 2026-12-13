@@ -120,11 +120,45 @@ function linePatterns(line, vitest) {
  * The test files CI does not run. sources: `workflows` (texts), `scripts`
  * (package.json scripts), `vitest` (config file name to text).
  */
-export function unrun(tests, { workflows = [], scripts = {}, vitest = {} } = {}) {
+export function unrun(tests, { workflows = [], scripts = {}, vitest = {}, shell = {} } = {}) {
   const commands = workflows.flatMap(runCommands);
-  const lines = [...commands, ...invokedScripts(commands, scripts).values()];
+  const direct = [...commands, ...invokedScripts(commands, scripts).values()];
+  const lines = [...direct, ...shellLines(direct, shell)];
   const patterns = lines.flatMap((line) => linePatterns(line, vitest));
   return tests.filter((file) => !patterns.some((p) => p.test(file)));
+}
+
+/** The shell scripts some lines run with `bash <file>.sh` (or `sh`). */
+export function shellCalls(lines) {
+  const out = [];
+  for (const line of lines)
+    for (const m of String(line).matchAll(/(?:^|[\s;&|(])(?:bash|sh)\s+(?:-[a-z]+\s+)*['"]?([\w./-]+\.sh)\b/g)) out.push(m[1].replace(/^\.\//, ''));
+  return out;
+}
+
+/**
+ * The lines of the shell scripts reached from `lines`, directly or through
+ * another script. `shell` maps a script path to its text. A script that sets
+ * `here` to its own folder (`here=$(cd "$(dirname "$0")" && pwd)`) has
+ * `$here` and `${here}` read as that folder, so `python "$here/test_x.py"`
+ * names the file it runs.
+ */
+export function shellLines(lines, shell) {
+  const seen = new Set();
+  const out = [];
+  const queue = shellCalls(lines);
+  while (queue.length) {
+    const path = queue.shift();
+    if (seen.has(path) || typeof shell?.[path] !== 'string') continue;
+    seen.add(path);
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
+    const text = shell[path];
+    const hereIsDir = /^\s*here=["']?\$\(\s*cd\s+["']?\$\(\s*dirname\s+["']?\$0["']?\s*\)["']?\s*&&\s*pwd\s*\)["']?\s*$/m.test(text);
+    const body = text.split('\n').filter((l) => !/^\s*#/.test(l)).map((l) => (hereIsDir ? l.replace(/\$\{here\}|\$here\b/g, dir) : l));
+    out.push(...body);
+    queue.push(...shellCalls(body));
+  }
+  return out;
 }
 
 /** The places CI commands live: the workflows, the npm scripts and the vitest configs. */
@@ -136,7 +170,15 @@ export function ciSources(root) {
   for (const body of Object.values(scripts))
     for (const m of body.matchAll(/--config\s+(\S+)/g)) if (existsSync(join(root, m[1]))) vitest[m[1]] = readFileSync(join(root, m[1]), 'utf8');
   if (existsSync(join(root, 'vitest.config.ts'))) vitest['vitest.config.ts'] = readFileSync(join(root, 'vitest.config.ts'), 'utf8');
-  return { workflows, scripts, vitest };
+  const shell = {};
+  const queue = shellCalls([...workflows.flatMap(runCommands), ...Object.values(scripts)]);
+  while (queue.length) {
+    const path = queue.shift();
+    if (path in shell || !existsSync(join(root, path))) continue;
+    shell[path] = readFileSync(join(root, path), 'utf8');
+    queue.push(...shellCalls(shell[path].split('\n')));
+  }
+  return { workflows, scripts, vitest, shell };
 }
 
 /** The specs scripts/ci/draw-specs.sh selects: its `selected=(...)` line, the one list the Draw workflow follows. */

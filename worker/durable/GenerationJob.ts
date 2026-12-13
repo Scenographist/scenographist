@@ -61,7 +61,7 @@ interface PendingExport {
   attempts: number;
   missing: number;
 }
-const MAX_ENQUEUE_ATTEMPTS = 240;
+export const MAX_ENQUEUE_ATTEMPTS = 240;
 
 /** Backoff schedule in ms. Generation rarely finishes in under ~20s. */
 const POLL_SCHEDULE = [

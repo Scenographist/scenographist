@@ -99,6 +99,64 @@ final message retries while files are pending, and the last file message also
 settles the package. Failures never touch `generation_jobs`. No second queue
 was needed (see spike).
 
+## Take identity and cancelled uploads (#488, #489)
+
+Migration `0026_export_take_source_cleanup.sql` adds
+`export_packages.take_source` and the `export_repairs` reason `cleanup` (the
+table is rebuilt with its rows, because a CHECK cannot be altered). Apply it
+before deploying a Worker with this code: without the column
+`POST /api/scenes/:id/exports` fails with 500. A previous Worker ignores the
+column and resolves a `cleanup` row without acting on it.
+
+Rolling back to a Worker without this code therefore drops unfinished
+cleanup: its recovery resolves every open `cleanup` row of a package it
+looks at (a `cleanup:` target never names a pending file), and abandoning a
+package resolves them too, without deleting the object. The object stays in R2 under the package prefix with no record, and
+redeploying this Worker does not reopen the row. No file a package kept is
+affected. The previous Worker's stall query also counts an open `cleanup` row
+as an open repair, so it does not open a `stalled` record for that package.
+Before rolling back, list what would be left:
+`SELECT package_id, target FROM export_repairs WHERE reason = 'cleanup' AND resolved_at IS NULL`;
+after rolling back, delete those objects by hand (key: the package's
+`r2_prefix` and the file's `path`) or redeploy this Worker first.
+
+- **One take per package.** A package created from a take stores the take's
+  id, number, name and scene revision in `take_source`, read from the same row
+  as the snapshot. Every writer and the readiness view state the take from
+  that record, including on a retry and after the take is renamed or deleted;
+  a package created later carries the name the take has then. A package
+  stored before the column reads the take row, as before.
+- **Cancelled uploads.** When a file ends failed while its object is being
+  stored (the package was cancelled, recovery gave the file up, or a duplicate
+  delivery failed it), the consumer writes an `export_repairs` row (`reason`
+  `cleanup`, `target` `cleanup:{fileId}`) before it deletes the object. If the delete fails the
+  message is retried, not acknowledged. A redelivered message of a failed file
+  deletes its object again, with or without a row. The recovery alarm and the
+  hourly sweep finish open rows; they are not subject to the repair budget
+  and stay open until the object is gone. An object is deleted only while its
+  file row is `failed`; a file written before the cancel is `succeeded` and
+  is kept. An object that is already missing counts as cleaned. Recording a
+  row arms the package's recovery alarm. An open row is not counted against
+  the package's recovery budget, and it does not stop the sweep from opening
+  a `stalled` record for a package whose messages were lost.
+- **Cost.** The file rows do not say whether a cancelled file reached the
+  storage step, so every file message of a cancelled package reads its file
+  row and, for a failed file, deletes its object (usually absent) and closes
+  any open row. During a storage outage each such message is retried to its
+  last attempt and leaves a `cleanup` row (and a `lost_file` row, which
+  recovery resolves at once for a cancelled package). The alarm and the sweep
+  work through at most 25 `cleanup` rows of a package per pass
+  (`CLEANUP_BATCH`), least recently tried first, and leave the rest for the
+  next pass. One sweep (up to 50 packages) can thus add up to 1,250 cleanup
+  attempts, each an R2 delete, an R2 head when the delete fails and a D1
+  write: about 3,750 subrequests during a storage outage, on top of the
+  sweep's other work. That fits the paid plan's limit but not the free plan's.
+  While any `cleanup` row of a package stays open its recovery alarm re-arms
+  every 60 seconds, without limit, since nothing else deletes the object; each
+  failed attempt increments the row's `attempts` and stores the error in
+  `detail`, so a delete that keeps failing shows there (and in the Worker log)
+  and is an operator's to resolve.
+
 ## Dispatch and repair (#469, #470, #471)
 
 Migration `0025_export_dispatch.sql` adds `export_dispatches` and

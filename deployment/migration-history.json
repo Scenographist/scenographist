@@ -104,6 +104,10 @@
     {
       "name": "0025_export_dispatch.sql",
       "sha256": "df93c80ea43c971f4c4f303b56738c328f54c5e7666afb078e11d6223cbbbb3b"
+    },
+    {
+      "name": "0026_export_take_source_cleanup.sql",
+      "sha256": "d602a2a6e355ee9912932e378b2ad7bdcbf117113696fa804fc813f80eff68c1"
     }
   ],
   "durableObjects": [
