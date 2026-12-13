@@ -413,7 +413,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.full == 'true'
-    timeout-minutes: 5
+    timeout-minutes: 20
+    env:
+      # The release smoke's browser cases and hydration step must run here, not be skipped (#474).
+      SCENOGRAPHIST_SMOKE_HYDRATE: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -423,10 +426,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: npm run check:deployment
       - run: npm run test:deployment
       - run: node --import tsx --test scripts/drills/*.test.ts
       - run: node --import tsx scripts/drills/restore-local.ts --record test-results/recovery-local.json
+      # Each #473 case as a real drill (--lose per store, --with-faults, --interrupt-after-d1, --fail-migration).
+      - run: node --import tsx --test scripts/drills/restore-local.cases.ts
       # Migration history is compared with the base commit's own Git objects
       # (docs/deployment.md), which this change cannot rewrite.
       - env:
