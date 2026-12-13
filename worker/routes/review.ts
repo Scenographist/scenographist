@@ -631,6 +631,14 @@ review.get("/api/review/:token/comments", async (c) => {
   return c.json({ threads: await threadsForLink(c.env, link), decisions: results.map(toDecision) });
 });
 
+/** Review assets: kept by the browser, but revalidated on every use (#480). */
+export const REVIEW_ASSET_CACHE = "private, no-cache";
+/** RFC 9110 weak comparison of an If-None-Match list against one stored etag. */
+export function etagMatches(header: string, etag: string) {
+  const bare = (t: string) => t.trim().replace(/^W\//, "");
+  return header.split(",").some((t) => t.trim() === "*" || bare(t) === bare(etag));
+}
+
 review.get("/api/review/:token/assets/*", async (c) => {
   const { link } = await loadLink(c);
   const prefix = `/api/review/${c.req.param("token")}/assets/`;
@@ -644,12 +652,23 @@ review.get("/api/review/:token/assets/*", async (c) => {
   ]);
   if (!key || !allowed.has(key) || !key.startsWith(`users/${link.user_id}/`) || key.includes(".."))
     throw notFound("Asset not found");
+  // #480: a revoked link must stop a reopened review from showing its assets,
+  // even from a browser that cached them. Assets may be stored, but every reuse
+  // asks the Worker first (no-cache), which checks the link above before
+  // answering. An unchanged asset on a live link costs a 304, not a download.
+  const cached = c.req.header("If-None-Match");
+  if (cached) {
+    const head = await c.env.BUCKET.head(key);
+    if (!head) throw notFound("Asset not found");
+    if (etagMatches(cached, head.httpEtag))
+      return new Response(null, { status: 304, headers: { etag: head.httpEtag, "Cache-Control": REVIEW_ASSET_CACHE } });
+  }
   const object = await c.env.BUCKET.get(key);
   if (!object) throw notFound("Asset not found");
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
-  headers.set("Cache-Control", "private, max-age=3600");
+  headers.set("Cache-Control", REVIEW_ASSET_CACHE);
   return new Response(object.body, { headers });
 });
 
