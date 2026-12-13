@@ -225,6 +225,33 @@ and any editor add-on or live hand-off.
   after the live edits and take B. It checks the route's drop with
   pygltflib and Blender 5.3.1, and requires the same publication id the host
   sealed from take A's stored bytes.
+- `scripts/receiving/stored_drop.py` reads that run's drop before anything else
+  does, and stops with nothing unpacked when (#490):
+  - a ZIP holds one path twice (`duplicate_zip_entry`), or a path that is not
+    plain and relative (`unsafe_zip_path`);
+  - a package's file list or the published manifest's `files` lists one path
+    twice (`duplicate_manifest_row`);
+  - a JSON object names one member twice (`duplicate_json_key`).
+
+  It then joins the ids (#491), reporting `identity_mismatch: <field>`:
+  - each take's package, download links, snapshot and `engine/manifest.json`
+    against that take's row;
+  - the route's `receipt.json` and the manifest's `source` against take A's
+    row, the snapshot's project and scene, and the signed-in owner;
+  - both publication ids the route answered against the archive's
+    `publication.json`, and the sealed package against take A's packages.
+
+  Generated ids are still never compared with fixed values. The manifest
+  digest, the file hashes and the Blender import stay in
+  `check_publication.py`, unchanged.
+- `scripts/receiving/test_stored_drop.py` runs in the same script, on that
+  run's drop. It builds 127 altered copies (32 duplicate ZIP entries, 14
+  duplicate rows, 12 with both, 4 duplicate JSON members, 4 unsafe paths, 61
+  identity mismatches) and requires each to be refused for its named reason
+  only, with three controls that must pass and three earlier failures that
+  must keep their own message. The checker at `c629d6e` accepted all 127.
+  Not checked: an entry present in the ZIP's local headers but absent from
+  its central directory, and paths that differ only by letter case.
 
 ## Operator interaction (steps 1–3 not built in the app)
 

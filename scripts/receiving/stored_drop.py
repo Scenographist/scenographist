@@ -25,9 +25,26 @@ publication id, and the route's archive is written to <out>/published/drop/
 Negative control: take a's file list against take b's ZIP must disagree.
 Take b adds a riser and swaps two materials, so at least one size differs.
 
-Generated ids (user, take, package) are carried as given and never compared
-with fixed values. Identity is the scene's own object and material ids, checked
-later by check_publication.py. Exit 1 on any failure.
+Before any of that (#490), and before any path is used as a key or written:
+no ZIP may hold two entries with one path, no file list (a package's, or the
+published manifest's) two rows with one path, and no JSON object two members
+with one name; every ZIP path must be a plain relative one. A dict built from
+such input keeps the last value and hides the first, so these stop the run
+with the duplicated path named and nothing unpacked.
+
+Identity (#491). Generated ids (user, take, package) are never compared with
+fixed values, but they must agree with each other wherever they appear:
+  - each take: its package id, the package's scene and take id, each file's
+    download link, the snapshot's scene and revision, and the scene named in
+    the ZIP's engine/manifest.json;
+  - published: the receipt (shared/export/take-publication.ts,
+    publicationExchangeReceipt) and the manifest's source in the route's
+    archive, against take a's row, the snapshot's project and scene and the
+    signed-in owner; the two publication ids the route answered against the
+    archive's publication.json; the package it sealed against take a's packages.
+Each disagreement is reported as "identity_mismatch: <field>: ...". The scene's
+own object and material ids, the manifest digest and the file hashes are
+checked later by check_publication.py. Exit 1 on any failure.
 """
 
 from __future__ import annotations
@@ -35,9 +52,166 @@ from __future__ import annotations
 import base64
 import io
 import json
+import posixpath
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
+
+TAKES = ("a", "b", "again")
+PUBLICATION_JSON, RECEIPT_JSON = "publication.json", "receipt.json"
+
+
+def load_json(text: str | bytes, where: str, fails: list[str]):
+    """json.loads, reporting any object that names one member twice (the last would win)."""
+    def pairs(items):
+        for name, n in Counter(k for k, _ in items).items():
+            if n > 1:
+                fails.append(f"duplicate_json_key: {where}: {name!r} appears {n} times in one object")
+        return dict(items)
+    return json.loads(text, object_pairs_hook=pairs)
+
+
+def zip_names(archive_b64: str) -> list[str]:
+    """Every entry path in the ZIP's directory, in order, repeats included."""
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(archive_b64))) as z:
+        return [i.filename for i in z.infolist()]
+
+
+def duplicate_paths(paths: list, code: str, where: str) -> list[str]:
+    return [f"{code}: {where}: {p} appears {n} times" for p, n in sorted(Counter(paths).items(), key=lambda kv: str(kv[0])) if n > 1]
+
+
+def unsafe_paths(names: list[str], where: str) -> list[str]:
+    """A path that is not its own plain relative form would alias another entry once written."""
+    out = []
+    for n in sorted(set(names)):
+        if not n or n.startswith("/") or "\\" in n or ":" in n or posixpath.normpath(n) != n or n.split("/")[0] == "..":
+            out.append(f"unsafe_zip_path: {where}: {n!r} is not a plain relative path")
+    return out
+
+
+def preflight(drop: dict) -> list[str]:
+    """#490: duplicates and aliases, found from the raw lists before any index exists."""
+    fails: list[str] = []
+    for key in TAKES:
+        t = drop[key]
+        names = zip_names(t["archive"])
+        fails += duplicate_paths(names, "duplicate_zip_entry", f"take {key} ZIP")
+        fails += unsafe_paths(names, f"take {key} ZIP")
+        fails += duplicate_paths([f["path"] for f in t["package"]["files"]], "duplicate_manifest_row", f"take {key} file list")
+    if "published" in drop:
+        raw = drop["published"]["archive"]
+        names = zip_names(raw)
+        dup = duplicate_paths(names, "duplicate_zip_entry", "published ZIP")
+        fails += dup + unsafe_paths(names, "published ZIP")
+        if not dup and PUBLICATION_JSON in names:
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(raw))) as z:
+                pub = load_json(z.read(PUBLICATION_JSON), "published publication.json", fails)
+                if RECEIPT_JSON in names:
+                    load_json(z.read(RECEIPT_JSON), "published receipt.json", fails)
+            fails += duplicate_paths([f["path"] for f in pub["manifest"]["files"]], "duplicate_manifest_row", "published manifest files")
+    return fails
+
+
+class Joins:
+    """Collects identity disagreements, each naming the field that disagrees."""
+
+    def __init__(self) -> None:
+        self.fails: list[str] = []
+
+    def same(self, field: str, got, source: str, want) -> None:
+        if type(got) is not type(want) or got != want:
+            self.fails.append(f"identity_mismatch: {field}: {got!r}, but {source} is {want!r}")
+
+
+def at(value, *path):
+    """Nested lookup; a missing member reads as the string '<missing>', which equals nothing real."""
+    for k in path:
+        if isinstance(value, dict) and k in value:
+            value = value[k]
+        elif isinstance(value, list) and isinstance(k, int) and k < len(value):
+            value = value[k]
+        else:
+            return "<missing>"
+    return value
+
+
+def take_identity(key: str, t: dict, files: dict[str, bytes], j: Joins) -> None:
+    take, pkg, snap = t["take"], t["package"], t["snapshot"]
+    w = f"take {key}"
+    j.same(f"{w} package.id", at(pkg, "id"), f"{w} packageId", t["packageId"])
+    j.same(f"{w} package.options.takeId", at(pkg, "options", "takeId"), f"{w} take.id", take["id"])
+    j.same(f"{w} package.sceneId", at(pkg, "sceneId"), f"{w} take.sceneId", take["sceneId"])
+    j.same(f"{w} package.kind", at(pkg, "kind"), "the engine package kind", "engine")
+    j.same(f"{w} snapshot.id", at(snap, "id"), f"{w} take.sceneId", take["sceneId"])
+    j.same(f"{w} snapshot.revision", at(snap, "revision"), f"{w} take.sceneRevision", take["sceneRevision"])
+    for i, f in enumerate(pkg["files"]):
+        j.same(f"{w} package.files[{i}].url", at(f, "url"), "this package's link for that path", f"/api/exports/{t['packageId']}/files/{f['path']}")
+    if "engine/manifest.json" in files:
+        scene = at(load_json(files["engine/manifest.json"], f"{w} engine/manifest.json", j.fails), "scene")
+        j.same(f"{w} engine/manifest.json scene.id", at(scene, "id"), f"{w} take.sceneId", take["sceneId"])
+        j.same(f"{w} engine/manifest.json scene.revision", at(scene, "revision"), f"{w} take.sceneRevision", take["sceneRevision"])
+
+
+def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
+    """#491: the route's receipt and manifest source against take a, its scene, project and owner."""
+    p, a = drop["published"], drop["a"]
+    take, snap = a["take"], a["snapshot"]
+    missing = [n for n in (PUBLICATION_JSON, RECEIPT_JSON) if n not in files]
+    if missing:
+        j.fails.append(f"identity_mismatch: published ZIP: no {' or '.join(missing)} to join")
+        return
+    pub = load_json(files[PUBLICATION_JSON], "published publication.json", j.fails)
+    receipt = load_json(files[RECEIPT_JSON], "published receipt.json", j.fails)
+    src = at(pub, "manifest", "source")
+
+    # The publication the route answered with is the one in its archive.
+    for i in (0, 1):
+        j.same(f"published.publicationId[{i}]", at(p, "publicationId", i), "the archive's publication.json publicationId", at(pub, "publicationId"))
+    digest = at(pub, "digest")
+    j.same("publication.json publicationId", at(pub, "publicationId"), "the id derived from publication.json digest", "pub_" + str(digest)[:24])
+    of_a = [a["packageId"], drop["again"]["packageId"]]
+    if at(p, "packageId") not in of_a:
+        j.fails.append(f"identity_mismatch: published.packageId: {at(p, 'packageId')!r}, but take a's packages (first export, exported again) are {of_a!r}")
+
+    # The manifest's source is take a's own row and the frozen snapshot's scene and project.
+    m = "publication.json manifest.source"
+    j.same(f"{m}.system", at(src, "system"), "the take source system", "scenographist-take")
+    j.same(f"{m}.takeId", at(src, "takeId"), "take a take.id", take["id"])
+    j.same(f"{m}.takeNumber", at(src, "takeNumber"), "take a take.number", take["number"])
+    j.same(f"{m}.takeName", at(src, "takeName"), "take a take.name", take["name"])
+    j.same(f"{m}.sceneRevision", at(src, "sceneRevision"), "take a take.sceneRevision", take["sceneRevision"])
+    j.same(f"{m}.frozenAt", at(src, "frozenAt"), "take a take.createdAt", take["createdAt"])
+    j.same(f"{m}.sceneId", at(src, "sceneId"), "take a take.sceneId", take["sceneId"])
+    j.same(f"{m}.projectId", at(src, "projectId"), "take a snapshot.projectId", snap["projectId"])
+
+    # The receipt, field by field as publicationExchangeReceipt and the publish route write it.
+    r = "receipt.json"
+    j.same(f"{r} contract", at(receipt, "contract"), "the Connect contract", "scenographist.connect/v1")
+    j.same(f"{r} connector", at(receipt, "connector"), "the publishing connector", "frozen-takes")
+    j.same(f"{r} direction", at(receipt, "direction"), "a publication's direction", "out")
+    j.same(f"{r} status", at(receipt, "status"), "the first publish answer", at(p, "status", 0))
+    j.same(f"{r} error", at(receipt, "error"), "an applied receipt's error", None)
+    j.same(f"{r} target", at(receipt, "target"), "an unverified target", None)
+    j.same(f"{r} source.system", at(receipt, "source", "system"), "the take source system", "scenographist-take")
+    j.same(f"{r} source.versionId", at(receipt, "source", "versionId"), "take a take.id", take["id"])
+    j.same(f"{r} source.label", at(receipt, "source", "label"), "take a take.name", take["name"])
+    j.same(f"{r} source.createdAt", at(receipt, "source", "createdAt"), "take a take.createdAt", take["createdAt"])
+    j.same(f"{r} scope.projectId", at(receipt, "scope", "projectId"), "take a snapshot.projectId", snap["projectId"])
+    j.same(f"{r} scope.sceneId", at(receipt, "scope", "sceneId"), "take a take.sceneId", take["sceneId"])
+    j.same(f"{r} ownerId", at(receipt, "ownerId"), "the drop's ownerId", drop["ownerId"])
+    j.same(f"{r} connectionId", at(receipt, "connectionId"), "the frozen-takes connection of take a's scene", f"frozen-takes:{take['sceneId']}")
+    exchange = at(receipt, "exchangeId")
+    if not isinstance(exchange, str) or not exchange or exchange == "<missing>":
+        j.fails.append(f"identity_mismatch: {r} exchangeId: {exchange!r} is not an exchange id")
+
+    # The archive holds exactly the two documents and the manifest's files.
+    listed = {"files/" + f["path"] for f in at(pub, "manifest", "files")} | {PUBLICATION_JSON, RECEIPT_JSON}
+    for n in sorted(set(files) - listed):
+        j.fails.append(f"identity_mismatch: published ZIP: {n} is not publication.json, receipt.json or a manifest file")
+    for n in sorted(listed - set(files)):
+        j.fails.append(f"identity_mismatch: published ZIP: {n} is listed in the manifest, not in the ZIP")
 
 
 def entries(archive_b64: str) -> dict[str, bytes]:
@@ -62,13 +236,21 @@ def disagreements(package: dict, files: dict[str, bytes]) -> list[str]:
 
 def main() -> int:
     source, out = Path(sys.argv[1]), Path(sys.argv[2])
-    drop = json.loads(source.read_text())
     fails: list[str] = []
+    drop = load_json(source.read_text(), "stored-drop.json", fails)
+    # #490: nothing is indexed by path, compared or written until every path is known to be unique.
+    fails += preflight(drop)
+    if fails:
+        for f in fails:
+            print("FAIL " + f)
+        return 1
+    joins = Joins()
     unpacked = {}
-    for key in ("a", "b", "again"):
+    for key in TAKES:
         t = drop[key]
         files = entries(t["archive"])
         unpacked[key] = files
+        take_identity(key, t, files, joins)
         for d in disagreements(t["package"], files):
             fails.append(f"take {key}: {d}")
         # Each file's own download link must serve the ZIP entry's bytes.
@@ -112,12 +294,23 @@ def main() -> int:
         if p["publicationId"][0] != p["publicationId"][1]:
             fails.append(f"publish twice gave two publications: {p['publicationId']}")
         files = entries(p["archive"])
+        published_identity(drop, files, joins)
         for path, data in files.items():
             q = out / "published" / "drop" / path
             q.parent.mkdir(parents=True, exist_ok=True)
             q.write_bytes(data)
         print(f"take a published through the route: {p['status'][0]} then {p['status'][1]}, "
               f"{p['publicationId'][0]}, drop entries {sorted(files)}")
+    # One scene, one project and one owner throughout; take b is another take of it.
+    for key in ("b", "again"):
+        joins.same(f"take {key} take.sceneId", drop[key]["take"]["sceneId"], "take a take.sceneId", drop["a"]["take"]["sceneId"])
+        joins.same(f"take {key} snapshot.projectId", at(drop[key]["snapshot"], "projectId"), "take a snapshot.projectId", at(drop["a"]["snapshot"], "projectId"))
+    if drop["b"]["take"]["id"] == drop["a"]["take"]["id"]:
+        joins.fails.append(f"identity_mismatch: take b take.id: {drop['b']['take']['id']!r} is take a's id")
+    if not joins.fails:
+        print("identity: each take's package, links, snapshot and engine manifest name that take and scene"
+              + ("; the receipt, the manifest source and both reply ids name take a, its scene, project, owner and the archive's publication" if "published" in drop else ""))
+    fails += joins.fails
     for f in fails:
         print("FAIL " + f)
     return 1 if fails else 0
