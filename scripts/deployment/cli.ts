@@ -14,6 +14,7 @@ import {
   type Report,
 } from "./preflight";
 import { verifyRemote } from "./remote";
+import { readHistoryBase, type HistoryBase } from "./history";
 
 export interface CliOptions extends Options {
   online: boolean;
@@ -42,6 +43,7 @@ export function argumentsFor(argv: string[], root = process.cwd()): CliOptions {
       "secret-names": { type: "string" },
       "secrets-file": { type: "string" },
       capabilities: { type: "string" },
+      "history-base": { type: "string" },
       online: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
     },
@@ -75,9 +77,21 @@ export function argumentsFor(argv: string[], root = process.cwd()): CliOptions {
       throw new Error();
     plannedNames.push(...Object.keys(secrets));
   }
+  let historyBase: HistoryBase | "unavailable" | undefined;
+  if (values["history-base"] !== undefined)
+    try {
+      historyBase = readHistoryBase(
+        root,
+        values["history-base"],
+        values.config,
+      );
+    } catch {
+      historyBase = "unavailable";
+    }
   return {
     root,
     config: values.config,
+    historyBase,
     target: values.target as Target,
     intent: values.intent ? (jsonFile(values.intent) as Intent) : undefined,
     secretNames: [
