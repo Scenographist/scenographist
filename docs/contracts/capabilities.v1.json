@@ -91,9 +91,9 @@
           "id": "analysis.breakdown",
           "area": "analysis",
           "label": "Brief breakdown",
-          "state": "available",
-          "reason": "ok",
-          "message": "Brief breakdown is available.",
+          "state": "disabled",
+          "reason": "runtime_not_permitted",
+          "message": "Brief breakdown does not run here. You can still write it by hand.",
           "since": null
         },
         {
@@ -215,9 +215,9 @@
           "id": "analysis.breakdown",
           "area": "analysis",
           "label": "Brief breakdown",
-          "state": "available",
-          "reason": "ok",
-          "message": "Brief breakdown is available.",
+          "state": "disabled",
+          "reason": "runtime_not_permitted",
+          "message": "Brief breakdown does not run here. You can still write it by hand.",
           "since": null
         },
         {
@@ -339,9 +339,9 @@
           "id": "analysis.breakdown",
           "area": "analysis",
           "label": "Brief breakdown",
-          "state": "available",
-          "reason": "ok",
-          "message": "Brief breakdown is available.",
+          "state": "disabled",
+          "reason": "runtime_not_permitted",
+          "message": "Brief breakdown does not run here. You can still write it by hand.",
           "since": null
         },
         {
