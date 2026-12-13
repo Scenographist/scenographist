@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { rendererInfo } from './renderer-info';
+import { checkedScene } from './scene-read';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 let group = 0;
@@ -24,9 +25,50 @@ async function fixture(context: BrowserContext, saved = true) {
     const take = await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Site visit take' } });
     expect(take.status()).toBe(201);takeId = (await take.json()).id;
   }
-  const read = async () => await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
+  const read = async () => checkedScene(await api.get(`/api/scenes/${scene.id}`), scene.id);
   return { scene: await read(), read, takeId };
 }
+
+// #459: four injected responses for the read helper. No browser, no server:
+// the three refusals fail in the helper, each at its own check, and the altered
+// scene passes the helper and fails at the same comparison the cases use.
+test('the scene read helper names a 401, a 429 and a wrong scene, and leaves an altered scene to the comparison', async () => {
+  const object = { id: 'Screen', name: 'Screen', position: { x: 3, y: 1, z: 0 } };
+  const baseline = { id: 'scene-synthetic', revision: 4, objects: [object] };
+  const secret = 'SYNTHETIC-CREDENTIAL', marker = 'SYNTHETIC-BODY-MARKER';
+  const injected = (status: number, body: unknown, contentType = 'application/json; charset=utf-8') => ({
+    status: () => status,
+    headers: () => ({ 'content-type': contentType, 'set-cookie': `session=${secret}` }),
+    json: async () => { if (typeof body === 'string') throw new SyntaxError(`Unexpected token in ${body}`); return body; },
+  });
+  const failure = async (response: ReturnType<typeof injected>) => {
+    const error = await checkedScene(response, baseline.id).then(() => null, (e: Error) => e);
+    expect(error, 'the injected response must be refused by the helper').not.toBeNull();
+    expect(error!.message).not.toContain(secret);
+    expect(error!.message).not.toContain(marker);
+    expect(error!.stack ?? '').not.toContain(marker);
+    return error!.message;
+  };
+  expect(await failure(injected(401, { error: marker }))).toBe('scene read failed: unauthorized (HTTP 401)');
+  expect(await failure(injected(429, { error: marker }))).toBe('scene read failed: rate limited (HTTP 429)');
+  expect(await failure(injected(200, { ...baseline, id: `other-${marker}` }))).toBe('scene read failed: wrong scene (the response is for a different scene id)');
+  // The neighbouring categories, so that none of them can pass as another.
+  expect(await failure(injected(503, { error: marker }))).toBe('scene read failed: unexpected status (HTTP 503)');
+  expect(await failure(injected(200, `<html>${marker}</html>`, 'text/html'))).toBe('scene read failed: not JSON (content type text/html)');
+  expect(await failure(injected(200, marker))).toBe('scene read failed: undecodable JSON');
+  expect(await failure(injected(200, [marker]))).toBe('scene read failed: not a scene (the response is not an object)');
+  expect(await failure(injected(200, { id: baseline.id, error: marker }))).toBe('scene read failed: objects missing (objects is undefined, not an array)');
+  expect(await failure(injected(200, { id: baseline.id, objects: { [marker]: 1 } }))).toBe('scene read failed: objects missing (objects is object, not an array)');
+
+  // A valid response reaches the comparison and passes it.
+  expect((await checkedScene(injected(200, structuredClone(baseline)), baseline.id)).objects).toEqual(baseline.objects);
+  // A valid but altered scene is not the helper's business: the comparison fails.
+  const altered = await checkedScene(injected(200, { ...baseline, objects: [{ ...object, position: { ...object.position, x: 5 } }] }), baseline.id);
+  let compared = '';
+  try { expect(altered.objects).toEqual(baseline.objects); } catch (error) { compared = (error as Error).message; }
+  expect(compared).toContain('toEqual');
+  expect(compared).not.toContain('scene read failed');
+});
 const key = async (control: Locator) => { await control.focus();await control.press('Enter'); };
 const actions = (page: Page) => page.getByRole('navigation', { name: 'Field actions' });
 const action = (page: Page, name: string) => actions(page).getByRole('button', { name: new RegExp(`^${name}`) });

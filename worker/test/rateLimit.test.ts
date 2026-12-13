@@ -73,3 +73,28 @@ describe("rate limiting", () => {
     expect((await attempt("198.51.100.10")).status).toBe(401);
   });
 });
+
+// #460: the e2e fixture paces registrations instead of relaxing this limit.
+describe("registration shares the auth limit", () => {
+  it("refuses registrations over the limit, and counts logins against the same budget", async () => {
+    const ip = "198.51.100.11";
+    const headers = { "Content-Type": "application/json", "cf-connecting-ip": ip };
+    const statuses: number[] = [];
+    for (let i = 0; i < BURST; i++) {
+      const res =
+        i % 2 === 0
+          ? await request("/api/auth/register", {
+              ...json("POST", { email: `over-limit-${i}@example.test`, password: "test-password-123" }),
+              headers,
+            })
+          : await request("/api/auth/login", { ...json("POST", { email: "nobody@example.test", password: "guess" }), headers });
+      statuses.push(res.status);
+    }
+    // Registration and login alternate, so neither alone reaches 25 requests:
+    // a refusal within the burst shows one budget, and both routes are refused.
+    const refused = statuses.map((s, i) => (s === 429 ? i : -1)).filter((i) => i >= 0);
+    expect(refused.some((i) => i % 2 === 0)).toBe(true);
+    expect(refused.some((i) => i % 2 === 1)).toBe(true);
+    expect(statuses.filter((s) => s !== 429).every((s) => s === 201 || s === 401)).toBe(true);
+  });
+});

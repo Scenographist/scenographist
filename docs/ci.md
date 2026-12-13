@@ -97,6 +97,48 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   - the CPU-only SAM3D jobs and the BuildKit `--check`;
   - the receiver job steps.
 
+## Test stability (CI audit of 13 December 2026)
+
+Test-side changes only, apart from one `data-testid` on the toast description.
+Retries stay at zero and no rate limit changed.
+
+- **One visible notification (#458).** The toast description carries
+  `data-testid="toast-description"`. Radix's live-region copy of the text has no
+  marker, so `tests/e2e/tasks-move-menu.spec.ts` asserts exactly one marked,
+  visible match and separately that the live region announced the text. A second
+  case puts two visual errors on screen and expects the assertion to fail.
+  `client/src/components/ui/toaster.test.tsx` checks the marker and the
+  announcement without a browser.
+- **Scene reads (#459).** `tests/e2e/scene-read.ts` checks status, JSON content
+  type, scene id and the `objects` array before a Field Studio case compares a
+  scene. A failure reads `scene read failed: <category>`, with a status code,
+  media type or type name at most; never a body, an id or a header value. The
+  first case in `field-studio.spec.ts` injects a 401, a 429, a wrong scene id and
+  a valid but altered scene; the last one passes the helper and fails at the
+  comparison.
+- **Registration pacing (#460).** `tests/e2e/registration-pacing.ts` reserves
+  each registration slot under a lock in
+  `$TMPDIR/scenographist-e2e-registrations-<host>-<port>.json`, so a restarted
+  Playwright worker keeps the 7 s spacing on the same local server. `RL_AUTH`
+  stays 10 per 60 s. A refused registration fails at once, naming the limiter:
+  the fixture asks `/api/health`, which spends only `RL_DEFAULT`, so a refused
+  health read means `RL_DEFAULT` and a served one means `RL_AUTH`.
+  `brief-draft-recovery.spec.ts` and `mcp-oauth.spec.ts` take slots from the same
+  ledger. `scripts/e2e-registration-pacing.test.mjs` (in `validate`) starts
+  fixture processes back to back with controlled time; a ledger left by an
+  earlier server on the same port costs one spacing at most.
+- **Worker test phases (#461).** The 60-mesh review case prints
+  `[review 60-mesh] seed … ms, request … ms, assertion … ms (183 of 183 responses)`,
+  and on a failure the same line with the phase it stopped in. All 183 responses
+  are checked by count and status; a non-200 fails as
+  `review load contract: …` with its position. Measured on a 4-core host on
+  2026-12-13: seed 123 to 288 ms, request 852 to 1790 ms, assertion 0 to 1 ms,
+  alone and inside the full Worker suite (eleven runs). The slowest run used
+  about 2.1 s of the default 5 s limit, so the case keeps the default; if CI's printed phases
+  show a healthy runner near it, set a limit from those numbers.
+  Vitest hides console output of passing tests when it detects an AI agent
+  environment; CI and a plain terminal show the line.
+
 ## Owner decisions
 
 1. **Require `ci-gate`.** First let it report on a pull request. Then the owner
