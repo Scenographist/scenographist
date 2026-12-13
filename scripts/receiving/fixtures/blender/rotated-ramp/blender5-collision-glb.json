@@ -1,0 +1,172 @@
+{
+ "synthetic": "emulated importer (scripts/receiving/blender-synthetic-readbacks.ts); not a Blender run",
+ "tool": "Blender",
+ "version": "5.3.1",
+ "build": {
+  "hash": "synthetic",
+  "platform": "synthetic"
+ },
+ "importer": {
+  "format": "gltf",
+  "options": "defaults"
+ },
+ "source": "collision.glb",
+ "units": {
+  "system": "METRIC",
+  "scale_length": 1
+ },
+ "objects": [
+  {
+   "name": "slab-convcolonly",
+   "type": "MESH",
+   "parent": null,
+   "properties": {
+    "objectId": "slab",
+    "shape": "box",
+    "collision": true,
+    "visualOnly": false
+   },
+   "materials": [],
+   "matrixWorld": [
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0.1
+    ],
+    [
+     0,
+     0,
+     0,
+     1
+    ]
+   ],
+   "vertices": [
+    [
+     -2,
+     -2,
+     0
+    ],
+    [
+     -2,
+     -2,
+     0.2
+    ],
+    [
+     -2,
+     2,
+     0
+    ],
+    [
+     -2,
+     2,
+     0.2
+    ],
+    [
+     2,
+     -2,
+     0
+    ],
+    [
+     2,
+     -2,
+     0.2
+    ],
+    [
+     2,
+     2,
+     0
+    ],
+    [
+     2,
+     2,
+     0.2
+    ]
+   ],
+   "faces": 12
+  },
+  {
+   "name": "ramp-convcolonly",
+   "type": "MESH",
+   "parent": null,
+   "properties": {
+    "objectId": "ramp",
+    "shape": "wedge",
+    "collision": true,
+    "visualOnly": false
+   },
+   "materials": [],
+   "matrixWorld": [
+    [
+     1,
+     0,
+     0,
+     1.5
+    ],
+    [
+     0,
+     1,
+     0,
+     2
+    ],
+    [
+     0,
+     0,
+     1,
+     0.7
+    ],
+    [
+     0,
+     0,
+     0,
+     1
+    ]
+   ],
+   "vertices": [
+    [
+     -0.284861,
+     2.555333,
+     0.623338
+    ],
+    [
+     1.241398,
+     3.840908,
+     0.489807
+    ],
+    [
+     1.561576,
+     0.292114,
+     -0.061139
+    ],
+    [
+     1.758602,
+     0.159092,
+     0.910193
+    ],
+    [
+     3.087835,
+     1.577689,
+     -0.19467
+    ],
+    [
+     3.284861,
+     1.444667,
+     0.776662
+    ]
+   ],
+   "faces": 8
+  }
+ ]
+}

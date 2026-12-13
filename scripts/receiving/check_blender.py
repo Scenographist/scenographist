@@ -14,10 +14,26 @@ Besides geometry, the record states what each import kept or lost: object
 identity, names, materials, provenance, cameras, lights and asset references.
 "File parsed" is never a pass on its own (#148 acceptance): a format row is
 "geometry ok" only when every drawn object's vertices match within 1 mm.
+
+What must arrive is decided here, never by what arrived:
+
+- EXPECTED_IMPORTS lists the imports of a run, one per tool version, source
+  file and format. A missing, repeated or unlisted readback fails (#481). The
+  record is still written, with the rows that did arrive, so a failed run
+  keeps its partial diagnostics.
+- A glTF row must hold exactly one mesh per expected id: every drawn object
+  for scene.glb, every collider (shared/lens/games/collision.ts) for
+  collision.glb; nine and five for the reference scene. Ids are counted
+  before any lookup is built, so a repeated id cannot hide behind the last
+  mesh that carries it (#482).
+- A ramp's collider must be the six corners of the writer's wedge
+  (worker/services/export/collision.ts): no height at local -Z, full height at
+  local +Z, taken through the object's rotation and position like any corner.
 """
 
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import json
 import math
@@ -25,6 +41,32 @@ import sys
 from pathlib import Path
 
 TOL = 0.001  # metres
+
+# The imports of one run (scripts/receiving/run.sh): tool, version, source
+# file, format. Ubuntu 24.04's Blender 4.0.2 has no USD importer and the bpy
+# 5.3.1 build has no bundled DXF importer, so each format has its named row.
+EXPECTED_IMPORTS: tuple[tuple[str, str, str, str], ...] = (
+    ("Blender", "4.0.2", "scene.glb", "gltf"),
+    ("Blender", "4.0.2", "collision.glb", "gltf"),
+    ("Blender", "4.0.2", "layout.dxf", "dxf"),
+    ("Blender", "5.3.1", "scene.glb", "gltf"),
+    ("Blender", "5.3.1", "collision.glb", "gltf"),
+    ("Blender", "5.3.1", "scene.usda", "usd"),
+)
+
+# Kinds with no collider, as shared/lens/games/collision.ts decides (a world
+# is left out by worker/services/export/collision.ts as well).
+NON_SOLID = frozenset(("world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block"))
+
+# The reference scene's mesh counts per GLB, pinned: if the scene document or
+# the rule above drifts, the row fails instead of quietly expecting less.
+REFERENCE_MESHES = {"validation-reference": {"scene.glb": 9, "collision.glb": 5}}
+
+# The writer's unit wedge (worker/services/export/collision.ts, W): the box's
+# corners without the two at full height on local -Z. x is width, y is height,
+# z is depth.
+WEDGE = tuple((x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5) if not (y > 0 and z < 0))
+BOX = tuple((x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5))
 
 
 def rot(deg_x: float, deg_y: float, deg_z: float):
@@ -46,22 +88,30 @@ def rot(deg_x: float, deg_y: float, deg_z: float):
 CONTROL: str | None = None
 
 
-def corners(o: dict) -> list[tuple[float, float, float]]:
+def placed(o: dict, unit) -> list[tuple[float, float, float]]:
+    """Unit-shape vertices in the object's local frame, taken to Blender's world space."""
     s, p, r = o["size"], o["position"], o["rotation"]
     m = rot(r["x"], r["y"], r["z"])
     if CONTROL == "euler-xyz":  # the opposite Euler order
         m = rot_xyz(r["x"], r["y"], r["z"])
     out = []
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            for sz in (-1, 1):
-                local = (sx * s["width"] / 2, sy * s["height"] / 2, sz * s["depth"] / 2)
-                w = [sum(m[i][k] * local[k] for k in range(3)) for i in range(3)]
-                x, y, z = w[0] + p["x"], w[1] + p["y"], w[2] + p["z"]
-                if CONTROL == "centimetres":  # a lost unit conversion
-                    x, y, z = x * 100, y * 100, z * 100
-                out.append((x, y, z) if CONTROL == "y-up" else (x, -z, y))  # scene Y-up -> Blender Z-up
+    for ux, uy, uz in unit:
+        local = (ux * s["width"], uy * s["height"], uz * s["depth"])
+        w = [sum(m[i][k] * local[k] for k in range(3)) for i in range(3)]
+        x, y, z = w[0] + p["x"], w[1] + p["y"], w[2] + p["z"]
+        if CONTROL == "centimetres":  # a lost unit conversion
+            x, y, z = x * 100, y * 100, z * 100
+        out.append((x, y, z) if CONTROL == "y-up" else (x, -z, y))  # scene Y-up -> Blender Z-up
     return out
+
+
+def corners(o: dict) -> list[tuple[float, float, float]]:
+    return placed(o, BOX)
+
+
+def wedge_corners(o: dict, reverse: bool = False) -> list[tuple[float, float, float]]:
+    """A ramp collider's six corners; reverse gives the wrong wedge, rising along local -Z."""
+    return placed(o, [(x, y, -z) for x, y, z in WEDGE] if reverse else WEDGE)
 
 
 def rot_xyz(deg_x: float, deg_y: float, deg_z: float):
@@ -83,18 +133,75 @@ def matches(expected, got) -> float:
     return max(d1, d2)
 
 
+def finite(err: float) -> float | None:
+    """A distance for the record; None when there was nothing to measure (JSON has no infinity)."""
+    return None if math.isinf(err) else round(err, 6)
+
+
 def drawn(scene: dict) -> list[dict]:
     # The layout writers draw visible objects except parts and worlds.
     return [o for o in scene["objects"] if o.get("visible", True) and o["kind"] not in ("part", "world")]
 
 
+def solid(scene: dict) -> list[dict]:
+    # One collider per visible solid object (shared/lens/games/collision.ts).
+    return [o for o in scene["objects"] if o.get("visible", True) and o["kind"] not in NON_SOLID]
+
+
+def mesh_id(m: dict):
+    return m["properties"].get("id") or m["properties"].get("objectId")
+
+
+def identity(scene: dict, src: str, expected: list[dict], meshes: list[dict], problems: list[str]) -> dict[str, list[dict]]:
+    """Count the ids a GLB readback carries against the expected ones, then group the meshes by id."""
+    collision = src.startswith("collision")
+    one, many = ("collider", "collision meshes") if collision else ("visible mesh", "visible meshes")
+    pinned = REFERENCE_MESHES.get(scene["id"], {}).get(src)
+    if pinned is not None and len(expected) != pinned:
+        problems.append(f"expectation drift: the reference scene gives {len(expected)} {many} for {src}, pinned at {pinned}")
+    if len(meshes) != len(expected):
+        problems.append(f"mesh count: {src} has {len(meshes)} {many}, expected {len(expected)}")
+    counts = collections.Counter(mesh_id(m) for m in meshes)
+    if counts.get(None):
+        problems.append(f"no id: {counts[None]} of the {many} in {src} carry neither id nor objectId")
+    want = [o["id"] for o in expected]
+    for i in want:
+        if counts.get(i, 0) == 0:
+            problems.append(f"missing {one}: {i} has no mesh in {src}")
+        elif counts[i] > 1:
+            problems.append(f"duplicate {'collision' if collision else 'visible'} id: {i} is on {counts[i]} meshes in {src}")
+    for i in sorted(k for k in counts if k is not None and k not in want):
+        problems.append(f"unexpected {one}: {i} is not expected in {src}")
+    groups: dict[str, list[dict]] = {}
+    for m in meshes:
+        groups.setdefault(mesh_id(m), []).append(m)
+    return groups
+
+
+def wedge_error(o: dict, got: list) -> tuple[float, str | None]:
+    """Distance of a ramp collider from the writer's wedge, and what is wrong with it."""
+    err = matches(wedge_corners(o), got)
+    if len(got) == 6 and err <= TOL:
+        return err, None
+    if len(got) == 6 and matches(wedge_corners(o, reverse=True), got) <= TOL:
+        return err, f"reversed ramp: {o['id']} rises along local -Z, the scene's ramp rises along local +Z"
+    if len(got) != 6:
+        return err, f"ramp shape: {o['id']} has {len(got)} vertices, a wedge has 6"
+    return err, None
+
+
 def check(scene: dict, rb: dict) -> dict:
     objs = drawn(scene)
     meshes = [o for o in rb["objects"] if o["type"] == "MESH"]
-    by_prop = {o["properties"].get("id") or o["properties"].get("objectId"): o for o in meshes if o["properties"]}
     fmt, src = rb["importer"]["format"], rb["source"]
     findings: list[dict] = []
     geometry = []
+    problems: list[str] = []
+    collision = src.startswith("collision")
+    by_id: dict[str, list[dict]] = {}
+    if fmt == "gltf":
+        objs = solid(scene) if collision else objs
+        by_id = identity(scene, src, objs, meshes, problems)
 
     def note(item: str, ok: bool | None, detail: str):
         findings.append({"item": item, "result": "kept" if ok else ("lost" if ok is False else "n/a"), "detail": detail})
@@ -106,7 +213,11 @@ def check(scene: dict, rb: dict) -> dict:
             want = [c for o in objs if o.get("provenance") == prov for c in corners(o)]
             got = [tuple(v) for v in layers.get(layer, {}).get("vertices", [])]
             err = matches(want, got)
-            geometry.append({"object": f"layer {layer}", "maxError_m": round(err, 6), "ok": err <= TOL})
+            geometry.append({"object": f"layer {layer}", "maxError_m": finite(err), "ok": err <= TOL})
+            if layer not in layers:
+                problems.append(f"missing layer: {layer} has no mesh in {src}")
+            elif err > TOL:
+                problems.append(f"geometry mismatch: layer {layer} in {src} is {err:.6f} m from the scene (tolerance {TOL} m)")
         note("per-object identity", False, "Blender merges each DXF layer's 3DFACEs into one mesh; object ids and names are not recoverable")
         note("provenance", "EXACT" in layers and "VISUAL_ONLY" in layers, f"layers read back: {sorted(layers)}")
         note("materials", None, "DXF carries none")
@@ -118,13 +229,14 @@ def check(scene: dict, rb: dict) -> dict:
                 base = o["name"].split(".")[0]
                 if o["parent"] == "Layout":
                     names[base] = o
+            layout = collections.Counter(o["name"].split(".")[0] for o in meshes if o["parent"] == "Layout")
+            for base in sorted(b for b, n in layout.items() if n > 1):
+                problems.append(f"duplicate layout prim: {base} is on {layout[base]} meshes in {src}")
             match = lambda o: names.get(o["id"].replace("-", "_"))
         else:
-            match = lambda o: by_prop.get(o["id"])
-        collision = src.startswith("collision")
+            # Only an id that arrived exactly once names a mesh; the count check above reported the rest.
+            match = lambda o: by_id[o["id"]][0] if len(by_id.get(o["id"], [])) == 1 else None
         for o in objs:
-            if collision and not any(m["properties"].get("objectId") == o["id"] for m in meshes):
-                continue  # objects with no collider (fixtures, cameras, bars)
             m = match(o)
             if m is None and fmt == "usd":
                 # Fixtures and cameras live in their own layers as lights and cameras.
@@ -135,22 +247,28 @@ def check(scene: dict, rb: dict) -> dict:
                     t = [hit["matrixWorld"][i][3] for i in range(3)]
                     p = o["position"]
                     err = math.dist(t, (p["x"], -p["z"], p["y"]))
-                    geometry.append({"object": f"{o['id']} ({kind.lower()} position)", "maxError_m": round(err, 6), "ok": err <= TOL})
+                    geometry.append({"object": f"{o['id']} ({kind.lower()} position)", "maxError_m": finite(err), "ok": err <= TOL})
+                    if err > TOL:
+                        problems.append(f"geometry mismatch: {o['id']} ({kind.lower()} position) in {src} is {err:.6f} m from the scene (tolerance {TOL} m)")
                     continue
             if m is None:
                 geometry.append({"object": o["id"], "maxError_m": None, "ok": False})
+                if fmt == "usd":  # a glTF row's missing or repeated id is already named by the count check
+                    problems.append(f"missing layout object: {o['id']} has no mesh, light or camera in {src}")
                 continue
             got = [tuple(v) for v in m["vertices"]]
-            if collision and m["properties"].get("shape") == "wedge":
-                # A wedge has six of the box's eight corners.
-                err = max(min(math.dist(g, e) for e in corners(o)) for g in got)
-                ok = err <= TOL and len(got) == 6
+            if collision and o["kind"] == "ramp":
+                # The scene decides that this collider is a wedge, and which six corners it has.
+                err, wrong = wedge_error(o, got)
+                ok = wrong is None and err <= TOL
             else:
-                err = matches(corners(o), got)
+                err, wrong = matches(corners(o), got), None
                 ok = err <= TOL
-            geometry.append({"object": o["id"], "maxError_m": round(err, 6), "ok": ok})
+            geometry.append({"object": o["id"], "maxError_m": finite(err), "ok": ok})
+            if not ok:
+                problems.append(wrong or f"geometry mismatch: {o['id']} in {src} is {err:.6f} m from the scene (tolerance {TOL} m)")
         if fmt == "gltf":
-            ids = {k for k in by_prop if k}
+            ids = {k for k in by_id if k}
             want = {g["object"] for g in geometry}
             note("object ids", want <= ids, f"{len(ids)} ids arrive as custom properties from node extras (id/objectId)")
             source_names = {o["name"] for o in objs}
@@ -178,8 +296,9 @@ def check(scene: dict, rb: dict) -> dict:
             renamed = [o["name"] for o in meshes if "." in o["name"]]
             note("object names", not renamed, f"name clash with the Assets empties renamed layout meshes: {renamed}" if renamed else "unique names kept")
 
-    geometry_ok = bool(geometry) and all(g["ok"] for g in geometry)
-    return {
+    geometry_ok = bool(geometry) and all(g["ok"] for g in geometry) and not problems
+    row = {"synthetic": rb["synthetic"]} if "synthetic" in rb else {}
+    return row | {
         "tool": rb["tool"],
         "version": rb["version"],
         "build": rb["build"],
@@ -189,43 +308,79 @@ def check(scene: dict, rb: dict) -> dict:
         "units": rb["units"],
         "geometry": "ok" if geometry_ok else "mismatch",
         "geometryChecks": geometry,
+        "problems": problems,
         "semantics": findings,
+    }
+
+
+def label(key) -> str:
+    tool, version, source, fmt = key
+    return f"{tool} {version} {fmt} {source}"
+
+
+def inventory(readbacks: list[dict]) -> dict:
+    """The readbacks that arrived against EXPECTED_IMPORTS: each exactly once, nothing else."""
+    seen = collections.Counter((rb["tool"], rb["version"], rb["source"], rb["importer"]["format"]) for rb in readbacks)
+    problems = [f"missing import: {label(k)} has no readback" for k in EXPECTED_IMPORTS if seen[k] == 0]
+    problems += [f"duplicate import: {label(k)} has {seen[k]} readbacks" for k in EXPECTED_IMPORTS if seen[k] > 1]
+    problems += [f"unexpected import: {label(k)} is not in the expected list" for k in sorted(seen) if k not in EXPECTED_IMPORTS]
+    return {
+        "expected": [dict(zip(("tool", "version", "file", "format"), k)) for k in EXPECTED_IMPORTS],
+        "received": len(readbacks),
+        "problems": problems,
     }
 
 
 def main() -> int:
     global CONTROL
     args = [a for a in sys.argv[1:] if a != "--self-test"]
-    if len(args) < 3:
+    if len(args) < 2:
         print(__doc__)
         return 2
     scene = json.loads(Path(args[0]).read_text(encoding="utf-8"))
-    readbacks = [json.loads(Path(p).read_text(encoding="utf-8")) for p in args[2:]]
+    readbacks, unreadable = [], []
+    for p in args[2:]:
+        # A readback an importer never wrote, or left half-written, is a finding, not a crash:
+        # the record below still holds every row that did arrive.
+        try:
+            rb = json.loads(Path(p).read_text(encoding="utf-8"))
+            _ = (rb["tool"], rb["version"], rb["source"], rb["importer"]["format"], rb["objects"])
+            readbacks.append(rb)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            unreadable.append(f"unreadable readback: {Path(p).name} ({type(e).__name__})")
     controls = {}
     if "--self-test" in sys.argv:
         for control in ("euler-xyz", "centimetres", "y-up"):
             CONTROL = control
-            caught = [check(scene, rb)["geometry"] == "mismatch" for rb in readbacks]
-            controls[control] = all(caught)
-            print(f"negative control {control}: {'rejected by every row' if all(caught) else 'NOT REJECTED by some row'}")
+            # Caught means a vertex comparison failed; a count or inventory problem does not count.
+            caught = [any(not g["ok"] for g in check(scene, rb)["geometryChecks"]) for rb in readbacks]
+            controls[control] = bool(caught) and all(caught)
+            print(f"negative control {control}: {'rejected by every row' if controls[control] else 'NOT REJECTED by some row'}")
         CONTROL = None
     rows = [check(scene, rb) for rb in readbacks]
+    imports = inventory(readbacks)
+    imports["problems"] += unreadable
+    bad = len(imports["problems"]) + sum(r["geometry"] != "ok" for r in rows) + sum(not v for v in controls.values())
     record = {
         "date": dt.date.today().isoformat(),
         "scene": {"id": scene["id"], "revision": scene["revision"], "objects": len(drawn(scene))},
         "tolerance_m": TOL,
+        "result": "failed" if bad else "passed",
+        "imports": imports,
         "negativeControls": controls,
         "rows": rows,
     }
     Path(args[1]).write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    bad = 0
     for r in rows:
         worst = max((g["maxError_m"] for g in r["geometryChecks"] if g["maxError_m"] is not None), default=None)
         print(f"{r['tool']} {r['version']} {r['format']:5} {r['file']:14} geometry {r['geometry']} (worst {worst} m, {len(r['geometryChecks'])} checks)")
+        for problem in r["problems"]:
+            print(f"    FAIL  {problem}")
         for s in r["semantics"]:
             print(f"    {s['result']:5} {s['item']}: {s['detail']}")
-        bad += r["geometry"] != "ok"
-    bad += sum(not v for v in controls.values())
+    for problem in imports["problems"]:
+        print(f"FAIL  {problem}")
+    print(f"imports: {imports['received']} readbacks for {len(EXPECTED_IMPORTS)} expected; record {record['result']}")
     return 1 if bad else 0
 
 

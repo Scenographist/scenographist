@@ -29,6 +29,47 @@ validity alone.
    because the first draft of this check used XYZ and the compound-rotated
    flat was then off by 0.547 m in every format.
 
+5. What must arrive is fixed in the checker, not read off what arrived
+   (#481, #482):
+   - **Imports.** `EXPECTED_IMPORTS` lists the six imports of a run, one per
+     tool version, source file and format (Blender 4.0.2: `scene.glb`,
+     `collision.glb`, `layout.dxf`; Blender 5.3.1: `scene.glb`,
+     `collision.glb`, `scene.usda`). A readback that is missing, repeated,
+     unlisted or unreadable fails, by name (`missing import: Blender 4.0.2 dxf
+     layout.dxf has no readback`).
+   - **Meshes.** A glTF readback must hold exactly one mesh per expected id:
+     every drawn object for `scene.glb` and every collider for
+     `collision.glb` (the rule of `shared/lens/games/collision.ts`, taken
+     from the scene document). For the reference scene the counts are pinned
+     at nine and five. Ids are counted before any lookup is built, so a
+     repeated id fails (`duplicate visible id`), as does a collider that is
+     absent (`missing collider`), unexpected or unnamed.
+   - **Ramps.** A ramp's collider must be the writer's wedge
+     (`worker/services/export/collision.ts`): six corners, no height at local
+     −Z and full height at local +Z, turned and moved into world space like
+     any other corner. The same six corners mirrored fail as `reversed ramp`;
+     a box or a five-corner mesh fails as `ramp shape`.
+   Every failure is a `FAIL` line and an entry in the record (`imports.problems`
+   or the row's `problems`); `result` is `passed` or `failed`.
+
+`run.sh` does not stop at a failed import. The other readbacks and
+`record.json` are still written, the record names the import that is missing,
+and the run exits 1; the job's upload step then keeps those partial files.
+
+The checker has its own tests, `python3 -I scripts/receiving/test_check_blender.py`,
+which need no Blender. They run it on **synthetic** readbacks
+(`scripts/receiving/fixtures/blender/`): the JSON shape `blender_readback.py`
+dumps, emulated by `scripts/receiving/blender-synthetic-readbacks.ts` from the
+files the production contributors write (glTF node transforms, DXF 3DFACEs,
+USD layout cubes), never from the scene document. They are not receiver
+evidence, each is marked `synthetic`, and the checker copies that mark into
+any record made from them. The tests cover the six originals passing, the
+three built-in negative controls, and one altered input per fault: a missing
+import, a duplicated import, a missing collider, a duplicated visible id, a
+reversed ramp, a 10 mm shift, and a ramp turned about all three axes. CI runs
+them in `receiving-blender` before the receiver run, after checking that the
+committed fixtures still match the writers (`--check`).
+
 `bash scripts/receiving/run.sh <export-fixtures> <out>` runs all of this. The
 CI job `receiving-blender` runs it on `ubuntu-24.04` and uploads the readbacks
 and `record.json`. The artifact holds only evidence:
