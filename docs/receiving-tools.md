@@ -165,6 +165,217 @@ that regenerates it.
 - a flat (unnested) MVR option for receivers like this one;
 - a report to BlenderDMX about nested GroupObject transforms and focus lookup.
 
+### 2026-12-10: FreeCAD 1.1.3, build-sheet STEP ([`receiving/2026-12-10-step-freecad.json`](receiving/2026-12-10-step-freecad.json))
+
+**This is a receiver run.** FreeCAD was approved by the owner on #148 on 10
+December, for local, file-only use. It was run headless through `FreeCADCmd`,
+with `Import.insert` into a new document and the **default import
+preferences**. No preference is stored: the `Mod/Import`, `Mod/Import/hSTEP`
+and `Mod/Part/STEP` groups are empty, and the unit schema is Standard (mm, kg,
+s, °).
+
+**Install.** conda-forge `freecad 1.1.3 py311h1922e53_0` (OCCT 7.9.3, Python
+3.11.18), installed with micromamba 2.10.0. The commands are under the checklist
+below.
+
+**Files.** These are the bytes the build-sheet route served
+(`scripts/receiving/run_step_templates.sh`, the drop that matches
+[`2026-12-10-step-templates-repeat-changes.json`](receiving/2026-12-10-step-templates-repeat-changes.json)).
+There are three pieces (platform, stair with landing, stepped platform), each
+after take A, again with no edit, after take B and after take C: 12 files.
+
+**Expectation.** `check_step_templates.authored_parts()`, which is authored
+from the scene object and never read from a file. FreeCAD's solid features are
+compared with it in document order, to 0.001 mm and by volume.
+
+| Tool and version | Files | Geometry (0.001 mm) | Came across | Did not come across |
+| --- | --- | --- | --- | --- |
+| FreeCAD 1.1.3 (OCCT 7.9.3), default import | 12 build-sheet STEP files (takes A, A again, B, C) | **12/12** | Every part as its own valid solid (`Part::Feature`, 6 faces), in authored order. Millimetres with no rescaling, Z up, identity placement. Step rise and tread, deck and frame heights, and overall extents all exact. | **Part names.** `Deck`, `Frame`, `Step 1`…`Top deck` are not shown. Each solid is labelled with the piece name plus a counter (`platform`, `platform001`, …), and the containing `App::Part` gets the next counter (`platform002`), not the piece name. |
+
+**Where the names are lost: the file to receiver boundary, below FreeCAD.**
+- **What the file holds.** It names each part only on its
+  `MANIFOLD_SOLID_BREP`. It has a single `PRODUCT` per piece, with no assembly
+  and no styled or named items.
+- **The kernel layer.** OpenCascade's document reader (`STEPCAFControl_Reader`,
+  name mode on) gives one compound named after the product, with no sub-shape
+  names. Setting `read.stepcaf.subshapes.name` to 1 does not change this.
+- **FreeCAD.** It builds its labels from that document, so it never receives
+  the names.
+- **Not a writer error.** The plain kernel reader does read the brep names (see
+  the file-validity row below).
+- **For the writer owner.** Whether part names should reach receivers like
+  this one, for example one `PRODUCT` per part in an assembly, is the writer
+  owner's decision. Nothing was changed here.
+
+**Controls.** Each is compared with the stated expectation in
+`check_step_freecad.py`.
+
+| Control | Kind | FreeCAD shows |
+| --- | --- | --- |
+| Take B platform (wider) and stair (deeper) against take A | real output | differs: platform X ±1250 not ±1200 mm; Top deck Y to 3300 not 3000 mm |
+| Take C stair (riser 0.24 m) and stepped platform (1.2 m) against take B | real output | differs: 6 solids not 7, Step 1 Z 240 not 200 mm; Top deck Z 1200 not 1000 mm |
+| Take B stepped and take C platform (unchanged) against the previous take | real output | same |
+| Length unit changed to centimetre in the file | file mutation | every part 10× larger: caught |
+| Stepped platform's Step 2 1 mm taller | file mutation | Step 2 Z 401 mm: caught |
+| `Step 2` renamed to `Step 9`; `Deck` and `Frame` names swapped | file mutation | **not visible**: geometry identical and names not shown, as expected from the finding above. The kernel check catches both (file-validity row below). |
+
+**Rerun:** `python scripts/receiving/check_step_freecad.py <out>/buildsheet-step.json <dir> --freecadcmd "<prefix> freecadcmd" --expect docs/receiving/2026-12-10-step-freecad.json`
+- `<out>/buildsheet-step.json` is written by `run_step_templates.sh <out>`.
+- `scripts/receiving/freecad_step_import.py` runs inside FreeCADCmd.
+- The check exits 1 on a geometry difference, an unexpected control result, or
+  drift from the record.
+
+**2026-12-10 replay: provenance and failure handling**
+
+Files:
+- record: [`receiving/2026-12-10-step-freecad-replay.json`](receiving/2026-12-10-step-freecad-replay.json)
+- raw dump: [`…-replay-dump.json`](receiving/2026-12-10-step-freecad-replay-dump.json)
+- log: [`…-replay.log`](receiving/2026-12-10-step-freecad-replay.log)
+
+This was a fresh FreeCADCmd run of the same installed FreeCAD, on main
+`961a9e9` merged in. Nothing was downloaded. The route's STEP DATA sections
+are byte-identical to the first run, and the run matches
+[`2026-12-10-step-freecad.json`](receiving/2026-12-10-step-freecad.json).
+
+What the run records:
+- **Versions.** The log banner `FreeCAD 1.1.3, Libs: 1.1.3R20260725` agrees with
+  `FreeCAD.Version()`, build `20260725`, commit `145529fe…`, and the check
+  refuses a disagreement.
+- **OpenCascade build.** conda-forge `occt 7.9.3 novtk_hb176d5c_103`, read from
+  the environment's `conda-meta`. The SHA-256 of the loaded `libTKernel` and
+  `libTKDESTEP` is also recorded. This is not the cadquery-ocp wheel the
+  kernel-only check uses: same version, different binary.
+- **Preferences.** The `Mod/Import`, `Mod/Import/hSTEP` and `Mod/Part/STEP`
+  groups are empty in `user.cfg`, so FreeCAD's built-in defaults applied.
+  Headless, `Import.insert(file, doc)` has no options argument and shows no
+  dialog. GUI-only effects are listed in the record as not observed: colours,
+  tree nesting, the STEP options dialog and display modes.
+- **Inputs.** Every input file's SHA-256 is recorded, as written and as
+  FreeCAD read it. That covers 12 route files and 7 file mutations, each with
+  its take, piece and source. The record's `rawDumpSha256` is the SHA-256 of
+  the committed dump.
+- **Geometry, by a second route.** `derive()` uses the template rules, not
+  part names:
+  - overall size, separately from the origin;
+  - stair: 6 steps, rise 200 and tread 300 mm, run 1800 mm;
+  - stepped platform: levels 200, 400 and 600 mm, top 1000 mm.
+
+  All 12 files match.
+  - **Residual.** Bounds 0.000 mm and volume 0.000 mm³ in all 12.
+  - **Unit scale.** Taken from one known edge, the first solid's width edge
+    (for example 2400.000 mm for the platform deck): 1.0 in all 12.
+  - **Axis order.** The platform's overall size distinguishes every axis
+    order. The stair (width = height) and the stepped platform (width = depth)
+    do not at that level; their per-part boxes do (Step 1 is 1200 × 300 ×
+    200 mm).
+- **Geometry and names are separate fields.** Geometry is `ok`; names are
+  `lost`.
+
+**Defect fixed in the runner.** FreeCADCmd exits 0 even when its script
+raises. The first checker accepted an earlier run's `freecad-dump.json` when
+the import command wrote nothing (shown with `--freecadcmd true`: exit 0).
+The runner now:
+- deletes old output first;
+- passes a nonce that the dump must echo;
+- writes the dump atomically, with `"complete": true` last;
+- exits non-zero from the import script on any error.
+
+**`--self-test`** (16 cases) refuses each of these, on in-memory copies of
+the run's dump:
+- a missing file entry;
+- a duplicate file entry or object row;
+- swapped file names;
+- a wrong input digest;
+- a missing tool version or log banner;
+- no solids with exit 0;
+- an unreadable dimension;
+- values in metres;
+- a partial report, or another run's nonce;
+- a part 1.1 µm off.
+
+It accepts a part exactly 1 µm off, the tolerance; this case found a
+floating-point edge and is why the margin is 1 nm. It also refuses a stale
+dump after a run that writes nothing, and confirms that no evidence row comes
+from a mutated file. None of these synthetic cases is written to the record;
+only their outcomes are.
+
+**Re-check without FreeCAD:** `python scripts/receiving/check_step_freecad.py <out>/buildsheet-step.json <dir> --from-dump docs/receiving/2026-12-10-step-freecad-replay-dump.json --log docs/receiving/2026-12-10-step-freecad-replay.log --self-test --expect docs/receiving/2026-12-10-step-freecad-replay.json`
+re-runs the comparison, not the import.
+
+### 2026-12-12: Godot 4.7.2, walkthrough edge cases (#377) ([`receiving/2026-12-12-godot-edges.json`](receiving/2026-12-12-godot-edges.json))
+
+This is the same receiver, binary digest and command as 2026-12-11, on main `1c9712e`. Only the fixture, readback and checker changed; no writer changed. Two runs from clean directories gave byte-identical records.
+
+| Case | Result |
+| --- | --- |
+| Hosted door from behind | Blocked at z −4.400, 0.3 m from the wall face at −4.1. From the front it stops at −3.599, so openings still do not cut colliders from either side. |
+| Jamb of the 1 m gap | A path overlapping the jamb by 0.1 m stops at x −2.599. A path 0.05 m clear passes to x −4.5. |
+| Dropped from 1 m | Settles at y 0.000 on the floor, `is_on_floor()` true, never above the start. |
+| Ramp | Never rises above 0.601 (landing 0.6). |
+| Second instance of a shared mesh, turned 45° | Has its own convex body, and its hull matches its own rotation within 5 mm. On the render side it shares one Godot mesh with the other posts. |
+| Non-uniform scale (2.5 × 0.25 × 0.4 m beam, turned 20°) | Hull corners match the scaled, rotated unit box within 5 mm. |
+| Render visibility | All 13 walkthrough render nodes are visible after import. |
+
+Not measured:
+- **LOD count.** `meshes/generate_lods=true` is the default, but 4.7.2 exposes no per-surface LOD count to GDScript.
+- **Textures.** The engine `scene.glb` carries no images.
+
+Materials stay embedded (`materials/extract=0`).
+
+The checker now also rejects a walk through the jamb it overlaps, a drop that sinks through the floor, and a hidden render node. That makes twelve broken inputs.
+
+`run_godot.sh` now prints "not run … This is not a pass" and exits 2 in two cases: when `GODOT` names no binary (it used to exit 127 with no message) and when the binary is another version. An output path containing spaces gives the same record.
+
+### 2026-12-11: Godot 4.7.2, engine pack collision (#377) ([`receiving/2026-12-11-godot.json`](receiving/2026-12-11-godot.json))
+
+Godot 4.7.2 is the official Linux x86_64 build, run headless with default import settings (`nodes/use_name_suffixes=true`).
+- Download: SHA-512 `9aa00f7a…ed54c65`, the full digest is in the JSON.
+- Command: `GODOT=<binary> bash scripts/receiving/run_godot.sh <out>`.
+- This is a local run: no CI job runs it.
+
+**Before the fix (main `1da5aae`).** The default import turns every `UCX_` collider into a plain `MeshInstance3D`.
+- Contract scene: 0 bodies and 0 shapes for its 5 colliders.
+- Walkthrough level: 0 for its 10.
+- A capsule dropped on the level falls through the floor.
+
+**After the fix.** A Godot package names each collider `<id>-convcolonly`. Unreal and Unity keep `UCX_<id>`, and their packages are byte-identical to main.
+
+| File | Result |
+| --- | --- |
+| Contract `engine/collision.glb` | 5 `StaticBody3D`, each with one convex `CollisionShape3D`. Body names are the manifest node minus the hint. `objectId` is in each body's metadata. Hull vertices are the file's unit box or six-vertex wedge under the node transform, within 5 mm (the flat is rotated on all three axes). No render mesh is kept. |
+| Walkthrough `engine/collision.glb` | 10 bodies. Two IDs that sanitize alike (`post-a`, `post_a`) get `post_a` and `post_a_2`. The door opening gets no body. |
+| Contract and walkthrough `engine/scene.glb` (render) | One `MeshInstance3D` per manifest object, each with its id in metadata. `materialId` comes across on the node and on the material (oak, steel). Instances of one glTF mesh share one Godot mesh. Godot renames some nodes: `Chair, "café"` becomes `Chair, _café_`, and duplicate labels get `2`. Those renames are recorded in the JSON as losses; the id still identifies each node. |
+| Walk: 0.3 × 1.8 m capsule, 1.5 m/s, `move_and_slide` | Climbs the 0.6 m ramp onto the landing, ending at y 0.601. Stops at the solid wall at x 2.599 (face less radius). Passes the 1 m gap to x −4.5. Never falls. |
+
+The checker also rejects nine broken inputs:
+- zero shapes (the pre-fix import);
+- a renamed body;
+- a shape moved 5 cm;
+- another Godot version;
+- a render material without its `materialId`;
+- shared meshes imported as copies;
+- a falling walk;
+- a walk through the solid wall;
+- a package file whose digest differs from `plan.json`.
+
+If no readback exists, the record says "not run" and the checker exits 2. That is never a pass. Two runs gave byte-identical records.
+
+**Findings, not fixed here**
+- **A door hosted in one wall does not open the collider.** The walk stops 0.3 m before the wall. Openings do not cut colliders (`shared/lens/games/collision.ts`). A fix needs several colliders per object, or a concave mesh that Unreal's convex `UCX_` cannot take. Either way the manifest's one-node-per-object contract changes, so it needs an owner decision. The gap in this level is two wall pieces and a header.
+- **Godot also reads hints in render labels.** `engine/scene.glb` names are user labels, and Godot acts on hints in them:
+  - `Ramp-col` gains a body, and every other box sharing that mesh gains one too.
+  - `Landing_noimp` disappears.
+  - `$navmesh`, `-rigid` and `-occ` change the node type.
+  - Hints are matched after stripping trailing digits and spaces.
+  
+  A fix renames labels in the file, which needs an owner decision. The default fixtures have no such label.
+- **Duplicate labels.** Duplicate render labels import as `Post` and `Post2`; the id in extras still identifies each one. In the Unreal package, `post-a` and `post_a` both become `UCX_post_a`. That is unchanged and needs an Unreal receiver to judge.
+
+**Not covered.**
+- Unity and Unreal receivers.
+- The A1 full-fidelity manifest (#374): on 11 December it is a specification only. The render identity above is the current engine `scene.glb`, whose layout is boxes only (the ramp renders as a box).
+- LOD files.
+
 ## File validity only (not receiver records)
 
 These rows come from a parser or geometry kernel, not from a receiving
@@ -286,14 +497,44 @@ approved Bonsai, at a pinned version, for local, file-only runs on `bpy` 5.3.1
 3. **Run it.** The receiver reads the exact file named above, by its SHA-256,
    and its readback goes through steps 4 to 6 of the procedure above.
 
+**Run sheet, 10 December** ([`receiving/bonsai-run-sheet.md`](receiving/bonsai-run-sheet.md), values in [`bonsai-run-sheet.json`](receiving/bonsai-run-sheet.json)).
+`python scripts/receiving/ifc_run_sheet.py <fx>/contracts <ifc>/bim/scene.ifc <sheet.md> --json <sheet.json>`
+writes the expected values for the file above (SHA-256 `92102703…5898`, scene
+`validation-reference` revision 7). It leaves every receiver column as
+`unknown`.
+
+How the expected values were checked:
+- **A second derivation.** Each product's `IfcLocalPlacement` chain and its
+  rectangle extrusion are composed with plain maths: entities only, with no
+  geometry kernel and no code from `check_ifc.py`. The result is compared with
+  the scene.
+- **The rotated object, `flat`.** Its parent is `deck`, but transforms are
+  world-space and the parent is only a `SourceParentId` property. Its placement
+  is storey-relative, through one level.
+  - World centre: (−3, 1.5, 1.9) m, Z-up, within 6e-13 m.
+  - Axis: the rotated local up, (−0.4327, −0.2802, 0.8569).
+  - RefDirection: the rotated local X, (0.7912, −0.5736, 0.2120).
+  - The opposite Euler order, and positions read as centimetres, are both
+    refused.
+- **Units.** Metre, square metre, cubic metre and radian, with no prefix.
+- **Must stay absent.** `hidden`, and the generated chair's own mesh. The
+  chair and its copy appear only as 8-vertex box proxies named `… (visual
+  only)`.
+- **Measurements only a Bonsai run can give.** The labels Bonsai shows,
+  including the chair name with a comma, quotes, `é` and a carriage return.
+  Whether proxies read as visual-only. Placement after any false-origin
+  offset. Unit scale. Outliner nesting.
+
+This is not receiver evidence.
+
 A frozen take's IFC retrieved through the stored archive route has not been
 read. That route belongs to S02.
 
 ### 2026-12-10: STEP build-sheet templates, OpenCascade 7.9.3.1.1 ([`receiving/2026-12-10-step-templates.json`](receiving/2026-12-10-step-templates.json))
 
-**Parser/kernel validity only. Not a receiver record.** FreeCAD has been
-approved since 10 December, but it is not installed (see the checklist below),
-and no approved Blender build was run on STEP.
+**Parser/kernel validity only. Not a receiver record.** The FreeCAD receiver
+run on the same route bytes is recorded under **Records** (2026-12-10:
+FreeCAD 1.1.3). No approved Blender build was run on STEP.
 
 **Why.** The existing `cad-readback` job (`scripts/check-cad-step.py`) reads
 STEP that `scripts/export-validation/templates.ts` writes by calling the
@@ -417,9 +658,9 @@ objects, labels, unit preferences and placement.
   and it is reachable. It has FreeCAD 1.1.3, for example
   `freecad-1.1.3-py311h1922e53_0.conda`, and micromamba 2.10.0
   (`micromamba-2.10.0-0.tar.bz2`, SHA-256 `9a979762…d07b`).
-- **Install not done.** The local install was refused by this session's
-  permission check, so nothing was installed. It needs your OK in the session
-  that runs it.
+- **Installed and run.** Installed later on 10 December with the user's OK,
+  using the commands below. The run is recorded under **Records** (2026-12-10:
+  FreeCAD 1.1.3).
 
 **Install commands** (run once the install is allowed, from an empty directory):
 ```bash
@@ -441,19 +682,47 @@ tar -xjf micromamba.tar.bz2 bin/micromamba
    - whether its label equals the solid name (`Deck`, `Step 2`, `Top deck` and so on);
    - whether a mm unit and Z up were applied without rescaling;
    - and the first stage that differs: sheet, STEP or receiver.
-5. Repeat with take B's and take C's files. The resized platform, the deeper stair, the higher-rise stair and the taller stepped platform must each fail against the previous take's parts. The file mutations above, including the Deck/Frame swap, must also fail when FreeCAD opens them.
+5. Repeat with take B's and take C's files. The resized platform, the deeper stair, the higher-rise stair and the taller stepped platform must each fail against the previous take's parts. The unit and riser file mutations must also fail when FreeCAD opens them. (The Deck/Frame swap and the rename were expected to fail too. In the 10 December run they did not, because FreeCAD shows no solid names; see the record.)
 6. Commit a new dated record under `docs/receiving/` and a row under **Records**.
+
+## STEP and IFC coverage and acceptance (10 December)
+
+Which receiving claims exist, and on what evidence.
+
+| Case | STEP (build sheet) | IFC (contract scene) |
+| --- | --- | --- |
+| Dimensioned objects | Platform, stair, stepped platform: **FreeCAD 1.1.3 receiver**, 12/12, 0.000 mm residual | Deck 8 × 4 × 0.4 m and ramp: parser/kernel only (IfcOpenShell 0.9.0.post1) |
+| Rotated object | Not applicable. The build sheet is piece-local; the scene pose is not written by design. | `flat` (20°/−35°/15°): parser/kernel and the run-sheet derivation only |
+| Generated mesh | The route refuses it (`409`, `blocked`): **absent by design, not an import failure** | Written as a box proxy named `(visual only)`; its mesh is absent by design. Not read by a receiver. |
+| Hidden object | n/a | Omitted from the file by design (`hidden`) |
+| Not carried by the format as written | Part names (they reach the file but not FreeCAD); the scene object id; the scene pose; materials | No BIM classification (every product is `IfcBuildingElementProxy`); lights, fixtures and the camera are box proxies; `parentId` only as `SourceParentId` |
+| Re-export or round trip | **None.** FreeCAD import only; no file was written back or re-read. | None |
+
+**Acceptance by tool.** "Pass" means a named version of a real receiving
+application, run on the date shown. Parser and kernel checks are never a
+receiver pass.
+
+| Tool | Format | Status | Date and version | Missing real run |
+| --- | --- | --- | --- | --- |
+| FreeCAD | STEP (build sheet) | **Geometry: pass. Part names: not carried.** | 2026-12-10, FreeCAD 1.1.3 (OCCT 7.9.3, conda-forge `py311h1922e53_0`), first run and replay | GUI import (colours, options dialog); any re-export |
+| Bonsai | IFC | **Not run.** Approved 10 December, but not reachable here. | none | The whole run. Needs `extensions.blender.org` (or IfcOpenShell releases) allowed and a named release for Blender 5.3. Run sheet ready. |
+| OpenCascade (cadquery-ocp 7.9.3.1.1) | STEP | Kernel only: never a receiver pass | 2026-12-10 | n/a |
+| IfcOpenShell 0.9.0.post1 | IFC | Parser/kernel only: never a receiver pass | 2026-12-09 and 2026-12-10 | n/a |
+| Revit, Archicad, Vectorworks | IFC | Not run | none | Approval and a licensed install |
+| Godot | engine pack collision | **Fixture pass, local** (collision import and walk) | 2026-12-11, Godot 4.7.2 official, headless | A CI job; the A1 (#374) full-fidelity package; owner acceptance |
+| LibreCAD | DXF | Not run | none | Approval and an install |
+
+The Blender and BlenderDMX rows above belong to S06's records and are not
+repeated here.
 
 ## Tools not yet recorded
 
 | Tool | For | Status |
 | --- | --- | --- |
 | Unreal Engine 5 | Engine pack (#145) | Not available in this environment: Windows/macOS or a large Linux build behind an Epic account. Needs the owner or a holder of a licensed install. |
-| Godot 4 | Engine pack | Not tried. A candidate for a later row: open source, headless import is possible. |
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
 | Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Bonsai was approved on 10 December for local, file-only runs on `bpy` 5.3.1, but is not reachable: `extensions.blender.org` and GitHub releases are refused by the network policy. Revit and Archicad are not available. Parser-level file validity and the procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
-| FreeCAD | STEP (build sheet) | Approved on 10 December for local, file-only runs. Not installed: the Ubuntu 24.04 archive has no package, GitHub releases are refused by the proxy, and the conda-forge install needs the user's OK in the running session. The checklist is under "File validity only". |
 | Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |
 
 A row is added only after a named version of the application has been run.

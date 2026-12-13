@@ -208,3 +208,97 @@ it('keeps measured/assumed evidence and the measured basis of imperial display w
   } finally { act(() => setDisplayUnits('metric')); }
   expect(avOf(seed)).toEqual(before);
 });
+it('places plan and elevation markers by hand-checked scale after the scene dimensions change (#135)', () => {
+  // scale = min(280 / width, 100 / depth) in plan, min(280 / width, 100 / height) in elevation;
+  // plan (160 + x·s, 70 + z·s), elevation (160 + x·s, 120 − y·s). The viewer is moved to x = 3 m.
+  const at = (bounds: Scene['bounds']) => {
+    const scene = avScene(); scene.bounds = bounds;
+    scene.objects = scene.objects.map(o => o.id === 'viewer' ? { ...o, position: { x: 3, y: 1.2, z: 6 } } : o);
+    scene.settings['lens-av'] = avSetup(scene, false);
+    return scene;
+  };
+  const marker = (view: string, role: string, name: string) => {
+    const circle = screen.getByRole('button', { name: `Select ${role} ${name} in ${view}` }).querySelector('circle')!;
+    return [Number(circle.getAttribute('cx')), Number(circle.getAttribute('cy'))];
+  };
+  const { rerender } = render(<AvInspector scene={at({ width: 20, depth: 20, height: 8 })} selected={[]} onSelect={() => {}} onEdit={() => {}} disabled={false} />);
+  fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  // 20 × 20 × 8 m: plan s = min(14, 5) = 5; elevation s = min(14, 12.5) = 12.5.
+  expect(marker('plan', 'Viewer eye', 'Fixture viewer')).toEqual([175, 100]);
+  expect(marker('plan', 'Projector lens', 'Fixture lens')).toEqual([160, 105]);
+  expect(marker('elevation', 'Viewer eye', 'Fixture viewer')).toEqual([197.5, 105]);
+  expect(marker('elevation', 'Screen', 'Fixture screen')).toEqual([160, 95]);
+  rerender(<AvInspector scene={at({ width: 40, depth: 10, height: 4 })} selected={[]} onSelect={() => {}} onEdit={() => {}} disabled={false} />);
+  // 40 × 10 × 4 m: plan s = min(7, 10) = 7; elevation s = min(7, 25) = 7.
+  expect(marker('plan', 'Viewer eye', 'Fixture viewer')).toEqual([181, 112]);
+  expect(marker('plan', 'Projector lens', 'Fixture lens')).toEqual([160, 119]);
+  const [ex, ey] = marker('elevation', 'Viewer eye', 'Fixture viewer');
+  expect(ex).toBe(181); expect(ey).toBeCloseTo(111.6, 9);
+  expect(marker('elevation', 'Screen', 'Fixture screen')).toEqual([160, 106]);
+});
+it('blocks throw after the lens binding is removed and needs a fresh ratio when it is restored, in either display unit (#135)', () => {
+  const seed = avScene(); seed.settings = applyOps(seed, [avOp(avSetup(seed))]).settings;
+  const row = (id: string) => screen.getByTestId(`av-${id}`).textContent!;
+  try {
+    for (const units of ['metric', 'imperial'] as const) {
+      setDisplayUnits(units); cleanup();
+      render(<AvInspector scene={seed} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} />);
+      fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+      expect(row('throwDistanceMinM')).toBe(`Throw distance, shortest · measured${units === 'metric' ? '6.000 m' : formatLengthIn(6, 'imperial', 3)}`);
+      // 35. Removing the lens after a result was computed blocks it and names the missing input.
+      fireEvent.change(screen.getByLabelText('Projector lens object'), { target: { value: '' } });
+      expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Lens throw ratio');
+      expect(row('lensNormalDistanceM')).toContain('Blocked: missing Lens throw ratio, Lens position');
+      expect(screen.getByRole('list', { name: 'Unresolved AV questions' }).textContent).toContain('Lens position (m) is missing');
+      // 36. Restoring the same lens does not resurrect the ratio; re-entering it returns the result in the display unit.
+      fireEvent.change(screen.getByLabelText('Projector lens object'), { target: { value: 'lens' } });
+      expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Lens throw ratio');
+      fireEvent.change(screen.getByLabelText('Lens minimum ratio'), { target: { value: '1.5' } });
+      fireEvent.change(screen.getByLabelText('Lens maximum ratio'), { target: { value: '2' } });
+      expect(row('throwDistanceMinM')).toBe(`Throw distance, shortest · assumed${units === 'metric' ? '6.000 m' : formatLengthIn(6, 'imperial', 3)}`);
+      expect(row('throwDistanceMaxM')).toContain(units === 'metric' ? '8.000 m' : formatLengthIn(8, 'imperial', 3));
+      // Inputs stay canonical metres whatever the display unit.
+      expect((screen.getByLabelText('Lens position evidence') as HTMLSelectElement).value).toBe('assumed');
+      expect(screen.getByRole('status').textContent).toBe('AV changes are not saved');
+    }
+  } finally { setDisplayUnits('metric'); }
+});
+it('recomputes with a changed screen and kept lens ratio, blocks on missing width, drops stale results on invalid input and keeps AV zone on a viewer swap after a zone switch (#135, #136)', async () => {
+  const { selectJourneyStop } = await import('./journey-selection');
+  const seed = avScene();
+  seed.objects.push({ ...seed.objects[0], id: 'screen-2', name: 'Second screen', position: { x: 0, y: 2, z: -1 }, size: { width: 3, depth: .1, height: 1.7 } });
+  seed.settings['lens-experience'] = savedPreset(seed);
+  seed.settings = applyOps(seed, [avOp(avSetup(seed))]).settings;
+  const plan = savedPreset(seed), row = (id: string) => screen.getByTestId(`av-${id}`).textContent!;
+  const view = (stopId: string) => <AvInspector scene={seed} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} journey={selectJourneyStop(plan, stopId)} onJourneyZone={vi.fn()} />;
+  const { rerender } = render(view('stop-arrival'));
+  fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  // 41. Another screen, same lens: throw follows the new width (3 m × 1.5–2), the lens ratio keeps its evidence,
+  // and the fit is re-evaluated against the new screen plane (8 m / 3 m = 2.667 > 2).
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen-2' } });
+  expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · assumed4.500 m');
+  expect(row('throwDistanceMaxM')).toContain('· assumed6.000 m');
+  expect((screen.getByLabelText('Lens throw ratio evidence') as HTMLSelectElement).value).toBe('measured');
+  expect(row('lensWithinThrowRange')).toMatch(/^Lens within throw range · assumedNo yes\/no/);
+  // 44. Measured → missing width: unbinding the screen blocks every screen-dependent result by name.
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: '' } });
+  expect(row('throwDistanceMinM')).toBe('Throw distance, shortest · blockedBlocked: missing Screen width');
+  expect(row('viewerDistanceM')).toContain('Blocked: missing Screen width, Screen height, Screen placement');
+  expect(screen.getByRole('list', { name: 'Unresolved AV questions' }).textContent).toContain('Screen width (m) is missing');
+  // 45. Invalid input removes every computed value rather than showing the last valid one.
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
+  expect(row('throwDistanceMinM')).toContain('6.000 m');
+  fireEvent.change(screen.getByLabelText('Lens minimum ratio'), { target: { value: '3' } });
+  expect(screen.queryByTestId('av-throwDistanceMinM')).toBeNull();
+  expect(screen.queryByRole('group', { name: /AV plan/ })).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('valid ratio range');
+  fireEvent.click(screen.getByRole('button', { name: 'Discard AV changes' }));
+  // 42. Switching the journey to another zone, then swapping the viewer: viewing results follow the new
+  // viewer (√(3² + 7²) = 7.616 m), and the AV evidence stays with its own zone association.
+  rerender(view('stop-immersive'));
+  expect(screen.getByRole('region', { name: 'Journey AV context' }).textContent).toContain('Selected journey zone: Immersive room / Exit · Stop 2.');
+  fireEvent.change(screen.getByLabelText('Viewer eye object'), { target: { value: 'unknown-lens' } });
+  expect(row('viewerDistanceM')).toContain('· assumed7.616 m');
+  expect((screen.getByLabelText('AV zone') as HTMLSelectElement).value).toBe('');
+  expect(screen.getByRole('region', { name: 'Journey AV context' }).textContent).toContain('Selecting a stop does not reassign or save AV evidence.');
+});

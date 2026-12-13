@@ -1,0 +1,195 @@
+/**
+ * X1 (#384): the VR session adapter.
+ *
+ * It speaks to a WebXR-shaped system through the narrow interfaces below.
+ * Tests pass a mock; the browser passes `navigator.xr`. Nothing starts without
+ * an explicit `enter()`. When entry is refused, cancelled or ends, the desktop
+ * review takes over again with the same take.
+ */
+import type { Input } from "../playback/engine";
+import { floorKind, presence, referenceSpacePreference, rigAt, snapTurn, spotForViewpoint, teleport, viewerInWorld, type Posture, type Space, type XrWorld } from "./navigation";
+import { vec, type Rig, type Vec3 } from "./space";
+
+export interface PoseLike { transform: { position: { x: number; y: number; z: number }; orientation: { x: number; y: number; z: number; w: number } }; emulatedPosition?: boolean }
+export interface FrameLike { getViewerPose(space: unknown): PoseLike | null | undefined }
+export interface SessionLike {
+  requestReferenceSpace(type: Space): Promise<unknown>;
+  requestAnimationFrame(cb: (time: number, frame: FrameLike) => void): number;
+  cancelAnimationFrame?(handle: number): void;
+  addEventListener(type: "end" | "visibilitychange", cb: () => void): void;
+  removeEventListener(type: "end" | "visibilitychange", cb: () => void): void;
+  end(): Promise<void>;
+  readonly frameRate?: number;
+  readonly visibilityState?: "visible" | "visible-blurred" | "hidden";
+}
+export interface XrSystemLike {
+  isSessionSupported(mode: "immersive-vr" | "immersive-ar"): Promise<boolean>;
+  requestSession(mode: "immersive-vr" | "immersive-ar", init?: { optionalFeatures?: string[]; requiredFeatures?: string[] }): Promise<SessionLike>;
+}
+
+export type VrState = "desktop" | "requesting" | "immersive" | "suspended";
+export type VrEvent =
+  | { type: "entered"; posture: Posture; space: Space; floor: "tracked" | "estimated" | "seated" }
+  | { type: "entry-failed"; message: string }
+  | { type: "tracking-lost"; atMs: number }
+  | { type: "tracking-recovered"; atMs: number }
+  | { type: "exited"; takeId: string; viewpointId: string | null; stopId: string | null };
+
+/** Where the viewer came from in the desktop review, so exit returns there. */
+export interface Origin { viewpointId?: string | null; stopId?: string | null }
+
+/** Yaw of a unit quaternion about +Y (the head's heading). */
+export function headingOf(q: { x: number; y: number; z: number; w: number }) {
+  return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+}
+
+export class VrController {
+  state: VrState = "desktop";
+  rig: Rig | null = null;
+  head: Vec3 = vec(0, 0, 0);
+  headYaw = 0;
+  readonly events: VrEvent[] = [];
+  /** Display frame intervals in ms, from the session's own timestamps. */
+  readonly intervals: number[] = [];
+  private session: SessionLike | null = null;
+  private space: unknown = null;
+  private lastTime: number | null = null;
+  private lastPresence = "";
+  private listeners = 0;
+  private origin: Origin = {};
+  private onEnd = () => this.ended();
+  private onVisibility = () => { if (this.session?.visibilityState === "hidden") this.lose(this.lastTime ?? 0); };
+
+  constructor(
+    readonly world: XrWorld,
+    private readonly opts: { xr?: XrSystemLike | null; playback?: { apply(input: Input): void }; focusDesktop?: () => void; snapStep?: number } = {},
+  ) {}
+
+  /** Whether immersive VR can be offered at all; the desktop review is always available. */
+  async supported(): Promise<boolean> {
+    if (!this.opts.xr) return false;
+    try { return await this.opts.xr.isSessionSupported("immersive-vr"); } catch { return false; }
+  }
+
+  /** Explicit entry, from a user action only. */
+  async enter(posture: Posture, origin: Origin = {}): Promise<boolean> {
+    if (this.state !== "desktop") return false;
+    if (!this.opts.xr) return this.fail("This browser has no WebXR; keep reviewing on the desktop view");
+    this.state = "requesting";
+    let session: SessionLike;
+    try {
+      session = await this.opts.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor"] });
+    } catch {
+      return this.fail("VR did not start (cancelled or not allowed); the desktop review is unchanged");
+    }
+    let space: unknown = null, kind: Space | null = null;
+    for (const k of referenceSpacePreference(posture)) {
+      try { space = await session.requestReferenceSpace(k); kind = k; break; } catch { /* try the next */ }
+    }
+    if (!kind) { await session.end().catch(() => undefined); return this.fail("This headset offers no usable reference space; the desktop review is unchanged"); }
+    this.session = session; this.space = space; this.origin = { ...origin };
+    session.addEventListener("end", this.onEnd); session.addEventListener("visibilitychange", this.onVisibility); this.listeners += 2;
+    const vp = this.world.viewpoints.find((v) => v.id === origin.viewpointId);
+    const stop = this.world.stops.find((s) => s.id === origin.stopId) ?? this.world.stops[0];
+    const spot = vp ? spotForViewpoint(vp) : stop ? { position: stop.position, yaw: stop.yaw } : { position: vec(0, 0, 0), yaw: 0 };
+    this.rig = rigAt(this.world, spot, posture, kind);
+    this.state = "immersive"; this.lastTime = null; this.lastPresence = "";
+    this.events.push({ type: "entered", posture, space: kind, floor: floorKind(posture, kind) });
+    session.requestAnimationFrame(this.loop);
+    return true;
+  }
+
+  private fail(message: string) {
+    this.state = "desktop";
+    this.events.push({ type: "entry-failed", message });
+    this.opts.focusDesktop?.();
+    return false;
+  }
+
+  private loop = (time: number, frame: FrameLike) => {
+    if (!this.session) return;
+    if (this.lastTime !== null) this.intervals.push(time - this.lastTime);
+    this.lastTime = time;
+    const pose = frame.getViewerPose(this.space);
+    if (!pose || pose.emulatedPosition) this.lose(time);
+    else {
+      if (this.state === "suspended") { this.state = "immersive"; this.events.push({ type: "tracking-recovered", atMs: time }); }
+      const p = pose.transform.position;
+      this.head = vec(p.x, p.y, p.z); this.headYaw = headingOf(pose.transform.orientation);
+      this.feedPresence();
+    }
+    this.session.requestAnimationFrame(this.loop);
+  };
+
+  private lose(time: number) {
+    if (this.state !== "immersive") return;
+    this.state = "suspended";
+    this.events.push({ type: "tracking-lost", atMs: time });
+  }
+
+  private feedPresence() {
+    if (!this.rig || !this.opts.playback) return;
+    const zones = presence(this.world, this.viewer().position);
+    const key = zones.join("|");
+    if (key === this.lastPresence) return; // only changes reach T1, so no duplicate zone inputs
+    this.lastPresence = key;
+    this.opts.playback.apply({ kind: "presence", zoneIds: zones });
+  }
+
+  viewer() { return viewerInWorld(this.rig!, this.head, this.headYaw); }
+
+  /** Teleport and turning are suspended while tracking is lost. */
+  teleport(dest: { x: number; z: number }): { ok: boolean; error?: string } {
+    if (this.state !== "immersive" || !this.rig) return { ok: false, error: this.state === "suspended" ? "Tracking lost: hold still until the view returns" : "Not in VR" };
+    const r = teleport(this.world, this.rig, this.head, dest);
+    this.rig = r.rig;
+    if (r.ok) this.feedPresence();
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  }
+  turn(direction: "left" | "right"): boolean {
+    if (this.state !== "immersive" || !this.rig) return false;
+    const step = this.opts.snapStep ?? Math.PI / 4;
+    this.rig = snapTurn(this.rig, this.head, direction === "left" ? step : -step);
+    return true;
+  }
+
+  /** The visible Exit control. */
+  async exit() { if (this.session) await this.session.end(); }
+
+  private ended() {
+    const session = this.session;
+    if (!session) return;
+    session.removeEventListener("end", this.onEnd); session.removeEventListener("visibilitychange", this.onVisibility); this.listeners -= 2;
+    this.session = null; this.space = null; this.rig = null; this.state = "desktop";
+    this.events.push({ type: "exited", takeId: this.world.takeId, viewpointId: this.origin.viewpointId ?? null, stopId: this.origin.stopId ?? null });
+    this.opts.focusDesktop?.();
+  }
+
+  /** Session listeners currently attached (for the no-duplicate-handlers check). */
+  get attachedListeners() { return this.listeners; }
+
+  /** Median and p95 frame time, and frames that took longer than 1.5 display intervals. */
+  frameStats(nominalHz = this.session?.frameRate ?? 90) {
+    const sorted = [...this.intervals].sort((a, b) => a - b);
+    const pick = (q: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] : null);
+    const budget = 1000 / nominalHz;
+    const dropped = this.intervals.reduce((n, d) => n + Math.max(0, Math.round(d / budget) - 1), 0);
+    return { frames: this.intervals.length + (this.lastTime === null ? 0 : 1), medianMs: pick(0.5), p95Ms: pick(0.95), dropped, nominalHz };
+  }
+}
+
+/**
+ * What a run on a physical headset must record. Filled only from a real run:
+ * every field stays null, and status stays "pending", until someone observes it.
+ */
+export interface HeadsetRecord {
+  status: "pending" | "observed";
+  headset: string | null; runtimeBuild: string | null; browser: string | null; refreshHz: number | null;
+  workload: string | null; medianFrameMs: number | null; p95FrameMs: number | null; droppedFrames: number | null;
+  trackingLossEvents: number | null; reentry: string | null; seatedCompleted: boolean | null;
+  landmarks: { seated: boolean | null; standing: boolean | null }; assetBudget: string | null;
+}
+export function unfilledHeadsetRecord(): HeadsetRecord {
+  return { status: "pending", headset: null, runtimeBuild: null, browser: null, refreshHz: null, workload: null, medianFrameMs: null, p95FrameMs: null,
+    droppedFrames: null, trackingLossEvents: null, reentry: null, seatedCompleted: null, landmarks: { seated: null, standing: null }, assetBudget: null };
+}

@@ -29,7 +29,11 @@ export default function AdminPage() {
   const client = useQueryClient();
   // Once the server refuses, nothing else is requested or rendered.
   const [denied, setDenied] = useState(false);
+  // Whether keyboard focus was inside the console when the server refused it.
+  const [focusDenied, setFocusDenied] = useState(false);
   const onDenied = useCallback(() => {
+    const active = document.activeElement;
+    setFocusDenied(!!active && active !== document.body && !!document.querySelector("[data-testid=admin-page]")?.contains(active));
     setDenied(true);
     // The role hint may belong to an expired/revoked session or another tab.
     // Refresh it after the authoritative refusal so shell links/commands agree.
@@ -37,6 +41,10 @@ export default function AdminPage() {
   }, [client]);
   const path = location.replace(/\/+$/, "") || "/";
   const incident = /^\/admin\/incidents\/([^/]+)$/.exec(path);
+  // wouter's location has been through decodeURI, which turns "%25" into "%"
+  // but leaves "%2F" and "%23" encoded, so an id holding "%" cannot be decoded
+  // from it. The id is read from the address as written instead.
+  const rawIncident = /^\/admin\/incidents\/([^/]+)\/*$/.exec(window.location.pathname);
   const current = incident ? "/admin" : path;
   // The overview returns focus to an incident link only when it is reached
   // straight from that incident; another view in between ends that return.
@@ -49,7 +57,7 @@ export default function AdminPage() {
       <div className="mx-auto w-full max-w-[1400px] space-y-4 p-4 font-mono">
         <h1 className="font-serif text-2xl">Operations</h1>
         {denied ? (
-          <AccessDenied />
+          <AccessDenied takeFocus={focusDenied} />
         ) : (
           <>
             <nav aria-label="Operations views" className="flex flex-wrap gap-1 border-b">
@@ -68,7 +76,7 @@ export default function AdminPage() {
               ))}
             </nav>
             {incident ? (
-              <IncidentView correlationId={decode(incident[1])} onDenied={onDenied} />
+              <IncidentView correlationId={decode(rawIncident?.[1] ?? incident[1])} onDenied={onDenied} />
             ) : path === "/admin" ? (
               <OverviewView onDenied={onDenied} />
             ) : path === "/admin/audit" ? (

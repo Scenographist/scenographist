@@ -1,0 +1,4185 @@
+{
+ "run": "d2a934b5a49341b18de8b516cd20473e",
+ "freecad": "1.1.3",
+ "freecadVersion": [
+  "1",
+  "1",
+  "3",
+  "20260725 (Git shallow)",
+  "Unknown",
+  "2026/07/25 04:52:02",
+  "grafted,grafted",
+  "145529fe741292ff0b3977a01195bf0247425794"
+ ],
+ "occt": "7.9.3",
+ "occtLibraries": [
+  {
+   "path": "<env>/lib/libTKDESTEP.so.7.9.3",
+   "sha256": "6dd39ee136d25851db7966a85ebcf7da9911a0eb2b6ad9a40227b5fb4b09b34d"
+  },
+  {
+   "path": "<env>/lib/libTKernel.so.7.9.3",
+   "sha256": "2d99f97ca170b4f8be1f3dbba292cb4848f0d9f0c341aabf3b98382380a4ac6a"
+  }
+ ],
+ "conda": {
+  "freecad": {
+   "version": "1.1.3",
+   "build": "py311h1922e53_0",
+   "channel": "conda-forge",
+   "sha256": "398c01ba39ecb918436d1e6db4396bb12a436cbdf1a3999b088546d9c84af25a"
+  },
+  "occt": {
+   "version": "7.9.3",
+   "build": "novtk_hb176d5c_103",
+   "channel": "conda-forge",
+   "sha256": "cf6eb5894a9aa0074623fb14c7c364d89b3da63bee5ab932f0542f6a4866acfa"
+  },
+  "python": {
+   "version": "3.11.18",
+   "build": "h5f976f7_0_cpython",
+   "channel": "conda-forge",
+   "sha256": "eba8fa1b26f90800af3dfda1e1f7626282fe925bb4eeccd64a74f8c90ba32533"
+  }
+ },
+ "guiUp": false,
+ "unitSchema": "Standard (mm, kg, s, \u00b0)",
+ "userConfig": {
+  "path": "<home>/.config/FreeCAD/v1-1/",
+  "exists": true
+ },
+ "importPreferences": {
+  "Mod/Import": [],
+  "Mod/Import/hSTEP": [],
+  "Mod/Part/STEP": []
+ },
+ "files": [
+  {
+   "file": "A-platform.step",
+   "inputSha256": "cd516d70b759d7b8a129fa105a713ce4833f2414f7457f58540f6608e96954a3",
+   "inputBytes": 12064,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "platform",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      100.0,
+      1200.0,
+      2400.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "platform001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 864000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0,
+      2400.0
+     ]
+    },
+    {
+     "name": "platform",
+     "label": "platform002",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 2,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 1152000000.0,
+     "faces": 12,
+     "edgeLengthsMm": [
+      100.0,
+      300.0,
+      1200.0,
+      2400.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "A-stair.step",
+   "inputSha256": "759b708c30e776f75d15079e30f2344dd969e756537ea2dbbf224594ba066838",
+   "inputBytes": 38626,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stair-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stair-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      400.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stair-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      600.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stair-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      800.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature004",
+     "label": "stair-landing004",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1000.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature005",
+     "label": "stair-landing005",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature006",
+     "label": "stair-landing006",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 1728000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      1200.0
+     ]
+    },
+    {
+     "name": "stair_landing",
+     "label": "stair-landing007",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 7,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 3240000000.0,
+     "faces": 42,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "A-stepped.step",
+   "inputSha256": "27ba55bbdb6437cabc015dca96210fec76045b193481e0657d200c245eb304f5",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      600.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 2559999999.9999995,
+     "faces": 24,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "Aagain-platform.step",
+   "inputSha256": "cd516d70b759d7b8a129fa105a713ce4833f2414f7457f58540f6608e96954a3",
+   "inputBytes": 12064,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "platform",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      100.0,
+      1200.0,
+      2400.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "platform001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 864000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0,
+      2400.0
+     ]
+    },
+    {
+     "name": "platform",
+     "label": "platform002",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 2,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 1152000000.0,
+     "faces": 12,
+     "edgeLengthsMm": [
+      100.0,
+      300.0,
+      1200.0,
+      2400.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "Aagain-stair.step",
+   "inputSha256": "759b708c30e776f75d15079e30f2344dd969e756537ea2dbbf224594ba066838",
+   "inputBytes": 38626,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stair-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stair-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      400.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stair-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      600.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stair-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      800.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature004",
+     "label": "stair-landing004",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1000.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature005",
+     "label": "stair-landing005",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature006",
+     "label": "stair-landing006",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 1728000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      1200.0
+     ]
+    },
+    {
+     "name": "stair_landing",
+     "label": "stair-landing007",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 7,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 3240000000.0,
+     "faces": 42,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "Aagain-stepped.step",
+   "inputSha256": "27ba55bbdb6437cabc015dca96210fec76045b193481e0657d200c245eb304f5",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      600.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 2559999999.9999995,
+     "faces": 24,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "B-platform.step",
+   "inputSha256": "5618251b91877daeda5a2f66879abfa610fab1e871258de21d752c63a0bcd087",
+   "inputBytes": 12064,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "platform",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1250.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 300000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      100.0,
+      1200.0,
+      2500.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "platform001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 900000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0,
+      2500.0
+     ]
+    },
+    {
+     "name": "platform",
+     "label": "platform002",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 2,
+     "valid": true,
+     "minMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 1200000000.0,
+     "faces": 12,
+     "edgeLengthsMm": [
+      100.0,
+      300.0,
+      1200.0,
+      2500.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "B-stair.step",
+   "inputSha256": "fd7aea82bdd4c59b7a963340ce4bbdf8602218636e5da400ef3cbcc6c7a4fb7b",
+   "inputBytes": 38626,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stair-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stair-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      400.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stair-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      600.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stair-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      800.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature004",
+     "label": "stair-landing004",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1000.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature005",
+     "label": "stair-landing005",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature006",
+     "label": "stair-landing006",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3300.0,
+      1200.0
+     ],
+     "volumeMm3": 2160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      1200.0,
+      1500.0
+     ]
+    },
+    {
+     "name": "stair_landing",
+     "label": "stair-landing007",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 7,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3300.0,
+      1200.0
+     ],
+     "volumeMm3": 3672000000.0,
+     "faces": 42,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0,
+      1500.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "B-stepped.step",
+   "inputSha256": "c1cbe7c83bd14c4ee7b0618a73fce98ee78c5e26ca1f1d7381a0c92d3f6cdb21",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      600.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 2559999999.9999995,
+     "faces": 24,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "C-platform.step",
+   "inputSha256": "7c93f31dd5f75e7a017ef1da62c77445dd844108ddffd2b441d3a079ca65914d",
+   "inputBytes": 12064,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "platform",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1250.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 300000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      100.0,
+      1200.0,
+      2500.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "platform001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 900000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0,
+      2500.0
+     ]
+    },
+    {
+     "name": "platform",
+     "label": "platform002",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 2,
+     "valid": true,
+     "minMm": [
+      -1250.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1250.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 1200000000.0,
+     "faces": 12,
+     "edgeLengthsMm": [
+      100.0,
+      300.0,
+      1200.0,
+      2500.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "C-stair.step",
+   "inputSha256": "b2a2d126d92a890b87968390d7a311a02f8c06026ebc610023c883427763336e",
+   "inputBytes": 33175,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stair-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing006"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      240.0
+     ],
+     "volumeMm3": 86400000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      240.0,
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stair-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing006"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      480.0
+     ],
+     "volumeMm3": 172800000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      480.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stair-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing006"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      720.0
+     ],
+     "volumeMm3": 259200000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      720.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stair-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing006"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      960.0
+     ],
+     "volumeMm3": 345600000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      960.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature004",
+     "label": "stair-landing004",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing006"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature005",
+     "label": "stair-landing005",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing006"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3300.0,
+      1200.0
+     ],
+     "volumeMm3": 2592000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      1200.0,
+      1800.0
+     ]
+    },
+    {
+     "name": "stair_landing",
+     "label": "stair-landing006",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 6,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3300.0,
+      1200.0
+     ],
+     "volumeMm3": 3888000000.0,
+     "faces": 36,
+     "edgeLengthsMm": [
+      240.0,
+      300.0,
+      480.0,
+      720.0,
+      960.0,
+      1200.0,
+      1800.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "C-stepped.step",
+   "inputSha256": "2052d30abdf0c78954b0a3169e0043d1a2bb5d328a111f6c5dcf495f95cc1d92",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      600.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1200.0
+     ],
+     "volumeMm3": 1920000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      800.0,
+      1200.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1200.0
+     ],
+     "volumeMm3": 2880000000.0,
+     "faces": 24,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1200.0,
+      2000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-centimetre-unit-platform.step",
+   "inputSha256": "56565ee0957dbc6febe61848d9119ff41a96544d411743d2997afbb23a87bc3a",
+   "inputBytes": 12064,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "platform",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -12000.0,
+      0.0,
+      3000.0
+     ],
+     "maxMm": [
+      12000.0,
+      12000.0,
+      4000.0
+     ],
+     "volumeMm3": 288000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      1000.0,
+      12000.0,
+      24000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "platform001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -12000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      12000.0,
+      12000.0,
+      3000.0
+     ],
+     "volumeMm3": 864000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      3000.0,
+      12000.0,
+      24000.0
+     ]
+    },
+    {
+     "name": "platform",
+     "label": "platform002",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 2,
+     "valid": true,
+     "minMm": [
+      -12000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      12000.0,
+      12000.0,
+      4000.0
+     ],
+     "volumeMm3": 1152000000000.0,
+     "faces": 12,
+     "edgeLengthsMm": [
+      1000.0,
+      3000.0,
+      12000.0,
+      24000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-centimetre-unit-stair.step",
+   "inputSha256": "8a2537772ca2738095cb074c98724d15fb6d3b521b0d8750320926904f2c96c1",
+   "inputBytes": 38626,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stair-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      3000.0,
+      2000.0
+     ],
+     "volumeMm3": 72000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      2000.0,
+      3000.0,
+      12000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stair-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      3000.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      6000.0,
+      4000.0
+     ],
+     "volumeMm3": 144000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      3000.0,
+      4000.0,
+      12000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stair-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      6000.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      9000.0,
+      6000.0
+     ],
+     "volumeMm3": 216000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      3000.0,
+      6000.0,
+      12000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stair-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      9000.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      12000.0,
+      8000.0
+     ],
+     "volumeMm3": 288000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      3000.0,
+      8000.0,
+      12000.0
+     ]
+    },
+    {
+     "name": "Part__Feature004",
+     "label": "stair-landing004",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      12000.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      15000.0,
+      10000.0
+     ],
+     "volumeMm3": 360000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      3000.0,
+      10000.0,
+      12000.0
+     ]
+    },
+    {
+     "name": "Part__Feature005",
+     "label": "stair-landing005",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      15000.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      18000.0,
+      12000.0
+     ],
+     "volumeMm3": 432000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      3000.0,
+      12000.0
+     ]
+    },
+    {
+     "name": "Part__Feature006",
+     "label": "stair-landing006",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      18000.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      30000.0,
+      12000.0
+     ],
+     "volumeMm3": 1728000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      12000.0
+     ]
+    },
+    {
+     "name": "stair_landing",
+     "label": "stair-landing007",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 7,
+     "valid": true,
+     "minMm": [
+      -6000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      6000.0,
+      30000.0,
+      12000.0
+     ],
+     "volumeMm3": 3240000000000.0,
+     "faces": 42,
+     "edgeLengthsMm": [
+      2000.0,
+      3000.0,
+      4000.0,
+      6000.0,
+      8000.0,
+      10000.0,
+      12000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-centimetre-unit-stepped.step",
+   "inputSha256": "340b639890ead0f4f61bf11979f5beaa4f4e8438ca687b95cbf2320e24d302df",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -10000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      10000.0,
+      4000.0,
+      2000.0
+     ],
+     "volumeMm3": 159999999999.99997,
+     "faces": 6,
+     "edgeLengthsMm": [
+      2000.0,
+      4000.0,
+      20000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -10000.0,
+      4000.0,
+      0.0
+     ],
+     "maxMm": [
+      10000.0,
+      8000.0,
+      4000.0
+     ],
+     "volumeMm3": 319999999999.99994,
+     "faces": 6,
+     "edgeLengthsMm": [
+      4000.0,
+      20000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -10000.0,
+      8000.0,
+      0.0
+     ],
+     "maxMm": [
+      10000.0,
+      12000.0,
+      6000.0
+     ],
+     "volumeMm3": 480000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      4000.0,
+      6000.0,
+      20000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -10000.0,
+      12000.0,
+      0.0
+     ],
+     "maxMm": [
+      10000.0,
+      20000.0,
+      10000.0
+     ],
+     "volumeMm3": 1600000000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      8000.0,
+      10000.0,
+      20000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -10000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      10000.0,
+      20000.0,
+      10000.0
+     ],
+     "volumeMm3": 2559999999999.9995,
+     "faces": 24,
+     "edgeLengthsMm": [
+      2000.0,
+      4000.0,
+      6000.0,
+      8000.0,
+      10000.0,
+      20000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-deck-frame-names-swapped-platform.step",
+   "inputSha256": "95f4c131f5fbd7cdd480b469041d696ebdef00ef5046c86cf76d37e21f98c371",
+   "inputBytes": 12064,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "platform",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      300.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      100.0,
+      1200.0,
+      2400.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "platform001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "platform002"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      300.0
+     ],
+     "volumeMm3": 864000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0,
+      2400.0
+     ]
+    },
+    {
+     "name": "platform",
+     "label": "platform002",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 2,
+     "valid": true,
+     "minMm": [
+      -1200.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1200.0,
+      1200.0,
+      400.0
+     ],
+     "volumeMm3": 1152000000.0,
+     "faces": 12,
+     "edgeLengthsMm": [
+      100.0,
+      300.0,
+      1200.0,
+      2400.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-part-renamed-stair.step",
+   "inputSha256": "19d5da94cd51407f49ebaac8ea6c4a7328a7d3324a2d99ef3793510f36f7244e",
+   "inputBytes": 38626,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stair-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      300.0,
+      200.0
+     ],
+     "volumeMm3": 72000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stair-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      300.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      600.0,
+      400.0
+     ],
+     "volumeMm3": 144000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      400.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stair-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      600.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      900.0,
+      600.0
+     ],
+     "volumeMm3": 216000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      600.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stair-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      900.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1200.0,
+      800.0
+     ],
+     "volumeMm3": 288000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      800.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature004",
+     "label": "stair-landing004",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1500.0,
+      1000.0
+     ],
+     "volumeMm3": 360000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1000.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature005",
+     "label": "stair-landing005",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1500.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      1800.0,
+      1200.0
+     ],
+     "volumeMm3": 432000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      300.0,
+      1200.0
+     ]
+    },
+    {
+     "name": "Part__Feature006",
+     "label": "stair-landing006",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stair-landing007"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      1800.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 1728000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      1200.0
+     ]
+    },
+    {
+     "name": "stair_landing",
+     "label": "stair-landing007",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 7,
+     "valid": true,
+     "minMm": [
+      -600.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      600.0,
+      3000.0,
+      1200.0
+     ],
+     "volumeMm3": 3240000000.0,
+     "faces": 42,
+     "edgeLengthsMm": [
+      200.0,
+      300.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      1200.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-part-renamed-stepped.step",
+   "inputSha256": "2b2de03de0c9fc8e87051226fa712c5d8c49acc86585594a246867775798c458",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      400.0
+     ],
+     "volumeMm3": 320000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      600.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 2559999999.9999995,
+     "faces": 24,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      600.0,
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "M-file-riser-1mm-taller-stepped.step",
+   "inputSha256": "ee61c01bdde3afbc8d955698e98a4c8f16f9c8fd5a4a6e9afc4f00898c8329f1",
+   "inputBytes": 22712,
+   "objects": [
+    {
+     "name": "Part__Feature",
+     "label": "stepped-landing",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      400.0,
+      200.0
+     ],
+     "volumeMm3": 160000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature001",
+     "label": "stepped-landing001",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      400.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      800.0,
+      401.0
+     ],
+     "volumeMm3": 320800000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      401.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature002",
+     "label": "stepped-landing002",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      800.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      1200.0,
+      600.0
+     ],
+     "volumeMm3": 480000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      400.0,
+      600.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "Part__Feature003",
+     "label": "stepped-landing003",
+     "typeId": "Part::Feature",
+     "parents": [
+      "stepped-landing004"
+     ],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 1,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      1200.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 1600000000.0,
+     "faces": 6,
+     "edgeLengthsMm": [
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    },
+    {
+     "name": "stepped_landing",
+     "label": "stepped-landing004",
+     "typeId": "App::Part",
+     "parents": [],
+     "placement": {
+      "base": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotationQ": [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     "solids": 4,
+     "valid": true,
+     "minMm": [
+      -1000.0,
+      0.0,
+      0.0
+     ],
+     "maxMm": [
+      1000.0,
+      2000.0,
+      1000.0
+     ],
+     "volumeMm3": 2560799999.9999995,
+     "faces": 24,
+     "edgeLengthsMm": [
+      200.0,
+      400.0,
+      401.0,
+      600.0,
+      800.0,
+      1000.0,
+      2000.0
+     ]
+    }
+   ]
+  }
+ ],
+ "complete": true
+}

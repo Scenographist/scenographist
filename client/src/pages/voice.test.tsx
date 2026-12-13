@@ -38,7 +38,9 @@ it("explains a refused microphone, focuses the brief, and sends what is typed wi
   expect((await screen.findByTestId("voice-mic-problem")).textContent).toMatch(/Microphone access was refused\. Type your brief/);
   const brief = screen.getByRole("textbox", { name: "Scene brief" });
   expect(document.activeElement).toBe(brief);
-  expect(mic.getAttribute("aria-pressed")).toBe("false");
+  // Not left recording: the control's name is its next action (#358), no toggle state.
+  expect(mic.getAttribute("aria-label")).toBe("Start voice input");
+  expect(mic.hasAttribute("aria-pressed")).toBe(false);
   fireEvent.change(brief, { target: { value: "A raked stage with a central stair" } });
   // Shift+Enter is a new line, not a send.
   fireEvent.keyDown(brief, { key: "Enter", shiftKey: true });

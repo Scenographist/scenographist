@@ -22,8 +22,18 @@ on:
       - postcss.config.js
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
+      - tests/e2e/draw-control-names.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Accessible names for the Draw rail (#358).
+      - client/src/components/draw/**
+      # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
+      - tests/e2e/site-visit-handoff.spec.ts
+      - client/src/pages/files.tsx
+      - client/src/pages/tasks.tsx
+      - client/src/lib/last-project.ts
+      - client/src/lib/unconfirmed-uploads.ts
+      - client/src/lib/project-file-upload.ts
       - scripts/ci/draw-specs.sh
       - scripts/e2e-diagnostics.mjs
       - package.json
@@ -54,8 +64,18 @@ on:
       - postcss.config.js
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
+      - tests/e2e/draw-control-names.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Accessible names for the Draw rail (#358).
+      - client/src/components/draw/**
+      # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
+      - tests/e2e/site-visit-handoff.spec.ts
+      - client/src/pages/files.tsx
+      - client/src/pages/tasks.tsx
+      - client/src/lib/last-project.ts
+      - client/src/lib/unconfirmed-uploads.ts
+      - client/src/lib/project-file-upload.ts
       - scripts/ci/draw-specs.sh
       - scripts/e2e-diagnostics.mjs
       - package.json
@@ -73,8 +93,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -82,7 +104,11 @@ jobs:
       # or a selected spec is missing. Studio Plan tests open /studio and run
       # in ci.yml's studio-e2e shards instead.
       - id: specs
-        run: echo "list=$(scripts/ci/draw-specs.sh | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+        # Assign first: a failed selection then fails this step instead of
+        # passing an empty list, which would run the whole suite.
+        run: |
+          list=$(scripts/ci/draw-specs.sh)
+          echo "list=$(echo "$list" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # The full Studio job still executes these cases for integration coverage.
@@ -93,7 +119,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/results.json
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
         if: always()
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: draw-input-results

@@ -256,11 +256,13 @@ export function archPlanShapes(scene: Scene, cut?: Cut | null): Shape[] {
   }
   return shapes;
 }
-export function archPlanPdf(scene: Scene, cut?: Cut | null) {
+/** With `source` (a package's take and revision, #140) the subtitle also states the units and that source. */
+export function archPlanPdf(scene: Scene, cut?: Cut | null, source?: string) {
   const section = cut ? sectionCut(scene.objects, cut[0], cut[1]) : null;
+  const basis = section ? "Dimensioned plan with section A-A' below; geometric drawing from the scene, not a survey" : "Dimensioned plan; geometric drawing from the scene, not a survey";
   return drawingPdf({
     title: `${scene.title} — ${section ? "plan and section" : "plan"}`,
-    subtitle: section ? "Dimensioned plan with section A-A' below; geometric drawing from the scene, not a survey" : "Dimensioned plan; geometric drawing from the scene, not a survey",
+    subtitle: source ? `${basis} · Units: ${displayUnitsFor(scene) === "imperial" ? "feet and inches" : "metres"} · Source: ${source}` : basis,
     scale: 50,
     units: displayUnitsFor(scene),
     shapes: archPlanShapes(scene, cut),

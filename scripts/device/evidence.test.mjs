@@ -1,7 +1,7 @@
 // node --test scripts/device/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ANNOUNCEMENTS, PINNED, REPEATS, SCHEMA, STEPS, UNITS, csv, join, validate, CSV_COLUMNS } from './evidence.mjs';
+import { ANNOUNCEMENTS, PINNED, REPEATS, SCHEMA, STEPS, UNITS, compare, csv, join, summary, validate, CSV_COLUMNS } from './evidence.mjs';
 
 const PHONE = { userAgent: 'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/150.0 Mobile Safari/537.36', secureContext: true, timeZone: 'Europe/London', utcOffsetMinutes: 0, renderer: 'Adreno (TM) 740', vendor: 'Qualcomm' };
 let clock = Date.parse('2026-12-10T09:00:00Z');
@@ -126,10 +126,13 @@ test('physical records state units, the device clock and both permission prompts
   assert.ok(validate(wrong).errors.some((e) => /^units/.test(e)));
 });
 test('timestamps need a time and a zone, on the record and on each row', () => {
-  for (const bad of ['2026-12-10', '2026-12-10T09:00:00', 'yesterday']) {
+  // Shape, then the calendar: 30 February, month 13, 25:00 and :60 have the right shape but never happened.
+  for (const bad of ['2026-12-10', '2026-12-10T09:00:00', 'yesterday', '2026-02-30T09:00:00Z', '2026-13-01T09:00:00Z', '2026-12-10T25:00:00Z', '2026-12-10T09:60:00Z', '2026-12-10T09:00:60Z']) {
     const rec = physical(); rec.recordedAt = bad;
-    assert.ok(validate(rec).errors.some((e) => /^recordedAt must be an ISO date and time with a zone/.test(e)), bad);
+    assert.ok(validate(rec).errors.some((e) => /^recordedAt must be a real ISO date and time with a zone/.test(e)), bad);
   }
+  const leap = physical(); leap.collected[0].recordedAt = '2026-02-29T09:00:00Z';
+  assert.ok(validate(leap).errors.some((e) => /venue cold 1: recordedAt must be a real/.test(e)), '2026 is not a leap year');
   const row = physical(); row.collected[0].recordedAt = '2026-12-10 09:00';
   assert.ok(validate(row).errors.some((e) => /venue cold 1: recordedAt must be/.test(e)));
   const offset = physical(); offset.recordedAt = '2026-12-10T10:00:00+01:00';
@@ -174,4 +177,160 @@ test('a wrong row is voided with a reason and the other rows stay untouched', ()
   assert.deepEqual(validate(wire).errors, [], 'a voided wire reading and its replacement are not a duplicate');
   const bare = physical(); bare.collected[0].void = true;
   assert.ok(validate(bare).errors.some((e) => /void needs a reason/.test(e)));
+});
+test('local-lan-https is a secure origin: secure rows pass, a non-secure reading is refused', () => {
+  const ok = physical(); ok.build.originKind = 'local-lan-https';
+  assert.deepEqual(validate(ok).errors, []);
+  const bad = physical(); bad.build.originKind = 'local-lan-https'; for (const c of bad.collected) c.environment.secureContext = false;
+  assert.ok(validate(bad).errors.some((e) => /originKind local-lan-https should be secure/.test(e)));
+});
+
+// Dec 11: device identity, blocked steps, spoken results, units, pooling and comparisons.
+const errorsOf = (rec, re) => validate(rec).errors.filter((e) => re.test(e));
+
+test('a physical claim names real hardware: no blank, placeholder or version-less fields', () => {
+  for (const [k, v] of [['model', ''], ['model', 'unknown'], ['model', 'N/A'], ['osVersion', '  '], ['osVersion', 'latest'], ['browser', '-'], ['browserVersion', 'current']]) {
+    const rec = physical(); rec.device[k] = v;
+    assert.equal(errorsOf(rec, new RegExp(`^device\\.${k}`)).length, 1, `${k}=${JSON.stringify(v)}`);
+  }
+  const software = physical(); software.device.physical = false; software.device.model = 'unknown';
+  assert.equal(errorsOf(software, /^device\.model/).length, 0, 'a software record may leave hardware unnamed');
+});
+
+test('one record is one device: a copy from another phone is refused, and a phone record with a desktop GPU is emulation', () => {
+  const mixed = physical();
+  mixed.collected[1].environment = { ...PHONE, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 Version/18.2 Mobile/15E148 Safari/604.1', renderer: 'Apple GPU' };
+  assert.equal(errorsOf(mixed, /different browsers or devices/).length, 1);
+  const voided = physical(); voided.collected[1] = { ...mixed.collected[1], void: { reason: 'pasted from the iPhone run by mistake' } };
+  assert.equal(errorsOf(voided, /different browsers or devices/).length, 0, 'a voided stray row does not pool');
+  const devtools = physical();
+  for (const c of devtools.collected) c.environment = { ...PHONE, renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)', vendor: 'Google Inc. (NVIDIA)' };
+  assert.ok(errorsOf(devtools, /desktop GPU .* in a phone record/).length >= 1);
+  const tablet = physical(); tablet.device.class = 'tablet';
+  for (const c of tablet.collected) c.environment = { ...PHONE, renderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11)' };
+  assert.equal(errorsOf(tablet, /desktop GPU/).length, 0, 'a Windows tablet may have an Intel GPU');
+});
+
+test('background returns: one about 60 s and one about 10 min, not two of the same', () => {
+  const twins = physical();
+  for (const b of twins.collected.filter((c) => c.kind === 'background')) b.hiddenForMs = 61_000;
+  assert.match(errorsOf(twins, /^backgrounding/)[0], /have: 61 s, 61 s/);
+  const evicted = physical();
+  const ten = evicted.collected.filter((c) => c.kind === 'background')[1];
+  ten.hiddenForMs = null; ten.manual.awaySeconds = 610; ten.manual.outcome = 'reload';
+  assert.equal(errorsOf(evicted, /^backgrounding/).length, 0, 'an evicted tab is timed by the operator');
+  // Each background record is its own window: it never joins the measurement medians.
+  assert.equal(validate(physical()).rows.length, 2 * (REPEATS.cold + REPEATS.warm));
+});
+
+test('a blocked step names its first failed step and a next owner action', () => {
+  const rec = physical();
+  for (const n of [3, 4, 5, 6]) rec.briefToReview[n - 1] = { step: n, status: 'blocked', reason: 'no secure context over the LAN address' };
+  assert.equal(errorsOf(rec, /blocked, but no blocked entry names it/).length, 4);
+  rec.blocked = [{ reason: 'no secure context', nextOwnerAction: 'trust the local CA (section 4)' }];
+  assert.equal(errorsOf(rec, /name the first step or route that failed/).length, 1);
+  rec.blocked[0].step = '3–6';
+  assert.deepEqual(errorsOf(rec, /blocked/), []);
+});
+
+test('a spoken pass must contain the name and state; empty, different or missing results never pass silently', () => {
+  const at = (id, patch) => { const rec = physical(); Object.assign(rec.announcements.find((a) => a.id === id), patch); return rec; };
+  assert.equal(errorsOf(at('field-object-screen', { heard: '', match: 'exact' }), /heard text required/).length, 1);
+  assert.match(errorsOf(at('field-object-screen', { heard: 'Screen, button', match: 'equivalent' }), /field-object-screen/)[0], /does not contain "generating" and "42"/);
+  assert.match(errorsOf(at('field-object-plinth', { heard: 'button', match: 'exact' }), /field-object-plinth/)[0], /"Plinth" and "failed"/);
+  // The reader's own words for the same name and state are a pass.
+  for (const [id, heard] of [['field-object-screen', 'Screen, generating 42 percent, button'], ['field-object-plinth', 'Plinth failed, button, double-tap to activate'], ['files-filter-cad', '3D and CAD, tab, selected, 4 of 4'], ['field-action-comment', 'Comment, shift J, dimmed, button']])
+    assert.deepEqual(validate(at(id, { heard, match: 'equivalent' })).errors, [], heard);
+  assert.equal(errorsOf(at('field-action-more', { heard: 'More, button', match: 'different' }), /needs its issue link/).length, 1);
+  assert.equal(errorsOf(at('field-action-more', { heard: '', match: 'missing' }), /needs its issue link/).length, 1);
+  assert.equal(errorsOf(at('field-action-more', { heard: '', match: 'not-run' }), /needs a reason/).length, 1);
+});
+
+test('every accessibility outcome serializes: one CSV row per announcement, with its match and issue or reason', () => {
+  const rec = physical();
+  const outcomes = [
+    { match: 'exact' }, { match: 'equivalent' },
+    { match: 'different', heard: 'Unlabelled button', issue: '#999' },
+    { match: 'missing', heard: '', issue: 'https://github.com/Scenographist/scenographist/issues/999' },
+    { match: 'not-run', heard: '', reason: 'TalkBack stopped reading the dialog; re-run' },
+  ];
+  rec.announcements = rec.announcements.map((a, i) => ({ ...a, ...outcomes[i % outcomes.length] }));
+  assert.deepEqual(validate(rec).errors, []);
+  const lines = csv(rec).trim().split('\n').filter((l) => l.startsWith('announcement,'));
+  assert.equal(lines.length, ANNOUNCEMENTS.length);
+  const col = (name) => CSV_COLUMNS.indexOf(name);
+  const cells = lines.map((l) => l.match(/("([^"]|"")*"|[^,]*)(,|$)/g).map((c) => c.replace(/,$/, '')));
+  assert.deepEqual([...new Set(cells.map((c) => c[col('match')]))].sort(), ['different', 'equivalent', 'exact', 'missing', 'not-run']);
+  assert.ok(cells.some((c) => c[col('reason')] === '#999'));
+});
+
+test('memory and frame times keep their units: null for unknown memory, never 0; ms, ordered percentiles', () => {
+  const zero = physical(); zero.memory = [{ route: 'venue', load: 'cold', sample: 1, peakBytes: 0, source: 'safari-timelines' }];
+  assert.equal(errorsOf(zero, /never 0/).length, 1);
+  const unknown = physical(); unknown.memory = [{ route: 'venue', load: 'cold', sample: 1, peakBytes: null, source: 'safari-timelines' }];
+  assert.deepEqual(validate(unknown).errors, []);
+  const heap = physical(); heap.collected[0].peakJsHeapBytes = 0;
+  assert.equal(errorsOf(heap, /peakJsHeapBytes 0/).length, 1);
+  const seconds = physical(); seconds.collected[0].orbit = { frames: 500, p50Ms: 0.0167, p95Ms: 0.0334, maxMs: 0.05, over50Ms: 0, performed: true };
+  assert.equal(errorsOf(seconds, /under 1 ms/).length, 1);
+  const swapped = physical(); swapped.collected[0].orbit = { frames: 500, p50Ms: 33, p95Ms: 17, maxMs: 50, over50Ms: 0, performed: true };
+  assert.equal(errorsOf(swapped, /p50 ≤ p95 ≤ max/).length, 1);
+  const short = physical(); short.collected[0].orbit = { frames: 5, p50Ms: 18, p95Ms: 120, maxMs: 120, over50Ms: 1, performed: true };
+  assert.ok(validate(short).warnings.some((w) => /only 5 orbit frames, so p95 is the slowest frame/.test(w)));
+});
+
+test('input delay and the whole event duration are separate columns', () => {
+  const rec = physical(); rec.collected[0].inputDelay = { supported: true, delayP50Ms: 2, delayP95Ms: 6, delayMaxMs: 9, durationP95Ms: 48 };
+  const header = CSV_COLUMNS, row = csv(rec).split('\n')[1].split(',');
+  assert.deepEqual([row[header.indexOf('input_delay_p95_ms')], row[header.indexOf('input_duration_p95_ms')]], ['6', '48']);
+});
+
+test('light and heavy routes report their own fields; orientations are not pooled; a mixed run keeps per-row verdicts', () => {
+  const noVisible = physical(); noVisible.collected.find((c) => c.label === 'large asset').contentVisibleMs = null;
+  assert.equal(errorsOf(noVisible, /no contentVisibleMs/).length, 1);
+  assert.equal(errorsOf(physical(), /contentVisibleMs/).length, 0, 'the venue needs no large-asset time');
+  const rotated = physical();
+  for (const c of rotated.collected.filter((x) => x.kind === 'measurement')) c.frameViewport = '412x839';
+  rotated.collected.find((c) => c.label === 'venue' && c.load === 'warm').frameViewport = '839x412';
+  assert.match(errorsOf(rotated, /portrait and landscape/)[0], /^venue warm/);
+  const mixed = physical();
+  mixed.collected.push({ ...sample('venue', 'cold', 1), ok: false, error: 'interrupted: the measured frame was closed or replaced' });
+  mixed.collected.push({ ...sample('venue', 'cold', 2), void: { reason: 'counter not reset before this sample' } });
+  const { rows: r, errors } = validate(mixed);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(r.filter((x) => x.route === 'venue' && x.load === 'cold').map((x) => [x.sample, x.ok, x.voided !== null]), [[1, true, false], [2, true, false], [3, true, false], [1, false, false], [2, false, true]]);
+  const reasons = csv(mixed).split('\n').filter((l) => /^measurement,.*,venue,cold,[12],false,/.test(l));
+  assert.equal(reasons.length, 2);
+  assert.ok(reasons.some((l) => l.includes('interrupted')) && reasons.some((l) => l.includes('void: counter not reset')));
+});
+
+test('release attribution and before/after comparisons need identified, comparable builds on the same hardware', () => {
+  const before = physical(); before.build.ref = 'main';
+  assert.match(summary(before), /on main/);
+  const noRef = physical();
+  assert.ok(validate(noRef).warnings.some((w) => /cannot be attributed/.test(w)));
+  assert.match(summary(noRef), /not attributable to a release/);
+  const after = physical(); after.build = { ...after.build, commit: '9adaa81f0000000000000000000000000000abcd', ref: 'pull/329' };
+  for (const c of after.collected.filter((x) => x.kind === 'measurement')) c.firstEditable = { ms: 800, method: 'scene-response+canvas' };
+  const ok = compare(before, after);
+  assert.deepEqual(ok.errors, []);
+  assert.match(ok.table, /\| venue \| cold \| 3 \/ 3 \| 1,000 → 1,000 \(\+0\) \| 900 → 800 ms \(-100\) \|/);
+  const iphone = structuredClone(after); iphone.device = { ...iphone.device, model: 'Example iPhone', os: 'iOS', osVersion: '18.2', browser: 'Safari', browserVersion: '18.2' };
+  const refused = compare(before, iphone);
+  assert.equal(refused.table, null);
+  assert.ok(['device.model', 'device.os', 'device.browser'].every((k) => refused.errors.some((e) => e.startsWith(k))));
+  const unnamed = structuredClone(after); delete unnamed.build.commit;
+  assert.ok(compare(before, unnamed).errors.some((e) => /after: build.commit missing/.test(e)));
+  const network = structuredClone(after); network.network = { profile: 'constrained-4g' };
+  assert.ok(compare(before, network).errors.some((e) => e.startsWith('network.profile')));
+  assert.deepEqual(compare(before, before).warnings, ['the same commit on both sides: a repeat, not a before/after']);
+});
+
+test('privacy: local paths and computer names are refused, as emails and IP addresses are', () => {
+  for (const note of ['cert at /Users/someone/scenographist-device-tls', 'served from my-macbook.local', 'C:\\Users\\someone\\copies', 'copied to /home/someone/copies']) {
+    const rec = physical(); rec.limitations = [note];
+    assert.equal(errorsOf(rec, /^privacy: the record contains a local path/).length, 1, note);
+  }
+  const fine = physical(); fine.limitations = ['cert in ~/scenographist-device-tls; originKind local-lan-https'];
+  assert.deepEqual(validate(fine).errors, []);
 });

@@ -74,6 +74,20 @@ not authorize GIF/PDF/CAD or larger images as model input. Provider permission a
 cost gates remain in that workflow. This document supplies the upload contract,
 not a completed #134 draft/reference UI or permission to call a model.
 
+### Unconfirmed uploads in Files (#158, owner decision D8)
+
+Retry stays in memory: the bytes of a pending upload are never kept on the
+device. Each queue item belongs to the project it was started in; the queue
+shows only the chosen project's items, and other projects with unconfirmed
+uploads are named with a link to open them, so Retry can never write to
+another project. While anything is unconfirmed, leaving the page asks first.
+The names and sizes (not the bytes) of unconfirmed uploads are kept in this
+tab's `sessionStorage`; after a reload Files names them, each with its size so
+equal names stay distinct, and asks for them to be uploaded again. The notice
+has no Retry: the bytes are gone. Unreadable or unavailable storage is ignored;
+the before-unload warning still applies. A name is dropped once a file with the same name and size is
+listed, when dismissed, or when its project is not one this account owns.
+
 ## Validation and integration
 
 Worker tests cover truncated/errored/oversized bodies, same-content retries,

@@ -87,6 +87,19 @@ const count = formatCount;
 const ms = (value: unknown) => count(value);
 const seconds = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? formatSeconds(value) : null);
 const list = <T,>(value: T[] | undefined | null): T[] | null => (Array.isArray(value) ? value : null);
+const notReported = <span className="text-muted-foreground">not reported</span>;
+/** The oldest wait: "nothing queued" only when nothing is; queued items without a wait are not reported. */
+const wait = (oldest: unknown, queued: unknown): ReactNode =>
+  seconds(oldest) ?? (typeof queued === "number" && queued > 0 ? notReported : <span className="text-muted-foreground">nothing queued</span>);
+/** One key per value, numbered when a value repeats. */
+function uniqueKeys(values: string[]): string[] {
+  const seen = new Map<string, number>();
+  return values.map((value) => {
+    const n = seen.get(value) ?? 0;
+    seen.set(value, n + 1);
+    return n ? `${value}#${n}` : value;
+  });
+}
 
 function SectionCard<T>({
   id,
@@ -149,7 +162,20 @@ function SectionCard<T>({
   );
 }
 
-function DataTable({ label, columns, rows, empty }: { label: string; columns: string[]; rows: ReactNode[][] | null; empty: string }) {
+function DataTable({
+  label,
+  columns,
+  rows,
+  empty,
+  rowKeys,
+}: {
+  label: string;
+  columns: string[];
+  rows: ReactNode[][] | null;
+  empty: string;
+  /** Stable identities, so a refresh that inserts a row keeps focus on the same record. */
+  rowKeys?: string[];
+}) {
   if (rows === null) return <p className="text-xs text-muted-foreground">{label}: not reported.</p>;
   if (rows.length === 0) return <p className="text-xs text-muted-foreground">{empty}</p>;
   return (
@@ -167,7 +193,7 @@ function DataTable({ label, columns, rows, empty }: { label: string; columns: st
         </TableHeader>
         <TableBody>
           {rows.map((row, i) => (
-            <TableRow key={i}>
+            <TableRow key={rowKeys?.[i] ?? i}>
               {row.map((value, j) => (
                 <TableCell key={j} className={cell}>
                   {value}
@@ -212,6 +238,7 @@ function ApiSection({ data }: { data: ApiData }) {
         label="Recent API errors, last 24 h"
         columns={["Correlation id", "Route", "Status", "At"]}
         empty="No API errors in the last 24 h."
+        rowKeys={errors ? uniqueKeys(errors.map((e) => String(e.correlationId))) : undefined}
         rows={
           errors &&
           errors.map((e) => [
@@ -259,7 +286,7 @@ function QueueSection({ data }: { data: QueueData }) {
           safeText(w.workload),
           or(count(w.queued)),
           or(count(w.running)),
-          or(seconds(w.oldestQueuedSeconds), "nothing queued"),
+          wait(w.oldestQueuedSeconds, w.queued),
           or(count(w.failedLast24h)),
           or(count(w.succeededLast24h)),
           // #159 statuses. Null: the workload has no such status, which is not zero.
@@ -352,7 +379,11 @@ function ExportsSection({ data }: { data: ExportsData }) {
         <Figure label="Succeeded" value={count(data.succeededLast24h)} unit="in 24 h" />
         <Figure label="Cancelled" value={count(data.cancelledLast24h)} unit="in 24 h" />
         <Figure label="Queued" value={count(data.queued)} unit="packages" />
-        <Figure label="Oldest queued" value={seconds(data.oldestQueuedSeconds)} absent="nothing queued" />
+        <Figure
+          label="Oldest queued"
+          value={seconds(data.oldestQueuedSeconds)}
+          absent={typeof data.queued === "number" && data.queued > 0 ? "not reported" : "nothing queued"}
+        />
       </Figures>
       {/* recentFailures covers the last 7 days, unlike the 24 h counts above. */}
       <DataTable
