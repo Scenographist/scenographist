@@ -20,6 +20,7 @@ import {
   type Intent,
   type Options,
 } from "./preflight";
+import { MANIFEST_PATH, sha256 } from "./history";
 import { verifyRemote } from "./remote";
 import { argumentsFor, render } from "./cli";
 import { plan, operationEnvironment } from "./operate";
@@ -72,6 +73,21 @@ function fixture() {
   const save = () =>
     writeFileSync(join(root, "wrangler.toml"), stringify(config));
   save();
+  // The committed history manifest (#485/#486) for this synthetic project.
+  mkdirSync(join(root, "deployment"));
+  writeFileSync(
+    join(root, MANIFEST_PATH),
+    JSON.stringify({
+      version: 1,
+      d1: [
+        {
+          name: "0001_initial.sql",
+          sha256: sha256("CREATE TABLE known (id TEXT);"),
+        },
+      ],
+      durableObjects: structuredClone(config.migrations),
+    }),
+  );
   const options: Options = {
     root,
     target: "preview",
@@ -296,7 +312,9 @@ test("the optional super admin bootstrap secret is a known name and never a plai
     codes({ ...f.options, secretNames: ["SESSION_SECRET"] }),
   );
   assert.deepEqual(
-    parseSecretNames([{ name: "SUPER_ADMIN_BOOTSTRAP_SHA256", type: "secret_text" }]),
+    parseSecretNames([
+      { name: "SUPER_ADMIN_BOOTSTRAP_SHA256", type: "secret_text" },
+    ]),
     ["SUPER_ADMIN_BOOTSTRAP_SHA256"],
   );
   f.env.vars = { ...f.env.vars, SUPER_ADMIN_BOOTSTRAP_SHA256: "0".repeat(64) };
@@ -398,9 +416,13 @@ test("deploy never applies D1 migrations; they are a separate, earlier migrate s
   const f = fixture();
   writeFileSync(join(f.root, "intent.json"), JSON.stringify(f.intent));
   const args = ["--target", "preview", "--intent", "intent.json", "--online"];
-  const deploy = plan("deploy", args, f.root).commands.map((c) => c.args.join(" "));
+  const deploy = plan("deploy", args, f.root).commands.map((c) =>
+    c.args.join(" "),
+  );
   assert(deploy.every((line) => !/\bmigrations\b/.test(line)));
-  const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
+  const migrate = plan("migrate", args, f.root).commands.map((c) =>
+    c.args.join(" "),
+  );
   assert.equal(migrate.length, 1);
   assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
 });

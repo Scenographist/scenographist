@@ -91,7 +91,28 @@ rollout or establish account readiness.
 
 ## Database initialization and migration history
 
-Local migrations use `--local`; every remote command must name the binding/config/environment/account. Compare the reviewed migration digest and full filenames with the target's actual `d1_migrations` history. Two historical files have numeric prefix `0004`; fresh local application includes both, but renaming either could replay already-applied SQL. The preflight reports that collision as a warning and preserves both filenames. Never mark unknown remote history applied or renumber it without reconciliation.
+Local migrations use `--local`; every remote command must name the binding/config/environment/account. Compare the reviewed migration digest and full filenames with the target's actual `d1_migrations` history. Two historical files have numeric prefix `0004`; fresh local application includes both, but renaming either could replay already-applied SQL. The preflight reports that collision as a warning, requires both filenames to remain, and rejects any new duplicate number. Never mark unknown remote history applied or renumber it without reconciliation.
+
+### History preservation (#485, #486)
+
+Applied history is immutable. The preflight compares the candidate tree with two independent bases and reports each kind of change as its own error:
+
+| Finding | Meaning |
+| --- | --- |
+| `MIGRATION_EDITED` / `MIGRATION_DELETED` / `MIGRATION_RENAMED` | An earlier D1 file no longer has its recorded bytes, is gone, or has the same bytes under another name. |
+| `MIGRATION_NUMBER_DUPLICATE` (error) | A new file reuses a numeric prefix. Only `0004_generation_jobs_objects.sql` and `0004_scene_stage.sql` may share one (still a warning), and both names must remain. |
+| `MIGRATION_ORDER` | A new file is numbered before the newest earlier one. |
+| `DO_HISTORY_ORDER` / `DO_HISTORY_TAG` / `DO_HISTORY_OPERATION` / `DO_HISTORY_REMOVED` | The `[[migrations]]` list for the target no longer starts with the whole earlier sequence: reordered, a tag moved to another operation, an operation changed under its tag, or an entry dropped. |
+| `MIGRATION_UNRECORDED` / `DO_HISTORY_UNRECORDED` | A new migration is not yet in the manifest. |
+| `MIGRATION_MANIFEST` / `MIGRATION_MANIFEST_REWRITTEN` | The manifest is missing or malformed / lost or changed an entry the base commit has. |
+| `HISTORY_BASE` | `--history-base` named a commit Git could not read. The comparison is blocked, never skipped. |
+
+**The two bases.**
+
+1. `deployment/migration-history.json` is a committed manifest of every D1 filename with its SHA-256 and of the Durable Object sequence. Every preflight reads it, including the one inside `npm run deploy` and `npm run db:migrate:remote`, where no Git base is meaningful. After adding a migration run `npm run history:record`; it only appends, and refuses to write when an existing entry no longer matches.
+2. `npm run preflight -- --history-base <commit>` reads the migration files, `wrangler.toml` and the manifest of that commit from Git objects (`git show <commit>:...`), not from the working tree. CI passes the pull request's base commit (`github.event.pull_request.base.sha`), or on a push to `main` the previous tip (`github.event.before`), after fetching exactly that commit. A pull request can therefore rewrite the manifest and the history together and still be reported, because neither edit changes what the base commit contains. A base that predates the manifest is still compared file by file.
+
+Limits: the comparison runs from the pull request's own copy of `scripts/deployment/` and `.github/workflows/ci.yml`, so a change that edits the check or its CI step needs the same review as a change to history. Neither base is the target's applied history; that reconciliation stays a manual step before a remote migration, as described above. Exercising existing Durable Object state through an upgrade in a disposable environment (#486) is not automated here.
 
 For a fresh authorized environment, prepare its resources/intent/session key first. Apply the schema through the explicit-target entrypoint, then list pending migrations and inspect required tables before bootstrap. The initializer is still gated by target/resource preflight. Do not seed development users into preview/production.
 
