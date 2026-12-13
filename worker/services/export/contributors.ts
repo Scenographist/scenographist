@@ -488,6 +488,8 @@ async function packSource(ctx: ExportContext): Promise<PackSource> {
   const revision = ctx.scene?.revision ?? 0;
   const takeId = typeof ctx.options?.takeId === 'string' ? ctx.options.takeId : null;
   if (!takeId) return { revision, take: null };
+  // The record captured with the package (#488): the take may have been renamed since.
+  if (ctx.take?.id === takeId) return { revision, take: { number: ctx.take.number, name: ctx.take.name } };
   const take = await ctx.env.DB.prepare('SELECT number, name FROM takes WHERE id = ? AND user_id = ?').bind(takeId, ctx.userId).first<{ number: number; name: string }>();
   return { revision, take: take ? { number: take.number, name: take.name } : { number: null, name: null } };
 }
@@ -513,7 +515,7 @@ registerFileContributor({
     return EXPERIENCE_PACKS.map((f) => ({ path: f.path, writer: 'experience-packs', estimatedBytes: sizes[f.path] ?? 8192, fidelity: f.fidelity(scene) }));
   },
   async write(path, scene, _extra, ctx) {
-    // The source is read again at write time, from the package's frozen options.
+    // The source comes from the package's frozen options and captured take (ctx.take).
     return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
   },
 });
@@ -551,7 +553,7 @@ registerFileContributor({
     ];
   },
   async write(path, scene, _extra, ctx) {
-    // As for the experience packs, the source is read again from the package's frozen options.
+    // As for the experience packs, the source is the package's captured take.
     return writeArchSheet(path, scene, await packSource({ ...ctx, scene }));
   },
 });
