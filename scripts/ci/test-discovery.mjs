@@ -63,7 +63,7 @@ export function runCommands(workflow) {
 function npmCalls(lines) {
   const names = [];
   for (const line of lines)
-    for (const m of line.matchAll(/\bnpm(?:\s+--?[\w-]+)*\s+(?:(test|start)\b|run(?:-script)?\s+(?:--?[\w-]+\s+)*([\w:.-]+))/g)) names.push(m[1] ?? m[2]);
+    for (const m of line.matchAll(/\bnpm(?:\s+-[\w-]+)*\s+(?:(test|start)\b|run(?:-script)?\s+(?:-[\w-]+\s+)*([\w:.-]+))/g)) names.push(m[1] ?? m[2]);
   return names;
 }
 
