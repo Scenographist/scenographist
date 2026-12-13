@@ -21,6 +21,7 @@ import {
   type Intent,
   type Options,
 } from "./preflight";
+import { MANIFEST_PATH, sha256 } from "./history";
 import { verifyRemote } from "./remote";
 import { argumentsFor, render } from "./cli";
 import { plan, operationEnvironment } from "./operate";
@@ -73,6 +74,21 @@ function fixture() {
   const save = () =>
     writeFileSync(join(root, "wrangler.toml"), stringify(config));
   save();
+  // The committed history manifest (#485/#486) for this synthetic project.
+  mkdirSync(join(root, "deployment"));
+  writeFileSync(
+    join(root, MANIFEST_PATH),
+    JSON.stringify({
+      version: 1,
+      d1: [
+        {
+          name: "0001_initial.sql",
+          sha256: sha256("CREATE TABLE known (id TEXT);"),
+        },
+      ],
+      durableObjects: structuredClone(config.migrations),
+    }),
+  );
   const options: Options = {
     root,
     target: "preview",

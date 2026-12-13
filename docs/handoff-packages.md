@@ -13,7 +13,7 @@ Workers AI model, creates a generation job, or spends credits.
 | Route | Purpose |
 | --- | --- |
 | `POST /api/scenes/:id/exports/plan` `{kind, options}` | The exact file tree, sizes, fidelity, warnings and target badges. Writes nothing. |
-| `POST /api/scenes/:id/exports` | 202 `{id}`. Inserts the package and one `export_files` row per planned file, sends one queue message per file and a final message. `RL_GENERATION`. |
+| `POST /api/scenes/:id/exports` | 202 `{id}`. Inserts the package, one `export_files` row per planned file and the dispatch intent in one batch, then sends one queue message per file and a final message. Once the rows exist the answer is always 202 with the package id, even when a send fails; recovery finishes the dispatch (see [Dispatch and repair](#dispatch-and-repair-469-470-471)). 503 with nothing written when recovery cannot be registered. An optional `Idempotency-Key` header (1 to 200 characters) names the request: a repeat by the same account answers with the first package. `RL_GENERATION`. |
 | `GET /api/exports/:id` | Status (queued, running, succeeded, failed, cancelled), error, and each file with its status and download URL. |
 | `GET /api/exports/:id/files/*` | Streams one written file. Owner only; any other account gets 404. For the owner, a file that cannot be served is also 404, with a message naming the path and package and the reason: not written yet, could not be written (with the writer error), cancelled before it was written, link expired (the stored file is gone), or no such file in the package. The reasons match the readiness file states, so a copied link that is opened later still identifies its package. |
 | `POST /api/exports/:id/cancel` | Cancels a queued or running package (#160). Owner only (404 otherwise); 409 once it has succeeded or failed; repeating it is harmless. |
@@ -96,8 +96,92 @@ eventual union and adapter dispatch. A writer failure is deterministic, so the
 file is marked failed at once; when every file has finished the package is
 settled as succeeded, or failed with a message naming each failed file. The
 final message retries while files are pending, and the last file message also
-settles the package, so the final message running out of retries is harmless.
-Failures never touch `generation_jobs`. No second queue was needed (see spike).
+settles the package. Failures never touch `generation_jobs`. No second queue
+was needed (see spike).
+
+## Dispatch and repair (#469, #470, #471)
+
+Migration `0025_export_dispatch.sql` adds `export_dispatches` and
+`export_repairs`. Apply it before deploying a Worker with this code: without
+the tables `POST /api/scenes/:id/exports` fails with 500. Rolling the Worker
+back needs no schema change; the previous Worker ignores both tables.
+
+- **Dispatch.** The producer registers a recovery alarm (a `GenerationJob`
+  object named `export:{packageId}`, storing only the package id) before it
+  writes anything, as generation jobs do. `export_dispatches` is inserted in
+  the same batch as the package and file rows; `sent` counts the messages
+  (files in insertion order, then the final message) the queue has accepted.
+  A failed send leaves the row `pending`. The alarm fires after 60 seconds and
+  then every 60 seconds, up to 240 times (alarms that only wait on a
+  repair are not counted), and sends from `sent` onwards; the
+  hourly cron re-arms the alarm for every pending row. Sends are at least
+  once: after a lost acknowledgement a batch is sent twice, the consumer skips
+  finished files and R2 keeps the first object. A cancelled package sends
+  nothing more and its row becomes `abandoned`. When the budget runs out the
+  unsent files are marked failed and the package is settled.
+- **Idempotency-Key** (optional, 1 to 200 characters) names the request for
+  its user: a repeat with the same scene, kind and options answers with the
+  first package. The same key with a different scene, kind or options is
+  refused with 409 and creates nothing.
+- **Consumer.** An export message is acknowledged on its last attempt
+  (`MAX_START_ATTEMPTS`) only after an `export_repairs` row is written.
+  `reason` is `waiting_finaliser` (files still pending, nothing failed),
+  `lost_finaliser` or `lost_file` (the attempt threw, for example on a
+  database error; `detail` holds the message). If the row cannot be written
+  the message is retried instead, so the consumer's `dead_letter_queue` in
+  `wrangler.toml` receives it. A fault before a file is started is retried
+  with the file written once; after that point a redelivery runs the
+  (deterministic) writer again and R2 keeps the first object.
+- **Repair.** A slow package is never failed; only a stall is counted.
+  - A file message the consumer gave up on (`lost_file`) is not in the queue,
+    so the alarm sends it again at once, with a final message.
+  - A final record (`waiting_finaliser`, `lost_finaliser`, `stalled`) only
+    watches: its files' messages were sent and may still be queued, so nothing
+    is sent again while any file changes state. The last file message settles
+    the package, as before, however late it arrives.
+  - A stall is 30 minutes (`EXPORT_RECOVERY.stallMs`) in which no file of the
+    package changed state, or in which a message that was sent again did not
+    finish its file. On a stall the unfinished files and a final message are
+    sent again and `attempts` goes up; any file changing state sets a final
+    record's count back to 0. After `MAX_REPAIR_ATTEMPTS` (3) stalled resends
+    and one more stall, the files still unfinished are marked failed with
+    "Lost before it was written…" and the package is settled as failed. A
+    consumer invocation cannot outlast a stall, so no write is in flight then;
+    a delivery that turns up afterwards writes nothing, and one that was
+    mid-write removes its object.
+  - A repair whose file or package has finished is resolved without sending.
+- **Sweep and dead letters.** The hourly cron works through pending
+  dispatches and open repairs, least recently swept first (50 per run). It
+  also gives a `stalled` final record to any dispatched package still queued
+  or running whose `updated_at` is older than the stall budget and that has no
+  open record. That covers messages that went to the dead-letter queue (for
+  example the whole database was down, so no repair row could be written) or
+  were lost: the stall rule above then sends the files again, roughly 30 to
+  90 minutes after the outage, or fails the package after the budget. Nothing
+  consumes the dead-letter queue itself, and nothing needs replaying from it;
+  inspect or purge it in the Cloudflare dashboard (Queues), and to act sooner
+  than the sweep, cancel the package and export again.
+- **Finalising** is repeatable: settling only changes a package that is still
+  queued or running, so a duplicate final message leaves status, error and
+  `updated_at` as they were.
+- **Storage.** A failed R2 write is retried in the same delivery, 3 attempts
+  with 250 ms and 500 ms pauses (`STORAGE_RETRY`). Writes stay conditional, so
+  a retry after a lost answer keeps the first stored object. A fault that
+  outlasts the bound fails the file with "Could not store {path}: storage was
+  unavailable after 3 attempts (…)". A writer error is still recorded at once
+  as "Could not write {path}: …" and storage is not touched. A storage fault
+  inside a writer (reading a source mesh) is a writer error and is not retried.
+
+`worker/test/export-recovery.test.ts` injects every fault locally: packages of
+0, 1, 99, 100 and 101 files, a rejected send on each batch, a lost
+acknowledgement, a failed cursor update, duplicate finalisation, a database
+read failing once or on every attempt, and R2 failing once or always. Each
+case ends by checking one package row, the SHA-256 of every stored file and
+one terminal status.
+
+Not covered: the alarm's 240-attempt budget and the cron trigger are not
+driven end to end, and no test runs against Cloudflare's own Queues retry and
+dead-letter delivery.
 
 At-least-once deliveries can resume a running file after interruption. R2 writes
 use conditional create (`etagDoesNotMatch: "*"`), so a duplicate reuses the first

@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "d1": [
+    {
+      "name": "0001_initial_schema.sql",
+      "sha256": "7956aae80e50cdb5f9585b47c526a68c7d1b5859962bedd404ace044dbe6af66"
+    },
+    {
+      "name": "0002_scenes.sql",
+      "sha256": "401998c515f1a982436ea8c0c905bc8d52c00113ddd708aeccfb86aed03b8f98"
+    },
+    {
+      "name": "0003_breakdowns.sql",
+      "sha256": "398fe2911ae9f7f669861183ccd86d8ee9e8e590a2ecf76072f1b1cdaeaf9e67"
+    },
+    {
+      "name": "0004_generation_jobs_objects.sql",
+      "sha256": "9c89e6f260ff059cb9da662afd456b42b788272d5eed8e82e90f36182f4cabe3"
+    },
+    {
+      "name": "0004_scene_stage.sql",
+      "sha256": "e60570badb702e249434525daf8aa8fcc47484f2a2744ec3da2c981fef9eb007"
+    },
+    {
+      "name": "0005_takes.sql",
+      "sha256": "7842325a17caefe603f45618662f17a75a386062c9c465c45b7a15e94add43d4"
+    },
+    {
+      "name": "0006_scene_commands.sql",
+      "sha256": "91749691ff87aa85136eb5c9e1486297a629956dd91ea791a5394eceb83dfaff"
+    },
+    {
+      "name": "0007_review.sql",
+      "sha256": "37570fd79cc7b5f750fd7248d73065ae58c8c6bd5215d17224127f70d6be4b87"
+    },
+    {
+      "name": "0008_exports.sql",
+      "sha256": "afda7ccca27e84d6efa4159fd787c971ee3f8104580960ead6e2687688169687"
+    },
+    {
+      "name": "0009_mcp.sql",
+      "sha256": "6b0cf78f997cb9443786e5cfad17a90ef75f3aee4769e6367ff1ff1ab2d11193"
+    },
+    {
+      "name": "0010_build_sheet.sql",
+      "sha256": "cebd81955f1d7872029edeb2cba7a2c85c63daf08161596edbbce0d2e60d9a10"
+    },
+    {
+      "name": "0011_segmentation_idempotency.sql",
+      "sha256": "c790d97c415fe0131dba75a36fe8700b9b1308db2b6bdaf93d403b476fb33035"
+    },
+    {
+      "name": "0012_job_retry_idempotency.sql",
+      "sha256": "a8eae8738d62f89db50f1bc44b6d9a47469a5d7dbb59de477d9c56c5ee2ee64a"
+    },
+    {
+      "name": "0013_admin.sql",
+      "sha256": "30f0bb86989cb9e7af3fa44d170ad44bbb045c345a94022d5f733f8aa5fff03d"
+    },
+    {
+      "name": "0014_job_cancel_statuses.sql",
+      "sha256": "12874248d1207fbe819968b5e3e7e6620a088f43e87ffec4f583e6e20e52ce3c"
+    },
+    {
+      "name": "0015_export_cancel.sql",
+      "sha256": "77a548b08f427c038f6bf5b1769023f2c4f36ae641457624d37addf03b2683c0"
+    },
+    {
+      "name": "0016_telemetry_control.sql",
+      "sha256": "3a333e0b21ddecf0043e6c9b4fca95b484220f42a7c274092e83e68ad83a5c8b"
+    },
+    {
+      "name": "0017_api_token_scopes.sql",
+      "sha256": "5b67f0022f4de6a1d9459b4fe62b642921f2ca2a5bf2d406255bec093f77f829"
+    },
+    {
+      "name": "0018_stripe_event_ledger.sql",
+      "sha256": "861edf69ac0a24945ecebdd675b925258d874da4191574ab6c408254f907199f"
+    },
+    {
+      "name": "0019_mcp_oauth.sql",
+      "sha256": "589bcf923fb241846966f68823ed8eaa1d37db4cd6abd12c55b4647316d08b9e"
+    },
+    {
+      "name": "0020_review_comment_stops.sql",
+      "sha256": "dfe10660c0b278b784f9e67b3582998f0b82039a327b4f6cd0c7e5e000ea0fdc"
+    },
+    {
+      "name": "0021_review_comment_operations.sql",
+      "sha256": "5e4edc4659c6b8f70dc63c5303349cd8d1acea588a593c7f5dba25cd78ad17c1"
+    },
+    {
+      "name": "0022_take_publications.sql",
+      "sha256": "9dd71df59b4700514c3a5fe47137f3a7764d0db838294ce242d07e592cec2b0f"
+    },
+    {
+      "name": "0023_breakdown_proposal.sql",
+      "sha256": "e1a039c25379caf7fdcdae9b82b3040dc748d665767c2efc1caa3584576a61eb"
+    },
+    {
+      "name": "0024_stripe_pending_events.sql",
+      "sha256": "5adab2d50c56388ec20424732d3a733946107565cf2f4cd26c1e2761cffe3182"
+    },
+    {
+      "name": "0025_export_dispatch.sql",
+      "sha256": "df93c80ea43c971f4c4f303b56738c328f54c5e7666afb078e11d6223cbbbb3b"
+    }
+  ],
+  "durableObjects": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "GenerationJob"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "SceneGraph"
+      ]
+    }
+  ]
+}
