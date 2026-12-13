@@ -1,7 +1,8 @@
 /**
  * #472: webhook delivery order, events before account linking, replay.
  * Locally signed synthetic livemode:false events. The Stripe client's outbound
- * fetch is stubbed; any request other than a subscription read fails the test.
+ * fetch is stubbed; any request other than a read of one customer's
+ * subscriptions fails the test.
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,29 +12,44 @@ const T = 1_800_000_100;
 const CUSTOMER = "cus_synthetic_order";
 const SUBSCRIPTION = "sub_synthetic_order";
 
-type Authoritative = { status: string; lookupKey: string; customer?: string } | "unavailable";
-let authoritative: Authoritative;
+const READ = `https://api.stripe.com/v1/subscriptions?customer=${CUSTOMER}&status=all&limit=100`;
+
+interface Synthetic {
+  id?: string;
+  status: string;
+  lookupKey: string;
+  customer?: string;
+  created?: number;
+}
+/** What the stubbed Stripe reports for the customer: one subscription or several. */
+let authoritative: Synthetic | Synthetic[] | "unavailable";
+let hasMore: boolean;
 let outbound: Array<{ method: string; url: string }>;
 
 beforeEach(async () => {
   await resetDatabase();
   authoritative = "unavailable";
+  hasMore = false;
   outbound = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = init?.method ?? "GET";
     outbound.push({ method, url });
-    if (method !== "GET" || url !== `https://api.stripe.com/v1/subscriptions/${SUBSCRIPTION}`) {
-      throw new Error(`unexpected outbound call: ${method} ${url}`);
-    }
+    if (method !== "GET" || url !== READ) throw new Error(`unexpected outbound call: ${method} ${url}`);
     if (authoritative === "unavailable") return new Response("synthetic outage", { status: 500 });
+    const subscriptions = Array.isArray(authoritative) ? authoritative : [authoritative];
     return Response.json({
-      id: SUBSCRIPTION,
-      object: "subscription",
-      livemode: false,
-      customer: authoritative.customer ?? CUSTOMER,
-      status: authoritative.status,
-      items: { data: [{ price: { id: "price_synthetic", lookup_key: authoritative.lookupKey, product: "prod_synthetic" } }] },
+      object: "list",
+      has_more: hasMore,
+      data: subscriptions.map((subscription) => ({
+        id: subscription.id ?? SUBSCRIPTION,
+        object: "subscription",
+        livemode: false,
+        customer: subscription.customer ?? CUSTOMER,
+        created: subscription.created ?? T - 100,
+        status: subscription.status,
+        items: { data: [{ price: { id: "price_synthetic", lookup_key: subscription.lookupKey, product: "prod_synthetic" } }] },
+      })),
     });
   });
 });
@@ -48,11 +64,12 @@ interface EventOptions {
   lookupKey?: string;
   status?: string;
   customer?: string;
+  subscription?: string;
 }
 function subscriptionEvent(id: string, type: "updated" | "deleted", options: EventOptions = {}) {
-  const { created = T, userId, lookupKey = "studio", status = "active", customer = CUSTOMER } = options;
+  const { created = T, userId, lookupKey = "studio", status = "active", customer = CUSTOMER, subscription = SUBSCRIPTION } = options;
   const object: Record<string, unknown> = {
-    id: SUBSCRIPTION,
+    id: subscription,
     object: "subscription",
     livemode: false,
     customer,
@@ -118,8 +135,8 @@ describe("equal-timestamp update and delete (#472)", () => {
     authoritative = { status: "canceled", lookupKey: "studio" };
     for (const type of order) expect(await send(subscriptionEvent(`evt_${type}`, type, { userId: user.id }))).toEqual(ok);
     expect(await plan(user.id)).toEqual({ tier: "concept", status: "canceled", at: T, customer: CUSTOMER });
-    // Only the second, tying delivery reads the subscription back.
-    expect(outbound).toEqual([{ method: "GET", url: `https://api.stripe.com/v1/subscriptions/${SUBSCRIPTION}` }]);
+    // Only the second, tying delivery reads the customer's subscriptions back.
+    expect(outbound).toEqual([{ method: "GET", url: READ }]);
   });
 
   it.each(orders)("%s ends on the plan Stripe reports as still active", async (_name, order) => {
@@ -145,6 +162,64 @@ describe("equal-timestamp update and delete (#472)", () => {
     expect(await send(deleted)).toEqual(ok);
     expect(await plan(user.id)).toMatchObject({ tier: "concept", status: "canceled" });
     expect(await count("stripe_events")).toBe(2);
+  });
+
+  it.each([
+    ["update(new) then delete(old)", ["updated", "deleted"]],
+    ["delete(old) then update(new)", ["deleted", "updated"]],
+  ] as const)("%s for two subscriptions of one customer ends on the paying one", async (_name, order) => {
+    const user = await registerUser("order-two-subscriptions@example.test");
+    // Listed in both directions: the answer must not depend on list order either.
+    const reported: Synthetic[] = [
+      { id: "sub_synthetic_old", status: "canceled", lookupKey: "production", created: T - 50 },
+      { id: "sub_synthetic_new", status: "active", lookupKey: "studio", created: T },
+    ];
+    authoritative = order[0] === "updated" ? reported : [...reported].reverse();
+    for (const type of order) {
+      const subscription = type === "deleted" ? "sub_synthetic_old" : "sub_synthetic_new";
+      expect(await send(subscriptionEvent(`evt_${type}`, type, { userId: user.id, subscription }))).toEqual(ok);
+    }
+    expect(await plan(user.id)).toEqual({ tier: "studio", status: "active", at: T, customer: CUSTOMER });
+    expect(outbound).toEqual([{ method: "GET", url: READ }]);
+  });
+
+  it.each([
+    ["update(new) then delete(old)", ["updated", "deleted"]],
+    ["delete(old) then update(new)", ["deleted", "updated"]],
+  ] as const)("control: %s ends free when neither subscription is paying; the newer one gives the status", async (_name, order) => {
+    const user = await registerUser("order-two-unpaid@example.test");
+    authoritative = [
+      { id: "sub_synthetic_old", status: "canceled", lookupKey: "production", created: T - 50 },
+      { id: "sub_synthetic_new", status: "past_due", lookupKey: "studio", created: T },
+    ];
+    for (const type of order) {
+      const subscription = type === "deleted" ? "sub_synthetic_old" : "sub_synthetic_new";
+      expect(await send(subscriptionEvent(`evt_${type}`, type, { userId: user.id, subscription }))).toEqual(ok);
+    }
+    expect(await plan(user.id)).toEqual({ tier: "concept", status: "past_due", at: T, customer: CUSTOMER });
+  });
+
+  it.each([
+    ["no subscriptions", [], false],
+    ["more subscriptions than one page", [{ status: "active", lookupKey: "production" }], true],
+  ] as const)("does not settle a tie when Stripe reports %s", async (_name, reported, more) => {
+    const user = await registerUser("order-unusable@example.test");
+    expect(await send(subscriptionEvent("evt_updated", "updated", { userId: user.id }))).toEqual(ok);
+    authoritative = [...reported];
+    hasMore = more;
+    expect((await send(subscriptionEvent("evt_deleted", "deleted", { userId: user.id }))).status).toBe(502);
+    expect(await plan(user.id)).toMatchObject({ tier: "studio", status: "active" });
+    expect(await count("stripe_events")).toBe(1);
+  });
+
+  it("does not put a customer id that is not shaped like one into a Stripe URL", async () => {
+    const user = await registerUser("order-shape@example.test");
+    const customer = "cus_synthetic/../../charges?x=1";
+    expect(await send(subscriptionEvent("evt_updated", "updated", { userId: user.id, customer }))).toEqual(ok);
+    expect((await send(subscriptionEvent("evt_deleted", "deleted", { userId: user.id, customer }))).status).toBe(400);
+    expect(await plan(user.id)).toMatchObject({ tier: "studio", status: "active" });
+    expect(await count("stripe_events")).toBe(1);
+    expect(outbound).toEqual([]);
   });
 
   it("refuses a subscription that belongs to another customer", async () => {
@@ -295,5 +370,96 @@ describe("an event that arrives before the account is linked (#472)", () => {
     expect(await plan(user.id)).toEqual({ tier: "studio", status: "active", at: T, customer: CUSTOMER });
     expect(await count("stripe_pending_events")).toBe(0);
     expect(await count("stripe_events")).toBe(1);
+  });
+});
+
+describe("the account is changed by another delivery between planning and commit (#472)", () => {
+  /**
+   * Run `interfere` just before each of the webhook's first `times` commits and
+   * count those commits. Telemetry also batches, so a webhook commit is the
+   * batch that follows the preparation of an event receipt.
+   */
+  function raceBeforeCommit(times: number, interfere: (call: number) => Promise<unknown>) {
+    const prepare = env.DB.prepare.bind(env.DB);
+    const batch = env.DB.batch.bind(env.DB);
+    const commits = { count: 0 };
+    let receiptPrepared = false;
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.includes("INTO stripe_events")) receiptPrepared = true;
+      return prepare(sql);
+    });
+    vi.spyOn(env.DB, "batch").mockImplementation(async (statements) => {
+      if (receiptPrepared) {
+        receiptPrepared = false;
+        commits.count += 1;
+        if (commits.count <= times) await interfere(commits.count);
+      }
+      return batch(statements);
+    });
+    return commits;
+  }
+
+  it("re-plans against the changed account row instead of overwriting a newer plan", async () => {
+    const user = await registerUser("lock-row@example.test");
+    // Planned against a never-dated account, the event would set studio at T.
+    const commits = raceBeforeCommit(1, () =>
+      env.DB.prepare("UPDATE users SET stripe_customer_id = ?, subscription_tier = 'production', subscription_status = 'active', subscription_event_at = ? WHERE id = ?")
+        .bind(CUSTOMER, T + 10, user.id)
+        .run(),
+    );
+    expect(await send(subscriptionEvent("evt_raced", "updated", { userId: user.id }))).toEqual(ok);
+    expect(await plan(user.id)).toEqual({ tier: "production", status: "active", at: T + 10, customer: CUSTOMER });
+    expect(commits.count).toBe(2);
+    expect(await count("stripe_events")).toBe(1);
+    expect(outbound).toEqual([]);
+  });
+
+  it("re-plans when an event became pending for the customer being linked, so it is not stranded", async () => {
+    const user = await registerUser("lock-pending@example.test");
+    // Checkout was planned with nothing pending; an early event then lands.
+    const commits = raceBeforeCommit(1, () =>
+      env.DB.prepare(
+        "INSERT INTO stripe_pending_events (event_id, customer_id, subscription_id, created, tier, status, received_at) VALUES ('evt_landed', ?, ?, ?, 'studio', 'active', ?)",
+      )
+        .bind(CUSTOMER, SUBSCRIPTION, T, new Date().toISOString())
+        .run(),
+    );
+    expect(await send(checkoutEvent("evt_checkout", user.id))).toEqual(ok);
+    expect(await plan(user.id)).toEqual({ tier: "studio", status: "active", at: T, customer: CUSTOMER });
+    expect(await count("stripe_pending_events")).toBe(0);
+    expect(commits.count).toBe(2);
+  });
+
+  it("answers 503 without a receipt after four lost races, and the retried event then applies once", async () => {
+    const user = await registerUser("lock-exhausted@example.test");
+    const commits = raceBeforeCommit(4, (call) =>
+      env.DB.prepare("UPDATE users SET subscription_tier = 'production', subscription_status = 'active', subscription_event_at = ? WHERE id = ?")
+        .bind(T - 100 + call, user.id)
+        .run(),
+    );
+    const event = subscriptionEvent("evt_contended", "updated", { userId: user.id });
+    expect((await send(event)).status).toBe(503);
+    expect(commits.count).toBe(4);
+    expect(await count("stripe_events")).toBe(0);
+    expect(await plan(user.id)).toEqual({ tier: "production", status: "active", at: T - 96, customer: null });
+
+    expect(await send(event)).toEqual(ok);
+    expect(await plan(user.id)).toEqual({ tier: "studio", status: "active", at: T, customer: CUSTOMER });
+    expect(await count("stripe_events")).toBe(1);
+    expect(await send(event)).toEqual(duplicate);
+  });
+
+  it("reads Stripe once for a delivery that is planned twice", async () => {
+    const user = await registerUser("lock-one-read@example.test");
+    expect(await send(subscriptionEvent("evt_updated", "updated", { userId: user.id }))).toEqual(ok);
+    authoritative = { status: "canceled", lookupKey: "studio" };
+    // Still a tie after the race, so the second plan needs the answer again.
+    const commits = raceBeforeCommit(1, () =>
+      env.DB.prepare("UPDATE users SET subscription_tier = 'production' WHERE id = ?").bind(user.id).run(),
+    );
+    expect(await send(subscriptionEvent("evt_deleted", "deleted", { userId: user.id }))).toEqual(ok);
+    expect(commits.count).toBe(2);
+    expect(await plan(user.id)).toEqual({ tier: "concept", status: "canceled", at: T, customer: CUSTOMER });
+    expect(outbound).toEqual([{ method: "GET", url: READ }]);
   });
 });

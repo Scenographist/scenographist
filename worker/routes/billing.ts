@@ -8,7 +8,7 @@ import {
   createCheckoutSession,
   createPortalSession,
   listPrices,
-  getSubscription,
+  listCustomerSubscriptions,
   verifyWebhookSignature,
   tierFromLookupKey,
   type StripeEvent,
@@ -161,12 +161,14 @@ billing.post("/api/stripe/webhook", async (c) => {
   if (typeof event?.id !== "string" || typeof event.type !== "string") throw badRequest("Invalid event");
 
   const db = c.env.DB;
+  // One Stripe read per customer per delivery, however often it is re-planned.
+  const readPlan = authoritativeReader(c.env.STRIPE_SECRET_KEY);
   for (let attempt = 0; attempt < WEBHOOK_PLAN_ATTEMPTS; attempt++) {
     // A redelivered or replayed event (same id) has already been acted on.
     const seen = await db.prepare("SELECT 1 AS ok FROM stripe_events WHERE id = ?").bind(event.id).first();
     if (seen) return c.json({ received: true, duplicate: true });
 
-    const plan = await planEvent(db, event, c.env.STRIPE_SECRET_KEY);
+    const plan = await planEvent(db, event, readPlan);
     const claim = crypto.randomUUID();
     const cutoff = new Date(Date.now() - STRIPE_EVENT_RETENTION_DAYS * 86_400_000).toISOString();
     // Claim and apply in one transaction. A failure rolls everything back, and
@@ -254,7 +256,7 @@ function tierFor(status: string | null | undefined, lookupKey: string | null | u
   return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : "concept";
 }
 
-async function planEvent(db: D1Database, event: StripeEvent, stripeKey: string | undefined): Promise<EventPlan> {
+async function planEvent(db: D1Database, event: StripeEvent, readPlan: AuthoritativeReader): Promise<EventPlan> {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as { customer?: string; metadata?: { userId?: string } };
@@ -263,7 +265,7 @@ async function planEvent(db: D1Database, event: StripeEvent, stripeKey: string |
       const user = await db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM users WHERE id = ?`).bind(userId).first<AccountRow>();
       if (!user) return { precondition: ALWAYS, effects: [] };
       // Checkout is what links the customer, so it replaces any earlier id.
-      return planAccount(db, user, session.customer, "replace", [], stripeKey);
+      return planAccount(db, user, session.customer, "replace", [], readPlan);
     }
 
     case "customer.subscription.created":
@@ -295,7 +297,7 @@ async function planEvent(db: D1Database, event: StripeEvent, stripeKey: string |
       if (!user && subscription.metadata?.userId)
         user = await db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM users WHERE id = ?`).bind(subscription.metadata.userId).first<AccountRow>();
 
-      if (user) return planAccount(db, user, customer ?? null, "keep", [state], stripeKey);
+      if (user) return planAccount(db, user, customer ?? null, "keep", [state], readPlan);
 
       if (!customer) {
         console.error("Subscription event could not be attributed to a user", { status });
@@ -339,7 +341,7 @@ async function planAccount(
   customer: string | null,
   link: "replace" | "keep",
   incoming: SubscriptionState[],
-  stripeKey: string | undefined,
+  readPlan: AuthoritativeReader,
 ): Promise<EventPlan> {
   const linked = customer === null ? user.stripe_customer_id : link === "replace" ? customer : (user.stripe_customer_id ?? customer);
 
@@ -361,8 +363,8 @@ async function planAccount(
   const next = await resolveState(
     stored,
     [...pending.map((row) => ({ subscriptionId: row.subscription_id, tier: row.tier, status: row.status, at: row.created })), ...incoming],
-    customer,
-    stripeKey,
+    linked,
+    readPlan,
   );
 
   const effects: Fragment[] = [];
@@ -406,6 +408,57 @@ async function planAccount(
   };
 }
 
+/** Stripe's own account of a customer's plan. */
+type AuthoritativeReader = (customer: string) => Promise<{ tier: Tier; status: string }>;
+
+const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
+const TIER_RANK: Record<Tier, number> = { concept: 0, studio: 1, production: 2 };
+
+/**
+ * Read a customer's plan from all of their subscriptions, not only the one an
+ * event names: two events that tie can be about different subscriptions (one
+ * cancelled, one started). A paying subscription wins over one that is not,
+ * then the higher tier, then the newer subscription. The result is remembered
+ * for the delivery, so re-planning does not read Stripe again.
+ */
+function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader {
+  const reads = new Map<string, Promise<{ tier: Tier; status: string }>>();
+  return (customer) => {
+    let read = reads.get(customer);
+    if (!read) {
+      read = (async () => {
+        if (!stripeKey) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
+        const list = await listCustomerSubscriptions(stripeKey, customer);
+        const subscriptions = Array.isArray(list?.data) ? list.data : [];
+        if (
+          !subscriptions.length ||
+          list.has_more ||
+          subscriptions.some((subscription) => typeof subscription?.status !== "string" || subscription.customer !== customer)
+        ) {
+          throw new ApiError(502, "Payment provider returned unexpected subscriptions");
+        }
+        const ranked = subscriptions.map((subscription) => {
+          const paying = subscription.status === "active" || subscription.status === "trialing";
+          const tier = tierFor(subscription.status, subscription.items?.data?.[0]?.price?.lookup_key);
+          const created = Number.isSafeInteger(subscription.created) ? (subscription.created as number) : 0;
+          return { tier, status: subscription.status, paying, created, id: String(subscription.id) };
+        });
+        // A total order, so the answer does not depend on the order of the list.
+        ranked.sort(
+          (a, b) =>
+            Number(b.paying) - Number(a.paying) ||
+            TIER_RANK[b.tier] - TIER_RANK[a.tier] ||
+            b.created - a.created ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+        return { tier: ranked[0].tier, status: ranked[0].status };
+      })();
+      reads.set(customer, read);
+    }
+    return read;
+  };
+}
+
 /**
  * Decide what the account's plan becomes, or null to leave it as stored.
  *
@@ -414,30 +467,31 @@ async function planAccount(
  * event wins and a strictly older one is stale. Anything else — events that
  * tie with each other or with the stored state while saying different things,
  * or an event with no timestamp against a dated account — is not decided by
- * delivery order: the subscription is read back from Stripe and that is
- * applied. Both delivery orders therefore end on the same plan.
+ * delivery order: the customer's subscriptions are read back from Stripe and
+ * that is applied. Both delivery orders therefore end on the same plan.
+ *
+ * Not covered: an event with no timestamp against an account that has never
+ * stored one is applied on arrival. Stripe always sends `created`.
  */
 async function resolveState(
   stored: { tier: string; status: string | null; at: number | null },
   candidates: SubscriptionState[],
   customer: string | null,
-  stripeKey: string | undefined,
+  readPlan: AuthoritativeReader,
 ): Promise<{ tier: Tier; status: string | null; at: number | null } | null> {
   if (!candidates.length) return null;
   const same = (a: { tier: string; status: string | null }, b: { tier: string; status: string | null }) =>
     a.tier === b.tier && a.status === b.status;
 
-  let contenders: SubscriptionState[];
   let at: number | null;
   if (candidates.some((candidate) => candidate.at === null)) {
     // Nothing to order an undated event against but a never-dated account.
     if (candidates.length === 1 && stored.at === null) return candidates[0];
-    contenders = candidates;
     at = candidates.reduce<number | null>((max, c) => (c.at !== null && (max === null || c.at > max) ? c.at : max), stored.at);
   } else {
     const newest = Math.max(...candidates.map((candidate) => candidate.at as number));
     if (stored.at !== null && newest < stored.at) return null;
-    contenders = candidates.filter((candidate) => candidate.at === newest);
+    const contenders = candidates.filter((candidate) => candidate.at === newest);
     at = newest;
     const agree = contenders.every((candidate) => same(candidate, contenders[0]));
     const tiesStored = stored.at !== null && newest === stored.at;
@@ -445,19 +499,12 @@ async function resolveState(
     if (agree && same(contenders[0], stored)) return null;
   }
 
-  const subscriptionId = contenders.find((candidate) => candidate.subscriptionId)?.subscriptionId;
   // Left unclaimed (non-2xx), so the event is retried rather than guessed at.
-  if (!subscriptionId) throw badRequest("Subscription event order is ambiguous and it names no subscription");
-  if (!stripeKey) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
-  const authoritative = await getSubscription(stripeKey, subscriptionId);
-  if (typeof authoritative?.status !== "string" || (customer && authoritative.customer !== customer)) {
-    throw new ApiError(502, "Payment provider returned an unexpected subscription");
+  // The id goes into a Stripe URL, so it must look like one.
+  if (!customer || !CUSTOMER_ID.test(customer)) {
+    throw badRequest("Subscription event order is ambiguous and it names no usable customer");
   }
-  return {
-    tier: tierFor(authoritative.status, authoritative.items?.data?.[0]?.price?.lookup_key),
-    status: authoritative.status,
-    at,
-  };
+  return { ...(await readPlan(customer)), at };
 }
 
 export default billing;

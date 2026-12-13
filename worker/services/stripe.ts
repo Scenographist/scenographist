@@ -13,6 +13,8 @@ export interface StripeSubscription {
   id: string;
   status: string;
   customer: string;
+  /** Unix seconds when the subscription was created. */
+  created?: number;
   items: { data: Array<{ price: { id: string; lookup_key?: string | null; product: string } }> };
 }
 
@@ -163,6 +165,17 @@ export async function getSubscription(
   subscriptionId: string,
 ): Promise<StripeSubscription> {
   return stripeRequest(secretKey, `/subscriptions/${subscriptionId}`);
+}
+
+/**
+ * Every subscription of one customer, cancelled ones included, newest first.
+ * One page only: the caller refuses a customer with more than 100.
+ */
+export async function listCustomerSubscriptions(
+  secretKey: string,
+  customerId: string,
+): Promise<{ data: StripeSubscription[]; has_more?: boolean }> {
+  return stripeRequest(secretKey, `/subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=100`);
 }
 
 /**
