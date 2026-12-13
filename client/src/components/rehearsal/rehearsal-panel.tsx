@@ -22,16 +22,18 @@ export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, clock = browserClock }: {
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, clock = browserClock, initialStopId, onStopChange }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
   review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
+  /** A stop chosen earlier, kept by the host across reopening; ignored if the scene no longer has it. */
+  initialStopId?: string | null; onStopChange?: (stopId: string) => void;
 }) {
   const history = useRef(new EditHistory(initial));
   const [score, setScore] = useState(initial);
   const [, bump] = useState(0);
   const stops = useMemo(() => reviewStops(scene), [scene]);
   const lights = useMemo(() => scene.objects.filter((o) => o.kind === "lighting_position"), [scene]);
-  const [stopId, setStopId] = useState(stops[0]?.id ?? "");
+  const [stopId, setStopId] = useState((initialStopId && stops.some((s) => s.id === initialStopId) ? initialStopId : stops[0]?.id) ?? "");
   const [advanced, setAdvanced] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [snapping, setSnapping] = useState(true);
@@ -126,7 +128,7 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
         <p data-testid="rehearsal-no-stops">This scene has no journey stops yet. Add a visitor route with stops in the Experience plan; each cue is placed at a stop.</p>
       ) : (
         <label className="flex items-center gap-2">Stop
-          <select className="h-11 rounded border bg-background px-2" value={stopId} onChange={(e) => setStopId(e.target.value)}>
+          <select className="h-11 rounded border bg-background px-2" value={stopId} onChange={(e) => { setStopId(e.target.value); onStopChange?.(e.target.value); }}>
             {stops.map((s) => <option key={s.id} value={s.id}>{`${s.routeName} · stop ${s.number} · ${s.zoneName}`}</option>)}
           </select>
         </label>

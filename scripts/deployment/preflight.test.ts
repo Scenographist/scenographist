@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   mkdirSync,
   rmSync,
@@ -20,6 +21,7 @@ import {
   type Intent,
   type Options,
 } from "./preflight";
+import { MANIFEST_PATH, sha256 } from "./history";
 import { verifyRemote } from "./remote";
 import { argumentsFor, render } from "./cli";
 import { plan, operationEnvironment } from "./operate";
@@ -72,6 +74,21 @@ function fixture() {
   const save = () =>
     writeFileSync(join(root, "wrangler.toml"), stringify(config));
   save();
+  // The committed history manifest (#485/#486) for this synthetic project.
+  mkdirSync(join(root, "deployment"));
+  writeFileSync(
+    join(root, MANIFEST_PATH),
+    JSON.stringify({
+      version: 1,
+      d1: [
+        {
+          name: "0001_initial.sql",
+          sha256: sha256("CREATE TABLE known (id TEXT);"),
+        },
+      ],
+      durableObjects: structuredClone(config.migrations),
+    }),
+  );
   const options: Options = {
     root,
     target: "preview",
@@ -403,6 +420,26 @@ test("deploy never applies D1 migrations; they are a separate, earlier migrate s
   const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
   assert.equal(migrate.length, 1);
   assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
+});
+test("every migration a feature doc says to apply before its Worker is in the deployment order", () => {
+  // docs/deployment.md is what the operator reads before `migrate` and
+  // `deploy`; a migration a Worker cannot run without must be named there.
+  const docs = join(project, "docs");
+  const order = readFileSync(join(docs, "deployment.md"), "utf8")
+    .split("\n")
+    .find((line) => line.startsWith("**Order: migrate, then deploy.**"));
+  assert(order, "docs/deployment.md has no migrate-then-deploy paragraph");
+  const required = new Set<string>();
+  for (const name of readdirSync(docs).filter((n) => n.endsWith(".md"))) {
+    const text = readFileSync(join(docs, name), "utf8").replace(/\s+/g, " ");
+    // Each "Migration `NNNN_*.sql` ..." passage runs to the next one.
+    for (const passage of text.split(/(?=Migration `\d{4}_)/).slice(1)) {
+      const m = /^Migration `(\d{4}_[a-z0-9_]+\.sql)`/.exec(passage);
+      if (m && passage.slice(0, 600).includes("Apply it before deploying a Worker")) required.add(m[1]);
+    }
+  }
+  assert(required.has("0025_export_dispatch.sql"), "the doc scan found nothing");
+  for (const migration of required) assert(order.includes(`\`${migration}\``), `${migration} is missing from docs/deployment.md`);
 });
 function fakeApi(
   f: ReturnType<typeof fixture>,

@@ -51,8 +51,9 @@ const WRITER_UNITS: Record<string, string> = {
 const PATH_UNITS: Record<string, string> = {
   "experience/graphics-schedule.csv": "metres and degrees",
   "experience/visitor-route.csv": "metres, square metres and seconds",
+  "bim/opening-schedule.csv": "metres and degrees",
 };
-const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf"]);
+const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf", "bim/plan.pdf"]);
 const DRAWING_WRITERS = new Set([
   "stage-drawings",
   "film-plan",
@@ -79,12 +80,17 @@ export interface ReadinessInput {
   };
   /** The frozen snapshot stored on the package. */
   scene: Scene;
-  /** The take row when options.takeId is set; null when it has since been deleted. */
+  /**
+   * The take as the package captured it (#488) when options.takeId is set,
+   * with `available: false` once the row is deleted. For a package stored
+   * before the record: the take row, or null when it has been deleted.
+   */
   take?: {
     id: string;
     number: number;
     name: string;
     scene_revision: number;
+    available?: boolean;
   } | null;
   files: {
     path: string;
@@ -166,7 +172,7 @@ export function packageReadiness(input: ReadinessInput) {
     blockers.push(
       `${count("expired")} written ${count("expired") === 1 ? "file is" : "files are"} no longer stored (link expired).`,
     );
-  if (takeId && input.take === null)
+  if (takeId && (input.take === null || input.take?.available === false))
     blockers.push(
       "The source take has been deleted; the frozen snapshot is still the source.",
     );
@@ -188,7 +194,7 @@ export function packageReadiness(input: ReadinessInput) {
               number: input.take.number,
               name: input.take.name,
               revision: input.take.scene_revision,
-              available: true,
+              available: input.take.available !== false,
             }
           : {
               id: takeId,

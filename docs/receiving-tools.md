@@ -302,6 +302,30 @@ only their outcomes are.
 **Re-check without FreeCAD:** `python scripts/receiving/check_step_freecad.py <out>/buildsheet-step.json <dir> --from-dump docs/receiving/2026-12-10-step-freecad-replay-dump.json --log docs/receiving/2026-12-10-step-freecad-replay.log --self-test --expect docs/receiving/2026-12-10-step-freecad-replay.json`
 re-runs the comparison, not the import.
 
+### 2026-12-12: Godot 4.7.2, walkthrough edge cases (#377) ([`receiving/2026-12-12-godot-edges.json`](receiving/2026-12-12-godot-edges.json))
+
+This is the same receiver, binary digest and command as 2026-12-11, on main `1c9712e`. Only the fixture, readback and checker changed; no writer changed. Two runs from clean directories gave byte-identical records.
+
+| Case | Result |
+| --- | --- |
+| Hosted door from behind | Blocked at z −4.400, 0.3 m from the wall face at −4.1. From the front it stops at −3.599, so openings still do not cut colliders from either side. |
+| Jamb of the 1 m gap | A path overlapping the jamb by 0.1 m stops at x −2.599. A path 0.05 m clear passes to x −4.5. |
+| Dropped from 1 m | Settles at y 0.000 on the floor, `is_on_floor()` true, never above the start. |
+| Ramp | Never rises above 0.601 (landing 0.6). |
+| Second instance of a shared mesh, turned 45° | Has its own convex body, and its hull matches its own rotation within 5 mm. On the render side it shares one Godot mesh with the other posts. |
+| Non-uniform scale (2.5 × 0.25 × 0.4 m beam, turned 20°) | Hull corners match the scaled, rotated unit box within 5 mm. |
+| Render visibility | All 13 walkthrough render nodes are visible after import. |
+
+Not measured:
+- **LOD count.** `meshes/generate_lods=true` is the default, but 4.7.2 exposes no per-surface LOD count to GDScript.
+- **Textures.** The engine `scene.glb` carries no images.
+
+Materials stay embedded (`materials/extract=0`).
+
+The checker now also rejects a walk through the jamb it overlaps, a drop that sinks through the floor, and a hidden render node. That makes twelve broken inputs.
+
+`run_godot.sh` now prints "not run … This is not a pass" and exits 2 in two cases: when `GODOT` names no binary (it used to exit 127 with no message) and when the binary is another version. An output path containing spaces gives the same record.
+
 ### 2026-12-11: Godot 4.7.2, engine pack collision (#377) ([`receiving/2026-12-11-godot.json`](receiving/2026-12-11-godot.json))
 
 Godot 4.7.2 is the official Linux x86_64 build, run headless with default import settings (`nodes/use_name_suffixes=true`).
