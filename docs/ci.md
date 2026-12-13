@@ -80,17 +80,23 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
     error code), audit findings (counts by severity, or "not evaluated" on an
     outage) and a pointer to dependency review for new dependencies. npm
     exiting 0 without a readable report fails closed.
+  - `--json` output is not echoed. The summary, which is also the job log,
+    lists per package the severity, affected range, advisory title and link,
+    dependency path and fix; on an outage npm's stderr is printed, each line
+    prefixed `npm stderr:`.
   - `scripts/ci/npm-audit.test.mjs` covers the three outcomes, including the
     real CLI against a synthetic registry on 127.0.0.1 (503 outage, one
     synthetic vulnerable dependency, and the same dependency with no advisory).
+    It also fails if the job's run line is anything but the wrapper.
 - `workflow-lint`:
+  - sets up Node 22 and Python 3.13 (pinned actions), so the tests below do
+    not depend on the runner image's Node and npm;
   - runs `node --test scripts/ci/*.test.mjs`;
   - runs `node scripts/ci/action-pins.mjs` (see Action pins below);
   - runs actionlint 1.7.12 over every workflow. The module comes through the
-    Go proxy and is verified against the Go checksum database.
-  - shellcheck and pyflakes are off: this job checks syntax and expressions
-    only. Turning them on would report on the dedicated workflows' scripts,
-    which have their own owners.
+    Go proxy and is verified against the Go checksum database. In this step
+    shellcheck and pyflakes stay off: it checks syntax and expressions only;
+  - runs `node scripts/ci/script-lint.mjs` (see Script lint below).
 - Bounds, set from the latest 21 completed CI runs (2026-12-10). Max is the
   longest observed duration:
 
@@ -147,9 +153,17 @@ each major tag is a lightweight tag on the same commit as the release named:
 
 - `scripts/ci/action-pins.mjs` (run by `workflow-lint`, tests in
   `scripts/ci/action-pins.test.mjs`) fails on an unpinned reference, a missing
-  tag comment, one action at two SHAs, one SHA under two tags, a checkout
-  without `persist-credentials: false`, or a `uses:` form it cannot read. It is
-  offline: it does not prove a SHA matches its tag. To check one by hand:
+  tag comment, one action at two SHAs, one SHA under two tags, or a checkout
+  without `persist-credentials: false` as a direct key of its `with:` (the
+  text inside a block scalar such as `sparse-checkout: |` does not count).
+- It reads `.github/workflows/*.yml` and every `action.yml` under
+  `.github/actions/` (there are none today).
+- It is a line reader, not a YAML parser. It rejects the `uses` spellings it
+  knows it cannot place (flow mappings and sequences; quoted, tagged or
+  anchored keys; complex `? uses` keys; double-quoted keys with an escape),
+  not every spelling YAML allows. Owner decision 3 is the enforcement that
+  does not depend on it.
+- It is offline: it does not prove a SHA matches its tag. To check one by hand:
   `git ls-remote --tags https://github.com/<owner>/<repo> 'refs/tags/<tag>*'`
   (for an annotated tag, compare with the `^{}` line).
 - `.github/dependabot.yml` opens one grouped `github-actions` pull request a
@@ -162,11 +176,71 @@ each major tag is a lightweight tag on the same commit as the release named:
 added or changed dependency with a known vulnerability of severity low or
 above. It is a separate workflow, not in `ci-gate`'s `needs`, so it is advisory
 until the owner requires it. It needs the repository's dependency graph; where
-that is off or not licensed, the job fails with the action's own message. It
-has not run on GitHub yet.
+that is off or not licensed, the job fails with the action's own message.
+`scripts/ci/action-pins.test.mjs` holds the `fail-on-severity: low` setting.
 
-Not done from #467: shell and Python lint for changed workflow scripts, and the
-uploaded-artifact check (missing report, unexpected files, synthetic markers).
+## Script lint (#467)
+
+`scripts/ci/script-lint.mjs` runs actionlint with shellcheck and pyflakes on,
+over the workflow files changed since the base (`HEAD^1`; the `workflow-lint`
+checkout has `fetch-depth: 2`). It fails only on a finding in a step with a
+changed line. Findings in untouched steps are counted in the summary and do
+not fail: this is the first stage, and linting every script is a later
+decision.
+
+- shellcheck is the runner image's; pyflakes is installed hash-locked from
+  `scripts/ci/lint-requirements.txt`.
+- actionlint skips a linter it cannot find without an error. So the script
+  first lints a known-bad workflow and fails unless both linters report on it.
+- It also fails when the base commit or actionlint's result cannot be read.
+- On 2026-12-13, with shellcheck 0.11.0 and pyflakes 3.4.0 locally, all seven
+  workflow files had no finding.
+
+## Uploaded-artifact check (#467)
+
+Each of the six uploads in `ci.yml` is preceded by
+`node scripts/ci/artifact-check.mjs <artifact>` and runs only when that step
+wrote `safe=true`. The check fails on:
+
+- a missing report (the table in the script names the report per artifact).
+  The upload still runs, so a failed job keeps its diagnostics;
+- an unexpected file: a symlink, a non-regular file, anything under `.git`, an
+  env, credential or key file name. For the two single-pattern artifacts
+  (`khronos-validation`, `studio-e2e-results`) the file list is exact. The
+  four directory artifacts have no exact list yet; `receiving-blender` keeps
+  its own manifest check (`stage_evidence.py verify`);
+- a sensitive marker in any file: the canary strings
+  (`SYNTHETIC-SECRET-MARKER`, `PRIVATE-CANARY`, `TOKEN-CANARY-PRIVATE`), a
+  private key header or a GitHub token shape. Only the marker's name and the
+  file are printed. An unexpected file or a marker stops the upload.
+
+Limits: bytes are read as stored, so text inside a zip, USDZ, MVR or a
+compressed PDF stream is not seen. The four uploads in the dedicated
+workflows are not covered.
+
+`scripts/ci/artifact-check.test.mjs` has the fixtures (an artifact holding the
+synthetic marker, missing reports, unexpected files, and clean controls) and
+fails if an upload in `ci.yml` loses its check or its condition.
+
+## Not yet shown on GitHub Actions
+
+None of this branch has run on GitHub. The first pull request run should
+confirm, and until then these stay open:
+
+- #466: the sparse checkouts (`ci-gate`, `receiving-blender-artifact`), the
+  receiver artifact download and the container check pass with the pins and
+  `persist-credentials: false`. Locally: those jobs differ from `c629d6e`
+  only by the pins, that key and the artifact check, and no step after a
+  checkout fetches, pushes or reads a token.
+- #467: a pull request that adds a known-vulnerable dependency is flagged by
+  `dependency-review`. Only a real pull request can show this; the local
+  vulnerable-dependency test goes through `npm audit`, a different mechanism.
+- `workflow-lint`: the runner's shellcheck is found, the hash-locked pyflakes
+  installs on Python 3.13, and the `npm-audit` CLI tests pass on the
+  `setup-node` Node 22 (seen locally on node 22.23.5 / npm 10.9.9).
+- The artifact check against the real contents of `cad-readback`,
+  `receiving-blender` and `publication-readback` (run locally only against
+  `export-fixtures` and `khronos-validation` output).
 
 ## Observed on #324
 

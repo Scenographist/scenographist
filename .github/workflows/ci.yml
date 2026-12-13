@@ -51,9 +51,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --require-hashes -r scripts/ci/lint-requirements.txt
       - run: node --test scripts/ci/*.test.mjs
       - run: node scripts/ci/action-pins.mjs
       - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
+      # Shell and Python lint, only for run scripts changed since the base (#467).
+      - run: node scripts/ci/script-lint.mjs
 
   mvr-interop:
     runs-on: ubuntu-latest
@@ -97,8 +107,11 @@ jobs:
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       - run: npm run build
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: artifact
         if: always()
+        run: node scripts/ci/artifact-check.mjs khronos-validation
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artifact.outputs.safe == 'true'
         with:
           name: khronos-validation
           path: test-results/export-validation/*report.json
@@ -141,8 +154,11 @@ jobs:
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --summary "studio-e2e ${{ matrix.shard }}/2"
         if: always()
       # Scalar counts and durations only, kept on success too for baselines.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: artifact
         if: always()
+        run: node scripts/ci/artifact-check.mjs studio-e2e-results
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artifact.outputs.safe == 'true'
         with:
           name: studio-e2e-results-${{ matrix.shard }}
           # Raw JSON can embed base64 images; publish scalar diagnostics only.
@@ -188,8 +204,11 @@ jobs:
       - run: node --import tsx scripts/export-validation/templates.ts test-results/cad/templates
       - run: python scripts/check-cad-step.py test-results/cad/custom --self-test --report test-results/cad/custom/readback.json
       - run: python scripts/check-cad-step.py test-results/cad/templates --self-test --report test-results/cad/templates/readback.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: artifact
         if: always()
+        run: node scripts/ci/artifact-check.mjs cad-readback
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artifact.outputs.safe == 'true'
         with:
           name: cad-readback
           path: test-results/cad/
@@ -218,8 +237,11 @@ jobs:
       - run: python -m pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
       - run: python scripts/validate_exports.py export-fixtures
       - run: python scripts/export-validation/validate.py export-fixtures
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: artifact
         if: always()
+        run: node scripts/ci/artifact-check.mjs export-fixtures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artifact.outputs.safe == 'true'
         with:
           name: export-fixtures
           path: export-fixtures/
@@ -262,8 +284,11 @@ jobs:
         if: always()
       - run: python scripts/receiving/stage_evidence.py verify receiving-evidence
         if: always()
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: artifact
         if: always()
+        run: node scripts/ci/artifact-check.mjs receiving-blender
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artifact.outputs.safe == 'true'
         with:
           name: receiving-blender
           path: receiving-evidence/
@@ -315,8 +340,11 @@ jobs:
       - run: bash scripts/receiving/run_publication.sh publication --blender
       # The same check on bytes a frozen take's engine package returns through its archive route.
       - run: bash scripts/receiving/run_stored_publication.sh publication/stored --blender
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: artifact
         if: always()
+        run: node scripts/ci/artifact-check.mjs publication-readback
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artifact.outputs.safe == 'true'
         with:
           name: publication-readback
           path: publication/

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,9 +25,14 @@ test('the repository workflows: every reference pinned, every checkout without c
   for (const f of ['ci.yml', 'design-acceptance.yml', 'draw-input.yml', 'experience-geometry.yml', 'experience-studio.yml', 'review-walkthrough.yml']) assert.ok(names.includes(f), f);
   const r = checkAll(workflows);
   assert.deepEqual(r.problems, []);
-  // #466 counted 53 references and 20 checkouts in those six files.
+  // #466 counted 53 references and 20 checkouts in those six files; #467
+  // then added setup-node and setup-python to workflow-lint (53 + 2).
   const six = r.refs.filter((x) => !x.file.endsWith('/dependency-review.yml'));
-  assert.equal(six.length, 53);
+  assert.equal(six.length, 55);
+  const ciText = workflows.find((w) => w.file.endsWith('/ci.yml')).text;
+  const lint = ciText.slice(ciText.indexOf('\n  workflow-lint:\n'), ciText.indexOf('\n  mvr-interop:\n'));
+  assert.deepEqual(lint.match(/uses: actions\/setup-(node|python)@/g), ['uses: actions/setup-node@', 'uses: actions/setup-python@']);
+  assert.equal(six.length - 2, 53);
   assert.equal(six.filter((x) => x.action === 'actions/checkout').length, 20);
   // Nothing was missed by the reader: every `uses:` line is one recognised reference.
   const raw = workflows.reduce((n, w) => n + w.text.split('\n').filter((l) => /^\s*(-\s+)?uses:/.test(l)).length, 0);
@@ -82,6 +87,24 @@ test('fail: checkout without persist-credentials: false', () => {
     assert.equal(p.length, 1, name);
     assert.match(p[0], /persist-credentials: false/, name);
   }
+  // The text inside a block scalar is a value, not a key of `with:`.
+  const hidden = {
+    'inside a sparse-checkout block scalar': [checkout, '        with:', '          sparse-checkout: |', '            scripts/ci', '            persist-credentials: false'],
+    'inside a block scalar that comes first': [checkout, '        with:', '          sparse-checkout: |', '            persist-credentials: false', '          fetch-depth: 2'],
+    'inside a folded scalar': [checkout, '        with:', '          ref: >-', '            persist-credentials: false'],
+    'set false, then set true': [checkout, '        with:', '          persist-credentials: false', '          persist-credentials: true'],
+    'quoted key': [checkout, '        with:', '          "persist-credentials": false'],
+    'a sub-path of the checkout repository': [`      - uses: actions/checkout/.@${SHA} # v4.4.0`],
+  };
+  for (const [name, steps] of Object.entries(hidden)) {
+    const p = problems(...steps);
+    assert.equal(p.length, 1, name);
+    assert.match(p[0], /persist-credentials: false/, name);
+  }
+  assert.equal(checkWorkflow(wf(`      - uses: actions/checkout/.@${SHA} # v4.4.0`), 't.yml').checkouts, 1);
+  // Negative control: a real sparse checkout with the key beside the block scalar passes.
+  assert.deepEqual(problems(checkout, '        with:', '          sparse-checkout: |', '            scripts/ci', '            docs', '          persist-credentials: false'), []);
+  assert.deepEqual(problems(checkout, '        with:', '          persist-credentials: false', '          sparse-checkout: |', '            scripts/ci'), []);
   // Unpinned and credential-persisting: both are reported.
   assert.equal(problems('      - uses: actions/checkout@v4').length, 2);
   // Negative control: the key on a later step's `with` does not hide a second bad checkout.
@@ -92,6 +115,22 @@ test('fail closed: a `uses` this reader cannot place', () => {
   assert.equal(problems(`      - { uses: actions/setup-node@${SHA} }`).length, 1);
   assert.equal(problems(`      - "uses": actions/setup-node@${SHA} # v4`).length, 1);
   assert.equal(problems('      - uses:').length, 1);
+  assert.equal(problems(`      - steps: [uses: actions/setup-node@${SHA}]`).length, 1);
+  // Spellings of the key that do not contain the plain word at line start.
+  const spelled = {
+    'complex key': ['      - ? uses', '        : actions/setup-node@v4'],
+    'complex key on the dash line': ['      -', '        ? uses', '        : actions/setup-node@v4'],
+    'escaped quoted key': ['      - "u\\x73es": actions/setup-node@v4'],
+    'escaped quoted key, named step': ['      - name: Node', '        "\\u0075ses": actions/setup-node@v4'],
+    'escaped quoted key in a flow mapping': ['      - {"u\\x73es": actions/setup-node@v4}'],
+    'tagged key': ['      - !!str uses: actions/setup-node@v4'],
+    'anchored key': ['      - &k uses: actions/setup-node@v4'],
+  };
+  for (const [name, steps] of Object.entries(spelled)) assert.ok(problems(...steps).length >= 1, name);
+  assert.match(problems(...spelled['complex key'])[0], /^t\.yml:7: complex mapping key/);
+  assert.match(problems(...spelled['escaped quoted key'])[0], /^t\.yml:7: double-quoted key with an escape/);
+  // Negative control: a quoted key without an escape, and escapes in values, are fine.
+  assert.deepEqual(problems('      - "name": Plain', '        run: echo "a\\tb"', '      - name: "tab\\there"', '        run: \'printf "%s\\n" "$X"\''), []);
   // Negative control: the word in a comment or a run script is not a reference.
   assert.deepEqual(problems('      # uses: actions/setup-node@v4', '      - run: echo "this job uses node"'), []);
 });
@@ -138,6 +177,39 @@ test('CLI: exit 0 on the repository, 1 when an unpinned reference is added', () 
   }
 });
 
+test('composite actions under .github/actions are read with the workflows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'action-pins-test-'));
+  const run = () => {
+    try {
+      execFileSync(process.execPath, [SCRIPT], { cwd: dir, stdio: 'pipe', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
+      return 0;
+    } catch (error) {
+      return error.status;
+    }
+  };
+  const composite = (ref) => ['name: Local', 'runs:', '  using: composite', '  steps:', `    - uses: ${ref}`, ''].join('\n');
+  try {
+    mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+    mkdirSync(join(dir, '.github/actions/setup/nested'), { recursive: true });
+    writeFileSync(join(dir, '.github/workflows/ci.yml'), wf(...GOOD_CHECKOUT));
+    assert.equal(run(), 0, 'no composite actions');
+    writeFileSync(join(dir, '.github/actions/setup/action.yml'), composite(`actions/setup-node@${SHA} # v4.4.0`));
+    assert.equal(run(), 0, 'pinned composite action');
+    assert.deepEqual(readWorkflows(join(dir, '.github/workflows')).map((w) => w.file.slice(dir.length + 1)), ['.github/workflows/ci.yml', '.github/actions/setup/action.yml']);
+    writeFileSync(join(dir, '.github/actions/setup/nested/action.yaml'), composite('actions/setup-node@v4'));
+    assert.equal(run(), 1, 'unpinned reference in a nested composite action');
+    const r = checkAll(readWorkflows(join(dir, '.github/workflows')));
+    assert.equal(r.problems.length, 1);
+    assert.match(r.problems[0], /\.github\/actions\/setup\/nested\/action\.yaml:5: actions\/setup-node@v4 is not pinned/);
+    // Negative control: another YAML file beside an action is not an action definition.
+    rmSync(join(dir, '.github/actions/setup/nested/action.yaml'));
+    writeFileSync(join(dir, '.github/actions/setup/nested/notes.yml'), composite('actions/setup-node@v4'));
+    assert.equal(run(), 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('workflow-lint runs this check and dependabot keeps the pins maintained', () => {
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   const lint = ci.slice(ci.indexOf('\n  workflow-lint:\n'), ci.indexOf('\n  mvr-interop:\n'));
@@ -152,7 +224,10 @@ test('workflow-lint runs this check and dependabot keeps the pins maintained', (
 test('dependency review is pinned, pull-request only and outside ci-gate', () => {
   const text = readFileSync(join(ROOT, '.github/workflows/dependency-review.yml'), 'utf8');
   assert.match(text, /^on:\n {2}pull_request:\npermissions:\n {2}contents: read$/m);
-  assert.match(text, /^ {6}- uses: actions\/dependency-review-action@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m);
+  assert.match(text, /^ {6}- uses: actions\/dependency-review-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}fail-on-severity: low\n {10}comment-summary-in-pr: never\n$/m);
+  // The threshold matches the blocking audit's (`--audit-level=low`), and nothing softens the step.
+  assert.equal(text.match(/fail-on-severity:/g).length, 1);
+  for (const key of ['continue-on-error', 'allow-ghsas', 'allow-dependencies-licenses', 'warn-only', 'fail-on-scopes', 'config-file']) assert.ok(!text.includes(key), key);
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   assert.ok(!ci.includes('dependency-review'));
 });

@@ -3,17 +3,25 @@
 //   - a `uses:` reference is not pinned to a full 40-hex commit SHA with the
 //     release tag as a trailing comment (`owner/repo@<sha> # v1.2.3`);
 //   - one action is pinned to two SHAs, or one SHA carries two tag comments;
-//   - an actions/checkout step does not set `persist-credentials: false`;
-//   - a `uses:` appears in a form this reader does not recognise (fail-closed).
+//   - an actions/checkout step does not set `persist-credentials: false` as a
+//     direct key of its `with:` (text inside a block scalar does not count);
+//   - a `uses:` appears in a form this reader does not place: a flow mapping
+//     or sequence, a quoted, tagged or anchored key, a complex key (`? uses`)
+//     or a double-quoted key with an escape (`"u\x73es"`).
 // Local actions (`./path`) are allowed; `docker://` needs an @sha256 digest.
 // The SHA-to-tag mapping itself is verified upstream when a pin is changed
 // (docs/ci.md); this check is offline.
 //
-// Line-based on purpose: workflow-lint runs it without `npm install`.
-// Usage: node scripts/ci/action-pins.mjs [workflow.yml ...]
-//        (default: every .yml/.yaml under .github/workflows)
+// Line-based on purpose: workflow-lint runs it without `npm install`. It is
+// not a YAML parser: it rejects the spellings listed above, not every
+// spelling YAML allows. The owner's "require full-length commit SHA" setting
+// (docs/ci.md) is the enforcement that does not depend on this reader.
+// Usage: node scripts/ci/action-pins.mjs [file.yml ...]
+//        (default: every .yml/.yaml under .github/workflows, plus every
+//        action.yml/action.yaml under .github/actions)
 
-import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const PINNED = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)((?:\/[A-Za-z0-9_.\/-]+)?)@([0-9a-f]{40})$/;
@@ -39,11 +47,23 @@ export function checkWorkflow(text, file = 'workflow') {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!isContent(line)) continue;
+    const bare = line.replace(/\s#.*$/, '');
+    // A complex key (`? uses` / `: value`) or a double-quoted key with an
+    // escape (`"u\x73es"`) can spell `uses` without the word appearing.
+    if (/^\s*(?:-\s+)*\?(?:\s|$)/.test(bare)) {
+      bad(i, 'complex mapping key (`? key`); write `uses: owner/repo@<sha> # <tag>` on its own line');
+      continue;
+    }
+    const quotedKeys = bare.match(/(?:^\s*(?:-\s+)*|[{,[]\s*)"(?:[^"\\]|\\.)*"\s*:/g) ?? [];
+    if (quotedKeys.some((k) => k.includes('\\'))) {
+      bad(i, 'double-quoted key with an escape; write keys plainly');
+      continue;
+    }
     const m = /^(\s*)(-\s+)?uses:(?:\s+(.*))?$/.exec(line);
     if (!m) {
       // `uses` as a key anywhere else (flow mapping, quoted key, same-line
       // list nesting) would escape the checks below.
-      if (/(^|[\s{,\-])["']?uses["']?\s*:/.test(line.replace(/\s#.*$/, ''))) bad(i, 'unrecognised `uses:` form; write it as its own `uses: owner/repo@<sha> # <tag>` line');
+      if (/(^|[\s{,[\-])["']?uses["']?\s*:/.test(bare)) bad(i, 'unrecognised `uses:` form; write it as its own `uses: owner/repo@<sha> # <tag>` line');
       continue;
     }
     const rest = (m[3] ?? '').trim();
@@ -68,7 +88,8 @@ export function checkWorkflow(text, file = 'workflow') {
       refs.push({ file, line: i + 1, action: p[1] + p[2], repo: p[1], sha: p[3], tag: comment });
     }
 
-    if (!/^actions\/checkout(@|$)/i.test(value)) continue;
+    // A sub-path (`actions/checkout/.@<sha>`) is still the checkout action.
+    if (!/^actions\/checkout(\/|@|$)/i.test(value)) continue;
     checkouts++;
     // The step runs from its `- ` line to the next line indented no deeper.
     const keyCol = m[1].length + (m[2]?.length ?? 0);
@@ -78,16 +99,27 @@ export function checkWorkflow(text, file = 'workflow') {
     let end = i + 1;
     while (end < lines.length && !(isContent(lines[end]) && indentOf(lines[end]) <= dashCol)) end++;
     let withCol = -1;
+    let childCol = -1;
     let ok = false;
+    let conflicting = false;
     for (let k = start; k < end; k++) {
       if (!isContent(lines[k])) continue;
       const body = k === start ? lines[k].replace(/^(\s*)-(\s+)/, (_, a, b) => `${a} ${b}`) : lines[k];
       const col = indentOf(body);
       const text = body.trim().replace(/\s+#.*$/, '');
-      if (col === keyCol) withCol = text === 'with:' ? col : -1;
-      else if (withCol >= 0 && col > withCol && text === 'persist-credentials: false') ok = true;
+      if (col === keyCol) {
+        withCol = text === 'with:' ? col : -1;
+        childCol = -1;
+      } else if (withCol >= 0 && col > withCol) {
+        // Only a direct key of `with:` counts: the first child sets the
+        // indent, and anything deeper is a value (a block scalar's text).
+        if (childCol < 0) childCol = col;
+        if (col !== childCol || !/^["']?persist-credentials["']?\s*:/.test(text)) continue;
+        if (text === 'persist-credentials: false') ok = true;
+        else conflicting = true;
+      }
     }
-    if (!ok) bad(i, 'actions/checkout must set `with: persist-credentials: false`');
+    if (!ok || conflicting) bad(i, 'actions/checkout must set `with: persist-credentials: false`');
   }
   return { refs, checkouts, problems };
 }
@@ -115,9 +147,26 @@ export function checkAll(workflows) {
   return out;
 }
 
-/** Reads every workflow file under a directory (or the listed files). */
+/** Every action.yml / action.yaml under a directory, at any depth. */
+function actionFiles(dir) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) out.push(...actionFiles(path));
+    else if (/^action\.ya?ml$/.test(entry.name)) out.push(path);
+  }
+  return out;
+}
+
+/**
+ * Reads the listed files, or every workflow under `dir` plus every composite
+ * action (`action.yml`) under the sibling `actions` directory.
+ */
 export function readWorkflows(dir = '.github/workflows', files) {
-  const list = files?.length ? files : readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort().map((f) => `${dir}/${f}`);
+  const list = files?.length
+    ? files
+    : [...readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort().map((f) => `${dir}/${f}`), ...actionFiles(join(dirname(dir), 'actions'))];
   return list.map((file) => ({ file, text: readFileSync(file, 'utf8') }));
 }
 

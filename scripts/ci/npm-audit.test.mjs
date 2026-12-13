@@ -10,9 +10,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AUDIT_ARGS, classify, summarize } from './npm-audit.mjs';
+import { AUDIT_ARGS, classify, stderrLines, summarize } from './npm-audit.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./npm-audit.mjs', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DEP = 'example-vulnerable-dep';
 const zero = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
 const report = (counts, vulnerabilities = {}) => JSON.stringify({ auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: { ...zero, ...counts } } });
@@ -88,6 +89,63 @@ test('summary text cannot carry markup from registry output', () => {
   assert.ok(!/[<>\u0007]/.test(s.replace(/\*\*|`dependency-review`|`--audit-level=low`/g, '')));
 });
 
+test('the npm-audit job runs this wrapper, and only this', () => {
+  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const job = ci.slice(ci.indexOf('\n  npm-audit:\n'), ci.indexOf('\n  workflow-lint:\n'));
+  const runs = job.split('\n').filter((l) => /^\s*(-\s+)?run:/.test(l));
+  assert.deepEqual(runs, ['      - run: node scripts/ci/npm-audit.mjs']);
+  assert.ok(!/continue-on-error|\|\| *true/.test(job));
+  // The wrapper needs a named Node: the job sets one up before the run step.
+  assert.match(job, /\n {6}- uses: actions\/setup-node@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}node-version: 22\n/);
+});
+
+// The shape `npm audit --json` (npm 10) gives one vulnerable package.
+const detailed = {
+  [DEP]: {
+    name: DEP,
+    severity: 'high',
+    isDirect: true,
+    via: [{ source: 1, name: DEP, dependency: DEP, title: 'Synthetic advisory for a test', url: 'https://example.test/advisories/1', severity: 'high', range: '<=1.0.0' }],
+    effects: [],
+    range: '<=1.0.0',
+    nodes: [`node_modules/${DEP}`],
+    fixAvailable: { name: DEP, version: '2.0.0', isSemVerMajor: true },
+  },
+  'example-parent': { name: 'example-parent', severity: 'high', isDirect: false, via: [DEP], effects: [], range: '*', nodes: ['node_modules/example-parent'], fixAvailable: false },
+};
+
+test('finding: the summary carries what the plain command printed', () => {
+  const s = summarize(classify({ status: 1, stdout: report({ high: 2, total: 2 }, detailed) }));
+  assert.ok(s.includes('  - `example-vulnerable-dep` (high), direct dependency\n'));
+  assert.ok(s.includes('    - affected range: `<=1.0.0`\n'));
+  assert.ok(s.includes('    - advisory: Synthetic advisory for a test (`<=1.0.0`) https://example.test/advisories/1\n'));
+  assert.ok(s.includes('    - path: node_modules/example-vulnerable-dep\n'));
+  assert.ok(s.includes('    - fix: example-vulnerable-dep@2.0.0 (semver-major)\n'));
+  assert.ok(s.includes('  - `example-parent` (high)\n'));
+  assert.ok(s.includes('    - through: example-vulnerable-dep\n'));
+  assert.ok(s.includes('    - fix: none\n'));
+  // A range is shown as a code span and cannot close it or carry markup.
+  const odd = summarize(classify({ status: 1, stdout: report({ high: 1, total: 1 }, { [DEP]: { name: DEP, severity: 'high', range: '>=1.0.0 <2.0.0 || `</code><img src=x>' } }) }));
+  assert.ok(odd.includes('    - affected range: `>=1.0.0 <2.0.0 || <code><img src=x>`\n'));
+  assert.ok(summarize(classify({ status: 1, stdout: report({ low: 1, total: 1 }, { [DEP]: { name: DEP, severity: 'low', fixAvailable: true } }) })).includes('    - fix: available (npm audit fix)\n'));
+});
+
+test('finding: an advisory link is printed only when it is a plain https URL', () => {
+  for (const url of ['javascript:alert(1)', 'http://example.test/a', 'https://example.test/a b', 'https://example.test/<img>', 'https://example.test/a)[x](https://example.test/b', 42]) {
+    const s = summarize(classify({ status: 1, stdout: report({ high: 1, total: 1 }, { [DEP]: { name: DEP, severity: 'high', via: [{ title: 'T', url }] } }) }));
+    assert.ok(s.includes('    - advisory: T\n'), String(url));
+    assert.ok(!s.includes('example.test'), String(url));
+  }
+});
+
+test('outage: npm stderr reaches the job log, one prefixed line each', () => {
+  const r = classify({ status: 1, stdout: '', stderr: 'npm error code E503\nnpm error 503 Service Unavailable - POST http://127.0.0.1:9/-/npm/v1/security/advisories/bulk\n::error::injected\n\u001b[31mred\u001b[0m\n' });
+  assert.equal(r.kind, 'unavailable');
+  assert.deepEqual(stderrLines(r.stderr), ['npm stderr: npm error code E503', 'npm stderr: npm error 503 Service Unavailable - POST http://127.0.0.1:9/-/npm/v1/security/advisories/bulk', 'npm stderr: ::error::injected', 'npm stderr:  [31mred [0m']);
+  assert.equal(stderrLines(Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n')).length, 60);
+  assert.deepEqual(stderrLines(''), []);
+});
+
 // ---- the real CLI against a synthetic registry on 127.0.0.1 ---------------
 
 /** A project whose lockfile names one synthetic dependency; nothing is installed. */
@@ -117,9 +175,13 @@ function cli(cwd, registry) {
   const env = { ...process.env, GITHUB_STEP_SUMMARY: summaryFile, npm_config_cache: join(cwd, 'cache'), npm_config_update_notifier: 'false' };
   for (const key of Object.keys(env)) if (/^(https?|no|all)_proxy$/i.test(key) || /^npm_config_(https?_)?proxy$/i.test(key)) delete env[key];
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [SCRIPT, `--registry=${registry}`, '--fetch-retries=0', '--offline=false'], { cwd, env, stdio: 'ignore' });
+    const child = spawn(process.execPath, [SCRIPT, `--registry=${registry}`, '--fetch-retries=0', '--offline=false'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
     child.on('error', reject);
-    child.on('exit', (status) => resolve({ status, summary: readFileSync(summaryFile, 'utf8') }));
+    child.on('close', (status) => resolve({ status, summary: readFileSync(summaryFile, 'utf8'), stdout, stderr }));
   });
 }
 
@@ -144,14 +206,17 @@ const advisory = { id: 1, url: 'https://example.test/advisories/1', title: 'Synt
 const packument = { name: DEP, 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': { name: DEP, version: '1.0.0', dist: { tarball: `http://127.0.0.1/${DEP}/-/${DEP}-1.0.0.tgz` } } } };
 
 test('CLI: a registry that answers 503 is an outage, not a finding', async () => {
-  const { status, summary } = await withRegistry((req, res) => json(res, 503, { error: 'synthetic outage' }), cli);
+  const { status, summary, stderr } = await withRegistry((req, res) => json(res, 503, { error: 'synthetic outage' }), cli);
   assert.notEqual(status, 0);
   assert.match(summary, /lookup: \*\*unavailable\*\*/);
   assert.match(summary, /Audit findings: \*\*not evaluated\*\*/);
+  // npm's own account of the failure is in the job log.
+  assert.match(stderr, /^npm stderr: npm (error|ERR!) /m);
+  assert.ok(stderr.includes('nothing was audited'));
 });
 
 test('CLI: a known-vulnerable test dependency is a finding, not an outage', async () => {
-  const { status, summary } = await withRegistry((req, res) => {
+  const { status, summary, stdout } = await withRegistry((req, res) => {
     if (req.method === 'POST' && req.url.endsWith('/security/advisories/bulk')) return json(res, 200, { [DEP]: [advisory] });
     if (req.method === 'GET' && req.url === `/${DEP}`) return json(res, 200, packument);
     return json(res, 404, { error: 'not found' });
@@ -160,6 +225,10 @@ test('CLI: a known-vulnerable test dependency is a finding, not an outage', asyn
   assert.match(summary, /lookup: \*\*available\*\*/);
   assert.match(summary, /Audit findings: \*\*1\*\* \(critical 0, high 1, moderate 0, low 0, info 0\)/);
   assert.ok(summary.includes('`example-vulnerable-dep` (high)'));
+  // The job log (stdout) has the advisory itself, not only the package name.
+  assert.equal(stdout.trim(), summary.trim());
+  assert.ok(stdout.includes('    - advisory: Synthetic advisory for a test (`<=1.0.0`) https://example.test/advisories/1\n'));
+  assert.ok(stdout.includes('    - path: node_modules/example-vulnerable-dep\n'));
 });
 
 test('CLI: the same dependency with no advisory is clean (negative control)', async () => {
