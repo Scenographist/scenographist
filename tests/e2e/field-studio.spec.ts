@@ -468,13 +468,23 @@ test('a sheet keeps the scene inert, scopes an abandoned draft to its object, an
 
 test('Back closes an open field sheet and stays in Studio; after any other close one Back leaves, and exits are not undone', async ({ browser }) => {
   test.setTimeout(150_000);
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
-  try {
-    const page = await context.newPage();const f = await fixture(context);
-    const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
-    const studio = `/studio/${f.scene.id}?field=1`;
-    const fresh = async () => { await page.goto(`/projects/${project}`);await page.goto(studio);await expect(page.getByTestId('studio-field-mode')).toBeVisible(); };
-    const path = () => { const u = new URL(page.url());return u.pathname + u.search; };
+  // The four parts below are independent. Each fresh() (project page, then Studio)
+  // spends about ten RL_DEFAULT requests; one fixture owner for all seven reached
+  // 76 in 9 s locally and was refused (429) in CI, so each part gets its own
+  // context and fixture owner (its own budget), never a raised limit.
+  const part = async (run: (s: { page: Page, f: Awaited<ReturnType<typeof fixture>>, project: string, studio: string, fresh: () => Promise<void>, path: () => string }) => Promise<void>) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    try {
+      const page = await context.newPage();const f = await fixture(context);
+      const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
+      const studio = `/studio/${f.scene.id}?field=1`;
+      const fresh = async () => { await page.goto(`/projects/${project}`);await page.goto(studio);await expect(page.getByTestId('studio-field-mode')).toBeVisible(); };
+      const path = () => { const u = new URL(page.url());return u.pathname + u.search; };
+      await run({ page, f, project, studio, fresh, path });
+      expect((await f.read()).objects).toEqual(f.scene.objects);
+    } finally { await context.close(); }
+  };
+  await part(async ({ page, studio, fresh, path }) => {
     await fresh();
     await action(page, 'Select').tap();await page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }).tap();
     await expect(page.getByTestId('field-selection')).toContainText('Screen');
@@ -486,7 +496,9 @@ test('Back closes an open field sheet and stays in Studio; after any other close
       await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByTestId('field-selection')).toContainText('Screen');
       await expect(action(page, name)).toBeFocused();
     }
-    // Closed by Close, Escape or a choice, the entry is gone: one Back leaves Studio.
+  });
+  // Closed by Close, Escape or a choice, the entry is gone: one Back leaves Studio.
+  await part(async ({ page, project, studio, fresh, path }) => {
     for (const how of ['close', 'escape', 'choice'] as const) {
       await fresh();
       if (how === 'choice') { await action(page, 'Select').tap();await page.getByRole('dialog').getByRole('button', { name: 'Plinth', exact: true }).tap(); }
@@ -495,8 +507,10 @@ test('Back closes an open field sheet and stays in Studio; after any other close
       await expect(page.getByRole('dialog')).toHaveCount(0);await expect.poll(path).toBe(studio);
       await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
     }
-    // Leaving field mode with a sheet open (Shift+B, the sheet's Full Studio) is not undone by
-    // the sheet's entry, and the next Back leaves Studio rather than returning to field mode.
+  });
+  // Leaving field mode with a sheet open (Shift+B, the sheet's Full Studio) is not undone by
+  // the sheet's entry, and the next Back leaves Studio rather than returning to field mode.
+  await part(async ({ page, f, project, fresh, path }) => {
     for (const how of ['shortcut', 'button'] as const) {
       await fresh();await action(page, 'More').tap();const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
       if (how === 'shortcut') { await more.getByRole('button', { name: /^Takes/ }).focus();await page.keyboard.press('Shift+B'); }
@@ -506,11 +520,12 @@ test('Back closes an open field sheet and stays in Studio; after any other close
       await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
       await page.goBack();await expect.poll(path).toBe(`/projects/${project}`);
     }
-    // A handoff (Takes) waits for the entry to go, then opens its own dialog in Studio.
+  });
+  // A handoff (Takes) waits for the entry to go, then opens its own dialog in Studio.
+  await part(async ({ page, studio, fresh, path }) => {
     await fresh();await action(page, 'More').tap();await page.getByRole('dialog', { name: 'More tools' }).getByRole('button', { name: /^Takes/ }).tap();
     await expect(page.getByRole('dialog', { name: 'Takes', exact: true })).toBeVisible();expect(path()).toBe(studio);
-    expect((await f.read()).objects).toEqual(f.scene.objects);
-  } finally { await context.close(); }
+  });
 });
 
 test('short portrait keeps the bottom bar, selection names its generation state, and Share keeps focus and its input in view', async ({ browser }) => {

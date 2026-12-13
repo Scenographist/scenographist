@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NOT_RUN_BY_CI, ciSources, drawPathsMissing, drawSelection, globPattern, invokedScripts, runCommands, testFiles, trackedFiles, unrun } from './test-discovery.mjs';
+import { NOT_RUN_BY_CI, ciSources, drawPathsMissing, drawSelection, globPattern, invokedScripts, runCommands, shellCalls, testFiles, trackedFiles, unrun } from './test-discovery.mjs';
 import { jobBlock } from './shards.mjs';
 import { decide, ALWAYS, ROUTED } from './gate.mjs';
 
@@ -201,4 +201,26 @@ test('gate: an accidental skip or a cancellation of validate or workflow-lint st
   // The selector step failing, or workflow-lint being skipped, fails even the prose route.
   for (const result of ['failure', 'cancelled', 'skipped'])
     assert.equal(decide(needs('false', { ...prose, 'workflow-lint': { result } }), { event: 'pull_request' }).ok, false, result);
+});
+
+test('a shell script a workflow runs counts, with $here read as its folder', () => {
+  const tests = ['scripts/receiving/test_drop.py', 'scripts/receiving/test_other.py', 'scripts/nested/test_deep.py', 'scripts/receiving/test_commented.py'];
+  const here = 'here=$(cd "$(dirname "$0")" && pwd)';
+  const shell = {
+    'scripts/receiving/run.sh': ['#!/usr/bin/env bash', here, 'DROP="$out/x.json" python "$here/test_drop.py"', '# python "$here/test_commented.py"', 'bash scripts/nested/inner.sh'].join('\n'),
+    'scripts/nested/inner.sh': [here, 'python3 ${here}/test_deep.py'].join('\n'),
+    'scripts/receiving/unreached.sh': [here, 'python "$here/test_other.py"'].join('\n'),
+  };
+  const run = workflow('run: bash scripts/receiving/run.sh out --blender');
+  assert.deepEqual(shellCalls(['bash scripts/a.sh x', 'cd y && sh ./b.sh', 'echo bash', 'bash -e c.sh']), ['scripts/a.sh', 'b.sh', 'c.sh']);
+  // Followed into run.sh and on into inner.sh; a commented line and a script no workflow runs do not count.
+  assert.deepEqual(unrun(tests, { workflows: [run], shell }), ['scripts/receiving/test_other.py', 'scripts/receiving/test_commented.py']);
+  // Negative controls: without the script text, or when $here is not the script's folder, nothing is counted.
+  assert.deepEqual(unrun(tests, { workflows: [run] }), tests);
+  const elsewhere = { 'scripts/receiving/run.sh': shell['scripts/receiving/run.sh'].replace(here, 'here=/tmp') };
+  assert.deepEqual(unrun(tests, { workflows: [run], shell: elsewhere }), tests);
+  // The real repository: the stored-drop tests are run through run_stored_publication.sh.
+  const sources = ciSources(root);
+  assert.ok('scripts/receiving/run_stored_publication.sh' in sources.shell);
+  assert.deepEqual(unrun(['scripts/receiving/test_stored_drop.py'], sources), []);
 });
