@@ -138,7 +138,10 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   - Counted as run: a `run:` step, or an npm script reached from one, that
     calls `node --test <path>`, `python <file>`,
     `python -m unittest discover -s <dir>` or `vitest run` (the `include`
-    globs of its config).
+    globs of its config). The same commands inside a shell script that such a
+    step runs with `bash <file>.sh` count too, followed into the scripts it
+    runs in turn; `$here` is read as the script's folder when the script sets
+    it with `here=$(cd "$(dirname "$0")" && pwd)`.
   - Not counted: a `paths:` filter, a comment, a step name, an npm script no
     workflow calls.
   - Not checked: whether a job's `if:` or a trigger's `paths:` lets the step
