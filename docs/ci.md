@@ -81,6 +81,37 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   - shellcheck and pyflakes are off: this job checks syntax and expressions
     only. Turning them on would report on the dedicated workflows' scripts,
     which have their own owners.
+- Build-size report (#497), advisory: one step in `validate`, after
+  `npm run build`, runs `node scripts/ci/build-size.mjs ci`.
+  - It builds the client again into `test-results/build-size/` with
+    `vite build --manifest --outDir …` and runs a Wrangler dry run there. The
+    flags are on the command line, so `vite.config.ts` and `dist/public` are
+    unchanged (the build with the manifest was byte-identical apart from
+    `.vite/manifest.json` at `c629d6e`) and the same command measures the base.
+  - Base: the pull request's base commit, or the previous commit on a push,
+    built the same way in a temporary worktree. With the same
+    `package-lock.json` the installed `node_modules` is hard-linked, otherwise
+    `npm ci` runs there. If the base cannot be built the summary says
+    **No comparison** and lists this build's sizes.
+  - Rows, each with raw and gzip (level 9, per file) bytes: all client files;
+    client JS and CSS; startup and lazy for the route entries landing (the
+    HTML entry), Studio (`src/pages/studio.tsx`) and Review
+    (`src/pages/review.tsx`); the Worker dry-run bundle without its source map.
+    - Startup is the static-import closure from the manifest. Lazy is what
+      those chunks reach through a dynamic import, without walking into another
+      measured route's page, minus the startup files.
+    - A shared file is counted once per row. Images, fonts and wasm count in
+      "all client files" only.
+  - A row is flagged only when it grew by more than both 8 KiB and 2%.
+  - It never fails the gate: the script exits 0 on every path, the step has
+    `continue-on-error: true` and a 6-minute bound, and the script stops
+    building after 5 minutes. Rollback: remove the step.
+  - `scripts/ci/build-size.test.mjs` runs in `workflow-lint` with synthetic
+    manifests and the manifest shape of `c629d6e`.
+  - Measured at `c629d6e` (local, Node 22): Studio startup 2,987,072 raw /
+    922,144 gzip; Review startup 2,141,858 / 609,445; landing startup
+    1,101,734 / 324,482; Worker 2,868,838 / 652,192. Both builds and the
+    comparison took 24 s.
 - Bounds, set from the latest 21 completed CI runs (2026-12-10). Max is the
   longest observed duration:
 
