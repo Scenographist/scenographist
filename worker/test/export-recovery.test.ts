@@ -12,6 +12,7 @@ import { handleQueueBatch, MAX_START_ATTEMPTS, type QueueBody } from "../queue";
 import { contributor, contributorsFor } from "../services/export/registry";
 import { STORAGE_RETRY, type ExportMessage } from "../services/export/handler";
 import { CLEANUP_BATCH } from "../services/export/cleanup";
+import { MAX_ENQUEUE_ATTEMPTS } from "../durable/GenerationJob";
 import {
   abandonExportPackage,
   EXPORT_RECOVERY,
@@ -957,7 +958,9 @@ describe("cleanup of a cancelled upload (#489)", () => {
     for (let attempt = 1; attempt <= MAX_START_ATTEMPTS; attempt++) {
       const b = deliver([messageFor(file.id)], attempt);
       await handleQueueBatch(b, env);
-      expect(b.messages[0].acked !== b.messages[0].retried).toBe(true);
+      // Retried while the object is stored; the last delivery is acknowledged
+      // only with a durable record (#470), and the cleanup record stays open.
+      expect(b.messages[0]).toMatchObject({ acked: attempt === MAX_START_ATTEMPTS, retried: attempt < MAX_START_ATTEMPTS });
       expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
     }
     expect((await cleanups(body.id!))[0]).toMatchObject({ target: `cleanup:${file.id}`, resolved_at: null });
@@ -1019,6 +1022,36 @@ describe("cleanup of a cancelled upload (#489)", () => {
     expect((await repairs(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
   });
 
+  it("a late object for a file a duplicate delivery failed for another reason is recorded and removed", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    const remove = env.BUCKET.delete.bind(env.BUCKET);
+    let failing = true;
+    vi.spyOn(env.BUCKET, "delete").mockImplementation((async (...args: Parameters<R2Bucket["delete"]>) => {
+      if (failing) throw new Error("synthetic storage outage on delete");
+      return remove(...args);
+    }) as R2Bucket["delete"]);
+    const put = env.BUCKET.put.bind(env.BUCKET);
+    vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+      const object = await put(...args);
+      // A duplicate delivery failed the file while this one was storing it.
+      await env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ?")
+        .bind(`Could not store ${path(0)}: synthetic duplicate failure`, file.id).run();
+      return object;
+    }) as R2Bucket["put"]);
+    const b = deliver([messageFor(file.id)]);
+    await handleQueueBatch(b, env);
+    vi.mocked(env.BUCKET.put).mockRestore();
+    expect(b.messages[0]).toMatchObject({ acked: false, retried: true });
+    expect(await cleanups(body.id!)).toMatchObject([{ target: `cleanup:${file.id}`, resolved_at: null }]);
+    expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
+    // No redelivery: the sweep finishes the record once storage is back.
+    failing = false;
+    await recoverExports(env);
+    expect(await stored(body.id!)).toEqual({});
+    expect((await cleanups(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+  });
+
   /**
    * A live package (not cancelled) whose file 0 recovery gave up while a late
    * delivery stored it, with the delete failing for as long as `failing()`.
@@ -1064,7 +1097,7 @@ describe("cleanup of a cancelled upload (#489)", () => {
     // The alarm is on its last counted attempt; only the delete is outstanding.
     const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(`export:${packageId}`));
     await runInDurableObject(stub, async (_instance, state) => {
-      await state.storage.put("export", { packageId, attempts: 240, missing: 0 });
+      await state.storage.put("export", { packageId, attempts: MAX_ENQUEUE_ATTEMPTS, missing: 0 });
       if ((await state.storage.getAlarm()) === null) await state.storage.setAlarm(Date.now() + 60_000);
     });
     expect(await alarm(packageId)).toBe(true);

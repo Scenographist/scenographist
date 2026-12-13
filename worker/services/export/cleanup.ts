@@ -2,7 +2,8 @@
  * Unfinished cleanup of stored export objects (#489).
  *
  * A file that ends failed while its object is being stored (its package was
- * cancelled, or recovery gave the file up) must leave no object behind. The
+ * cancelled, recovery gave the file up, or a duplicate delivery failed it)
+ * must leave no object behind. The
  * delete can fail, and the consumer can stop before it runs, so the intent is
  * written first as an export_repairs row (reason 'cleanup', target
  * 'cleanup:' + file id) and resolved only once the object is known to be

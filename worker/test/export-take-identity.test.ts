@@ -182,6 +182,21 @@ describe("one take name, number and revision across a package (#488)", () => {
     expect(await labels(pkg.id)).toEqual(every(`${take.number}|A|${take.revision}`));
   });
 
+  it.each([
+    ["stored before the record (no take_source)", null],
+    ["whose record is malformed", '{"id":1}'],
+  ])("a package %s falls back to the take row, as before", async (_name, stored) => {
+    const take = await freeze("A");
+    const pkg = await create(take.id);
+    await env.DB.prepare("UPDATE export_packages SET take_source = ? WHERE id = ?").bind(stored, pkg.id).run();
+    await rename(take.id, "Renamed");
+    await deliver(pkg.messages);
+    expect(await labels(pkg.id)).toEqual(every(`${take.number}|Renamed|${take.revision}`));
+    const r = await readiness(pkg.id);
+    expect(r.status).toBe("succeeded");
+    expect(r.source.take).toEqual({ id: take.id, number: take.number, name: "Renamed", revision: take.revision, available: true });
+  });
+
   it("a deleted take leaves the captured name on the files still to be written and on readiness", async () => {
     const take = await freeze("A");
     const pkg = await create(take.id);

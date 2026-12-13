@@ -151,16 +151,11 @@ export async function handleExportMessage(
         const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
           .bind(file.id).first<{ status: string; error: string | null }>();
         // Recovery may also have given the file up while this late delivery
-        // was writing it: the package is settled without it. Either way a
-        // failed file keeps no object. The intent is recorded before the
-        // delete, so a failed delete or a stopped consumer is finished later.
-        if (
-          current?.status === "failed" &&
-          ((current.error === CANCELLED_FILE && (await cancelled(env, pkg.id))) ||
-            current.error === LOST_FILE ||
-            current.error === UNDISPATCHED_FILE)
-        )
-          await discardObject(env, pkg.id, file, true);
+        // was writing it, or a duplicate delivery may have failed it: the
+        // package is settled without it. Whatever the cause, a failed file
+        // keeps no object. The intent is recorded before the delete, so a
+        // failed delete or a stopped consumer is finished later.
+        if (current?.status === "failed") await discardObject(env, pkg.id, file, true);
         return "done";
       }
     }
