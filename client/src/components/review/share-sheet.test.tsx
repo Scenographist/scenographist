@@ -152,11 +152,13 @@ it("does not let an old request unlock a newer request after closing and reopeni
   await waitFor(() => expect(finishes).toHaveLength(2));
   expect(screen.getByTestId("share-create").textContent).toBe("Creating link…");
   await act(async () => { finishes[0](new Response(JSON.stringify({ error: "Old failure" }), { status: 503 })); });
-  expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+  // Busy is aria-disabled so the focused button keeps focus; a press is ignored.
+  expect(screen.getByTestId("share-create").getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByText(/Old failure/)).toBeNull();
   await act(async () => { finishes[1](new Response(JSON.stringify({ error: "Current failure" }), { status: 503 })); });
   expect((await screen.findByRole("alert")).textContent).toContain("Current failure");
   expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false);
+  expect(screen.getByTestId("share-create").getAttribute("aria-disabled")).toBeNull();
 });
 
 const frozen = (id = "screen", visible = true) => ({ ...take(2), snapshot: { objects: [{ id, name: "Frozen screen", visible, provenance: "visual only" }] } });

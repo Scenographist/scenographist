@@ -36,17 +36,13 @@ export async function sha256(text: string): Promise<string> {
   return `sha256:${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Local double of the #374 manifest, read from a take's frozen scene snapshot. */
-export async function manifestFromSnapshot(takeId: string, snapshot: Scene, assetDigests: Record<string, string | null> = {}): Promise<PlaybackManifest> {
+/** Target IDs, zones and assets a scene or take snapshot offers, read synchronously. */
+export function snapshotTargets(snapshot: Scene) {
   const objects = snapshot.objects;
   let plan = null;
   try { plan = experienceOf(snapshot); } catch { plan = null; }
-  const assets = objects.flatMap((o) => (o.asset ? [o.asset] : []));
-  const pinned: Record<string, string | null> = {};
-  for (const key of assets.sort()) pinned[key] = assetDigests[key] ?? null;
-  return Object.freeze({
-    takeId,
-    digest: await sha256(canonicalJson(snapshot)),
+  const assets = objects.flatMap((o) => (o.asset ? [o.asset] : [])).sort();
+  return {
     targets: Object.freeze({
       object: new Set(objects.map((o) => o.id)),
       zone: new Set(plan?.zones.map((z) => z.id) ?? []),
@@ -54,11 +50,18 @@ export async function manifestFromSnapshot(takeId: string, snapshot: Scene, asse
       light: new Set(objects.filter((o) => o.kind === "lighting_position").map((o) => o.id)),
       camera: new Set(objects.filter((o) => o.kind === "camera").map((o) => o.id)),
       media: new Set(assets),
-    }),
-    assetDigests: Object.freeze(pinned),
+    }) as PlaybackManifest["targets"],
     zones: Object.freeze((plan?.zones ?? []).map((z) => ({ id: z.id, outline: z.outline.map((p) => ({ x: p.x, z: p.z })) }))),
-    source: "double",
-  });
+    assets,
+  };
+}
+
+/** Local double of the #374 manifest, read from a take's frozen scene snapshot. */
+export async function manifestFromSnapshot(takeId: string, snapshot: Scene, assetDigests: Record<string, string | null> = {}): Promise<PlaybackManifest> {
+  const { targets, zones, assets } = snapshotTargets(snapshot);
+  const pinned: Record<string, string | null> = {};
+  for (const key of assets) pinned[key] = assetDigests[key] ?? null;
+  return Object.freeze({ takeId, digest: await sha256(canonicalJson(snapshot)), targets, assetDigests: Object.freeze(pinned), zones, source: "double" as const });
 }
 
 export interface Dangling { owner: "track" | "cue"; ownerId: string; target: Target }
@@ -72,6 +75,8 @@ export function resolveTargets(score: Score, manifest: PlaybackManifest): Resolu
     if (!has(track.target)) dangling.push({ owner: "track", ownerId: track.id, target: track.target });
     return { trackId: track.id, target: track.target };
   });
+  for (const cue of score.cues)
+    if (cue.stopId && !has({ kind: "stop", id: cue.stopId })) dangling.push({ owner: "cue", ownerId: cue.id, target: { kind: "stop", id: cue.stopId } });
   for (const cue of score.cues)
     if (cue.trigger.type === "zone-entry" && !has({ kind: "zone", id: cue.trigger.zoneId }))
       dangling.push({ owner: "cue", ownerId: cue.id, target: { kind: "zone", id: cue.trigger.zoneId } });

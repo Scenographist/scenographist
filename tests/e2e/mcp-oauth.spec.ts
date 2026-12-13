@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {fixtureOwner} from './fixture-auth';
+import {authSlot,fixtureOwner} from './fixture-auth';
 import {localD1} from './admin-fixture';
 import {avObjects} from '../fixtures/experience/av';
 import type {Scene} from '../../shared/scene';
@@ -28,7 +28,7 @@ test('real OAuth consent confines grants, refuses stale writes, rotates, expires
  page.setDefaultTimeout(15000);
  // Respect the real 10/minute shared auth budget, including consent GET/POST.
  // Do not replace bindings, spoof an address or weaken the production limiter.
- let lastAuth=Date.now();const authSlot=async()=>{const wait=Math.max(0,7000-(Date.now()-lastAuth));if(wait)await new Promise(resolve=>setTimeout(resolve,wait));lastAuth=Date.now()};
+ // The slots are shared with fixtureOwner and with other worker processes (#460).
  const api=context.request,origin=new URL(baseURL!).origin,resource=`${origin}/api/mcp`;
  const secrets:string[]=[];
  const challenge=await api.post('/api/mcp',{data:{jsonrpc:'2.0',id:1,method:'initialize'}});

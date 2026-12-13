@@ -3,9 +3,10 @@
 // test's timeout, expected status (static skips) or annotations.
 // Prints scalar counts only; titles and paths stay in this process.
 import { spawnSync } from "node:child_process";
-import { appendFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { TEST_ID, assignmentDigest } from "./ci/shards.mjs";
 
 // One entry per (spec, project): Playwright's own test identity plus the
 // per-test settings sharding must not change.
@@ -67,6 +68,38 @@ export function checkPartition(all, shards) {
   };
 }
 
+// The shard total and the weight count must be the same number: both come
+// from the studio-e2e-shard matrix (scripts/ci/shards.mjs). Returns the reason
+// the arguments are unusable, or null.
+export function totalProblem(total, weights) {
+  if (!Number.isSafeInteger(total) || total < 1 || total > 8)
+    return "Expected a shard total from 1 to 8";
+  if (weights === null || weights === undefined) return null;
+  if (!/^\d{1,3}(?::\d{1,3}){0,7}$/.test(weights))
+    return "PWTEST_SHARD_WEIGHTS must be colon-separated integers";
+  const count = weights.split(":").length;
+  return count === total
+    ? null
+    : `PWTEST_SHARD_WEIGHTS has ${count} weight(s) for ${total} shard(s)`;
+}
+
+// The complete assignment this runner computed: every slot's test ids and a
+// digest of all of them. scripts/e2e-diagnostics.mjs compares one slot with
+// what that shard executed; the studio-e2e job compares the digests.
+export function planOf(shards) {
+  const assignment = shards.map((s) => s.map((t) => t.id).sort());
+  const total = assignment.length;
+  if (assignment.flat().some((id) => !TEST_ID.test(id)))
+    throw new Error("A listed test id is not a Playwright id");
+  return {
+    version: 1,
+    total,
+    tests: assignment.flat().length,
+    assignment,
+    digest: assignmentDigest(total, assignment),
+  };
+}
+
 function list(args, env) {
   const run = spawnSync(
     "npx",
@@ -82,12 +115,14 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
-  const total = Number(process.argv[2] ?? 2);
-  if (!Number.isSafeInteger(total) || total < 1 || total > 8)
-    throw new Error("Expected a shard total from 1 to 8");
+  // No default: the total is passed from the matrix (strategy.job-total).
+  const [totalArg, flag, planPath] = process.argv.slice(2);
+  const total = /^\d+$/.test(totalArg ?? "") ? Number(totalArg) : NaN;
   const weights = process.env.PWTEST_SHARD_WEIGHTS ?? null;
-  if (weights !== null && !/^\d{1,3}(?::\d{1,3}){0,7}$/.test(weights))
-    throw new Error("PWTEST_SHARD_WEIGHTS must be colon-separated integers");
+  const problem = totalProblem(total, weights);
+  if (problem) throw new Error(problem);
+  if (flag !== undefined && (flag !== "--plan" || !planPath))
+    throw new Error("Usage: e2e-shards.mjs <total> [--plan <file>]");
   const plain = { ...process.env };
   delete plain.PWTEST_SHARD_WEIGHTS;
   const all = list([], plain);
@@ -95,7 +130,12 @@ if (
     Array.from({ length: total }, (_, i) =>
       list([`--shard=${i + 1}/${total}`], env),
     );
-  const result = checkPartition(all, shardsOf(process.env));
+  const shards = shardsOf(process.env);
+  const result = checkPartition(all, shards);
+  if (planPath && result.ok) {
+    await mkdir(dirname(resolve(planPath)), { recursive: true });
+    await writeFile(planPath, JSON.stringify(planOf(shards)) + "\n");
+  }
   // Weights only move the boundary; report whether this Playwright honoured them.
   const weightsApplied =
     weights === null

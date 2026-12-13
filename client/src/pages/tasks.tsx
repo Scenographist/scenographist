@@ -49,12 +49,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -64,10 +58,12 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { TaskMoveMenu } from "@/components/tasks/task-move-menu";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Task, Sprint, TaskStatus, TaskPriority, Project } from "@shared/schema";
 import { readLastProject } from "@/lib/last-project";
 import { taskStatusInfo, taskPriorityInfo } from "@shared/schema";
+import { SprintBoardStatus, sprintBoardState } from "@/components/tasks/sprint-board-status";
 
 const statusColumns: TaskStatus[] = ["backlog", "todo", "in-progress", "review", "done"];
 
@@ -143,25 +139,7 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
             {priorityIcons[task.priority]}
             <span className="font-medium text-sm truncate">{task.title}</span>
           </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="shrink-0 size-6" data-testid={`button-task-menu-${task.id}`}>
-                <MoreHorizontal className="h-3 w-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {statusColumns.map((status) => (
-                <DropdownMenuItem 
-                  key={status} 
-                  onClick={() => onStatusChange(task.id, status)}
-                  className="gap-2"
-                >
-                  {statusIcons[status]}
-                  Move to {taskStatusInfo[status].name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <TaskMoveMenu taskId={task.id} taskTitle={task.title} status={task.status} onMove={onStatusChange} />
         </div>
         
         {task.description && (
@@ -582,9 +560,19 @@ export default function TasksPage() {
     queryKey: ["/api/tasks"],
   });
 
-  const { data: sprints = [] } = useQuery<Sprint[]>({
+  const sprintsQuery = useQuery<Sprint[]>({
     queryKey: ["/api/sprints"],
   });
+  const sprints = sprintsQuery.data ?? [];
+  const sprintState = sprintBoardState(sprintsQuery);
+  const showKanban = () => {
+    setView("kanban");
+    // Keep focus on the control that now names the visible board.
+    requestAnimationFrame(() => {
+      const tab = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tab-kanban"]')).find((el) => el.offsetParent !== null);
+      tab?.focus();
+    });
+  };
 
   const updateTaskMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: TaskStatus }) => {
@@ -721,7 +709,16 @@ export default function TasksPage() {
         </div>
       ) : (
         <ScrollArea className="flex-1">
-          <SprintView tasks={filteredTasks} sprints={sprints} />
+          {sprintState.kind === "active" ? (
+            <SprintView tasks={filteredTasks} sprints={sprints} />
+          ) : (
+            <SprintBoardStatus
+              state={sprintState.kind}
+              retrying={sprintsQuery.isFetching}
+              onRetry={() => void sprintsQuery.refetch()}
+              onShowKanban={showKanban}
+            />
+          )}
         </ScrollArea>
       )}
     </div>

@@ -12,6 +12,21 @@ import Ajv from "ajv";
 import { boundedText } from "./files";
 import ts from "typescript";
 import { parse } from "smol-toml";
+import {
+  MANIFEST_PATH,
+  MIGRATIONS_DIR,
+  compareD1,
+  compareDurableObjects,
+  compareManifests,
+  duplicateNumbers,
+  durableObjectHistory,
+  parseManifest,
+  sha256,
+  type D1Entry,
+  type HistoryBase,
+  type HistoryFinding,
+  type Manifest,
+} from "./history";
 import { providers } from "../../worker/services/providers";
 import { priceTable } from "../../worker/services/pricing";
 
@@ -50,6 +65,12 @@ export interface Options {
   intent?: Intent;
   secretNames?: string[];
   capabilities?: Capability[];
+  /**
+   * History of an independently chosen base commit (CI: the pull request base
+   * or the previous main tip). "unavailable" means it was requested but could
+   * not be read, which blocks rather than skips the comparison.
+   */
+  historyBase?: HistoryBase | "unavailable";
   register?: Record<string, { termsStatus: string }>;
   prices?: {
     kind: string;
@@ -520,13 +541,38 @@ export function inspect(options: Options): Inspection {
       "unsafe",
       "Rate-limit namespaces must be distinct.",
     );
+  // The merge gate inspects one target, so a migration directory that only
+  // another environment names would escape the history comparison (#485).
+  const otherDatabases = [
+    ...(remote ? (raw.d1_databases ?? []) : []),
+    ...Object.entries(raw.env ?? {}).flatMap(([name, value]: [string, any]) =>
+      name === options.target ? [] : (value?.d1_databases ?? []),
+    ),
+  ];
+  if (
+    otherDatabases.some(
+      (binding: any) =>
+        !projectPath(
+          resolve(dirname(configPath), binding?.migrations_dir ?? MIGRATIONS_DIR),
+          MIGRATIONS_DIR,
+        ),
+    )
+  )
+    add(
+      "MIGRATION_PATH",
+      "error",
+      "d1_databases",
+      "Every environment must use this project migration directory, including environments other than the selected target.",
+    );
   let migrationDigest: string | undefined;
+  const migrationFiles: D1Entry[] = [];
+  let migrationsRead = false;
   try {
     const directory = resolve(
       dirname(configPath),
-      d1?.migrations_dir ?? "migrations",
+      d1?.migrations_dir ?? MIGRATIONS_DIR,
     );
-    if (!projectPath(directory, "migrations")) {
+    if (!projectPath(directory, MIGRATIONS_DIR)) {
       add(
         "MIGRATION_PATH",
         "error",
@@ -539,7 +585,6 @@ export function inspect(options: Options): Inspection {
       .filter((f) => f.endsWith(".sql"))
       .sort();
     if (!files.length) throw new Error();
-    const seen = new Set<string>();
     const hash = createHash("sha256");
     for (const file of files) {
       if (lstatSync(join(directory, file)).isSymbolicLink()) {
@@ -551,28 +596,33 @@ export function inspect(options: Options): Inspection {
         );
         throw new Error();
       }
-      const prefix = /^(\d+)_/.exec(file)?.[1];
-      if (!prefix)
+      if (!/^(\d+)_/.test(file))
         add(
           "MIGRATION_NAME",
           "error",
           "migrations",
           "Migration filenames require a numeric prefix.",
         );
-      else if (seen.has(prefix))
+      const bytes = readFileSync(join(directory, file));
+      migrationFiles.push({ name: file, sha256: sha256(bytes) });
+      hash.update(file).update("\0").update(bytes).update("\0");
+    }
+    for (const group of duplicateNumbers(files))
+      if (group.historic)
         add(
           "MIGRATION_NUMBER_DUPLICATE",
           "warning",
           "migrations",
           "A migration numeric prefix is duplicated. Preserve applied filenames and reconcile full-name history before remote application.",
         );
-      else seen.add(prefix);
-      hash
-        .update(file)
-        .update("\0")
-        .update(readFileSync(join(directory, file)))
-        .update("\0");
-    }
+      else
+        add(
+          "MIGRATION_NUMBER_DUPLICATE",
+          "error",
+          "migrations",
+          "A new migration reuses an existing numeric prefix. Only the two recorded 0004 files may share a number; renumber the new migration.",
+        );
+    migrationsRead = true;
     migrationDigest = hash.digest("hex");
   } catch {
     add(
@@ -581,6 +631,145 @@ export function inspect(options: Options): Inspection {
       "migrations",
       "Cannot inspect a nonempty SQL migration directory.",
     );
+  }
+  // History preservation (#485, #486): the candidate must contain every
+  // earlier D1 file byte for byte under its name, and must start with the whole
+  // earlier Durable Object sequence. See docs/deployment.md for the bases.
+  const history = (found: HistoryFinding[]) => {
+    for (const f of found)
+      if (!findings.some((x) => x.code === f.code && x.field === f.field))
+        add(f.code, "error", f.field, f.message);
+  };
+  const objectHistory: unknown[] = Array.isArray(effective.migrations)
+    ? effective.migrations
+    : [];
+  // Every target's sequence is compared, not only the selected one: CI runs a
+  // single target, and an environment-level `migrations` key replaces the
+  // inherited list for that environment alone (#486).
+  const base = options.historyBase;
+  const targets = [
+    ...new Set([
+      "local",
+      ...Object.keys(raw.env ?? {}),
+      ...Object.keys((base && base !== "unavailable" && base.config?.env) || {}),
+    ]),
+  ].filter((name) => name !== options.target);
+  if (
+    Object.values(raw.env ?? {}).some(
+      (value: any) => value && Object.hasOwn(value, "migrations"),
+    )
+  )
+    add(
+      "DO_HISTORY_ENVIRONMENT",
+      "error",
+      "env.migrations",
+      "A named environment declares its own Durable Object migrations. All targets share the one top-level history; remove the environment-level list.",
+    );
+  let manifest: Manifest | undefined;
+  try {
+    const path = resolve(options.root, MANIFEST_PATH);
+    if (!projectPath(path, MANIFEST_PATH)) throw new Error();
+    manifest = parseManifest(JSON.parse(boundedText(path)));
+  } catch {
+    add(
+      "MIGRATION_MANIFEST",
+      "error",
+      MANIFEST_PATH,
+      "The committed migration history manifest is missing or malformed.",
+    );
+  }
+  if (manifest) {
+    if (migrationsRead) {
+      const d1 = compareD1(manifest.d1, migrationFiles);
+      // A file the manifest does not list is either new or an entry the
+      // manifest lost. Only the base commit can tell the two apart.
+      const atBase = new Map(
+        base && base !== "unavailable"
+          ? base.d1.map((entry) => [entry.name, entry.sha256])
+          : [],
+      );
+      const lost = new Set(
+        migrationFiles
+          .filter(
+            (file) =>
+              d1.additions.includes(file.name) &&
+              atBase.get(file.name) === file.sha256,
+          )
+          .map((file) => file.name),
+      );
+      const misordered = new Set<string>();
+      for (const finding of d1.findings) {
+        if (finding.code !== "MIGRATION_ORDER") history([finding]);
+        else if (lost.has(finding.field)) continue;
+        else {
+          misordered.add(finding.field);
+          history([
+            base && base !== "unavailable"
+              ? finding
+              : {
+                  ...finding,
+                  message:
+                    "A D1 migration that the manifest does not record is numbered before the newest recorded one. If it is new, number it after the newest. If it already existed, the manifest lost its entry: restore that entry and leave the file as it is.",
+                },
+          ]);
+        }
+      }
+      for (const name of d1.additions)
+        if (lost.has(name))
+          add(
+            "MIGRATION_MANIFEST_INCOMPLETE",
+            "error",
+            name,
+            "A D1 migration that exists unchanged at the base commit has no manifest entry. Restore the entry; the migration itself must not be renumbered.",
+          );
+        else if (!misordered.has(name))
+          add(
+            "MIGRATION_UNRECORDED",
+            "error",
+            name,
+            "A D1 migration is not in the history manifest. Append it with npm run history:record.",
+          );
+    }
+    history(compareDurableObjects(manifest.durableObjects, objectHistory));
+    for (const name of targets)
+      history(
+        compareDurableObjects(
+          manifest.durableObjects,
+          durableObjectHistory(raw, name),
+        ),
+      );
+    if (objectHistory.length > manifest.durableObjects.length)
+      add(
+        "DO_HISTORY_UNRECORDED",
+        "error",
+        "migrations",
+        "A Durable Object migration is not in the history manifest. Append it with npm run history:record.",
+      );
+  }
+  if (base === "unavailable")
+    add(
+      "HISTORY_BASE",
+      "error",
+      "history-base",
+      "The requested base commit could not be read from Git, so migration history was not compared with it.",
+    );
+  else if (base) {
+    if (migrationsRead) history(compareD1(base.d1, migrationFiles).findings);
+    history(
+      compareDurableObjects(
+        durableObjectHistory(base.config, options.target),
+        objectHistory,
+      ),
+    );
+    for (const name of targets)
+      history(
+        compareDurableObjects(
+          durableObjectHistory(base.config, name),
+          durableObjectHistory(raw, name),
+        ),
+      );
+    if (base.manifest && manifest)
+      history(compareManifests(base.manifest, manifest));
   }
   const secretNames = options.secretNames ?? [];
   if (

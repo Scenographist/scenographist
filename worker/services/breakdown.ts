@@ -15,6 +15,7 @@ import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
 import { describeUnitConflict, explicitUnitConflicts } from "../../shared/breakdown-units";
+import { proposalFromModel } from "../../shared/breakdown-proposal";
 export const BREAKDOWN_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 /**
  * Reads reference images with the brief. Workers AI takes images as data URIs
@@ -285,12 +286,22 @@ export async function runBreakdown(
         502,
         `Breakdown model sizes contradict units stated in the brief: ${conflicts.map(describeUnitConflict).join("; ")}`.slice(0, 1000),
       );
+    // Rooms, placements, ambience and cues are kept only when offered; an
+    // unparseable proposal is a model fault like an invalid row.
+    let proposal = null;
+    if (parsed.data.proposal)
+      try {
+        proposal = proposalFromModel(parsed.data.proposal, breakdown.brief, rows.length);
+      } catch {
+        throw new ApiError(502, "Breakdown model returned an invalid room proposal");
+      }
     const accepted = await env.DB.prepare(
-      "UPDATE breakdowns SET header=?,rows=?,status='draft',model_id=?,duration_ms=?,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status='working' AND updated_at=?",
+      "UPDATE breakdowns SET header=?,rows=?,proposal=?,status='draft',model_id=?,duration_ms=?,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status='working' AND updated_at=?",
     )
       .bind(
         JSON.stringify(parsed.data.header),
         JSON.stringify(rows),
+        proposal ? JSON.stringify(proposal) : null,
         run.model,
         Date.now() - start,
         new Date().toISOString(),

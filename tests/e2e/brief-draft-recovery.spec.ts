@@ -1,6 +1,6 @@
 import { buildSync } from 'esbuild';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { fixtureOwner } from './fixture-auth';
+import { authSlot, fixtureOwner } from './fixture-auth';
 import { breakdownRequestFromDraft, type BriefDraft } from '../../shared/brief-draft';
 
 // #134 acceptance at the application boundary, without product UI (the First
@@ -184,7 +184,7 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   test.setTimeout(120_000);
   const context = await browser.newContext();
   const email = `brief-draft-nav-${crypto.randomUUID()}@example.test`, password = 'test-password-123';
-  await new Promise((resolve) => setTimeout(resolve, 7_000)); // the local edge's auth pacing, as in fixtureOwner
+  await authSlot(); // the local edge's auth pacing, shared with fixtureOwner across workers (#460)
   expect((await context.request.post('/api/auth/register', { data: { email, password } })).status()).toBe(201);
   const original = await newProject(context, 'Original project');
   const other = await newProject(context, 'Other project');

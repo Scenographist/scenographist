@@ -60,6 +60,8 @@ export const cueSchema = z.object({
   label: z.string().max(200).optional(),
   /** Breaks ties between cues at the same tick; then `id` breaks ties between equal orders. */
   order: z.number().int().min(0).max(1_000_000),
+  /** The journey stop this cue belongs to, when authored at a stop (#386). */
+  stopId: z.string().min(1).max(200).optional(),
   trigger: triggerSchema,
   changes: z.array(changeSchema).max(64),
 }).strict();
