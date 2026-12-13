@@ -244,3 +244,15 @@ shared asset and the resume into a new target):
 [damaged](evidence/recovery-drills/2026-12-09-s01-rehearsal-withfaults.json),
 [negative control](evidence/recovery-drills/2026-12-09-s01-rehearsal-skipr2.json),
 [interrupted, refused with exit 3](evidence/recovery-drills/2026-12-09-s01-rehearsal-interruptafterd1.json).
+
+## Restore drill across export files, takes and uploads (B92, #473, 13 December 2026)
+
+Local records at commit `d22dd9f`, disposable local state and synthetic data, three runs side by side on one machine. **Not a staging restore**; the seconds are those of a local emulation.
+
+| Run | Command | Status, exit | Per store: objects, last consistent revision, verified after |
+| --- | --- | --- | --- |
+| [Clean source](evidence/recovery-drills/2026-12-13-b92-restore-complete.json) | `restore-local.ts --record …` | `complete`, 0 | See the record's `stores`: 1 scene asset, 4 export files, 2 take objects, 1 upload, all restored; old package unchanged after a scene edit. |
+| [Damaged source, on its own](evidence/recovery-drills/2026-12-13-b92-restore-withfaults.json) | `restore-local.ts --with-faults --record …` | `incomplete`, 1 | Four affected owners, one per store: scene object, export file and published file `missing in source`, upload `bytes differ`. Four orphans counted, none restored. |
+| [Interrupted run, on its own](evidence/recovery-drills/2026-12-13-b92-restore-interruptafterd1.json) | `restore-local.ts --interrupt-after-d1 --record …` | `complete`, 0 | Rerun refused (`interrupted_run`), resumed into a new target; every store restored. `recoverySeconds` includes the interruption. |
+
+The `--lose` and `--skip-r2` cases were run through `scripts/drills/restore-local.cases.ts` (7 cases passed locally) and are not kept as records.
