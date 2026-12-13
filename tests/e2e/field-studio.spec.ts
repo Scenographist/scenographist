@@ -610,7 +610,11 @@ test('Share for review offers the same controls in 844Ã—390 landscape as in 390Ã
       // Measure after layout settles: until a frame starts the slide-in, Chromium holds
       // it at its first keyframe (translateX(100%)) even under reduced motion, so a
       // late frame reads as a sheet off the right edge. Wait for its animations to end.
-      await sheet.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => undefined))));await settle(page);
+      // Bounded: a sheet animation that never finishes fails here, by name, not at the test timeout.
+      expect(await sheet.evaluate(el => Promise.race([
+        Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => undefined))).then(() => 'settled'),
+        new Promise((r) => setTimeout(() => r('share sheet animations still running after 10 s'), 10_000)),
+      ]))).toBe('settled');await settle(page);
       const box = (await sheet.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(-1);expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       const controls = sheet.locator('button:visible, input:visible, select:visible, textarea:visible, [role="combobox"]:visible');
