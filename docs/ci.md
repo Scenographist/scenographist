@@ -34,6 +34,48 @@ The existing check names are unchanged. A skipped routed job still reports its
 own check, as "skipped". `studio-e2e` still passes only when both shards pass,
 or when both were skipped on the prose route.
 
+## Browser shards: one count, verified reports, reconciled results
+
+- **One shard count** (#484). The `shard` matrix of `studio-e2e-shard` is the
+  only place the count is written. Discovery, the `--shard` denominator and
+  the summary label read `strategy.job-total`. `PWTEST_SHARD_WEIGHTS` must
+  hold one weight per slot.
+  - `scripts/ci/shards.test.mjs` (in `workflow-lint`, every pull request)
+    checks the current `ci.yml` and fails altered copies: a matrix slot
+    removed, the denominator changed to 3, a literal discovery count, a wrong
+    weight count.
+  - `scripts/e2e-shards.mjs <total>` has no default total and stops before any
+    test runs when the weight count differs.
+- **A shard that ran nothing fails** (#464). `scripts/e2e-diagnostics.mjs` now
+  exits 1, with one `::error::` line naming each cause:
+  - `missing-report`, `empty-suite`, `all-skipped`, `duplicate-test-id`;
+  - `unapproved-skip`: a skip whose spec file and reason are not in
+    `scripts/e2e-approved-skips.json`. To approve a new opt-in skip, add its
+    file and exact reason there;
+  - with `--plan <file> --shard <slot>` (the plan comes from
+    `scripts/e2e-shards.mjs <total> --plan <file>`): `planned-not-executed`,
+    `executed-not-planned`, `shard-mismatch`, `plan-missing`, `plan-invalid`.
+
+  The draw-input, Experience Studio and review-walkthrough workflows call the
+  same script without a plan, so the first five causes apply there too.
+- **The two shards are reconciled** (#483). Each shard's
+  `public-summary.json` carries a record: commit, run, attempt, slot, the
+  digest of the complete assignment, and the ids it planned and completed
+  (Playwright id hashes; no titles). `studio-e2e` downloads both and runs
+  `scripts/ci/e2e-reconcile.mjs`, which passes only when:
+  - there is one record per matrix slot;
+  - every record is for this commit and run, and verified by its own shard;
+  - every digest is the same, and the planned ids reproduce it;
+  - every planned case was completed exactly once. A duplicated or missing
+    case is named by id.
+
+  A partial re-run passes with the earlier shard's verified record from the
+  same run. A record that is unverified, from a later attempt or from another
+  run fails; re-run both shards. The documentation-only skip is unchanged.
+  Not yet observed on a real re-run: whether `download-artifact` returns the
+  earlier attempt's artifact. If it does not, the step fails with
+  `missing-slot` and both shards must be re-run.
+
 ## Routing: which pull requests skip the heavy jobs
 
 The `changes` job checks out the pull request merge commit with
@@ -74,8 +116,16 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
 - `npm-audit`: `npm audit --audit-level=low` on its own job, moved out of `validate`.
   - The tests in `validate` finish whatever the advisory lookup says.
   - A registry or advisory failure is a job failure, and so a gate failure.
+- `validate` also runs the device collector tests
+  (`scripts/device/collector.test.mjs`, 3) and the study scoring tests
+  (`scripts/study/score.test.mjs`, 21), which no job ran before (#463).
+  `scripts/ci/test-discovery.test.mjs` fails when a `scripts/**/*.test.mjs`
+  or `*.test.ts` file is named by no workflow and no npm script.
 - `workflow-lint`:
   - runs `node --test scripts/ci/*.test.mjs`;
+  - runs `bash scripts/ci/draw-specs.sh` on every pull request. A spec that
+    opens `/draw` but is not selected, and so is missing from the paths of
+    `draw-input.yml`, fails here;
   - runs actionlint 1.7.12 over every workflow. The module comes through the
     Go proxy and is verified against the Go checksum database.
   - shellcheck and pyflakes are off: this job checks syntax and expressions

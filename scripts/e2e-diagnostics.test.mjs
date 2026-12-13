@@ -379,3 +379,327 @@ test("test.fail() that fails is expected, not a failure, and one that passes is"
   assert.equal(fixedUnmarked.counts.failed, 1);
   assert.equal(fixedUnmarked.counts.expectedFailed, 0);
 });
+
+// ---- #464: a shard that reported nothing, or only skips, must fail ----------
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  checkReport,
+  diagnose,
+  loadApprovedSkips,
+  problemText,
+} from "./e2e-diagnostics.mjs";
+import { assignmentDigest } from "./ci/shards.mjs";
+
+const SKIP_REASON = "opt-in: SYNTHETIC_HARNESS=1";
+const approved = [{ file: "harness.spec.ts", reason: SKIP_REASON }];
+const skipNote = (description) => ({
+  type: "skip",
+  description,
+  location: { file: "/PRIVATE/path/harness.spec.ts", line: 1, column: 1 },
+});
+// One synthetic case: status "passed" or "skipped" (with a reason), by id.
+const kase = (id, file, line, status = "passed", reason) => ({
+  id,
+  file,
+  line,
+  column: 1,
+  title: "PRIVATE_TITLE",
+  tests: [
+    {
+      projectId: "",
+      expectedStatus: status === "skipped" ? "skipped" : "passed",
+      annotations: reason === undefined ? [] : [skipNote(reason)],
+      results: [{ status, duration: 10, retry: 0 }],
+    },
+  ],
+});
+const synthetic = (specs, shard = { current: 1, total: 2 }) => ({
+  config: { shard },
+  stats: {
+    expected: specs.filter((s) => s.tests[0].results[0]?.status === "passed").length,
+    unexpected: 0,
+    flaky: 0,
+    skipped: specs.filter((s) => s.tests[0].results[0]?.status === "skipped").length,
+  },
+  suites: [{ title: "PRIVATE", specs, suites: [] }],
+});
+// Two passes and one approved skip: the normal shape of a shard report.
+const normal = () =>
+  synthetic([
+    kase("aa-01", "a.spec.ts", 3),
+    kase("bb-02", "a.spec.ts", 9),
+    kase("cc-03", "harness.spec.ts", 5, "skipped", SKIP_REASON),
+  ]);
+const planFor = (first, second = ["dd-04|"]) => ({
+  version: 1,
+  total: 2,
+  tests: first.length + second.length,
+  assignment: [first, second],
+  digest: assignmentDigest(2, [first, second]),
+});
+const NORMAL_IDS = ["aa-01|", "bb-02|", "cc-03|"];
+const codes = (check) => check.problems.map((p) => p.code);
+
+test("a normal report with the approved skips passes", () => {
+  const check = checkReport(normal(), { approved });
+  assert.deepEqual(check, { ok: true, problems: [], record: null });
+});
+
+test("an empty suite fails, naming the cause", () => {
+  const check = checkReport(synthetic([]), { approved });
+  assert.deepEqual(codes(check), ["empty-suite"]);
+  assert.match(problemText(check.problems[0]), /empty-suite: the report contains no tests/);
+});
+
+test("an all-skipped report fails even when every skip is approved", () => {
+  const check = checkReport(
+    synthetic([
+      kase("aa-01", "harness.spec.ts", 3, "skipped", SKIP_REASON),
+      kase("bb-02", "harness.spec.ts", 9, "skipped", SKIP_REASON),
+    ]),
+    { approved },
+  );
+  assert.deepEqual(codes(check), ["all-skipped"]);
+  assert.match(problemText(check.problems[0]), /all-skipped: every test in the report was skipped/);
+});
+
+test("one duplicate test id fails and names the id", () => {
+  const report = normal();
+  report.suites[0].specs.push(kase("aa-01", "b.spec.ts", 7));
+  const check = checkReport(report, { approved });
+  assert.deepEqual(check.problems, [
+    { code: "duplicate-test-id", id: "aa-01|", file: "b.spec.ts", line: 7 },
+  ]);
+  assert.match(problemText(check.problems[0]), /duplicate-test-id: .*\[id aa-01\|, b\.spec\.ts:7\]/);
+});
+
+test("one unexpected skip fails and names the spec, never the reason", () => {
+  for (const spec of [
+    // A reason nobody approved.
+    kase("dd-04", "a.spec.ts", 21, "skipped", "PRIVATE new reason"),
+    // An approved reason, but in a spec it was not approved for.
+    kase("dd-04", "a.spec.ts", 21, "skipped", SKIP_REASON),
+    // A skip with no recorded reason at all.
+    kase("dd-04", "harness.spec.ts", 21, "skipped"),
+  ]) {
+    const report = normal();
+    report.suites[0].specs.push(spec);
+    const check = checkReport(report, { approved });
+    assert.deepEqual(check.problems, [
+      { code: "unapproved-skip", file: spec.file, line: 21 },
+    ]);
+    assert.equal(JSON.stringify(check).includes("PRIVATE"), false);
+    assert.match(problemText(check.problems[0]), /unapproved-skip: .*e2e-approved-skips\.json/);
+  }
+  // Two reasons on one test: both must be approved.
+  const report = normal();
+  const mixed = kase("dd-04", "harness.spec.ts", 21, "skipped", SKIP_REASON);
+  mixed.tests[0].results[0].annotations = [skipNote("another reason")];
+  report.suites[0].specs.push(mixed);
+  assert.deepEqual(codes(checkReport(report, { approved })), ["unapproved-skip"]);
+  // With no approved list, the normal report's own skip is unexpected too.
+  assert.deepEqual(codes(checkReport(normal())), ["unapproved-skip"]);
+});
+
+test("a failed or interrupted run, or a test without an id, is not a completed run", () => {
+  const failed = normal();
+  failed.suites[0].specs[0].tests[0].results[0].status = "failed";
+  assert.deepEqual(codes(checkReport(failed, { approved })), ["outcome-failed"]);
+  const notRun = normal();
+  notRun.suites[0].specs[1].tests[0].results = [];
+  assert.deepEqual(codes(checkReport(notRun, { approved })), ["outcome-incomplete"]);
+  const anonymous = normal();
+  delete anonymous.suites[0].specs[0].id;
+  assert.deepEqual(codes(checkReport(anonymous, { approved })), ["missing-test-id"]);
+});
+
+test("planned ids are compared with executed ids for the shard's own slot", () => {
+  const good = checkReport(normal(), { approved, plan: planFor(NORMAL_IDS), shard: 1 });
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.record, {
+    version: 1,
+    slot: 1,
+    total: 2,
+    digest: planFor(NORMAL_IDS).digest,
+    planned: NORMAL_IDS,
+    completed: NORMAL_IDS,
+  });
+
+  // Planned but never executed: absent from the report, or present with no result.
+  const absent = checkReport(normal(), { approved, plan: planFor([...NORMAL_IDS, "ee-05|"]), shard: 1 });
+  assert.deepEqual(absent.problems, [{ code: "planned-not-executed", id: "ee-05|" }]);
+  const idle = normal();
+  idle.suites[0].specs[1].tests[0].results = [];
+  assert.deepEqual(
+    checkReport(idle, { approved, plan: planFor(NORMAL_IDS), shard: 1 }).problems,
+    [{ code: "outcome-incomplete" }, { code: "planned-not-executed", id: "bb-02|" }],
+  );
+
+  // Executed but planned for the other slot.
+  const stray = checkReport(normal(), { approved, plan: planFor(["aa-01|", "bb-02|"], ["cc-03|"]), shard: 1 });
+  assert.deepEqual(stray.problems, [
+    { code: "executed-not-planned", id: "cc-03|", file: "harness.spec.ts", line: 5 },
+  ]);
+  assert.match(problemText(stray.problems[0]), /executed-not-planned: .*id cc-03\|/);
+
+  // The report says it is shard 1 of 2; holding it to slot 2 fails.
+  const other = checkReport(normal(), { approved, plan: planFor(["dd-04|"], NORMAL_IDS), shard: 2 });
+  assert.deepEqual(codes(other), ["shard-mismatch"]);
+  // A report produced without --shard cannot stand in for a slot.
+  const unsharded = normal();
+  unsharded.config.shard = null;
+  assert.deepEqual(codes(checkReport(unsharded, { approved, plan: planFor(NORMAL_IDS), shard: 1 })), ["shard-mismatch"]);
+});
+
+test("a missing or tampered plan fails instead of skipping the comparison", () => {
+  assert.deepEqual(codes(checkReport(normal(), { approved, plan: null, shard: 1 })), ["plan-missing"]);
+  const tampered = { ...planFor(NORMAL_IDS), assignment: [["aa-01|"], ["dd-04|"]] };
+  assert.deepEqual(codes(checkReport(normal(), { approved, plan: tampered, shard: 1 })), ["plan-invalid"]);
+  const named = planFor(["PRIVATE title"]);
+  assert.deepEqual(codes(checkReport(normal(), { approved, plan: named, shard: 1 })), ["plan-invalid"]);
+  for (const shard of [0, 3, NaN, undefined])
+    assert.deepEqual(codes(checkReport(normal(), { approved, plan: planFor(NORMAL_IDS), shard })), ["plan-slot-invalid"]);
+});
+
+test("the written summary carries the verdict and the shard record, with scalars and ids only", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
+  try {
+    const input = join(dir, "report.json"),
+      output = join(dir, "out", "summary.json"),
+      plan = join(dir, "plan.json");
+    await writeFile(input, JSON.stringify(normal()));
+    await writeFile(plan, JSON.stringify(planFor(NORMAL_IDS)));
+    const env = { GITHUB_SHA: "a".repeat(40), GITHUB_RUN_ID: "9001", GITHUB_RUN_ATTEMPT: "2" };
+    const { summary, check } = await diagnose(input, output, { approved, plan, shard: 1, env });
+    assert.equal(check.ok, true);
+    assert.deepEqual(summary.check, { ok: true, problems: [] });
+    assert.deepEqual(summary.record, {
+      version: 1,
+      slot: 1,
+      total: 2,
+      digest: planFor(NORMAL_IDS).digest,
+      planned: NORMAL_IDS,
+      completed: NORMAL_IDS,
+      commit: "a".repeat(40),
+      run: "9001",
+      attempt: 2,
+      verified: true,
+    });
+    const written = await readFile(output, "utf8");
+    assert.deepEqual(JSON.parse(written), summary);
+    assert.equal(written.includes("PRIVATE"), false);
+    assert.equal(written.includes(SKIP_REASON), false);
+
+    // Unusable identity values are dropped, and an unverified shard says so.
+    await writeFile(plan, JSON.stringify(planFor([...NORMAL_IDS, "ee-05|"])));
+    const bad = await diagnose(input, output, {
+      approved,
+      plan,
+      shard: 1,
+      env: { GITHUB_SHA: "PRIVATE", GITHUB_RUN_ID: "x", GITHUB_RUN_ATTEMPT: "" },
+    });
+    assert.equal(bad.summary.record.verified, false);
+    assert.deepEqual(
+      [bad.summary.record.commit, bad.summary.record.run, bad.summary.record.attempt],
+      [null, null, null],
+    );
+    // A plan path that does not exist is a failure, not a skipped comparison.
+    const gone = await diagnose(input, output, { approved, plan: join(dir, "none.json"), shard: 1, env });
+    assert.deepEqual(gone.summary.check.problems, [{ code: "plan-missing" }]);
+    assert.equal(gone.summary.record, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI: each synthetic report exits 1 with a message naming the cause; the normal one exits 0", async () => {
+  const cli = fileURLToPath(new URL("./e2e-diagnostics.mjs", import.meta.url));
+  const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
+  try {
+    const output = join(dir, "summary.json");
+    const run = async (report, extra = []) => {
+      const input = join(dir, "report.json");
+      await rm(input, { force: true });
+      if (report !== undefined)
+        await writeFile(input, typeof report === "string" ? report : JSON.stringify(report));
+      const out = spawnSync(process.execPath, [cli, input, output, ...extra], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH },
+      });
+      assert.equal(out.stdout.includes("PRIVATE") || out.stderr.includes("PRIVATE"), false);
+      return out;
+    };
+    // The repository's approved list is used here; give the normal report a skip from it.
+    const [entry] = await loadApprovedSkips();
+    const real = synthetic([
+      kase("aa-01", "a.spec.ts", 3),
+      kase("bb-02", "a.spec.ts", 9),
+      kase("cc-03", entry.file, 5, "skipped", entry.reason),
+    ]);
+    const ok = await run(real);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stderr, "");
+    assert.deepEqual(JSON.parse(await readFile(output, "utf8")).check, { ok: true, problems: [] });
+
+    const duplicate = normal();
+    duplicate.suites[0].specs = [kase("aa-01", "a.spec.ts", 3), kase("aa-01", "a.spec.ts", 9)];
+    const unexpected = synthetic([
+      kase("aa-01", "a.spec.ts", 3),
+      kase("bb-02", "a.spec.ts", 9, "skipped", "PRIVATE unapproved reason"),
+    ]);
+    for (const [report, cause] of [
+      [undefined, /missing-report: .*\(missing-or-invalid-report\)/],
+      ["{truncated", /missing-report: .*\(missing-or-invalid-report\)/],
+      [{ suites: "none" }, /missing-report: .*\(invalid-report\)/],
+      [synthetic([]), /empty-suite: /],
+      [synthetic([kase("aa-01", entry.file, 3, "skipped", entry.reason)]), /all-skipped: /],
+      [duplicate, /duplicate-test-id: .*id aa-01\|/],
+      [unexpected, /unapproved-skip: .*a\.spec\.ts:9/],
+    ]) {
+      const out = await run(report);
+      assert.equal(out.status, 1, String(cause));
+      assert.match(out.stderr, cause);
+      assert.match(out.stderr, /^::error::e2e-diagnostics: /);
+      assert.equal(JSON.parse(await readFile(output, "utf8")).check.ok, false);
+    }
+
+    // With a plan: the slot's ids must match, and --plan needs --shard.
+    const plan = join(dir, "plan.json");
+    await writeFile(plan, JSON.stringify(planFor(NORMAL_IDS)));
+    assert.equal((await run(real, ["--plan", plan, "--shard", "1"])).status, 0);
+    await writeFile(plan, JSON.stringify(planFor(["aa-01|", "bb-02|", "cc-03|", "ee-05|"])));
+    const short = await run(real, ["--plan", plan, "--shard", "1", "--summary", "studio-e2e 1/2"]);
+    assert.equal(short.status, 1);
+    assert.match(short.stderr, /planned-not-executed: .*id ee-05\|/);
+    assert.match((await run(real, ["--plan", join(dir, "none.json"), "--shard", "1"])).stderr, /plan-missing: /);
+    assert.notEqual((await run(real, ["--plan", plan])).status, 0);
+    assert.notEqual((await run(real, ["--unknown", "x"])).status, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the approved skip list is explicit and every entry is a real test.skip() reason in that spec", async () => {
+  const list = await loadApprovedSkips();
+  assert.ok(list.length > 0);
+  assert.equal(new Set(list.map((e) => `${e.file}\n${e.reason}`)).size, list.length);
+  for (const { file, reason } of list) {
+    const source = readFileSync(new URL(`../tests/e2e/${file}`, import.meta.url), "utf8");
+    assert.ok(
+      source.split("\n").some((line) => line.includes("test.skip(") && line.includes(`'${reason}'`)),
+      `${file}: ${reason}`,
+    );
+  }
+  const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
+  try {
+    const path = join(dir, "skips.json");
+    for (const bad of [{}, { approved: [{ file: "a.spec.ts" }] }, { approved: [{ file: "../x", reason: "r" }] }]) {
+      await writeFile(path, JSON.stringify(bad));
+      await assert.rejects(loadApprovedSkips(path));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -129,6 +129,12 @@ node --test scripts/e2e-diagnostics.test.mjs
 node --import tsx --test scripts/security-smoke.test.mjs
 ```
 
+`scripts/ci/draw-specs.sh` selects the specs this workflow runs. CI's
+`workflow-lint` job runs it on every pull request, so a new spec that opens
+`/draw` without being selected fails there even when this workflow's paths do
+not trigger. The diagnostics step fails on a missing, empty or all-skipped
+report, a duplicate test id or an unapproved skip (see [ci.md](ci.md)).
+
 The runner builds the client and initializes disposable local state. No
 production access, provider calls or private design assets are involved. These
 are emulated Chromium checks, not physical-device, Safari, palm classification

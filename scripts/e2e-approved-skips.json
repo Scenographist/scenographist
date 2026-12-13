@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "note": "Skips the browser suites may report in CI: a spec file and the exact reason its test.skip() gives. Each is an opt-in harness that needs an environment variable CI does not set. Any other skip fails scripts/e2e-diagnostics.mjs.",
+  "approved": [
+    { "file": "device-packet.spec.ts", "reason": "Packet validation: set DEVICE_PACKET=1" },
+    { "file": "large-scene-recovery.spec.ts", "reason": "Comparison run: set ROUTE_MEASUREMENTS=1" },
+    { "file": "route-measurements.spec.ts", "reason": "Observation harness: set ROUTE_MEASUREMENTS=1" },
+    { "file": "studio.spec.ts", "reason": "Set PROVIDER_GLB_PATH to the documented Meshy original output" },
+    { "file": "studio.spec.ts", "reason": "Set LIZARD_GLB_PATH to the documented unrigged ZIP member" },
+    { "file": "study-dry-run.spec.ts", "reason": "opt-in: STUDY_DRY_RUN=1" },
+    { "file": "world-benchmark.spec.ts", "reason": "Hardware observations require explicit benchmark opt-in" }
+  ]
+}
