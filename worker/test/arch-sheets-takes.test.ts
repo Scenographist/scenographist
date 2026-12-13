@@ -13,6 +13,15 @@
  *  - bim/scene.ifc: a wall hosting an opening is a bounding-box proxy with no
  *    host → void → opening relationship (IFC4). That loss is asserted here, so
  *    a change to it is seen.
+ *
+ * B110 (#492) and B111 (#493) add comparisons that do not use the writers: the
+ * plan's walls and openings are measured from the stored PDF's vectors at the
+ * sheet's scale and compared with the take's scene (`pdf-vectors.ts`,
+ * `arch-sheet-oracle.ts`), separately from the label; and every one of the
+ * schedule's 17 columns is compared for every row, with missing, extra and
+ * repeated rows refused. Altered copies of the stored sheets (a stale plan under
+ * the other take's label, moved vertices, changed cells and rows) must each
+ * fail for a named reason.
  * Synthetic fixture only: no real venue, receiver or reviewer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +32,8 @@ import { handleQueueBatch, type QueueBody } from "../queue";
 import type { PackageReadiness } from "../services/export/readiness";
 import { parseCsv } from "../services/export/csv";
 import { pdfText } from "./pdf-text";
+import { moveVertices, relabel } from "./pdf-vectors";
+import { SCHEDULE_COLUMNS, editSchedule, expectedScheduleRows, measurePlan, planGeometryProblems, planLabelProblems, scheduleProblems, type Problem } from "./arch-sheet-oracle";
 import { experienceOf, experienceOp, reorderExperienceStops, savedExperienceSchema, type SavedExperiencePlan } from "../../shared/lens/experience/saved";
 import { ROUTE_HEADER } from "../../shared/lens/experience/packs";
 import { OPENING_HEADER, openingScheduleCsv } from "../../shared/lens/arch/openings";
@@ -129,24 +140,33 @@ function changed(a: Row[], b: Row[], key: string) {
 }
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 
+/** Freeze take A and export it; make the edits; freeze and export take B; export A again. All files are read back from storage. */
+async function takesAB() {
+  const a = await freeze("A");
+  const sceneA = scene;
+  const first = await exportBim(a.id);
+
+  // A wall moves 0.5 m (to x 3) with its openings, a door widens 1.0 → 1.2 m, two stops swap.
+  const moved = (id: string) => ({ ...scene.objects.find((o) => o.id === id)!.position, x: 3 });
+  const door = scene.objects.find((o) => o.id === "door-ab")!;
+  await setOps([
+    ...["wall-bc", "door-bc", "win-bc"].map((id) => ({ type: "move", id, position: moved(id) })),
+    { type: "resize", id: "door-ab", size: { ...door.size, depth: 1.2 } },
+    experienceOp(reorderExperienceStops(experienceOf(scene)!, "route-0", ["stop-experience", "stop-arrival", "stop-dwell"])),
+  ]);
+  const b = await freeze("B");
+  const sceneB = scene;
+  const second = await exportBim(b.id);
+  const again = await exportBim(a.id);
+
+  const sourceA = `take ${a.number} "A", scene revision ${a.revision}`, sourceB = `take ${b.number} "B", scene revision ${b.revision}`;
+  return { a, b, first, second, again, sceneA, sceneB, sourceA, sourceB };
+}
+const kinds = (problems: Problem[]) => [...new Set(problems.map((p) => p.kind))].sort();
+
 describe("architectural sheets from one take, across takes A and B (#140 H3)", () => {
   it("states each take's openings, plan and route, and keeps A's values after B", async () => {
-    const a = await freeze("A");
-    const first = await exportBim(a.id);
-
-    // A wall moves 0.5 m (to x 3) with its openings, a door widens 1.0 → 1.2 m, two stops swap.
-    const moved = (id: string) => ({ ...scene.objects.find((o) => o.id === id)!.position, x: 3 });
-    const door = scene.objects.find((o) => o.id === "door-ab")!;
-    await setOps([
-      ...["wall-bc", "door-bc", "win-bc"].map((id) => ({ type: "move", id, position: moved(id) })),
-      { type: "resize", id: "door-ab", size: { ...door.size, depth: 1.2 } },
-      experienceOp(reorderExperienceStops(experienceOf(scene)!, "route-0", ["stop-experience", "stop-arrival", "stop-dwell"])),
-    ]);
-    const b = await freeze("B");
-    const second = await exportBim(b.id);
-    const again = await exportBim(a.id);
-
-    const sourceA = `take ${a.number} "A", scene revision ${a.revision}`, sourceB = `take ${b.number} "B", scene revision ${b.revision}`;
+    const { a, b, first, second, again, sourceA, sourceB } = await takesAB();
     const oa = rows(first.files.openings, OPENING_HEADER), ob = rows(second.files.openings, OPENING_HEADER);
     // One row per opening, its host wall by ID, dimensions in metres, and its source.
     expect(oa.map((r) => [r["Opening ID"], r.Type, r["Host wall ID"], r["Width (m)"], r["Height (m)"], r["Bottom (m)"], r["Head (m)"], r.Hinge, r.Swing, r["X (m)"], r.Fit, r.Provenance])).toEqual([
@@ -190,6 +210,150 @@ describe("architectural sheets from one take, across takes A and B (#140 H3)", (
     expect(ifc).toContain("FILE_SCHEMA(('IFC4'))");
     expect(ifc).not.toMatch(/IFCRELVOIDSELEMENT|IFCOPENINGELEMENT/);
     expect(ifc).toContain("Partition A/B: bounding-box proxy; opening cuts and host relationships are unsupported.");
+  });
+
+  it("measures each stored plan's walls and openings at 1:50 against its take's scene, apart from the label (B110)", async () => {
+    const { first, second, again, sceneA, sceneB, sourceA, sourceB } = await takesAB();
+    const ma = await measurePlan(first.files.plan), mb = await measurePlan(second.files.plan), mAgain = await measurePlan(again.files.plan);
+
+    // Each stored sheet draws its own take: A, B, and A again after B.
+    expect(planGeometryProblems(ma, sceneA.objects)).toEqual([]);
+    expect(planGeometryProblems(mb, sceneB.objects)).toEqual([]);
+    expect(planGeometryProblems(mAgain, sceneA.objects)).toEqual([]);
+    // The measured values themselves, in metres at the sheet's stated scale; the scale bar agrees with it.
+    const measured = (m: typeof ma) => ({
+      scale: m.statedScale, bar: Number(m.barScale.toFixed(6)), walls: m.walls.length, openings: m.openings.length,
+      spacing: Number((m.walls[1].cx - m.walls[0].cx).toFixed(4)), door: Number(m.openings[0].long.toFixed(4)),
+    });
+    expect(measured(ma)).toEqual({ scale: 50, bar: 50, walls: 2, openings: 3, spacing: 8.5, door: 1 });
+    expect(measured(mb)).toEqual({ scale: 50, bar: 50, walls: 2, openings: 3, spacing: 8, door: 1.2 });
+    expect(measured(mAgain)).toEqual(measured(ma));
+    // The label is its own check, on the sheet's text.
+    expect(planLabelProblems(ma.texts, sourceA)).toEqual([]);
+    expect(planLabelProblems(mb.texts, sourceB)).toEqual([]);
+    expect(planLabelProblems(mAgain.texts, sourceA)).toEqual([]);
+    // Each stored sheet is refused for the other take, on both checks.
+    expect(kinds(planGeometryProblems(ma, sceneB.objects))).toEqual(["door width", "opening position", "wall spacing"]);
+    expect(kinds(planGeometryProblems(mb, sceneA.objects))).toEqual(["door width", "opening position", "wall spacing"]);
+    expect(kinds(planLabelProblems(ma.texts, sourceB))).toEqual(["source label"]);
+
+    // Stale plan: take A's stored linework under take B's label. Its text is take B's text exactly,
+    // so the text assertions above cannot tell it from B's sheet.
+    const stale = await relabel(first.files.plan, sourceA, sourceB);
+    const staleText = (await pdfText(stale)).text;
+    expect(staleText).toBe((await pdfText(second.files.plan)).text);
+    expect(staleText).toContain(`Units: metres · Source: ${sourceB}`);
+    expect(staleText.match(/^12\.0 m$/gm)).toHaveLength(2);
+    const ms = await measurePlan(stale);
+    expect(planLabelProblems(ms.texts, sourceB)).toEqual([]);
+    const staleProblems = planGeometryProblems(ms, sceneB.objects);
+    expect(kinds(staleProblems)).toEqual(["door width", "opening position", "wall spacing"]);
+    expect(staleProblems.filter((p) => p.kind === "wall spacing").map((p) => p.message)).toEqual(["wall-bc is drawn 8.50 m from wall-ab, the scene has 8.00 m"]);
+    expect(staleProblems.filter((p) => p.kind === "door width").map((p) => p.message)).toEqual(["door-ab is drawn 1.00 m wide, the scene has 1.20 m"]);
+
+    // Right geometry, wrong label: take B's stored linework under take A's label fails the label check only.
+    const mislabelled = await measurePlan(await relabel(second.files.plan, sourceB, sourceA));
+    expect(planGeometryProblems(mislabelled, sceneB.objects)).toEqual([]);
+    expect(planLabelProblems(mislabelled.texts, sourceB)).toEqual([
+      { kind: "source label", message: `the sheet says "Units: metres · Source: ${sourceA}", expected "Units: metres · Source: ${sourceB}"` },
+    ]);
+
+    // Moved vertices in take B's stored sheet, down to 2 mm in the building (0.04 mm on paper).
+    const pointsPerMetre = (1000 / mb.statedScale) * (72 / 25.4);
+    const near = (v: number, w: number) => Math.abs(v - w) < 1e-6;
+    const wall = mb.walls[1].pt, doorAb = mb.openings[0].pt;
+    const wallShifts = [-0.5, -0.25, -0.05, -0.002, 0.002, 0.05, 0.25, 0.5], doorDeltas = [-0.2, -0.05, -0.002, 0.002, 0.05, 0.2];
+    let wallRefused = 0, doorRefused = 0;
+    for (const d of wallShifts) {
+      // The partition and the openings in it (same edges) move d metres across the sheet.
+      const m = await measurePlan(await moveVertices(second.files.plan, (p) => (near(p.x, wall.minX) || near(p.x, wall.maxX) ? { x: p.x + d * pointsPerMetre, y: p.y } : null)));
+      const found = planGeometryProblems(m, sceneB.objects);
+      expect(kinds(found), `wall moved ${d} m`).toEqual(["opening position", "wall spacing"]);
+      expect(planLabelProblems(m.texts, sourceB)).toEqual([]);
+      wallRefused += found.some((p) => p.kind === "wall spacing") ? 1 : 0;
+    }
+    for (const d of doorDeltas) {
+      // One end of door A/B moves d metres along its wall: the door is d wider (or narrower).
+      const m = await measurePlan(await moveVertices(second.files.plan, (p) => (p.x > doorAb.minX - 1e-6 && p.x < doorAb.maxX + 1e-6 && near(p.y, doorAb.maxY) ? { x: p.x, y: p.y + d * pointsPerMetre } : null)));
+      const found = planGeometryProblems(m, sceneB.objects);
+      expect(kinds(found), `door end moved ${d} m`).toEqual(["door width", "opening position"]);
+      expect(Number(m.openings[0].long.toFixed(4))).toBe(Number((1.2 + d).toFixed(4)));
+      doorRefused += found.some((p) => p.kind === "door width") ? 1 : 0;
+    }
+    expect({ wallRefused, doorRefused }).toEqual({ wallRefused: wallShifts.length, doorRefused: doorDeltas.length });
+  });
+
+  it("compares all 17 schedule columns for every row and refuses missing, extra and repeated rows (B111)", async () => {
+    const { first, second, again, sceneA, sceneB, sourceA, sourceB } = await takesAB();
+    expect([...SCHEDULE_COLUMNS]).toEqual(OPENING_HEADER);
+    expect(SCHEDULE_COLUMNS).toHaveLength(17);
+    const expectedA = expectedScheduleRows(sceneA.objects, sourceA), expectedB = expectedScheduleRows(sceneB.objects, sourceB);
+    expect(expectedB.map((r) => r["Opening ID"])).toEqual(["door-ab", "door-bc", "win-bc"]);
+
+    // Baselines: each stored schedule against its own take, and A again after B.
+    expect(scheduleProblems(text(first.files.openings), expectedA)).toEqual([]);
+    expect(scheduleProblems(text(second.files.openings), expectedB)).toEqual([]);
+    expect(scheduleProblems(text(again.files.openings), expectedA)).toEqual([]);
+    // Take A's stored schedule is not take B's: the three edited cells and every row's Source.
+    expect(scheduleProblems(text(first.files.openings), expectedB).map((p) => p.message.split(":")[0])).toEqual([
+      "door-ab · Width (m)", "door-ab · Source", "door-bc · X (m)", "door-bc · Source", "win-bc · X (m)", "win-bc · Source",
+    ]);
+
+    const stored = text(second.files.openings);
+    const check = (csvText: string) => scheduleProblems(csvText, expectedB);
+    // Re-serialising the stored schedule unchanged still passes: a failure below is the edit, not the rewrite.
+    expect(check(editSchedule(stored, (r) => r))).toEqual([]);
+    const col = (name: (typeof SCHEDULE_COLUMNS)[number]) => SCHEDULE_COLUMNS.indexOf(name);
+    const setCell = (id: string, column: (typeof SCHEDULE_COLUMNS)[number], from: string, to: string) =>
+      editSchedule(stored, (records) => {
+        const row = records.find((r) => r[0] === id)!;
+        expect(row[col(column)]).toBe(from);
+        row[col(column)] = to;
+        return records;
+      });
+    let refused = 0;
+    const refuse = (csvText: string, want: string[], label: string) => {
+      const found = check(csvText);
+      expect(kinds(found), label).toEqual(want);
+      refused += found.length ? 1 : 0;
+      return found;
+    };
+
+    // The three altered copies named by the audit.
+    expect(refuse(setCell("door-bc", "X (m)", "3", "3.25"), ["cell"], "X 3.25").map((p) => p.message)).toEqual(['door-bc · X (m): the schedule says "3.25", the scene gives "3"']);
+    expect(refuse(setCell("door-ab", "Width (m)", "1.2", "1.4"), ["cell"], "door 1.4 m").map((p) => p.message)).toEqual(['door-ab · Width (m): the schedule says "1.4", the scene gives "1.2"']);
+    expect(refuse(editSchedule(stored, (r) => [r[0], r[0], ...r.slice(1)]), ["repeated row"], "repeated door row").map((p) => p.message)).toEqual(["door-ab has more than one row (row 2)"]);
+    expect(refused).toBe(3);
+
+    // Every cell of every row, one at a time: 3 rows × 17 columns.
+    const changedValue = (v: string) => (v !== "" && !Number.isNaN(Number(v)) ? String(Number(v) + 0.25) : `${v}x`);
+    let cells = 0, keyCells = 0;
+    for (const row of expectedB)
+      for (const column of SCHEDULE_COLUMNS) {
+        const id = row["Opening ID"], to = changedValue(row[column]);
+        const found = refuse(setCell(id, column, row[column], to), column === "Opening ID" ? ["extra row", "missing row"] : ["cell"], `${id} ${column}`);
+        if (column === "Opening ID") keyCells++;
+        else {
+          expect(found.map((p) => p.message)).toEqual([`${id} · ${column}: the schedule says "${to}", the scene gives "${row[column]}"`]);
+          cells++;
+        }
+      }
+    expect({ cells, keyCells }).toEqual({ cells: 48, keyCells: 3 });
+
+    // Rows: each one repeated (next to itself, and at the end), removed, and copied under a new ID.
+    let repeated = 0, missing = 0, extra = 0;
+    for (let i = 0; i < expectedB.length; i++) {
+      const id = expectedB[i]["Opening ID"];
+      refuse(editSchedule(stored, (r) => [...r.slice(0, i + 1), r[i], ...r.slice(i + 1)]), ["repeated row"], `${id} repeated in place`);
+      refuse(editSchedule(stored, (r) => [...r, r[i]]), ["repeated row"], `${id} repeated at the end`);
+      repeated += 2;
+      expect(refuse(editSchedule(stored, (r) => r.filter((_, j) => j !== i)), ["missing row"], `${id} removed`).map((p) => p.message)).toEqual([`${id} has no row`]);
+      missing++;
+      refuse(editSchedule(stored, (r) => [...r, [`${id}-copy`, ...r[i].slice(1)]]), ["extra row"], `${id} copied as a new opening`);
+      extra++;
+    }
+    expect({ repeated, missing, extra }).toEqual({ repeated: 6, missing: 3, extra: 3 });
+    expect(refused).toBe(3 + 51 + 12);
   });
 
   it("marks a reconstructed opening as visual only, and a scene with no walls or openings gets no sheets", async () => {
