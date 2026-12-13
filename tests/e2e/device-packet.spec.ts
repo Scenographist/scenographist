@@ -140,7 +140,7 @@ for (const profile of PROFILES) {
 
     const record = {
       schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop validation (S11)',
-      build: { commit: manifest.commit, originKind: 'local-loopback', secureContext: environment.secureContext },
+      build: { commit: manifest.commit, ref: process.env.DEVICE_PACKET_REF ?? 'main', originKind: 'local-loopback', secureContext: environment.secureContext },
       fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
       device: { class: profile.class, physical: false, model: `${profile.name} (Chromium emulation in a cloud container)`, os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer, viewport: environment.viewport, devicePixelRatio: environment.devicePixelRatio },
       network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
@@ -170,6 +170,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   const seen: Record<string, string> = {};
   const name = (expected: string) => expected.split(',')[0];
   for (const a of ANNOUNCEMENTS as { id: string; route: keyof DeviceFixtureManifest['routes']; expected: string }[]) {
+    if (!/^(files-filter|apps-category|settings-section|field-chooser|field-object)-?/.test(a.id)) continue; // checked below, in their own state
     if (!page.url().endsWith(manifest.routes[a.route])) await page.goto(manifest.routes[a.route]);
     const n = name(a.expected);
     if (a.id.startsWith('files-filter-')) await expect(page.getByRole('tablist', { name: 'File type' }).getByRole('tab', { name: n, exact: true })).toBeVisible();
@@ -178,10 +179,52 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
     else if (a.id === 'field-chooser') {
       await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).click();
       await expect(page.getByRole('dialog', { name: n })).toBeVisible();
-    } else await expect(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    } else if (a.id.startsWith('field-object-')) await expect(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    else continue; // the rows below need their own state
     seen[a.id] = n;
   }
+
+  // Approved 10 December: Field actions, selection status, More and Measure dialogs (390-class phone).
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Choose an object' })).toBeHidden();
+  const nav = page.getByRole('navigation', { name: 'Field actions' });
+  await expect(nav.getByRole('button', { name: 'Select Q', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(nav.getByRole('button', { name: 'Comment ⇧J', exact: true })).toBeDisabled();
+  await expect(nav.getByRole('button', { name: 'More ⇧M', exact: true })).toBeVisible();
+  const region = page.getByRole('region', { name: 'Field selection' });
+  await expect(region).toHaveText('No object selected');
+  await expect(region).toHaveAttribute('aria-live', 'polite');
+  await nav.getByRole('button', { name: 'More ⇧M', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'More tools' })).toHaveAccessibleDescription(/Existing Studio tools use this scene and selection\./);
+  await page.keyboard.press('Escape');
+  await expect(nav.getByRole('button', { name: 'More ⇧M', exact: true })).toBeFocused();
+  await nav.getByRole('button', { name: 'Measure M', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Measure scene distance' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toBeFocused(); // focus returns to the opening action
+  for (const id of ['field-action-select', 'field-action-measure', 'field-action-comment', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
+
+  // Session 05's Studio rows, at desktop width (a phone shows the outliner behind its switch).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(manifest.routes.venue);
+  const stage = page.getByRole('tree').getByRole('button', { name: 'Stage', exact: true });
+  await stage.click();
+  await expect(stage).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('textbox', { name: 'position x', exact: true })).toBeVisible();
+  seen['studio-outliner-object'] = 'Stage'; seen['studio-inspector-position-x'] = 'position x';
   expect(Object.keys(seen)).toHaveLength(ANNOUNCEMENTS.length);
+
+  // Session 07's Journey rows (section 8) open the fixture's journey route on both layouts.
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(manifest.routes.journey);
+    await expect(page.getByTestId('journey-rail')).toBeVisible();
+    await expect.poll(() => page.locator('[data-journey-stop]').evaluateAll((n) => n.map((x) => x.getAttribute('data-journey-stop')))).toEqual(['stop-arrival', 'stop-immersive', 'stop-return']);
+    await expect(page.getByRole('button', { name: '3. Entry', exact: true })).toBeVisible();
+    // Per-stop move buttons exist only on wide layouts; a phone moves the selected stop with Earlier / Later.
+    await expect(page.getByRole('button', { name: width >= 1024 ? 'Move stop 3 earlier' : 'Move selected stop earlier', exact: true })).toHaveCount(1);
+  }
   await context.close();
 });
 
@@ -240,7 +283,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   const environment = copy2.results[2].environment as Record<string, unknown>;
   const record: Record<string, unknown> = {
     schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop rehearsal (S11)',
-    build: { commit: manifest.commit, originKind: 'local-loopback', secureContext: environment.secureContext },
+    build: { commit: manifest.commit, ref: process.env.DEVICE_PACKET_REF ?? 'main', originKind: 'local-loopback', secureContext: environment.secureContext },
     fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
     device: { class: 'desktop', physical: false, model: 'desktop-1440 (Chromium in a cloud container)', os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer },
     network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
@@ -258,7 +301,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   // operator resumes), and the rows themselves are refused, because this browser is headless SwiftShader.
   const relabelled = { ...record, device: { ...(record.device as object), physical: true, model: 'Pixel 9', os: 'Android', osVersion: '16', browser: 'Chrome', browserVersion: '150' }, build: { ...(record.build as object), originKind: 'local-adb' } };
   const physicalDraft = validate(relabelled, { draft: true });
-  for (const remaining of [/venue cold: 1 complete sample\(s\), 3 required/, /venue warm: 1 complete sample\(s\), 5 required/, /largeAsset cold: 0 complete/, /venue cold #1: no wire reading/, /backgrounding: record 60 s and 10 min/])
+  for (const remaining of [/venue cold: 1 complete sample\(s\), 3 required/, /venue warm: 1 complete sample\(s\), 5 required/, /largeAsset cold: 0 complete/, /venue cold #1: no wire reading/, /backgrounding: record one return after about 60 s and one after about 10 min/])
     expect(physicalDraft.warnings.some((w: string) => remaining.test(w)), `${remaining}\n${physicalDraft.warnings.join('\n')}`).toBe(true);
   const refused = physicalDraft.errors as string[];
   expect(refused.filter((e) => /software renderer|headless browser/.test(e)).length, refused.join('\n')).toBeGreaterThanOrEqual(3);

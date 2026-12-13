@@ -1,0 +1,246 @@
+/**
+ * Bounded execution of one assignment attempt (#388).
+ *
+ * Order matters: the recipe and every limit are checked before any byte is
+ * fetched or any directory created; inputs are length- and digest-checked
+ * before the recipe starts; only outputs named in the contract, inside the
+ * attempt's own directory, are uploaded; a lost lease or cancellation stops
+ * publication; one attempt yields at most one final result.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { AgentConfig } from './config';
+import type { Logger } from './log';
+import { ProtocolError, type Assignment, type ControlPlane, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
+import { AGENT_ROOT, RECIPES, resolveRecipe, type RecipeEntry } from './recipes';
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const NAME = /^[a-z][a-z0-9-]{0,40}$/;
+
+export class ExecutionError extends Error {
+  constructor(public readonly kind: 'refused' | 'input' | 'timeout' | 'scratch' | 'output' | 'recipe' | 'cancelled' | 'lease', message: string) { super(message); }
+}
+
+/** Everything that can be decided without touching disk or network. */
+export function preflight(a: Assignment, config: Pick<AgentConfig, 'limits'>, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {
+  let recipe: RecipeEntry;
+  try { recipe = resolveRecipe(a.recipe.id, a.recipe.version, registry); } catch (e) { throw new ExecutionError('refused', (e as Error).message); }
+  if (!ID.test(a.jobId) || !ID.test(a.attemptId)) throw new ExecutionError('refused', 'Job and attempt ids must be short identifiers');
+  const l = a.limits, max = config.limits;
+  for (const key of ['wallClockMs', 'scratchBytes', 'inputBytes'] as const) {
+    if (!Number.isInteger(l[key]) || l[key] <= 0) throw new ExecutionError('refused', `limits.${key} must be a positive integer`);
+    if (l[key] > max[key]) throw new ExecutionError('refused', `limits.${key} ${l[key]} exceeds this node's ${max[key]}`);
+  }
+  const names = a.inputs.map(i => i.name).sort().join(','), wanted = [...recipe.inputs].sort().join(',');
+  if (names !== wanted) throw new ExecutionError('refused', `Inputs must be exactly [${wanted}], got [${names}]`);
+  for (const i of a.inputs) {
+    if (!Number.isSafeInteger(i.bytes) || i.bytes < 0) throw new ExecutionError('refused', `Input ${i.name} has an invalid length`);
+    if (!/^[0-9a-f]{64}$/.test(i.sha256)) throw new ExecutionError('refused', `Input ${i.name} has no sha256 digest`);
+    // Credentials travel only in the bearer header: a URL carrying a query or userinfo could hold a secret.
+    const url = new URL(i.url, 'https://service.invalid');
+    if (url.search || url.username || url.password || url.hash) throw new ExecutionError('refused', `Input ${i.name} URL must not carry a query, fragment or credentials`);
+  }
+  const total = a.inputs.reduce((n, i) => n + i.bytes, 0);
+  if (total > l.inputBytes) throw new ExecutionError('refused', `Inputs total ${total} bytes, over the ${l.inputBytes}-byte input limit`);
+  if (!a.outputs.length) throw new ExecutionError('refused', 'The contract names no outputs');
+  for (const o of a.outputs) {
+    if (!NAME.test(o.name) || !recipe.outputs.includes(o.name)) throw new ExecutionError('refused', `Output ${o.name} is not one this recipe writes`);
+    if (!Number.isSafeInteger(o.maxBytes) || o.maxBytes <= 0) throw new ExecutionError('refused', `Output ${o.name} needs a positive byte limit`);
+  }
+  const outputs = a.outputs.reduce((n, o) => n + o.maxBytes, 0);
+  if (total + outputs > l.scratchBytes) throw new ExecutionError('refused', `Inputs plus output limits (${total + outputs} bytes) exceed the ${l.scratchBytes}-byte scratch budget`);
+  return recipe;
+}
+
+export const attemptDir = (scratchRoot: string, a: Pick<Assignment, 'jobId' | 'attemptId'>) => path.join(scratchRoot, a.jobId, a.attemptId);
+
+/** A contract output must be a regular file directly inside out/, not a link or a path elsewhere. */
+export async function confinedOutput(dir: string, name: string): Promise<string> {
+  if (!NAME.test(name)) throw new ExecutionError('output', `Invalid output name ${name}`);
+  const out = path.join(dir, 'out'), file = path.join(out, name);
+  const stat = await lstat(file).catch(() => null);
+  if (!stat) throw new ExecutionError('output', `Recipe did not write ${name}`);
+  if (!stat.isFile()) throw new ExecutionError('output', `${name} is not a regular file`);
+  const [real, root] = await Promise.all([realpath(file), realpath(out)]);
+  if (path.dirname(real) !== root) throw new ExecutionError('output', `${name} resolves outside the attempt directory`);
+  return real;
+}
+
+export async function directoryBytes(dir: string): Promise<number> {
+  let total = 0;
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) total += await directoryBytes(full);
+    else total += (await lstat(full).catch(() => ({ size: 0 }))).size;
+  }
+  return total;
+}
+
+export interface RunOptions {
+  control: ControlPlane;
+  identity: () => NodeIdentity;
+  config: AgentConfig;
+  log: Logger;
+  signal: AbortSignal;
+  registry?: readonly RecipeEntry[];
+  /** Continue the attempt's progress sequence after a restart. */
+  startSequence?: number;
+  onCheckpoint?: (state: { jobId: string; attemptId: string; sequence: number; phase: ProgressEvent['checkpoint'] }) => Promise<void>;
+  /** Called with the final result before it is sent, so a restart can resend the same completion. */
+  onFinal?: (result: FinalResult) => Promise<void>;
+  /** Delay between retries of a transient failure (tests shorten it). */
+  retryMs?: number;
+  /** Lease renewal cadence; defaults to a third of the remaining lease. */
+  renewEveryMs?: number;
+  pollMs?: number;
+}
+
+/** Runs one attempt to a single final result. Returns it, or null when publication was stopped (lease lost / not current). */
+export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalResult | null> {
+  let recipe: RecipeEntry;
+  try { recipe = preflight(a, o.config, o.registry); }
+  catch (e) {
+    // Refused before any download or scratch: report it now so the scheduler need not wait for the lease to expire.
+    const reason = e instanceof ExecutionError ? `${e.kind}: ${e.message}` : `preflight: ${(e as Error).message}`;
+    o.log('warn', 'assignment refused', { jobId: a.jobId, attemptId: a.attemptId, reason });
+    const refused: FinalResult = { jobId: a.jobId, attemptId: a.attemptId, status: 'failed', outputs: [], reason };
+    await o.onFinal?.(refused);
+    return sendFinal(refused, o);
+  }
+  const dir = attemptDir(o.config.scratchRoot, a);
+  let sequence = o.startSequence ?? 0, child: ChildProcess | null = null, stopReason: ExecutionError | null = null, publishable = true;
+  const abort = new AbortController();
+  const stop = (reason: ExecutionError) => { if (!stopReason) stopReason = reason; abort.abort(); if (child?.pid) try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } };
+  const onCancel = () => stop(new ExecutionError('cancelled', 'Cancelled'));
+  if (o.signal.aborted) onCancel(); else o.signal.addEventListener('abort', onCancel, { once: true });
+  const progress = async (checkpoint: ProgressEvent['checkpoint'], detail?: string) => {
+    sequence += 1;
+    await o.onCheckpoint?.({ jobId: a.jobId, attemptId: a.attemptId, sequence, phase: checkpoint });
+    try { await o.control.progress(o.identity(), { jobId: a.jobId, attemptId: a.attemptId, sequence, checkpoint, ...(detail ? { detail } : {}) }); }
+    catch (e) { if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost' || e.code === 'revoked')) { publishable = false; stop(new ExecutionError('lease', e.message)); } }
+  };
+  // Lease renewal runs for the whole attempt, including input transfer.
+  const lease = Date.parse(a.leaseExpiresAt) - Date.now();
+  const renewer = setInterval(async () => {
+    try { await o.control.renew(o.identity(), a.jobId, a.attemptId); }
+    catch (e) {
+      if (e instanceof ProtocolError && e.code === 'transient') return;
+      publishable = false; stop(new ExecutionError('lease', `Lease lost: ${(e as Error).message}`));
+    }
+  }, o.renewEveryMs ?? Math.max(250, Math.floor(lease / 3)));
+  let result: FinalResult;
+  try {
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(path.join(dir, 'in'), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(dir, 'out'), { recursive: true, mode: 0o700 });
+    await progress('accepted');
+    for (const input of a.inputs) await retryTransient(() => fetchInput(a, input, dir, o, abort.signal, () => stopReason), o, `download ${input.name}`);
+    if (stopReason) throw stopReason;
+    await progress('inputs-verified');
+    await writeFile(path.join(dir, 'job.json'), JSON.stringify({ recipe: a.recipe, params: a.params, inputs: a.inputs.map(i => ({ name: i.name, path: `in/${i.name}` })), outputs: a.outputs.map(x => ({ name: x.name, path: `out/${x.name}` })) }), { mode: 0o600 });
+    await progress('running');
+    await new Promise<void>((resolve, reject) => {
+      // Fixed entry point from the registry; the assignment cannot change the program, interpreter or environment.
+      child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(AGENT_ROOT, recipe.entry), dir], {
+        cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir },
+      });
+      const timer = setTimeout(() => stop(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`)), a.limits.wallClockMs);
+      const budget = setInterval(async () => {
+        const used = await directoryBytes(dir);
+        if (used > a.limits.scratchBytes) stop(new ExecutionError('scratch', `Scratch use ${used} bytes exceeds ${a.limits.scratchBytes}`));
+      }, o.pollMs ?? 50);
+      let stderr = '';
+      child.stderr!.on('data', d => { stderr = (stderr + d).slice(-2000); });
+      child.stdout!.on('data', d => { for (const line of String(d).split('\n')) if (line.startsWith('checkpoint ')) o.log('info', 'recipe checkpoint', { jobId: a.jobId, attemptId: a.attemptId, at: line.slice(11, 60) }); });
+      child.on('error', e => { clearTimeout(timer); clearInterval(budget); reject(new ExecutionError('recipe', e.message)); });
+      child.on('exit', code => {
+        clearTimeout(timer); clearInterval(budget);
+        if (stopReason) reject(stopReason);
+        else if (code !== 0) reject(new ExecutionError('recipe', `Recipe exited with ${code}: ${stderr.trim().slice(-300)}`));
+        else resolve();
+      });
+    });
+    const outputs: FinalResult['outputs'] = [];
+    for (const slot of a.outputs) {
+      const file = await confinedOutput(dir, slot.name), bytes = await readFile(file);
+      if (bytes.length > slot.maxBytes) throw new ExecutionError('output', `${slot.name} is ${bytes.length} bytes, over its ${slot.maxBytes}-byte limit`);
+      outputs.push({ name: slot.name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+    }
+    await progress('outputs-written');
+    if (stopReason) throw stopReason;
+    // Only contract-named outputs leave the node; anything else the recipe wrote stays in scratch and is deleted.
+    for (const slot of a.outputs) {
+      if (stopReason) throw stopReason;
+      const body = await readFile(path.join(dir, 'out', slot.name));
+      await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`);
+    }
+    await progress('uploaded');
+    if (stopReason) throw stopReason;
+    result = { jobId: a.jobId, attemptId: a.attemptId, status: 'succeeded', outputs };
+  } catch (e) {
+    const error = stopReason ?? (e instanceof ExecutionError ? e : new ExecutionError('recipe', (e as Error).message));
+    if (error.kind === 'lease') publishable = false;
+    result = { jobId: a.jobId, attemptId: a.attemptId, status: error.kind === 'cancelled' ? 'cancelled' : 'failed', outputs: [], reason: `${error.kind}: ${error.message}` };
+    o.log('warn', 'attempt stopped', { jobId: a.jobId, attemptId: a.attemptId, reason: result.reason });
+  } finally {
+    clearInterval(renewer);
+    o.signal.removeEventListener('abort', onCancel);
+    if (child && (child as ChildProcess).exitCode === null && (child as ChildProcess).pid) try { process.kill(-(child as ChildProcess).pid!, 'SIGKILL'); } catch { /* gone */ }
+    await rm(dir, { recursive: true, force: true });
+  }
+  if (!publishable) return null;
+  await o.onFinal?.(result);
+  return sendFinal(result, o);
+}
+
+/**
+ * Sends one final result. A transient failure, including a reply lost after
+ * the control plane accepted it, is retried with the same body: the same
+ * completion operation, never a second final. Null when it is no longer ours.
+ */
+export async function sendFinal(result: FinalResult, o: Pick<RunOptions, 'control' | 'identity' | 'log' | 'retryMs'>): Promise<FinalResult | null> {
+  try { await retryTransient(() => o.control.complete(o.identity(), result), o, 'complete'); }
+  catch (e) { if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost')) return null; throw e; }
+  return result;
+}
+
+const TRANSIENT_TRIES = 4;
+/** Retries only ProtocolError 'transient' (disconnects, 5xx, 429), with doubling delay; anything else is final. */
+export async function retryTransient<T>(op: () => Promise<T>, o: Pick<RunOptions, 'log' | 'retryMs'>, what: string): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await op(); }
+    catch (e) {
+      if (!(e instanceof ProtocolError && e.code === 'transient') || attempt >= TRANSIENT_TRIES) throw e;
+      o.log('warn', 'transient failure, retrying', { what, attempt, error: e.message });
+      await new Promise(r => setTimeout(r, (o.retryMs ?? 250) * 2 ** (attempt - 1)));
+    }
+  }
+}
+
+async function fetchInput(a: Assignment, ref: Assignment['inputs'][number], dir: string, o: RunOptions, signal: AbortSignal, stopped: () => ExecutionError | null) {
+  const target = path.join(dir, 'in', ref.name), hash = createHash('sha256'), file = createWriteStream(target, { mode: 0o600 });
+  let received = 0;
+  try {
+    for await (const chunk of await o.control.download(o.identity(), ref, signal)) {
+      if (stopped()) throw stopped();
+      received += chunk.length;
+      if (received > ref.bytes) throw new ExecutionError('input', `Input ${ref.name} is longer than its declared ${ref.bytes} bytes`);
+      hash.update(chunk);
+      if (!file.write(chunk)) await new Promise<void>(r => file.once('drain', () => r()));
+    }
+  } catch (e) {
+    if (stopped()) throw stopped();
+    if ((e as Error).name === 'AbortError') throw new ExecutionError('cancelled', 'Cancelled during input transfer');
+    // A transient break restarts this input from byte 0 with a fresh file and digest (see retryTransient).
+    if (e instanceof ProtocolError && e.code === 'transient') throw e;
+    throw e instanceof ExecutionError ? e : new ExecutionError('input', `Input ${ref.name}: ${(e as Error).message}`);
+  } finally {
+    await new Promise<void>(r => file.end(() => r()));
+  }
+  if (received !== ref.bytes) throw new ExecutionError('input', `Input ${ref.name} is ${received} bytes, declared ${ref.bytes}`);
+  if (hash.digest('hex') !== ref.sha256) throw new ExecutionError('input', `Input ${ref.name} does not match its sha256 digest`);
+  void a;
+}

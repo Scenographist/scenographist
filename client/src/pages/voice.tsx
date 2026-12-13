@@ -44,6 +44,9 @@ export default function VoicePage() {
   const textRef = useRef<HTMLTextAreaElement>(null);
   // Why speech isn't available, shown inline with the typed path (#155).
   const [micProblem, setMicProblem] = useState<string | null>(null);
+  // Set once a recording ends normally, so the status says where the words went.
+  const [stopped, setStopped] = useState(false);
+  const sending = useRef(false);
   const offerTyping = (message: string) => {
     acceptingSpeech.current = false;
     setMicProblem(message);
@@ -100,12 +103,15 @@ export default function VoicePage() {
   });
 
   const handleSend = () => {
-    if (!transcript.trim()) return;
+    // Busy Send stays focusable (aria-disabled): a second press is ignored here.
+    // isPending reaches the next render a tick late; the ref closes that window.
+    if (!transcript.trim() || createProjectMutation.isPending || sending.current) return;
+    sending.current = true;
     if (isRecording) {
       recognitionRef.current?.stop();
       setIsRecording(false);
     }
-    createProjectMutation.mutate();
+    createProjectMutation.mutate(undefined, { onSettled: () => { sending.current = false; } });
   };
 
   useEffect(() => {
@@ -150,6 +156,7 @@ export default function VoicePage() {
         // Clean up: set final transcript without trailing interim text
         setTranscript(finalTranscriptRef.current.trim());
         setIsRecording(false);
+        setStopped(true);
       };
     }
 
@@ -170,10 +177,12 @@ export default function VoicePage() {
     if (isRecording) {
       recognitionRef.current.stop();
       setIsRecording(false);
+      setStopped(true);
     } else {
       setTranscript("");
       finalTranscriptRef.current = "";
       setMicProblem(null);
+      setStopped(false);
       acceptingSpeech.current = true;
       try {
         recognitionRef.current.start();
@@ -191,7 +200,7 @@ export default function VoicePage() {
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center p-4">
         <div className="text-center space-y-4 max-w-md my-auto shrink-0">
           <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto">
-            <AudioLines className="h-8 w-8 text-primary" />
+            <AudioLines aria-hidden="true" className="h-8 w-8 text-primary" />
           </div>
           <h1 className="text-2xl font-semibold">Voice Input</h1>
           <p className="text-muted-foreground italic">
@@ -207,7 +216,7 @@ export default function VoicePage() {
           )}
 
           {isRecording && (
-            <div className="flex items-center justify-center gap-2 text-primary animate-pulse">
+            <div aria-hidden="true" className="flex items-center justify-center gap-2 text-primary animate-pulse">
               <div className="w-2 h-2 rounded-full bg-destructive animate-pulse" />
               <span className="text-sm font-medium">Recording...</span>
             </div>
@@ -217,11 +226,19 @@ export default function VoicePage() {
 
       <div className="shrink-0 p-4 border-t bg-background">
         <div className="max-w-3xl mx-auto space-y-3">
-          {micProblem && (
-            <p role="status" className="text-sm text-center text-muted-foreground" data-testid="voice-mic-problem">
-              {micProblem}
-            </p>
-          )}
+          {/* Voice help (#362): typed versus spoken input, an example, prerequisites. */}
+          <div id="voice-help" className="text-xs text-muted-foreground space-y-1" data-testid="voice-help">
+            <p>Type your brief, or choose Start voice input to dictate it: spoken words appear in the brief for you to edit, and nothing is sent until you choose Send.</p>
+            <p>Example: “A raked thrust stage with a central stair and warm side light.”</p>
+            <p>Dictation needs a browser with speech input and permission to use your microphone; typing always works.</p>
+          </div>
+          {/* One status region, always mounted, so a problem, starting and
+              stopping are each announced (#155, #358). */}
+          <div role="status" className="text-sm text-center text-muted-foreground" data-testid="voice-status">
+            {micProblem ? <p data-testid="voice-mic-problem">{micProblem}</p>
+              : isRecording ? <p>Recording. Choose Stop recording when you're done.</p>
+              : stopped ? <p>Recording stopped. Your words are in the brief to edit before you send.</p> : null}
+          </div>
           {/* On phones the text gets its own full-width row and the controls sit
               below it, rather than squeezing the brief to a sliver (#155). */}
           <div className="relative flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 rounded-3xl border bg-background p-1.5 min-h-[44px]">
@@ -229,6 +246,7 @@ export default function VoicePage() {
               ref={textRef}
               placeholder="Describe the scene, or tap the microphone"
               aria-label="Scene brief"
+              aria-describedby="voice-help"
               className="w-full sm:w-auto sm:flex-1 min-h-[44px] max-h-[200px] resize-none border-0 focus-visible:ring-0 p-2 py-1.5 text-base sm:text-sm bg-transparent"
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
@@ -251,9 +269,9 @@ export default function VoicePage() {
                   className="rounded-full h-10 px-3 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" 
                   data-testid="button-tier-selector"
                 >
-                  <TierIcon className="h-4 w-4 shrink-0" />
+                  <TierIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
                   <span className="capitalize">{selectedChatType}</span>
-                  <ChevronDown className="h-3 w-3" />
+                  <ChevronDown aria-hidden="true" className="h-3 w-3" />
                 </Button>
               </PopoverTrigger>
               <PopoverContent 
@@ -316,34 +334,38 @@ export default function VoicePage() {
 
             <Button
               size="icon"
-              className="shrink-0 rounded-full size-10 bg-primary hover:bg-primary/90"
+              className="shrink-0 rounded-full size-10 bg-primary hover:bg-primary/90 aria-disabled:opacity-50"
               aria-label="Send"
+              aria-describedby="voice-send-reason"
+              aria-disabled={createProjectMutation.isPending || undefined}
               onClick={handleSend}
-              disabled={!transcript.trim() || createProjectMutation.isPending}
+              disabled={!transcript.trim()}
               data-testid="button-voice-send"
             >
               {createProjectMutation.isPending ? (
-                <Loader2 className="h-4 w-4 text-primary-foreground animate-spin" />
+                <Loader2 aria-hidden="true" className="h-4 w-4 text-primary-foreground animate-spin" />
               ) : (
-                <Send className="h-4 w-4 text-primary-foreground" />
+                <Send aria-hidden="true" className="h-4 w-4 text-primary-foreground" />
               )}
             </Button>
 
             <Button
               size="icon"
               aria-label={isRecording ? "Stop recording" : "Start voice input"}
-              aria-pressed={isRecording}
               className={`shrink-0 rounded-full size-10 ${isRecording ? "bg-destructive hover:bg-destructive/90" : "bg-muted hover:bg-muted/90"}`}
               onClick={toggleRecording}
               data-testid="button-voice-record"
             >
               {isRecording ? (
-                <Square className="h-4 w-4 text-foreground" />
+                <Square aria-hidden="true" className="h-4 w-4 text-foreground" />
               ) : (
-                <AudioLines className="h-4 w-4 text-muted-foreground" />
+                <AudioLines aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
               )}
             </Button>
           </div>
+          <p id="voice-send-reason" className="sr-only">
+            {createProjectMutation.isPending ? "Creating the project from your brief." : transcript.trim() ? "Creates a project from this brief and opens it." : "Write or dictate a brief to send it."}
+          </p>
           <p className="text-xs text-center text-muted-foreground">
             AI-powered scenography for set design, architecture, and film visualization
           </p>
