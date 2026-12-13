@@ -44,6 +44,21 @@ export function shardMatrix(workflow) {
   return slots.every((n) => Number.isSafeInteger(n)) ? slots : null;
 }
 
+/** The keys written under the shard job's `matrix:` (an inline `matrix: <value>` is one key, the value itself). */
+export function matrixKeys(block) {
+  const start = block.findIndex((l) => /^ {6}matrix:/.test(l));
+  if (start < 0) return [];
+  const inline = block[start].replace(/^ {6}matrix:\s*/, '').trim();
+  if (inline) return [inline];
+  const keys = [];
+  for (const line of block.slice(start + 1)) {
+    if (!line.trim()) continue;
+    if (line.search(/\S/) <= 6) break;
+    keys.push(/^ {8}([A-Za-z0-9_-]+):/.exec(line)?.[1] ?? line.trim());
+  }
+  return keys;
+}
+
 /**
  * The consistency check. Passes only when the matrix is exactly 1..N and every
  * other place a shard count appears is derived from it. Returns the reasons it
@@ -57,11 +72,19 @@ export function checkShardConfig(workflow) {
   const total = slots?.length ?? null;
   if (!slots || total < 1 || total > 8 || slots.some((n, i) => n !== i + 1))
     errors.push(`matrix: shard must be the literal list [1..N] with N from 1 to 8, found ${JSON.stringify(slots)}`);
+  // Nothing else in the matrix may change strategy.job-total: no second
+  // dimension, no include or exclude.
+  for (const key of matrixKeys(block))
+    if (key !== 'shard') errors.push(`matrix: ${JSON.stringify(key)} is not allowed beside shard (it changes ${JOB_TOTAL})`);
   const text = block.join('\n');
 
-  // Weight count: one weight per matrix slot.
-  const weights = [...text.matchAll(/PWTEST_SHARD_WEIGHTS:\s*(\S+)/g)].map((m) => m[1].replace(/^['"]|['"]$/g, ''));
+  // Weight count: one weight per matrix slot, set once, in the job's env.
+  // An inline assignment on a step would split that step differently.
+  const mentions = String(workflow).split('\n').filter((l) => !/^\s*#/.test(l) && l.includes('PWTEST_SHARD_WEIGHTS'));
+  const weights = block.map((l) => /^ {6}PWTEST_SHARD_WEIGHTS:\s*(\S+)\s*$/.exec(l)?.[1]).filter(Boolean).map((w) => w.replace(/^['"]|['"]$/g, ''));
   if (weights.length > 1) errors.push('weights: PWTEST_SHARD_WEIGHTS is set more than once');
+  if (mentions.length > weights.length)
+    errors.push(`weights: PWTEST_SHARD_WEIGHTS may appear only as the env of job ${SHARD_JOB}, found ${mentions.length - weights.length} other mention(s)`);
   for (const w of weights) {
     if (!/^\d{1,3}(?::\d{1,3}){0,7}$/.test(w)) errors.push(`weights: ${JSON.stringify(w)} is not colon-separated integers`);
     else if (total !== null && w.split(':').length !== total)

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assignmentDigest, checkShardConfig, shardMatrix, TEST_ID } from './shards.mjs';
+import { assignmentDigest, checkShardConfig, matrixKeys, shardMatrix, TEST_ID } from './shards.mjs';
 
 const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 const JOB_TOTAL = '${{ strategy.job-total }}';
@@ -76,4 +76,36 @@ test('the assignment digest covers the total and every slot, in any id order', (
   assert.notEqual(assignmentDigest(2, [[c], [a, b]]), base);
   assert.notEqual(assignmentDigest(3, [[a, b], [c]]), base);
   assert.doesNotMatch('PRIVATE title|', TEST_ID);
+});
+
+test('altered copies: an include, an exclude or a second matrix dimension fail (each changes job-total)', () => {
+  const row = '        shard: [1, 2]\n';
+  const cases = [
+    [altered(row, `${row}        include:\n          - shard: 3\n`), /matrix: "include" is not allowed beside shard/],
+    [altered(row, `${row}        exclude:\n          - shard: 2\n`), /matrix: "exclude" is not allowed beside shard/],
+    [altered(row, `${row}        os: [a, b]\n`), /matrix: "os" is not allowed beside shard/],
+    [altered(`      matrix:\n${row}`, '      matrix: { shard: [1, 2], os: [a, b] }\n'), /matrix: /],
+  ];
+  for (const [workflow, reason] of cases) {
+    const result = checkShardConfig(workflow);
+    assert.equal(result.ok, false, String(reason));
+    assert.match(result.errors.join('\n'), reason);
+  }
+  assert.deepEqual(matrixKeys(['      matrix:', row.trimEnd(), '    env:']), ['shard']);
+});
+
+test('altered copies: weights set anywhere but the job env fail (an inline value would split one step differently)', () => {
+  const run = `      - run: npm run test:e2e -- --shard=\${{ matrix.shard }}/${JOB_TOTAL}\n`;
+  const cases = [
+    altered(run, run.replace('npm run', 'PWTEST_SHARD_WEIGHTS=10:20:70 npm run')),
+    altered(run, `${run}        env:\n          PWTEST_SHARD_WEIGHTS: '70:30'\n`),
+    ci.replace(/^jobs:\n/m, "env:\n  PWTEST_SHARD_WEIGHTS: '70:30'\njobs:\n"),
+    altered("      PWTEST_SHARD_WEIGHTS: '40:60'\n", "      PWTEST_SHARD_WEIGHTS: '40:60'\n      PWTEST_SHARD_WEIGHTS: '60:40'\n"),
+  ];
+  for (const [i, workflow] of cases.entries()) {
+    assert.notEqual(workflow, ci, `case ${i}`);
+    const result = checkShardConfig(workflow);
+    assert.equal(result.ok, false, `case ${i}`);
+    assert.match(result.errors.join('\n'), /weights: PWTEST_SHARD_WEIGHTS (?:may appear only as the env of job studio-e2e-shard|is set more than once)/);
+  }
 });

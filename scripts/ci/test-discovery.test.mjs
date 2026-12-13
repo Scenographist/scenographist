@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ciSources, drawPathsMissing, referencedPatterns, scriptTests, unreferenced } from './test-discovery.mjs';
+import { NOT_RUN_BY_CI, ciSources, drawPathsMissing, drawSelection, globPattern, invokedScripts, runCommands, testFiles, trackedFiles, unrun } from './test-discovery.mjs';
 import { jobBlock } from './shards.mjs';
 import { decide, ALWAYS, ROUTED } from './gate.mjs';
 
@@ -16,18 +16,87 @@ const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
 const steps = (job) => jobBlock(ci, job).map((l) => l.trim());
 const drawSpecs = join(root, 'scripts/ci/draw-specs.sh');
 
-test('every script test file is run by a workflow or an npm script', () => {
-  const tests = scriptTests(root);
+test('every test file is run by a command a workflow executes, except the listed gap', () => {
+  const tests = testFiles(trackedFiles(root));
   assert.ok(tests.includes('scripts/device/collector.test.mjs') && tests.includes('scripts/study/score.test.mjs'));
-  assert.deepEqual(unreferenced(tests, ciSources(root)), []);
+  // Beyond scripts/: the vitest suites, the native suites and the Python tests are test files too.
+  for (const file of ['native/render/still.test.ts', 'gpu/sam3d/test_handler.py', 'scripts/test_experience_geometry_summary.py'])
+    assert.ok(tests.includes(file), file);
+  assert.ok(tests.some((f) => f.startsWith('worker/')) && tests.some((f) => f.startsWith('client/')) && tests.some((f) => f.endsWith('.py')));
+  // Exactly the listed gap: a new unrun file fails, and so does a stale entry.
+  const sources = ciSources(root);
+  assert.deepEqual(unrun(tests, sources), [...NOT_RUN_BY_CI].sort());
+  // The same workflows without the two validate steps: both suites are reported again.
+  const step = /^ *- run: node --test scripts\/(?:device\/collector|study\/score)\.test\.mjs\n/gm;
+  const without = { ...sources, workflows: sources.workflows.map((w) => w.replace(step, '')) };
+  assert.deepEqual(unrun(tests, without).filter((f) => !NOT_RUN_BY_CI.includes(f)), ['scripts/device/collector.test.mjs', 'scripts/study/score.test.mjs']);
 });
 
+const workflow = (...steps) => `on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n${steps.map((s) => `      - ${s}\n`).join('')}`;
+
 test('negative control: a test file nothing references is reported, a glob covers its own folder only', () => {
-  const sources = ['- run: node --test scripts/ci/*.test.mjs\n- run: node --test scripts/device/evidence.test.mjs', 'node --import tsx --test scripts/deployment/*.test.ts'];
+  const sources = {
+    workflows: [workflow('run: node --test scripts/ci/*.test.mjs', 'run: node --test scripts/device/evidence.test.mjs', 'run: npm run test:deployment')],
+    scripts: { 'test:deployment': 'node --import tsx --test scripts/deployment/*.test.ts' },
+  };
   const tests = ['scripts/ci/gate.test.mjs', 'scripts/device/evidence.test.mjs', 'scripts/device/collector.test.mjs', 'scripts/study/score.test.mjs', 'scripts/deployment/local.test.ts', 'scripts/ci/nested/deep.test.mjs'];
-  assert.deepEqual(unreferenced(tests, sources), ['scripts/device/collector.test.mjs', 'scripts/study/score.test.mjs', 'scripts/ci/nested/deep.test.mjs']);
-  // A path that merely contains "scripts/" inside another word is not a reference.
-  assert.equal(referencedPatterns('worker/scripts/device/collector.test.mjs notscripts/x.test.mjs').length, 0);
+  assert.deepEqual(unrun(tests, sources), ['scripts/device/collector.test.mjs', 'scripts/study/score.test.mjs', 'scripts/ci/nested/deep.test.mjs']);
+  // A path that merely ends with the same words is not the file.
+  const other = { workflows: [workflow('run: node --test worker/scripts/device/collector.test.mjs notscripts/x.test.mjs')] };
+  assert.deepEqual(unrun(['scripts/device/collector.test.mjs', 'scripts/x.test.mjs'], other), ['scripts/device/collector.test.mjs', 'scripts/x.test.mjs']);
+});
+
+test('negative control: a paths filter, a comment, a step name or an unused npm script does not count as run', () => {
+  const tests = ['scripts/ci/new.test.ts', 'scripts/x/y.test.mjs', 'scripts/z.test.mjs', 'scripts/named.test.mjs', 'scripts/npm-only.test.mjs', 'scripts/printed.test.mjs'];
+  const text = [
+    'on:',
+    '  pull_request:',
+    '    paths:',
+    "      - 'scripts/ci/**'",
+    '      - scripts/x/y.test.mjs',
+    'jobs:',
+    '  a:',
+    '    runs-on: x',
+    '    env:',
+    '      NOTE: node --test scripts/x/y.test.mjs',
+    '    steps:',
+    '      # - run: node --test scripts/z.test.mjs',
+    '      - name: node --test scripts/named.test.mjs',
+    '        run: |',
+    '          # node --test scripts/z.test.mjs',
+    '          echo done # node --test scripts/z.test.mjs',
+    '          cat scripts/printed.test.mjs',
+    '      - run: npm run check',
+    '',
+  ].join('\n');
+  const scripts = { check: 'tsc', orphan: 'node --test scripts/npm-only.test.mjs' };
+  assert.deepEqual(runCommands(text), ['echo done', 'cat scripts/printed.test.mjs', 'npm run check']);
+  assert.deepEqual(unrun(tests, { workflows: [text], scripts }), tests);
+  // Each becomes run only when a workflow command runs it.
+  const fixed = text + '      - run: node --import tsx --test scripts/ci/*.test.ts scripts/x/y.test.mjs && node --test scripts/z.test.mjs\n      - run: npm run orphan\n';
+  assert.deepEqual(unrun(tests, { workflows: [fixed], scripts }), ['scripts/named.test.mjs', 'scripts/printed.test.mjs']);
+});
+
+test('npm scripts count only when reached from a workflow, through other scripts too', () => {
+  const scripts = { test: 'npm run test:worker && npm run test:client', 'test:worker': 'vitest run', 'test:client': 'vitest run --config vitest.client.config.ts', 'test:watch': 'vitest', dev: 'node x' };
+  const vitest = { 'vitest.config.ts': 'test: { include: ["worker/**/*.test.ts"] }', 'vitest.client.config.ts': 'include: ["client/**/*.test.ts", "client/**/*.test.tsx"],' };
+  const tests = ['worker/test/a.test.ts', 'worker/a.test.ts', 'client/src/lib/b.test.tsx', 'client/src/c.test.ts', 'native/render/still.test.ts', 'worker/test/a.test.mjs'];
+  assert.deepEqual([...invokedScripts(['npm test'], scripts).keys()], ['test', 'test:worker', 'test:client']);
+  assert.deepEqual([...invokedScripts(['npm ci', 'npm run build'], scripts).keys()], []);
+  const missed = ['native/render/still.test.ts', 'worker/test/a.test.mjs'];
+  assert.deepEqual(unrun(tests, { workflows: [workflow('run: npm test')], scripts, vitest }), missed);
+  // Only the worker half is called: the client tests are not run.
+  assert.deepEqual(unrun(tests, { workflows: [workflow('run: npm run test:worker')], scripts, vitest }), ['client/src/lib/b.test.tsx', 'client/src/c.test.ts', ...missed]);
+  // No workflow calls the script at all.
+  assert.deepEqual(unrun(tests, { workflows: [workflow('run: npm ci')], scripts, vitest }), tests);
+  assert.equal(globPattern('worker/**/*.test.ts').test('worker/test/deep/x.test.ts'), true);
+  assert.equal(globPattern('scripts/ci/*.test.mjs').test('scripts/ci/nested/x.test.mjs'), false);
+});
+
+test('Python tests count when a workflow runs the file or discovers its folder', () => {
+  const tests = ['gpu/sam3d/test_handler.py', 'gpu/sam3d/nested/test_deep.py', 'scripts/test_summary.py', 'scripts/test_other.py'];
+  const sources = { workflows: [workflow('run: python -m unittest discover -s gpu/sam3d -v', 'run: python -I scripts/test_summary.py', 'run: python -m pip install scripts/test_other.py')] };
+  assert.deepEqual(unrun(tests, sources), ['gpu/sam3d/nested/test_deep.py', 'scripts/test_other.py']);
 });
 
 test('validate runs the device collector and study scoring suites', () => {
@@ -55,7 +124,8 @@ test('workflow-lint runs the Draw spec selector on every pull request', () => {
 
 // ---- Draw spec selection fixtures -----------------------------------------
 
-const SELECTED = ['draw-control-names.spec.ts', 'draw-pointers.spec.ts', 'draw-targets.spec.ts', 'site-visit-handoff.spec.ts'];
+// The selection is written once, in scripts/ci/draw-specs.sh; the fixtures and the paths check read it from there.
+const SELECTED = drawSelection(readFileSync(drawSpecs, 'utf8'));
 function fixture(extra = {}, omit = []) {
   const dir = mkdtempSync(join(tmpdir(), 'draw-specs-'));
   for (const name of SELECTED) if (!omit.includes(name)) writeFileSync(join(dir, name), "await page.goto('/draw');\n");
@@ -69,9 +139,16 @@ function select(dir) {
   return run;
 }
 
-test('draw-specs: the repository selection is current and names four specs', () => {
+test('draw-specs: the repository selection is current, and it is what the script prints', () => {
   const out = execFileSync('bash', [drawSpecs], { cwd: root, encoding: 'utf8' });
   assert.deepEqual(out.trim().split('\n'), SELECTED.map((s) => `tests/e2e/${s}`));
+  assert.ok(SELECTED.length >= 4 && new Set(SELECTED).size === SELECTED.length);
+  for (const spec of SELECTED) assert.match(spec, /^[a-z0-9-]+\.spec\.ts$/);
+  // The Studio Plan spec opens /studio and stays out of the Draw selection.
+  assert.equal(SELECTED.includes('plan-draw-cancel.spec.ts'), false);
+  assert.throws(() => drawSelection('selected=(a.spec.ts)\nselected=(b.spec.ts)\n'));
+  assert.throws(() => drawSelection('echo none\n'));
+  assert.deepEqual(drawSelection('set -e\nselected=(a.spec.ts b.spec.ts)\n'), ['a.spec.ts', 'b.spec.ts']);
 });
 
 test('draw-specs fixture: a full code change that keeps the selection passes', () => {
@@ -102,7 +179,7 @@ test('draw-input.yml: both path lists name every selected spec', () => {
   const last = workflow.lastIndexOf('      - tests/e2e/draw-targets.spec.ts\n');
   const altered = workflow.slice(0, last) + workflow.slice(last).replace('      - tests/e2e/draw-targets.spec.ts\n', '');
   assert.deepEqual(drawPathsMissing(selected, altered), ['tests/e2e/draw-targets.spec.ts (paths list 2)']);
-  assert.equal(drawPathsMissing(selected, 'on: push\n').length, 4);
+  assert.equal(drawPathsMissing(selected, 'on: push\n').length, selected.length);
 });
 
 // ---- The gate with these jobs ---------------------------------------------

@@ -227,8 +227,10 @@ function cases(report) {
   return out;
 }
 
-// The explicit list of approved skips: a spec file and the exact reason its
-// test.skip() gives. Anything else that skips fails the check.
+const validMax = (max) => Number.isSafeInteger(max) && max >= 1 && max <= 1000;
+// The explicit list of approved skips: a spec file, the exact reason its
+// test.skip() gives, and `max`, the most cases one report may skip for that
+// reason. Anything else that skips, or one skip more, fails the check.
 export async function loadApprovedSkips(
   path = fileURLToPath(new URL("./e2e-approved-skips.json", import.meta.url)),
 ) {
@@ -239,10 +241,13 @@ export async function loadApprovedSkips(
     if (
       location(entry?.file) === "unknown-test" ||
       typeof entry?.reason !== "string" ||
-      !entry.reason
+      !entry.reason ||
+      !validMax(entry.max)
     )
-      throw new Error("approved skips: each entry needs a spec file and a reason");
-    return { file: baseName(entry.file), reason: entry.reason };
+      throw new Error(
+        "approved skips: each entry needs a spec file, a reason and a max from 1 to 1000",
+      );
+    return { file: baseName(entry.file), reason: entry.reason, max: entry.max };
   });
 }
 
@@ -299,17 +304,27 @@ export function checkReport(report, { approved = [], plan, shard } = {}) {
       add({ code: "duplicate-test-id", id: c.id, file: c.file, line: c.line });
   }
 
-  const allowed = new Set(approved.map((a) => `${a.file}\n${a.reason}`));
+  // An entry without a valid max approves nothing.
+  const allowed = new Map(
+    approved
+      .filter((a) => validMax(a.max))
+      .map((a) => [`${a.file}\n${a.reason}`, { max: a.max, used: 0 }]),
+  );
   for (const c of all) {
     if (c.final !== "skipped") continue;
-    const ok =
-      c.reasons.length > 0 &&
-      c.reasons.every(
-        (reason) =>
-          typeof reason === "string" &&
-          allowed.has(`${baseName(c.file)}\n${reason}`),
-      );
-    if (!ok) add({ code: "unapproved-skip", file: c.file, line: c.line });
+    const entries = c.reasons.map((reason) =>
+      typeof reason === "string"
+        ? allowed.get(`${baseName(c.file)}\n${reason}`)
+        : undefined,
+    );
+    if (!entries.length || entries.includes(undefined)) {
+      add({ code: "unapproved-skip", file: c.file, line: c.line });
+      continue;
+    }
+    // One more skip than the entry allows: a new test took an approved reason.
+    for (const entry of new Set(entries))
+      if (++entry.used > entry.max)
+        add({ code: "skip-count-exceeded", file: c.file, line: c.line });
   }
 
   let record = null;
@@ -356,6 +371,8 @@ const PROBLEM_TEXT = {
   "duplicate-test-id": "the same test id is reported more than once",
   "unapproved-skip":
     "a test was skipped for a reason that is not in scripts/e2e-approved-skips.json",
+  "skip-count-exceeded":
+    "more tests were skipped for an approved reason than its max in scripts/e2e-approved-skips.json allows",
   "plan-missing": "the shard plan from scripts/e2e-shards.mjs --plan is missing",
   "plan-invalid": "the shard plan is malformed or its digest does not match",
   "plan-slot-invalid": "--shard is not a slot of the shard plan",

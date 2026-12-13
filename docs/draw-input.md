@@ -132,8 +132,10 @@ node --import tsx --test scripts/security-smoke.test.mjs
 `scripts/ci/draw-specs.sh` selects the specs this workflow runs. CI's
 `workflow-lint` job runs it on every pull request, so a new spec that opens
 `/draw` without being selected fails there even when this workflow's paths do
-not trigger. The diagnostics step fails on a missing, empty or all-skipped
-report, a duplicate test id or an unapproved skip (see [ci.md](ci.md)).
+not trigger. The selection is the `selected=(...)` line of that script; a new
+Draw spec is added there and in both `paths` lists of the workflow. The
+diagnostics step fails on a missing, empty or all-skipped report, a duplicate
+test id, an unapproved skip or more skips than approved (see [ci.md](ci.md)).
 
 The runner builds the client and initializes disposable local state. No
 production access, provider calls or private design assets are involved. These

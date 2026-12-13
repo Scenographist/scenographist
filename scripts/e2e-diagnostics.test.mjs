@@ -393,7 +393,7 @@ import {
 import { assignmentDigest } from "./ci/shards.mjs";
 
 const SKIP_REASON = "opt-in: SYNTHETIC_HARNESS=1";
-const approved = [{ file: "harness.spec.ts", reason: SKIP_REASON }];
+const approved = [{ file: "harness.spec.ts", reason: SKIP_REASON, max: 2 }];
 const skipNote = (description) => ({
   type: "skip",
   description,
@@ -692,14 +692,50 @@ test("the approved skip list is explicit and every entry is a real test.skip() r
       `${file}: ${reason}`,
     );
   }
+  for (const { max } of list) assert.ok(Number.isSafeInteger(max) && max >= 1, "max");
   const dir = await mkdtemp(join(tmpdir(), "e2e-diagnostics-"));
   try {
     const path = join(dir, "skips.json");
-    for (const bad of [{}, { approved: [{ file: "a.spec.ts" }] }, { approved: [{ file: "../x", reason: "r" }] }]) {
+    await writeFile(path, JSON.stringify({ approved: [{ file: "a.spec.ts", reason: "r", max: 3 }] }));
+    assert.deepEqual(await loadApprovedSkips(path), [{ file: "a.spec.ts", reason: "r", max: 3 }]);
+    for (const bad of [
+      {},
+      { approved: [{ file: "a.spec.ts" }] },
+      { approved: [{ file: "../x", reason: "r", max: 1 }] },
+      // A count is required: an entry without one would approve any number of skips.
+      { approved: [{ file: "a.spec.ts", reason: "r" }] },
+      { approved: [{ file: "a.spec.ts", reason: "r", max: 0 }] },
+      { approved: [{ file: "a.spec.ts", reason: "r", max: "3" }] },
+      { approved: [{ file: "a.spec.ts", reason: "r", max: 1001 }] },
+    ]) {
       await writeFile(path, JSON.stringify(bad));
       await assert.rejects(loadApprovedSkips(path));
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("an approved reason covers its max and no more: one pass and 500 approved-reason skips fail", () => {
+  const skips = (n) =>
+    Array.from({ length: n }, (_, i) =>
+      kase(`${(i + 16).toString(16)}-ff`, "harness.spec.ts", 10 + i, "skipped", SKIP_REASON),
+    );
+  // Exactly the approved number passes.
+  assert.equal(checkReport(synthetic([kase("aa-01", "a.spec.ts", 3), ...skips(2)]), { approved }).ok, true);
+  // One more test taking the approved reason is named by its spec and line.
+  const third = checkReport(synthetic([kase("aa-01", "a.spec.ts", 3), ...skips(3)]), { approved });
+  assert.deepEqual(third.problems, [{ code: "skip-count-exceeded", file: "harness.spec.ts", line: 12 }]);
+  assert.match(problemText(third.problems[0]), /skip-count-exceeded: .*max.*harness\.spec\.ts:12/);
+  // The audit's shape: 1 passed test and 500 skips carrying an approved reason.
+  const flood = checkReport(synthetic([kase("aa-01", "a.spec.ts", 3), ...skips(500)]), { approved });
+  assert.equal(flood.ok, false);
+  assert.deepEqual([...new Set(codes(flood))], ["skip-count-exceeded"]);
+  // Counts are per file and reason: another file's skips do not use this entry's allowance.
+  const two = [...approved, { file: "other.spec.ts", reason: SKIP_REASON, max: 1 }];
+  const mixed = synthetic([kase("aa-01", "a.spec.ts", 3), ...skips(2), kase("bb-02", "other.spec.ts", 4, "skipped", SKIP_REASON)]);
+  assert.equal(checkReport(mixed, { approved: two }).ok, true);
+  // An entry without a count approves nothing.
+  const uncounted = [{ file: "harness.spec.ts", reason: SKIP_REASON }];
+  assert.deepEqual(codes(checkReport(normal(), { approved: uncounted })), ["unapproved-skip"]);
 });

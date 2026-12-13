@@ -43,7 +43,11 @@ or when both were skipped on the prose route.
   - `scripts/ci/shards.test.mjs` (in `workflow-lint`, every pull request)
     checks the current `ci.yml` and fails altered copies: a matrix slot
     removed, the denominator changed to 3, a literal discovery count, a wrong
-    weight count.
+    weight count, a matrix `include`, `exclude` or second dimension, and
+    `PWTEST_SHARD_WEIGHTS` set anywhere but the job's `env`.
+  - The matrix and the weights are still two literals that this check holds
+    together, not one generated value. Generating both from one value needs a
+    matrix built by an earlier job; that is an open owner decision.
   - `scripts/e2e-shards.mjs <total>` has no default total and stops before any
     test runs when the weight count differs.
 - **A shard that ran nothing fails** (#464). `scripts/e2e-diagnostics.mjs` now
@@ -51,13 +55,16 @@ or when both were skipped on the prose route.
   - `missing-report`, `empty-suite`, `all-skipped`, `duplicate-test-id`;
   - `unapproved-skip`: a skip whose spec file and reason are not in
     `scripts/e2e-approved-skips.json`. To approve a new opt-in skip, add its
-    file and exact reason there;
+    file, exact reason and `max` there;
+  - `skip-count-exceeded`: more cases skipped for an approved reason than the
+    entry's `max` (the number the full suite skips today). A new test that
+    takes an approved reason fails until `max` is raised;
   - with `--plan <file> --shard <slot>` (the plan comes from
     `scripts/e2e-shards.mjs <total> --plan <file>`): `planned-not-executed`,
     `executed-not-planned`, `shard-mismatch`, `plan-missing`, `plan-invalid`.
 
   The draw-input, Experience Studio and review-walkthrough workflows call the
-  same script without a plan, so the first five causes apply there too.
+  same script without a plan, so the first six causes apply there too.
 - **The two shards are reconciled** (#483). Each shard's
   `public-summary.json` carries a record: commit, run, attempt, slot, the
   digest of the complete assignment, and the ids it planned and completed
@@ -72,9 +79,15 @@ or when both were skipped on the prose route.
   A partial re-run passes with the earlier shard's verified record from the
   same run. A record that is unverified, from a later attempt or from another
   run fails; re-run both shards. The documentation-only skip is unchanged.
-  Not yet observed on a real re-run: whether `download-artifact` returns the
-  earlier attempt's artifact. If it does not, the step fails with
-  `missing-slot` and both shards must be re-run.
+  Observed locally on 13 December 2026 (not in GitHub Actions): the full
+  suite listed 312 cases, planned 126 and 186, and ran as two shards in 15.0
+  and 19.4 minutes: 117 and 181 passed, 9 and 5 skipped, all approved. Both
+  reports verified against the plan and reconciled, also with one shard's
+  record marked as a later attempt.
+  Not yet observed in GitHub Actions: a run of these jobs, and whether
+  `download-artifact` returns the earlier attempt's artifact on a partial
+  re-run. If it does not, the step fails with `missing-slot` and both shards
+  must be re-run.
 
 ## Routing: which pull requests skip the heavy jobs
 
@@ -119,8 +132,23 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
 - `validate` also runs the device collector tests
   (`scripts/device/collector.test.mjs`, 3) and the study scoring tests
   (`scripts/study/score.test.mjs`, 21), which no job ran before (#463).
-  `scripts/ci/test-discovery.test.mjs` fails when a `scripts/**/*.test.mjs`
-  or `*.test.ts` file is named by no workflow and no npm script.
+- `scripts/ci/test-discovery.test.mjs` (in `workflow-lint`) fails when a
+  tracked test file (`*.test.{mjs,cjs,js,ts,tsx}`, `test_*.py`, `*_test.py`)
+  is run by no workflow command.
+  - Counted as run: a `run:` step, or an npm script reached from one, that
+    calls `node --test <path>`, `python <file>`,
+    `python -m unittest discover -s <dir>` or `vitest run` (the `include`
+    globs of its config).
+  - Not counted: a `paths:` filter, a comment, a step name, an npm script no
+    workflow calls.
+  - Not checked: whether a job's `if:` or a trigger's `paths:` lets the step
+    run for a given change. Playwright specs are covered by the shard plan
+    instead.
+  - Known gap, listed as `NOT_RUN_BY_CI` in `scripts/ci/test-discovery.mjs`:
+    the seven `native/**/*.test.ts` files run in no job. Locally,
+    `node --import tsx --test native/render/*.test.ts native/agent/*.test.ts`
+    reported 108 tests, 107 passed, 1 skipped. Adding them to CI is an open
+    owner decision; the check fails if the list goes stale.
 - `workflow-lint`:
   - runs `node --test scripts/ci/*.test.mjs`;
   - runs `bash scripts/ci/draw-specs.sh` on every pull request. A spec that

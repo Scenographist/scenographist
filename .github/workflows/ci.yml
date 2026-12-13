@@ -141,12 +141,13 @@ jobs:
       # unapproved skip, or executed ids that differ from this slot's plan.
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }} --summary "studio-e2e ${{ matrix.shard }}/${{ strategy.job-total }}"
         if: always()
-      # Scalar counts and durations only, kept on success too for baselines.
+      # Counts, durations, Playwright id hashes and, on a failed check, spec
+      # file names and line numbers. No titles, reasons or report content.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: studio-e2e-results-${{ matrix.shard }}
-          # Raw JSON can embed base64 images; publish scalar diagnostics only.
+          # Raw JSON can embed base64 images; publish the public summary only.
           path: test-results/public-summary.json
           retention-days: 7
 
