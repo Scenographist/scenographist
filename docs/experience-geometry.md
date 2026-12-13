@@ -126,13 +126,42 @@ python3 scripts/check-experience-geometry.py /tmp/experience-geometry --self-tes
 On failure the readback prints one JSON line naming the fixture, the file and
 the checker line that failed, and exits 2 (4 if a negative control is accepted).
 
+Since #496 the readback makes a second comparison against the authored input in
+`tests/fixtures/experience/<name>.json` (override with `--source DIR`). Each
+ordered waypoint in the layout and the analysis is compared with the authored
+journey, so a reversed route fails although its length is unchanged. Route
+distance, centreline clearance and corridor width are worked out again from the
+authored points and scene boxes, and the below-target flag must equal
+"available width < target width". Every row of the graphics, AV and
+installation schedules is joined by ID to the installation and material
+schedules, then to the authored equipment and its scene object: sizes, ids, and
+exact versus visual-only provenance. Route names in the layout and the route
+schedule, and each journey's per-object conflict list in the analysis
+(clearance, corridor and centreline flags, provenance), are compared with the
+authored journey and scene as well, so the width evidence cannot be inverted in
+its second place. The material-hierarchy fixture is authored in TypeScript; its
+four items and objects are written out again in the checker (`assembly_source`)
+and its schedules are compared with them after being joined to each other, so
+one wrong size written to every schedule fails. The clearance
+recomputation covers visible boxes turned about the vertical axis, which is all
+the fixtures use; any other source scene is refused, not guessed. A failure adds
+a fixed `reason` to the JSON line. Nine more controls (15 in total) and
+`python3 -I scripts/test_experience_checkers.py /tmp/experience-geometry` (which
+needs `av-inspector.json` in the same folder, or no argument to generate both)
+cover 30 altered layouts: 7 reversed routes, 7 inverted width flags, 15
+equipment edits and 1 wrong museum route distance. All 30 passed before #496.
+Further classes are counted separately and must all be rejected too: 19
+conflict-list edits, 14 route-name edits, 14 reversals in one file and 28 errors
+shared by every output. The rejected counts are taken from what the checker did
+with each copy, not from the number of copies made.
+
 The evaluator runs the actual existing schedule writer plus the new modules:
 five original scenes × nine files plus one material-hierarchy fixture × eight
 files = 53 files. The added schedule preserves explicit/inherited part material
 keys, optional palette labels, unassigned authored children and visual-only
 provenance using existing scene semantics. Independent CPython JSON/CSV readback checks
 known areas/lengths/ratios, stable object references, visual-only provenance and
-unknown power. Six negative controls reject wrong area, wrong units, invented
+unknown power. Six original negative controls reject wrong area, wrong units, invented
 known power, a missing schedule, changed material inheritance and forged provenance. A lightweight experience-geometry CI job
 repeats that readback; Worker/client tests run in their existing jobs. No new
 provider, infrastructure or paid operation is involved.
