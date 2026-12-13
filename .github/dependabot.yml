@@ -1,0 +1,12 @@
+# Keeps the SHA-pinned actions in .github/workflows current (#466): one grouped
+# pull request a week, which updates each SHA and its trailing tag comment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - '*'
