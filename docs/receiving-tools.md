@@ -49,12 +49,24 @@ validity alone.
      −Z and full height at local +Z, turned and moved into world space like
      any other corner. The same six corners mirrored fail as `reversed ramp`;
      a box or a five-corner mesh fails as `ramp shape`.
+   - **Layers and layout.** A DXF readback must hold exactly one mesh per
+     provenance layer (`duplicate layer`, `unexpected layer`), and a USD
+     readback no layout mesh beyond the drawn objects (`unexpected layout
+     mesh`).
+   - **Scene.** The counts are pinned by scene id, so a run on a scene
+     without a pin fails as `unpinned scene`.
+   - **Malformed readbacks.** A readback that parses but lacks a field the
+     check reads is a failed row (`malformed readback`), not a traceback; the
+     record is still written with the other rows.
    Every failure is a `FAIL` line and an entry in the record (`imports.problems`
    or the row's `problems`); `result` is `passed` or `failed`.
 
 `run.sh` does not stop at a failed import. The other readbacks and
 `record.json` are still written, the record names the import that is missing,
 and the run exits 1; the job's upload step then keeps those partial files.
+It first removes its own earlier output (`blender4-*.json`, `blender5-*.json`,
+`record.json`) from the out directory, so a reused directory cannot lend an
+old readback to an import that fails now.
 
 The checker has its own tests, `python3 -I scripts/receiving/test_check_blender.py`,
 which need no Blender. They run it on **synthetic** readbacks
@@ -62,7 +74,9 @@ which need no Blender. They run it on **synthetic** readbacks
 dumps, emulated by `scripts/receiving/blender-synthetic-readbacks.ts` from the
 files the production contributors write (glTF node transforms, DXF 3DFACEs,
 USD layout cubes), never from the scene document. They are not receiver
-evidence, each is marked `synthetic`, and the checker copies that mark into
+evidence: the saved readbacks of CI #859 that #481 names could not be
+fetched where this was written, so the first `receiving-blender` run on real
+Blender is the proof of these rules on real data. Each is marked `synthetic`, and the checker copies that mark into
 any record made from them. The tests cover the six originals passing, the
 three built-in negative controls, and one altered input per fault: a missing
 import, a duplicated import, a missing collider, a duplicated visible id, a

@@ -264,6 +264,62 @@ class Inventory(unittest.TestCase):
         ])
         self.assertEqual(len(record["rows"]), 5)
 
+    def test_structurally_incomplete_readback_is_a_failed_row_not_a_crash(self):
+        # Valid JSON that lacks what the check reads: the record is still written, with all six rows.
+        def no_name(rb): del rb["objects"][0]["name"]
+        def no_build(rb): del rb["build"]
+        def no_vertices(rb): del mesh(rb, "deck")["vertices"]
+        def list_id(rb): mesh(rb, "deck")["properties"]["id"] = ["deck"]
+        for alter, error in ((no_name, "KeyError: 'name'"), (no_build, "KeyError: 'build'"),
+                             (no_vertices, "KeyError: 'vertices'"), (list_id, "TypeError: unhashable type: 'list'")):
+            with self.subTest(alter.__name__):
+                rbs = reference()
+                alter(rbs["blender5-scene-glb"])
+                code, output, record = run(rbs)
+                self.assertEqual(code, 1, output)
+                self.assertNotIn("Traceback", output)
+                self.assertIsNotNone(record, output)
+                self.assertEqual(failures(output), [f"malformed readback: blender5-scene-glb.json could not be checked ({error})"])
+                self.assertEqual(record["imports"]["problems"], [])  # it did arrive, once
+                self.assertEqual(len(record["rows"]), 6)
+                self.assertEqual(sorted(r["geometry"] for r in record["rows"]), ["mismatch"] + ["ok"] * 5)
+                bad = next(r for r in record["rows"] if r["geometry"] == "mismatch")
+                self.assertEqual((bad["version"], bad["file"], bad["geometryChecks"]), ("5.3.1", "scene.glb", []))
+
+    def test_readback_with_a_non_text_key_is_unreadable_and_the_record_kept(self):
+        rbs = reference()
+        rbs["blender5-previs-usd"]["version"] = ["5.3.1"]
+        code, output, record = run(rbs)
+        self.assertEqual(code, 1, output)
+        self.assertNotIn("Traceback", output)
+        self.assertEqual(failures(output), [
+            "missing import: Blender 5.3.1 usd scene.usda has no readback",
+            "unreadable readback: blender5-previs-usd.json (TypeError)",
+        ])
+        self.assertEqual(len(record["rows"]), 5)
+
+    def test_scene_without_pinned_counts_fails(self):
+        # Under another id the counts would follow the scene document alone: a thinner scene
+        # and equally thinner GLB readbacks would agree with each other.
+        scene = copy.deepcopy(SCENE)
+        scene["id"] = "another-scene"
+        next(o for o in scene["objects"] if o["id"] == "deck")["visible"] = False
+        rbs = reference()
+        for name, rb in rbs.items():
+            if name.endswith("-glb"):
+                rb["objects"] = [o for o in rb["objects"] if checker.mesh_id(o) != "deck"]
+        code, output, record = run(rbs, scene=scene)
+        self.assertEqual(code, 1, output)
+        self.assertIn("unpinned scene: another-scene has no pinned mesh counts; this run checks validation-reference", failures(output))
+        self.assertEqual([p for p in failures(output) if "deck" in p and "glb" in p], [])  # nothing else names the thinner GLBs
+        self.assertEqual(record["result"], "failed")
+        # The same thinner files under the reference id are caught by the pin.
+        scene["id"] = SCENE["id"]
+        code, output, _ = run(rbs, scene=scene)
+        self.assertEqual(code, 1, output)
+        self.assertIn("expectation drift: the reference scene gives 8 visible meshes for scene.glb, pinned at 9", failures(output))
+        self.assertIn("expectation drift: the reference scene gives 4 collision meshes for collision.glb, pinned at 5", failures(output))
+
     def test_no_readbacks_still_writes_the_record(self):
         code, output, record = run({})
         self.assertEqual(code, 1, output)
@@ -355,6 +411,53 @@ class Meshes(unittest.TestCase):
         rb["objects"] = [o for o in rb["objects"] if o["name"] != "flat"]
         self.assertEqual(self.problems(rb), ["missing layout object: flat has no mesh, light or camera in scene.usda"])
 
+    def test_usd_extra_layout_mesh_fails(self):
+        rb = load("reference", "blender5-previs-usd")
+        extra = copy.deepcopy(next(o for o in rb["objects"] if o["type"] == "MESH" and o["name"] == "deck"))
+        extra["name"] = "junk"
+        rb["objects"].append(extra)
+        self.assertEqual(self.problems(rb), ["unexpected layout mesh: junk is not a drawn object in scene.usda"])
+        # A mesh outside the Layout scope is not a layout mesh.
+        extra["parent"] = "Assets"
+        self.assertEqual(self.problems(rb), [])
+
+    def test_dxf_layers_are_counted(self):
+        # Two EXACT meshes, the first a metre off: a last-wins lookup measures only the second.
+        rb = load("reference", "blender4-layout-dxf")
+        exact = next(o for o in rb["objects"] if o["name"] == "EXACT_mesh")
+        twin = copy.deepcopy(exact)
+        twin["name"] = "EXACT_mesh.001"
+        exact["vertices"] = [[v[0] + 1.0, v[1], v[2]] for v in exact["vertices"]]
+        rb["objects"].append(twin)
+        row = checker.check(SCENE, rb)
+        self.assertEqual(row["problems"], ["duplicate layer: EXACT is on 2 meshes in layout.dxf"])
+        self.assertEqual(row["geometry"], "mismatch")
+        json.dumps(row, allow_nan=False)
+        # Two identical copies fail as well: the count, not the geometry, decides.
+        rb = load("reference", "blender4-layout-dxf")
+        twin = copy.deepcopy(next(o for o in rb["objects"] if o["name"] == "EXACT_mesh"))
+        twin["name"] = "EXACT_mesh.001"
+        rb["objects"].append(twin)
+        self.assertEqual(self.problems(rb), ["duplicate layer: EXACT is on 2 meshes in layout.dxf"])
+
+    def test_dxf_extra_layer_fails(self):
+        rb = load("reference", "blender4-layout-dxf")
+        junk = copy.deepcopy(rb["objects"][0])
+        junk["name"] = "JUNK_mesh"
+        rb["objects"].append(junk)
+        self.assertEqual(self.problems(rb), ["unexpected layer: JUNK is not expected in layout.dxf"])
+
+    def test_non_solid_kinds_are_those_of_the_collision_lens(self):
+        # NON_SOLID mirrors shared/lens/games/collision.ts; read the set from its source.
+        import re
+        source = (HERE.parent.parent / "shared" / "lens" / "games" / "collision.ts").read_text(encoding="utf-8")
+        body = re.search(r"const nonSolid = new Set\(\[(.*?)\]\)", source, re.S)
+        self.assertIsNotNone(body)
+        kinds = re.findall(r'"([a-z_]+)"', body.group(1))
+        self.assertEqual(len(kinds), 7)
+        self.assertEqual(checker.NON_SOLID, frozenset(kinds))
+        self.assertIn("!nonSolid.has(o.kind)", source)
+
     def test_dxf_layer_problems_are_named(self):
         rb = load("reference", "blender4-layout-dxf")
         self.assertEqual(self.problems(rb), [])
@@ -428,9 +531,12 @@ class Ramp(unittest.TestCase):
 class RunScript(unittest.TestCase):
     """run.sh with stand-ins for `blender` and bpy's `python`: a failed import must not lose the rest."""
 
-    def run_sh(self, fail: str):
+    def run_sh(self, fail: str, stale: dict | None = None):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            for name, text in (stale or {}).items():  # left by an earlier run in the same out dir
+                (root / "out").mkdir(exist_ok=True)
+                (root / "out" / name).write_text(text, encoding="utf-8")
             (root / "fixtures" / "contracts").mkdir(parents=True)
             shutil.copy(FIXTURES / "reference" / "scene-snapshot.json", root / "fixtures" / "contracts" / "scene-snapshot.json")
             bin_dir = root / "bin"
@@ -475,6 +581,18 @@ class RunScript(unittest.TestCase):
                 self.assertEqual(record["imports"]["problems"], [missing])
                 self.assertEqual(len(record["rows"]), 5)
                 self.assertIn(f"FAIL  {missing}", output)
+
+    def test_stale_readback_in_a_reused_out_dir_is_not_picked_up(self):
+        name = "blender4-layout-dxf"
+        old = (FIXTURES / "reference" / f"{name}.json").read_text(encoding="utf-8")
+        missing = "missing import: Blender 4.0.2 dxf layout.dxf has no readback"
+        code, output, kept, record = self.run_sh(name, stale={
+            f"{name}.json": old, "blender5-old-import.json": old, "record.json": '{"result": "passed"}', "notes.txt": "kept",
+        })
+        self.assertEqual(code, 1, output)
+        self.assertEqual(kept, sorted([f"{n}.json" for n in NAMES if n != name] + ["record.json"]))
+        self.assertEqual(record["imports"]["problems"], [missing])
+        self.assertEqual(record["result"], "failed")
 
 
 if __name__ == "__main__":

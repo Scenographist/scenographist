@@ -15,6 +15,8 @@ out=${2:?out dir}
 here=$(cd "$(dirname "$0")" && pwd)
 c="$fixtures/contracts"
 mkdir -p "$out"
+# A reused out dir must not lend an old readback to an import that fails now.
+rm -f "$out"/blender4-*.json "$out"/blender5-*.json "$out/record.json"
 failed=0
 lost() { echo "import failed: $1 $2 $3 (no readback $4.json)" >&2; failed=1; }
 b4() { blender -b --factory-startup --python "$here/blender_readback.py" -- "$1" "$c/$2" "$out/$3.json" || lost "Blender 4" "$@"; }

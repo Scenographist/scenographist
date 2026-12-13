@@ -20,12 +20,18 @@ What must arrive is decided here, never by what arrived:
 - EXPECTED_IMPORTS lists the imports of a run, one per tool version, source
   file and format. A missing, repeated or unlisted readback fails (#481). The
   record is still written, with the rows that did arrive, so a failed run
-  keeps its partial diagnostics.
+  keeps its partial diagnostics. A readback that parses but lacks a field the
+  check needs is a "malformed readback" row, not a traceback.
+- The scene document must be one whose mesh counts are pinned here
+  (REFERENCE_MESHES); a run on any other scene fails as "unpinned scene",
+  since its counts would follow that document alone.
 - A glTF row must hold exactly one mesh per expected id: every drawn object
   for scene.glb, every collider (shared/lens/games/collision.ts) for
   collision.glb; nine and five for the reference scene. Ids are counted
   before any lookup is built, so a repeated id cannot hide behind the last
   mesh that carries it (#482).
+- A DXF row must hold exactly one mesh per provenance layer and a USD row no
+  layout mesh beyond the drawn objects; a repeated or extra one fails.
 - A ramp's collider must be the six corners of the writer's wedge
   (worker/services/export/collision.ts): no height at local -Z, full height at
   local +Z, taken through the object's rotation and position like any corner.
@@ -59,7 +65,10 @@ EXPECTED_IMPORTS: tuple[tuple[str, str, str, str], ...] = (
 NON_SOLID = frozenset(("world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block"))
 
 # The reference scene's mesh counts per GLB, pinned: if the scene document or
-# the rule above drifts, the row fails instead of quietly expecting less.
+# the rule above drifts, the row fails instead of quietly expecting less. The
+# pin is keyed by scene id, so main() refuses a scene that has none ("unpinned
+# scene"): run.sh always checks the reference scene. check() itself still takes
+# any scene (the rotated-ramp test fixture), with counts from that document.
 REFERENCE_MESHES = {"validation-reference": {"scene.glb": 9, "collision.glb": 5}}
 
 # The writer's unit wedge (worker/services/export/collision.ts, W): the box's
@@ -208,15 +217,26 @@ def check(scene: dict, rb: dict) -> dict:
 
     if fmt == "dxf":
         # The DXF importer merges 3DFACEs per layer: identity is per layer, not per object.
-        layers = {o["name"].split("_mesh")[0]: o for o in meshes}
-        for layer, prov in (("EXACT", "exact"), ("VISUAL_ONLY", "visual only")):
+        # Meshes are counted per layer before any lookup: a repeated layer cannot hide
+        # behind its last mesh, and a layer the writer does not make is not ignored.
+        layers: dict[str, list[dict]] = {}
+        for o in meshes:
+            layers.setdefault(o["name"].split("_mesh")[0], []).append(o)
+        wanted = (("EXACT", "exact"), ("VISUAL_ONLY", "visual only"))
+        for layer in sorted(set(layers) - {w[0] for w in wanted}):
+            problems.append(f"unexpected layer: {layer} is not expected in {src}")
+        for layer, prov in wanted:
             want = [c for o in objs if o.get("provenance") == prov for c in corners(o)]
-            got = [tuple(v) for v in layers.get(layer, {}).get("vertices", [])]
+            found = layers.get(layer, [])
+            if len(found) > 1:
+                problems.append(f"duplicate layer: {layer} is on {len(found)} meshes in {src}")
+            # Only a layer that arrived exactly once is measured.
+            got = [tuple(v) for v in found[0]["vertices"]] if len(found) == 1 else []
             err = matches(want, got)
             geometry.append({"object": f"layer {layer}", "maxError_m": finite(err), "ok": err <= TOL})
-            if layer not in layers:
+            if not found:
                 problems.append(f"missing layer: {layer} has no mesh in {src}")
-            elif err > TOL:
+            elif len(found) == 1 and err > TOL:
                 problems.append(f"geometry mismatch: layer {layer} in {src} is {err:.6f} m from the scene (tolerance {TOL} m)")
         note("per-object identity", False, "Blender merges each DXF layer's 3DFACEs into one mesh; object ids and names are not recoverable")
         note("provenance", "EXACT" in layers and "VISUAL_ONLY" in layers, f"layers read back: {sorted(layers)}")
@@ -232,6 +252,9 @@ def check(scene: dict, rb: dict) -> dict:
             layout = collections.Counter(o["name"].split(".")[0] for o in meshes if o["parent"] == "Layout")
             for base in sorted(b for b, n in layout.items() if n > 1):
                 problems.append(f"duplicate layout prim: {base} is on {layout[base]} meshes in {src}")
+            prims = {o["id"].replace("-", "_") for o in objs}
+            for base in sorted(b for b in layout if b not in prims):
+                problems.append(f"unexpected layout mesh: {base} is not a drawn object in {src}")
             match = lambda o: names.get(o["id"].replace("-", "_"))
         else:
             # Only an id that arrived exactly once names a mesh; the count check above reported the rest.
@@ -313,6 +336,29 @@ def check(scene: dict, rb: dict) -> dict:
     }
 
 
+def key_of(rb: dict) -> tuple[str, str, str, str]:
+    return (rb["tool"], rb["version"], rb["source"], rb["importer"]["format"])
+
+
+def safe_check(scene: dict, rb: dict, name: str = "readback") -> dict:
+    """check(), with a readback that lacks what the check needs turned into a failed row.
+
+    blender_readback.py writes every key in one dump, so this is a file that was
+    altered or written by something else; the run still gets its record."""
+    try:
+        return check(scene, rb)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
+        tool, version, src, fmt = key_of(rb)
+        row = {"synthetic": rb["synthetic"]} if "synthetic" in rb else {}
+        return row | {
+            "tool": tool, "version": version, "build": rb.get("build"), "file": src, "format": fmt,
+            "importerOptions": rb["importer"].get("options"), "units": rb.get("units"),
+            "geometry": "mismatch", "geometryChecks": [],
+            "problems": [f"malformed readback: {name} could not be checked ({type(e).__name__}: {e})"],
+            "semantics": [],
+        }
+
+
 def label(key) -> str:
     tool, version, source, fmt = key
     return f"{tool} {version} {fmt} {source}"
@@ -320,7 +366,7 @@ def label(key) -> str:
 
 def inventory(readbacks: list[dict]) -> dict:
     """The readbacks that arrived against EXPECTED_IMPORTS: each exactly once, nothing else."""
-    seen = collections.Counter((rb["tool"], rb["version"], rb["source"], rb["importer"]["format"]) for rb in readbacks)
+    seen = collections.Counter(key_of(rb) for rb in readbacks)
     problems = [f"missing import: {label(k)} has no readback" for k in EXPECTED_IMPORTS if seen[k] == 0]
     problems += [f"duplicate import: {label(k)} has {seen[k]} readbacks" for k in EXPECTED_IMPORTS if seen[k] > 1]
     problems += [f"unexpected import: {label(k)} is not in the expected list" for k in sorted(seen) if k not in EXPECTED_IMPORTS]
@@ -338,14 +384,16 @@ def main() -> int:
         print(__doc__)
         return 2
     scene = json.loads(Path(args[0]).read_text(encoding="utf-8"))
-    readbacks, unreadable = [], []
+    readbacks, names, unreadable = [], [], []
     for p in args[2:]:
         # A readback an importer never wrote, or left half-written, is a finding, not a crash:
         # the record below still holds every row that did arrive.
         try:
             rb = json.loads(Path(p).read_text(encoding="utf-8"))
-            _ = (rb["tool"], rb["version"], rb["source"], rb["importer"]["format"], rb["objects"])
+            if not all(isinstance(v, str) for v in key_of(rb)) or not isinstance(rb["objects"], list):
+                raise TypeError("tool, version, source and format must be text, objects a list")
             readbacks.append(rb)
+            names.append(Path(p).name)
         except (OSError, ValueError, KeyError, TypeError) as e:
             unreadable.append(f"unreadable readback: {Path(p).name} ({type(e).__name__})")
     controls = {}
@@ -353,13 +401,15 @@ def main() -> int:
         for control in ("euler-xyz", "centimetres", "y-up"):
             CONTROL = control
             # Caught means a vertex comparison failed; a count or inventory problem does not count.
-            caught = [any(not g["ok"] for g in check(scene, rb)["geometryChecks"]) for rb in readbacks]
+            caught = [any(not g["ok"] for g in safe_check(scene, rb)["geometryChecks"]) for rb in readbacks]
             controls[control] = bool(caught) and all(caught)
             print(f"negative control {control}: {'rejected by every row' if controls[control] else 'NOT REJECTED by some row'}")
         CONTROL = None
-    rows = [check(scene, rb) for rb in readbacks]
+    rows = [safe_check(scene, rb, name) for rb, name in zip(readbacks, names)]
     imports = inventory(readbacks)
     imports["problems"] += unreadable
+    if scene["id"] not in REFERENCE_MESHES:
+        imports["problems"].append(f"unpinned scene: {scene['id']} has no pinned mesh counts; this run checks {', '.join(sorted(REFERENCE_MESHES))}")
     bad = len(imports["problems"]) + sum(r["geometry"] != "ok" for r in rows) + sum(not v for v in controls.values())
     record = {
         "date": dt.date.today().isoformat(),
