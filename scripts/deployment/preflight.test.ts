@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { parse, stringify } from "smol-toml";
 import {
@@ -578,6 +579,14 @@ test("malformed API data and wrong deployed bindings are blocked", async () => {
 });
 test("runtime smoke uses only public GETs and verifies denial, environment and SPA", async () => {
   const methods: string[] = [];
+  // #474: bare HTML at the root no longer passes; the stub is a whole deployment of one build.
+  const code = "document.getElementById('root').append('ok');";
+  const build = {
+    contract: "scenographist.build/v1",
+    buildId: "preflight-fixture",
+    entry: "/assets/index-fixture.js",
+    entrySha256: createHash("sha256").update(code).digest("hex"),
+  };
   const request = (async (input: any, init: any) => {
     methods.push(init.method);
     const url = new URL(String(input));
@@ -585,16 +594,23 @@ test("runtime smoke uses only public GETs and verifies denial, environment and S
       ? Response.json({ status: "ok", environment: "production" })
       : url.pathname === "/api/projects"
         ? Response.json({ error: "auth" }, { status: 401 })
-        : new Response("<!doctype html>", {
-            headers: { "Content-Type": "text/html" },
-          });
+        : url.pathname === "/build.json"
+          ? Response.json(build)
+          : url.pathname === build.entry
+            ? new Response(code, { headers: { "Content-Type": "text/javascript" } })
+            : new Response(
+                `<!doctype html><head><meta name="scenographist-build" content="${build.buildId}"></head><div id="root"></div><script type="module" src="${build.entry}"></script>`,
+                { headers: { "Content-Type": "text/html" } },
+              );
   }) as typeof fetch;
+  const result = await smoke("http://127.0.0.1:4180", "production", request, { build, hydrate: null });
   assert.deepEqual(
-    await smoke("http://127.0.0.1:4180", "production", request),
+    { health: result.health, unauthorized: result.unauthorized, spa: result.spa },
     { health: true, unauthorized: true, spa: true },
   );
+  assert.deepEqual(result, { health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
   assert(methods.every((m) => m === "GET"));
-  await assert.rejects(smoke("https://token@host.test", "production", request));
+  await assert.rejects(smoke("https://token@host.test", "production", request, { build, hydrate: null }), /Invalid smoke origin/);
 });
 
 test("ambient account and environment cannot retarget an approved operation", () => {
@@ -715,7 +731,8 @@ test("a disabled worker endpoint is not inferred from the account subdomain", as
 });
 test("oversized health data fails without returning response contents", async () => {
   const request = (async () => new Response("x".repeat(65537))) as typeof fetch;
-  await assert.rejects(smoke("https://app.owner.com", "production", request));
+  const build = { buildId: "preflight-fixture", entry: "/assets/index-fixture.js", entrySha256: "0".repeat(64) };
+  await assert.rejects(smoke("https://app.owner.com", "production", request, { build, hydrate: null }), /Response body too large/);
 });
 test("duplicate cross-type bindings are rejected before Wrangler or API access", () => {
   const f = fixture();
