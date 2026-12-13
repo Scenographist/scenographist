@@ -94,11 +94,15 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   const body = await parseBody(await c.req.json().catch(() => null), exportRequestSchema);
   const { scene, plan: result } = await plan(c.env, userId, sceneId, body);
   // The caller's Idempotency-Key, when sent, names this request (#469): a
-  // repeat answers with the package the first attempt created.
+  // repeat answers with the package the first attempt created. The key belongs
+  // to that request: used again for another scene, kind or options it is
+  // refused (409) rather than answered with a package for something else.
   const key = c.req.header("Idempotency-Key")?.trim();
   if (key !== undefined && (!key || key.length > 200)) throw badRequest("Idempotency-Key must be 1 to 200 characters");
   const replay = async () => {
     const existing = key ? await packageForRequest(c.env.DB, userId, key) : null;
+    if (existing && (existing.scene_id !== sceneId || existing.kind !== body.kind || existing.options !== JSON.stringify(body.options)))
+      throw new ApiError(409, "This Idempotency-Key was already used for a different export request");
     return existing ? c.json({ id: existing.id, status: packageStatus(existing) }, 202) : null;
   };
   const earlier = await replay();

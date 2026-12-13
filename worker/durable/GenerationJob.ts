@@ -393,6 +393,9 @@ export class GenerationJob implements DurableObject {
       if (++pending.missing >= 5) return forget();
       return again();
     }
+    // Waiting on a queue that may only be slow is not counted: recovery
+    // applies its own stall budget, measured from the last file to change.
+    if (outcome === "waiting") return again();
     if (++pending.attempts > MAX_ENQUEUE_ATTEMPTS) {
       try {
         await abandonExportPackage(this.env, pending.packageId);

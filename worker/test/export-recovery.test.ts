@@ -12,6 +12,7 @@ import { handleQueueBatch, MAX_START_ATTEMPTS, type QueueBody } from "../queue";
 import { contributor, contributorsFor } from "../services/export/registry";
 import { STORAGE_RETRY, type ExportMessage } from "../services/export/handler";
 import {
+  EXPORT_RECOVERY,
   LOST_FILE,
   MAX_REPAIR_ATTEMPTS,
   recoverExportPackage,
@@ -156,6 +157,13 @@ const dispatchRow = (packageId: string) =>
 const repairs = (packageId: string) =>
   env.DB.prepare("SELECT target, reason, attempts, resolved_at FROM export_repairs WHERE package_id = ? ORDER BY target").bind(packageId).all<{ target: string; reason: string; attempts: number; resolved_at: string | null }>().then((r) => r.results);
 
+/** Make the package's waiting repair records look older than the stall budget. */
+const stall = (packageId: string) =>
+  env.DB.prepare("UPDATE export_repairs SET waiting_since = ? WHERE package_id = ? AND resolved_at IS NULL AND waiting_since IS NOT NULL")
+    .bind(new Date(Date.now() - EXPORT_RECOVERY.stallMs - 1000).toISOString(), packageId)
+    .run();
+const target = (m: ExportMessage) => ("final" in m ? "final" : m.fileId);
+
 /** Fail matching D1 statements while `failing()` is true. */
 function faultDatabase(matches: (sql: string) => boolean, failing: () => boolean) {
   const prepare = env.DB.prepare.bind(env.DB);
@@ -239,6 +247,24 @@ describe("dispatch (#469)", () => {
     expect([...writes.values()].every((count) => count === 1)).toBe(true);
   });
 
+  // The fixture's other sizes (one batch each below 100; two at 100).
+  const lostAck = [0, 1, 99, 100].flatMap((n) => Array.from({ length: Math.ceil((n + 1) / 100) }, (_, i) => [n, i + 1] as const));
+  it.each(lostAck)("a %i-file package with a lost acknowledgement on send %i ends in one package with each file written once", async (n, failing) => {
+    sendFaults.set(failing, "lost-ack");
+    const { res, body } = await create(n);
+    expect(res.status).toBe(202);
+    expect((await dispatchRow(body.id!))!.state).toBe("pending");
+    await alarm(body.id!);
+    expect(await dispatchRow(body.id!)).toEqual({ state: "dispatched", total: n + 1, sent: n + 1 });
+    // The ambiguous batch is in the queue twice.
+    const batch = failing === 1 ? Math.min(n + 1, 100) : n + 1 - 100;
+    expect(accepted).toHaveLength(n + 1 + batch);
+    expect(await drain()).toEqual([]);
+    await expectOutcome(body.id!, n, "succeeded");
+    expect(writes.size).toBe(n);
+    expect([...writes.values()].every((count) => count === 1)).toBe(true);
+  });
+
   it("a failed cursor update after an accepted send is resumed like a lost acknowledgement", async () => {
     let failing = true;
     faultDatabase((sql) => sql.startsWith("UPDATE export_dispatches SET sent"), () => failing);
@@ -299,6 +325,28 @@ describe("dispatch (#469)", () => {
     expect((await create(1, { "Idempotency-Key": "synthetic-request-1" })).body).toEqual({ id: first.body.id, status: "succeeded" });
   });
 
+  it("an Idempotency-Key used again for another scene or other options is refused, not answered with the first package", async () => {
+    const first = await create(1, { "Idempotency-Key": "synthetic-request-1" });
+    expect(first.res.status).toBe(202);
+    const project = (await (await requestAs(owner, "/api/projects", json("POST", { title: "Second fixture", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+    const other = ((await (await requestAs(owner, `/api/projects/${project.id}/scenes`, json("POST", { title: "Second fixture" }))).json()) as { id: string }).id;
+    const send = (scene: string, body: unknown) => {
+      const init = json("POST", body);
+      return requestAs(owner, `/api/scenes/${scene}/exports`, { ...init, headers: { ...(init.headers as Record<string, string>), "Idempotency-Key": "synthetic-request-1" } });
+    };
+    const elsewhere = await send(other, { kind: "stage" });
+    expect(elsewhere.status).toBe(409);
+    expect(((await elsewhere.json()) as { id?: string }).id).toBeUndefined();
+    expect((await send(sceneId, { kind: "stage", options: { blockout: "omit" } })).status).toBe(409);
+    expect((await send(sceneId, { kind: "previs" })).status).toBe(409);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM export_packages").first<{ n: number }>())!.n).toBe(1);
+    expect(await env.DB.prepare("SELECT scene_id FROM export_packages WHERE id = ?").bind(first.body.id).first("scene_id")).toBe(sceneId);
+    // Negative control: the identical request is still a replay.
+    const replay = await send(sceneId, { kind: "stage" });
+    expect(replay.status).toBe(202);
+    expect(((await replay.json()) as { id: string }).id).toBe(first.body.id);
+  });
+
   it("negative control: a different key, or no key, creates a separate package", async () => {
     const a = await create(1, { "Idempotency-Key": "synthetic-request-a" });
     const b = await create(1, { "Idempotency-Key": "synthetic-request-b" });
@@ -313,6 +361,21 @@ describe("dispatch (#469)", () => {
     const init = json("POST", { kind: "stage" });
     const res = await requestAs(other, `/api/scenes/${scene.id}/exports`, { ...init, headers: { ...(init.headers as Record<string, string>), "Idempotency-Key": "synthetic-request-a" } });
     expect(((await res.json()) as { id: string }).id).not.toBe(a.body.id);
+  });
+
+  it.each(SIZES)("duplicate finalisation of a %i-file package leaves one terminal outcome", async (n) => {
+    const { body } = await create(n);
+    const final = accepted.at(-1)!;
+    expect(await drain()).toEqual([]);
+    const settled = await env.DB.prepare("SELECT status, error, updated_at FROM export_packages WHERE id = ?").bind(body.id).first();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const b = deliver([final, final, final]);
+    await handleQueueBatch(b, env);
+    expect(b.messages.every((m) => m.acked && !m.retried)).toBe(true);
+    expect(await env.DB.prepare("SELECT status, error, updated_at FROM export_packages WHERE id = ?").bind(body.id).first()).toEqual(settled);
+    expect(await repairs(body.id!)).toEqual([]);
+    await expectOutcome(body.id!, n, "succeeded");
+    expect([...writes.values()].every((count) => count === 1)).toBe(true);
   });
 
   it("duplicate finalisation leaves one terminal outcome", async () => {
@@ -364,7 +427,7 @@ describe("dispatch (#469)", () => {
 describe("queue consumer (#470)", () => {
   const reads = (sql: string) => sql.startsWith("SELECT * FROM export_packages WHERE id");
 
-  it("a database read that recovers on the second attempt is processed exactly once", async () => {
+  it("a database read that recovers on the second attempt is processed exactly once (fault before the file is started)", async () => {
     const { body } = await create(1);
     let failures = 1;
     faultDatabase(reads, () => failures-- > 0);
@@ -380,6 +443,30 @@ describe("queue consumer (#470)", () => {
     expect(await drain(1)).toEqual([]);
     await expectOutcome(body.id!, 1, "succeeded");
     expect(writes.get(path(0))).toBe(1);
+  });
+
+  // Once a file has been started, a redelivery cannot tell how far the first
+  // attempt got, so the deterministic writer runs again; the conditional put
+  // keeps the first object, so the outcome is still recorded once.
+  it.each([
+    ["the cancellation check before storing", (sql: string) => sql.startsWith("SELECT cancelled_at FROM export_packages")],
+    ["recording the stored file", (sql: string) => sql.startsWith("UPDATE export_files SET status = 'succeeded'")],
+  ])("a fault after the file is started (%s) recovers on redelivery with one stored object and one outcome", async (_name, matches) => {
+    const { body } = await create(1);
+    let failures = 1;
+    faultDatabase(matches, () => failures-- > 0);
+    const first = deliver([accepted[0]], 1);
+    await handleQueueBatch(first, env);
+    expect(first.messages[0]).toMatchObject({ acked: false, retried: true });
+    const second = deliver([accepted[0]], 2);
+    await handleQueueBatch(second, env);
+    expect(second.messages[0]).toMatchObject({ acked: true, retried: false });
+    // Not exactly once for the writer: it ran on both deliveries.
+    expect(writes.get(path(0))).toBe(2);
+    expect(await repairs(body.id!)).toEqual([]);
+    expect(await drain(1)).toEqual([]);
+    await expectOutcome(body.id!, 1, "succeeded");
+    expect(writes.get(path(0))).toBe(2);
   });
 
   it("a read that fails on every attempt is recorded for repair, never silently acknowledged", async () => {
@@ -481,8 +568,12 @@ describe("queue consumer (#470)", () => {
     vi.mocked(env.DB.prepare).mockRestore();
     expect(failed.messages[0]).toMatchObject({ acked: true, retried: false });
     expect((await repairs(body.id!)).map((r) => [r.target, r.reason])).toEqual([["final", "lost_finaliser"]]);
-    // The file messages were lost before delivery: the repair sends them again.
+    // The file messages may still be queued: the repair waits for them.
     const before = accepted.length;
+    await alarm(body.id!);
+    expect(accepted).toHaveLength(before);
+    // No file has changed state for the stall budget: now they are sent again.
+    await stall(body.id!);
     await alarm(body.id!);
     expect(accepted.slice(before).map((m) => ("final" in m ? "final" : m.fileId))).toEqual([
       (accepted[0] as { fileId: string }).fileId,
@@ -493,6 +584,181 @@ describe("queue consumer (#470)", () => {
     await alarm(body.id!);
     expect((await repairs(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
     await expectOutcome(body.id!, 2, "succeeded");
+  });
+
+  it("a waiting finaliser never fails a package whose files are only slow", async () => {
+    const { body } = await create(3);
+    const final = accepted.at(-1)!;
+    // Only the final message is delivered; the three file messages stay queued.
+    for (let attempts = 1; attempts <= MAX_START_ATTEMPTS; attempts++) await handleQueueBatch(deliver([final], attempts), env);
+    expect((await repairs(body.id!)).map((r) => [r.target, r.reason])).toEqual([["final", "waiting_finaliser"]]);
+    // Far more alarms and sweeps than the old budget: nothing is sent again,
+    // nothing is counted and nothing is given up.
+    for (let pass = 0; pass < 2 * MAX_REPAIR_ATTEMPTS + 2; pass++) {
+      await alarm(body.id!);
+      expect(await recoverExports(env)).toBe(1);
+    }
+    expect(accepted).toHaveLength(4);
+    expect(await repairs(body.id!)).toEqual([{ target: "final", reason: "waiting_finaliser", attempts: 0, resolved_at: null }]);
+    expect((await env.DB.prepare("SELECT status FROM export_files WHERE package_id = ?").bind(body.id).all<{ status: string }>()).results.map((f) => f.status)).toEqual(["queued", "queued", "queued"]);
+    expect(await env.DB.prepare("SELECT status FROM export_packages WHERE id = ?").bind(body.id).first("status")).toBe("queued");
+    // The alarm is still armed for the late files.
+    expect(await alarm(body.id!)).toBe(true);
+    // The original, never-lost file messages arrive late and finish the package.
+    await handleQueueBatch(deliver(accepted.slice(0, 3)), env);
+    await expectOutcome(body.id!, 3, "succeeded");
+    expect([...writes.values()]).toEqual([1, 1, 1]);
+    await alarm(body.id!);
+    expect((await repairs(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+    expect(accepted).toHaveLength(4);
+  });
+
+  it("a stall is counted only while no file changes state, and a spent stall budget ends the package once", async () => {
+    const { body } = await create(3);
+    const final = accepted.at(-1)!;
+    const files = accepted.slice(0, 3);
+    for (let attempts = 1; attempts <= MAX_START_ATTEMPTS; attempts++) await handleQueueBatch(deliver([final], attempts), env);
+    const finalRepair = async () => (await repairs(body.id!)).find((r) => r.target === "final")!;
+    await alarm(body.id!);
+    // First stall: every unfinished file and a final message are sent again.
+    await stall(body.id!);
+    await alarm(body.id!);
+    expect(accepted.slice(4).map(target)).toEqual([...files.map(target), "final"]);
+    expect((await finalRepair()).attempts).toBe(1);
+    // Negative control: inside the budget the next alarm sends and counts nothing.
+    await alarm(body.id!);
+    expect(accepted).toHaveLength(8);
+    expect((await finalRepair()).attempts).toBe(1);
+    // One file finishes: that is progress, so the count starts again.
+    await handleQueueBatch(deliver([files[0]]), env);
+    await stall(body.id!);
+    await alarm(body.id!);
+    expect(accepted).toHaveLength(8);
+    expect((await finalRepair()).attempts).toBe(0);
+    // No further progress: only the two unfinished files are sent again, then lost.
+    for (let round = 1; round <= MAX_REPAIR_ATTEMPTS; round++) {
+      const before = accepted.length;
+      await stall(body.id!);
+      await alarm(body.id!);
+      expect(accepted.slice(before).map(target)).toEqual([target(files[1]), target(files[2]), "final"]);
+      expect((await finalRepair()).attempts).toBe(round);
+      expect(await env.DB.prepare("SELECT status FROM export_packages WHERE id = ?").bind(body.id).first("status")).toBe("running");
+    }
+    const sent = accepted.length;
+    await stall(body.id!);
+    await alarm(body.id!);
+    expect(accepted).toHaveLength(sent);
+    await expectOutcome(body.id!, 3, "failed", [path(1), path(2)]);
+    const lost = (await env.DB.prepare("SELECT error FROM export_files WHERE package_id = ? AND status = 'failed'").bind(body.id).all<{ error: string }>()).results;
+    expect(lost.map((f) => f.error)).toEqual([LOST_FILE, LOST_FILE]);
+    expect((await repairs(body.id!)).every((r) => r.resolved_at !== null)).toBe(true);
+    // A message that turns up after all writes nothing and changes nothing.
+    await handleQueueBatch(deliver(accepted), env);
+    await expectOutcome(body.id!, 3, "failed", [path(1), path(2)]);
+    expect(writes.get(path(1))).toBeUndefined();
+  });
+
+  it("a file message sent again is waited for, not counted, while it may still be queued", async () => {
+    const { body } = await create(1);
+    let failing = true;
+    faultDatabase(reads, () => failing);
+    for (let attempts = 1; attempts <= MAX_START_ATTEMPTS; attempts++) await handleQueueBatch(deliver([accepted[0]], attempts), env);
+    failing = false;
+    const fileId = (accepted[0] as { fileId: string }).fileId;
+    // The consumer gave the message up, so it is sent again at once.
+    await alarm(body.id!);
+    expect(accepted.slice(2).map(target)).toEqual([fileId, "final"]);
+    // The resent message is slow: more alarms than the budget change nothing.
+    for (let pass = 0; pass < MAX_REPAIR_ATTEMPTS + 2; pass++) {
+      await alarm(body.id!);
+      await recoverExports(env);
+    }
+    expect(accepted).toHaveLength(4);
+    expect(await repairs(body.id!)).toEqual([{ target: fileId, reason: "lost_file", attempts: 1, resolved_at: null }]);
+    expect(await env.DB.prepare("SELECT status FROM export_files WHERE id = ?").bind(fileId).first("status")).toBe("queued");
+    // It arrives late and is written.
+    await handleQueueBatch(deliver([accepted[2]]), env);
+    await expectOutcome(body.id!, 1, "succeeded");
+    expect(writes.get(path(0))).toBe(1);
+    // Negative control: one that never arrives is sent again after the stall budget.
+    const second = await create(1);
+    const lost = accepted.at(-2)!;
+    failing = true;
+    for (let attempts = 1; attempts <= MAX_START_ATTEMPTS; attempts++) await handleQueueBatch(deliver([lost], attempts), env);
+    failing = false;
+    await alarm(second.body.id!);
+    const before = accepted.length;
+    await stall(second.body.id!);
+    await alarm(second.body.id!);
+    expect(accepted.slice(before).map(target)).toEqual([target(lost), "final"]);
+    expect((await repairs(second.body.id!))[0]).toMatchObject({ attempts: 2, resolved_at: null });
+  });
+
+  it("a file given up while a late delivery is writing it keeps no object", async () => {
+    const { body } = await create(1);
+    const fileId = (accepted[0] as { fileId: string }).fileId;
+    const put = env.BUCKET.put.bind(env.BUCKET);
+    vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+      const stored = await put(...args);
+      // Recovery gives the file up between the write and its record.
+      await env.DB.batch([
+        env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ?").bind(LOST_FILE, fileId),
+        env.DB.prepare("UPDATE export_packages SET status = 'failed', error = 'synthetic' WHERE id = ?").bind(body.id),
+      ]);
+      return stored;
+    }) as R2Bucket["put"]);
+    const b = deliver([accepted[0]]);
+    await handleQueueBatch(b, env);
+    expect(b.messages[0]).toMatchObject({ acked: true, retried: false });
+    await expectOutcome(body.id!, 1, "failed", [path(0)]);
+  });
+
+  it("the sweep opens a record for a package whose messages all went to the dead-letter queue, and recovers it", async () => {
+    const { body } = await create(2);
+    faultDatabase(() => true, () => true);
+    expect(await drain()).toEqual(accepted);
+    vi.mocked(env.DB.prepare).mockRestore();
+    expect(await repairs(body.id!)).toEqual([]);
+    // Negative control: a package newer than the stall budget is left alone.
+    expect(await recoverExports(env)).toBe(0);
+    expect(await repairs(body.id!)).toEqual([]);
+    await env.DB.prepare("UPDATE export_packages SET updated_at = ? WHERE id = ?")
+      .bind(new Date(Date.now() - EXPORT_RECOVERY.stallMs - 1000).toISOString(), body.id).run();
+    expect(await recoverExports(env)).toBe(1);
+    expect(await repairs(body.id!)).toEqual([{ target: "final", reason: "stalled", attempts: 0, resolved_at: null }]);
+    // The record follows the stall budget: watch, then send the files again.
+    await alarm(body.id!);
+    expect(accepted).toHaveLength(3);
+    await stall(body.id!);
+    await alarm(body.id!);
+    expect(accepted.slice(3).map(target)).toEqual([target(accepted[0]), target(accepted[1]), "final"]);
+    expect(await drain(3)).toEqual([]);
+    await expectOutcome(body.id!, 2, "succeeded");
+    expect([...writes.values()]).toEqual([1, 1]);
+    // Negative control: a finished package is never picked up as stalled.
+    await env.DB.prepare("UPDATE export_packages SET updated_at = ? WHERE id = ?").bind("2000-01-01T00:00:00.000Z", body.id).run();
+    await alarm(body.id!);
+    expect(await recoverExports(env)).toBe(0);
+  });
+
+  it("the sweep rotates through more packages than its limit", async () => {
+    for (let call = 1; call <= 20; call++) sendFaults.set(call, "rejected");
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await create(1)).body.id!);
+    const swept = async () =>
+      (await env.DB.prepare("SELECT package_id, attempts FROM export_dispatches").all<{ package_id: string; attempts: number }>()).results
+        .filter((r) => r.attempts > 1).map((r) => r.package_id);
+    // Each create already failed once (attempts 1).
+    expect(await swept()).toEqual([]);
+    expect(await recoverExports(env, 2)).toBe(2);
+    const first = await swept();
+    expect(first).toHaveLength(2);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await recoverExports(env, 2)).toBe(2);
+    // The package the first sweep did not reach is reached by the second.
+    const left = ids.filter((p) => !first.includes(p));
+    expect(left).toHaveLength(1);
+    expect(await swept()).toContain(left[0]);
   });
 
   it("negative control: a finaliser that finds every file finished writes no repair record", async () => {

@@ -9,28 +9,38 @@
  * least once: the consumer skips finished files and R2 keeps the first object.
  *
  * The consumer writes an export_repairs row instead of acknowledging a message
- * that still fails on its last attempt. Recovery sends such messages again, at
- * most MAX_REPAIR_ATTEMPTS times, then marks the file lost and settles the
- * package, so every package ends in one terminal state.
+ * that still fails on its last attempt. Recovery sends a file message the
+ * consumer gave up on again at once. Anything that may still be in the queue
+ * (a file behind a waiting finaliser, or a message already sent again) is left
+ * alone until no file of the package has changed state for
+ * EXPORT_RECOVERY.stallMs; only such a stall is counted, at most
+ * MAX_REPAIR_ATTEMPTS times, before the file is marked lost and the package
+ * settled. A package that is merely slow is never failed.
  */
 import type { Env } from "../../env";
 import { id } from "../../lib/ids";
 import { ApiError } from "../../lib/errors";
-import { settlePackage, type ExportMessage } from "./handler";
+import { LOST_FILE, settlePackage, UNDISPATCHED_FILE, type ExportMessage } from "./handler";
+
+export { LOST_FILE, UNDISPATCHED_FILE };
 
 /** Queue sendBatch limit. */
 export const DISPATCH_BATCH = 100;
-/** Times a repair record's message is sent again before its file is lost. */
+/** Stalled resends of a repair record's message before its file is lost. */
 export const MAX_REPAIR_ATTEMPTS = 3;
+/**
+ * How long a package may show no file changing state before recovery treats
+ * its outstanding messages as lost rather than slow. A consumer invocation
+ * cannot run longer than 15 minutes, so nothing is in flight after this.
+ * Tests shorten it.
+ */
+export const EXPORT_RECOVERY = { stallMs: 30 * 60_000 };
 /** The repair target of the final message; file messages use the file id. */
 export const FINAL_TARGET = "final";
-export const LOST_FILE =
-  "Lost before it was written: the queue did not finish this file within the recovery budget. Export again.";
-export const UNDISPATCHED_FILE =
-  "Lost before it was written: the file could not be sent to the queue within the recovery budget. Export again.";
 
-export type RepairReason = "lost_file" | "lost_finaliser" | "waiting_finaliser";
-export type RecoveryOutcome = "done" | "pending" | "missing";
+export type RepairReason = "lost_file" | "lost_finaliser" | "waiting_finaliser" | "stalled";
+/** "waiting": nothing to do yet and nothing counted; call again later. */
+export type RecoveryOutcome = "done" | "pending" | "waiting" | "missing";
 
 interface DispatchRow {
   package_id: string;
@@ -42,6 +52,8 @@ interface RepairRow {
   id: string;
   target: string;
   attempts: number;
+  progress: string | null;
+  waiting_since: string | null;
 }
 
 const now = () => new Date().toISOString();
@@ -80,10 +92,10 @@ export function dispatchIntent(
 export async function packageForRequest(db: D1Database, userId: string, requestId: string) {
   return db
     .prepare(
-      "SELECT p.id, p.status, p.cancelled_at FROM export_dispatches d JOIN export_packages p ON p.id = d.package_id WHERE d.user_id = ? AND d.request_id = ?",
+      "SELECT p.id, p.status, p.cancelled_at, p.scene_id, p.kind, p.options FROM export_dispatches d JOIN export_packages p ON p.id = d.package_id WHERE d.user_id = ? AND d.request_id = ?",
     )
     .bind(userId, requestId)
-    .first<{ id: string; status: string; cancelled_at: string | null }>();
+    .first<{ id: string; status: string; cancelled_at: string | null; scene_id: string; kind: string; options: string }>();
 }
 
 async function sendAll(env: Env, messages: ExportMessage[], from = 0, sent?: (count: number) => Promise<void>) {
@@ -149,10 +161,16 @@ export async function dispatchPackage(env: Env, packageId: string): Promise<"dis
 export async function recordExportRepair(env: Env, body: ExportMessage, reason: RepairReason, detail?: unknown) {
   const time = now();
   // No row is written for a package that no longer exists: nothing to repair.
+  // On a repeat, waiting_since is cleared (the message is known to be out of
+  // the queue again) and a record that had been resolved starts afresh.
   const written = await env.DB.prepare(
     `INSERT INTO export_repairs (id, package_id, target, reason, detail, created_at, updated_at)
      SELECT ?, id, ?, ?, ?, ?, ? FROM export_packages WHERE id = ?
-     ON CONFLICT (package_id, target) DO UPDATE SET reason = excluded.reason, detail = excluded.detail, updated_at = excluded.updated_at, resolved_at = NULL`,
+     ON CONFLICT (package_id, target) DO UPDATE SET reason = excluded.reason, detail = excluded.detail, updated_at = excluded.updated_at,
+       waiting_since = NULL,
+       attempts = CASE WHEN export_repairs.resolved_at IS NULL THEN export_repairs.attempts ELSE 0 END,
+       progress = CASE WHEN export_repairs.resolved_at IS NULL THEN export_repairs.progress ELSE NULL END,
+       resolved_at = NULL`,
   )
     .bind(id("exprep"), "final" in body ? FINAL_TARGET : body.fileId, reason, detail === undefined ? null : text(detail), time, time, body.packageId)
     .run();
@@ -196,8 +214,10 @@ export async function abandonExportPackage(env: Env, packageId: string) {
 
 /**
  * Resume an incomplete dispatch and work through the package's open repair
- * records. "pending" means call again later; "missing" means the package row
- * does not exist (not yet, or no longer).
+ * records. "pending" means work was sent or is still unsent; "waiting" means
+ * the queue may still hold the package's messages and nothing was counted;
+ * both mean call again later. "missing" means the package row does not exist
+ * (not yet, or no longer).
  */
 export async function recoverExportPackage(env: Env, packageId: string): Promise<RecoveryOutcome> {
   const exists = await env.DB.prepare("SELECT id FROM export_packages WHERE id = ?").bind(packageId).first();
@@ -209,20 +229,23 @@ export async function recoverExportPackage(env: Env, packageId: string): Promise
     return "pending";
   }
   const { results: repairs } = await env.DB.prepare(
-    "SELECT id, target, attempts FROM export_repairs WHERE package_id = ? AND resolved_at IS NULL",
+    "SELECT id, target, attempts, progress, waiting_since FROM export_repairs WHERE package_id = ? AND resolved_at IS NULL",
   )
     .bind(packageId)
     .all<RepairRow>();
   if (!repairs.length) return "done";
-  const resolve = async (rows: RepairRow[]) => {
-    const time = now();
-    // D1 binds at most 100 values per statement.
+  // D1 binds at most 100 values per statement.
+  const update = async (rows: RepairRow[], set: string, ...values: unknown[]) => {
     for (let i = 0; i < rows.length; i += 90) {
       const part = rows.slice(i, i + 90);
-      await env.DB.prepare(`UPDATE export_repairs SET resolved_at = ?, updated_at = ? WHERE id IN (${part.map(() => "?").join(",")})`)
-        .bind(time, time, ...part.map((r) => r.id))
+      await env.DB.prepare(`UPDATE export_repairs SET ${set} WHERE id IN (${part.map(() => "?").join(",")})`)
+        .bind(...values, ...part.map((r) => r.id))
         .run();
     }
+  };
+  const resolve = (rows: RepairRow[]) => {
+    const time = now();
+    return update(rows, "resolved_at = ?, updated_at = ?", time, time);
   };
   const pkg = await env.DB.prepare("SELECT status, cancelled_at FROM export_packages WHERE id = ?")
     .bind(packageId)
@@ -232,13 +255,16 @@ export async function recoverExportPackage(env: Env, packageId: string): Promise
     await resolve(repairs);
     return "done";
   }
-  const unfinished = async () =>
+  const files = async () =>
     (
-      await env.DB.prepare("SELECT id FROM export_files WHERE package_id = ? AND status IN ('queued','running') ORDER BY rowid")
+      await env.DB.prepare("SELECT id, status FROM export_files WHERE package_id = ? ORDER BY rowid")
         .bind(packageId)
-        .all<{ id: string }>()
-    ).results.map((f) => f.id);
-  let pending = await unfinished();
+        .all<{ id: string; status: string }>()
+    ).results;
+  const unfinished = (rows: { id: string; status: string }[]) =>
+    rows.filter((f) => f.status === "queued" || f.status === "running").map((f) => f.id);
+  const rows = await files();
+  let pending = unfinished(rows);
   if (!pending.length) {
     // Every file finished but the package was never settled: a lost finaliser.
     await settlePackage(env, packageId);
@@ -247,45 +273,84 @@ export async function recoverExportPackage(env: Env, packageId: string): Promise
   }
   // A file repair whose file has finished since needs nothing more.
   await resolve(repairs.filter((r) => r.target !== FINAL_TARGET && !pending.includes(r.target)));
-  let open = repairs.filter((r) => r.target === FINAL_TARGET || pending.includes(r.target));
-  const spent = open.filter((r) => r.attempts >= MAX_REPAIR_ATTEMPTS);
-  if (spent.length) {
-    // The budget is spent: the file is lost, not waiting.
-    if (spent.some((r) => r.target === FINAL_TARGET)) await abandonFiles(env, packageId, LOST_FILE);
-    else await abandonFiles(env, packageId, LOST_FILE, spent.map((r) => r.target));
-    await resolve(spent);
-    pending = await unfinished();
-    open = open.filter((r) => !spent.includes(r) && (r.target === FINAL_TARGET ? pending.length > 0 : pending.includes(r.target)));
+  const time = Date.now();
+  // A message sent again may still be queued. It counts as lost only once it
+  // has been out for the stall budget; until then it is waited for.
+  const stalled = (r: RepairRow) => time - Date.parse(r.waiting_since!) >= EXPORT_RECOVERY.stallMs;
+  const lost: RepairRow[] = [];
+  const resend: RepairRow[] = [];
+  let waiting = false;
+  for (const r of repairs) {
+    if (r.target === FINAL_TARGET || !pending.includes(r.target)) continue;
+    // waiting_since NULL: the consumer gave the message up, so it is not queued.
+    if (r.waiting_since !== null && !stalled(r)) waiting = true;
+    else (r.attempts >= MAX_REPAIR_ATTEMPTS ? lost : resend).push(r);
+  }
+  // The final record watches the whole package. Its files' messages were sent
+  // and may simply be slow, so they are sent again only after a stall: no file
+  // changing state for the budget. Any change starts the count again.
+  const final = repairs.find((r) => r.target === FINAL_TARGET);
+  let everyFile: "resend" | "lost" | undefined;
+  if (final) {
+    const count = (status: string) => rows.filter((f) => f.status === status).length;
+    const progress = ["queued", "running", "succeeded", "failed"].map(count).join(":");
+    if (final.progress !== progress) {
+      await update([final], "progress = ?, waiting_since = ?, attempts = 0, updated_at = ?", progress, now(), now());
+      waiting = true;
+    } else if (final.waiting_since === null) {
+      await update([final], "waiting_since = ?, updated_at = ?", now(), now());
+      waiting = true;
+    } else if (!stalled(final)) waiting = true;
+    else everyFile = final.attempts >= MAX_REPAIR_ATTEMPTS ? "lost" : "resend";
+  }
+  if (everyFile === "lost") {
+    // The stall budget is spent: the files are lost, not waiting.
+    await abandonFiles(env, packageId, LOST_FILE);
+    await resolve(repairs);
+    return "done";
+  }
+  if (lost.length) {
+    await abandonFiles(env, packageId, LOST_FILE, lost.map((r) => r.target));
+    await resolve(lost);
+    pending = unfinished(await files());
     if (!pending.length) {
+      // abandonFiles settled the package.
       await resolve(repairs);
       return "done";
     }
-    if (!open.length) return "done";
   }
-  const targets = open.some((r) => r.target === FINAL_TARGET) ? pending : open.map((r) => r.target);
-  try {
-    await sendAll(env, [
-      ...targets.map((fileId) => ({ kind: "export" as const, packageId, fileId })),
-      { kind: "export" as const, packageId, final: true as const },
-    ]);
-  } catch (error) {
-    console.error(`Export repair for ${packageId} could not be sent:`, error);
+  const sending = everyFile === "resend" ? [...resend, final!] : resend;
+  if (sending.length) {
+    const targets = everyFile === "resend" ? pending : resend.map((r) => r.target);
+    try {
+      await sendAll(env, [
+        ...targets.map((fileId) => ({ kind: "export" as const, packageId, fileId })),
+        { kind: "export" as const, packageId, final: true as const },
+      ]);
+    } catch (error) {
+      console.error(`Export repair for ${packageId} could not be sent:`, error);
+      return "pending";
+    }
+    await update(sending, "attempts = attempts + 1, waiting_since = ?, updated_at = ?", now(), now());
     return "pending";
   }
-  for (let i = 0; i < open.length; i += 90) {
-    const part = open.slice(i, i + 90);
-    await env.DB.prepare(`UPDATE export_repairs SET attempts = attempts + 1, updated_at = ? WHERE id IN (${part.map(() => "?").join(",")})`)
-      .bind(now(), ...part.map((r) => r.id))
-      .run();
-  }
-  return "pending";
+  // With no record left to work through, the last file message settles the
+  // package and the sweep watches for a stall.
+  return waiting ? "waiting" : "done";
 }
 
-/** Cron sweep: every package with a pending dispatch or an open repair. */
+/**
+ * Cron sweep: every package with a pending dispatch or an open repair, least
+ * recently swept first, then packages left unfinished with no record at all
+ * (their messages went to the dead-letter queue, or were lost), which get a
+ * 'stalled' record so the stall budget applies to them too.
+ */
 export async function recoverExports(env: Env, limit = 50) {
   const { results } = await env.DB.prepare(
-    `SELECT package_id FROM export_dispatches WHERE state = 'pending'
-     UNION SELECT package_id FROM export_repairs WHERE resolved_at IS NULL LIMIT ?`,
+    `SELECT package_id FROM (
+       SELECT package_id, updated_at FROM export_dispatches WHERE state = 'pending'
+       UNION ALL SELECT package_id, updated_at FROM export_repairs WHERE resolved_at IS NULL
+     ) GROUP BY package_id ORDER BY MIN(updated_at), package_id LIMIT ?`,
   )
     .bind(limit)
     .all<{ package_id: string }>();
@@ -295,6 +360,24 @@ export async function recoverExports(env: Env, limit = 50) {
     await recoverExportPackage(env, row.package_id).catch((error) =>
       console.error(`Export recovery failed for ${row.package_id}:`, error),
     );
+    // Swept rows go to the back of the order, so a long list rotates.
+    const time = now();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE export_dispatches SET updated_at = ? WHERE package_id = ? AND state = 'pending'").bind(time, row.package_id),
+      env.DB.prepare("UPDATE export_repairs SET updated_at = ? WHERE package_id = ? AND resolved_at IS NULL").bind(time, row.package_id),
+    ]).catch(() => undefined);
   }
-  return results.length;
+  const { results: stale } = await env.DB.prepare(
+    `SELECT p.id FROM export_packages p JOIN export_dispatches d ON d.package_id = p.id
+     WHERE p.status IN ('queued','running') AND p.cancelled_at IS NULL AND d.state = 'dispatched' AND p.updated_at < ?
+       AND NOT EXISTS (SELECT 1 FROM export_repairs r WHERE r.package_id = p.id AND r.resolved_at IS NULL)
+     ORDER BY p.updated_at, p.id LIMIT ?`,
+  )
+    .bind(new Date(Date.now() - EXPORT_RECOVERY.stallMs).toISOString(), limit)
+    .all<{ id: string }>();
+  for (const row of stale)
+    await recordExportRepair(env, { kind: "export", packageId: row.id, final: true }, "stalled").catch((error) =>
+      console.error(`Export stall record failed for ${row.id}:`, error),
+    );
+  return results.length + stale.length;
 }

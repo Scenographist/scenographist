@@ -8,6 +8,10 @@
 --
 -- export_repairs is written by the queue consumer instead of acknowledging a
 -- message that still fails on its last attempt. target is a file id or 'final'.
+-- waiting_since is when the message was last sent again, or when the final
+-- record last saw a file change state (NULL: the message is known to be gone);
+-- progress is that record's last view of the file states. reason 'stalled' is
+-- written by the hourly sweep for a package left unfinished with no record.
 --
 -- A build without these tables ignores them.
 CREATE TABLE export_dispatches (
@@ -31,9 +35,11 @@ CREATE TABLE export_repairs (
   package_id  TEXT NOT NULL REFERENCES export_packages (id) ON DELETE CASCADE,
   target      TEXT NOT NULL,
   reason      TEXT NOT NULL
-              CHECK (reason IN ('lost_file','lost_finaliser','waiting_finaliser')),
+              CHECK (reason IN ('lost_file','lost_finaliser','waiting_finaliser','stalled')),
   detail      TEXT,
   attempts    INTEGER NOT NULL DEFAULT 0,
+  progress    TEXT,
+  waiting_since TEXT,
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT,

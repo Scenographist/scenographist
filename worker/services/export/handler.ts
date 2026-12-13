@@ -133,6 +133,10 @@ export async function handleExportMessage(
           .bind(file.id).first<{ status: string; error: string | null }>();
         if (current?.status === "failed" && current.error === CANCELLED_FILE && await cancelled(env, pkg.id))
           await env.BUCKET.delete(file.r2_key);
+        // Recovery gave the file up while this late delivery was writing it:
+        // the package is settled without it, so a failed file keeps no object.
+        else if (current?.status === "failed" && (current.error === LOST_FILE || current.error === UNDISPATCHED_FILE))
+          await env.BUCKET.delete(file.r2_key);
         return "done";
       }
     }
@@ -144,6 +148,11 @@ export async function handleExportMessage(
 /** Error text on a cancelled package and on each file it left unwritten (#160). */
 export const CANCELLED_PACKAGE = "Cancelled by its owner. Files written before cancelling are still available.";
 export const CANCELLED_FILE = "Cancelled before it was written.";
+/** Error text on a file that recovery gave up on (#470). */
+export const LOST_FILE =
+  "Lost before it was written: the queue did not finish this file within the recovery budget. Export again.";
+export const UNDISPATCHED_FILE =
+  "Lost before it was written: the file could not be sent to the queue within the recovery budget. Export again.";
 
 async function cancelled(env: Env, packageId: string) {
   const row = await env.DB.prepare("SELECT cancelled_at FROM export_packages WHERE id = ?")
