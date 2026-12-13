@@ -96,6 +96,14 @@
     {
       "name": "0023_breakdown_proposal.sql",
       "sha256": "e1a039c25379caf7fdcdae9b82b3040dc748d665767c2efc1caa3584576a61eb"
+    },
+    {
+      "name": "0024_stripe_pending_events.sql",
+      "sha256": "5adab2d50c56388ec20424732d3a733946107565cf2f4cd26c1e2761cffe3182"
+    },
+    {
+      "name": "0025_export_dispatch.sql",
+      "sha256": "df93c80ea43c971f4c4f303b56738c328f54c5e7666afb078e11d6223cbbbb3b"
     }
   ],
   "durableObjects": [
