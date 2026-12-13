@@ -20,6 +20,11 @@ import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
 import {
+  abandonExportPackage,
+  recoverExportPackage,
+  type RecoveryOutcome,
+} from "../services/export/dispatch";
+import {
   adapterConfig,
   adapterProblem,
   contentTypes,
@@ -49,7 +54,14 @@ interface PendingEnqueue {
   missing: number;
 }
 const ENQUEUE_DELAY = 60_000;
-const MAX_ENQUEUE_ATTEMPTS = 240;
+/** Export dispatch and repair recovery (#469); objects named export:{packageId}. */
+const EXPORT_KEY = "export";
+interface PendingExport {
+  packageId: string;
+  attempts: number;
+  missing: number;
+}
+export const MAX_ENQUEUE_ATTEMPTS = 240;
 
 /** Backoff schedule in ms. Generation rarely finishes in under ~20s. */
 const POLL_SCHEDULE = [
@@ -99,6 +111,22 @@ export class GenerationJob implements DurableObject {
           });
           await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
         }
+      });
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/export-recover" && request.method === "POST") {
+      const { packageId } = (await request.json()) as { packageId?: string };
+      if (!packageId) return new Response("Invalid identity", { status: 400 });
+      // Only the package id is stored; the file list and cursor live in D1.
+      await this.state.blockConcurrencyWhile(async () => {
+        if (!(await this.state.storage.get(EXPORT_KEY)))
+          await this.state.storage.put(EXPORT_KEY, {
+            packageId,
+            attempts: 0,
+            missing: 0,
+          });
+        if ((await this.state.storage.getAlarm()) === null)
+          await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
       });
       return Response.json({ ok: true });
     }
@@ -174,6 +202,9 @@ export class GenerationJob implements DurableObject {
   }
 
   async alarm(): Promise<void> {
+    const pendingExport =
+      await this.state.storage.get<PendingExport>(EXPORT_KEY);
+    if (pendingExport) return this.recoverExport(pendingExport);
     const job = await this.state.storage.get<JobState>(STATE_KEY);
     if (!job) {
       const pending = await this.state.storage.get<PendingEnqueue>(ENQUEUE_KEY);
@@ -334,6 +365,48 @@ export class GenerationJob implements DurableObject {
 
   /** Re-enqueue only work that D1 says has never been submitted. A duplicate
    * Queue delivery is safe because startJob owns the atomic dispatch claim. */
+  /**
+   * Resume an export package's dispatch and repairs (#469, #470). Re-arms
+   * until the package needs nothing more; a spent budget ends the package in
+   * one terminal state instead of leaving it queued for ever.
+   */
+  private async recoverExport(pending: PendingExport) {
+    const forget = async () => {
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+    };
+    const again = async () => {
+      await this.state.storage.put(EXPORT_KEY, pending);
+      await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+    };
+    let outcome: RecoveryOutcome;
+    try {
+      outcome = await recoverExportPackage(this.env, pending.packageId);
+    } catch (error) {
+      // The database was unavailable: neither done nor missing.
+      console.error(`Export recovery deferred for ${pending.packageId}`);
+      outcome = "pending";
+    }
+    if (outcome === "done") return forget();
+    if (outcome === "missing") {
+      // Registration happens before INSERT; bound abandoned registrations.
+      if (++pending.missing >= 5) return forget();
+      return again();
+    }
+    // Waiting on a queue that may only be slow is not counted: recovery
+    // applies its own stall budget, measured from the last file to change.
+    if (outcome === "waiting") return again();
+    if (++pending.attempts > MAX_ENQUEUE_ATTEMPTS) {
+      try {
+        await abandonExportPackage(this.env, pending.packageId);
+      } catch {
+        return again();
+      }
+      return forget();
+    }
+    return again();
+  }
+
   private async recoverEnqueue(pending: PendingEnqueue) {
     const row = await this.env.DB.prepare(
       "SELECT status,request_json,kind,provider,scene_id,object_id,quality FROM generation_jobs WHERE id = ? AND user_id = ?",
