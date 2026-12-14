@@ -1,0 +1,50 @@
+{
+  "$comment": "Synthetic fixture for the #415 offline pilot. OS, package and runtime versions were read from the S07 container on 2026-12-11 (Ubuntu 24.04.5, dpkg-query, node -v, tsx package.json). The GPU driver/runtime pair is a placeholder marked expected-unverified: the operator replaces it with the pair named in the approved dated offer. Agent and engine digests are synthetic.",
+  "schema": "scenographist.cloud-build/1",
+  "revision": "pilot-r1",
+  "base": {
+    "os": "ubuntu",
+    "version": "24.04.5"
+  },
+  "packages": [
+    {
+      "name": "ca-certificates",
+      "version": "20260816ubuntu0.24.04.2"
+    },
+    {
+      "name": "ffmpeg",
+      "version": "7:6.1.1-3ubuntu5"
+    }
+  ],
+  "runtimes": {
+    "node": "22.23.5",
+    "tsx": "4.20.5"
+  },
+  "gpu": {
+    "driver": "000.00",
+    "runtime": {
+      "name": "cuda",
+      "version": "0.0"
+    },
+    "status": "expected-unverified"
+  },
+  "backend": {
+    "name": "synthetic-gpu-backend",
+    "device": "gpu"
+  },
+  "agent": {
+    "version": "0.1.0",
+    "digest": "sha256:48b93c6192e4c8339414976561e7e6b1810b28e6fa6935c12e60d83f7000efe9"
+  },
+  "engine": {
+    "name": "scenographist-native-cpu-reference",
+    "version": "0.1.0",
+    "digest": "sha256:17cf35b97b1d6d4550f87593e88b344b76878083b183c828c242ca587f8909e1"
+  },
+  "recipes": [
+    {
+      "id": "fixture.copy",
+      "version": "1"
+    }
+  ]
+}

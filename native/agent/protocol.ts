@@ -44,7 +44,13 @@ export interface Capabilities {
   runtimes: Probed<{ name: string; version: string }[]>;
   /** sha256 over the installed agent and recipe files, sorted by path. */
   runtimeDigest: Probed<string>;
+  /** Present only on a disposable cloud host (#415): lifecycle for the scheduler, never account data. */
+  host?: { class: 'cloud-ephemeral'; displayName: string; region: string; expiresAt: string; image: { revision: string; manifestDigest: string } };
+  /** Present only when a backend probe is installed: what the renderer would actually select on this node. */
+  backend?: Probed<BackendInfo>;
 }
+/** Backend the render recipes select, and the self-check that proved it can run (#391, #415). */
+export interface BackendInfo { name: string; device: string; selfCheck: { passed: boolean; detail: string } }
 
 /** F2: an assignment names exactly what may be read, run and written. */
 export interface ArtifactRef { name: string; url: string; bytes: number; sha256: string }
