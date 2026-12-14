@@ -91,6 +91,29 @@ it("uploads with progress, then lists the file from the server", async () => {
   expect(screen.getByTestId("files-summary").textContent).toContain("1 file · 2.0 KB");
 });
 
+it("lists an upload that commits while the project's first listing is still in flight", async () => {
+  // The first listing reads the bucket before the upload commits and answers after it.
+  const base = globalThis.fetch as (url: string) => Promise<Response>;
+  let held = false;
+  let release: () => void = () => {};
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url !== "/api/projects/p1/files" || held) return base(url);
+    held = true;
+    const snapshot = [...stored];
+    await new Promise<void>((resolve) => { release = resolve; });
+    return Response.json(snapshot);
+  }));
+  renderFiles();
+  await waitFor(() => expect(held).toBe(true));
+  act(() => pick(photo()));
+  await waitFor(() => expect(xhrs).toHaveLength(1));
+  act(() => xhrs[0].finish());
+  await waitFor(() => expect(screen.queryByTestId("upload-queue")).toBeNull());
+  act(() => release());
+  await waitFor(() => expect(screen.getByTestId("files-summary").textContent).toContain("1 file · 2.0 KB"));
+  expect(await screen.findByText("site.jpg")).toBeTruthy();
+});
+
 it("keeps a failed upload with Retry, and the retry sends the same file once", async () => {
   renderFiles();
   await screen.findByTestId("files-empty");
