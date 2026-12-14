@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { releaseBuild, RELEASE_CONTRACT } from "../../shared/release";
 import {
   BUILD_CONTRACT,
   describeShell,
@@ -38,6 +39,8 @@ const manifestFor = (buildId: string, entry: string, code: string): BuildManifes
 
 /** The build the operator deployed and expects to find. */
 const EXPECTED = manifestFor("build-2026-12-13-b", "/assets/index-new.js", APP);
+const FRONT_RELEASE = {...releaseBuild("frontend","a".repeat(40),"2026-12-15T00:00:00.000Z"),artifactId:EXPECTED.buildId};
+const API_RELEASE = releaseBuild("api","b".repeat(40),"2026-12-15T00:00:00.000Z");
 
 interface Deployment {
   environment: string;
@@ -54,6 +57,9 @@ const correct = (code = APP): Deployment => {
     projectsStatus: 401,
     shell: shellFor(manifest.entry, manifest.buildId),
     files: {
+      "/release.json": ["application/json", JSON.stringify({contract:RELEASE_CONTRACT,release:FRONT_RELEASE})],
+      "/api/release": ["application/json", JSON.stringify({contract:RELEASE_CONTRACT,release:API_RELEASE})],
+      "/api/capabilities": ["application/json", JSON.stringify({contract:API_RELEASE.capabilityContract,checkedAt:"2026-12-15T00:00:00.000Z"})],
       "/build.json": ["application/json", JSON.stringify(manifest)],
       [manifest.entry]: ["text/javascript", code],
     },
@@ -75,10 +81,10 @@ before(async () => {
     };
     if (path === "/api/health")
       return send(200, "application/json", JSON.stringify({ status: "ok", environment: deployment.environment, timestamp: "2026-12-13T00:00:00.000Z" }));
-    if (path.startsWith("/api/"))
-      return send(deployment.projectsStatus, "application/json", JSON.stringify({ error: "Authentication required" }));
     const file = deployment.files[path];
     if (file) return send(200, file[0], file[1]);
+    if (path.startsWith("/api/"))
+      return send(deployment.projectsStatus, "application/json", JSON.stringify({ error: "Authentication required" }));
     return send(200, "text/html; charset=utf-8", deployment.shell);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -105,7 +111,12 @@ const failsWith = async (promise: Promise<unknown>, code: SmokeCode) => {
 
 test("a correct deployment passes, with GET requests only", async () => {
   methods.length = 0;
-  assert.deepEqual(await run(correct()), {
+  const result = await run(correct());
+  assert.equal(result.releasePair?.state,"compatible");
+  assert.deepEqual(result.releasePair?.frontend,FRONT_RELEASE);
+  assert.deepEqual(result.releasePair?.api,API_RELEASE);
+  assert.deepEqual(result, {
+    releasePair: result.releasePair,
     health: true,
     unauthorized: true,
     spa: true,
@@ -114,7 +125,7 @@ test("a correct deployment passes, with GET requests only", async () => {
     deepLink: true,
     hydration: "not-run",
   });
-  assert.equal(methods.length, 6);
+  assert.equal(methods.length, 9);
   assert(methods.every((m) => m === "GET"));
 });
 
@@ -371,4 +382,11 @@ test("sealing a build writes the id into the shell and build.json with the entry
     rmSync(dir, { recursive: true, force: true });
   }
   assert.deepEqual(describeShell(MAINTENANCE), { mount: false, entry: null, buildId: null });
+});
+
+test('an incompatible API refuses with both allowlisted release records, while missing attribution is explicit',async()=>{
+  const mixed=correct();mixed.files['/api/release']=['application/json',JSON.stringify({contract:RELEASE_CONTRACT,release:{...API_RELEASE,apiContract:'scenographist.api/v2'}})];
+  await assert.rejects(run(mixed),(error:unknown)=>{assert(error instanceof SmokeError);assert.equal(error.code,'SMOKE_RELEASE_PAIR');assert.equal(error.releasePair?.frontend.artifactId,FRONT_RELEASE.artifactId);assert.equal(error.releasePair?.api.artifactId,API_RELEASE.artifactId);return true;});
+  const missing=correct();delete missing.files['/api/release'];
+  assert.equal((await run(missing)).releasePair?.state,'unknown');
 });

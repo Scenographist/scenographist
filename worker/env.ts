@@ -13,6 +13,7 @@ export interface RateLimiter {
 }
 
 export interface Env {
+  CF_VERSION_METADATA?: {id:string;tag?:string;timestamp?:string};
   SCENE_GRAPH: DurableObjectNamespace;
   DB: D1Database;
   BUCKET: R2Bucket;

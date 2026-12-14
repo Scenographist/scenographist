@@ -608,7 +608,8 @@ test("runtime smoke uses only public GETs and verifies denial, environment and S
     { health: result.health, unauthorized: result.unauthorized, spa: result.spa },
     { health: true, unauthorized: true, spa: true },
   );
-  assert.deepEqual(result, { health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
+  assert.equal(result.releasePair?.state,"unknown");
+  assert.deepEqual(result, { releasePair:result.releasePair, health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
   assert(methods.every((m) => m === "GET"));
   await assert.rejects(smoke("https://token@host.test", "production", request, { build, hydrate: null }), /Invalid smoke origin/);
 });
