@@ -59,6 +59,17 @@ only the interface.
   completion instead of rendering again. Multipart resume for large outputs
   waits for F2's upload grants (#381).
 
+- **Disposable cloud host (#415).** An optional `host` block marks a rented
+  VM (`class: 'cloud-ephemeral'`): display name, region, `expiresAt`,
+  `drainMs`, image revision and manifest digest. The block is closed, so an
+  unknown key (for example a pasted token) is a config error. `mode` stays
+  `dedicated` and the protocol is unchanged. Capabilities report the profile
+  and an optional backend probe. A `readiness` option (see
+  `native/cloud/image.ts`) stops a node that does not match its image from
+  enrolling or claiming. The agent refuses work whose wall clock would outlive
+  the VM, and stops claiming at `expiresAt − drainMs`. Expiry itself is
+  scheduled provider-side, independent of the agent.
+
 ## Not shown here (pending)
 
 - A run on an owned workstation or dedicated host, and a real NAT path.

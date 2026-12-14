@@ -1,0 +1,88 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
+
+// #355: Settings names the signed-in account as the sidebar does, and shows
+// the storage figure Files shows for the same project. Synthetic accounts and
+// file listings only; no file is stored.
+test.use({ screenshot: 'off', trace: 'off' });
+
+const files = (projectId: string) => [1_048_576, 524_288].map((size, i) => ({
+  id: String(i + 1).repeat(64).slice(0, 64), projectId, name: `fixture-${i + 1}.pdf`, contentType: 'application/pdf',
+  size, createdAt: '2026-12-10T10:00:00.000Z', url: `/api/projects/${projectId}/files/${i + 1}`,
+}));
+
+async function noOverflow(page: Page, label: string) {
+  const over = await page.evaluate(() => {
+    const dialog = document.querySelector('[data-testid="settings-modal"]')!;
+    return [document.documentElement, ...dialog.querySelectorAll<HTMLElement>('[data-testid^="settings-"]')]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth + 1)
+      .map((el) => (el as HTMLElement).dataset?.testid ?? el.tagName);
+  });
+  expect(over, `${label} overflow`).toEqual([]);
+}
+
+async function project(page: Page) {
+  const response = await page.context().request.post('/api/projects', { data: { title: 'Gala stage', category: 'stage-design', chatType: 'concept' } });
+  expect(response.status()).toBe(201);
+  const created = await response.json() as { id: string };
+  await page.route(`**/api/projects/${created.id}/files`, (r) => r.request().method() === 'GET' ? r.fulfill({ json: files(created.id) }) : r.fulfill({ status: 503, json: { error: 'fixture' } }));
+  return created.id;
+}
+
+for (const width of [1440, 390, 320]) test(`Settings account and storage agree with the sidebar and Files at ${width}px`, async ({ page, context }) => {
+  await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+  await fixtureOwner(context, 'settings-account');
+  const id = await project(page);
+  const mutations: string[] = [];
+  page.on('request', (r) => { if (r.url().includes('/api/') && r.method() !== 'GET') mutations.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+
+  // A registered fixture account has an email and no name: both places show the email.
+  await page.goto(`/files?project=${id}`);
+  const filesSummary = '2 files · 1.5 MB';
+  await expect(page.getByTestId('files-summary')).toHaveText(filesSummary);
+  const me = await (await context.request.get('/api/auth/user')).json() as { email: string };
+  await page.goto('/settings');
+  await expect(page.getByTestId('settings-account-name')).toHaveText(me.email);
+  if (width === 1440) await expect(page.getByTestId('button-user-menu')).toContainText(me.email);
+
+  // Keyboard reaches Data Controls (#154 two-column grid on phones).
+  const data = page.getByTestId('tab-data');
+  for (let i = 0; i < 30 && !(await data.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+  await expect(data).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(data).toHaveAttribute('aria-current', 'page');
+  const reading = page.getByTestId('settings-storage-reading');
+  await expect(reading).toHaveText(`Gala stage: ${filesSummary}`);
+  await expect(page.getByTestId('settings-storage').getByRole('progressbar')).toHaveCount(0);
+  await expect(page.getByTestId('settings-storage')).toHaveAccessibleName('Storage usage');
+  await expect(page.locator('body')).not.toContainText('296.55 MB');
+  await noOverflow(page, `storage ${width}`);
+  const result = await new AxeBuilder({ page }).include('[data-testid="settings-modal"]').analyze();
+  expect(result.violations.map((v) => v.id), `axe ${width}`).toEqual([]);
+
+  // A populated and a very long synthetic profile, from the same answer the sidebar reads.
+  const long = { firstName: 'Bartholomew-Alexandrina', lastName: 'Fitzgerald-Montgomery-Vanderbilt-Featherstonehaugh' };
+  await page.route('**/api/auth/user', async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), ...long, email: `${'very-long-synthetic-address'.repeat(3)}@example.test` } }));
+  await page.reload();
+  await page.getByTestId('tab-account').click();
+  await expect(page.getByTestId('settings-account-name')).toHaveText(`${long.firstName} ${long.lastName}`);
+  if (width === 1440) await expect(page.getByTestId('button-user-menu')).toContainText(`${long.firstName} ${long.lastName}`);
+  await noOverflow(page, `long profile ${width}`);
+  expect(mutations).toEqual([]);
+});
+
+test('storage text stays whole at 200% text', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'settings-zoom');
+  await project(page);
+  await page.goto('/settings');
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await page.getByTestId('tab-data').click();
+  await expect(page.getByTestId('settings-storage-reading')).toHaveText('Gala stage: 2 files · 1.5 MB');
+  await page.getByTestId('settings-storage').scrollIntoViewIfNeeded();
+  await noOverflow(page, 'storage 200%');
+  const box = await page.getByTestId('settings-storage').boundingBox();
+  const dialog = await page.getByTestId('settings-modal').boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(dialog!.x + dialog!.width + 1);
+});

@@ -281,6 +281,69 @@ describe("anonymous access", () => {
     expect((await request(`/api/assets/${mine}`)).status).toBe(401);
   });
 
+  it("#480: a revoked link refuses a warm browser, a new profile and another account; a live link revalidates for a 304", async () => {
+    const key = `users/${owner.id}/models/a.glb`;
+    await env.BUCKET.put(key, "glb-v1");
+    await addObjects([object("a", 0, 0, key)]);
+    const { token, link: l } = await link({ access: "view" });
+    const url = `/api/review/${token}/assets/${key}`;
+
+    // First load: the browser may store the asset but must ask before reusing it.
+    const first = await request(url);
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe("glb-v1");
+    const etag = first.headers.get("etag")!;
+    expect(etag).toMatch(/^"[^"]+"$/);
+    expect(first.headers.get("Cache-Control")).toBe("private, no-cache");
+    expect(first.headers.get("Cache-Control")).not.toMatch(/max-age|immutable|public/);
+
+    // Reopening on a live link: a conditional request gets a 304 with no body,
+    // including a weak or listed validator, and a changed asset is sent again.
+    for (const validator of [etag, `W/${etag}`, `"other", ${etag}`, "*"]) {
+      const again = await request(url, { headers: { "If-None-Match": validator } });
+      expect(again.status, validator).toBe(304);
+      expect(await again.text()).toBe("");
+      expect(again.headers.get("etag")).toBe(etag);
+      expect(again.headers.get("Cache-Control")).toBe("private, no-cache");
+    }
+    expect((await request(url, { headers: { "If-None-Match": '"stale"' } })).status).toBe(200);
+
+    expect((await requestAs(owner, `/api/review-links/${l.id}`, { method: "DELETE" })).status).toBe(204);
+
+    // After revocation, each way back in is refused and no asset bytes are sent:
+    // the warm browser's conditional request, a new profile, and another signed-in account.
+    const cases: [string, Promise<Response>][] = [
+      ["warm browser", request(url, { headers: { "If-None-Match": etag } })],
+      ["new profile", request(url)],
+      ["other account", requestAs(other, url)],
+      ["owner's own session on the token route", requestAs(owner, url, { headers: { "If-None-Match": etag } })],
+    ];
+    for (const [who, pending] of cases) {
+      const res = await pending;
+      expect(res.status, who).toBe(410);
+      expect(res.headers.get("etag"), who).toBeNull();
+      expect(await res.text(), who).not.toContain("glb-v1");
+    }
+  });
+
+  it("#480: a conditional request still needs the password grant, and never confirms an asset outside the take", async () => {
+    const key = `users/${owner.id}/models/p.glb`, unreferenced = `users/${owner.id}/models/q.glb`;
+    await env.BUCKET.put(key, "glb");
+    await env.BUCKET.put(unreferenced, "secret");
+    await addObjects([object("p", 0, 0, key)]);
+    const { token } = await link({ access: "view", password: "open-sesame" });
+    const head = (await env.BUCKET.head(key))!;
+    const locked = await request(`/api/review/${token}/assets/${key}`, { headers: { "If-None-Match": head.httpEtag } });
+    expect(locked.status).toBe(401);
+    const { grant } = (await (await request(`/api/review/${token}/unlock`, json("POST", { password: "open-sesame" }))).json()) as { grant: string };
+    const opened = await request(`/api/review/${token}/assets/${key}`, { headers: { "If-None-Match": head.httpEtag, "X-Review-Grant": grant } });
+    expect(opened.status).toBe(304);
+    // Guessing a validator for an asset the take does not reference reveals nothing.
+    const guess = (await env.BUCKET.head(unreferenced))!.httpEtag;
+    const probe = await request(`/api/review/${token}/assets/${unreferenced}`, { headers: { "If-None-Match": guess, "X-Review-Grant": grant } });
+    expect(probe.status).toBe(404);
+  });
+
   it("tags generated objects visual only in the take", async () => {
     await addObjects([object("gen", 0)], "generated asset");
     const { token } = await link({ access: "view" });

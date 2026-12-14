@@ -33,3 +33,58 @@ Tests: `worker/test/xr-vr.test.ts`. Fixtures: `tests/fixtures/xr/landmarks.ts`, 
   - `frameHistogram` counts frames as on time, one interval late, or two or more late.
 - **`fixtureCapture()`:** tags emulated evidence with its runtime and its assumed refresh rate. WebXR has no dropped-frame counter, so dropped frames are inferred from `requestAnimationFrame` timestamp gaps. A physical run must state the method it used.
 - **`HeadsetRecord`:** now has `operator`, `observedAt` and `captureRef`, for independent operator proof. All remain null until a person runs a named headset.
+
+# Calibrated on-site AR (#385)
+
+- **`shared/xr/ar-session.ts`:**
+  - `enterAr(xr)` asks for `immersive-ar` with hit-test. With no WebXR, no AR support, or a refusal, it returns `{mode: "plan"}` with a reason, and the 2D plan opens.
+  - `HitReader` returns hit poses only between `begin(frame)` and `end()`. Empty results ask for manual placement.
+  - A hit pose is never a surveyed reference.
+- **`shared/xr/calibration.ts`:**
+  - `solveCalibration` takes exactly two verified, surveyed references, each with units (m, cm, mm, ft or in) and provenance.
+    - Up comes from the floor normal. A floor tilted more than 10° is refused.
+    - The take and site baselines are projected onto the floor to give yaw and translation, at a fixed 1:1 scale.
+    - It refuses, with a retry instruction: baselines under 0.5 m, slopes over 30°, unverified references and hit-test-only anchors.
+  - The result is a separate `scenographist.ar-calibration/1` record tied to the take ID. A recalibration is a new record (`supersedes`), and the take is never rewritten.
+  - `checkpoint` needs an independent third point.
+  - Confidence shows "Accuracy unknown" until a checkpoint is measured.
+  - `driftReport` compares initial and post-walk checkpoint errors.
+  - Tracking loss or a restart sets `needs-realignment`. Restored tracking alone does not re-validate.
+  - Tolerances are per use (visual review 0.10 m, layout check 0.05 m, setting-out 0.01 m) and must be declared before measuring.
+  - `unfilledDeviceRecord()` stays `pending` until a named device run is observed.
+
+Tests: `worker/test/xr-ar.test.ts`, using the #385 fixture: A=(0,0,0), B=(1,0,0), C=(0,0,1); yaw 0; translation (2,0,3); C measured at (2.03,0,4.04) gives a 0.05 m residual. These are fixture maths only. No camera, location or AR device was used.
+
+## AR interaction and re-alignment
+
+- **`shared/xr/ar-flow.ts`: `ArCalibrationFlow`**
+  - One flow per take, built on the `calibration.ts` result shape.
+  - **References:** it offers only the take's own reference points, two at a time.
+    - `basisIssues` names whatever is missing for each point: site measurement, unit, provenance, a declared accuracy (± in its unit), or verification.
+    - A hit-test pose is never accepted as a survey.
+  - **Spacing warning:** before measuring, it warns when the anchors are too close for the declared tolerance. It uses the first-order bound σ(1 + 2d/L) at the farthest point of the take, where:
+    - σ is the worse reference accuracy;
+    - L is the horizontal baseline;
+    - d is the distance from the baseline midpoint.
+  - **Floor check:** shows the floor up direction against vertical (limit 10°) and the declared site units. Values are shown in metres.
+  - **Checkpoint verdicts:** each one carries an uncertainty, hypot(bound at the checkpoint, checkpoint accuracy). The verdict is:
+    - `pass` when error + u ≤ tolerance;
+    - `fail` when error − u > tolerance;
+    - `inconclusive` otherwise. A near-threshold reading is not rounded into a pass or a fail.
+  - **Display precision:** distances are shown to the decimals the accuracy supports: ±2 mm shows three places; ±1 cm shows two.
+  - **Residuals:** the initial and post-walk residuals and the drift are recorded. The orientation error from a re-measured baseline is a separate field.
+  - **Tracking:** calibrating and using a draft are refused while tracking is lost.
+    - A loss after alignment keeps the last calibration as **stale**, for reference only.
+    - Restored tracking asks for an explicit **Realign**. The new record supersedes the old one.
+  - **Cancel** drops a draft and keeps the committed calibration.
+  - **Reset** forgets the device alignment but keeps the chosen references.
+  - **Neither** changes the take, which tests check by hashing it before and after.
+  - **Switching take** starts clean.
+  - **`receipt()`:** the field list S12 attaches to a physical AR receipt.
+    - It stays `kind: "fixture"` until device, operator and observation time are all filled in by a person.
+- **`client/src/components/xr/ar-calibration-panel.tsx`**
+  - An isolated panel, not mounted in Studio or Review.
+  - It requests AR only from **Open AR**. Absent support, or a denied request, keeps the 2D plan.
+  - Floor normal, clock, IDs and tracking come from the host session. In tests they come from mocks.
+
+Tests: `worker/test/xr-ar-flow.test.ts` (15) and `client/src/components/xr/ar-calibration-panel.test.tsx` (5). They use fixture maths and `MockXr` only. No camera, location, AR device or person was involved, so every device field is pending.
