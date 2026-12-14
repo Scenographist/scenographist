@@ -99,6 +99,23 @@ export const patchBreakdownSchema = z
 export const confirmBreakdownSchema = z
   .object({ expectedUpdatedAt: z.string().max(40).optional() })
   .strict();
+/** The model id stored for a draft a person wrote: no model ran and nothing was quoted. */
+export const MANUAL_BREAKDOWN_MODEL = "manual";
+/**
+ * A draft written by hand (#6): the same rows, header and proposal shapes a
+ * model would return, validated the same way, with no model call.
+ */
+export const manualBreakdownSchema = z
+  .object({
+    projectId: z.string().min(1),
+    brief: z.string().min(1).max(20000),
+    discipline: disciplineSchema,
+    fixedDimensions: boundsSchema.optional(),
+    header: breakdownHeaderSchema.optional(),
+    rows: z.array(breakdownRowInputSchema).min(1).max(MAX_SCENE_OBJECTS),
+    proposal: proposalSchema.optional(),
+  })
+  .strict();
 export function normalizeBreakdownRows(
   input: unknown,
   brief: string,
