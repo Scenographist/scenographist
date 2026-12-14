@@ -147,6 +147,23 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
     }
 
     const approve = review.getByRole('region', { name: 'Decision' }).getByRole('button', { name: /approve/i });
+    if (motion === 'reduce') {
+      // Approve is disabled while the decision is sent, then enabled again.
+      // With reduced motion that change must be settled at once: a transition,
+      // however short, leaves the button at half opacity for the rest of the
+      // frame, and an axe run in that frame measured #112723 on #2d806c, 3.29:1.
+      await review.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
+      const settled = await approve.evaluate(async (button: HTMLButtonElement) => {
+        button.disabled = true;
+        for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+        const whileSending = getComputedStyle(button).opacity;
+        button.disabled = false;
+        const afterSending = getComputedStyle(button).opacity;
+        const result = await (window as unknown as { axe: typeof import('axe-core') }).axe.run(button, { runOnly: ['color-contrast'] });
+        return { whileSending, afterSending, contrast: result.violations.flatMap(v => v.nodes.map(n => n.any.map(a => a.data))) };
+      });
+      expect(settled).toEqual({ whileSending: '0.5', afterSending: '1', contrast: [] });
+    }
     await activate(approve);
     await expect(review.getByRole('region', { name: 'Decision' })).toContainText(/approved/i);
     await axe('review', review);
