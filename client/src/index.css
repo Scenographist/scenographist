@@ -214,7 +214,10 @@
     *, *::before, *::after {
       animation-duration: .01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: .01ms !important;
+      /* 0s, not a tiny duration: transition-property defaults to all, so any
+         non-zero duration starts a transition on every property change (a
+         button re-enabled after sending sat at half opacity for a frame). */
+      transition-duration: 0s !important;
       scroll-behavior: auto !important;
     }
   }
