@@ -69,6 +69,7 @@ import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { closeSheetEntry } from "@/lib/sheet-history";
+import { StudioGuide } from "@/components/studio/studio-guide";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -718,6 +719,7 @@ export default function Studio() {
           </span>
         )}
       </div>
+      {!fieldMode && <StudioGuide scene={scene} selected={selected} onPlace={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onExport={openExport} />}
       <div className="flex-1 min-h-0">
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">
