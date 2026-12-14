@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["tests/e2e/**/*.ts", "playwright.config.ts"],
+  "include": ["tests/e2e/**/*.ts", "tests/advisory/**/*.ts", "playwright*.config.ts"],
   "exclude": ["node_modules", "dist"],
   "compilerOptions": {
     "incremental": false,

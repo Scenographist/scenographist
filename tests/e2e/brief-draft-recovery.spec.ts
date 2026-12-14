@@ -45,7 +45,7 @@ const save = (page: Page, projectId: string, base: number, content: unknown, mut
 const load = (page: Page, projectId: string) =>
   page.evaluate((p) => (window as any).BriefDraftClient.loadBriefDraft(p), projectId) as Promise<BriefDraft | null>;
 
-test('a draft with two image references and every optional field survives a browser restart mid-upload (149.FP.*.interrupted → saved)', async ({ browser }) => {
+test('a draft with two image references and every optional field survives a browser restart mid-upload (149.FP.*.interrupted → saved)', { tag: '@portable-browser' }, async ({ browser }) => {
   const first = await browser.newContext();
   await fixtureOwner(first, 'brief-draft-restart');
   const projectId = await newProject(first, 'Restart recovery');

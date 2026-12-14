@@ -39,7 +39,7 @@ async function thread(context: BrowserContext, token: string): Promise<Thread> {
 }
 
 // The browser contexts are genuinely anonymous. Only fixture setup uses an owner.
-test('keyboard resolve–reopen–resolve preserves one thread and updates a second viewer live', async ({ context, browser, baseURL }) => {
+test('keyboard resolve–reopen–resolve preserves one thread and updates a second viewer live', { tag: '@portable-browser' }, async ({ context, browser, browserName, baseURL }) => {
   const data = await fixture(context, 'review-reopen-cycle');
   const author = await browser.newContext({ baseURL }), observer = await browser.newContext({ baseURL });
   try {
@@ -68,10 +68,12 @@ test('keyboard resolve–reopen–resolve preserves one thread and updates a sec
     // matching their visual order; Tab walks through it to Reopen and back.
     const focusPath = [first.getByLabel('Object to comment on', { exact: true }), first.getByRole('button', { name: 'Pin comment', exact: true }), first.getByRole('button', { name: 'Reopen comment 1', exact: true })];
     await first.getByRole('button', { name: 'Hide resolved', exact: true }).focus();
-    for (const stop of focusPath) { await first.keyboard.press('Tab'); await expect(stop).toBeFocused(); }
-    await first.keyboard.press('Shift+Tab');
+    // On macOS WebKit, Option+Tab includes buttons in sequential navigation.
+    const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    for (const stop of focusPath) { await first.keyboard.press(tab); await expect(stop).toBeFocused(); }
+    await first.keyboard.press(`Shift+${tab}`);
     await expect(focusPath[1]).toBeFocused();
-    await first.keyboard.press('Tab');
+    await first.keyboard.press(tab);
     await first.keyboard.press('Enter');
     await expect(second.getByRole('heading', { name: 'Comments · 1 open', exact: true })).toBeVisible();
     await expect.poll(() => live.frames.some(f => f.type === 'comments' && f.threads?.some(t => t.id === id && t.resolvedAt === null))).toBe(true);
