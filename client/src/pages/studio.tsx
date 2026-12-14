@@ -414,9 +414,7 @@ export default function Studio() {
                 objects.
               </p>
               {!projects.data?.length && (
-                <Link href="/projects/new" className="underline">
-                  Create a project first
-                </Link>
+                <Button onClick={() => openNewScene()}>Create project and scene · 0 credits</Button>
               )}
             </div>
           )}
