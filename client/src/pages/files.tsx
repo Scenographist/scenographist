@@ -192,6 +192,14 @@ export default function FilesPage() {
   );
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
 
+  // A project's first listing may still be in flight after an upload commits,
+  // and it may have read the bucket before the commit. Invalidation alone joins
+  // a first fetch (there is no data to keep), so cancel it and fetch afresh.
+  const refreshFiles = async (id: string) => {
+    const queryKey = ["/api/projects", id, "files"];
+    await queryClient.cancelQueries({ queryKey });
+    await queryClient.invalidateQueries({ queryKey });
+  };
   const patch = (key: string, change: Partial<PendingUpload>) => {
     if (mounted.current) setUploads(list => list.map(u => u.key === key ? { ...u, ...change } : u));
   };
@@ -206,7 +214,7 @@ export default function FilesPage() {
     }).then(receipt => {
       if (!mounted.current) return;
       setUploads(list => list.filter(u => u.key !== pending.key));
-      void queryClient.invalidateQueries({ queryKey: ["/api/projects", pending.projectId, "files"] });
+      void refreshFiles(pending.projectId);
       if (receipt.duplicate) toast({ title: "Already in this project", description: receipt.file.name });
     }).catch(error => {
       if (!mounted.current) return;
@@ -216,7 +224,7 @@ export default function FilesPage() {
         error: error instanceof Error ? error.message : "Upload failed. Retry is safe.",
       });
       if (error instanceof ProjectFileUploadError && error.mayHaveCommitted)
-        void queryClient.invalidateQueries({ queryKey: ["/api/projects", pending.projectId, "files"] });
+        void refreshFiles(pending.projectId);
     }).finally(() => {
       if (requests.current.get(pending.key) === controller) requests.current.delete(pending.key);
     });
