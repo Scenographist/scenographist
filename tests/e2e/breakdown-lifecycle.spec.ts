@@ -1,3 +1,4 @@
+import { recordedAssistance } from './recorded-assistance';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -33,6 +34,7 @@ async function seedDraft(context: BrowserContext, projectId: string) {
 /** Answers each create with a recorded draft for the project it names. `fallThrough` creates reach the real Worker. */
 async function recordCreates(page: Page, context: BrowserContext, fallThrough = 0) {
   const state = { posts: 0, projects: [] as string[], ids: [] as string[], landed: 0, hold: null as Promise<void> | null };
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async (route: Route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     state.posts++;

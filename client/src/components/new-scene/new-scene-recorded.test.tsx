@@ -1,8 +1,9 @@
+import { renderRecording as render } from "./assistance-recording-fixture";
 // A recorded model response, put through the real shared validator, served by a
 // stateful fake API to the real sheet through the Dashboard's prefilled entry.
 // Refs #6. No model is selected and no provider is called.
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { normalizeBreakdownRows, type Breakdown } from "@shared/breakdown";

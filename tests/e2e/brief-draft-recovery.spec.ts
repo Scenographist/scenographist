@@ -1,3 +1,4 @@
+import { recordedAssistance } from './recorded-assistance';
 import { buildSync } from 'esbuild';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { authSlot, fixtureOwner } from './fixture-auth';
@@ -97,6 +98,7 @@ test('a draft with every optional field empty submits the exact body today\'s Ne
   await context.addInitScript({ content: clientBundle });
   // Capture the real sheet's request without letting it reach a model.
   let sent: string | null = null;
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     sent = route.request().postData();

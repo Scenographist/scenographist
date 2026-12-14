@@ -219,6 +219,7 @@ function serveNoProject(calls: string[], projects: { id: string; title: string }
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
+      if (url === "/api/capabilities") return Response.json({contract:"scenographist.capabilities/v1",capabilities:[{id:"analysis.breakdown",state:"available",message:"Synthetic recorded-response test only"}]});
       if (url === "/api/dashboard/scenes") return Response.json([]);
       if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
       if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });

@@ -78,3 +78,26 @@ Base `9da55ea1624662706e2ef9ff31fec7003d32af68`, macOS arm64, Node22.23.4.
 The first attempted browser tests queried a nonexistent draft-list route; the
 final checks use actual create/replay response IDs and preserve all acceptance
 assertions. Fixture cardinality is additionally pinned in Worker tests.
+
+## Unavailable-assistance correction
+
+The real capability inventory now gates assisted creation and retry. Disabled,
+unconfigured, missing/unknown-contract and failed availability reads cannot
+start automatically or expose a historical model quote as an available action.
+Manual/explicit authoring and stored draft confirmation remain independent.
+A refused initial entry returns to editable fields without creating a project
+or a model run. Server execution policy and pricing gates are unchanged.
+
+Existing recorded-model UI tests explicitly declare synthetic availability
+alongside their already-intercepted model response; every original source/body/
+retry/conflict assertion remains. This is fixture capability evidence, not a
+real available model. The one optional-empty-fields test call in
+brief-draft-recovery.spec.ts was coordinated with A1's active #522 file ownership.
+
+Fresh final checks: all952client tests pass (18.71s), including four unavailable/
+unknown/error capability controls; four TypeScript targets pass; all24affected
+Chromium cases pass (2.7min), covering free manual/sample recovery, recorded
+legacy proposal editing, quote refusal, confirmation recovery, project-owned
+reference restart/retry, foreign/stale drafts and unchanged exact request bodies.
+The actual free flow also asserts assisted creation is disabled. No production
+model, quote, credit reservation or paid operation was executed.

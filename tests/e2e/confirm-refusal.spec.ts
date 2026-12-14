@@ -1,3 +1,4 @@
+import { recordedAssistance } from './recorded-assistance';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -35,6 +36,7 @@ async function atConfirm(page: Page, context: BrowserContext, group: string, tit
   await fixtureOwner(context, group);
   const project = await (await context.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   const breakdownId = await seedDraft(context, project.id);
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     await route.fulfill({ status: 201, json: await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() });
@@ -57,6 +59,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   await fixtureOwner(context, 'confirm-deleted-scene');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Synthetic rehearsal room', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   const breakdownId = await seedDraft(context, project.id);
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     await route.fulfill({ status: 201, json: await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() });

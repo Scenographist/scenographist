@@ -220,6 +220,10 @@ function BreakdownFlow({
   const briefHelpId = useId();
   const latest = useRef(breakdown);
   latest.current = breakdown;
+  const assistance = useQuery<{contract:string;capabilities:{id:string;state:string;message:string}[]}>({queryKey:["/api/capabilities"],staleTime:30_000});
+  const capability = Array.isArray(assistance.data?.capabilities) ? assistance.data.capabilities.find(c=>c?.id==="analysis.breakdown") : undefined;
+  const assistanceAvailable = assistance.data?.contract === "scenographist.capabilities/v1" && capability?.state === "available";
+  const assistanceReason = typeof capability?.message === "string" ? capability.message : "Assistance availability could not be established; free authoring remains available.";
   const priceQuery = useQuery<BreakdownPrice>({
     queryKey: [`/api/breakdowns/price?references=${references.length}`],
     staleTime: 0,
@@ -331,6 +335,7 @@ function BreakdownFlow({
       return;
     }
     setPrecheck(null);
+    if (!assistanceAvailable) {setError(assistanceReason);setStep(0);return;}
     if (!priceReady) {
       setError("Breakdown price unavailable. Retry the price before starting.");
       return;
@@ -377,9 +382,9 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
   const retry = useCallback(async () => {
-    if (!latest.current || !priceReady) return;
+    if (!latest.current || !priceReady || !assistanceAvailable) return;
     setBusy(true);
     setError("");
     try {
@@ -395,7 +400,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [priceReady]);
+  }, [priceReady, assistanceAvailable]);
   const startFree = async (method: "manual" | "deterministic") => {
     if (busy) return;
     setError(""); setBusy(true);
@@ -428,11 +433,14 @@ function BreakdownFlow({
   useEffect(() => {
     if (!initial.startBreakdown || started.current || freeRequest) return;
     // A short supplied brief fails the precheck at once, without a quote.
-    if (priceReady || !briefReady(brief)) {
+    if (briefReady(brief) && (assistance.isError || (assistance.isSuccess && !assistanceAvailable))) {
+      started.current = true; setStep(0); return;
+    }
+    if ((priceReady && assistanceAvailable) || !briefReady(brief)) {
       started.current = true;
       void start();
     }
-  }, [initial.startBreakdown, start, priceReady, brief, freeRequest]);
+  }, [initial.startBreakdown, start, priceReady, brief, freeRequest, assistance.isError, assistance.isSuccess, assistanceAvailable]);
   useEffect(() => {
     if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
     const id = sessionStorage.getItem(storageKey);
@@ -634,7 +642,7 @@ function BreakdownFlow({
           </span>
         ))}
       </nav>
-      {priceQuery.isError && step !== 2 && (
+      {priceQuery.isError && assistanceAvailable && step !== 2 && (
         <div role="alert" className="border border-destructive p-3">
           Breakdown price unavailable. Retry before starting a model call.
           <Button variant="outline" disabled={priceQuery.isFetching} onClick={() => void priceQuery.refetch()}>Retry price</Button>
@@ -813,7 +821,7 @@ function BreakdownFlow({
             <summary>Advanced · whole-scene parameters</summary>
             <WholeSceneParameters value={parameters} />
           </details>
-          {price && !priceQuery.isError ? (
+          {!assistanceAvailable ? <p role="status">{assistanceReason} No assisted run will start here.</p> : price && !priceQuery.isError ? (
             <div data-testid="breakdown-price">
               <CostLine state="known" amount={price.credits} unit={price.unit} />
               <p className="text-xs text-muted-foreground">
@@ -830,7 +838,7 @@ function BreakdownFlow({
             <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            disabled={busy || uploading || !brief.trim() || !priceReady}
+            disabled={busy || uploading || !brief.trim() || !priceReady || !assistanceAvailable}
             onClick={() => void start()}
           >
             Start breakdown
@@ -1091,7 +1099,7 @@ function BreakdownFlow({
                   Edit brief and retry
                 </Button>
                 {breakdown?.status === "failed" && (
-                  <Button disabled={busy || !priceReady} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                  <Button disabled={busy || !priceReady || !assistanceAvailable} onClick={() => void retry()} data-testid="button-retry-breakdown">
                     Retry this brief
                     {price ? ` · ${price.credits} ${price.unit}` : ""}
                   </Button>

@@ -9,6 +9,7 @@ for (const width of [1440,390]) test(`free manual rows work without a hosted quo
   await page.route('**/api/breakdowns/price?*',r=>r.fulfill({status:503,json:{error:'Synthetic unavailable historical quote'}}));
   await page.goto('/projects/new');
   const sheet=page.getByRole('dialog',{name:'New scene'});
+  await expect(sheet.getByRole('button',{name:'Start breakdown',exact:true})).toBeDisabled();
   await sheet.getByRole('combobox',{name:'Project',exact:true}).selectOption(project.id);
   const made = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/breakdowns/manual');
   await sheet.getByRole('button',{name:'Write rows manually'}).click();
