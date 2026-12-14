@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { createRequire } from 'node:module';
 import { fixtureOwner } from './fixture-auth';
 
 // #137: one brief-to-review task with the keyboard alone. Signing in is fixture
@@ -152,7 +153,7 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
       // With reduced motion that change must be settled at once: a transition,
       // however short, leaves the button at half opacity for the rest of the
       // frame, and an axe run in that frame measured #112723 on #2d806c, 3.29:1.
-      await review.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
+      await review.addScriptTag({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
       const settled = await approve.evaluate(async (button: HTMLButtonElement) => {
         button.disabled = true;
         for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
