@@ -70,7 +70,11 @@ test(`open help fits ${label} without covering Plan controls`, async ({ page }) 
   await page.setViewportSize({ width, height });
   const scene = await emptyScene(page, title);
   await page.goto(`/studio/${scene.id}`);
-  await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).click();
+  // Keyboard, as the file header says and as experience-first-success does: at
+  // 320×640 the Studio shell leaves the Viewport region 35 px at most (the
+  // CI failure matches 0 px), so a pointer click on this summary is intercepted
+  // by the dock below it with or without help. The hit-tests below scroll each control in.
+  await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).press('Enter');
   await page.getByLabel('Planning preset').selectOption('experiential');
   await expect(help(page)).toHaveAttribute('open', '');
   await help(page).locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));

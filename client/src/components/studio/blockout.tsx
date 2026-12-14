@@ -271,8 +271,14 @@ export function BlockoutWorkspace({
     // widths, the experience panel) must not spill under the command rail,
     // which floats over the padding the studio keeps below this area.
     <div className="flex flex-col h-full overflow-y-auto">
-      {experience.panel}
-      <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
+      {/* Closed, the planning and help disclosures share one row wherever both
+          summaries fit, so help takes no height from the Plan view (at 1280×800
+          the view has only a few dozen px, and a second row left it none: #368).
+          An open disclosure takes the full width; a narrow column wraps them. */}
+      <div className="flex shrink-0 flex-wrap [&>details]:min-w-0 [&>details]:grow [&>details[open]]:basis-full">
+        {experience.panel}
+        <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
+      </div>
       <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
       <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'flex-1 min-h-0'}`}>
         {!plan && objectTools}

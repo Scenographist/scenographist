@@ -21,7 +21,7 @@ action. When the control is absent or disabled, help says why
 ## Mounted in Blockout
 
 After #364 landed, `client/src/components/studio/blockout.tsx` mounts help
-directly under the planning panel:
+with the planning panel (closed, the two summaries share a row where both fit; an open one takes the full width):
 
 ```tsx
 <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
