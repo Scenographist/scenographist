@@ -107,6 +107,7 @@ export const MANUAL_BREAKDOWN_MODEL = "manual";
  */
 export const manualBreakdownSchema = z
   .object({
+    requestId: z.uuid().optional(),
     projectId: z.string().min(1),
     brief: z.string().min(1).max(20000),
     discipline: disciplineSchema,
@@ -116,6 +117,7 @@ export const manualBreakdownSchema = z
     proposal: proposalSchema.optional(),
   })
   .strict();
+export const deterministicBreakdownSchema = manualBreakdownSchema.omit({ rows: true, header: true, proposal: true });
 export function normalizeBreakdownRows(
   input: unknown,
   brief: string,

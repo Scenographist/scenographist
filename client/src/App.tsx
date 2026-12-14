@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { AppBreadcrumb, AppClock, WorkspaceStatus } from "@/components/app-chrome";
 import { CommandPalette } from "@/components/command-palette";
+import { WorkspaceHelp } from "@/components/workspace-help";
 import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { Switch, Route, Redirect, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
@@ -206,6 +207,7 @@ function AuthenticatedApp() {
             <div className="flex items-center gap-2 shrink-0">
               <AppClock />
               <CommandPalette />
+              <WorkspaceHelp />
               {headerActions.rightElement || (
                 <Link href="/projects/new">
                   <Button
