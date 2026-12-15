@@ -5,10 +5,16 @@ import { useShortcut, useShortcuts } from '@/lib/shortcuts';
 
 /** Guidance is presentation state over the existing editor. No scene, object,
  * selection, take, history or execution identity is created or replaced. */
-export function StudioGuide({scene,selected,onPlace,onWalk,onRehearse,onExport}:{scene:Scene;selected:string[];onPlace:()=>void;onWalk:()=>void;onRehearse:()=>void;onExport:()=>void}){
-  const [guided,setGuided]=useState(false);
-  const toggle=useCallback(()=>setGuided(value=>!value),[]);
+export function StudioWorkspaceControl({guided,onChange}:{guided:boolean;onChange:(value:boolean)=>void}){
+  const toggle=useCallback(()=>onChange(!guided),[guided,onChange]);
   useShortcut({id:'studio-guidance',key:'',label:'Studio: toggle guided help / professional controls',run:toggle});
+  return <section aria-label="Studio guidance" className="px-2 text-xs">
+    <label>Workspace <select aria-label="Studio workspace" className="rounded border bg-background px-1 py-1" value={guided?'guided':'professional'} onChange={event=>onChange(event.target.value==='guided')}>
+      <option value="professional">Professional</option><option value="guided">Guided</option>
+    </select></label>
+  </section>;
+}
+export function StudioGuide({enabled,scene,selected,onPlace,onWalk,onRehearse,onExport}:{enabled:boolean;scene:Scene;selected:string[];onPlace:()=>void;onWalk:()=>void;onRehearse:()=>void;onExport:()=>void}){
   const commands=useShortcuts();
   const walk=commands.find(command=>command.id==='games-walk');
   const [walkRequested,setWalkRequested]=useState<string|null>(null);
@@ -18,14 +24,9 @@ export function StudioGuide({scene,selected,onPlace,onWalk,onRehearse,onExport}:
     if(walk) {if(walk.enabled?.()!==false)walk.run();setWalkRequested(null);}
   },[walkRequested,scene.id,walk]);
   const walkReady=scene.discipline==='game' && !walkRequested && walk?.enabled?.()!==false;
-  return <section className="border-b px-3 py-2 text-xs space-y-2" aria-label="Studio guidance">
-    <div className="flex flex-wrap items-center gap-2">
-      <span>Workspace</span>
-      <Button size="sm" variant={guided?'secondary':'ghost'} aria-pressed={guided} onClick={()=>setGuided(true)}>Guided</Button>
-      <Button size="sm" variant={!guided?'secondary':'ghost'} aria-pressed={!guided} onClick={()=>setGuided(false)}>Professional</Button>
-      {guided && <span>{scene.objects.filter(object=>selected.includes(object.id)).length} selected · same scene and saved takes</span>}
-    </div>
-    {guided && <div role="region" aria-label="Guided Studio actions" className="space-y-2">
+  if(!enabled)return null;
+  return <section role="region" aria-label="Guided Studio actions" className="max-h-[25dvh] shrink-0 overflow-y-auto border-b px-3 py-2 text-xs space-y-2">
+      <p>{scene.objects.filter(object=>selected.includes(object.id)).length} selected · same scene and saved takes</p>
       <p>Place a measured proxy, select it in Plan or the Outliner, then edit it in the Inspector. Saving uses the same scene; Undo reverses the current session's editor changes.</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={onPlace}>Place</Button>
@@ -38,6 +39,5 @@ export function StudioGuide({scene,selected,onPlace,onWalk,onRehearse,onExport}:
       <p id="guide-rehearse-reason">Rehearse opens the existing score dock. A playable cue is required for playback; opening it saves nothing and starts no job.</p>
       <p id="guide-render-reason">An admitted render recipe and approved quote are required. No render submission is connected here, and this guide starts no job.</p>
       <p className="text-muted-foreground">Generated assets and proxy boxes do not establish engineering accuracy. Keep dimensions and provenance visible when handing off a frozen revision.</p>
-    </div>}
   </section>;
 }

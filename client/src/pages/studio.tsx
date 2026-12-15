@@ -69,7 +69,7 @@ import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { closeSheetEntry } from "@/lib/sheet-history";
-import { StudioGuide } from "@/components/studio/studio-guide";
+import { StudioGuide, StudioWorkspaceControl } from "@/components/studio/studio-guide";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -101,6 +101,11 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const [guided,setGuided]=useState(false);
+  const changeGuidance=useCallback((enabled:boolean)=>{
+    setGuided(enabled);
+    if(enabled)setDockOpen(false);
+  },[setDockOpen]);
   const dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
@@ -721,6 +726,7 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
+        <StudioWorkspaceControl guided={guided} onChange={changeGuidance} />
         {id && query.connection !== "live" && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
@@ -732,7 +738,7 @@ export default function Studio() {
           </span>
         )}
       </div>
-      {!fieldMode && <StudioGuide scene={scene} selected={selected} onPlace={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onRehearse={openRehearsal} onExport={openExport} />}
+      {!fieldMode && <StudioGuide enabled={guided} scene={scene} selected={selected} onPlace={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onRehearse={openRehearsal} onExport={openExport} />}
       <div className="flex-1 min-h-0">
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">

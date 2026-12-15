@@ -61,3 +61,14 @@ Final Rehearse integration check: four TypeScript targets passed, then all
 Rehearsal dock, its no-score prerequisite and unchanged stored scene at both
 1440 and 390 px. The tests retain the prior selection, Walk, Export, axe and
 GLB/context-loss assertions.
+
+CI exposed layout regressions that the earlier local run did not: the added
+Professional row could leave the original empty Blockout view hidden, and the
+expanded phone guide could affect target-size checks. Professional/Guided now
+uses a compact native selector inside the existing tools row. Expanded guidance
+is bounded to 25dvh and scrolls internally; entering it or placing/walking
+collapses the secondary dock, which Rehearse can explicitly reopen. No scene
+setting, take, selection or history identity changes. Native-select typeahead
+is exercised by keyboard; no physical OS popup or screen-reader result is claimed.
+
+`SCENOGRAPHIST_E2E_PORT=5580 npm run test:e2e -- tests/e2e/studio-guide.spec.ts tests/e2e/keyboard-brief-to-review.spec.ts`: all 7 cases pass (1.1 min), retaining every original keyboard, reduced-motion, emulated-touch, focus, geometry and axe assertion. Native popup automation was replaced with the installed browser's actual typeahead keys; expected selected values and outcomes were retained. Ordinary final-head CI remains separately recorded in the B1 handoff.

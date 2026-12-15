@@ -29,7 +29,10 @@ for(const width of [1440,390]) test(`Guided and Professional keep the same selec
  const selected=page.getByRole('treeitem',{selected:true});await expect(selected).toContainText('Native prism');
  const before=await (await context.request.get(`/api/scenes/${scene.id}`)).json();
  const guidance=page.getByRole('region',{name:'Studio guidance'});
- await guidance.getByRole('button',{name:'Guided',exact:true}).focus();await page.keyboard.press('Enter');
+ const workspace=guidance.getByRole('combobox',{name:'Studio workspace'});
+ // Native select typeahead works without driving an OS-owned popup.
+ await workspace.focus();await page.keyboard.press('g');await page.keyboard.press('Tab');
+ await expect(workspace).toHaveValue('guided');
  const actions=page.getByRole('region',{name:'Guided Studio actions'});
  await actions.getByRole('button',{name:'Rehearse',exact:true}).focus();await page.keyboard.press('Enter');
  const rehearsal=page.getByRole('region',{name:'Rehearsal dock contents'});
@@ -50,7 +53,8 @@ for(const width of [1440,390]) test(`Guided and Professional keep the same selec
  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
  await expect(actions.getByRole('button',{name:'Export',exact:true})).toBeFocused();
  const {default:AxeBuilder}=await import('@axe-core/playwright');const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();expect(axe.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
- await guidance.getByRole('button',{name:'Professional',exact:true}).focus();await page.keyboard.press('Enter');
+ await workspace.focus();await page.keyboard.press('p');await page.keyboard.press('Tab');
+ await expect(workspace).toHaveValue('professional');
  if(width===390)await page.getByRole('button',{name:'Outliner',exact:true}).click();
  await expect(page.getByRole('treeitem',{selected:true})).toContainText('Native prism');
  expect(await (await context.request.get(`/api/scenes/${scene.id}`)).json()).toEqual(before);
