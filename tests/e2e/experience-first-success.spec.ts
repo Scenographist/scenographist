@@ -7,7 +7,7 @@ import { fixtureOwner } from './fixture-auth';
  * This pins the walkthrough Experience help describes.
  */
 for (const [width, height] of [[1440, 900], [320, 640]] as const)
-test(`a new designer reaches a saved first zone from a free scene with zero provider calls or credits at ${width}px`, async ({ page, context }) => {
+test(`a new designer reaches a saved first zone from a free scene with zero provider calls or credits at ${width}px`, { tag: width === 1440 ? '@portable-browser' : [] }, async ({ page, context }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width, height });
   await fixtureOwner(context, 'first-success');
