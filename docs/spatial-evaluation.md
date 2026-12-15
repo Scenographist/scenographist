@@ -109,3 +109,58 @@ Here is a local run on Node 22, linux-x64, with 30 samples per size. These are i
   - Tolerance: the fixture uses `toleranceM`.
   - Segment IDs: the fixture defines `seg-N` on the route. S08's sheets do not mint segment IDs.
 - **What the fixture does not cover.** Applying, undoing and freezing a take are covered by #394's editing continuity tests (#413), not here.
+
+
+## Actual bounded generator (S08 B3)
+
+`shared/spatial-eval/generate.ts` now produces actual proposals using this
+existing response contract. It imports no mock responses or expected answers.
+`previewAlternatives` snapshots and hashes the input, returning the original
+family/revision, metre scale, explicit tolerance, per-opening supplied evidence
+and widths, route/stop/segment IDs, response and `applied:false`. Evidence is
+supplied by the author; this does not establish a survey or native admission.
+
+The bounded domain is one floor with convex non-overlapping rooms, up to16
+rooms/32 openings/500 plan boxes/32 visits, disjoint global identities and valid
+flank/room/stop references. Straight route legs pass only through explicit
+width-valid openings and must not intersect walls. Shared walls do not make a
+passage. Up to64 policies use a consistent opening for each room pair, including
+repeat visits. An unlocked blocker may move to one of49 deterministic in-room
+locations, checked continuously against the route and against walls/objects.
+Locked blockers cannot move. No arbitrary concave venue or exhaustive search
+claim is made. An exhausted bound is explicit; finding fewer than two feasible
+proposals returns a refusal with **zero** candidates/edits.
+
+Rank is walking length, then number moved, canonical route and operation tie
+breaks. The seed is recorded and breaks equal-distance placement ties. The
+original route can be supplied explicitly; otherwise the documented baseline
+uses widest parallel openings before breadth-first room traversal. Before and
+after lengths use full centreline polylines. Each candidate cites all declared
+hard constraint IDs and carries actual move operations and moved identities.
+
+```sh
+node --import tsx script/generate-spatial.ts 30 > /tmp/actual-generator.json
+npm run test:worker -- worker/test/spatial-alternatives.test.ts worker/test/spatial-heldout.test.ts
+```
+
+Committed receipt: `docs/spatial-evaluation/2026-12-15-generator.json`.
+All12 real-generator/held-out evaluations pass over four seeds; professional
+review remains0, not simulated success. The fixture produces a20.311447m
+reroute without moving objects and a26.10655m route after relocating only the
+plinth. The existing independent hand-computed labels and evaluator are
+unchanged. Missing-scale and1.3m-minimum cases return exactly the expected
+refusals with no edits. The added test also catches a locked blocker, absent
+passage, duplicate IDs, invalid refs, off-venue geometry, stale revision,
+malformed baseline and excessive work.
+
+The receipt times actual generation including validation:30 samples per3/13/
+103/403-object case on Node22.23.4, Apple M3 Pro macOS arm64. It does not time
+the old evaluator's early label-mismatch path. Hardware/OS scheduling affects
+these local measurements; no mobile performance or designer usefulness claim.
+
+This is the pure proposal/preview increment. Studio presentation, authoritative
+scene-to-plan mapping and revisioned Apply of both route and object edits,
+reopen/undo/lost-ack replay still require engineering. Do not send a standalone
+plan's move list directly to a scene or treat the input revision alone as
+geometry authorization. Existing plan IDs are reused; no scene/take schema,
+source provenance, #494 shared opening-fit decision or held-out labels changed.
