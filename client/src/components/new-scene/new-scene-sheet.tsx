@@ -29,14 +29,17 @@ import { useDebouncedCallback } from "@/hooks/use-debounce";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
+import { sceneCreationSchema } from "@shared/scene-creation";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
   type Breakdown,
   type BreakdownRow,
 } from "@shared/breakdown";
-import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
+import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -107,9 +110,20 @@ export function openNewScene(input: NewSceneInput = {}) {
   );
 }
 export function NewSceneSheet({ children }: { children?: ReactNode }) {
+  const {user}=useAuth();
+  const accountId=user?.id??null;
+  const activeAccount=useRef(accountId);activeAccount.current=accountId;
+  const previousAccount=useRef(accountId);
   const sequence = useRef(0);
   const beforeClose = useRef<(() => Promise<boolean>) | null>(null);
-  const [input, setInput] = useState<{ value: NewSceneInput; id: number } | null>(null);
+  const [input, setInput] = useState<{ value: NewSceneInput; id: number; accountId:string|null } | null>(null);
+  useEffect(()=>{
+    if(previousAccount.current!==accountId){
+      previousAccount.current=accountId;
+      sequence.current++;
+      setInput(null);
+    }
+  },[accountId]);
   // The sheet opens from an event, not a Radix trigger, so remember the
   // control that opened it (the Brief, for ⌘/Ctrl+Enter) to return focus (#134).
   const opener = useRef<HTMLElement | null>(null);
@@ -117,14 +131,14 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     const open = (e: Event) => {
       if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
         opener.current = document.activeElement;
-      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current });
+      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current,accountId:activeAccount.current });
     };
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
   }, []);
   return (
     <Sheet
-      open={input !== null}
+      open={input !== null && input.accountId===accountId}
       onOpenChange={(open) => {
         if (!open) {
           const closingId = input?.id;
@@ -152,11 +166,11 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
             confirmation.
           </SheetDescription>
         </SheetHeader>
-        {input &&
+        {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
               beforeClose={beforeClose}
-              isCurrent={() => sequence.current === input.id}
+              isCurrent={() => sequence.current === input.id && activeAccount.current===input.accountId}
               onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
       </SheetContent>
@@ -179,6 +193,8 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const {creationKey,pendingCreation,setPendingCreation,isCreationOwner}=useFreeSceneRecovery();
+  const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
   const units = useDisplayUnits();
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
@@ -187,7 +203,7 @@ function BreakdownFlow({
     queryKey: ["/api/projects"],
   });
   const [projectId, setProjectId] = useState(
-      initial.projectId ?? (initial.newProject ? NEW_PROJECT : ""),
+      initial.projectId ?? NEW_PROJECT,
     ),
     [discipline, setDiscipline] = useState<Discipline>(
       initial.discipline ?? "stage",
@@ -220,13 +236,14 @@ function BreakdownFlow({
   const dirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null),
     started = useRef(false);
+  useEffect(() => { if (pendingCreation) started.current = true; }, [pendingCreation]);
   const creating = useRef<Promise<string> | null>(null);
   /** The real project id, creating the described new project once if chosen. */
   const ensureProject = useCallback(async (): Promise<string> => {
     if (projectId !== NEW_PROJECT) return projectId;
-    if (!initial.newProject) return "";
     creating.current ??= apiRequest("POST", "/api/projects", {
-      ...initial.newProject,
+      title: newProjectTitle.trim(),
+      category: initial.newProject?.category ?? "stage-design",
       chatType: "concept",
     })
       .then((r) => r.json())
@@ -240,7 +257,7 @@ function BreakdownFlow({
       creating.current = null;
       throw e;
     }
-  }, [projectId, initial.newProject]);
+  }, [projectId, initial.newProject, newProjectTitle]);
   const storageKey = `breakdown-draft:${projectId}`;
   // A create that lands after the sheet was closed or moved on is still a
   // quoted run of its project: record it so choosing that project restores it
@@ -327,7 +344,7 @@ function BreakdownFlow({
       return;
     }
     if (!projectId) {
-      setError("Choose a project for the scene");
+      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
     setBusy(true);
@@ -472,28 +489,44 @@ function BreakdownFlow({
     enabled: () => step === 2 && !busy && breakdown?.status === "draft",
   });
   const empty = async () => {
-    if (!projectId) {
-      setError("Choose a project for the scene");
+    if (!pendingCreation && (!projectId || (projectId === NEW_PROJECT && !newProjectTitle.trim()))) {
+      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const id = await ensureProject();
+      const spatial = projects.find(project => project.id === projectId)?.spatialConstraints;
+      const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
+      const request = pendingCreation ?? sceneCreationSchema.parse({
+        requestId: crypto.randomUUID(),
+        project: projectId === NEW_PROJECT
+          ? { kind: "new", title: newProjectTitle.trim(), category: initial.newProject?.category ?? "stage-design" }
+          : { kind: "existing", id: projectId },
+        title: brief.trim().slice(0, 80) || "Untitled scene",
+        discipline,
+        bounds: fixed ? dimensions : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
+      });
+      // Persist before dispatch. Closing the sheet or losing its acknowledgement
+      // must retry the same operation, including its original inputs.
+      sessionStorage.setItem(creationKey, JSON.stringify(request));
+      setPendingCreation(request);
       const res = await apiRequest(
         "POST",
-        `/api/projects/${id}/scenes`,
-        {
-          title: brief.trim().slice(0, 80) || "Untitled scene",
-          ...(fixed ? { bounds: dimensions } : {}),
-        },
+        "/api/scenes/create",
+        request,
       );
       const scene = (await res.json()) as Scene;
+      sessionStorage.removeItem(creationKey);
+      setPendingCreation(null);
+      if (!isCreationOwner()) return;
+      void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      void queryClient.invalidateQueries({ queryKey: [`/api/projects/${scene.projectId}/scenes`] });
       if (!mounted.current || !isCurrent()) return;
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create scene");
+      setError(`Creation was not acknowledged. Retry the same request to recover its scene. ${e instanceof Error ? errorText(e.message) : "Could not create scene"}`);
     } finally {
       setBusy(false);
     }
@@ -584,6 +617,16 @@ function BreakdownFlow({
       ),
     });
   };
+  if (pendingCreation) return (
+    <div className="py-5 space-y-4 text-sm">
+      <p role="status">Recover creation: {pendingCreation.title}. Retrying uses the original project, discipline and dimensions without creating duplicates or using credits.</p>
+      {error && <p role="alert">{error}</p>}
+      <Button disabled={busy} onClick={() => void empty()}>{busy ? "Recovering scene…" : "Retry original creation"}</Button>
+      <p className="text-muted-foreground">You can close this sheet and recover here later. A lost response may mean the scene was already saved.</p>
+      <p className="text-muted-foreground">Starting a different scene leaves any earlier saved scene in Projects. It does not cancel or delete it.</p>
+      <Button variant="outline" disabled={busy} onClick={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");void queryClient.invalidateQueries({queryKey:["/api/projects"]});}}>Start a different scene</Button>
+    </div>
+  );
   return (
     <div className="py-5 space-y-5 text-xs font-mono">
       <nav className="flex gap-6 border-b pb-3" aria-label="New scene steps">
@@ -621,9 +664,7 @@ function BreakdownFlow({
               onChange={(e) => setProjectId(e.target.value)}
             >
               <option value="">Choose a project</option>
-              {initial.newProject && !creating.current && (
-                <option value={NEW_PROJECT}>New project: {initial.newProject.title}</option>
-              )}
+              <option value={NEW_PROJECT}>{initial.newProject ? `New project: ${newProjectTitle}` : "Create a new project"}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}
@@ -631,6 +672,10 @@ function BreakdownFlow({
               ))}
             </select>
           </label>
+          {projectId === NEW_PROJECT && <label className="block">Project name
+            <Input value={newProjectTitle} maxLength={200} onChange={e => setNewProjectTitle(e.target.value)} />
+          </label>}
+          <p className="text-muted-foreground">Create an empty scene below: 0 credits, no model call. Choose its discipline and optional dimensions before creating.</p>
           {precheck && (
             <div role="alert" className="border border-destructive p-3 space-y-2" data-testid="brief-precheck">
               <p>

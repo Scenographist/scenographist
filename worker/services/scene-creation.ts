@@ -1,0 +1,50 @@
+import type { Env } from '../env';
+import type { SceneCreation } from '../../shared/scene-creation';
+import type { Scene } from '../../shared/scene';
+import { defaultTakeCamera } from '../../shared/takes';
+import { ownedProject } from '../routes/projects';
+import { projectId, sceneId, takeId, now } from '../lib/ids';
+import { ApiError } from '../lib/errors';
+import { toScene, type SceneRow } from '../db/rows';
+
+interface Receipt { request: string; project_id: string; scene_id: string; take_id: string; completed: number; created_at: string }
+/** A retry resumes the same identities. Project, scene, first take and completion
+ * commit together in one D1 batch; no credits, R2, generation or remote calls. */
+export async function createFreeScene(env: Env, userId: string, input: SceneCreation): Promise<Scene> {
+  const encoded = JSON.stringify(input);
+  const lookup = () => env.DB.prepare('SELECT * FROM scene_creations WHERE user_id=? AND request_id=?')
+    .bind(userId, input.requestId).first<Receipt>();
+  let receipt = await lookup();
+  if (receipt && receipt.request !== encoded) throw new ApiError(409, 'Creation request changed; retry the original request or start a new scene');
+  if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId);
+  if (!receipt) {
+    await env.DB.prepare('INSERT OR IGNORE INTO scene_creations(user_id,request_id,request,project_id,scene_id,take_id,created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(userId, input.requestId, encoded, input.project.kind === 'existing' ? input.project.id : projectId(), sceneId(), takeId(), now()).run();
+    receipt = (await lookup())!;
+    if (receipt.request !== encoded) throw new ApiError(409, 'Creation request changed; retry the original request or start a new scene');
+  }
+  if (!receipt.completed) {
+    const scene: Scene = { id: receipt.scene_id, projectId: receipt.project_id, title: input.title,
+      discipline: input.discipline, bounds: input.bounds, objects: [], revision: 0,
+      settings: { takes: { currentTakeId: receipt.take_id, approvedTakeId: null, camera: defaultTakeCamera(input.bounds) } } };
+    // Each conditional write also checks completion inside the transaction. A
+    // concurrent replay cannot overwrite edits or resurrect a deleted scene.
+    const pending = 'SELECT 1 FROM scene_creations WHERE user_id=? AND request_id=? AND completed=0';
+    const statements: D1PreparedStatement[] = [];
+    if (input.project.kind === 'new') statements.push(env.DB.prepare(`INSERT INTO projects(id,user_id,title,category,chat_type,status,design_intent,spatial_constraints,created_at,updated_at)
+      SELECT ?,?,?,?,'concept','draft',?,?,?,? WHERE EXISTS (${pending})`)
+      .bind(receipt.project_id, userId, input.project.title, input.project.category,
+        JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId));
+    statements.push(env.DB.prepare(`INSERT INTO scenes(id,user_id,project_id,title,discipline,bounds,graph,revision,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS (${pending})`)
+      .bind(scene.id,userId,scene.projectId,scene.title,scene.discipline,JSON.stringify(scene.bounds),JSON.stringify(scene),receipt.created_at,receipt.created_at,userId,input.requestId));
+    statements.push(env.DB.prepare(`INSERT INTO takes(id,scene_id,user_id,number,name,summary,snapshot,scene_revision,created_at)
+      SELECT ?,?,?,1,'Take 1','first take',?,0,? WHERE EXISTS (${pending})`)
+      .bind(receipt.take_id,scene.id,userId,JSON.stringify(scene),receipt.created_at,userId,input.requestId));
+    statements.push(env.DB.prepare('UPDATE scene_creations SET completed=1 WHERE user_id=? AND request_id=?').bind(userId,input.requestId));
+    await env.DB.batch(statements);
+  }
+  const row = await env.DB.prepare('SELECT * FROM scenes WHERE id=? AND user_id=?').bind(receipt.scene_id,userId).first<SceneRow>();
+  if (!row) throw new ApiError(409, 'This creation completed, but its scene was deleted; start a new scene');
+  return toScene(row);
+}
