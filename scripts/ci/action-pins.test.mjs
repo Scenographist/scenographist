@@ -22,14 +22,18 @@ const problems = (...steps) => checkWorkflow(wf(...steps), 't.yml').problems;
 test('the repository workflows: every reference pinned, every checkout without credentials', () => {
   const workflows = readWorkflows(join(ROOT, '.github/workflows'));
   const names = workflows.map((w) => w.file.split('/').pop());
-  for (const f of ['ci.yml', 'design-acceptance.yml', 'draw-input.yml', 'experience-geometry.yml', 'experience-studio.yml', 'review-walkthrough.yml']) assert.ok(names.includes(f), f);
+  const tracked = ['ci.yml', 'design-acceptance.yml', 'draw-input.yml', 'experience-geometry.yml', 'experience-studio.yml', 'review-walkthrough.yml'];
+  for (const f of [...tracked, 'receiver-compatibility.yml']) assert.ok(names.includes(f), f);
   const r = checkAll(workflows);
   assert.deepEqual(r.problems, []);
   // #466 counted 53 references and 20 checkouts in those six files; #467
   // then added setup-node and setup-python to workflow-lint (53 + 2).
   // Merging main added the studio-e2e reconcile job: one checkout and one
   // download-artifact (55 + 2).
-  const six = r.refs.filter((x) => !x.file.endsWith('/dependency-review.yml'));
+  const six = r.refs.filter((x) => tracked.includes(x.file.split('/').pop()));
+  const receiver = r.refs.filter((x) => x.file.endsWith('/receiver-compatibility.yml'));
+  assert.equal(receiver.length, 5);
+  assert.equal(receiver.filter((x) => x.action === 'actions/checkout').length, 2);
   assert.equal(six.length, 57);
   const ciText = workflows.find((w) => w.file.endsWith('/ci.yml')).text;
   const lint = ciText.slice(ciText.indexOf('\n  workflow-lint:\n'), ciText.indexOf('\n  mvr-interop:\n'));
