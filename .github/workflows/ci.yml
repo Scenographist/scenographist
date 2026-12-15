@@ -106,6 +106,7 @@ jobs:
       - run: node --import tsx --test scripts/e2e-registration-pacing.test.mjs
       - run: node --test scripts/device/evidence.test.mjs
       - run: node --test scripts/device/collector.test.mjs
+      - run: node --import tsx --test scripts/device/release-gate.test.ts
       - run: node --test scripts/study/score.test.mjs
       - run: npm run check
       - run: npm test
@@ -184,6 +185,30 @@ jobs:
           # Raw JSON can embed base64 images; publish the public summary only.
           path: test-results/public-summary.json
           retention-days: 7
+
+  # #478: packet tests are software/emulation, not physical-device acceptance.
+  # Original per-case timeouts (up to40min), repeats and assertions are intact.
+  device-software:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/device/lanes.mjs --plan "$RUNNER_TEMP/device-plan.json"
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:device:software -- --trace off
+      # Same strict report reconciliation as a normal shard; no all-skipped pass.
+      # Raw packet/fixture files may contain local credentials; never upload them.
+      - if: always()
+        run: node scripts/e2e-diagnostics.mjs test-results/device-software-results.json test-results/device-software-summary.json --plan "$RUNNER_TEMP/device-plan.json" --shard 1 --summary "device packet SOFTWARE only"
 
   # Keeps the existing `studio-e2e` check name: passes only when both shards pass.
   # Passes when both shards pass, or when both were skipped on purpose because
@@ -458,7 +483,7 @@ jobs:
   # unknown route. Requiring it is an owner decision.
   ci-gate:
     if: always()
-    needs: [changes, npm-audit, workflow-lint, mvr-interop, validate, studio-e2e-shard, studio-e2e, cad-readback, export-parsers, receiving-blender, receiving-blender-artifact, publication-readback, sam3d-cpu, sam3d-container-check, deployment-preflight]
+    needs: [changes, npm-audit, workflow-lint, mvr-interop, validate, studio-e2e-shard, device-software, studio-e2e, cad-readback, export-parsers, receiving-blender, receiving-blender-artifact, publication-readback, sam3d-cpu, sam3d-container-check, deployment-preflight]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

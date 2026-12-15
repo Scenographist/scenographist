@@ -5,17 +5,18 @@
  * Chromium, and that every announcement the packet asks an operator to listen
  * for matches an accessible name in today's DOM.
  *
- *   DEVICE_PACKET=1 npx playwright test tests/e2e/device-packet.spec.ts --trace off
+ *   npm run test:device:software -- --trace off
  *
  * Optional: DEVICE_PACKET_COLD (default 3) and DEVICE_PACKET_WARM (default 5)
  * for the desktop profile; the emulated phone and tablet run 1 + 1.
  * DEVICE_PACKET_OUT sets where the evidence records go (default test-results/device-packet).
- * DEVICE_PACKET_ONLY=resume runs only the interrupted-and-resumed rehearsal.
+ * Direct use of playwright.device.config.ts supports DEVICE_PACKET_ONLY=resume
+ * for focused local work; the full software lane deliberately refuses filtering.
  */
 import { expect, test, devices, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seedDeviceFixture, type DeviceFixtureManifest } from './device-fixture';
 // @ts-expect-error plain ESM helper without type declarations
@@ -42,19 +43,23 @@ const PROFILES: Profile[] = [
 ];
 
 /** Drag across the viewport while the collector's orbit window is open: mouse on desktop, CDP touch on touch profiles. */
-async function dragDuringOrbit(page: Page, touch: boolean, seconds: number) {
+async function dragDuringOrbit(page: Page, touch: boolean) {
   await page.waitForFunction(() => /ORBIT NOW/.test(document.querySelector('[role=status]')?.textContent ?? ''), undefined, { timeout: 600_000 });
   const { width, height } = page.viewportSize()!;
-  const cx = width / 2, cy = height * 0.55, end = Date.now() + seconds * 1000 - 300;
+  const cx = width / 2, cy = height * 0.55, end = Date.now() + 65_000;
+  const sampling=async()=>{
+    const active=await page.evaluate(()=>/ORBIT NOW/.test(document.querySelector('[role=status]')?.textContent??''));
+    if(active&&Date.now()>end)throw new Error('Collector exceeded its bounded orbit window');return active;
+  };
   if (!touch) {
     await page.mouse.move(cx, cy); await page.mouse.down();
-    for (let i = 0; Date.now() < end; i++) { await page.mouse.move(cx + width * 0.2 * Math.sin(i / 19), cy + 40 * Math.sin(i / 31)); await page.waitForTimeout(25); }
+    for (let i = 0; await sampling(); i++) { await page.mouse.move(cx + width * 0.2 * Math.sin(i / 19), cy + 40 * Math.sin(i / 31)); await page.waitForTimeout(25); }
     await page.mouse.up(); return;
   }
   const cdp = await page.context().newCDPSession(page);
   const point = (i: number) => [{ x: cx + width * 0.25 * Math.sin(i / 19), y: cy + 30 * Math.sin(i / 31) }];
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(0) });
-  for (let i = 1; Date.now() < end; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(i) }); await page.waitForTimeout(25); }
+  for (let i = 1; await sampling(); i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(i) }); await page.waitForTimeout(25); }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await cdp.detach();
 }
@@ -98,11 +103,12 @@ for (const profile of PROFILES) {
             await wire.reset();
             const run = page.evaluate((o) => (window as unknown as { SGDevice: { run: (o: unknown) => Promise<Record<string, unknown>> } }).SGDevice.run(o), {
               route: manifest.routes[route], editable: manifest.editable[route], label, load, sample, largeAsset, minTriangles: 980_000,
-              orbitSeconds: profile.orbitSeconds, email: manifest.account.email, password: manifest.account.password,
+              orbitSeconds: profile.orbitSeconds, minimumOrbitFrames:24, maximumOrbitSeconds:60, email: manifest.account.email, password: manifest.account.password,
             });
-            await dragDuringOrbit(page, profile.touch, profile.orbitSeconds);
+            await dragDuringOrbit(page, profile.touch);
             const result = await run;
             expect(result.ok, JSON.stringify(result.error ?? result.firstEditable)).toBe(true);
+            expect((result.orbit as {frames:number}).frames,'software sample must contain the requested actual frame count').toBeGreaterThanOrEqual(24);
             expect((result.orbit as { performed: boolean }).performed, `the scripted drag reached the viewport: ${route} ${load} ${JSON.stringify(result.orbit)}`).toBe(true);
             // The route is measured at the profile's own width, not the 980 px no-meta default.
             expect(String(result.frameViewport).split('x')[0], 'measured frame width').toBe(String(profile.options?.viewport?.width));
@@ -139,10 +145,10 @@ for (const profile of PROFILES) {
     await context.close();
 
     const record = {
-      schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop validation (S11)',
+      schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated software packet validation',
       build: { commit: manifest.commit, ref: process.env.DEVICE_PACKET_REF ?? 'main', originKind: 'local-loopback', secureContext: environment.secureContext },
       fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
-      device: { class: profile.class, physical: false, model: `${profile.name} (Chromium emulation in a cloud container)`, os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer, viewport: environment.viewport, devicePixelRatio: environment.devicePixelRatio },
+      device: { class: profile.class, physical: false, model: `${profile.name} (automated Chromium emulation)`, os: process.platform, osVersion: release(), browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer, viewport: environment.viewport, devicePixelRatio: environment.devicePixelRatio },
       network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
       assistiveTechnology: { name: 'none', approvedForRecording: false },
       collected, wire: wireRows, memory: [], briefToReview: [], announcements: [],
@@ -257,7 +263,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
 
   // 2. The same sample number again, completed; then the first copy.
   let run = page.evaluate((o) => (window as unknown as SG).SGDevice.run(o), opts('cold', 1));
-  await dragDuringOrbit(page, false, 2);
+  await dragDuringOrbit(page, false);
   expect((await run).ok).toBe(true);
   const copy1 = JSON.parse(await page.evaluate(() => (window as unknown as SG).SGDevice.copy()));
   expect(copy1.results).toHaveLength(2);
@@ -269,7 +275,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   expect(await appStorage(), 'restoring results leaves the app\'s own storage as it was').toEqual(appBefore);
   await expect(page.getByRole('status')).toContainText('Restored 2 result(s)');
   run = page.evaluate((o) => (window as unknown as SG).SGDevice.run(o), opts('warm', 1));
-  await dragDuringOrbit(page, false, 2);
+  await dragDuringOrbit(page, false);
   expect((await run).ok).toBe(true);
   const copy2 = JSON.parse(await page.evaluate(() => (window as unknown as SG).SGDevice.copy()));
   const appAfterRuns = await appStorage();
@@ -282,10 +288,10 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   // 4. Join both copies into one record: overlapping results count once.
   const environment = copy2.results[2].environment as Record<string, unknown>;
   const record: Record<string, unknown> = {
-    schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated desktop rehearsal (S11)',
+    schema: 'scenographist.device-evidence/1', recordedAt: new Date().toISOString(), operatorRole: 'automated software resume rehearsal',
     build: { commit: manifest.commit, ref: process.env.DEVICE_PACKET_REF ?? 'main', originKind: 'local-loopback', secureContext: environment.secureContext },
     fixture: { venueSha256: manifest.computed.venueSha256, largeAssetSha256: manifest.computed.largeAssetSha256, manifestCreatedAt: manifest.createdAt },
-    device: { class: 'desktop', physical: false, model: 'desktop-1440 (Chromium in a cloud container)', os: 'Linux', osVersion: '', browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer },
+    device: { class: 'desktop', physical: false, model: 'desktop-1440 (automated Chromium)', os: process.platform, osVersion: release(), browser: 'Chromium', browserVersion: browser.version(), renderer: environment.renderer },
     network: { kind: 'loopback', profile: 'unthrottled loopback through the wire counter' },
     units: UNITS, clock: { timeZone: environment.timeZone, utcOffsetMinutes: environment.utcOffsetMinutes, deviceClockOffsetSeconds: null },
     permissions: [], assistiveTechnology: { name: 'none', approvedForRecording: false },

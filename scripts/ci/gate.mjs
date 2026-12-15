@@ -22,6 +22,7 @@ export const ROUTED = [
   'mvr-interop',
   'validate',
   'studio-e2e-shard',
+  'device-software',
   'cad-readback',
   'export-parsers',
   'receiving-blender',

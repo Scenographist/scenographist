@@ -227,7 +227,16 @@
       return { supported: true, source: 'Event Timing API (entries >= 16 ms plus first-input)', count: entries.length, delayP50Ms: round(q(delays, 0.5)), delayP95Ms: round(q(delays, 0.95)), delayMaxMs: round(delays.length ? delays[delays.length - 1] : null), durationP95Ms: round(q(durations, 0.95)), types: types };
     };
   }
-  async function orbit(win, seconds) {
+  /** Optional software sampling bound; fixed-window physical runs keep their default. */
+  function orbitBounds(seconds, minimumFrames, maximumSeconds) {
+    minimumFrames = minimumFrames === undefined ? 0 : minimumFrames;
+    maximumSeconds = maximumSeconds === undefined ? seconds : maximumSeconds;
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120 || !Number.isInteger(minimumFrames) || minimumFrames < 0 || minimumFrames > 1000 || !Number.isFinite(maximumSeconds) || maximumSeconds < seconds || maximumSeconds > 120) throw new Error('Invalid bounded orbit sampling request');
+    return { seconds: seconds, minimumFrames: minimumFrames, maximumSeconds: maximumSeconds };
+  }
+  function moreOrbitSamples(bounds, elapsedMs, frames) { return elapsedMs < bounds.seconds * 1000 || (frames < bounds.minimumFrames && elapsedMs < bounds.maximumSeconds * 1000); }
+  async function orbit(win, seconds, minimumFrames, maximumSeconds) {
+    var bounds = orbitBounds(seconds, minimumFrames, maximumSeconds);
     var frames = [], moves = 0, last = now(win), running = true;
     var count = function () { moves++; };
     win.document.addEventListener('pointermove', count, true);
@@ -235,14 +244,18 @@
     for (var s = 3; s > 0; s--) { status('Orbit in ' + s + ' s: drag one finger across the viewport for ' + seconds + ' s.'); await sleep(1000); }
     status('ORBIT NOW: keep dragging for ' + seconds + ' s.');
     last = now(win);
+    var started = last;
     (function step(t) { if (!running) return; frames.push(t - last); last = t; win.requestAnimationFrame(step); })(last);
     await sleep(seconds * 1000);
+    while (bounds.minimumFrames > 0 && moreOrbitSamples(bounds, now(win) - started, frames.length - 1)) { guard(win); await sleep(100); }
     running = false;
+    var elapsedMs = now(win) - started;
     guard(win);
     win.document.removeEventListener('pointermove', count, true);
     win.document.removeEventListener('touchmove', count, true);
     var f = frames.slice(1).sort(function (a, b) { return a - b; });
-    return { seconds: seconds, frames: f.length, p50Ms: round(q(f, 0.5)), p95Ms: round(q(f, 0.95)), maxMs: round(f.length ? f[f.length - 1] : null), over50Ms: f.filter(function (x) { return x > 50; }).length, inputMoves: moves, performed: moves >= 3 }; // a slow device coalesces moves: 3 is enough to show a drag happened
+    status('Orbit sample complete: ' + f.length + ' frames in ' + round(elapsedMs) + ' ms.');
+    return { seconds: seconds, elapsedMs: round(elapsedMs), minimumFrames: bounds.minimumFrames, maximumSeconds: bounds.maximumSeconds, frames: f.length, p50Ms: round(q(f, 0.5)), p95Ms: round(q(f, 0.95)), maxMs: round(f.length ? f[f.length - 1] : null), over50Ms: f.filter(function (x) { return x > 50; }).length, inputMoves: moves, performed: moves >= 3 }; // a slow device coalesces moves: 3 is enough to show a drag happened
   }
 
   /** One cold or warm sample of one route. */
@@ -291,7 +304,7 @@
         record.assetRequests = assetRequests(win);
       }
       await sleep(3000);
-      record.orbit = o.orbitSeconds > 0 ? await orbit(win, o.orbitSeconds) : null;
+      record.orbit = o.orbitSeconds > 0 ? await orbit(win, o.orbitSeconds, o.minimumOrbitFrames, o.maximumOrbitSeconds) : null;
       record.inputDelay = stopEvents();
       record.peakJsHeapBytes = stopHeap();
       record.resourceTimingSettled = resourceTiming(win);
@@ -356,6 +369,6 @@
 
   window.SGDevice = { version: VERSION, run: run, background: background, finish: finish, copy: copy, show: function () { ui(); render(); }, close: close, clear: clear, results: results, environment: environment,
     // Pure helpers, exposed read-only for scripts/device/collector.test.mjs; calling them changes nothing.
-    internals: Object.freeze({ q: q, round: round, resourceTiming: resourceTiming }) };
+    internals: Object.freeze({ q: q, round: round, resourceTiming: resourceTiming, orbitBounds: orbitBounds, moreOrbitSamples: moreOrbitSamples }) };
   ui(); status(results.length ? 'SGDevice ready. Restored ' + results.length + ' result(s) from before the reload; Copy JSON includes them.' : 'SGDevice ready. Call SGDevice.run({...}) from the console.');
 })();

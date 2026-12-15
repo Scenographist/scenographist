@@ -523,13 +523,13 @@ These come from desktop software runs (section 13), so they are **expectations, 
 - the check that every section 9 name exists in today's DOM.
 
 ```bash
-DEVICE_PACKET=1 npx playwright test tests/e2e/device-packet.spec.ts --trace off
+npm run test:device:software -- --trace off
 ```
 
 The same spec also rehearses a partly recorded run (`DEVICE_PACKET_ONLY=resume` runs only that). It closes the frame mid-sample, reloads the tab, joins two overlapping copies, lists what a device run still needs, and checks that the same rows labelled `physical: true` are refused. Its record is [`device-packet-2026-12-10/resume-rehearsal.json`](../measurements/device-packet-2026-12-10/resume-rehearsal.json).
 
 ```bash
-DEVICE_PACKET=1 DEVICE_PACKET_ONLY=resume npx playwright test tests/e2e/device-packet.spec.ts --trace off
+DEVICE_PACKET=1 DEVICE_PACKET_ONLY=resume npx playwright test --config=playwright.device.config.ts --trace off
 ```
 
 ```bash
