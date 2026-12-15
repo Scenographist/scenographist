@@ -39,6 +39,7 @@ import {
 } from "@shared/breakdown";
 import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -109,9 +110,20 @@ export function openNewScene(input: NewSceneInput = {}) {
   );
 }
 export function NewSceneSheet({ children }: { children?: ReactNode }) {
+  const {user}=useAuth();
+  const accountId=user?.id??null;
+  const activeAccount=useRef(accountId);activeAccount.current=accountId;
+  const previousAccount=useRef(accountId);
   const sequence = useRef(0);
   const beforeClose = useRef<(() => Promise<boolean>) | null>(null);
-  const [input, setInput] = useState<{ value: NewSceneInput; id: number } | null>(null);
+  const [input, setInput] = useState<{ value: NewSceneInput; id: number; accountId:string|null } | null>(null);
+  useEffect(()=>{
+    if(previousAccount.current!==accountId){
+      previousAccount.current=accountId;
+      sequence.current++;
+      setInput(null);
+    }
+  },[accountId]);
   // The sheet opens from an event, not a Radix trigger, so remember the
   // control that opened it (the Brief, for ⌘/Ctrl+Enter) to return focus (#134).
   const opener = useRef<HTMLElement | null>(null);
@@ -119,14 +131,14 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     const open = (e: Event) => {
       if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
         opener.current = document.activeElement;
-      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current });
+      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current,accountId:activeAccount.current });
     };
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
   }, []);
   return (
     <Sheet
-      open={input !== null}
+      open={input !== null && input.accountId===accountId}
       onOpenChange={(open) => {
         if (!open) {
           const closingId = input?.id;
@@ -154,11 +166,11 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
             confirmation.
           </SheetDescription>
         </SheetHeader>
-        {input &&
+        {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
               beforeClose={beforeClose}
-              isCurrent={() => sequence.current === input.id}
+              isCurrent={() => sequence.current === input.id && activeAccount.current===input.accountId}
               onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
       </SheetContent>
@@ -181,7 +193,7 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const {creationKey,pendingCreation,setPendingCreation}=useFreeSceneRecovery();
+  const {creationKey,pendingCreation,setPendingCreation,isCreationOwner}=useFreeSceneRecovery();
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
   const units = useDisplayUnits();
   const [, navigate] = useLocation(),
@@ -507,6 +519,7 @@ function BreakdownFlow({
       const scene = (await res.json()) as Scene;
       sessionStorage.removeItem(creationKey);
       setPendingCreation(null);
+      if (!isCreationOwner()) return;
       void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       void queryClient.invalidateQueries({ queryKey: [`/api/projects/${scene.projectId}/scenes`] });
       if (!mounted.current || !isCurrent()) return;

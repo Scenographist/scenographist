@@ -29,3 +29,9 @@ is not deployment acceptance. #514's dashboard auto-project timing decision is
 separate and unchanged.
 
 D1 batch atomicity is documented by [Cloudflare](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch).
+
+Recovery switches immediately to the authenticated account's own stored request,
+including when identity becomes known after mount. Switching accounts closes an
+open account-bound sheet; an old committed response cannot navigate the new
+session or clear its pending request. Component regression tests exercise these
+transitions without changing server ownership checks.
