@@ -11,11 +11,13 @@ Place opens the actual Blockout controls. Game Walk uses the existing walk
 controller via a palette command, opens the phone Viewport when necessary,
 and exits with Esc. Export opens the existing frozen-revision dialog and returns
 focus to its opener. Non-Game Walk is explicitly unavailable. No generation or
-quote is fabricated. Rehearse and Render stay visibly unavailable because their
-playback/admitted-recipe controls are not connected in this workspace; saved
-scores, admitted assets and last-valid takes are untouched. B4 owns later score
-UI/joined acceptance; C1 owns admission/runtime capabilities. This PR does not
-claim those two actions are complete.
+quote is fabricated. Rehearse opens the existing score dock and focuses its
+contents at desktop and phone widths. A score with playable cues remains a
+prerequisite for playback; opening the dock saves nothing. Render submission
+stays unavailable pending an admitted recipe and approved quote. B4 owns later
+score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores,
+admitted assets and last-valid takes are untouched. No complete joined score
+or render acceptance is claimed.
 
 ## Fresh evidence
 
@@ -53,3 +55,9 @@ TypeScript targets passed, and all 3 new Chromium cases passed (33.1s). The real
 handoff writer is bundled by esbuild for the Node test fixture, preserving the
 existing E2E type boundary rather than adding Worker ambient globals to it.
 No original outliner accessible-name assertion, timeout or tolerance changed.
+
+Final Rehearse integration check: four TypeScript targets passed, then all
+3 Chromium cases passed (32.9 s), including keyboard focus into the existing
+Rehearsal dock, its no-score prerequisite and unchanged stored scene at both
+1440 and 390 px. The tests retain the prior selection, Walk, Export, axe and
+GLB/context-loss assertions.

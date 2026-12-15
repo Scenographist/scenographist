@@ -5,7 +5,7 @@ import { useShortcut, useShortcuts } from '@/lib/shortcuts';
 
 /** Guidance is presentation state over the existing editor. No scene, object,
  * selection, take, history or execution identity is created or replaced. */
-export function StudioGuide({scene,selected,onPlace,onWalk,onExport}:{scene:Scene;selected:string[];onPlace:()=>void;onWalk:()=>void;onExport:()=>void}){
+export function StudioGuide({scene,selected,onPlace,onWalk,onRehearse,onExport}:{scene:Scene;selected:string[];onPlace:()=>void;onWalk:()=>void;onRehearse:()=>void;onExport:()=>void}){
   const [guided,setGuided]=useState(false);
   const toggle=useCallback(()=>setGuided(value=>!value),[]);
   useShortcut({id:'studio-guidance',key:'',label:'Studio: toggle guided help / professional controls',run:toggle});
@@ -30,12 +30,12 @@ export function StudioGuide({scene,selected,onPlace,onWalk,onExport}:{scene:Scen
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={onPlace}>Place</Button>
         <Button size="sm" disabled={!walkReady} aria-describedby="guide-walk-reason" onClick={()=>{onWalk();setWalkRequested(scene.id);}}>Walk</Button>
-        <Button size="sm" disabled aria-describedby="guide-rehearse-reason">Rehearse</Button>
+        <Button size="sm" onClick={onRehearse} aria-describedby="guide-rehearse-reason">Rehearse</Button>
         <Button size="sm" disabled aria-describedby="guide-render-reason">Render</Button>
         <Button size="sm" onClick={onExport}>Export</Button>
       </div>
       <p id="guide-walk-reason">Walk opens Game's existing Blockout walk controls, including from a phone's Outliner. It is unavailable in other disciplines or while already walking; Esc exits.</p>
-      <p id="guide-rehearse-reason">Playback controls are not connected in this workspace. Saved scores are unchanged; rehearsal remains unavailable here.</p>
+      <p id="guide-rehearse-reason">Rehearse opens the existing score dock. A playable cue is required for playback; opening it saves nothing and starts no job.</p>
       <p id="guide-render-reason">An admitted render recipe and approved quote are required. No render submission is connected here, and this guide starts no job.</p>
       <p className="text-muted-foreground">Generated assets and proxy boxes do not establish engineering accuracy. Keep dimensions and provenance visible when handing off a frozen revision.</p>
     </div>}

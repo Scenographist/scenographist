@@ -101,6 +101,19 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const dockContents = useRef<HTMLDivElement>(null);
+  const [rehearsalRequested, setRehearsalRequested] = useState(false);
+  const openRehearsal = useCallback(() => {
+    setDock("Rehearsal");
+    setDockOpen(true);
+    setRehearsalRequested(true);
+  }, [setDockOpen]);
+  useEffect(() => {
+    if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
+      dockContents.current?.focus();
+      setRehearsalRequested(false);
+    }
+  }, [rehearsalRequested, dock, dockOpen]);
   const modeButtons = useRef<Partial<Record<StudioMode, HTMLButtonElement | null>>>({});
   const changeMode = useCallback((next: StudioMode) => {
     setMode(next);
@@ -719,7 +732,7 @@ export default function Studio() {
           </span>
         )}
       </div>
-      {!fieldMode && <StudioGuide scene={scene} selected={selected} onPlace={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onExport={openExport} />}
+      {!fieldMode && <StudioGuide scene={scene} selected={selected} onPlace={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { changeMode("Blockout"); setMobilePanel("Viewport"); }} onRehearse={openRehearsal} onExport={openExport} />}
       <div className="flex-1 min-h-0">
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">
@@ -846,7 +859,7 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (

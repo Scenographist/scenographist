@@ -31,7 +31,11 @@ for(const width of [1440,390]) test(`Guided and Professional keep the same selec
  const guidance=page.getByRole('region',{name:'Studio guidance'});
  await guidance.getByRole('button',{name:'Guided',exact:true}).focus();await page.keyboard.press('Enter');
  const actions=page.getByRole('region',{name:'Guided Studio actions'});
- await expect(actions.getByRole('button',{name:'Rehearse',exact:true})).toBeDisabled();
+ await actions.getByRole('button',{name:'Rehearse',exact:true}).focus();await page.keyboard.press('Enter');
+ const rehearsal=page.getByRole('region',{name:'Rehearsal dock contents'});
+ await expect(rehearsal).toBeFocused();
+ await expect(rehearsal.getByText('This scene has no score yet. Nothing is stored until you save.')).toBeVisible();
+ expect(await (await context.request.get(`/api/scenes/${scene.id}`)).json()).toEqual(before);
  await expect(actions.getByRole('button',{name:'Render',exact:true})).toBeDisabled();
  await expect(actions.getByRole('button',{name:'Walk',exact:true})).toBeEnabled();
  await actions.getByRole('button',{name:'Walk',exact:true}).focus();await page.keyboard.press('Enter');
