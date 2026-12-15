@@ -1,7 +1,8 @@
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { formatArea } from "@shared/units";
+import { useShortcut } from "@/lib/shortcuts";
 // Games lens (#17): player metrics, walk mode and platform budgets, in Blockout.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { SceneObject } from "@shared/scene";
 import { gamesSettings, platformBudgets, platformTargets, type GamesSettings, verifiedLodKeys } from "@shared/lens/games/schema";
@@ -421,6 +422,9 @@ export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
 const walkKeys = new Set(["w", "a", "s", "d", "q", "e", "r", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "escape"]);
 function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }) {
   const [walking, setWalking] = useState(false);
+  const startWalking = useCallback(() => setWalking(true), []);
+  const walkEnabled = useCallback(() => !walking, [walking]);
+  useShortcut({id:"games-walk",key:"",label:"Game: walk the current scene",run:startWalking,enabled:walkEnabled});
   const [trace, setTrace] = useState<Vec3[]>([]);
   const [pos, setPos] = useState<Vec3 & { yaw: number }>({ x: 0, y: 0, z: 0, yaw: 0 });
   const [waypoints, setWaypoints] = useState<{ x: number; z: number }[]>([]);

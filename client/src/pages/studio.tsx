@@ -70,6 +70,7 @@ import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { closeSheetEntry } from "@/lib/sheet-history";
+import { StudioGuide, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -101,6 +102,25 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const [guided,setGuided]=useState(false);
+  const changeGuidance=useCallback((enabled:boolean)=>{
+    setGuided(enabled);
+    if(enabled)setDockOpen(false);
+    else requestAnimationFrame(()=>modeButtons.current[mode]?.focus({preventScroll:true}));
+  },[mode,setDockOpen]);
+  const dockContents = useRef<HTMLDivElement>(null);
+  const [rehearsalRequested, setRehearsalRequested] = useState(false);
+  const openRehearsal = useCallback(() => {
+    setDock("Rehearsal");
+    setDockOpen(true);
+    setRehearsalRequested(true);
+  }, [setDockOpen]);
+  useEffect(() => {
+    if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
+      dockContents.current?.focus();
+      setRehearsalRequested(false);
+    }
+  }, [rehearsalRequested, dock, dockOpen]);
   const modeButtons = useRef<Partial<Record<StudioMode, HTMLButtonElement | null>>>({});
   const changeMode = useCallback((next: StudioMode) => {
     setMode(next);
@@ -122,6 +142,7 @@ export default function Studio() {
   const search = useSearch();
   const searchParams = new URLSearchParams(search);
   const fieldMode = searchParams.get("field") === "1";
+  useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
   useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); }, [id]);
@@ -718,6 +739,7 @@ export default function Studio() {
           </span>
         )}
       </div>
+      {!fieldMode && <StudioGuide enabled={guided} onGuidanceChange={changeGuidance} scene={scene} selected={selected} onPlace={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onRehearse={openRehearsal} onExport={openExport} />}
       <div className="flex-1 min-h-0">
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">
@@ -844,7 +866,7 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (

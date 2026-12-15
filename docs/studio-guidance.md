@@ -1,0 +1,83 @@
+# Guided and Professional Studio
+
+Refs #5, #150. Guidance is optional presentation over the existing Studio:
+scene, object, selection, revision, take IDs and editor history stay shared.
+Professional retains the existing four modes and controls without adding a
+layout row or toolbar width. Commands → Studio: toggle guided help / professional
+controls opens the opt-in guidance. Its bounded band contains the workspace
+selector and contextual actions; choosing Professional restores mode-button focus. No scene
+setting/schema/migration or duplicate selection store was added. Field mode
+keeps its existing separate opt-in layout and does not mount this guidance.
+
+Place opens the actual Blockout controls. Game Walk uses the existing walk
+controller via a palette command, opens the phone Viewport when necessary,
+and exits with Esc. Export opens the existing frozen-revision dialog and returns
+focus to its opener. Non-Game Walk is explicitly unavailable. No generation or
+quote is fabricated. Rehearse opens the existing score dock and focuses its
+contents at desktop and phone widths. A score with playable cues remains a
+prerequisite for playback; opening the dock saves nothing. Render submission
+stays unavailable pending an admitted recipe and approved quote. B4 owns later
+score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores,
+admitted assets and last-valid takes are untouched. No complete joined score
+or render acceptance is claimed.
+
+## Fresh evidence
+
+Base `9da55ea1624662706e2ef9ff31fec7003d32af68`; macOS arm64, Node22.23.4,
+local Chromium/software rendering with disposable D1/R2. No hardware result.
+
+- Four TypeScript targets and all946existing client tests passed before the
+  final small phone-walk correction; final check is recorded in B1's handoff.
+- Existing workspace run:28passed, including all4keyboard brief-to-review
+  variants (desktop/reduced-motion/390keyboard/390emulatedtouch), six original
+  Studio accessibility/context-loss/selection/focus tests, Tasks loading/error/
+  empty/active transitions, Settings account/storage1440/390/320 and Draw/Voice
+  accessible controls and typed fallback. Its two new-case failures were fixed:
+  phone Walk now mounts its real controller, and asset measurements use the
+  source geometry rather than renderer totals including ground/overlays.
+- Final `SCENOGRAPHIST_E2E_PORT=4580 npm run test:e2e -- tests/e2e/studio-guide.spec.ts`:
+  3passed,40.6s. Guided/Professional preserves the whole stored scene and selection
+  at1440/390; keyboard Place/Walk/Export and restored Export focus; axe has zero
+  WCAG2A/AA/2.1AA/2.2AA violations in both guided workspaces.
+- A GLB built by Scenographist's own handoff writer is measured independently by
+  GLTFLoader as2×3×4m, hashed before/after real upload/download, loaded in Studio,
+  measured as12source triangles, moved and edited after forced WebGL loss, and
+  reopened with identical bytes and placement. The last take ID is retained.
+  It remains **visual only** on upload; no imported provenance is upgraded.
+
+The GLB is a synthetic Scenographist-exported fixture, **not evidence of an
+admitted native model-worker job or its model provenance**. That acceptance
+requires C1's identified admitted output; joined score proof remains B4/A5.
+Existing decoder/compression evidence is preserved unchanged. Rendering is local
+Chromium evidence; physical phone/VoiceOver/TalkBack acceptance stays #147.
+Private #149/#158 artboard approval and designer study stay with B5.
+
+Final exact-source local recheck: all 946 client tests passed (25.53s), four
+TypeScript targets passed, and all 3 new Chromium cases passed (33.1s). The real
+handoff writer is bundled by esbuild for the Node test fixture, preserving the
+existing E2E type boundary rather than adding Worker ambient globals to it.
+No original outliner accessible-name assertion, timeout or tolerance changed.
+
+Final Rehearse integration check: four TypeScript targets passed, then all
+3 Chromium cases passed (32.9 s), including keyboard focus into the existing
+Rehearsal dock, its no-score prerequisite and unchanged stored scene at both
+1440 and 390 px. The tests retain the prior selection, Walk, Export, axe and
+GLB/context-loss assertions.
+
+CI exposed layout regressions that the earlier local run did not: the added
+Professional row could leave the original empty Blockout view hidden, and the
+expanded phone guide could affect target-size checks. A compact selector in the tools row still failed the original Linux desktop
+keyboard assertion. Guidance now enters through Commands and renders no default
+Professional controls or layout space. Its selector sits inside the expanded
+guide and returns focus to the current mode when closed. Expanded guidance
+is bounded to 25dvh and scrolls internally; entering it or placing/walking
+collapses the secondary dock, which Rehearse can explicitly reopen. No scene
+setting, take, selection or history identity changes. Native-select typeahead
+is exercised by keyboard; no physical OS popup or screen-reader result is claimed.
+
+`SCENOGRAPHIST_E2E_PORT=5580 npm run test:e2e -- tests/e2e/studio-guide.spec.ts tests/e2e/keyboard-brief-to-review.spec.ts`: all 7 cases pass (1.1 min), retaining every original keyboard, reduced-motion, emulated-touch, focus, geometry and axe assertion. Native popup automation was replaced with the installed browser's actual typeahead keys; expected selected values and outcomes were retained. Ordinary final-head CI remains separately recorded in the B1 handoff.
+
+Final follow-up keeps the unmodified Professional layout: four TypeScript
+targets pass and all 7 guide/original keyboard Chromium cases pass (1.1 min),
+including Commands entry and keyboard return to Professional with restored
+focus. CI conclusions on the new exact head are recorded separately in B1.
