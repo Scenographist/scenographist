@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { argumentsFor, runPreflight, render } from "./cli";
 import { exitCode, SECRET_NAMES } from "./preflight";
+import { apiReleaseDefine } from "./release-build";
 
 export function plan(operation: string, argv: string[], root = process.cwd()) {
   if (!["deploy", "migrate"].includes(operation)) throw new Error();
@@ -35,6 +36,7 @@ export function plan(operation: string, argv: string[], root = process.cwd()) {
               args: [
                 resolve(root, "node_modules/wrangler/bin/wrangler.js"),
                 "deploy",
+                ...apiReleaseDefine(root),
                 "--name",
                 options.intent.workerName,
                 ...tail,

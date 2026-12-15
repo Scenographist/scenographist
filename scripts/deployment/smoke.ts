@@ -18,6 +18,7 @@
  */
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { probeReleasePair } from "./release-probe";
 import {
   BUILD_CONTRACT,
   describeShell,
@@ -28,6 +29,7 @@ import {
 } from "./build-manifest";
 
 export const SMOKE_MESSAGES = {
+  SMOKE_RELEASE_PAIR: "Frontend/API contracts are incompatible. Inspect the allowlisted release-pair evidence.",
   SMOKE_HEALTH: "The health endpoint did not answer ok.",
   SMOKE_ENVIRONMENT: "The health endpoint reports a different environment than expected.",
   SMOKE_ANONYMOUS_API: "The anonymous API request was not denied with 401.",
@@ -48,7 +50,7 @@ export const SMOKE_MESSAGES = {
 export type SmokeCode = keyof typeof SMOKE_MESSAGES;
 
 export class SmokeError extends Error {
-  constructor(readonly code: SmokeCode) {
+  constructor(readonly code: SmokeCode, readonly releasePair?: Awaited<ReturnType<typeof probeReleasePair>>) {
     super(SMOKE_MESSAGES[code]);
     this.name = "SmokeError";
   }
@@ -142,6 +144,7 @@ export async function smoke(
   if (!/^\/[A-Za-z0-9/_-]+$/.test(deepLink) || deepLink.startsWith("/api/"))
     throw new Error("Invalid smoke deep link");
   const result = {
+    releasePair: null as Awaited<ReturnType<typeof probeReleasePair>> | null,
     health: false,
     unauthorized: false,
     spa: false,
@@ -200,6 +203,11 @@ export async function smoke(
   if (!deployed || deployed.buildId !== build.buildId || shell.buildId !== build.buildId)
     throw new SmokeError("SMOKE_BUILD_ID");
   result.buildId = true;
+
+  result.releasePair = await probeReleasePair(base,request);
+  if (result.releasePair.frontend.artifactId && result.releasePair.frontend.artifactId !== build.buildId)
+    result.releasePair = {...result.releasePair,state:"incompatible",reason:"frontend_artifact_mismatch"};
+  if (result.releasePair.state === "incompatible") throw new SmokeError("SMOKE_RELEASE_PAIR",result.releasePair);
 
   // The entry script: the one this build produced, served as JavaScript, byte-identical.
   // The shell must name it exactly as the build did: the same path with a query
@@ -320,14 +328,20 @@ if (
       build,
       hydrate: args.staticOnly ? null : browserHydration,
     });
+    console.log(JSON.stringify({releasePair:result.releasePair}));
+    if (result.releasePair?.state !== "compatible") {
+      console.error("ERROR RELEASE_ATTRIBUTION_UNKNOWN: source attribution is incomplete; deployment acceptance is not established.");
+      process.exitCode = 1;
+    }
     console.log(
-      `GET-only smoke passed for build ${build.buildId}: health environment, unauthenticated API denial, application shell, build id, entry script SHA-256 and deep-link shell. ${
+      `GET-only ${result.releasePair?.state === "compatible" ? "smoke passed" : "structural checks passed"} for build ${build.buildId}; release attribution ${result.releasePair?.state ?? "unknown"}: health environment, unauthenticated API denial, application shell, build id, entry script SHA-256 and deep-link shell. ${
         result.hydration === "passed"
           ? "A browser opened the deep link and the application mounted."
           : "Hydration was NOT run (--static-only): no browser executed the entry script."
       } No database/provider write or inference was tested.`,
     );
   } catch (error) {
+    if (error instanceof SmokeError && error.releasePair) console.error(JSON.stringify({releasePair:error.releasePair}));
     console.error(
       error instanceof SmokeError
         ? `ERROR ${error.code}: ${error.message} URLs, response bodies and exception details are suppressed.`

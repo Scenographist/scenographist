@@ -41,3 +41,13 @@ it("sets secure HttpOnly session cookies under the preview/production runtime po
   expect(cookie).toMatch(/Secure/i);
   expect(cookie).toMatch(/SameSite=Lax/i);
 });
+
+it('exposes only allowlisted API identity, explicit unknown source and a distinct serving version',async()=>{
+  const {apiRelease}=await import('../lib/release');
+  const record=apiRelease({...env,CF_VERSION_METADATA:{id:'11111111-1111-4111-8111-111111111111',tag:'PRIVATE-TAG',timestamp:'2026-12-15T00:00:00.000Z'}});
+  expect(record.release).toEqual({component:'api',artifactId:null,revision:null,builtAt:null,apiContract:'scenographist.api/v1',capabilityContract:'scenographist.capabilities/v1'});
+  expect(record.servingVersion).toEqual({id:'11111111-1111-4111-8111-111111111111',createdAt:'2026-12-15T00:00:00.000Z'});
+  expect(JSON.stringify(record)).not.toMatch(/PRIVATE|SESSION|DB|binding|migration|environment/);
+  const res=await request('/api/release');expect(res.status).toBe(200);expect(res.headers.get('cache-control')).toBe('no-store');
+  expect((await res.json()) as unknown).toMatchObject({contract:'scenographist.release/v1',release:{component:'api',revision:null}});
+});
