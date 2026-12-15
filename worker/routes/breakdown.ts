@@ -1,9 +1,10 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import {
   createBreakdownSchema,
   manualBreakdownSchema,
+  deterministicBreakdownSchema,
   MANUAL_BREAKDOWN_MODEL,
   patchBreakdownSchema,
   confirmBreakdownSchema,
@@ -32,6 +33,7 @@ import {
 } from "../services/breakdown";
 import { rateLimit } from "../middleware/rateLimit";
 import { validateBreakdownReferences } from "../services/breakdown-references";
+import { DETERMINISTIC_BREAKDOWN, deterministicBreakdown } from "../../shared/deterministic-breakdown";
 async function ownedRecord(db: D1Database, id: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM breakdowns WHERE id=? AND user_id=?")
@@ -70,7 +72,9 @@ function nextStamp(previous: string) {
 const response = (b: Breakdown) => ({
   ...b,
   summary: breakdownSummary(b.rows, b.fixedDimensions),
-  price: breakdownPrice(b.referenceKeys.length),
+  price: b.modelId === MANUAL_BREAKDOWN_MODEL || b.modelId === DETERMINISTIC_BREAKDOWN
+    ? { ...breakdownPrice(0), credits: 0, usd: 0, minutes: 0, model: b.modelId, imagesNote: null }
+    : breakdownPrice(b.referenceKeys.length),
   /** What blocks preview in the stored proposal; empty when there is none or it is valid. */
   proposalIssues: b.proposal ? proposalIssues(b.proposal, b.brief, b.rows.length) : [],
 });
@@ -108,10 +112,16 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
    * header and proposal go through the same validation as a model's, and the
    * draft is then edited and confirmed like any other.
    */
-  routes.post("/api/breakdowns/manual", async (c) => {
-    const input = await parseBody(await c.req.json().catch(() => null), manualBreakdownSchema),
-      userId = c.get("userId");
+  const storeFree = async (c: Context<AppEnv>, input: z.infer<typeof manualBreakdownSchema>, creationRequest: string, modelId = MANUAL_BREAKDOWN_MODEL) => {
+    const userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
+    const replay = async () => input.requestId ? c.env.DB.prepare('SELECT id,creation_request FROM breakdowns WHERE user_id=? AND request_id=?')
+      .bind(userId,input.requestId).first<{id:string;creation_request:string}>() : null;
+    const existing = await replay();
+    if (existing) {
+      if (existing.creation_request !== creationRequest) throw new ApiError(409, 'This draft request changed; retry its original inputs');
+      return c.json(response(await ownedBreakdown(c.env.DB, existing.id, userId)), 200);
+    }
     let rows;
     try {
       rows = normalizeBreakdownRows(input.rows, input.brief, input.fixedDimensions);
@@ -125,7 +135,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     const id = `breakdown-${crypto.randomUUID()}`,
       time = new Date().toISOString();
     await c.env.DB.prepare(
-      "INSERT INTO breakdowns(id,user_id,project_id,brief,discipline,fixed_dimensions,reference_keys,header,rows,proposal,status,model_id,quoted_credits,created_at,updated_at) VALUES(?,?,?,?,?,?,'[]',?,?,?,'draft',?,0,?,?)",
+      "INSERT INTO breakdowns(id,user_id,project_id,brief,discipline,fixed_dimensions,reference_keys,header,rows,proposal,status,model_id,quoted_credits,created_at,updated_at,request_id,creation_request) VALUES(?,?,?,?,?,?,'[]',?,?,?,'draft',?,0,?,?,?,?) ON CONFLICT(user_id,request_id) WHERE request_id IS NOT NULL DO NOTHING",
     )
       .bind(
         id, userId, input.projectId, input.brief, input.discipline,
@@ -133,10 +143,23 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         JSON.stringify(input.header ?? { period: "", mood: "", palette: [], performerCount: 0 }),
         JSON.stringify(rows),
         input.proposal ? JSON.stringify(input.proposal) : null,
-        MANUAL_BREAKDOWN_MODEL, time, time,
+        modelId, time, time, input.requestId ?? null, input.requestId ? creationRequest : null,
       )
       .run();
-    return c.json(response(await ownedBreakdown(c.env.DB, id, userId)), 201);
+    const stored = await replay();
+    if (stored && stored.creation_request !== creationRequest) throw new ApiError(409, 'This draft request changed; retry its original inputs');
+    return c.json(response(await ownedBreakdown(c.env.DB, stored?.id ?? id, userId)), stored && stored.id !== id ? 200 : 201);
+  };
+  routes.post("/api/breakdowns/manual", async c => {
+    const input = await parseBody(await c.req.json().catch(() => null), manualBreakdownSchema);
+    return storeFree(c,input,JSON.stringify(input));
+  });
+  routes.post("/api/breakdowns/deterministic", async c => {
+    const input = await parseBody(await c.req.json().catch(() => null), deterministicBreakdownSchema);
+    let parsed;
+    try { parsed = deterministicBreakdown(input.brief); }
+    catch (error) { throw new ApiError(422,error instanceof Error ? error.message : 'Invalid explicit recipe'); }
+    return storeFree(c,{...input,...parsed},JSON.stringify(input),DETERMINISTIC_BREAKDOWN);
   });
   routes.post("/api/breakdowns", rateLimit("RL_GENERATION"), async (c) => {
     const input = await parseBody(

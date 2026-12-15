@@ -1,3 +1,4 @@
+import { recordedAssistance } from './recorded-assistance';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -38,6 +39,7 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
   await fixtureOwner(context, 'breakdown-to-studio');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Rehearsal studio', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   const breakdownId = await seedDraft(context, project.id);
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const stored = await context.request.get(`/api/breakdowns/${breakdownId}`);
@@ -119,6 +121,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   await fixtureOwner(context, 'breakdown-reload-shortcut');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Reload studio', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   const breakdownId = await seedDraft(context, project.id);
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     await route.fulfill({ status: 201, json: await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() });

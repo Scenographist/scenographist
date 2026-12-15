@@ -11,6 +11,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { SceneCard } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { useToast } from "@/hooks/use-toast";
+import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { disciplineSchema, type Discipline } from "@shared/scene";
@@ -465,7 +466,9 @@ export default function Dashboard() {
 
 /** The breakdown price from the price table, shown before Start breakdown. */
 function BriefPrice({ references }: { references: number }) {
+  const assistance=useAssistanceAvailability();
   const { data } = useQuery<BreakdownPrice>({ queryKey: [`/api/breakdowns/price?references=${references}`] });
+  if (!assistance.available) return <span className="text-xs text-muted-foreground">Manual authoring is free · assistance unavailable</span>;
   if (!data) return <CostLine state="estimating" />;
   return (
     <span title={data.imagesNote ?? undefined} data-testid="brief-price">

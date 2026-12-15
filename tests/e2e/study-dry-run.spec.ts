@@ -100,6 +100,12 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   await page.locator('body').press('ControlOrMeta+z');
   await page.waitForTimeout(800);
   observations.keyboardUndoRemovesPlacedObject = (await objects()).length === 0;
+  if(observations.keyboardUndoRemovesPlacedObject){
+    // Continue the remaining tasks with the same object after a real scene
+    // undo; preserve the observation rather than silently re-creating it.
+    await page.locator('body').press('ControlOrMeta+Shift+z');
+    await expect.poll(async()=>(await objects()).length).toBe(1);
+  }
   await page.getByRole('button', { name: 'Open commands ⌘K' }).click();
   await page.getByPlaceholder('Find a command').fill('undo');
   observations.undoCommands = await page.getByRole('option').allInnerTexts().catch(() => []);
@@ -164,12 +170,23 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   await brief.fill('Gallery room with three plinths and a projection wall');
   await brief.press('ControlOrMeta+Enter');
   await expect(sheet).toBeVisible();
-  const price = sheet.getByTestId('breakdown-price');
-  await expect(price).toContainText(/Estimate · \d+ credits/);
-  observations.priceText = (await price.locator('[role=status]').innerText()).trim();
-  observations.resultingBalanceShown = await sheet.getByText(/\bleft\b|balance/i).count() > 0;
-  await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeEnabled();
-  tasks.push({ id: 'T8-price', status: 'success', help: 'none', startMs: start, endMs: await now(), priceIdentified: true, balanceShown: observations.resultingBalanceShown, balanceIdentified: observations.resultingBalanceShown ? true : null });
+  const capabilities=await (await context.request.get('/api/capabilities')).json();
+  if(capabilities.capabilities.some((c:{id:string;state:string})=>c.id==='analysis.breakdown' && c.state==='available')) {
+    const price = sheet.getByTestId('breakdown-price');
+    await expect(price).toContainText(/Estimate · \d+ credits/);
+    observations.priceText = (await price.locator('[role=status]').innerText()).trim();
+    observations.resultingBalanceShown = await sheet.getByText(/\bleft\b|balance/i).count() > 0;
+    await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeEnabled();
+    tasks.push({ id: 'T8-price', status: 'success', help: 'none', startMs: start, endMs: await now(), priceIdentified: true, balanceShown: observations.resultingBalanceShown, balanceIdentified: observations.resultingBalanceShown ? true : null });
+  } else {
+    // A withdrawn hosted quote is not an available paid action. Preserve C2
+    // as blocked/unrecognised instead of inventing a replacement price.
+    await expect(sheet.getByTestId('breakdown-price')).toHaveCount(0);
+    await expect(sheet.getByRole('button',{name:'Start breakdown'})).toBeDisabled();
+    await expect(sheet.getByRole('button',{name:'Write rows manually'})).toBeEnabled();
+    observations.priceText='Unavailable: approved replacement assistance/quote pending';
+    tasks.push({id:'T8-price',status:'blocked',blocker:'#6',help:'none',startMs:start,endMs:await now(),priceIdentified:false,balanceShown:false,balanceIdentified:null});
+  }
   start = await now();
   await page.keyboard.press('Escape');
   const discard = sheet.getByRole('button', { name: 'Discard unsaved edits and close' });

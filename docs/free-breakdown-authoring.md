@@ -1,0 +1,120 @@
+# Free breakdown authoring
+
+Refs #6, #362, #150. Manual rows and `explicit-lines/v1` are local deterministic
+authoring, not a replacement model evaluation. Neither invokes a provider,
+queues generation, reserves credits or changes the hosted-execution policy.
+
+New scene exposes **Write rows manually**, **Parse explicit dimensions** and
+**Use three-room sample**. Manual starts an editable assumed 1 m placeholder;
+its dimensions are not extracted from the brief. Existing row/proposal editing,
+stamped autosave, review and confirmation remain shared. Existing saved brief
+reference data is untouched. These free actions do not analyze or attach images;
+project-owned reference upload/resolution remains the existing brief-draft/Files
+contract, rather than a new admission interface.
+
+The explicit recipe has one row per line:
+
+```
+room: Entrance | set | 1 | 4m x 3m x 3m | painted plywood
+Plinth | prop | 2 | 3ft x 1ft x 6 1/2in | birch plywood
+```
+
+Fields are name, type, quantity, width × depth × height and material. Each
+length needs its own explicit unit. Shared length parsing converts to metres;
+missing, negative, ambiguous and excessive dimensions/counts refuse the whole
+recipe with a line number. No guessing or partial overwrites. `room:` adds a
+stable line ID, UTF-16 source range and supplied dimension evidence to the
+existing version-1 proposal. Room boxes are proxies with suggested layout, not
+surveyed rooms, certified circulation or fabrication geometry. Manual proposals
+can retain unresolved dimensions; unknown scale is not converted to a number.
+
+The existing manual route gains an optional UUID requestId. The new deterministic
+route accepts the same project/brief/discipline/fixedDimensions/requestId envelope
+without rows/header/proposal. Both check project ownership and validate before
+storing. Migration `0028_manual_breakdown_replay.sql` adds immutable creation
+inputs and a unique owner/request key. Concurrent or lost-ack retries return the
+same draft, including later edits. Changed inputs refuse with 409. Older callers
+without a key retain their contract. Keys remain with the draft until it or its
+project/owner is removed. The UI retains an uncertain original request under the
+signed-in account and uses a 20-second acknowledgement deadline; reopening can
+recover it. A definitive validation refusal keeps the editable brief.
+
+The free response reports zero quoted credits and identifies `manual` or
+`explicit-lines/v1`. Historical hosted estimates are not execution permission.
+No hosted baseline, model quality, latency or licence approval is claimed.
+
+Help and Commands expose versioned `workspace-tools/v1` purpose, inputs, outputs,
+availability and cost guidance, plus the explicit free three-room sample. Opening
+Help or the sample sends no authoring/generation request. The sample explicitly
+names a new project and does not choose #514's dashboard loading default.
+
+## Evidence and integration
+
+Versioned synthetic labels: `evals/breakdown/explicit-lines-v1.json`. Worker tests
+pin metric/fractional conversions, missing scale/refusals, source ranges,
+concurrent replay, edited-draft preservation, malformed/foreign input and a
+configured AI binding receiving zero calls. Browser/CI results are recorded in
+the B1 durable handoff; fixtures are not human or deployed-provider evidence.
+
+This main-based PR is independent of #523's free project/scene operation. Both
+edit NewSceneSheet, so the owner must preserve the two recovery states when
+integrating them and rerun the first-scene and free-breakdown browser specs.
+Neither PR chooses a design sign-off or #514 default. C1 retains admission/runtime
+ownership; B4/A5 retain joined score acceptance. Rollback can leave the additive
+columns/index in place; no production migration or deployment was performed.
+
+## Fresh local verification (2026-12-15)
+
+Base `9da55ea1624662706e2ef9ff31fec7003d32af68`, macOS arm64, Node22.23.4.
+
+- `npm run check`: four TypeScript targets passed.
+- `npm run test:client`: 948 passed, 17.41s. Existing unknown-quote numeric assertion remains unchanged; free copy says “free” separately.
+- `npm run test:worker -- worker/test/free-breakdown.test.ts worker/test/breakdown-binding.test.ts worker/test/breakdown-references.test.ts worker/test/breakdown-proposal-persistence.test.ts worker/test/breakdown-stale-draft.test.ts worker/test/breakdown-model-list.test.ts`: 49 passed, 7.07s, local bindings guarded against live calls.
+- `npm run test:deployment`: 120 passed, 5 existing optional Chromium smoke skips; no failures.
+- `SCENOGRAPHIST_E2E_PORT=4480 npm run test:e2e -- tests/e2e/free-breakdown.spec.ts`: 3 passed, 33.0s. Real local manual edit/save/reopen/confirm at1440/390 despite unavailable hosted quote; Commands sample; dropped committed deterministic response recovered across sheet re-entry with the original draft ID; axe found zero WCAG2A/AA/2.1AA/2.2AA violations in that sample dialog.
+- `npm run eval:breakdown`: existing authored/offline recordings, never a model result (output in local task log).
+- `node --test scripts/study/score.test.mjs`: existing scorer passed; no designer recruited or result invented.
+
+The first attempted browser tests queried a nonexistent draft-list route; the
+final checks use actual create/replay response IDs and preserve all acceptance
+assertions. Fixture cardinality is additionally pinned in Worker tests.
+
+## Unavailable-assistance correction
+
+The real capability inventory now gates assisted creation and retry. Disabled,
+unconfigured, missing/unknown-contract and failed availability reads cannot
+start automatically or expose a historical model quote as an available action.
+Manual/explicit authoring and stored draft confirmation remain independent.
+A refused initial entry returns to editable fields without creating a project
+or a model run. Server execution policy and pricing gates are unchanged.
+
+Existing recorded-model UI tests explicitly declare synthetic availability
+alongside their already-intercepted model response; every original source/body/
+retry/conflict assertion remains. This is fixture capability evidence, not a
+real available model. The one optional-empty-fields test call in
+brief-draft-recovery.spec.ts was coordinated with A1's active #522 file ownership.
+
+Fresh final checks: all952client tests pass (18.71s), including four unavailable/
+unknown/error capability controls; four TypeScript targets pass; all24affected
+Chromium cases pass (2.7min), covering free manual/sample recovery, recorded
+legacy proposal editing, quote refusal, confirmation recovery, project-owned
+reference restart/retry, foreign/stale drafts and unchanged exact request bodies.
+The actual free flow also asserts assisted creation is disabled. No production
+model, quote, credit reservation or paid operation was executed.
+
+Dashboard and New scene now share the capability check, so an unavailable
+assistance path no longer advertises a historical numeric model estimate there.
+A late availability reply cannot override an explicitly chosen manual draft.
+The dedicated race regression passes. Final client count is953passed. The
+existing opt-in synthetic study also passes (34.3s), retaining its strict schema,
+price criterion and dry-run label: replacement pricing is recorded as blocked
+and unrecognised (#6), so its would-be cohort outcome is not a pass. This is not
+human evidence. The study can redo a successfully undone placed object to
+continue later tasks on the same ID when #523 is composed.
+
+Help opens through the existing Commands entry, without an extra button in the
+fixed application header. The added header button caused the original enlarged
+text Field rotation/touch test to fail: clean main passed, the earlier B1 head
+failed all three local repetitions, and removing only that button restored all
+three unchanged checks (40.2 s). All three free-authoring/Commands cases also
+pass (34.4 s). No Field source, assertion, timeout or tolerance was changed.

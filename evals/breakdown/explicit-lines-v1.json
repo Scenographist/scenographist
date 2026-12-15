@@ -1,0 +1,13 @@
+{
+  "version": "explicit-lines/v1",
+  "origin": "synthetic authored labels; no model execution",
+  "cases": [
+    {"id":"metric-room","brief":"room: Gallery | set | 1 | 4m x 300cm x 2500mm | plywood","expected":{"rows":1,"rooms":1,"size":{"width":4,"depth":3,"height":2.5}}},
+    {"id":"fractional-imperial","brief":"Plinth | prop | 2 | 3ft x 1ft x 6 1/2in | wood","expected":{"rows":1,"rooms":0,"size":{"width":0.9144,"depth":0.3048,"height":0.1651}}},
+    {"id":"unknown-scale","brief":"Quiet room | set | 1 | unknown x 3m x 3m | fabric","refused":true},
+    {"id":"missing-units","brief":"Wall | set | 1 | 3 x 2 x 1 | wood","refused":true},
+    {"id":"negative-dimension","brief":"Wall | set | 1 | -3m x 2m x 1m | wood","refused":true},
+    {"id":"ambiguous-natural-language","brief":"Three huge exhibition rooms with beautiful lighting","refused":true},
+    {"id":"over-object-limit","brief":"Marker | prop | 999999 | 1m x 1m x 1m | wood","refused":true}
+  ]
+}

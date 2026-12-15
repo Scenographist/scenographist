@@ -40,6 +40,9 @@ import {
 import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
+import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
+import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
+import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -196,6 +199,12 @@ function BreakdownFlow({
   const {creationKey,pendingCreation,setPendingCreation,isCreationOwner}=useFreeSceneRecovery();
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
   const units = useDisplayUnits();
+  const { user } = useAuth();
+  const freeRequestKey = `free-breakdown-request:${user?.id ?? "unknown"}`;
+  const [freeRequest, setFreeRequest] = useState<FreeBreakdownRequest | null>(() => {
+    try { return freeBreakdownRequestSchema.parse(JSON.parse(sessionStorage.getItem(freeRequestKey) ?? "null")); }
+    catch { return null; }
+  });
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
   const { message: brief, setMessage: setBrief } = parameters;
@@ -227,6 +236,7 @@ function BreakdownFlow({
   const briefHelpId = useId();
   const latest = useRef(breakdown);
   latest.current = breakdown;
+  const {query:assistance,available:assistanceAvailable,reason:assistanceReason}=useAssistanceAvailability();
   const priceQuery = useQuery<BreakdownPrice>({
     queryKey: [`/api/breakdowns/price?references=${references.length}`],
     staleTime: 0,
@@ -339,6 +349,7 @@ function BreakdownFlow({
       return;
     }
     setPrecheck(null);
+    if (!assistanceAvailable) {setError(assistanceReason);setStep(0);return;}
     if (!priceReady) {
       setError("Breakdown price unavailable. Retry the price before starting.");
       return;
@@ -385,9 +396,9 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
   const retry = useCallback(async () => {
-    if (!latest.current || !priceReady) return;
+    if (!latest.current || !priceReady || !assistanceAvailable) return;
     setBusy(true);
     setError("");
     try {
@@ -403,15 +414,50 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [priceReady]);
+  }, [priceReady, assistanceAvailable]);
+  const startFree = async (method: "manual" | "deterministic") => {
+    if (busy) return;
+    // The user has chosen free authoring. A late availability/quote reply
+    // must never revive the earlier assisted-entry intent over this draft.
+    started.current = true;
+    setError(""); setBusy(true);
+    try {
+      let request = freeRequest;
+      if (!request) {
+        if (!projectId) throw new Error("Choose a project for the draft");
+        if (method === "deterministic") deterministicBreakdown(brief); // Refuse missing scale before a project write.
+        const id = await ensureProject();
+        const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
+          ...(fixed ? {fixedDimensions: dimensions} : {}) };
+        request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
+          element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
+        }]}};
+        sessionStorage.setItem(freeRequestKey,JSON.stringify(request));
+        setFreeRequest(request);
+      }
+      const draft = await createFreeBreakdown(request);
+      sessionStorage.removeItem(freeRequestKey); setFreeRequest(null);
+      remember(`breakdown-draft:${draft.projectId}`,draft.id);
+      if (!mounted.current || !isCurrent()) return;
+      if (draft.status === "confirmed" && draft.sceneId) { navigate(`/studio/${draft.sceneId}`); onClose(); return; }
+      setBrief(draft.brief); setDiscipline(draft.discipline);
+      setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
+    } catch (error) {
+      if (error instanceof FreeDraftError && !error.uncertain) { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); }
+      if (mounted.current && isCurrent()) setError(error instanceof Error ? error.message : "Could not start a free draft");
+    } finally { if (mounted.current) setBusy(false); }
+  };
   useEffect(() => {
-    if (!initial.startBreakdown || started.current) return;
+    if (!initial.startBreakdown || started.current || freeRequest) return;
     // A short supplied brief fails the precheck at once, without a quote.
-    if (priceReady || !briefReady(brief)) {
+    if (briefReady(brief) && (assistance.isError || (assistance.isSuccess && !assistanceAvailable))) {
+      started.current = true; setStep(0); return;
+    }
+    if ((priceReady && assistanceAvailable) || !briefReady(brief)) {
       started.current = true;
       void start();
     }
-  }, [initial.startBreakdown, start, priceReady, brief]);
+  }, [initial.startBreakdown, start, priceReady, brief, freeRequest, assistance.isError, assistance.isSuccess, assistanceAvailable]);
   useEffect(() => {
     if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
     const id = sessionStorage.getItem(storageKey);
@@ -639,7 +685,7 @@ function BreakdownFlow({
           </span>
         ))}
       </nav>
-      {priceQuery.isError && step !== 2 && (
+      {priceQuery.isError && assistanceAvailable && step !== 2 && (
         <div role="alert" className="border border-destructive p-3">
           Breakdown price unavailable. Retry before starting a model call.
           <Button variant="outline" disabled={priceQuery.isFetching} onClick={() => void priceQuery.refetch()}>Retry price</Button>
@@ -654,6 +700,22 @@ function BreakdownFlow({
           {closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}
         </div>
       )}
+      {(!breakdown || breakdown.status === "failed") && <section aria-label="Free breakdown authoring" className="border p-3 space-y-3">
+        <h2 className="font-serif text-xl">Write an editable breakdown · free</h2>
+        <p>No model or image analysis. Manual rows begin with assumed 1 m boxes for you to edit. The explicit-lines/v1 recipe reads only named elements and supplied dimensions; its room boxes are proxies, not surveyed geometry.</p>
+        {freeRequest ? <>
+          <p role="status">An earlier draft request has no acknowledgement. Recover its original inputs before starting another.</p>
+          <Button disabled={busy} onClick={() => void startFree(freeRequest.method)}>Retry original draft</Button>
+        </> : <>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => void startFree("manual")}>Write rows manually</Button>
+            <Button variant="outline" disabled={busy || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
+            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room sample</Button>
+          </div>
+          <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
+        </>}
+        <p className="text-muted-foreground">Hosted assistance remains unavailable under the current execution policy. Free authoring does not require its historical quote.</p>
+      </section>}
       {step === 0 && (
         <>
           <label className="block">
@@ -804,7 +866,7 @@ function BreakdownFlow({
             <summary>Advanced · whole-scene parameters</summary>
             <WholeSceneParameters value={parameters} />
           </details>
-          {price && !priceQuery.isError ? (
+          {!assistanceAvailable ? <p role="status">{assistanceReason} No assisted run will start here.</p> : price && !priceQuery.isError ? (
             <div data-testid="breakdown-price">
               <CostLine state="known" amount={price.credits} unit={price.unit} />
               <p className="text-xs text-muted-foreground">
@@ -821,7 +883,7 @@ function BreakdownFlow({
             <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            disabled={busy || uploading || !brief.trim() || !priceReady}
+            disabled={busy || uploading || !brief.trim() || !priceReady || !assistanceAvailable}
             onClick={() => void start()}
           >
             Start breakdown
@@ -1082,7 +1144,7 @@ function BreakdownFlow({
                   Edit brief and retry
                 </Button>
                 {breakdown?.status === "failed" && (
-                  <Button disabled={busy || !priceReady} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                  <Button disabled={busy || !priceReady || !assistanceAvailable} onClick={() => void retry()} data-testid="button-retry-breakdown">
                     Retry this brief
                     {price ? ` · ${price.credits} ${price.unit}` : ""}
                   </Button>

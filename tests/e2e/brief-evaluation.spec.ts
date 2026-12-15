@@ -1,3 +1,4 @@
+import { recordedAssistance } from './recorded-assistance';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
@@ -19,6 +20,7 @@ test('an interrupted second reference preserves the first R2 receipt and retries
     await route.fulfill({ response });
   });
   let submitted: { referenceKeys: string[] } | undefined;
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', async route => {
     submitted = route.request().postDataJSON();
     // Authored failure recording: no AI binding or provider request.
@@ -61,6 +63,7 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
   const fixture=cases[0];
   const rows=fixture.response.rows.map(row=>{const start=fixture.brief.indexOf(row.sourcePhrase);return {...row,source:{start,end:start+row.sourcePhrase.length},assumed:false};});
   // Explicitly recorded UI response, never a provider call or measured model result.
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns',route=>route.fulfill({status:201,json:{id:'browser-recording',projectId:project.id,sceneId:null,brief:fixture.brief,discipline:'stage',fixedDimensions:fixture.fixedDimensions,referenceKeys:[],header:fixture.response.header,rows,status:'draft',modelId:'offline-recording',durationMs:0,error:null,quotedCredits:1,createdAt:'',updatedAt:''}}));
   let uploads=0;
   page.on('request',request=>{if(request.url().endsWith('/api/assets')&&request.method()==='POST') uploads++;});
@@ -97,6 +100,7 @@ test('price failure blocks model actions and a recorded failed run reopens for r
     if (!quoteAvailable) await route.fulfill({ status: 503, json: { error: 'Recorded quote read failure' } });
     else await route.continue(); // Actual local price read, no model invocation.
   });
+  await recordedAssistance(page);
   await page.route('**/api/breakdowns', route => {
     modelSubmissions++;
     return route.fulfill({ status: 503, json: { error: recorded.error, details: { breakdownId: recorded.id } } });
