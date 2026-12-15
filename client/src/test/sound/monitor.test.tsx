@@ -216,6 +216,25 @@ describe("mute, solo and ramps (34–38)", () => {
     });
   });
 
+  it("reverses a still-running ramp from its absolute-time value instead of its target", async () => {
+    const a = fakeAudio();
+    const r = await start(() => a.ctx);
+    if (r.state !== "playing") throw new Error("not playing");
+    a.advance(.005);
+    a.log.length = 0;
+    r.preview.setMuted("a", true);
+    expect(a.log.filter(l => l.startsWith("gain3.gain"))).toEqual([
+      "gain3.gain.cancel(0.005)", "gain3.gain.set(0.5@0.005)", "gain3.gain.ramp(0@0.015)",
+    ]);
+    a.advance(.0025);
+    a.log.length = 0;
+    r.preview.setMuted("a", false);
+    expect(a.log.filter(l => l.startsWith("gain3.gain"))).toEqual([
+      "gain3.gain.cancel(0.0075)", "gain3.gain.set(0.375@0.0075)", "gain3.gain.ramp(1@0.0175)",
+    ]);
+    await r.preview.dispose();
+  });
+
   it("refuses non-finite envelope and ramp values", () => {
     expect(
       checkEnvelope([

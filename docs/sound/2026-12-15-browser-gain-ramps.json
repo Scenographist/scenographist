@@ -1,0 +1,118 @@
+{
+  "browser": "159.0.8154.6",
+  "schema": "scenographist.browser-ramp-fixture/v1",
+  "rate": 48000,
+  "frames": 4800,
+  "muteFrame": 1920,
+  "reverseFrame": 2048,
+  "soloFrame": 3200,
+  "steady": 0.3535533845424652,
+  "maxDelta": 0.0007365942001342773,
+  "observations": [
+    {
+      "frame": 0,
+      "value": 0,
+      "gain": 0
+    },
+    {
+      "frame": 120,
+      "value": 0.0883883461356163,
+      "gain": 0.25
+    },
+    {
+      "frame": 240,
+      "value": 0.1767766922712326,
+      "gain": 0.5
+    },
+    {
+      "frame": 479,
+      "value": 0.3528168201446533,
+      "gain": 0.997916681242452
+    },
+    {
+      "frame": 480,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 1919,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 1920,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 1921,
+      "value": 0.3528168201446533,
+      "gain": 0.997916681242452
+    },
+    {
+      "frame": 1984,
+      "value": 0.306412935256958,
+      "gain": 0.8666666722862466
+    },
+    {
+      "frame": 2047,
+      "value": 0.2600090503692627,
+      "gain": 0.7354166633300411
+    },
+    {
+      "frame": 2048,
+      "value": 0.2592724859714508,
+      "gain": 0.7333333445724931
+    },
+    {
+      "frame": 2049,
+      "value": 0.2594689130783081,
+      "gain": 0.733888924339072
+    },
+    {
+      "frame": 2176,
+      "value": 0.28441405296325684,
+      "gain": 0.8044444358277553
+    },
+    {
+      "frame": 2400,
+      "value": 0.3284118175506592,
+      "gain": 0.9288889087447378
+    },
+    {
+      "frame": 2528,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 3199,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 3200,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 3680,
+      "value": 0.3535533845424652,
+      "gain": 1
+    },
+    {
+      "frame": 4799,
+      "value": 0.3535533845424652,
+      "gain": 1
+    }
+  ],
+  "activationTrusted": true,
+  "stemSha256": "e8c8b7bfbd78d47507f47e1b57e888a4b3bd0c02638e31ba5ee7ea434a2315cb",
+  "disposed": true,
+  "hardwareAcceptance": false,
+  "listening": false,
+  "tolerances": {
+    "gainAbsolute": 0.000001,
+    "maximumNormalizedSampleDelta": 0.0020843333333333334
+  },
+  "sourceAuthority": "synthetic local port; not C1 release"
+}

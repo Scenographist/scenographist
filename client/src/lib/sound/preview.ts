@@ -14,7 +14,7 @@
 import type { Vec3 } from "@shared/lens/geometry";
 import type { Emitter, PlacedEmitter } from "@shared/sound/layout";
 import { dbToGain, type ListenerPose } from "@shared/sound/listener";
-import { audibility, MIN_RAMP_SECONDS, planRamp } from "@shared/sound/mix";
+import { audibility, MIN_RAMP_SECONDS, planRamp, rampValue, type GainRamp } from "@shared/sound/mix";
 import type { ResolvedStem } from "@shared/sound/stems";
 
 export type MonitorMode = "stereo" | "headphones";
@@ -119,12 +119,19 @@ function setPose(ctx: AudioContextLike, pose: ListenerPose, at: number) {
   for (const [p, v] of pairs) p.setValueAtTime(v, at);
 }
 
+const gainRamps = new WeakMap<Param, GainRamp>();
 function ramp(param: Param, to: number, now: number) {
-  const r = planRamp(param.value, to, now, MIN_RAMP_SECONDS);
+  // A rapid reversal starts at the scheduled gain at this absolute time, not
+  // the previous target or the browser's last render-quantum value.
+  const previous = gainRamps.get(param);
+  const from = previous ? rampValue(previous, now) : param.value;
+  const r = planRamp(from, to, now, MIN_RAMP_SECONDS);
   param.cancelScheduledValues(now);
   param.setValueAtTime(r.from, r.startTime);
   param.linearRampToValueAtTime(r.to, r.endTime);
-  param.value = r.to;
+  // AudioParam.value would insert an immediate setValueAtTime here and replace
+  // the ramp's start with its target. Keep the scheduled ramp as the authority.
+  gainRamps.set(param, r);
 }
 
 interface Voice {
