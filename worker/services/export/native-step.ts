@@ -5,6 +5,7 @@ import {analyticCadSchema,evaluateAnalyticCad} from '../../../shared/native-cad/
 import {canonicalNativeJson,nativeDigest} from '../../../shared/native/recipe';
 import {stepString} from '../buildsheet/step';
 import {rotate} from '../../../shared/lens/geometry';
+import {strToU8,zipSync} from 'fflate';
 
 type V=[number,number,number];
 /** Direction precision matters for oblique edges as well as coordinates. */
@@ -174,4 +175,11 @@ export async function nativeStepBundle(raw:unknown,timestamp:string){
     notices:['No native release/admission, structural certification or receiving-application compatibility is implied.',
       ...(input.definitions.some(d=>/[^\x20-\x7e]/.test(d.name))||input.nodes.some(n=>/[^\x20-\x7e]/.test(n.name))?['STEP display labels use the established ASCII writer; full Unicode names remain in the editable recipe and manifest.']:[])]};
   return {step,recipe,manifest};
+}
+
+/** Portable editable handoff; no persistence, ownership or release claim. */
+export async function nativeStepZipBundle(raw:unknown,timestamp:string){
+  const bundle=await nativeStepBundle(raw,timestamp);
+  const bytes=zipSync({'assembly.step':strToU8(bundle.step),'recipe.json':strToU8(bundle.recipe),'manifest.json':strToU8(canonicalNativeJson(bundle.manifest)+'\n')},{level:6,mtime:new Date(1980,0,1)});
+  return {...bundle,bytes,archiveSha256:await nativeDigest(bytes)};
 }

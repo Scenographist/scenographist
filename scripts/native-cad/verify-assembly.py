@@ -12,6 +12,7 @@ import math
 from pathlib import Path
 import re
 import tempfile
+import zipfile
 
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -20,6 +21,7 @@ from OCP.GeomAbs import GeomAbs_Cylinder
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPCAFControl import STEPCAFControl_Reader
+from OCP.STEPControl import STEPControl_Reader
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TDataStd import TDataStd_Name
@@ -63,6 +65,44 @@ def expected_solids():
     return [{"id": "base-instance", "volumeMm3": 600*300*100, "areaMm2": 2*(600*300+600*100+300*100), "centroidMm": [-1000, 2050, 200]},
             {"id": "panel-a", "volumeMm3": volume, "areaMm2": area, "centroidMm": a},
             {"id": "panel-b", "volumeMm3": volume, "areaMm2": area, "centroidMm": b}]
+
+
+def supplemental(root):
+    results = []
+    cases = [("planar-features", .178*1e9, 4.45*1e6, [(.2-.0175-.0027-.0066)/.178*1000, .00875/.178*1000, .0865/.178*1000], []),
+             ("oblique-cylinder", math.pi*120**2*300, 2*math.pi*120*(120+300), [272, 490, 204], [240, 240])]
+    for identity, volume, area, center, bore in cases:
+        path = root/(identity+".step")
+        manifest = json.loads((root/(identity+"-manifest.json")).read_text())
+        assert sha(path.read_bytes()) == manifest["stepSha256"], "supplemental STEP digest"
+        assert sha((root/(identity+"-recipe.json")).read_bytes()) == manifest["recipeSha256"], "supplemental recipe digest"
+        reader = STEPControl_Reader()
+        assert reader.ReadFile(str(path)) == IFSelect_RetDone and reader.TransferRoots() == 1, identity
+        shape = reader.OneShape()
+        assert not shape.IsNull() and BRepCheck_Analyzer(shape).IsValid(), (identity, "valid boundary")
+        explorer = TopExp_Explorer(shape, TopAbs_SOLID)
+        assert explorer.More(), (identity, "solid missing")
+        solid = explorer.Current()
+        explorer.Next()
+        assert not explorer.More(), (identity, "disconnected box approximation")
+        mass, surface = GProp_GProps(), GProp_GProps()
+        BRepGProp.VolumeProperties_s(solid, mass)
+        BRepGProp.SurfaceProperties_s(solid, surface)
+        c = mass.CentreOfMass()
+        measured = [c.X(), c.Y(), c.Z()]
+        near([mass.Mass()], [volume], .001, identity+" signed volume")
+        near([surface.Mass()], [area], .001, identity+" surface area")
+        near(measured, center, 1e-5, identity+" centroid")
+        faces = TopExp_Explorer(solid, TopAbs_FACE)
+        diameters = []
+        while faces.More():
+            s = BRepAdaptor_Surface(TopoDS.Face_s(faces.Current()))
+            if s.GetType() == GeomAbs_Cylinder:
+                diameters.append(2*s.Cylinder().Radius())
+            faces.Next()
+        near(diameters, bore, 1e-6, identity+" analytic diameter")
+        results.append({"id": identity, "stepSha256": manifest["stepSha256"], "valid": True, "volumeMm3": mass.Mass(), "areaMm2": surface.Mass(), "centroidMm": measured, "analyticDiametersMm": diameters})
+    return results
 
 
 EXPECTED_OCCURRENCES = {"base-instance": ("rig", "base-def"), "panel-a": ("rig", "panel-def"), "rotated-group": ("rig", "rotated-group"), "panel-b": ("rotated-group", "panel-def")}
@@ -172,6 +212,12 @@ def validate(directory, self_test):
     manifest = json.loads((root/"manifest.json").read_text())
     recipe = (root/"recipe.json").read_bytes()
     path = root/"native-rig.step"
+    with zipfile.ZipFile(root/"native-rig.zip") as archive:
+        assert sorted(archive.namelist()) == ["assembly.step", "manifest.json", "recipe.json"], "exact archive contents"
+        assert archive.testzip() is None, "archive CRC"
+        assert archive.read("assembly.step") == path.read_bytes(), "archive STEP identity"
+        assert archive.read("recipe.json") == recipe, "archive editable recipe identity"
+        assert json.loads(archive.read("manifest.json")) == manifest, "archive manifest identity"
     baseline, _refs = read_case(path, manifest, recipe)
     rejected = []
     if self_test:
@@ -209,7 +255,7 @@ def validate(directory, self_test):
     return {"reader": "cadquery-ocp STEPCAF/XDE", "version": importlib.metadata.version("cadquery-ocp"),
             "desktopApplication": False, "structuralCertification": False, "frozenTakeAuthority": False,
             "tolerances": {"centroidMm": 1e-5, "volumeMm3": .001, "areaMm2": .001, "localTranslationMm": 1e-6, "rotationComponent": 1e-12},
-            "fixture": baseline, "rejectedMutations": rejected}
+            "fixture": baseline, "archiveSha256": sha((root/"native-rig.zip").read_bytes()), "supplemental": supplemental(root), "rejectedMutations": rejected}
 
 
 if __name__ == "__main__":

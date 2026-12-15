@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {assemblyFixture} from '../../shared/native-cad/assembly-fixture';
-import {nativeStepAxes,nativeStepBundle,nativeStepPoint} from '../services/export/native-step';
+import {nativeStepAxes,nativeStepBundle,nativeStepPoint,nativeStepZipBundle} from '../services/export/native-step';
+import {unzipSync,strFromU8} from 'fflate';
 const time='2026-12-15T12:00:00Z';
 describe('native STEP assembly port',()=>{
   it('reuses two definitions for three part occurrences and retains nested identity despite duplicate names',async()=>{
@@ -33,6 +34,20 @@ describe('native STEP assembly port',()=>{
     expect(next.manifest.recipeSha256).not.toBe(b.manifest.recipeSha256);
     expect(next.manifest.stepSha256).not.toBe(b.manifest.stepSha256);
     expect(next.manifest.occurrences.map(n=>n.id)).toEqual(b.manifest.occurrences.map(n=>n.id));
+  });
+  it('packages only STEP, editable recipe and the honest revision/identity manifest with deterministic bytes',async()=>{
+    const a=await nativeStepZipBundle(assemblyFixture,time),b=await nativeStepZipBundle(assemblyFixture,time);
+    expect(a.archiveSha256).toBe(b.archiveSha256);
+    const files=unzipSync(a.bytes);expect(Object.keys(files).sort()).toEqual(['assembly.step','manifest.json','recipe.json']);
+    expect(strFromU8(files['assembly.step'])).toBe(a.step);
+    expect(JSON.parse(strFromU8(files['recipe.json']))).toEqual(assemblyFixture);
+    expect(JSON.parse(strFromU8(files['manifest.json']))).toEqual(a.manifest);
+  });
+  it('refuses a zoneless timestamp and warns explicitly about ASCII-only STEP display labels',async()=>{
+    await expect(nativeStepBundle(assemblyFixture,'2026-12-15T12:00:00')).rejects.toThrow('zoned timestamp');
+    const input=structuredClone(assemblyFixture);input.nodes[2].name='Panneau été';
+    const b=await nativeStepBundle(input,time);expect(b.manifest.notices.some(n=>n.includes('Unicode'))).toBe(true);
+    expect(JSON.parse(b.recipe).nodes[2].name).toBe('Panneau été');
   });
   for(const [label,mutate] of [
     ['missing definition',(x:typeof assemblyFixture)=>{x.nodes[2].definitionId='absent';}],
