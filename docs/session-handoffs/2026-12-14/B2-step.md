@@ -19,8 +19,8 @@ generator #535, audio #536/#537 and software lane #538 were merged by owner.
 |6|Regenerate/duplicate/stale/lock/override pure preview checks merged530; no native release claim.|
 |7|Stable native feature/material tags exist; actual Studio semantic-part resolver integration awaits C1 IDs/admission.|
 |8|Composition reports removed overrides and preserves siblings/IDs; native persistent split/undo integration remains.|
-|9|Historical v1 owned Preview→Apply/CAS/replay is tested. Native v2/v3 only have authorized ephemeral preview endpoints; persisted Apply awaits C1.|
-|10|Historical0.200→0.180/reopen/undo/replay proof retained; not substituted for native v2/v3 integration.|
+|9|Existing v1 and native v2/v3 routes prove owned ephemeral preview/export only. No persisted CAD Apply/CAS/operation replay is implemented or verified; that integration remains.|
+|10|Pure v1 reevaluation verifies0.200→0.180m³; CAD recipe persistence/reopen/Undo/lost-ack replay remains unverified for every version. Ordinary Studio GLB placement is a separate visual-only workflow.|
 |11|General connected planar kernel merged533; new STEP port now reads its actual boundary.|
 |12|0.178m³/4.45m² non-box boundary and invalid controls verified; independently imported as STEP in this slice.|
 |13|Analytic cylinder/offset bore merged533; actual200mm STEP bore and oblique240mm cylinder independently read here.|
@@ -33,6 +33,12 @@ generator #535, audio #536/#537 and software lane #538 were merged by owner.
 |20|This matrix plus B2.md/B2-cad.md/B2-cells.md, source contracts and exact receipts preserve implementation/evidence/dependency distinctions.|
 
 ## Exact checks
+
+Correction to the first draft's task9/10 wording: the v1 CAD tests explicitly
+assert appliedToScene:false and an unchanged scene. They do not prove persisted
+CAD Apply, locks, CAS or request replay. The0.200→0.180 check is pure recipe
+reevaluation, not a saved CAD editing workflow. Those earlier attributions were
+incorrect and are withdrawn; no test result is promoted into that acceptance.
 
 - `npm run test:worker -- worker/test/native-step.test.ts worker/test/buildsheet.test.ts worker/test/cad-parts.test.ts`: final55PASS/3files22.69s; original flat routes preserved. The Wrangler AI binding warning is generic; these tests use local bindings and no model/provider calls.
 - `npm run check`: all four TypeScript targets pass after the final archive/label tests.
