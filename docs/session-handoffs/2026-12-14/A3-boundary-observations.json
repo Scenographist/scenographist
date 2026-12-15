@@ -1,0 +1,113 @@
+{
+  "placements": 3280,
+  "evidence": {
+    "end": [
+      {
+        "excessMm": 0,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 0.9,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 1,
+        "inside": 76,
+        "outside": 88
+      },
+      {
+        "excessMm": 1.1,
+        "inside": 0,
+        "outside": 164
+      },
+      {
+        "excessMm": 10,
+        "inside": 0,
+        "outside": 164
+      }
+    ],
+    "centre": [
+      {
+        "excessMm": 0,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 0.9,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 1,
+        "inside": 82,
+        "outside": 82
+      },
+      {
+        "excessMm": 1.1,
+        "inside": 0,
+        "outside": 164
+      },
+      {
+        "excessMm": 10,
+        "inside": 0,
+        "outside": 164
+      }
+    ],
+    "sill": [
+      {
+        "excessMm": 0,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 0.9,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 1,
+        "inside": 123,
+        "outside": 41
+      },
+      {
+        "excessMm": 1.1,
+        "inside": 0,
+        "outside": 164
+      },
+      {
+        "excessMm": 10,
+        "inside": 0,
+        "outside": 164
+      }
+    ],
+    "head": [
+      {
+        "excessMm": 0,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 0.9,
+        "inside": 164,
+        "outside": 0
+      },
+      {
+        "excessMm": 1,
+        "inside": 82,
+        "outside": 82
+      },
+      {
+        "excessMm": 1.1,
+        "inside": 0,
+        "outside": 164
+      },
+      {
+        "excessMm": 10,
+        "inside": 0,
+        "outside": 164
+      }
+    ]
+  }
+}
