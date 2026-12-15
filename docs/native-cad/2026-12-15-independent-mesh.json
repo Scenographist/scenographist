@@ -1,0 +1,65 @@
+{
+  "validator": "python-stdlib-independent-mesh/v1",
+  "fixtureSha256": "c559415512a05cd9d52b67500d47f6ce4f1cdce44b4a975999aee4149f2aaef0",
+  "results": [
+    {
+      "id": "notched-panel",
+      "meshVolumeM3": 0.178,
+      "analyticVolumeM3": 0.178,
+      "meshSurfaceAreaM2": 4.449999999999994,
+      "meshCentroidM": [
+        0.9730337078651685,
+        0.4859550561797756,
+        0.049157303370786526
+      ],
+      "boundsM": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          2,
+          1,
+          0.1
+        ]
+      ],
+      "vertices": 114,
+      "triangles": 228
+    },
+    {
+      "id": "offset-bore",
+      "meshVolumeM3": 0.0033794674263388455,
+      "analyticVolumeM3": 0.0033716814692820417,
+      "meshSurfaceAreaM2": 0.38647407435073905,
+      "meshCentroidM": [
+        -0.009180922544553272,
+        -2.837725576211318e-17,
+        0.010000000000000002
+      ],
+      "boundsM": [
+        [
+          -0.25,
+          -0.2,
+          0
+        ],
+        [
+          0.25,
+          0.2,
+          0.02
+        ]
+      ],
+      "vertices": 100,
+      "triangles": 200
+    }
+  ],
+  "rejectedControls": [
+    "wrong-units",
+    "inverted-face",
+    "missing-face",
+    "scale-1000",
+    "wrong-radius"
+  ],
+  "receiverAcceptance": false,
+  "fabricationCertification": false
+}
