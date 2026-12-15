@@ -101,3 +101,13 @@ legacy proposal editing, quote refusal, confirmation recovery, project-owned
 reference restart/retry, foreign/stale drafts and unchanged exact request bodies.
 The actual free flow also asserts assisted creation is disabled. No production
 model, quote, credit reservation or paid operation was executed.
+
+Dashboard and New scene now share the capability check, so an unavailable
+assistance path no longer advertises a historical numeric model estimate there.
+A late availability reply cannot override an explicitly chosen manual draft.
+The dedicated race regression passes. Final client count is953passed. The
+existing opt-in synthetic study also passes (34.3s), retaining its strict schema,
+price criterion and dry-run label: replacement pricing is recorded as blocked
+and unrecognised (#6), so its would-be cohort outcome is not a pass. This is not
+human evidence. The study can redo a successfully undone placed object to
+continue later tasks on the same ID when #523 is composed.

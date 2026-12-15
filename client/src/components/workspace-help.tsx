@@ -12,6 +12,8 @@ export const WORKSPACE_TOOLS=[
   ['Voice','Typed scene brief; microphone optional','Editable text sent into the same New scene flow','Typing works after microphone denial. Manual breakdown is free; hosted assistance is unavailable.'],
   ['Files','An explicitly selected project and your uploads','Project-owned file list and downloads','No model analysis. Storage is measured per project; account-wide limits are not claimed.'],
   ['Tasks','A title and optional owned project','Saved task on Kanban','Free. Sprint creation is unavailable; Scrum explains its prerequisite and returns to Kanban.'],
+  ['Apps / Connect','An available connector and its authorized scope','Connection setup and permitted exchanges','Availability depends on configuration and authorization. Opening Apps starts no job; exported files remain one-way unless a live connector explicitly supports an exchange.'],
+  ['Settings','The signed-in account, display preferences and a selected project','Account identity, display units and scoped uploaded-file usage','Reading and changing display preferences is free. Metres remain canonical; cached project storage is not an account quota.'],
   ['Render queue','A submitted job','Job status, failure reason and permitted retry/cancel','No job is started by opening Queue. Execution needs its configured capability and approved versioned quote.'],
   ['Review and Export','A saved take or frozen revision','Review link or a one-way handoff package','Link access, expiry and revocation apply. File validation is not receiving-tool interoperability.'],
 ] as const;

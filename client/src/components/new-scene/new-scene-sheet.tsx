@@ -38,6 +38,7 @@ import {
 import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
+import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
@@ -220,10 +221,7 @@ function BreakdownFlow({
   const briefHelpId = useId();
   const latest = useRef(breakdown);
   latest.current = breakdown;
-  const assistance = useQuery<{contract:string;capabilities:{id:string;state:string;message:string}[]}>({queryKey:["/api/capabilities"],staleTime:30_000});
-  const capability = Array.isArray(assistance.data?.capabilities) ? assistance.data.capabilities.find(c=>c?.id==="analysis.breakdown") : undefined;
-  const assistanceAvailable = assistance.data?.contract === "scenographist.capabilities/v1" && capability?.state === "available";
-  const assistanceReason = typeof capability?.message === "string" ? capability.message : "Assistance availability could not be established; free authoring remains available.";
+  const {query:assistance,available:assistanceAvailable,reason:assistanceReason}=useAssistanceAvailability();
   const priceQuery = useQuery<BreakdownPrice>({
     queryKey: [`/api/breakdowns/price?references=${references.length}`],
     staleTime: 0,
@@ -403,6 +401,9 @@ function BreakdownFlow({
   }, [priceReady, assistanceAvailable]);
   const startFree = async (method: "manual" | "deterministic") => {
     if (busy) return;
+    // The user has chosen free authoring. A late availability/quote reply
+    // must never revive the earlier assisted-entry intent over this draft.
+    started.current = true;
     setError(""); setBusy(true);
     try {
       let request = freeRequest;
