@@ -91,3 +91,49 @@ Code: `shared/sound/take-sound.ts`, `client/src/lib/sound/take-clock.ts`, `clien
   - A seek starts present beds at their offset, names missing ones, and never plays a skipped one-shot.
   - Known limit: when lookahead has crossed a loop end at the moment of a pause, the transport's pass label can run one ahead. Nothing sounds twice.
 - **Q1.** `soundEvidence` builds a record with #404's `EvidenceRecord` fields for the `sound` target: onsets in samples, emitter positions with 0.01 m tolerance, and silent-fallback positions. It is declared structurally until #404 lands. Listener observations are a separate type and never a check.
+
+
+## Actual native browser measurement (15 December2026)
+
+`tests/e2e/browser-audio-numeric.spec.ts` bundles the existing production
+`startPreview`, `resolveStem`, WAV and listener helpers into an isolated test
+page. A genuine browser button activation starts the test. It uses native
+Chromium `OfflineAudioContext` buffers, sources, gains, PannerNodes, listener
+and rendered samples. Only the realtime resume/close lifecycle is adapted; these
+contexts have no device playback. WAV bytes are generated synthetic mono PCM,
+with their actual SHA checked by the normal stem reader. Authority/storage
+remain explicit local ports, not production C1 admission or licensing proof.
+
+Observed native output is committed in `docs/sound/2026-12-15-browser-audio.json`.
+At48000Hz the single click begins and ends at sample48000, with exactly one
+nonzero sample per channel. This corresponds to tick48000 at48000ticks/sec and
+frame24 at24fps; it does not relabel legacy score v1. The1m peak is
+.3535533845 per stereo channel,2m peak.1767766923; RMS ratio is exactly.5.
+The asserted gain absolute tolerance is1e-6 and onset/offset error is0 samples.
+The inverse reference model is specified in the [W3C PannerNode distance model](https://www.w3.org/TR/webaudio-1.0/#distance-models).
+
+Eight native renders cover1m/2m, two aligned emitters, two distinct distances,
+all-muted silence, independent mute leaving the other source intact, solo,
+and a90degree listener turn. Muting one of two distinct sources leaves exactly
+the2m response; solo leaves the1m response. Both sources schedule start0 and
+retain sample48000 onset. A real listener pose helper supplies the complete
+basis. Every preview is disposed twice safely after rendering. Blocked activation
+constructs no context; damaged and absent WAV bytes return explicit states.
+
+```sh
+SCENOGRAPHIST_E2E_PORT=6036 npm run test:e2e -- tests/e2e/browser-audio-numeric.spec.ts tests/e2e/rehearsal-dock.spec.ts
+```
+
+Final result:2pass45.6s, Node22.23.4, Playwright1.65.2,
+Chromium159.0.8154.6/macOSarm64. The other case is the existing real local
+D1/R2 rehearsal stop→cue→save→reload workflow, with no unexpected writes.
+All four TypeScript targets pass. Initial fixture typing omitted listener basis
+metadata; the final fixture calls the production pose helper and reruns the
+same numeric assertions. No production audio code or tolerance changed.
+
+This closes the independent native-browser numeric gap, not S1 acceptance.
+Actual released-audio/take authority,48k score integration, timed crossfade/
+seek/pause on the browser rehearsal scheduler and real stereo/headphone or
+headset listening remain. Pure scheduler tests are separate from these graph
+measurements. No audible listening pass occurred, so #417's first-listening
+gate remains unmet. No paid generation, deployment or device claim is made.
