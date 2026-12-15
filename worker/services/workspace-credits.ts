@@ -1,0 +1,96 @@
+/** Proposed F7 accounting boundary. Units are integer millionths of one credit. */
+export interface WorkspaceCreditQuote {
+  id: string;
+  version: string;
+  capMicrocredits: number;
+}
+
+interface Reservation {
+  quote_id: string;
+  quote_version: string;
+  cap_microcredits: number;
+  settlement_event_id: string | null;
+  settled_microcredits: number | null;
+}
+
+export type ReservationStatus = 'reserved' | 'unchanged' | 'finalized' | 'insufficient' | 'unfunded' | 'conflict';
+export type SettlementStatus = 'settled' | 'unchanged' | 'missing' | 'conflict';
+
+function reservation(db: D1Database, userId: string, jobId: string) {
+  return db.prepare(`
+    SELECT quote_id, quote_version, cap_microcredits, settlement_event_id, settled_microcredits
+    FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?
+  `).bind(userId, jobId);
+}
+
+/**
+ * Admission and quote readback share one D1 transaction. A pending reservation
+ * encumbers its cap. A settled reservation encumbers only the recorded charge.
+ * The calling job must have one stable ID shared by every delivery and retry.
+ */
+export async function reserveWorkspaceCredits(
+  db: D1Database,
+  userId: string,
+  jobId: string,
+  quote: WorkspaceCreditQuote,
+): Promise<ReservationStatus> {
+  if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
+  const [inserted, saved, funded] = await db.batch<Reservation>([
+    db.prepare(`
+      INSERT INTO workspace_credit_reservations
+        (user_id, job_id, quote_id, quote_version, cap_microcredits)
+      SELECT w.user_id, ?, ?, ?, ?
+      FROM workspace_credit_wallets w
+      WHERE w.user_id = ? AND w.funded_microcredits - COALESCE((
+        SELECT SUM(COALESCE(r.settled_microcredits, r.cap_microcredits))
+        FROM workspace_credit_reservations r WHERE r.user_id = w.user_id
+      ), 0) >= ?
+      ON CONFLICT(user_id, job_id) DO NOTHING
+    `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, userId, quote.capMicrocredits),
+    reservation(db, userId, jobId),
+    db.prepare('SELECT 1 FROM workspace_credit_wallets WHERE user_id = ?').bind(userId),
+  ]);
+  if (inserted.meta.changes === 1) return 'reserved';
+  const row = saved.results[0];
+  if (!row) return funded.results.length ? 'insufficient' : 'unfunded';
+  if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits) return 'conflict';
+  return row.settlement_event_id === null ? 'unchanged' : 'finalized';
+}
+
+/** A cancellation with no usable output settles zero and frees the entire cap. */
+export async function settleWorkspaceCredits(
+  db: D1Database,
+  userId: string,
+  jobId: string,
+  eventId: string,
+  actualMicrocredits: number,
+): Promise<SettlementStatus> {
+  if (!Number.isSafeInteger(actualMicrocredits) || actualMicrocredits < 0) throw new RangeError('Invalid credit charge');
+  const [updated, saved] = await db.batch<Reservation>([
+    db.prepare(`
+      UPDATE workspace_credit_reservations
+      SET settlement_event_id = ?, settled_microcredits = ?
+      WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL AND cap_microcredits >= ?
+        AND NOT EXISTS (
+          SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND settlement_event_id = ?
+        )
+    `).bind(eventId, actualMicrocredits, userId, jobId, actualMicrocredits, userId, eventId),
+    reservation(db, userId, jobId),
+  ]);
+  if (updated.meta.changes === 1) return 'settled';
+  const row = saved.results[0];
+  if (!row) return 'missing';
+  return row.settlement_event_id === eventId && row.settled_microcredits === actualMicrocredits ? 'unchanged' : 'conflict';
+}
+
+export async function workspaceCreditBalance(db: D1Database, userId: string) {
+  return db.prepare(`
+    SELECT funded_microcredits - COALESCE(SUM(COALESCE(settled_microcredits, cap_microcredits)), 0) AS available,
+           COALESCE(SUM(CASE WHEN settlement_event_id IS NULL THEN cap_microcredits ELSE 0 END), 0) AS reserved,
+           COALESCE(SUM(settled_microcredits), 0) AS spent
+    FROM workspace_credit_wallets
+    LEFT JOIN workspace_credit_reservations USING (user_id)
+    WHERE user_id = ?
+    GROUP BY user_id
+  `).bind(userId).first<{ available: number; reserved: number; spent: number }>();
+}

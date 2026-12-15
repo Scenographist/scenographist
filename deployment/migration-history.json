@@ -116,6 +116,10 @@
     {
       "name": "0028_manual_breakdown_replay.sql",
       "sha256": "9aa1d5fb6bad000bae6a8b5c55069d7facb371198a2f2e35ef303daa422b4a97"
+    },
+    {
+      "name": "0029_workspace_credit_reservations.sql",
+      "sha256": "1b1bb7bb9aae43b035d3530bab678e8ec6091795c8003cbf1ca866174538776b"
     }
   ],
   "durableObjects": [
