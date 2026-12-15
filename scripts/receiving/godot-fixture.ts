@@ -3,12 +3,14 @@
  *   node --import tsx scripts/receiving/godot-fixture.ts <export-fixtures>/contracts <out dir>
  *
  * Runs the production `glb-engine`, `engine-collision` and `engine-manifest`
- * contributors (plan, load and write, as the export queue does) for two scenes
+ * contributors (plan, load and write, as the export queue does) for three scenes
  * and two targets:
  *   - contract: the frozen contract scene (`scene-snapshot.json`), five colliders;
  *   - walk: an original walkthrough level (floor, ramp to a landing, a solid wall,
  *     a wall with a 1 m gap, a door hosted in a single wall, and two IDs that
  *     sanitize to the same node name).
+ *   - lod: a fixed revision with two transformed instances, assigned material
+ *     and a shared, separately delivered LOD1.
  * Targets: godot4 (the receiver under test) and ue5 (Unreal naming must not
  * change). Nothing here changes a scene or a writer. Writes <out>/<case>/<target>/
  * engine/* and <out>/plan.json with digests.
@@ -17,6 +19,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { defaultGamesSettings } from "../../shared/lens/games/schema";
+import { writeLayoutGlb } from "../../worker/services/export/glb";
 import { contributor, type ExportContext } from "../../worker/services/export/registry";
 import "../../worker/services/export/contributors";
 
@@ -64,18 +68,50 @@ export const walkScene: Scene = {
   ],
 };
 
+const assetKey = "users/u/models/receiver-source.glb";
+const lodKey = "users/u/lods/receiver-lod.glb";
+const lodScene: Scene = {
+  ...walkScene,
+  id: "godot-frozen-lod",
+  title: "Frozen receiver LOD",
+  revision: 11,
+  discipline: "game",
+  objects: [
+    box("instance-a", { asset: assetKey, material: "Receiver oak", provenance: "visual_only",
+      position: { x: -3, y: 1, z: 2 }, size: { width: 1, height: 2, depth: 0.5 }, rotation: { x: 0, y: 30, z: 0 } }),
+    box("instance-b", { asset: assetKey, material: "Receiver oak", provenance: "visual_only",
+      position: { x: 4, y: 0.5, z: -1 }, size: { width: 2, height: 1, depth: 0.5 }, rotation: { x: 0, y: -45, z: 0 } }),
+  ],
+  settings: {
+    "lens-games": {
+      ...defaultGamesSettings,
+      lods: { "instance-a": [lodKey], "instance-b": [lodKey] },
+      lodSources: { "instance-a": assetKey, "instance-b": assetKey },
+    },
+  },
+};
+const lodBytes = Uint8Array.from(writeLayoutGlb({
+  ...lodScene, objects: [box("fixture-lod", { material: "Receiver oak" })],
+}));
+
 const sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 const snapshot = readFileSync(join(contracts, "scene-snapshot.json"));
-const cases: Record<string, Scene> = { contract: JSON.parse(snapshot.toString("utf8")) as Scene, walk: walkScene };
-const plan: Record<string, unknown> = { sceneSha256: { contract: sha(snapshot), walk: sha(JSON.stringify(walkScene)) }, files: [] };
+const cases: Record<string, Scene> = { contract: JSON.parse(snapshot.toString("utf8")) as Scene, walk: walkScene, lod: lodScene };
+const plan: Record<string, unknown> = { sceneSha256: { contract: sha(snapshot), walk: sha(JSON.stringify(walkScene)), lod: sha(JSON.stringify(lodScene)) }, files: [] };
 for (const [name, scene] of Object.entries(cases)) {
   writeFileSync(join(mkdir(join(out, name)), "scene.json"), JSON.stringify(scene, null, 2));
   for (const target of ["godot4", "ue5"]) {
     // The manifest looks up dress variants (FBX) for an object with an asset; this
-    // read-only stub answers "no dress row". No storage, provider or queue is used.
-    const env = { DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) } };
+    // read-only stub answers "no dress row". The R2 stand-in serves only the synthetic LOD bytes.
+    const env = {
+      DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) },
+      BUCKET: {
+        head: async (key: string) => key === lodKey ? { size: lodBytes.byteLength } : null,
+        get: async (key: string) => key === lodKey ? { arrayBuffer: async () => lodBytes.buffer } : null,
+      },
+    };
     const ctx = { userId: "u", sceneId: scene.id, scene, options: { target }, env } as unknown as ExportContext;
-    for (const id of ["glb-engine", "engine-collision", "engine-manifest"]) {
+    for (const id of ["glb-engine", "engine-collision", "engine-manifest", "engine-lods"]) {
       const writer = contributor(id);
       if (!writer) throw new Error(`Missing production contributor ${id}`);
       const extra = await writer.load?.(ctx);
