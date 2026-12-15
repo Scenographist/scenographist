@@ -5,6 +5,7 @@ import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScene } from "@/hooks/use-scene";
+import { SceneHistoryControls } from "@/components/studio/scene-history-controls";
 import { Button } from "@/components/ui/button";
 import {
   ResizablePanelGroup,
@@ -705,6 +706,7 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
+        <SceneHistoryControls history={query} />
         {id && query.connection !== "live" && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}

@@ -123,3 +123,52 @@ it("keeps a newer socket revision when an older reconnect snapshot finishes late
   expect(result.current.data?.settings.blockout).toMatchObject({ centreLine: 1 });
   client.clear();
 });
+
+const historyBox:import('@shared/scene').SceneObject={id:'box',parentId:null,name:'Box',group:'set',role:'platform',kind:'box',params:{},position:{x:0,y:.5,z:0},size:{width:1,depth:1,height:1},rotation:{x:0,y:0,z:0},status:'blockout',asset:null,material:null,notes:null,visible:true,locked:false,provenance:'exact'};
+it('undo and redo send validated inverse object operations, retain IDs/settings and clear redo after a new edit',async()=>{
+ const {applyOps}=await import('@shared/scene');const {client,wrapper}=setup();let stored=scene('history');const calls:unknown[]=[];
+ client.setQueryData(['/api/scenes','history'],stored);
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==='POST'){const body=JSON.parse(String(init.body));calls.push(body);expect(body.baseRevision).toBe(stored.revision);stored={...applyOps(stored,body.ops),revision:stored.revision+1};}
+  return Response.json(stored);
+ }));
+ const {result}=renderHook(()=>useScene('history'),{wrapper});
+ const {provenance,...input}=historyBox;
+ await act(async()=>{await result.current.edit([{type:'add',object:input}]);});
+ expect(result.current.canUndo).toBe(true);
+ await act(async()=>{await result.current.undo();});expect(stored.objects).toHaveLength(0);expect(result.current.canRedo).toBe(true);
+ await act(async()=>{await result.current.redo();});expect(stored.objects[0].id).toBe('box');expect(stored.settings).toEqual({});
+ await act(async()=>{await result.current.edit([{type:'resize',id:'box',size:{width:2,depth:1,height:1}}]);});
+ await act(async()=>{await result.current.undo();});expect(stored.objects[0].size.width).toBe(1);
+ await act(async()=>{await result.current.edit([{type:'rename',id:'box',name:'New name'}]);});expect(result.current.canRedo).toBe(false);
+ expect(calls).toContainEqual({baseRevision:2,ops:[{type:'remove',id:'box'}]});
+ client.clear();
+});
+it('a refused undo preserves its history, and a foreign revision or scene switch cannot overwrite newer work',async()=>{
+ const {applyOps}=await import('@shared/scene');const {client,wrapper}=setup();let stored={...scene('a'),objects:[historyBox]},refuse=false,posts=0;
+ client.setQueryData(['/api/scenes','a'],stored);client.setQueryData(['/api/scenes','b'],scene('b'));
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST'){posts++;if(refuse)return Response.json({error:'Synthetic refusal'},{status:422});const body=JSON.parse(String(init.body));stored={...applyOps(stored,body.ops),revision:stored.revision+1};}
+  return Response.json(url.includes('/b')?scene('b'):stored);
+ }));
+ const {result,rerender}=renderHook(({id})=>useScene(id),{initialProps:{id:'a'},wrapper});
+ await act(async()=>{await result.current.edit([{type:'resize',id:'box',size:{width:2,depth:1,height:1}}]);});
+ refuse=true;await act(async()=>{await result.current.undo();});expect(result.current.canUndo).toBe(true);expect(stored.objects[0].size.width).toBe(2);
+ stored={...stored,revision:stored.revision+1,objects:[{...stored.objects[0],name:'Remote name'}]};
+ act(()=>{client.setQueryData(['/api/scenes','a'],stored);});await waitFor(()=>expect(result.current.canUndo).toBe(false));
+ const before=posts;await act(async()=>{await result.current.undo();});expect(posts).toBe(before);expect(stored.objects[0].name).toBe('Remote name');
+ rerender({id:'b'});expect(result.current.canUndo).toBe(false);expect(result.current.canRedo).toBe(false);client.clear();
+});
+
+it('a late accepted edit acknowledgement cannot replace a newer scene or leave stale undo enabled',async()=>{
+ const {client,wrapper}=setup();let stored={...scene('ack'),objects:[historyBox]};let accept!:(response:Response)=>void;
+ client.setQueryData(['/api/scenes','ack'],stored);
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>init?.method==='POST'?new Promise<Response>(resolve=>accept=resolve):Response.json(stored)));
+ const {result}=renderHook(()=>useScene('ack'),{wrapper});let pending!:Promise<void>;
+ act(()=>{pending=result.current.edit([{type:'resize',id:'box',size:{width:2,depth:1,height:1}}]);});
+ await waitFor(()=>expect(accept).toBeTruthy());
+ stored={...stored,revision:3,objects:[{...historyBox,name:'Newer remote object',size:{width:3,depth:1,height:1}}]};
+ act(()=>{client.setQueryData(['/api/scenes','ack'],stored);});
+ await act(async()=>{accept(Response.json({...stored,revision:2,objects:[{...historyBox,size:{width:2,depth:1,height:1}}]}));await pending;});
+ expect(result.current.data?.revision).toBe(3);expect(result.current.data?.objects[0].size.width).toBe(3);expect(result.current.canUndo).toBe(false);client.clear();
+});

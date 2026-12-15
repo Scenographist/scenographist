@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, getQueryFn } from "@/lib/queryClient";
+import { boundHistory, historyOps, objectSnapshot, type SceneHistory } from "@/lib/scene-history";
 import {
   applyOps,
   type Scene,
@@ -64,12 +65,20 @@ export function useScene(id: string | undefined) {
   // accepted edit, a scene switch or Dismiss.
   const [refused, setRefused] = useState<RefusedEdit | null>(null);
   const editing = useRef(new Set<string>());
+  const [history,setHistory]=useState<SceneHistory|null>(null);
+  const historyRef=useRef(history);
+  const recordHistory=useCallback((value:SceneHistory|null)=>{historyRef.current=value;setHistory(value);},[]);
   const activeId = useRef(id);
   activeId.current = id;
   useEffect(() => {
     setEntries([]);
     setRefused(null);
+    recordHistory(null);
   }, [id]);
+  useEffect(()=>{
+    const current=historyRef.current;
+    if(current && !editing.current.has(current.sceneId) && (current.sceneId!==id || query.data?.revision!==current.revision)) recordHistory(null);
+  },[id,query.data?.revision,pendingIds,recordHistory]);
   const dismissRefused = useCallback(() => setRefused(null), []);
   const report = useCallback(
     (message: string, failed = false) => {
@@ -140,11 +149,14 @@ export function useScene(id: string | undefined) {
       ws?.close();
     };
   }, [id, client]);
-  const edit = useCallback(
-    async (ops: SceneOp[]) => {
+  const commit = useCallback(
+    async (ops: SceneOp[], direction:'edit'|'undo'|'redo'='edit') => {
       const key = ["/api/scenes", id];
       const previous = client.getQueryData<Scene>(key);
       if (!id || !previous || editing.current.has(id)) return;
+      const recorded=historyRef.current;
+      const validHistory=recorded?.sceneId===id && recorded.revision===previous.revision;
+      if(direction!=='edit' && !validHistory) {report('Undo history changed; review the current scene before editing',true);return;}
       editing.current.add(id);
       setPendingIds((ids) => new Set(ids).add(id));
       try {
@@ -154,11 +166,24 @@ export function useScene(id: string | undefined) {
           baseRevision: previous.revision,
           ops,
         });
-        client.setQueryData(key, await res.json());
+        const accepted=await res.json() as Scene;
+        const current=client.getQueryData<Scene>(key);
+        client.setQueryData(key,current && current.revision>accepted.revision?current:accepted);
+        if(activeId.current===id){
+          if(ops.some(op=>op.type==='set scene setting')) recordHistory(null);
+          else {
+            const before=objectSnapshot(previous.objects),past=validHistory?[...recorded.past]:[],future=validHistory?[...recorded.future]:[];
+            if(direction==='undo'){past.pop();future.push(before);}
+            else if(direction==='redo'){future.pop();past.push(before);}
+            else if(JSON.stringify(previous.objects)!==JSON.stringify(accepted.objects)){past.push(before);future.length=0;}
+            recordHistory(boundHistory({sceneId:id,revision:accepted.revision,past,future}));
+          }
+        }
         report(ops.map((op) => op.type).join(", "));
         if (activeId.current === id) setRefused(null);
       } catch (error) {
-        client.setQueryData(key, previous);
+        const current=client.getQueryData<Scene>(key);
+        if(!current || current.revision<=previous.revision)client.setQueryData(key, previous);
         const message = error instanceof Error ? error.message : "Edit refused";
         report(message, true);
         if (activeId.current === id)
@@ -174,11 +199,25 @@ export function useScene(id: string | undefined) {
         await client.invalidateQueries({ queryKey: key });
       }
     },
-    [id, client, report],
+    [id, client, report, recordHistory],
   );
+  const edit=useCallback((ops:SceneOp[])=>commit(ops),[commit]);
+  const travel=useCallback(async(direction:'undo'|'redo')=>{
+    const scene=client.getQueryData<Scene>(['/api/scenes',id]),recorded=historyRef.current;
+    if(!scene || !recorded || recorded.sceneId!==id || scene.revision!==recorded.revision || editing.current.has(scene.id))return;
+    const target=(direction==='undo'?recorded.past:recorded.future).at(-1);
+    if(!target)return;
+    const ops=historyOps(scene.objects,target);
+    if(ops.length)await commit(ops,direction);
+  },[id,client,commit]);
+  const undo=useCallback(()=>travel('undo'),[travel]),redo=useCallback(()=>travel('redo'),[travel]);
+  const validHistory=!!history && history.sceneId===id && history.revision===query.data?.revision;
   return {
     ...query,
     edit,
+    undo,redo,
+    canUndo:!!validHistory && !!history?.past.length,
+    canRedo:!!validHistory && !!history?.future.length,
     pending: !!id && pendingIds.has(id),
     entries,
     connection,

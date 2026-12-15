@@ -29,16 +29,16 @@ import { useDebouncedCallback } from "@/hooks/use-debounce";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
+import { sceneCreationSchema } from "@shared/scene-creation";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
   type Breakdown,
   type BreakdownRow,
 } from "@shared/breakdown";
-import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
+import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
-import { useAuth } from "@/hooks/use-auth";
-import { sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -181,14 +181,9 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const units = useDisplayUnits();
-  const { user } = useAuth();
-  const creationKey = `free-scene-creation:${user?.id ?? "unknown"}`;
-  const [pendingCreation, setPendingCreation] = useState<SceneCreation | null>(() => {
-    try { return sceneCreationSchema.parse(JSON.parse(sessionStorage.getItem(creationKey) ?? "null")); }
-    catch { return null; }
-  });
+  const {creationKey,pendingCreation,setPendingCreation}=useFreeSceneRecovery();
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
+  const units = useDisplayUnits();
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
   const { message: brief, setMessage: setBrief } = parameters;
@@ -229,6 +224,7 @@ function BreakdownFlow({
   const dirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null),
     started = useRef(false);
+  useEffect(() => { if (pendingCreation) started.current = true; }, [pendingCreation]);
   const creating = useRef<Promise<string> | null>(null);
   /** The real project id, creating the described new project once if chosen. */
   const ensureProject = useCallback(async (): Promise<string> => {
@@ -336,7 +332,7 @@ function BreakdownFlow({
       return;
     }
     if (!projectId) {
-      setError("Choose a project for the scene");
+      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
     setBusy(true);
@@ -397,13 +393,13 @@ function BreakdownFlow({
     }
   }, [priceReady]);
   useEffect(() => {
-    if (!initial.startBreakdown || started.current || pendingCreation) return;
+    if (!initial.startBreakdown || started.current) return;
     // A short supplied brief fails the precheck at once, without a quote.
     if (priceReady || !briefReady(brief)) {
       started.current = true;
       void start();
     }
-  }, [initial.startBreakdown, start, priceReady, brief, pendingCreation]);
+  }, [initial.startBreakdown, start, priceReady, brief]);
   useEffect(() => {
     if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
     const id = sessionStorage.getItem(storageKey);
@@ -482,12 +478,14 @@ function BreakdownFlow({
   });
   const empty = async () => {
     if (!pendingCreation && (!projectId || (projectId === NEW_PROJECT && !newProjectTitle.trim()))) {
-      setError("Choose a project for the scene");
+      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
     setBusy(true);
     setError("");
     try {
+      const spatial = projects.find(project => project.id === projectId)?.spatialConstraints;
+      const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
       const request = pendingCreation ?? sceneCreationSchema.parse({
         requestId: crypto.randomUUID(),
         project: projectId === NEW_PROJECT
@@ -495,7 +493,7 @@ function BreakdownFlow({
           : { kind: "existing", id: projectId },
         title: brief.trim().slice(0, 80) || "Untitled scene",
         discipline,
-        bounds: fixed ? dimensions : { width: 24, depth: 18, height: 12 },
+        bounds: fixed ? dimensions : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
@@ -612,6 +610,8 @@ function BreakdownFlow({
       {error && <p role="alert">{error}</p>}
       <Button disabled={busy} onClick={() => void empty()}>{busy ? "Recovering scene…" : "Retry original creation"}</Button>
       <p className="text-muted-foreground">You can close this sheet and recover here later. A lost response may mean the scene was already saved.</p>
+      <p className="text-muted-foreground">Starting a different scene leaves any earlier saved scene in Projects. It does not cancel or delete it.</p>
+      <Button variant="outline" disabled={busy} onClick={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");void queryClient.invalidateQueries({queryKey:["/api/projects"]});}}>Start a different scene</Button>
     </div>
   );
   return (
