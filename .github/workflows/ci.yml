@@ -261,6 +261,8 @@ jobs:
       - run: node --import tsx scripts/export-validation/templates.ts test-results/cad/templates
       - run: python scripts/check-cad-step.py test-results/cad/custom --self-test --report test-results/cad/custom/readback.json
       - run: python scripts/check-cad-step.py test-results/cad/templates --self-test --report test-results/cad/templates/readback.json
+      - run: node --import tsx scripts/native-cad/assembly-fixture.ts test-results/cad/native
+      - run: python scripts/native-cad/verify-assembly.py test-results/cad/native --self-test --report test-results/cad/native/readback.json
       - id: artifact
         if: always()
         run: node scripts/ci/artifact-check.mjs cad-readback
