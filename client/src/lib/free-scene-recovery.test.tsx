@@ -10,7 +10,15 @@ import {useFreeSceneRecovery} from './free-scene-recovery';
 import {NewSceneSheet,openNewScene} from '@/components/new-scene/new-scene-sheet';
 import {getQueryFn} from '@/lib/queryClient';
 const request=(title:string):SceneCreation=>({requestId:'847f69c7-d5a5-4fc5-a0eb-633b433d70b3',project:{kind:'new',title,category:'stage-design'},title,discipline:'stage',bounds:{width:24,depth:18,height:12}});
-afterEach(()=>{cleanup();sessionStorage.clear();auth.user=undefined;navigate.mockReset();vi.unstubAllGlobals();});
+afterEach(async()=>{
+ // Radix restores focus asynchronously on unmount. Await that actual event
+ // before Vitest restores the global Event constructors for another jsdom.
+ const restored=screen.queryAllByRole('dialog').map(dialog=>new Promise<void>(resolve=>{
+  dialog.addEventListener('focusScope.autoFocusOnUnmount',()=>resolve(),{once:true});
+ }));
+ cleanup();await Promise.all(restored);
+ sessionStorage.clear();auth.user=undefined;navigate.mockReset();vi.unstubAllGlobals();
+});
 it('loads the authenticated recovery request when identity becomes known after mount',()=>{
  const saved=request('Owner A');sessionStorage.setItem('free-scene-creation:a',JSON.stringify(saved));
  const {result,rerender}=renderHook(()=>useFreeSceneRecovery());

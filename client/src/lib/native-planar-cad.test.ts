@@ -12,7 +12,16 @@ function meshVolume(result:ReturnType<typeof evaluatePlanarCad>) {
     return sum+(a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
   },0);
 }
-describe('native rectilinear planar boundary v2',()=>{
+function assertClosed(out:ReturnType<typeof evaluatePlanarCad>) {
+  const edges=new Map<string,{count:number;balance:number}>();
+  out.triangles.forEach(t=>t.forEach((a,i)=>{
+    const b=t[(i+1)%3],key=[a,b].sort((a,b)=>a-b).join(',');
+    const e=edges.get(key)??{count:0,balance:0};e.count++;e.balance+=a<b?1:-1;edges.set(key,e);
+  }));
+  for(const e of edges.values())expect(e).toEqual({count:2,balance:0});
+  return out.vertices.length-edges.size+out.triangles.length;
+}
+describe('native straight-edge planar boundary v2',()=>{
   it('unifies the notched/opened/pocketed panel at .178 m³ with a closed oriented connected shell',()=>{
     const out=evaluatePlanarCad(fixture);
     expect(out.volumeM3).toBeCloseTo(.178,12);expect(meshVolume(out)).toBeCloseTo(.178,12);
@@ -47,9 +56,35 @@ describe('native rectilinear planar boundary v2',()=>{
     expect(b.featureIds).toEqual(a.featureIds);expect(b.volumeM3).toBeCloseTo(.181,12);
     expect(b.vertices).not.toEqual(a.vertices);
   });
+  it('supports the former oblique-edge refusal as a measured trapezoid, not a silent approximation',()=>{
+    const out=evaluatePlanarCad({...fixture,profile:{...fixture.profile,outer:[[0,0],[2,0],[1,1],[0,1],[0,0]]}});
+    expect(out.volumeM3).toBeCloseTo(.138,12);expect(meshVolume(out)).toBeCloseTo(.138,12);
+    expect(out.surfaceAreaM2).toBeCloseTo(2.88+(4+Math.SQRT2)*.1+.1+.07,12);
+    expect(assertClosed(out)).toBe(0);
+  });
+  it('extrudes a three-edge profile into a closed triangular prism',()=>{
+    const out=evaluatePlanarCad({...fixture,profile:{id:'triangle',outer:[[0,0],[2,0],[0,1],[0,0]],holes:[]},pockets:[]});
+    expect(out.volumeM3).toBeCloseTo(.1,12);expect(meshVolume(out)).toBeCloseTo(.1,12);
+    expect(out.surfaceAreaM2).toBeCloseTo(2+(3+Math.sqrt(5))*.1,12);
+    expect(assertClosed(out)).toBe(2);
+  });
+  it.each([17,33,61,90,147])('preserves the notched/opened/pocketed geometry when its sketch rotates %d degrees',angle=>{
+    const rad=angle*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
+    const rotate=(loop:number[][])=>loop.map(([x,y])=>[c*x-s*y,s*x+c*y]);
+    const out=evaluatePlanarCad({...fixture,profile:{...fixture.profile,outer:rotate(fixture.profile.outer),holes:fixture.profile.holes.map(h=>({...h,loop:rotate(h.loop)}))},
+      pockets:fixture.pockets.map(p=>({...p,loop:rotate(p.loop)}))});
+    expect(out.volumeM3).toBeCloseTo(.178,12);expect(meshVolume(out)).toBeCloseTo(.178,12);
+    expect(out.surfaceAreaM2).toBeCloseTo(4.45,12);expect(assertClosed(out)).toBe(0);
+  });
+  it('connects eight disjoint holes without duplicate bridge edges or disconnected solids',()=>{
+    const holes=Array.from({length:8},(_,i)=>({id:`hole-${i}`,loop:rectangle(.3+(i%3)*1.1,.3+Math.floor(i/3)*1.1,.4,.3)}));
+    const out=evaluatePlanarCad({...fixture,profile:{id:'outline',outer:rectangle(0,0,4,4),holes},pockets:[]});
+    expect(out.volumeM3).toBeCloseTo((16-8*.12)*.1,12);expect(meshVolume(out)).toBeCloseTo(out.volumeM3,12);
+    expect(assertClosed(out)).toBe(-14);
+  });
   it.each([
     ['open profile',{profile:{...fixture.profile,outer:fixture.profile.outer.slice(0,-1)}}],
-    ['unsupported oblique edge',{profile:{...fixture.profile,outer:[[0,0],[2,0],[1,1],[0,1],[0,0]]}}],
+    ['unsupported curve record',{profile:{...fixture.profile,outer:[[0,0],[2,0],{arc:{center:[1,1],radius:1}},[0,1],[0,0]]}}],
     ['self-intersection',{profile:{...fixture.profile,outer:[[0,0],[2,0],[2,1],[1,1],[1,-1],[0,-1],[0,0]]}}],
     ['excessive depth',{pockets:[{...fixture.pockets[0],depth:.1}]}],
     ['negative depth',{pockets:[{...fixture.pockets[0],depth:-.1}]}],
@@ -59,7 +94,7 @@ describe('native rectilinear planar boundary v2',()=>{
     ['nonmetric basis',{workplane:{...fixture.workplane,u:[2,0,0]}}],
     ['duplicate feature identity',{extrusion:{...fixture.extrusion,id:'outline'}}],
     ['nonfinite geometry',{extrusion:{...fixture.extrusion,distance:NaN}}],
-  ])('refuses %s before replacing saved geometry',(_label,patch)=>{
+  ])('refuses %s while leaving the previous successful evaluation unchanged',(_label,patch)=>{
     const prior=evaluatePlanarCad(fixture);
     expect(()=>evaluatePlanarCad({...fixture,...patch})).toThrow();
     expect(evaluatePlanarCad(fixture)).toEqual(prior);

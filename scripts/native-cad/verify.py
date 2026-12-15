@@ -19,7 +19,7 @@ def dot(a, b):
 def verify(record):
     assert record['contract'] == 'scenographist.native-cad-fixtures/v1'
     assert record['units'] == 'm' and record['upAxis'] == 'Y'
-    assert [c['id'] for c in record['cases']] == ['notched-panel', 'offset-bore']
+    assert [c['id'] for c in record['cases']] == ['notched-panel', 'offset-bore', 'rotated-panel', 'oblique-panel']
     results = []
     for case in record['cases']:
         points, triangles = case['vertices'], case['triangles']
@@ -56,6 +56,27 @@ def verify(record):
             expected = [.1732/.178, .0865/.178, .00875/.178]
             assert all(abs(a-b) < 1e-10 for a, b in zip(centroid, expected))
             assert bounds == [[0, 0, 0], [2, 1, .1]]
+        elif case['id'] == 'rotated-panel':
+            target = .178
+            assert abs(volume-target) < 1e-10 and abs(area-4.45) < 1e-10
+            angle = 33*math.pi/180
+            c, s = math.cos(angle), math.sin(angle)
+            expected = [.1732/.178, .0865/.178, .00875/.178]
+            rotated = [c*expected[0]-s*expected[1], s*expected[0]+c*expected[1], expected[2]]
+            assert all(abs(a-b) < 1e-10 for a, b in zip(centroid, rotated))
+            original = [[c*p[0]+s*p[1], -s*p[0]+c*p[1], p[2]] for p in points]
+            limits = [[min(p[i] for p in original) for i in range(3)],
+                      [max(p[i] for p in original) for i in range(3)]]
+            assert all(abs(a-b) < 1e-10 for actual, wanted in zip(limits, [[0, 0, 0], [2, 1, .1]]) for a, b in zip(actual, wanted))
+        elif case['id'] == 'oblique-panel':
+            target = .138
+            expected_area = 2.88+(4+math.sqrt(2))*.1+.1+.07
+            assert abs(volume-target) < 1e-10 and abs(area-expected_area) < 1e-10
+            expected = [(.15*7/9-.006*.45-.006*1.1)/target,
+                        (.15*4/9-.006*.4-.006*.35)/target,
+                        (.15*.05-.006*.05-.006*.075)/target]
+            assert all(abs(a-b) < 1e-10 for a, b in zip(centroid, expected))
+            assert bounds == [[0, 0, 0], [2, 1, .1]]
         else:
             target = .004-.0002*math.pi
             assert abs(case['volumeM3']-target) < 1e-14
@@ -86,7 +107,7 @@ def main():
     results = verify(data)
     rejected = []
     if args.self_test:
-        for change in ['wrong-units', 'inverted-face', 'missing-face', 'scale-1000', 'wrong-radius']:
+        for change in ['wrong-units', 'inverted-face', 'missing-face', 'scale-1000', 'wrong-radius', 'rotated-wrong-angle']:
             altered = deepcopy(data)
             body = altered['cases'][0]
             if change == 'wrong-units':
@@ -97,8 +118,11 @@ def main():
                 body['triangles'].pop()
             elif change == 'scale-1000':
                 body['vertices'] = [[n*1000 for n in p] for p in body['vertices']]
-            else:
+            elif change == 'wrong-radius':
                 altered['cases'][1]['analyticBoundary']['cylindricalFace']['radius'] = .2
+            else:
+                c, s = math.cos(math.pi/180), math.sin(math.pi/180)
+                altered['cases'][2]['vertices'] = [[c*p[0]-s*p[1], s*p[0]+c*p[1], p[2]] for p in altered['cases'][2]['vertices']]
             try:
                 verify(altered)
             except AssertionError:

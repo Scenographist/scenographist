@@ -9,7 +9,14 @@ for (const entry of ['dashboard','projects','studio'] as const) test(`fresh ${en
   await page.goto(`/${entry}`);
   if (entry === 'projects') await page.getByRole('button',{name:'Create New Project'}).click();
   else if (entry === 'studio') await page.getByRole('button',{name:'Create project and scene · 0 credits'}).click();
-  else await page.getByRole('button',{name:'New scene',exact:true}).click();
+  else {
+    const firstRun=page.getByTestId('first-run');
+    await expect(firstRun).toBeVisible();
+    // Both entry points are intentional once the empty scene list arrives.
+    // Scope the first-run action instead of racing the async list response.
+    await expect(page.getByRole('button',{name:'New scene',exact:true})).toHaveCount(2);
+    await firstRun.getByRole('button',{name:'New scene',exact:true}).click();
+  }
   const sheet = page.getByRole('dialog',{name:'New scene'});
   await expect(sheet).toBeVisible();
   await sheet.getByLabel('Project name',{exact:true}).fill(`Synthetic ${entry} project`);

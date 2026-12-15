@@ -1,13 +1,14 @@
-/** Bounded rectilinear planar kernel. Exact planar boundary, not disconnected
- * boxes. General oblique sketch edges are deliberately refused in this v2
- * increment; v1 constructCadPart and historical STEP remain unchanged.
+/** Bounded first-party planar kernel with explicit straight-edge profiles,
+ * disjoint openings and blind pockets. Connected oriented boundary, not
+ * disconnected boxes. Historical v1 CAD and STEP remain unchanged.
  */
 import {z} from 'zod';
+import {triangulateProfile} from './triangulate';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const scalar = z.number().finite().min(-100).max(100);
 const point2 = z.tuple([scalar,scalar]);
 const point3 = z.tuple([scalar,scalar,scalar]);
-const loop = z.array(point2).min(5).max(65);
+const loop = z.array(point2).min(4).max(65);
 export const planarCadSchema = z.object({
   version:z.literal(2), units:z.literal('m'), id,
   revision:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -20,7 +21,7 @@ export const planarCadSchema = z.object({
 export type PlanarCad = z.infer<typeof planarCadSchema>;
 type P2 = [number,number];
 type P3 = [number,number,number];
-export interface BoundaryFace {id:string;featureId:string;vertices:[number,number,number,number]}
+export interface BoundaryFace {id:string;featureId:string;vertices:number[]}
 export interface HalfEdge {from:number;to:number;face:number;next:number;twin:number}
 const cross = (a:P3,b:P3):P3 => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const dot = (a:number[],b:number[]) => a.reduce((v,n,i) => v+n*b[i],0);
@@ -50,16 +51,30 @@ function normalizeLoop(points:P2[],feature:string,tol:number):P2[] {
   for(let i=0;i<n;i++) {
     const a=points[i],b=points[i+1];
     if(same(a,b) || Math.hypot(b[0]-a[0],b[1]-a[1])<=tol) throw new Error(`${feature}: degenerate edge`);
-    if(a[0]!==b[0] && a[1]!==b[1]) throw new Error(`${feature}: only rectilinear edges are supported by evaluator v2`);
+    const prev=points[(i+n-1)%n];
+    if((a[0]-prev[0])*(b[1]-a[1])===(a[1]-prev[1])*(b[0]-a[0]) && dot([a[0]-prev[0],a[1]-prev[1]],[b[0]-a[0],b[1]-a[1]])<0) throw new Error(`${feature}: self-overlapping profile edge`);
     for(let j=i+1;j<n;j++) {
       if(j===i+1 || (i===0 && j===n-1)) continue;
       if(intersects(a,b,points[j],points[j+1])) throw new Error(`${feature}: self-intersecting profile`);
     }
   }
-  const area=points.slice(0,-1).reduce((s,p,i) => s+p[0]*points[i+1][1]-points[i+1][0]*p[1],0)/2;
+  const clean=points.slice(0,-1).map(p=>[...p] as P2);
+  for(let i=clean.length-1;i>=0&&clean.length>3;i--) {
+    const a=clean[(i+clean.length-1)%clean.length],b=clean[i],c=clean[(i+1)%clean.length];
+    if((b[0]-a[0])*(c[1]-b[1])===(b[1]-a[1])*(c[0]-b[0])) clean.splice(i,1);
+  }
+  clean.push(clean[0]);
+  const area=signedArea(clean);
   if(Math.abs(area)<=tol*tol) throw new Error(`${feature}: empty profile`);
-  return area>0 ? points.map(p => [...p]) : [...points].reverse().map(p => [...p]);
+  return area>0 ? clean : [...clean].reverse();
 }
+function signedArea(loop:P2[]) {
+  const a=loop[0];
+  return loop.slice(1,-2).reduce((sum,b,i)=>{
+    const c=loop[i+2];return sum+((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))/2;
+  },0);
+}
+
 function separated(a:P2[],b:P2[],tol:number) {
   for(let i=0;i<a.length-1;i++) for(let j=0;j<b.length-1;j++) {
     if(intersects(a[i],a[i+1],b[j],b[j+1]) ||
@@ -84,62 +99,57 @@ export function evaluatePlanarCad(raw:unknown) {
     if(a.depth!==undefined && a.depth>=spec.extrusion.distance-tol) throw new Error(`${a.id}: pocket depth must be less than host thickness`);
     for(let j=0;j<i;j++) if(!separated(a.loop,voids[j].loop,tol) || within(a.loop[0],voids[j].loop) || within(voids[j].loop[0],a.loop)) throw new Error(`${a.id}: overlapping or touching operations are unsupported`);
   }
-  const coordinates=(axis:0|1) => Array.from(new Set([outer,...voids.map(h=>h.loop)].flatMap(l=>l.map(p=>p[axis])))).sort((a,b)=>a-b);
-  const x=coordinates(0),y=coordinates(1),z=Array.from(new Set([0,spec.extrusion.distance,...pockets.map(p=>spec.extrusion.distance-p.depth)])).sort((a,b)=>a-b);
-  const grid=[x,y,z];
-  if(grid.some(a=>a.slice(1).some((v,i)=>v-a[i]<=tol))) throw new Error('CAD grid features must exceed the explicit tolerance');
-  const count=(x.length-1)*(y.length-1)*(z.length-1);
-  if(count>16384) throw new Error('CAD cell budget exceeded (16384)');
-  const occupied=new Set<string>(),key=(i:number,j:number,k:number)=>`${i},${j},${k}`;
-  let volumeM3=0;
-  for(let i=0;i<x.length-1;i++) for(let j=0;j<y.length-1;j++) for(let k=0;k<z.length-1;k++) {
-    const p:P2=[(x[i]+x[i+1])/2,(y[j]+y[j+1])/2],height=(z[k]+z[k+1])/2;
-    if(within(p,outer) && !holes.some(h=>within(p,h.loop)) && !pockets.some(h=>within(p,h.loop) && height>spec.extrusion.distance-h.depth)) {
-      occupied.add(key(i,j,k)); volumeM3+=(x[i+1]-x[i])*(y[j+1]-y[j])*(z[k+1]-z[k]);
-    }
-  }
+  if(spec.extrusion.distance<=tol || pockets.some(p=>p.depth<=tol)) throw new Error('Extrusion/pocket must exceed the explicit tolerance');
   const vertices:P3[]=[],localVertices:P3[]=[],vertexMap=new Map<string,number>(),faces:BoundaryFace[]=[];
-  const vertex=(a:number,b:number,c:number) => {
-    const id=key(a,b,c),found=vertexMap.get(id); if(found!==undefined) return found;
-    const local:P3=[x[a],y[b],z[c]];
+  const vertex=(local:P3) => {
+    const key=JSON.stringify(local),found=vertexMap.get(key);if(found!==undefined)return found;
     const p=spec.workplane.origin.map((o,i)=>o+u[i]*local[0]+v[i]*local[1]+n[i]*local[2]) as P3;
-    const index=vertices.length;vertexMap.set(id,index);vertices.push(p);localVertices.push(local);return index;
+    const index=vertices.length;vertexMap.set(key,index);vertices.push(p);localVertices.push(local);return index;
   };
-  const sides:{d:P3;c:P3[]}[]=[
-    {d:[1,0,0],c:[[1,0,1],[1,0,0],[1,1,0],[1,1,1]]},
-    {d:[-1,0,0],c:[[0,0,0],[0,0,1],[0,1,1],[0,1,0]]},
-    {d:[0,1,0],c:[[0,1,1],[1,1,1],[1,1,0],[0,1,0]]},
-    {d:[0,-1,0],c:[[0,0,0],[1,0,0],[1,0,1],[0,0,1]]},
-    {d:[0,0,1],c:[[0,0,1],[1,0,1],[1,1,1],[0,1,1]]},
-    {d:[0,0,-1],c:[[1,0,0],[0,0,0],[0,1,0],[1,1,0]]},
-  ];
-  let surfaceAreaM2=0;
-  for(const cell of Array.from(occupied)) {
-    const [i,j,k]=cell.split(',').map(Number);
-    for(const side of sides) {
-      if(occupied.has(key(i+side.d[0],j+side.d[1],k+side.d[2]))) continue;
-      const indices=side.c.map(c=>vertex(i+c[0],j+c[1],k+c[2])) as BoundaryFace['vertices'];
-      const center=indices.reduce((p,index)=>p.map((v,k)=>v+localVertices[index][k]/4) as P3,[0,0,0] as P3);
-      const voidFeature=voids.find(h=>h.loop.slice(0,-1).some((p,index)=>distance([center[0],center[1]],p,h.loop[index+1])<=tol) ||
-        (h.depth!==undefined && Math.abs(center[2]-(spec.extrusion.distance-h.depth))<=tol && within([center[0],center[1]],h.loop)));
-      faces.push({id:`derived-face:${faces.length}`,featureId:voidFeature?.id ?? spec.profile.id,vertices:indices});
-      const a=localVertices[indices[0]],b=localVertices[indices[1]],c=localVertices[indices[3]];
-      surfaceAreaM2+=Math.hypot(...cross(b.map((v,i)=>v-a[i]) as P3,c.map((v,i)=>v-a[i]) as P3));
+  const face=(points:P3[],featureId:string) => faces.push({id:`derived-face:${faces.length}`,featureId,vertices:points.map(vertex)});
+  const cap=(outer:P2[],inner:P2[][],z:number,reverse:boolean,featureId:string) => {
+    for(const triangle of triangulateProfile(outer,inner,tol)) {
+      const points=triangle.map(p=>[p[0],p[1],z] as P3);
+      face(reverse?points.reverse():points,featureId);
     }
+  };
+  const wall=(loop:P2[],low:number,high:number,inward:boolean,featureId:string) => {
+    for(let i=0;i<loop.length-1;i++) {
+      const a=loop[i],b=loop[i+1];
+      const points:P3[]=[[a[0],a[1],low],[b[0],b[1],low],[b[0],b[1],high],[a[0],a[1],high]];
+      face(inward?points.reverse():points,featureId);
+    }
+  };
+  const height=spec.extrusion.distance;
+  cap(outer,holes.map(h=>h.loop),0,true,spec.profile.id);
+  cap(outer,voids.map(h=>h.loop),height,false,spec.profile.id);
+  wall(outer,0,height,false,spec.profile.id);
+  holes.forEach(h=>wall(h.loop,0,height,true,h.id));
+  for(const pocket of pockets) {
+    cap(pocket.loop,[],height-pocket.depth,false,pocket.id);
+    wall(pocket.loop,height-pocket.depth,height,true,pocket.id);
   }
-  if(!faces.length || faces.length>32768) throw new Error('CAD boundary face budget exceeded or empty');
-  const halfEdges:HalfEdge[]=[],directed=new Map<string,number>();
-  faces.forEach((face,fi)=>face.vertices.forEach((from,i)=>{
-    const to=face.vertices[(i+1)%4],edge=`${from},${to}`;
-    if(directed.has(edge)) throw new Error('Non-manifold CAD boundary');
-    directed.set(edge,halfEdges.length);halfEdges.push({from,to,face:fi,next:fi*4+(i+1)%4,twin:-1});
-  }));
-  halfEdges.forEach(e=>{const twin=directed.get(`${e.to},${e.from}`);if(twin===undefined) throw new Error('Open CAD boundary');e.twin=twin;});
+  if(!faces.length||faces.length>32768)throw new Error('CAD boundary face budget exceeded or empty');
+  const triangles=faces.flatMap(f=>f.vertices.length===3?[f.vertices]:[[f.vertices[0],f.vertices[1],f.vertices[2]],[f.vertices[0],f.vertices[2],f.vertices[3]]]);
+  const surfaceAreaM2=triangles.reduce((sum,t)=>{
+    const [a,b,c]=t.map(i=>localVertices[i]);
+    return sum+Math.hypot(...cross(b.map((v,i)=>v-a[i]) as P3,c.map((v,i)=>v-a[i]) as P3))/2;
+  },0);
+  const volumeM3=(signedArea(outer)-holes.reduce((a,h)=>a+signedArea(h.loop),0))*height-pockets.reduce((a,p)=>a+signedArea(p.loop)*p.depth,0);
+  const halfEdges:HalfEdge[]=[],directed=new Map<string,number>(),offsets:number[]=[];
+  faces.forEach((face,fi)=>{
+    const start=halfEdges.length;offsets.push(start);
+    face.vertices.forEach((from,i)=>{
+      const to=face.vertices[(i+1)%face.vertices.length],edge=`${from},${to}`;
+      if(directed.has(edge))throw new Error('Non-manifold CAD boundary');
+      directed.set(edge,halfEdges.length);halfEdges.push({from,to,face:fi,next:start+(i+1)%face.vertices.length,twin:-1});
+    });
+  });
+  halfEdges.forEach(e=>{const twin=directed.get(`${e.to},${e.from}`);if(twin===undefined)throw new Error('Open CAD boundary');e.twin=twin;});
   const reached=new Set<number>(),pending=[0];
-  while(pending.length){const f=pending.pop()!;if(reached.has(f))continue;reached.add(f);for(let i=0;i<4;i++)pending.push(halfEdges[halfEdges[f*4+i].twin].face);}
-  if(reached.size!==faces.length) throw new Error('Disconnected CAD shell is unsupported');
-  return {spec,evaluator:'scenographist.rectilinear-boundary/v2' as const,vertices,faces,halfEdges,
-    triangles:faces.flatMap(f=>[[f.vertices[0],f.vertices[1],f.vertices[2]],[f.vertices[0],f.vertices[2],f.vertices[3]]]),
+  while(pending.length){const f=pending.pop()!;if(reached.has(f))continue;reached.add(f);for(let i=0;i<faces[f].vertices.length;i++)pending.push(halfEdges[halfEdges[offsets[f]+i].twin].face);}
+  if(reached.size!==faces.length)throw new Error('Disconnected CAD shell is unsupported');
+  return {spec,evaluator:'scenographist.planar-boundary/v2' as const,vertices,faces,halfEdges,triangles,
     volumeM3,surfaceAreaM2,bounds:{min:[0,1,2].map(k=>Math.min(...vertices.map(p=>p[k]))),max:[0,1,2].map(k=>Math.max(...vertices.map(p=>p[k])))},
     featureIds:ids,provenance:'authored' as const,fidelity:'unreviewed' as const};
 }

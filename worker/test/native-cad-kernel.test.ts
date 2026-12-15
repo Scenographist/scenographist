@@ -1,4 +1,8 @@
-import {describe,expect,it} from 'vitest';
+import {beforeEach,describe,expect,it} from 'vitest';
+import {env} from 'cloudflare:test';
+import {registerUser,requestAs,request,resetDatabase,json} from './helpers';
+import {createScene} from './scene-fixtures';
+import {glbJson,glbParts} from '../../shared/glb-parts';
 import {evaluatePlanarCad} from '../../shared/native-cad/planar';
 import {circleSegments,evaluateAnalyticCad} from '../../shared/native-cad/analytic';
 const plane={origin:[0,0,0],u:[1,0,0],v:[0,1,0]};
@@ -17,5 +21,49 @@ describe('native CAD kernels in the Worker runtime',()=>{
     expect(result.volumeM3).toBeCloseTo(.004-.0002*Math.PI,14);
     expect(result.tessellation.segments).toBe(23);expect(result.analyticBoundary.cylindricalFace.radius).toBe(.1);
     expect(()=>circleSegments(.1,.001,22)).toThrow(/budget/);
+  });
+});
+describe('owned free native CAD preview API',()=>{
+  beforeEach(resetDatabase);
+  const triangle={version:2,units:'m',id:'panel',revision:0,tolerance:1e-7,workplane:plane,
+    profile:{id:'outline',outer:[[0,0],[2,0],[0,1],[0,0]],holes:[]},extrusion:{id:'thickness',distance:.1},pockets:[]};
+  it('requires ownership and returns real native geometry with zero jobs, cost or scene changes',async()=>{
+    const owner=await registerUser('native-owner@example.test'),other=await registerUser('native-other@example.test'),scene=await createScene(owner);
+    const path=`/api/scenes/${scene.id}/cad-parts/native-preview`;
+    expect((await request(path,json('POST',{spec:triangle}))).status).toBe(401);
+    expect((await requestAs(other,path,json('POST',{spec:triangle}))).status).toBe(404);
+    const response=await requestAs(owner,path,json('POST',{spec:triangle}));expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({volumeM3:.1,fidelity:'unreviewed',evaluator:'scenographist.planar-boundary/v2',execution:{costCredits:0,providerCalls:0,appliedToScene:false}});
+    const saved=await (await requestAs(owner,`/api/scenes/${scene.id}`)).json();expect(saved).toEqual(scene);
+    expect((await env.DB.prepare('SELECT COUNT(*) n FROM generation_jobs').first<{n:number}>())!.n).toBe(0);
+  });
+  it('returns the analytic bore and separately bounded display mesh through the actual owned endpoint',async()=>{
+    const owner=await registerUser('native-bore@example.test'),scene=await createScene(owner);
+    const response=await requestAs(owner,`/api/scenes/${scene.id}/cad-parts/native-preview`,json('POST',{spec:{version:3,units:'m',id:'plate',revision:0,tolerance:1e-7,workplane:plane,
+      kind:'plate-bore',width:.5,height:.4,thickness:.02,bore:{id:'hole',center:[.05,0],radius:.1},chordError:.001,maximumSegments:23}}));
+    expect(response.status).toBe(200);const result=await response.json() as {volumeM3:number;tessellation:{segments:number};execution:{costCredits:number}};
+    expect(result.volumeM3).toBeCloseTo(.004-.0002*Math.PI,14);expect(result.tessellation.segments).toBe(23);expect(result.execution.costCredits).toBe(0);
+  });
+  it('downloads a private deterministic native GLB with separate source/mesh hashes and no scene mutation',async()=>{
+    const owner=await registerUser('native-glb@example.test'),other=await registerUser('native-glb-other@example.test'),scene=await createScene(owner);
+    const path=`/api/scenes/${scene.id}/cad-parts/native-glb`,body=json('POST',{spec:triangle});
+    expect((await request(path,json('POST',{spec:triangle}))).status).toBe(401);
+    expect((await requestAs(other,path,json('POST',{spec:triangle}))).status).toBe(404);
+    const response=await requestAs(owner,path,body);expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toContain('model/gltf-binary');
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    const recipe=response.headers.get('X-Scenographist-Recipe-Sha256'),mesh=response.headers.get('X-Scenographist-Mesh-Sha256');
+    expect(recipe).toMatch(/^[a-f0-9]{64}$/);expect(mesh).toMatch(/^[a-f0-9]{64}$/);expect(recipe).not.toBe(mesh);
+    const bytes=new Uint8Array(await response.arrayBuffer());expect(glbParts(glbJson(bytes))).toHaveLength(1);
+    const replay=await requestAs(owner,path,json('POST',{spec:triangle}));expect(new Uint8Array(await replay.arrayBuffer())).toEqual(bytes);
+    expect(await (await requestAs(owner,`/api/scenes/${scene.id}`)).json()).toEqual(scene);
+    expect((await env.DB.prepare('SELECT COUNT(*) n FROM generation_jobs').first<{n:number}>())!.n).toBe(0);
+  });
+  it('rejects invalid, unsupported and oversized native input while preserving the last stored scene',async()=>{
+    const owner=await registerUser('native-invalid@example.test'),scene=await createScene(owner),path=`/api/scenes/${scene.id}/cad-parts/native-preview`;
+    for(const spec of [{...triangle,version:999},{...triangle,profile:{...triangle.profile,outer:[[0,0],[2,1],[0,1],[2,0],[0,0]]}},{...triangle,code:'execute arbitrary code'}])expect((await requestAs(owner,path,json('POST',{spec}))).status).toBe(400);
+    expect((await requestAs(owner,path,json('POST',{spec:triangle,extra:'x'.repeat(140000)}))).status).toBe(413);
+    expect(await (await requestAs(owner,`/api/scenes/${scene.id}`)).json()).toEqual(scene);
+    expect((await env.DB.prepare('SELECT COUNT(*) n FROM generation_jobs').first<{n:number}>())!.n).toBe(0);
   });
 });
