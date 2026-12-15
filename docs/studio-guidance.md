@@ -2,8 +2,10 @@
 
 Refs #5, #150. Guidance is optional presentation over the existing Studio:
 scene, object, selection, revision, take IDs and editor history stay shared.
-Professional retains the existing four modes and controls. Guided adds a small
-explanation and contextual actions; Commands can toggle the help. No scene
+Professional retains the existing four modes and controls without adding a
+layout row or toolbar width. Commands → Studio: toggle guided help / professional
+controls opens the opt-in guidance. Its bounded band contains the workspace
+selector and contextual actions; choosing Professional restores mode-button focus. No scene
 setting/schema/migration or duplicate selection store was added. Field mode
 keeps its existing separate opt-in layout and does not mount this guidance.
 
@@ -64,11 +66,18 @@ GLB/context-loss assertions.
 
 CI exposed layout regressions that the earlier local run did not: the added
 Professional row could leave the original empty Blockout view hidden, and the
-expanded phone guide could affect target-size checks. Professional/Guided now
-uses a compact native selector inside the existing tools row. Expanded guidance
+expanded phone guide could affect target-size checks. A compact selector in the tools row still failed the original Linux desktop
+keyboard assertion. Guidance now enters through Commands and renders no default
+Professional controls or layout space. Its selector sits inside the expanded
+guide and returns focus to the current mode when closed. Expanded guidance
 is bounded to 25dvh and scrolls internally; entering it or placing/walking
 collapses the secondary dock, which Rehearse can explicitly reopen. No scene
 setting, take, selection or history identity changes. Native-select typeahead
 is exercised by keyboard; no physical OS popup or screen-reader result is claimed.
 
 `SCENOGRAPHIST_E2E_PORT=5580 npm run test:e2e -- tests/e2e/studio-guide.spec.ts tests/e2e/keyboard-brief-to-review.spec.ts`: all 7 cases pass (1.1 min), retaining every original keyboard, reduced-motion, emulated-touch, focus, geometry and axe assertion. Native popup automation was replaced with the installed browser's actual typeahead keys; expected selected values and outcomes were retained. Ordinary final-head CI remains separately recorded in the B1 handoff.
+
+Final follow-up keeps the unmodified Professional layout: four TypeScript
+targets pass and all 7 guide/original keyboard Chromium cases pass (1.1 min),
+including Commands entry and keyboard return to Professional with restored
+focus. CI conclusions on the new exact head are recorded separately in B1.

@@ -5,16 +5,19 @@ import { useShortcut, useShortcuts } from '@/lib/shortcuts';
 
 /** Guidance is presentation state over the existing editor. No scene, object,
  * selection, take, history or execution identity is created or replaced. */
-export function StudioWorkspaceControl({guided,onChange}:{guided:boolean;onChange:(value:boolean)=>void}){
+export function useStudioGuidanceCommand(guided:boolean,onChange:(value:boolean)=>void,available:boolean){
   const toggle=useCallback(()=>onChange(!guided),[guided,onChange]);
-  useShortcut({id:'studio-guidance',key:'',label:'Studio: toggle guided help / professional controls',run:toggle});
-  return <section aria-label="Studio guidance" className="px-2 text-xs">
-    <label>Workspace <select aria-label="Studio workspace" className="rounded border bg-background px-1 py-1" value={guided?'guided':'professional'} onChange={event=>onChange(event.target.value==='guided')}>
+  const enabled=useCallback(()=>available,[available]);
+  useShortcut({id:'studio-guidance',key:'',label:'Studio: toggle guided help / professional controls',run:toggle,enabled});
+}
+function StudioWorkspaceControl({onChange}:{onChange:(value:boolean)=>void}){
+  return <section aria-label="Studio guidance" className="text-xs">
+    <label>Workspace <select aria-label="Studio workspace" className="rounded border bg-background px-1 py-1" value="guided" onChange={event=>onChange(event.target.value==='guided')}>
       <option value="professional">Professional</option><option value="guided">Guided</option>
     </select></label>
   </section>;
 }
-export function StudioGuide({enabled,scene,selected,onPlace,onWalk,onRehearse,onExport}:{enabled:boolean;scene:Scene;selected:string[];onPlace:()=>void;onWalk:()=>void;onRehearse:()=>void;onExport:()=>void}){
+export function StudioGuide({enabled,onGuidanceChange,scene,selected,onPlace,onWalk,onRehearse,onExport}:{enabled:boolean;onGuidanceChange:(value:boolean)=>void;scene:Scene;selected:string[];onPlace:()=>void;onWalk:()=>void;onRehearse:()=>void;onExport:()=>void}){
   const commands=useShortcuts();
   const walk=commands.find(command=>command.id==='games-walk');
   const [walkRequested,setWalkRequested]=useState<string|null>(null);
@@ -26,6 +29,7 @@ export function StudioGuide({enabled,scene,selected,onPlace,onWalk,onRehearse,on
   const walkReady=scene.discipline==='game' && !walkRequested && walk?.enabled?.()!==false;
   if(!enabled)return null;
   return <section role="region" aria-label="Guided Studio actions" className="max-h-[25dvh] shrink-0 overflow-y-auto border-b px-3 py-2 text-xs space-y-2">
+      <StudioWorkspaceControl onChange={onGuidanceChange} />
       <p>{scene.objects.filter(object=>selected.includes(object.id)).length} selected · same scene and saved takes</p>
       <p>Place a measured proxy, select it in Plan or the Outliner, then edit it in the Inspector. Saving uses the same scene; Undo reverses the current session's editor changes.</p>
       <div className="flex flex-wrap gap-2">
