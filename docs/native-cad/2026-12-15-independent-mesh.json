@@ -1,0 +1,116 @@
+{
+  "validator": "python-stdlib-independent-mesh/v1",
+  "fixtureSha256": "dd489179bf511d155c600ca02b70eadb79c58a803d5596c076f4c67c29ade964",
+  "results": [
+    {
+      "id": "notched-panel",
+      "meshVolumeM3": 0.17800000000000002,
+      "analyticVolumeM3": 0.178,
+      "meshSurfaceAreaM2": 4.449999999999997,
+      "meshCentroidM": [
+        0.9730337078651682,
+        0.4859550561797755,
+        0.049157303370786526
+      ],
+      "boundsM": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          2,
+          1,
+          0.1
+        ]
+      ],
+      "vertices": 28,
+      "triangles": 56
+    },
+    {
+      "id": "offset-bore",
+      "meshVolumeM3": 0.0033794674263388455,
+      "analyticVolumeM3": 0.0033716814692820417,
+      "meshSurfaceAreaM2": 0.38647407435073905,
+      "meshCentroidM": [
+        -0.009180922544553272,
+        -2.837725576211318e-17,
+        0.010000000000000002
+      ],
+      "boundsM": [
+        [
+          -0.25,
+          -0.2,
+          0
+        ],
+        [
+          0.25,
+          0.2,
+          0.02
+        ]
+      ],
+      "vertices": 100,
+      "triangles": 200
+    },
+    {
+      "id": "rotated-panel",
+      "meshVolumeM3": 0.178,
+      "analyticVolumeM3": 0.178,
+      "meshSurfaceAreaM2": 4.449999999999997,
+      "meshCentroidM": [
+        0.5513846395468965,
+        0.9375083426510225,
+        0.04915730337078653
+      ],
+      "boundsM": [
+        [
+          -0.5446390350150271,
+          0,
+          0
+        ],
+        [
+          1.677341135890848,
+          1.7602145243863934,
+          0.1
+        ]
+      ],
+      "vertices": 28,
+      "triangles": 56
+    },
+    {
+      "id": "oblique-panel",
+      "meshVolumeM3": 0.13799999999999998,
+      "analyticVolumeM3": 0.138,
+      "meshSurfaceAreaM2": 3.5914213562373067,
+      "meshCentroidM": [
+        0.7780193236714978,
+        0.4504830917874399,
+        0.04891304347826087
+      ],
+      "boundsM": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          2,
+          1,
+          0.1
+        ]
+      ],
+      "vertices": 24,
+      "triangles": 48
+    }
+  ],
+  "rejectedControls": [
+    "wrong-units",
+    "inverted-face",
+    "missing-face",
+    "scale-1000",
+    "wrong-radius",
+    "rotated-wrong-angle"
+  ],
+  "receiverAcceptance": false,
+  "fabricationCertification": false
+}
