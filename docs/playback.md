@@ -98,3 +98,61 @@ Checkpoints cover transition frames 0–48:
 The committed trace for take A is `tests/fixtures/playback/q1-trace-a.json`. Its canonical digest is `sha256:36c27e87…0230`; take B's is `sha256:d3ebd695…97c1`.
 
 This is engine fixture evidence, not a receiver pass. It carries no take digest until #374 lands.
+
+
+## Explicit 48 kHz v2 compatibility port (#380)
+
+Historical `playback-score` v1 uses705,600,000 ticks/second. It is unchanged;
+no stored scene, take, review anchor, default reader or UI is silently relabelled.
+The current work order requires48,000 ticks/second. `score48.ts` therefore adds
+an explicit version2 with `ticksPerSecond:48000`, its own schema, empty score,
+integer clock, replay record/evaluator and compatibility adapters. Existing v1
+readers continue refusing version2, so publishing/enabling it requires the C1
+manifest/registry integration rather than accidental ingestion by old clients.
+
+`legacyToScore48` refuses any unrepresentable tick (not divisible by14700).
+`score48ToLegacy` scales every duration, loop, time/manual/zone-entry trigger
+and envelope-point offset exactly, validating against the existing v1 schema.
+Neither conversion mutates the source. Track/cue/stop IDs and trigger/curve
+semantics are preserved. The existing pure evaluator remains the internal
+engine behind a checked unit boundary; callers never mix raw tick units.
+
+`frameToTick48` uses absolute BigInt rational boundaries. `FrameClock48` keeps
+the absolute frame index across batches. At30000/1001fps individual nearest
+frame spans are1602,1601,1602,1601,1602 ticks; the five-frame total is exactly8008.
+Rounding each frame to1602 would drift and is not used. At24fps frames24/48
+are48000/96000 ticks. Unsupported timing/range is refused, never clamped.
+
+`evaluateScore48` consumes ordered input IDs/sequence/wall ticks and a frozen
+target-manifest port. Inputs on a boundary apply before the next half-open
+advance's time cues, preserving v1 semantics. Duplicate delivery IDs with equal
+content apply once; conflicting reuse refuses. Seeking reconstructs continuous
+state but emits no skipped one-shot occurrence. Loop occurrences retain
+unique `[pass,cueId,occurrenceIndex]` identities in the historical event log;
+current chased state remains separate. Absolute display boundaries preserve
+remainder at90Hz, which does not divide48000, instead of accumulating533-tick
+rounded deltas. Pause and manual hold consume wall time without project time.
+
+Versioned `scenographist.replay/2` pins the actual canonical score digest,
+take identity/digest, asset-digest map, seed and copied ordered inputs. Replay
+refuses changed values. Records/manifest/options are snapshotted before async
+hashing. The manifest is still the existing **port/double**, not C1 admission.
+Per replay:up to10,000 inputs/1million display frames/10,000 conservative loop
+passes and100,000 conservative event budget; excessive micro-loops refuse
+before expanding an unbounded event history.
+
+Reproduce the observed fixture:
+
+```sh
+node --import tsx script/score48-fixture.ts > /tmp/score48-receipt.json
+npm run test:worker -- worker/test/playback-score48.test.ts worker/test/playback-score.test.ts worker/test/playback-engine.test.ts worker/test/playback-replay.test.ts
+```
+
+`docs/playback/2026-12-15-score48.json` records equal60-second replay events,
+occurrences and samples at30/90 displayHz with a recorded five-second pause.
+It separately measures an actual host monotonic-clock pause:5006.51ms,459
+observations, project tick48000 before/after. This is Node host-wall-time
+proof, not browser UI, physical listening or headset evidence. The committed
+fixture is synthetic and its frozen value is unchanged. A real native frozen
+manifest, digest-pinned score references and v2 authoring/review UI still need
+integration; this port does not assert those acceptance criteria complete.
