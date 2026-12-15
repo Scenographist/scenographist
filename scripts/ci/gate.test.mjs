@@ -150,6 +150,10 @@ test('ci.yml: routed jobs run only on the full route; always jobs are not routed
 test('ci.yml: every job is bounded', () => {
   for (const [id, job] of Object.entries(jobs())) {
     assert.match(job.timeout ?? '', /^\d+$/, `${id} has no timeout-minutes`);
-    assert.ok(Number(job.timeout) <= 35, `${id} timeout ${job.timeout}`);
+    // #478's original40-minute packet cases require a separate bounded lane.
+    // Every existing job keeps its35-minute ceiling; only this named lane50.
+    const ceiling=id==='device-software'?50:35;
+    assert.ok(Number(job.timeout) <= ceiling, `${id} timeout ${job.timeout}`);
+    if(id==='device-software')assert.equal(Number(job.timeout),50);
   }
 });

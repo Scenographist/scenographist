@@ -4,6 +4,8 @@ if (!Number.isInteger(port) || port < 1024 || port > 65534) throw new Error('SCE
 
 export default defineConfig({
   testDir: './tests/e2e',
+  // #478: the packet's40-minute cases have a separate50-minute CI lane.
+  testIgnore: ['**/device-packet.spec.ts'],
   workers: 1,
   reporter: [['list'], ['json', { outputFile: 'test-results/results.json' }]],
   timeout: 60_000,

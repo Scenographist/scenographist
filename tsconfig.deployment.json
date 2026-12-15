@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["scripts/deployment/**/*.ts", "scripts/drills/**/*.ts"],
+  "include": ["scripts/deployment/**/*.ts", "scripts/drills/**/*.ts", "scripts/device/release-gate*.ts"],
   "exclude": ["node_modules", "dist"],
   "compilerOptions": {
     "incremental": false,

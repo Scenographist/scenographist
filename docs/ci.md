@@ -439,3 +439,50 @@ with 109 other tests in the shard passing. `ci-gate` reported it as a failure.
 
 The prose route is shown on a draft pull request stacked on this branch, whose
 only change is a docs Markdown file.
+
+
+## Device packet software lane (#478)
+
+The default Playwright config excludes only `device-packet.spec.ts`; the
+separate `playwright.device.config.ts` includes exactly that packet. The
+inventory-only config ignores neither lane. `npm run check:device:lanes`
+reuses the existing discovery/partition validator to prove every case belongs
+to exactly one lane with unchanged listed settings. At the current main this
+is341 total=335 regular+6 packet, zero omissions/duplicates/settings changes.
+The regular shard/reconciliation machinery remains unchanged.
+
+`npm run test:device:software -- --trace off` enables the original packet
+explicitly. CI runs it as `device-software` with a50-minute job bound because
+its original cases allow40minutes. All existing job ceilings remain35minutes.
+All original case timeouts, warning/error assertions and cold/warm repeat
+counts remain. CI rejects environment filtering/repeat overrides. Its single-slot
+plan is reconciled by the existing strict diagnostics: empty/all-skipped,
+partial, duplicate, interrupted and missing reports cannot be green.
+`ci-gate` explicitly requires this job on full runs and fails if it is missing,
+failed or cancelled. Prose-only intentional skip rules remain unchanged.
+
+The packet is **software/emulation validation**, not physical-device or
+listening evidence. No raw packet/fixture file is uploaded: local files can
+contain disposable fixture credentials. The ordinary public shard summaries
+retain their existing safe allow-list. Owner retains branch-rule settings and
+release decisions.
+
+Activating the full packet exposed a sample-quality failure on the1million-
+triangle emulated-phone case: five seconds yielded16–19 frames, and the existing
+validator correctly warned that p95 was the slowest frame. The warning/assertion
+is preserved. Software requests24 actual frames with a60-second upper sampling
+bound; dragging continues until sampling ends, and actual elapsed milliseconds
+are recorded. The original repeat counts/per-test timeouts are unchanged and an
+additional24-frame assertion is made. Default physical fixed-window collection
+is unchanged. Exhausting the bound never invents samples or suppresses warnings.
+
+`npm run check:device:release -- /private/path/claim.json` is a separate
+fail-closed component evidence preflight. It consumes the existing final device
+validator and Q1 sound receiver policy, requiring the matching real build/device
+or physical A/V record plus a matching listening observation. Missing, stale,
+incomplete, emulated and known software/fixture records refuse. Output is fixed
+reason codes only, never private notes, device IDs, paths, links or credentials.
+Even an eligible record says `releaseAuthorized:false` and
+`listeningPassInferred:false`: authenticity, listening judgment and release are
+owner decisions. A software-packet success cannot substitute for that record.
+No actual physical-record success was observed in this session.

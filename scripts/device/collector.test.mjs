@@ -22,6 +22,15 @@ function loadCollector() {
 }
 const internals = loadCollector();
 const { q, round } = internals;
+test('bounded software sampling retains the fixed minimum window and gathers sufficient actual frames',()=>{
+  const bound=internals.orbitBounds(5,24,60);
+  assert.equal(internals.moreOrbitSamples(bound,4999,100),true);
+  assert.equal(internals.moreOrbitSamples(bound,5000,19),true);
+  assert.equal(internals.moreOrbitSamples(bound,9000,24),false);
+  assert.equal(internals.moreOrbitSamples(bound,60000,19),false,'upper bound does not fabricate extra samples');
+  const original=internals.orbitBounds(10);assert.equal(internals.moreOrbitSamples(original,10000,5),false,'default physical fixed-window protocol unchanged');
+  for(const args of [[5,24,4],[5,-1,60],[5,24,121],[Infinity,24,60]])assert.throws(()=>internals.orbitBounds(...args));
+});
 // Objects from the collector's context have that context's prototypes: compare them as plain JSON.
 const resourceTiming = (...a) => JSON.parse(JSON.stringify(internals.resourceTiming(...a)));
 const origin = 'http://127.0.0.1:4190';

@@ -94,3 +94,29 @@ Add a dated file under `docs/devices/YYYY-MM-DD-<device>.md`, with its validated
 - the measurement table.
 
 Defects become their own issues and are linked from the record.
+
+
+## Release evidence preflight (#478)
+
+Software checks now have their own command and CI budget, described in
+[CI device lane](ci.md#device-packet-software-lane-478). They never produce a
+physical record. The original80 device/design obligations remain pending
+until a named operator records them on actual equipment.
+
+The private input to `check:device:release` uses
+`schema:"scenographist.device-release-claim/v1"`. For `kind:"device"`, supply
+full tested `commit`, `releasedAt`, `deviceClass` and the complete existing
+`scenographist.device-evidence/1` in `record`. For `kind:"av"`, supply the
+existing Q1 `expectation` (release/revision/time/take/sound identities), actual
+sound receiver `record` with its physical device, and the existing separate
+`listener-observation` in `listening`. Preserve the original take/digest and
+pinned receiver evidence link. Known losses and mismatches retain Q1's policy;
+a human observation is never converted into a listening pass.
+
+The command accepts one local JSON file up to1MiB. There is no permissive/draft
+flag or missing-record fallback, and no external lookup/upload. A successful
+structural preflight means eligible for owner review, not released or certified.
+No genuine device/listening record was supplied or fabricated here; the tests
+prove missing/automated/relabeled/stale records refuse. Retain physical records
+privately and publish only the agreed sanitized result. Phone/tablet/headset,
+OS permission UI, spoken AT and listening remain unobserved in this session.
