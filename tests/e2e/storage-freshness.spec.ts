@@ -1,0 +1,21 @@
+import {expect,test} from '@playwright/test';
+import {fixtureOwner} from './fixture-auth';
+test('actual project Files persist and Settings refresh warns on stale data then recovers at390px',async({page,context})=>{
+ await page.setViewportSize({width:390,height:844});await fixtureOwner(context,'b1-storage-freshness');
+ const project=await (await context.request.post('/api/projects',{data:{title:'Synthetic storage',category:'stage-design',chatType:'concept'}})).json();
+ const upload=(name:string,text:string)=>context.request.post(`/api/projects/${project.id}/files`,{data:Buffer.from(text),headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(name)}});
+ const first=await upload('first.txt','Synthetic storage readback');expect(first.status()).toBe(201);
+ const file=await first.json();
+ expect(await (await context.request.get(file.url)).text()).toBe('Synthetic storage readback');
+ await page.goto(`/files?project=${project.id}`);await expect(page.getByText('first.txt',{exact:true})).toBeVisible();await page.reload();await expect(page.getByText('first.txt',{exact:true})).toBeVisible();
+ await page.goto('/settings');await page.getByTestId('tab-data').click();
+ const card=page.getByTestId('settings-storage');await expect(card.getByTestId('settings-storage-reading')).toContainText('1 file');
+ await expect(card.getByTestId('settings-storage-freshness')).toContainText('cached at');
+ let fail=true;await page.route(`**/api/projects/${project.id}/files`,async route=>{if(fail)await route.fulfill({status:503,json:{error:'Synthetic temporary refusal'}});else await route.continue();});
+ await card.getByRole('button',{name:'Refresh storage'}).focus();await page.keyboard.press('Enter');
+ await expect(card.getByRole('alert')).toContainText('may be out of date');await expect(card.getByTestId('settings-storage-reading')).toContainText('1 file');
+ expect((await upload('second.txt','A second synthetic file')).status()).toBe(201);
+ fail=false;await card.getByRole('button',{name:'Refresh storage'}).click();await expect(card.getByTestId('settings-storage-reading')).toContainText('2 files');await expect(card.getByRole('alert')).toHaveCount(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+ const {default:AxeBuilder}=await import('@axe-core/playwright');const result=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();expect(result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
+});
