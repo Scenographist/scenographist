@@ -690,7 +690,7 @@ export default function Studio() {
     </div>
   );
   return (
-    <div className="flex flex-col flex-1 min-h-0 font-mono">
+    <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode ? 'overflow-y-auto' : ''}`}>
       {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
         onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
@@ -740,7 +740,10 @@ export default function Studio() {
         )}
       </div>
       {!fieldMode && <StudioGuide enabled={guided} onGuidanceChange={changeGuidance} scene={scene} selected={selected} onPlace={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onRehearse={openRehearsal} onExport={openExport} />}
-      <div className="flex-1 min-h-0">
+      {/* Wrapped mobile chrome must not collapse the workspace to zero and let
+          the dock cover drawing controls. Full Studio scrolls at short sizes;
+          opt-in Field mode retains its separate viewport-first layout. */}
+      <div className={`flex-1 ${mobile ? 'min-h-80 shrink-0' : 'min-h-0'}`}>
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">
             <div className="flex border-b p-1">

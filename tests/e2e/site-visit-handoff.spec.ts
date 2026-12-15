@@ -821,11 +821,14 @@ test('D10 step 1: the photo project, an explicit change, a stale memory, reload 
   expect(bodies[2]).not.toHaveProperty('projectId');
 });
 
-// 46–47: the whole chain at the #158 phone and tablet sizes.
-for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112]] as const) {
-  test(`site-visit chain at ${width}x${height}: photo, markup, save, task`, async ({ page, context }) => {
+// One project throughout, including a genuinely frozen take; D10 still carries
+// only projectId, not unapproved photo/markup/take attachment fields.
+for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112], [844, 390]] as const) {
+  test(`site-visit chain at ${width}x${height}: photo, markup, save, task, pinned review`, async ({ page, context, browser, baseURL }) => {
     await page.setViewportSize({ width, height });
-    await fixtureOwner(context, width < 700 ? 'svh-chain-phone' : 'svh-chain-tablet');
+    // Each longer authoring/review chain keeps its own normal API budget.
+    // Registration still uses the shared pacing helper; no limiter is bypassed.
+    await fixtureOwner(context, `svh-chain-${width}`);
     const title = unique(`Chain ${width}`);
     const x = await project(context.request, title);
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -864,5 +867,75 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112]]
     expect(task.projectId).toBe(x);
     await expect(page.getByTestId(`task-project-${task.id}`)).toHaveText(`Project: ${title}`);
     expect(await noOverflow()).toBe(true);
+
+    // Create a free scene in the same explicitly chosen project. The photograph
+    // and flattened markup stay project files, not fabricated scene provenance.
+    await page.getByTestId('button-new-scene-header').click();
+    const newScene = page.getByRole('dialog', { name: 'New scene', exact: true });
+    await newScene.getByRole('combobox', { name: 'Project', exact: true }).selectOption(x);
+    await newScene.getByRole('button', { name: 'Create empty scene', exact: true }).click();
+    await expect(page).toHaveURL(/\/studio\//);
+    const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
+    await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();
+    await page.getByRole('button', { name: 'Place volume', exact: true }).click();
+    const scene = async () => {
+      const r = await context.request.get(`/api/scenes/${sceneId}`);
+      expect(r.status()).toBe(200);
+      return await r.json() as { id: string; projectId: string; revision: number; objects: { id: string; name: string }[] };
+    };
+    await expect.poll(async () => (await scene()).objects.length).toBe(1);
+    expect((await scene()).projectId).toBe(x);
+    // Use shortcuts at every size; a small landscape need not expose a desktop
+    // toolbar control to support its keyboard equivalent.
+    await page.locator('body').press('t');
+    const takes = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: /Save take/ }) });
+    await takes.getByRole('button', { name: /Save take/ }).click();
+    await expect.poll(async () => (await (await context.request.get(`/api/scenes/${sceneId}/takes`)).json()).takes.length).toBe(2);
+    const stored = (await (await context.request.get(`/api/scenes/${sceneId}/takes`)).json()).takes as { id: string; current: boolean }[];
+    const takeId = stored.find(t => t.current)!.id;
+    const saved = await (await context.request.get(`/api/takes/${takeId}`)).json();
+    expect(saved.snapshot.projectId).toBe(x);
+    expect(saved.snapshot.objects).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await expect(takes).toHaveCount(0);
+    await page.locator('body').press('ControlOrMeta+Shift+s');
+    const share = page.getByRole('dialog', { name: 'Share for review', exact: true });
+    await share.getByTestId('share-create').click();
+    const reviewUrl = new URL(await share.getByLabel('Created review link').inputValue());
+    await page.keyboard.press('Escape');
+
+    // A later edit is real and acknowledged. The public page must still load
+    // the saved identity/revision and object values, including after reload.
+    await page.locator('body').press('i');
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill(`Later field edit ${width}`);
+    await name.press('Tab');
+    await expect.poll(async () => (await scene()).objects[0].name).toBe(`Later field edit ${width}`);
+    expect((await scene()).revision).toBeGreaterThan(saved.sceneRevision);
+    const reviewer = await browser.newContext({ baseURL, viewport: { width, height }, reducedMotion: 'reduce' });
+    try {
+      const review = await reviewer.newPage();
+      await review.goto(reviewUrl.pathname);
+      await expect(review.getByText('pinned', { exact: false }).first()).toBeVisible();
+      await expect(review.getByLabel('Scene viewport')).toBeVisible();
+      const snapshot = await reviewer.request.get(`/api${reviewUrl.pathname}`);
+      expect(snapshot.status()).toBe(200);
+      expect(await snapshot.json()).toMatchObject({ link: { takeId }, scene: saved.snapshot });
+      await review.reload();
+      await expect(review.getByLabel('Scene viewport')).toBeVisible();
+      expect(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const { default: AxeBuilder } = await import('@axe-core/playwright');
+      const axe = await new AxeBuilder({ page: review }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+      expect(axe.violations.map(v => v.id)).toEqual([]);
+    } finally { await reviewer.close(); }
+    const reopenedTasks = await context.request.get('/api/tasks');
+    expect(reopenedTasks.status(), 'task reopening must receive an actual successful owner response').toBe(200);
+    expect((await reopenedTasks.json() as { id: string }[]).map(t => t.id)).toContain(task.id);
+    await page.goto('/tasks');
+    await expect(page.getByTestId(`task-project-${task.id}`)).toHaveText(`Project: ${title}`);
+    const retained = await files(context.request, x);
+    expect(retained).toHaveLength(2);
+    expect(retained.map(f => f.id)).toContain(id);
+    expect((await context.request.get(`/api/projects/${x}`)).status()).toBe(200);
   });
 }
