@@ -21,8 +21,9 @@ export function WorkspaceHelp(){
   const [open,setOpen]=useState(false);
   const show=useCallback(()=>setOpen(true),[]);
   useShortcut({id:'workspace-tool-help',key:'',label:'Help: workspace tools and free three-room sample',run:show});
+  // Commands already exposes Help. A duplicate header button widens the
+  // mobile layout at enlarged text and breaks touch coordinates on rotation.
   return <>
-    <Button size="sm" variant="outline" onClick={show}>Help</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>From a brief to a first editable scene</DialogTitle>

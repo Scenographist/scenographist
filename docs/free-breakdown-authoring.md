@@ -111,3 +111,10 @@ price criterion and dry-run label: replacement pricing is recorded as blocked
 and unrecognised (#6), so its would-be cohort outcome is not a pass. This is not
 human evidence. The study can redo a successfully undone placed object to
 continue later tasks on the same ID when #523 is composed.
+
+Help opens through the existing Commands entry, without an extra button in the
+fixed application header. The added header button caused the original enlarged
+text Field rotation/touch test to fail: clean main passed, the earlier B1 head
+failed all three local repetitions, and removing only that button restored all
+three unchanged checks (40.2 s). All three free-authoring/Commands cases also
+pass (34.4 s). No Field source, assertion, timeout or tolerance was changed.
