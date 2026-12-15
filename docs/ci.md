@@ -448,7 +448,7 @@ separate `playwright.device.config.ts` includes exactly that packet. The
 inventory-only config ignores neither lane. `npm run check:device:lanes`
 reuses the existing discovery/partition validator to prove every case belongs
 to exactly one lane with unchanged listed settings. At the current main this
-is339 total=333 regular+6 packet, zero omissions/duplicates/settings changes.
+is341 total=335 regular+6 packet, zero omissions/duplicates/settings changes.
 The regular shard/reconciliation machinery remains unchanged.
 
 `npm run test:device:software -- --trace off` enables the original packet
