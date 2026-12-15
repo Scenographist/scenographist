@@ -1,0 +1,179 @@
+{
+  "schema": "scenographist.score48-receipt/v1",
+  "host": {
+    "runtime": "v22.23.4",
+    "platform": "darwin-arm64"
+  },
+  "fixture": {
+    "id": "synthetic-clock-take",
+    "score": {
+      "version": 2,
+      "ticksPerSecond": 48000,
+      "frameRate": {
+        "num": 24,
+        "den": 1
+      },
+      "durationTicks": 2880000,
+      "loop": null,
+      "tracks": [],
+      "cues": [
+        {
+          "id": "start",
+          "order": 0,
+          "trigger": {
+            "type": "time",
+            "at": 0
+          },
+          "changes": []
+        },
+        {
+          "id": "one-shot",
+          "order": 0,
+          "trigger": {
+            "type": "time",
+            "at": 240000
+          },
+          "changes": []
+        }
+      ]
+    },
+    "landmarksM": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        3
+      ]
+    ]
+  },
+  "record": {
+    "format": "scenographist.replay/2",
+    "scoreVersion": 2,
+    "ticksPerSecond": 48000,
+    "scoreDigest": "sha256:1d8439ff43de983bb60f119bf3cc9956ebd205f2bf58f6fc3509f8d815b058c1",
+    "takeId": "synthetic-clock-take",
+    "takeDigest": "sha256:4141aba03b8d5b1d864a96fd9d5caa9288afd0c203b0f6ad0e7484643122a92b",
+    "assetDigests": {},
+    "seed": "fixture-seed-17",
+    "inputs": [
+      {
+        "id": "play",
+        "seq": 1,
+        "wallTick": 0,
+        "input": {
+          "kind": "play"
+        }
+      },
+      {
+        "id": "pause",
+        "seq": 2,
+        "wallTick": 96000,
+        "input": {
+          "kind": "pause"
+        }
+      },
+      {
+        "id": "resume",
+        "seq": 3,
+        "wallTick": 336000,
+        "input": {
+          "kind": "play"
+        }
+      }
+    ]
+  },
+  "frameProof": {
+    "rate": {
+      "num": 30000,
+      "den": 1001
+    },
+    "frames": 5,
+    "ticks": 8008,
+    "expectedTicks": 8008
+  },
+  "replay": {
+    "displayHz": [
+      30,
+      90
+    ],
+    "logicalWallTicks": 3120000,
+    "events": [
+      {
+        "type": "cue",
+        "cueId": "start",
+        "tick": 0,
+        "pass": 0
+      },
+      {
+        "type": "cue",
+        "cueId": "one-shot",
+        "tick": 240000,
+        "pass": 0
+      },
+      {
+        "type": "end",
+        "tick": 2880000,
+        "pass": 0
+      }
+    ],
+    "occurrences": [
+      {
+        "type": "cue",
+        "cueId": "start",
+        "tick": 0,
+        "pass": 0,
+        "occurrenceId": "[0,\"start\",0]"
+      },
+      {
+        "type": "cue",
+        "cueId": "one-shot",
+        "tick": 240000,
+        "pass": 0,
+        "occurrenceId": "[0,\"one-shot\",1]"
+      }
+    ],
+    "finalTick": 2880000,
+    "samples": [
+      [
+        "0@48000",
+        []
+      ],
+      [
+        "0@96000",
+        []
+      ],
+      [
+        "0@240000",
+        []
+      ],
+      [
+        "0@1440000",
+        []
+      ]
+    ],
+    "equal": true
+  },
+  "actualWallPause": {
+    "wallDurationMs": 5006.510499999999,
+    "projectTickBefore": 48000,
+    "projectTickAfter": 48000,
+    "observations": 459,
+    "browser": false
+  },
+  "frozenUnchanged": true,
+  "manifestSource": "double",
+  "providerCalls": 0,
+  "limitations": [
+    "Synthetic local take/manifest port; not #374 publication/admission.",
+    "No production UI clock migration or physical-device/listening/XR result."
+  ]
+}
