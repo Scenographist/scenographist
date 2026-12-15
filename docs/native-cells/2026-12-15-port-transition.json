@@ -1,0 +1,190 @@
+{
+  "contract": "scenographist.native-cell-port-fixture/v1",
+  "assets": [
+    {
+      "sha256": "1d206b2c9144a41997785989a4e6cf9af18c9ea198fd64ebad12c68a387d72f5",
+      "byteLength": 10240
+    },
+    {
+      "sha256": "b57ba3fdc59f4eaae504d17a936f8aba1b64f31fed47d5cf8c7874dae005e02f",
+      "byteLength": 20480
+    },
+    {
+      "sha256": "cfd21104bcea4c635b4dc6e7106cfe7cacffaacbe0a1c134563b5c6ca79be17b",
+      "byteLength": 30720
+    }
+  ],
+  "before": {
+    "worldId": "world",
+    "worldRevision": 1,
+    "objects": [
+      {
+        "id": "shared-object",
+        "name": "Spanning object",
+        "bounds": {
+          "min": [
+            9,
+            0,
+            0
+          ],
+          "max": [
+            11,
+            10,
+            10
+          ]
+        }
+      },
+      {
+        "id": "object-a",
+        "name": "A",
+        "bounds": {
+          "min": [
+            1,
+            0,
+            0
+          ],
+          "max": [
+            2,
+            10,
+            10
+          ]
+        }
+      },
+      {
+        "id": "object-b",
+        "name": "B",
+        "bounds": {
+          "min": [
+            12,
+            0,
+            0
+          ],
+          "max": [
+            13,
+            10,
+            10
+          ]
+        }
+      }
+    ],
+    "assets": [
+      {
+        "sha256": "1d206b2c9144a41997785989a4e6cf9af18c9ea198fd64ebad12c68a387d72f5",
+        "state": "ready",
+        "references": 1,
+        "error": null
+      },
+      {
+        "sha256": "b57ba3fdc59f4eaae504d17a936f8aba1b64f31fed47d5cf8c7874dae005e02f",
+        "state": "ready",
+        "references": 1,
+        "error": null
+      }
+    ],
+    "deliveredPayloadBytes": 30720,
+    "reservedPayloadBytes": 30720,
+    "peakReservedPayloadBytes": 30720,
+    "activeRequests": 0,
+    "peakActiveRequests": 2,
+    "cleanupFailures": 0,
+    "disposed": false
+  },
+  "after": {
+    "worldId": "world",
+    "worldRevision": 1,
+    "objects": [
+      {
+        "id": "shared-object",
+        "name": "Spanning object",
+        "bounds": {
+          "min": [
+            9,
+            0,
+            0
+          ],
+          "max": [
+            11,
+            10,
+            10
+          ]
+        }
+      },
+      {
+        "id": "object-a",
+        "name": "A",
+        "bounds": {
+          "min": [
+            1,
+            0,
+            0
+          ],
+          "max": [
+            2,
+            10,
+            10
+          ]
+        }
+      },
+      {
+        "id": "object-b",
+        "name": "B",
+        "bounds": {
+          "min": [
+            12,
+            0,
+            0
+          ],
+          "max": [
+            13,
+            10,
+            10
+          ]
+        }
+      }
+    ],
+    "assets": [
+      {
+        "sha256": "1d206b2c9144a41997785989a4e6cf9af18c9ea198fd64ebad12c68a387d72f5",
+        "state": "ready",
+        "references": 1,
+        "error": null
+      },
+      {
+        "sha256": "cfd21104bcea4c635b4dc6e7106cfe7cacffaacbe0a1c134563b5c6ca79be17b",
+        "state": "ready",
+        "references": 1,
+        "error": null
+      }
+    ],
+    "deliveredPayloadBytes": 61440,
+    "reservedPayloadBytes": 40960,
+    "peakReservedPayloadBytes": 40960,
+    "activeRequests": 0,
+    "peakActiveRequests": 2,
+    "cleanupFailures": 0,
+    "disposed": false
+  },
+  "readCount": 3,
+  "disposalCounts": [
+    {
+      "sha256": "b57ba3fdc59f4eaae504d17a936f8aba1b64f31fed47d5cf8c7874dae005e02f",
+      "count": 1
+    },
+    {
+      "sha256": "1d206b2c9144a41997785989a4e6cf9af18c9ea198fd64ebad12c68a387d72f5",
+      "count": 1
+    },
+    {
+      "sha256": "cfd21104bcea4c635b4dc6e7106cfe7cacffaacbe0a1c134563b5c6ca79be17b",
+      "count": 1
+    }
+  ],
+  "transport": "synthetic authorized-read port",
+  "decoder": "Three GLTFLoader",
+  "decodedTriangles": 36,
+  "validatedGlbs": 3,
+  "wireBytesMeasured": false,
+  "gpuMemoryMeasured": false,
+  "viewportIntegration": false,
+  "hardwareAcceptance": false
+}
