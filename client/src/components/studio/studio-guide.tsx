@@ -23,7 +23,7 @@ export function StudioGuide({scene,selected,onPlace,onWalk,onExport}:{scene:Scen
       <span>Workspace</span>
       <Button size="sm" variant={guided?'secondary':'ghost'} aria-pressed={guided} onClick={()=>setGuided(true)}>Guided</Button>
       <Button size="sm" variant={!guided?'secondary':'ghost'} aria-pressed={!guided} onClick={()=>setGuided(false)}>Professional</Button>
-      {guided && <span>{selected.length} selected · same scene and saved takes</span>}
+      {guided && <span>{scene.objects.filter(object=>selected.includes(object.id)).length} selected · same scene and saved takes</span>}
     </div>
     {guided && <div role="region" aria-label="Guided Studio actions" className="space-y-2">
       <p>Place a measured proxy, select it in Plan or the Outliner, then edit it in the Inspector. Saving uses the same scene; Undo reverses the current session's editor changes.</p>
