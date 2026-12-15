@@ -19,6 +19,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildRelease } from "./release-build";
+import { RELEASE_CONTRACT } from "../../shared/release";
 
 export const BUILD_CONTRACT = "scenographist.build/v1";
 export const BUILD_FILE = "build.json";
@@ -109,6 +111,7 @@ export function sealBuild(outDir: string, requestedId = process.env.SCENOGRAPHIS
   if (!/<\/head>/i.test(html)) throw new Error("The shell has no head element for the build id.");
   writeFileSync(shellPath, html.replace(/<\/head>/i, `<meta name="${BUILD_META}" content="${buildId}"></head>`));
   writeFileSync(join(outDir, BUILD_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(outDir, "release.json"), `${JSON.stringify({contract:RELEASE_CONTRACT,release:{...buildRelease("frontend"),artifactId:buildId}},null,2)}\n`);
   return manifest;
 }
 

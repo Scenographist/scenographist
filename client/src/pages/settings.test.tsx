@@ -173,7 +173,8 @@ describe("storage usage", () => {
     const card = await storage();
     fireEvent.click(await within(card).findByRole("button", { name: "Try again" }));
     await waitFor(() => expect(within(card).getByTestId("settings-storage-reading").textContent).toBe("Gala stage: 1 file · 2.0 KB"));
-    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, "12", null]) expect(measuredBytes([file(1, 10), file(2, bad)])).toBeNull();
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, "12", null, 1.5, Number.MAX_SAFE_INTEGER + 1]) expect(measuredBytes([file(1, 10), file(2, bad)])).toBeNull();
+    expect(measuredBytes([file(1, Number.MAX_SAFE_INTEGER), file(2, 1)])).toBeNull();
     expect(measuredBytes([])).toBe(0);
   });
 
@@ -225,4 +226,18 @@ describe("storage usage", () => {
     expect(card.textContent).toContain("Checking your projects");
     expect(document.body.textContent).not.toMatch(/296\.55|1\.07 GB|Guest User/);
   });
+});
+
+it('labels cached storage, warns after failed refresh and recovers the actual scoped reading',async()=>{
+  let fail=false,bytes=1024;
+  serve(userA,path=>path==='/api/projects'?Response.json([project('proj-a','Gala stage')]):path==='/api/projects/proj-a/files'?(fail?Response.json({error:'unavailable'},{status:503}):Response.json([file(1,bytes)])):undefined);
+  open();await dataTab();const card=await storage();
+  await within(card).findByTestId('settings-storage-reading');
+  expect(within(card).getByTestId('settings-storage-freshness').textContent).toContain('cached at');
+  fail=true;fireEvent.click(within(card).getByRole('button',{name:'Refresh storage'}));
+  await within(card).findByRole('alert');expect(within(card).getByTestId('settings-storage-reading').textContent).toContain('1.0 KB');
+  expect(card.textContent).toContain('may be out of date');
+  fail=false;bytes=2048;fireEvent.click(within(card).getByRole('button',{name:'Refresh storage'}));
+  await waitFor(()=>expect(within(card).getByTestId('settings-storage-reading').textContent).toContain('2.0 KB'));
+  expect(within(card).queryByRole('alert')).toBeNull();
 });

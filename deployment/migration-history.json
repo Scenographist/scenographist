@@ -110,6 +110,10 @@
       "sha256": "d602a2a6e355ee9912932e378b2ad7bdcbf117113696fa804fc813f80eff68c1"
     },
     {
+      "name": "0027_scene_creations.sql",
+      "sha256": "5052a3dcaf43676a0e6a89a1088806bd6a47294b30e847edb4e1e26f3444491d"
+    },
+    {
       "name": "0028_manual_breakdown_replay.sql",
       "sha256": "9aa1d5fb6bad000bae6a8b5c55069d7facb371198a2f2e35ef303daa422b4a97"
     }

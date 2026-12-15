@@ -18,6 +18,8 @@ import {
 import { sceneRequest, writeScene } from "../services/scene";
 import { ApiError } from "../lib/errors";
 import { createTake } from "../services/takes";
+import { sceneCreationSchema } from "../../shared/scene-creation";
+import { createFreeScene } from "../services/scene-creation";
 
 export const createSceneSchema = z
   .object({
@@ -77,6 +79,10 @@ export async function createScene(
   return scene;
 }
 const scenes = new Hono<AppEnv>();
+scenes.post("/api/scenes/create", async c => {
+  const input = await parseBody(await c.req.json().catch(() => null), sceneCreationSchema);
+  return c.json(await createFreeScene(c.env, c.get("userId"), input), 201);
+});
 scenes.get("/api/projects/:id/scenes", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
   const { results } = await c.env.DB.prepare(

@@ -45,6 +45,7 @@ import hostFileRoutes from "./routes/hostFiles";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
+import { apiRelease } from "./lib/release";
 
 /**
  * jobServices: retry and estimate for the render queue.
@@ -112,6 +113,7 @@ export function createApp(
     exemptFromDefaultLimit(c.req.path) ? next() : defaultLimit(c, next),
   );
 
+  app.get("/api/release", c => { c.header("Cache-Control","no-store"); return c.json(apiRelease(c.env)); });
   app.get("/api/health", (c) =>
     c.json({
       status: "ok",
