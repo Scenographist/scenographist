@@ -183,15 +183,50 @@ def check_walk(walk):
     }
 
 
+def check_lods(packages, project, readback, plan):
+    base = "lod/godot4/engine"
+    manifest = json.loads((Path(packages) / base / "manifest.json").read_text())
+    need(manifest["scene"]["revision"] == 11, "LOD: wrong frozen revision")
+    instances = {n["extras"]["id"]: n for n in readback["files"][f"res://{base}/scene.glb"]["nodes"]
+                 if n["class"] == "MeshInstance3D"}
+    source = {n["extras"]["id"]: n for n in glb_nodes(Path(packages) / base / "scene.glb").values()}
+    need(set(instances) == {"instance-a", "instance-b"}, "LOD: missing or extra instance")
+    digests = {f["path"]: f["sha256"] for f in plan["files"] if f["case"] == "lod" and f["target"] == "godot4"}
+    rows = []
+    for obj in manifest["objects"]:
+        instance = obj["id"]
+        path = f"engine/lods/{instance}_lod1.glb"
+        need(obj["lods"] == [path], f"LOD: {instance} missing manifest binding")
+        need(obj["fidelity"] == "visual_only", f"LOD: {instance} promoted from visual only")
+        imported = instances[instance]
+        origin = place(source[instance], (0, 0, 0))
+        vector = [p - o for p, o in zip(place(source[instance], (1, 0, 0)), origin)]
+        for key, expected in (("position", origin), ("basisX", vector)):
+            got = imported.get(key, [])
+            need(len(got) == 3 and all(abs(a - b) < TOL for a, b in zip(expected, got)), f"LOD: {instance} wrong {key}")
+        src = digests.get(path)
+        need(src and sha(Path(project) / "lod/godot4" / path) == src, f"LOD: {instance} imported bytes differ from package")
+        lod = readback["files"].get(f"res://lod/godot4/{path}")
+        need(lod and lod["loaded"] and lod["meshes"] == 1, f"LOD: {instance} separate GLB did not import")
+        meshes = [node for node in lod["nodes"] if node["class"] == "MeshInstance3D"]
+        need(len(meshes) == 1, f"LOD: {instance} separate GLB has wrong mesh count")
+        need(meshes[0].get("materialExtras", {}).get("materialId") == imported.get("materialExtras", {}).get("materialId") == "Receiver oak",
+             f"LOD: {instance} lost assigned material")
+        rows.append({"instanceId": instance, "lod": path, "sha256": src, "position": imported["position"], "basisX": imported["basisX"]})
+    need(len(rows) == 2 and len({row["sha256"] for row in rows}) == 1, "LOD: instances should share the same stored LOD bytes")
+    return {"revision": 11, "files": rows, "binding": "separate files; no automatic Godot LOD hookup tested"}
+
+
 def check(packages, project, readback, walk):
     plan = json.loads((Path(packages) / "plan.json").read_text())
     need(re.match(r"4\.7\.2-stable", readback["godot"]), f"Godot {readback['godot']}, pinned 4.7.2")
     out = {"godot": readback["godot"], "godotBinarySha256": os.environ.get("GODOT_SHA256"), "packages": {}}
-    for case in ("contract", "walk"):
+    for case in ("contract", "walk", "lod"):
         out["packages"][case] = check_package(case, packages, project, readback, plan)
         ue5 = readback["files"].get(f"res://{case}/ue5/engine/collision.glb")
         need(ue5 and ue5["bodies"] == 0, f"{case}: ue5 readback missing or has bodies")
         need(all(n["name"].startswith("UCX_") for n in ue5["nodes"]), f"{case}: ue5 node not UCX_")
+    out["lod"] = check_lods(packages, project, readback, plan)
     out["walk"] = check_walk(walk)
     return out
 
@@ -250,6 +285,14 @@ def self_test(packages, project, readback, walk):
             n["visible"] = False
             break
     bad.append(("a hidden render node", hidden, walk))
+    missing_lod = copy.deepcopy(readback)
+    missing_lod["files"].pop("res://lod/godot4/engine/lods/instance-b_lod1.glb")
+    bad.append(("a missing separate LOD import", missing_lod, walk))
+    moved_lod_instance = copy.deepcopy(readback)
+    for n in moved_lod_instance["files"]["res://lod/godot4/engine/scene.glb"]["nodes"]:
+        if n.get("extras", {}).get("id") == "instance-a":
+            n["position"][0] += 0.01
+    bad.append(("a transformed LOD instance moved 10 mm", moved_lod_instance, walk))
     for label, r, w in bad:
         try:
             check(packages, project, r, w)

@@ -30,6 +30,9 @@ func _read(path: String) -> Dictionary:
 			row["extras"] = n.get_meta("extras")
 		if n is MeshInstance3D and n.mesh != null:
 			row["visible"] = _shown(n, scene)
+			var pose := _to_scene(n, scene)
+			row["position"] = [pose.origin.x, pose.origin.y, pose.origin.z]
+			row["basisX"] = [pose.basis.x.x, pose.basis.x.y, pose.basis.x.z]
 			row["lods"] = n.mesh.surface_get_lod_count(0) if n.mesh is ArrayMesh and n.mesh.get_surface_count() > 0 and n.mesh.has_method("surface_get_lod_count") else -1
 			if not meshes.has(n.mesh):
 				meshes.append(n.mesh)
