@@ -1,0 +1,26 @@
+{
+  "schema": "sceno.intelligence.sealed-eval/v1",
+  "kind": "plan",
+  "suiteDigest": "355e48ce58a25b945781ef9d01364803d7fce0a3c227a7ac4f60b782a763fa86",
+  "startSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "model": {
+    "id": "fixture-echo",
+    "digest": "86642d2f093cabd0ec124e3c7097bbdb9d08f1c72caf55fb6cd1f7541f3dad57",
+    "generation": null
+  },
+  "runtime": {
+    "name": "fixture-runtime",
+    "version": "1"
+  },
+  "seed": 42,
+  "budgets": {
+    "maxOutputTokens": 256,
+    "maxWallMs": 30000,
+    "maxToolCalls": 4
+  },
+  "arms": [
+    "baseline",
+    "retrieval",
+    "tools"
+  ]
+}

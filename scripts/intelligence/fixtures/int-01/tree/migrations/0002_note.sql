@@ -1,0 +1,1 @@
+ALTER TABLE fixture_a ADD COLUMN note TEXT;

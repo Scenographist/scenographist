@@ -104,7 +104,7 @@ export function ConnectDirectory() {
   return (
     <section aria-labelledby="connect-heading" className="space-y-6" data-testid="connect-directory">
       <div className="space-y-1">
-        <h2 id="connect-heading" className="text-xl font-semibold">
+        <h2 id="connect-heading" tabIndex={-1} className="text-xl font-semibold focus:outline-none focus-visible:ring-1 focus-visible:ring-ring">
           Connect
         </h2>
         <p className="text-sm text-muted-foreground">

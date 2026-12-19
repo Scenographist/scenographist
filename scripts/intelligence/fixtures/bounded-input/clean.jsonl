@@ -1,0 +1,3 @@
+{"testedSha":"57be681017a4a7850fd310da660f021ecb7ab07b","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","runId":"50495681613"}
+{"id":"5f0c6e2a-3c1d-4b8e-9d7a-2f1e0c9b8a76","tokens":5,"token_count":7,"secretSanta":false,"path":"docs/secret-handling.md"}
+{"message":"Retry posts to Stop 2 · Immersive room / Exit","assertion":"expect(status).toBe('ok')","password_policy":{"minLength":12}}

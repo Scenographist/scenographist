@@ -143,71 +143,71 @@
     {
       "id": "files-filter-all",
       "issue": 154,
-      "control": "\"File type\" tablist",
-      "expected": "All, tab, selected when active (one of 4)",
+      "control": "Filters sheet, \"File type\" radio group",
+      "expected": "All, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "files-filter-images",
       "issue": 154,
-      "control": "\"File type\" tablist",
-      "expected": "Images, tab, selected when active (one of 4)",
+      "control": "Filters sheet, \"File type\" radio group",
+      "expected": "Images, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "files-filter-docs",
       "issue": 154,
-      "control": "\"File type\" tablist",
-      "expected": "Docs, tab, selected when active (one of 4)",
+      "control": "Filters sheet, \"File type\" radio group",
+      "expected": "Docs, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "files-filter-cad",
       "issue": 154,
-      "control": "\"File type\" tablist",
-      "expected": "3D & CAD, tab, selected when active (one of 4)",
+      "control": "Filters sheet, \"File type\" radio group",
+      "expected": "3D & CAD, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "apps-category-all",
       "issue": 154,
-      "control": "\"App categories\" group",
-      "expected": "All, button, pressed when active",
+      "control": "Filters sheet, \"App categories\" radio group",
+      "expected": "All, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "apps-category-images",
       "issue": 154,
-      "control": "\"App categories\" group",
-      "expected": "Images, button, pressed when active",
+      "control": "Filters sheet, \"App categories\" radio group",
+      "expected": "Images, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "apps-category-videos",
       "issue": 154,
-      "control": "\"App categories\" group",
-      "expected": "Videos, button, pressed when active",
+      "control": "Filters sheet, \"App categories\" radio group",
+      "expected": "Videos, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "apps-category-cad",
       "issue": 154,
-      "control": "\"App categories\" group",
-      "expected": "3D & CAD, button, pressed when active",
+      "control": "Filters sheet, \"App categories\" radio group",
+      "expected": "3D & CAD, radio button, checked when active (one of 4)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "settings-section-account",
       "issue": 154,
-      "control": "\"Settings sections\" navigation",
+      "control": "Section chooser, \"Settings sections\" navigation",
       "expected": "Account, button, current page when active",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
@@ -215,7 +215,7 @@
     {
       "id": "settings-section-appearance",
       "issue": 154,
-      "control": "\"Settings sections\" navigation",
+      "control": "Section chooser, \"Settings sections\" navigation",
       "expected": "Appearance, button, current page when active",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
@@ -223,7 +223,7 @@
     {
       "id": "settings-section-behavior",
       "issue": 154,
-      "control": "\"Settings sections\" navigation",
+      "control": "Section chooser, \"Settings sections\" navigation",
       "expected": "Behavior, button, current page when active",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
@@ -231,7 +231,7 @@
     {
       "id": "settings-section-data",
       "issue": 154,
-      "control": "\"Settings sections\" navigation",
+      "control": "Section chooser, \"Settings sections\" navigation",
       "expected": "Data Controls, button, current page when active",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"

@@ -1,0 +1,49 @@
+{
+  "schema": "scenographist.experience-routes/1",
+  "checkerSha256": "c96baadb769b310ce9afec74b360c5ba885300f255204236d1733eaf0c30adef",
+  "toleranceM": 1e-09,
+  "routes": [
+    {
+      "fixture": "authored-museum",
+      "source": "museum.json",
+      "index": 0,
+      "routeId": "route-0",
+      "points": 4,
+      "lengthM": 18.0,
+      "clearanceM": 0.5,
+      "corridorWidthM": 1.0,
+      "targetWidthM": 2,
+      "underTarget": true,
+      "sourceSha256": "3d2b414919f96440976d477a91fe44364598ba2dc838eb3c8c64d04fcd374eff",
+      "layoutSha256": "7ada77ba42f67eec0a2411580002ef18a266a244482855d305daee4b96aa0b1f"
+    },
+    {
+      "fixture": "authored-immersive-installation",
+      "source": "immersive-installation.json",
+      "index": 0,
+      "routeId": "route-0",
+      "points": 2,
+      "lengthM": 18.0,
+      "clearanceM": 2.95,
+      "corridorWidthM": 5.9,
+      "targetWidthM": 2,
+      "underTarget": false,
+      "sourceSha256": "e763b7d0a9b168da80122dd6d57bad7f69977e47673ed7a043cc817090a9f992",
+      "layoutSha256": "58118500efea294925e3d982c454afa4399c51d5d654788df75c2d042f18b2d9"
+    },
+    {
+      "fixture": "authored-immersive-installation",
+      "source": "immersive-installation.json",
+      "index": 1,
+      "routeId": "route-1",
+      "points": 2,
+      "lengthM": 18.0,
+      "clearanceM": 0,
+      "corridorWidthM": 0,
+      "targetWidthM": 2,
+      "underTarget": true,
+      "sourceSha256": "e763b7d0a9b168da80122dd6d57bad7f69977e47673ed7a043cc817090a9f992",
+      "layoutSha256": "58118500efea294925e3d982c454afa4399c51d5d654788df75c2d042f18b2d9"
+    }
+  ]
+}

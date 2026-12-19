@@ -103,8 +103,10 @@ describe("account identity", () => {
   it("follows an account change at once, leaving nothing of the previous account", async () => {
     serve(userA);
     open();
-    // The sidebar and Settings name the same account.
-    expect((await screen.findAllByText("Ada Fixture")).map((el) => el.dataset.testid ?? "sidebar")).toEqual(["sidebar", "settings-account-name"]);
+    // More › Account (#149, formerly the sidebar) and Settings name the same account.
+    await screen.findByTestId("settings-account-name");
+    fireEvent.click(screen.getByTestId("button-more"));
+    expect((await screen.findAllByText("Ada Fixture")).map((el) => el.dataset.testid).sort()).toEqual(["more-account-name", "settings-account-name"]);
     act(() => void queryClient.setQueryData(["/api/auth/user"], userB));
     await waitFor(() => expect(screen.getAllByText("Bo")).toHaveLength(2));
     expect((await screen.findByTestId("settings-account-name")).textContent).toBe("Bo");
@@ -240,4 +242,33 @@ it('labels cached storage, warns after failed refresh and recovers the actual sc
   fail=false;bytes=2048;fireEvent.click(within(card).getByRole('button',{name:'Refresh storage'}));
   await waitFor(()=>expect(within(card).getByTestId('settings-storage-reading').textContent).toContain('2.0 KB'));
   expect(within(card).queryByRole('alert')).toBeNull();
+});
+
+// #154: on phones the sections sit behind a labelled Section chooser.
+it("names the current section in the chooser, collapses on choice and on Esc, and keeps the dialog open", async () => {
+  serve(userA);
+  open();
+  const chooser = await screen.findByTestId("settings-section-chooser");
+  const nav = screen.getByRole("navigation", { name: "Settings sections", hidden: true });
+  expect(chooser.textContent).toContain("Section");
+  expect(chooser.textContent).toContain("Account");
+  expect(chooser.textContent).toContain("1 of 4");
+  expect(chooser.getAttribute("aria-controls")).toBe(nav.id);
+  expect(chooser.getAttribute("aria-expanded")).toBe("false");
+  expect(nav.className).toMatch(/(^| )hidden( |$)/);
+  fireEvent.click(chooser);
+  expect(chooser.getAttribute("aria-expanded")).toBe("true");
+  expect(nav.className).not.toMatch(/(^| )hidden( |$)/);
+  fireEvent.click(screen.getByTestId("tab-data"));
+  expect(screen.getByTestId("tab-data").getAttribute("aria-current")).toBe("page");
+  expect(chooser.getAttribute("aria-expanded")).toBe("false");
+  expect(chooser.textContent).toContain("Data Controls");
+  expect(chooser.textContent).toContain("4 of 4");
+  expect(document.activeElement).toBe(chooser);
+  // Esc closes the chooser first and returns focus to it; the dialog stays.
+  fireEvent.click(chooser);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(chooser.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(chooser);
+  expect(screen.getByTestId("settings-modal")).toBeTruthy();
 });

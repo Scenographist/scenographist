@@ -1,0 +1,446 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/check-inventory-v1",
+  "title": "Check inventory (SCENO-INT-01): what one revision of the repository tree says about its checks",
+  "description": "Written by scripts/intelligence/check-inventory.mjs. Closed: every object sets additionalProperties false. Validated with scripts/intelligence/json-schema.mjs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generatedAt", "revision", "workflows", "actions", "gate", "requiredChecks", "tests", "migrations", "claims", "findings"],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "const": "https://scenographist.invalid/intelligence/check-inventory-v1" },
+        "version": { "const": 1 }
+      }
+    },
+    "generatedAt": {
+      "description": "An input, never the clock. Null when no time was passed in.",
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha", "binding"],
+      "properties": {
+        "sha": { "$ref": "#/$defs/commit" },
+        "binding": {
+          "description": "git-objects: read from the commit's Git objects. worktree-verified: the work tree was at this commit with no changed tracked file. asserted: the caller said so and nothing checked it.",
+          "enum": ["git-objects", "worktree-verified", "asserted"]
+        }
+      }
+    },
+    "workflows": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/workflow" } },
+    "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workflow", "workflowPresent", "job", "jobPresent", "table", "needs", "jobsNotInTable", "tableJobsWithoutJob", "needsNotInTable", "tableJobsNotNeeded", "inputDigest"],
+      "properties": {
+        "workflow": { "$ref": "#/$defs/path" },
+        "workflowPresent": { "type": "boolean" },
+        "job": { "$ref": "#/$defs/text" },
+        "jobPresent": { "type": "boolean" },
+        "table": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256", "source", "always", "routed"],
+              "properties": {
+                "path": { "$ref": "#/$defs/path" },
+                "sha256": { "$ref": "#/$defs/sha256" },
+                "source": { "enum": ["import", "static-parse"] },
+                "always": { "$ref": "#/$defs/names" },
+                "routed": { "$ref": "#/$defs/names" }
+              }
+            }
+          ]
+        },
+        "needs": { "$ref": "#/$defs/names" },
+        "jobsNotInTable": { "$ref": "#/$defs/names" },
+        "tableJobsWithoutJob": { "$ref": "#/$defs/names" },
+        "needsNotInTable": { "$ref": "#/$defs/names" },
+        "tableJobsNotNeeded": { "$ref": "#/$defs/names" },
+        "inputDigest": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "requiredChecks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidates", "settings", "inputDigest"],
+      "properties": {
+        "candidates": { "type": "array", "items": { "$ref": "#/$defs/candidate" } },
+        "settings": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reason"],
+              "properties": { "status": { "const": "unknown" }, "reason": { "$ref": "#/$defs/text" } }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "sha256", "provenance", "branch", "requiredChecks"],
+              "properties": {
+                "status": { "const": "owner-supplied" },
+                "sha256": { "$ref": "#/$defs/sha256" },
+                "provenance": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["source", "exportedBy", "exportedAt", "method"],
+                  "properties": {
+                    "source": { "const": "owner-export" },
+                    "exportedBy": { "$ref": "#/$defs/text" },
+                    "exportedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$" },
+                    "method": { "$ref": "#/$defs/text" }
+                  }
+                },
+                "branch": { "$ref": "#/$defs/text" },
+                "requiredChecks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["check", "required", "mechanism"],
+                    "properties": {
+                      "check": { "$ref": "#/$defs/text" },
+                      "required": { "type": "boolean" },
+                      "mechanism": { "enum": ["ruleset", "branch-protection", "none"] }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "inputDigest": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "total", "run", "notRun", "gap", "undeclaredNotRun", "staleGap", "inputDigest"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "runByCi", "declaredGap"],
+            "properties": { "path": { "$ref": "#/$defs/path" }, "runByCi": { "type": "boolean" }, "declaredGap": { "type": "boolean" } }
+          }
+        },
+        "total": { "type": "integer", "minimum": 0 },
+        "run": { "type": "integer", "minimum": 0 },
+        "notRun": { "$ref": "#/$defs/names" },
+        "gap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "source", "declared"],
+          "properties": {
+            "path": { "$ref": "#/$defs/path" },
+            "source": { "enum": ["import", "static-parse", "absent"] },
+            "declared": { "$ref": "#/$defs/names" }
+          }
+        },
+        "undeclaredNotRun": { "$ref": "#/$defs/names" },
+        "staleGap": { "$ref": "#/$defs/names" },
+        "inputDigest": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "migrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wrangler", "d1", "durableObjects", "inputDigest"],
+      "properties": {
+        "wrangler": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "present", "sha256"],
+          "properties": {
+            "path": { "$ref": "#/$defs/path" },
+            "present": { "type": "boolean" },
+            "sha256": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] }
+          }
+        },
+        "d1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["directories", "count", "files"],
+          "properties": {
+            "directories": { "$ref": "#/$defs/names" },
+            "count": { "type": "integer", "minimum": 0 },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "name", "bytes", "sha256"],
+                "properties": {
+                  "path": { "$ref": "#/$defs/path" },
+                  "name": { "$ref": "#/$defs/text" },
+                  "bytes": { "type": "integer", "minimum": 0 },
+                  "sha256": { "$ref": "#/$defs/sha256" }
+                }
+              }
+            }
+          }
+        },
+        "durableObjects": {
+          "description": "In file order within each environment: the order of Durable Object migrations carries meaning.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["environment", "order", "tag", "classes"],
+            "properties": {
+              "environment": { "$ref": "#/$defs/text" },
+              "order": { "type": "integer", "minimum": 1 },
+              "tag": { "$ref": "#/$defs/text" },
+              "classes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "names"],
+                  "properties": {
+                    "kind": { "enum": ["new_classes", "new_sqlite_classes", "deleted_classes"] },
+                    "names": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "inputDigest": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "claims": {
+      "description": "Only what the --claims input file says. Never fetched.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "sha256", "reason", "items"],
+          "properties": {
+            "source": { "const": "none" },
+            "sha256": { "type": "null" },
+            "reason": { "$ref": "#/$defs/text" },
+            "items": { "type": "array", "maxItems": 0, "items": { "$ref": "#/$defs/claim" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "sha256", "reason", "items"],
+          "properties": {
+            "source": { "const": "input-file" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "reason": { "type": "null" },
+            "items": { "type": "array", "items": { "$ref": "#/$defs/claim" } }
+          }
+        }
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "subject", "message"],
+        "properties": {
+          "code": {
+            "enum": [
+              "ACTION_NOT_PINNED",
+              "ACTION_PIN_PROBLEM",
+              "D1_DIR_UNEXPECTED_FILE",
+              "GATE_JOB_ABSENT",
+              "GATE_JOB_NOT_IN_TABLE",
+              "GATE_NEEDS_MISMATCH",
+              "GATE_TABLE_ABSENT",
+              "GATE_TABLE_JOB_MISSING",
+              "GATE_WORKFLOW_ABSENT",
+              "JOB_TIMEOUT_MISSING",
+              "REQUIRED_CHECK_CANDIDATE_ABSENT",
+              "REQUIRED_CHECK_NAME_AMBIGUOUS",
+              "REQUIRED_CHECK_NAME_MISMATCH",
+              "REQUIRED_CHECK_PATH_FILTERED",
+              "TEST_GAP_STALE",
+              "TEST_NOT_RUN"
+            ]
+          },
+          "subject": { "$ref": "#/$defs/text" },
+          "message": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "text": { "type": "string", "minLength": 1 },
+    "path": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\][^\\\\]*$" },
+    "names": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "permissions": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/names" }] },
+    "pin": { "enum": ["sha", "tag", "branch-or-other", "unpinned", "local", "digest"] },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issue", "session", "baseSha", "branch", "scope"],
+      "properties": {
+        "issue": { "type": "integer", "minimum": 1 },
+        "session": { "$ref": "#/$defs/text" },
+        "baseSha": { "$ref": "#/$defs/commit" },
+        "branch": { "$ref": "#/$defs/text" },
+        "scope": { "$ref": "#/$defs/text" }
+      }
+    },
+    "trigger": {
+      "description": "Filter lists keep the order of the file: in a paths or branches filter, order decides what a later `!pattern` excludes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "branches", "branchesIgnore", "paths", "pathsIgnore", "tags", "tagsIgnore", "types", "cron", "otherKeys"],
+      "properties": {
+        "event": { "$ref": "#/$defs/text" },
+        "branches": { "$ref": "#/$defs/strings" },
+        "branchesIgnore": { "$ref": "#/$defs/strings" },
+        "paths": { "$ref": "#/$defs/strings" },
+        "pathsIgnore": { "$ref": "#/$defs/strings" },
+        "tags": { "$ref": "#/$defs/strings" },
+        "tagsIgnore": { "$ref": "#/$defs/strings" },
+        "types": { "$ref": "#/$defs/strings" },
+        "cron": { "$ref": "#/$defs/strings" },
+        "otherKeys": { "$ref": "#/$defs/names" }
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "needs", "if", "timeoutMinutes", "runsOn", "matrix", "permissions", "reusableWorkflow", "steps", "runSteps", "actions", "otherKeys", "routing"],
+      "properties": {
+        "id": { "$ref": "#/$defs/text" },
+        "name": { "type": ["string", "null"] },
+        "needs": { "$ref": "#/$defs/names" },
+        "if": { "type": ["string", "null"] },
+        "timeoutMinutes": {
+          "description": "A positive number of minutes, one ${{ }} expression, or null when the job sets none.",
+          "oneOf": [
+            { "type": "number", "exclusiveMinimum": 0 },
+            { "type": "string", "pattern": "^\\$\\{\\{\\s*(?!\\}\\})\\S(?:(?!\\}\\})[\\s\\S])*\\}\\}$" },
+            { "type": "null" }
+          ]
+        },
+        "runsOn": { "$ref": "#/$defs/strings" },
+        "matrix": { "type": "boolean" },
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "reusableWorkflow": { "type": ["string", "null"] },
+        "steps": { "type": "integer", "minimum": 0 },
+        "runSteps": { "type": "integer", "minimum": 0 },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uses", "pin", "references"],
+            "properties": { "uses": { "$ref": "#/$defs/text" }, "pin": { "$ref": "#/$defs/pin" }, "references": { "type": "integer", "minimum": 1 } }
+          }
+        },
+        "otherKeys": { "description": "Job keys that are in the file and not in this entry (env, outputs, defaults, ...), so nothing is dropped unseen.", "$ref": "#/$defs/names" },
+        "routing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflowPathFiltered", "conditional", "routed", "gateClass"],
+          "properties": {
+            "workflowPathFiltered": { "description": "A trigger of the workflow has a paths or paths-ignore filter.", "type": "boolean" },
+            "conditional": { "description": "The job has an if condition.", "type": "boolean" },
+            "routed": { "description": "The if condition reads needs.changes.outputs.full.", "type": "boolean" },
+            "gateClass": { "description": "The job's row in the ci-gate table. not-applicable outside the gate workflow.", "enum": ["always", "routed", "gate", "unlisted", "not-applicable"] }
+          }
+        }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "name", "triggers", "pathFiltered", "permissions", "otherKeys", "jobs"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "name": { "type": ["string", "null"] },
+        "triggers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/trigger" } },
+        "pathFiltered": { "type": "boolean" },
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "otherKeys": { "$ref": "#/$defs/names" },
+        "jobs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/job" } }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uses", "kind", "action", "ref", "pin", "tag", "references", "workflows"],
+      "properties": {
+        "uses": { "$ref": "#/$defs/text" },
+        "kind": { "enum": ["repository", "docker", "local"] },
+        "action": { "$ref": "#/$defs/text" },
+        "ref": { "type": ["string", "null"] },
+        "pin": { "$ref": "#/$defs/pin" },
+        "tag": { "description": "The release named in the trailing comment of a SHA pin, as scripts/ci/action-pins.mjs reads it.", "type": ["string", "null"] },
+        "references": { "type": "integer", "minimum": 1 },
+        "workflows": { "$ref": "#/$defs/names" }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check", "proposedBy", "present", "jobs", "enforcement"],
+      "properties": {
+        "check": { "$ref": "#/$defs/text" },
+        "proposedBy": { "description": "The issue that proposes requiring the check.", "type": "integer", "minimum": 1 },
+        "present": { "type": "boolean" },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workflow", "job", "reportedName", "matrix", "workflowPathFiltered", "events"],
+            "properties": {
+              "workflow": { "$ref": "#/$defs/path" },
+              "job": { "$ref": "#/$defs/text" },
+              "reportedName": { "$ref": "#/$defs/text" },
+              "matrix": { "type": "boolean" },
+              "workflowPathFiltered": { "type": "boolean" },
+              "events": { "$ref": "#/$defs/names" }
+            }
+          }
+        },
+        "enforcement": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reason"],
+              "properties": { "status": { "const": "unknown" }, "reason": { "$ref": "#/$defs/text" } }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "mechanism", "basis"],
+              "properties": {
+                "status": { "enum": ["required", "not-required"] },
+                "mechanism": { "enum": ["ruleset", "branch-protection", "none"] },
+                "basis": { "const": "owner-export" }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

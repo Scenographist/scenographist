@@ -1,0 +1,37 @@
+# Synthetic fixture. No account, database or bucket named here exists.
+name = "check-inventory-fixture"
+main = "worker/index.ts"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fixture"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[unsafe.bindings]]
+name = "LIMIT"
+simple = { limit = 10, period = 60 }
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Alpha"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = [
+  "Beta", # a list over several lines
+  "Gamma",
+]
+deleted_classes = ["Alpha"]
+
+[env.preview]
+name = "check-inventory-fixture-preview"
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "fixture-preview"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[env.preview.migrations]]
+tag = "p1"
+new_classes = ["Alpha"]

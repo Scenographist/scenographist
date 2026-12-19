@@ -1,0 +1,40 @@
+{
+  "fixtures": "sceno.intelligence.geometry-oracles.meshes/v1",
+  "note": "Synthetic. Expected topology and volume are derived by hand; volume6 is six times the signed volume.",
+  "cases": [
+    {"name": "unit tetrahedron", "valid": true,
+     "mesh": {"vertices": [[0,0,0],[1,0,0],[0,1,0],[0,0,1]], "triangles": [[0,2,1],[0,1,3],[0,3,2],[1,2,3]]},
+     "expected": {"vertices": 4, "edges": 6, "faces": 4, "boundaryEdges": 0, "nonManifoldEdges": 0, "inconsistentEdges": 0, "nonManifoldVertices": 0, "degenerateFaces": 0, "components": 1, "eulerCharacteristic": 2, "genus": 0, "watertight": true, "volume6": 1}},
+    {"name": "box 2 x 3 x 4", "valid": true,
+     "mesh": {"vertices": [[0,0,0],[2,0,0],[2,3,0],[0,3,0],[0,0,4],[2,0,4],[2,3,4],[0,3,4]],
+              "triangles": [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]},
+     "expected": {"vertices": 8, "edges": 18, "faces": 12, "boundaryEdges": 0, "nonManifoldEdges": 0, "inconsistentEdges": 0, "nonManifoldVertices": 0, "degenerateFaces": 0, "components": 1, "eulerCharacteristic": 2, "genus": 0, "watertight": true, "volume6": 144}},
+    {"name": "box missing a triangle", "valid": false,
+     "mesh": {"vertices": [[0,0,0],[2,0,0],[2,3,0],[0,3,0],[0,0,4],[2,0,4],[2,3,4],[0,3,4]],
+              "triangles": [[0,2,1],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]},
+     "expected": {"vertices": 8, "edges": 18, "faces": 11, "boundaryEdges": 3, "nonManifoldEdges": 0, "inconsistentEdges": 0, "nonManifoldVertices": 0, "degenerateFaces": 0, "components": 1, "eulerCharacteristic": 1, "genus": null, "watertight": false}},
+    {"name": "box with one flipped triangle", "valid": false,
+     "mesh": {"vertices": [[0,0,0],[2,0,0],[2,3,0],[0,3,0],[0,0,4],[2,0,4],[2,3,4],[0,3,4]],
+              "triangles": [[0,2,1],[0,2,3],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]},
+     "expected": {"vertices": 8, "edges": 18, "faces": 12, "boundaryEdges": 0, "nonManifoldEdges": 0, "inconsistentEdges": 3, "nonManifoldVertices": 0, "degenerateFaces": 0, "components": 1, "eulerCharacteristic": 2, "genus": null, "watertight": false}},
+    {"name": "three triangles on one edge", "valid": false,
+     "mesh": {"vertices": [[0,0,0],[1,0,0],[0.5,1,0],[0.5,-1,0],[0.5,0,1]], "triangles": [[0,1,2],[1,0,3],[0,1,4]]},
+     "expected": {"vertices": 5, "edges": 7, "faces": 3, "boundaryEdges": 6, "nonManifoldEdges": 1, "inconsistentEdges": 0, "nonManifoldVertices": 2, "degenerateFaces": 0, "components": 1, "eulerCharacteristic": 1, "genus": null, "watertight": false}},
+    {"name": "two tetrahedra sharing a vertex", "valid": false,
+     "mesh": {"vertices": [[0,0,0],[1,0,0],[0,1,0],[0,0,1],[-1,0,0],[0,-1,0],[0,0,-1]],
+              "triangles": [[0,2,1],[0,1,3],[0,3,2],[1,2,3],[0,4,5],[0,6,4],[0,5,6],[4,6,5]]},
+     "expected": {"vertices": 7, "edges": 12, "faces": 8, "boundaryEdges": 0, "nonManifoldEdges": 0, "inconsistentEdges": 0, "nonManifoldVertices": 1, "degenerateFaces": 0, "components": 2, "eulerCharacteristic": 3, "genus": null, "watertight": false, "volume6": 2}},
+    {"name": "collinear triangle", "valid": false,
+     "mesh": {"vertices": [[0,0,0],[1,1,1],[2,2,2]], "triangles": [[0,1,2]]},
+     "expected": {"vertices": 3, "edges": 3, "faces": 1, "boundaryEdges": 3, "nonManifoldEdges": 0, "inconsistentEdges": 0, "nonManifoldVertices": 0, "degenerateFaces": 1, "components": 1, "eulerCharacteristic": 1, "genus": null, "watertight": false}},
+    {"name": "triangle one ulp from collinear", "valid": false,
+     "mesh": {"vertices": [[0,0,0],[1,1,1],[2,2,2.0000000000000004]], "triangles": [[0,1,2]]},
+     "expected": {"vertices": 3, "edges": 3, "faces": 1, "boundaryEdges": 3, "nonManifoldEdges": 0, "inconsistentEdges": 0, "nonManifoldVertices": 0, "degenerateFaces": 0, "components": 1, "eulerCharacteristic": 1, "genus": null, "watertight": false}}
+  ],
+  "malformed": [
+    {"name": "index out of range", "mesh": {"vertices": [[0,0,0],[1,0,0],[0,1,0]], "triangles": [[0,1,3]]}, "code": "MALFORMED_MESH"},
+    {"name": "two-component vertex", "mesh": {"vertices": [[0,0],[1,0,0],[0,1,0]], "triangles": [[0,1,2]]}, "code": "MALFORMED_MESH"},
+    {"name": "fractional index", "mesh": {"vertices": [[0,0,0],[1,0,0],[0,1,0]], "triangles": [[0,1,1.5]]}, "code": "MALFORMED_MESH"},
+    {"name": "no triangles array", "mesh": {"vertices": []}, "code": "MALFORMED_MESH"}
+  ]
+}

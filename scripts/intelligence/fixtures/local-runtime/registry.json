@@ -1,0 +1,28 @@
+{
+  "schema": "sceno.intelligence.local-runtime/v1",
+  "kind": "registry",
+  "models": [
+    {
+      "id": "fixture-echo",
+      "family": "fixture",
+      "parameters": 1,
+      "quantization": "f32",
+      "format": "fixture",
+      "weights": { "path": "weights/fixture-echo.bin", "bytes": 21, "sha256": "86642d2f093cabd0ec124e3c7097bbdb9d08f1c72caf55fb6cd1f7541f3dad57" },
+      "license": { "spdx": "CC0-1.0", "reviewedBy": null },
+      "architecture": { "layers": 1, "kvHeads": 1, "headDim": 1, "contextMax": 16 },
+      "admission": { "generation": null, "status": "pending" }
+    },
+    {
+      "id": "example-7b-q4_0",
+      "family": "example",
+      "parameters": 7000000000,
+      "quantization": "q4_0",
+      "format": "gguf",
+      "weights": { "path": "weights/example-7b-q4_0.gguf", "bytes": 3937500000, "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
+      "license": { "spdx": "Apache-2.0", "reviewedBy": null },
+      "architecture": { "layers": 32, "kvHeads": 8, "headDim": 128, "contextMax": 8192 },
+      "admission": { "generation": null, "status": "pending" }
+    }
+  ]
+}

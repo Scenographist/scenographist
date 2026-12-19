@@ -60,6 +60,8 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install --require-hashes -r scripts/ci/lint-requirements.txt
       - run: node --test scripts/ci/*.test.mjs
+      # Intelligence evidence adapters (SCENO-INT, docs/intelligence/): offline fixtures, no npm dependencies.
+      - run: node --test scripts/intelligence/*.test.mjs
       - run: node scripts/ci/action-pins.mjs
       # Every pull request: a spec that opens /draw but is not selected for
       # draw-input.yml (whose paths would miss it) fails here.
@@ -88,6 +90,10 @@ jobs:
       - run: python -m pip install --require-hashes -r scripts/mvr/requirements.txt
       - run: node --import tsx scripts/mvr/generate.ts test-results/mvr
       - run: python scripts/mvr/verify.py test-results/mvr --self-test
+      # SCENO-INT-13 (#593): receipt with parser and application receivers kept apart; extra negative controls.
+      - run: python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json
+      - run: node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root .
+      - run: MVR_PYTHON=python node --test scripts/intelligence/domain/mvr/*.test.mjs
   validate:
     runs-on: ubuntu-latest
     needs: changes
@@ -108,13 +114,23 @@ jobs:
       - run: node --test scripts/device/collector.test.mjs
       - run: node --import tsx --test scripts/device/release-gate.test.ts
       - run: node --test scripts/study/score.test.mjs
+      # Offline repository graph and invalidation fixtures (SCENO-INT-23, #603).
+      - run: npm run test:intelligence
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
+      # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
+      - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts
+      # #619 render and simulation oracles: CPU reference and closed-form answers only, no GPU.
+      - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
+      # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
+      - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
+      # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.
+      - run: node scripts/intelligence/export-receipts.mjs test-results/export-validation --out test-results/export-validation/receipts --tested-sha "$(git rev-parse HEAD)"
       - run: npm run build
       # Advisory build-size report (#497): job summary only, never fails the job.
       - run: node scripts/ci/build-size.mjs ci
@@ -263,6 +279,8 @@ jobs:
       - run: python scripts/check-cad-step.py test-results/cad/templates --self-test --report test-results/cad/templates/readback.json
       - run: node --import tsx scripts/native-cad/assembly-fixture.ts test-results/cad/native
       - run: python scripts/native-cad/verify-assembly.py test-results/cad/native --self-test --report test-results/cad/native/readback.json
+      # SCENO-INT-09 (#589): domain receipts from the readbacks above, uploaded with them. Exits non-zero unless every receipt passed.
+      - run: node scripts/intelligence/cad-receipts.mjs test-results/cad --out test-results/cad/receipts --tested-sha "$(git rev-parse HEAD)"
       - id: artifact
         if: always()
         run: node scripts/ci/artifact-check.mjs cad-readback

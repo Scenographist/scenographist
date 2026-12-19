@@ -18,7 +18,7 @@ async function sceneFor(context:import('@playwright/test').BrowserContext,group:
  const project=await (await context.request.post('/api/projects',{data:{title:'Guide fixture',category:'stage-design',chatType:'concept'}})).json();
  return await (await context.request.post(`/api/projects/${project.id}/scenes`,{data:{title:'Guide fixture',discipline:'game'}})).json() as Scene;
 }
-for(const width of [1440,390]) test(`Guided and Professional keep the same selection and scene, with contextual keyboard actions at ${width}px`,async({page,context})=>{
+for(const width of [1440,390]) test(`Guided and Advanced keep the same selection and scene, with contextual keyboard actions at ${width}px`,async({page,context})=>{
  await page.setViewportSize({width,height:900});
  const scene=await sceneFor(context,`b1-guide-${width}`);
  const {provenance,...input}=prism;
@@ -28,35 +28,52 @@ for(const width of [1440,390]) test(`Guided and Professional keep the same selec
  await page.getByRole('button',{name:'Native prism',exact:true}).focus();await page.keyboard.press('Enter');
  const selected=page.getByRole('treeitem',{selected:true});await expect(selected).toContainText('Native prism');
  const before=await (await context.request.get(`/api/scenes/${scene.id}`)).json();
- await page.locator('body').press('ControlOrMeta+k');
- await page.getByPlaceholder('Find a command').fill('toggle guided');
- await page.keyboard.press('Enter');
- const guidance=page.getByRole('region',{name:'Studio guidance'});
- const workspace=guidance.getByRole('combobox',{name:'Studio workspace'});
- await expect(workspace).toHaveValue('guided');
- const actions=page.getByRole('region',{name:'Guided Studio actions'});
+ // #5: Guided is one switch away from Advanced, by command or by its button.
+ const toGuided=async()=>{
+  await page.locator('body').press('ControlOrMeta+k');
+  await page.getByPlaceholder('Find a command').fill('toggle guided');
+  await page.keyboard.press('Enter');
+  const workspace=page.getByRole('group',{name:'Studio workspace'});
+  await expect(workspace.getByRole('button',{name:'Guided',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('region',{name:'Guided Studio'})).toBeVisible();
+  // The selection carries over.
+  await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Native prism');
+ };
+ const sceneTools=async()=>{
+  await page.getByRole('button',{name:'Scene tools',exact:true}).click();
+  return page.getByRole('region',{name:'Scene tools'});
+ };
+ await toGuided();
+ let actions=await sceneTools();
  await actions.getByRole('button',{name:'Rehearse',exact:true}).focus();await page.keyboard.press('Enter');
  const rehearsal=page.getByRole('region',{name:'Rehearsal dock contents'});
  await expect(rehearsal).toBeFocused();
  await expect(rehearsal.getByText('This scene has no score yet. Nothing is stored until you save.')).toBeVisible();
  expect(await (await context.request.get(`/api/scenes/${scene.id}`)).json()).toEqual(before);
+ await toGuided();
+ actions=await sceneTools();
  await expect(actions.getByRole('button',{name:'Render',exact:true})).toBeDisabled();
  await expect(actions.getByRole('button',{name:'Walk',exact:true})).toBeEnabled();
  await actions.getByRole('button',{name:'Walk',exact:true}).focus();await page.keyboard.press('Enter');
  await expect(page.getByRole('button',{name:'Stop walking',exact:true})).toBeAttached();
  await page.keyboard.press('Escape');
  await expect(page.getByRole('button',{name:'Stop walking',exact:true})).toHaveCount(0);
- await actions.getByRole('button',{name:'Place',exact:true}).focus();await page.keyboard.press('Enter');
+ await toGuided();
+ actions=await sceneTools();
+ await actions.getByRole('button',{name:'Draw primitives · Advanced Blockout',exact:true}).focus();await page.keyboard.press('Enter');
  await expect(page.getByRole('button',{name:'Blockout 1',exact:true})).toBeFocused();
- await actions.getByRole('button',{name:'Export',exact:true}).focus();await page.keyboard.press('Enter');
+ await toGuided();
+ actions=await sceneTools();
+ await actions.getByRole('button',{name:/^Export/}).focus();await page.keyboard.press('Enter');
  const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
  await expect.poll(()=>dialog.evaluate(d=>d.contains(document.activeElement))).toBe(true);
  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
- await expect(actions.getByRole('button',{name:'Export',exact:true})).toBeFocused();
+ await expect(actions.getByRole('button',{name:/^Export/})).toBeFocused();
  const {default:AxeBuilder}=await import('@axe-core/playwright');const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();expect(axe.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
- // Native typeahead selects Professional without driving an OS-owned popup.
- await workspace.focus();await page.keyboard.press('p');
- await expect(actions).toHaveCount(0);
+ await page.keyboard.press('Escape');await expect(actions).toHaveCount(0);
+ // The workspace switch by keyboard returns to Advanced without losing anything.
+ await page.getByRole('group',{name:'Studio workspace'}).getByRole('button',{name:'Advanced',exact:true}).focus();await page.keyboard.press('Enter');
+ await expect(page.getByRole('region',{name:'Guided Studio'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Blockout 1',exact:true})).toBeFocused();
  if(width===390)await page.getByRole('button',{name:'Outliner',exact:true}).click();
  await expect(page.getByRole('treeitem',{selected:true})).toContainText('Native prism');

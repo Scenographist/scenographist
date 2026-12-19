@@ -21,10 +21,10 @@
  *     NOT the authoritative wire figure; use the wire counter or the inspector.
  *
  * Timestamps are milliseconds from the iframe's navigation start. Usage, in the console of /api/health:
- *   SGDevice.run({ route: '/studio/<id>', editable: 'Stage', load: 'cold', sample: 1, label: 'venue',
+ *   SGDevice.run({ route: '/studio/<id>?workspace=advanced', editable: 'Stage', load: 'cold', sample: 1, label: 'venue',
  *                  email: '…@example.test', password: '…' })
  *   SGDevice.run({ ..., largeAsset: true, minTriangles: 980000 })
- *   SGDevice.background({ route: '/studio/<id>', editable: 'Large grid', email, password }) … SGDevice.finish()
+ *   SGDevice.background({ route: '/studio/<id>?workspace=advanced', editable: 'Large grid', email, password }) … SGDevice.finish()
  *   SGDevice.copy()   // all results as JSON (also shown in the panel)
  */
 (function () {

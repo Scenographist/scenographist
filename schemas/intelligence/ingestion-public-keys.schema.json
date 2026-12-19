@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/ingestion-public-keys-v1",
+  "title": "Public key registry read by verifyIngestionRequest() in scripts/intelligence/authority.mjs (SCENO-INT-02, #582)",
+  "description": "Public keys only. Never a private key. A key id is never reused; a revoked key stays listed as revoked.",
+  "type": "array",
+  "maxItems": 64,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["keyId", "identity", "algorithm", "publicKey", "status"],
+    "properties": {
+      "keyId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,63}$" },
+      "identity": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+      "algorithm": { "const": "Ed25519" },
+      "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+      "status": { "enum": ["active", "revoked"] }
+    }
+  }
+}

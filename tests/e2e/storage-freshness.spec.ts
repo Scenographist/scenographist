@@ -8,7 +8,7 @@ test('actual project Files persist and Settings refresh warns on stale data then
  const file=await first.json();
  expect(await (await context.request.get(file.url)).text()).toBe('Synthetic storage readback');
  await page.goto(`/files?project=${project.id}`);await expect(page.getByText('first.txt',{exact:true})).toBeVisible();await page.reload();await expect(page.getByText('first.txt',{exact:true})).toBeVisible();
- await page.goto('/settings');await page.getByTestId('tab-data').click();
+ await page.goto('/settings');await page.getByTestId('settings-section-chooser').click();await page.getByTestId('tab-data').click();
  const card=page.getByTestId('settings-storage');await expect(card.getByTestId('settings-storage-reading')).toContainText('1 file');
  await expect(card.getByTestId('settings-storage-freshness')).toContainText('cached at');
  let fail=true;await page.route(`**/api/projects/${project.id}/files`,async route=>{if(fail)await route.fulfill({status:503,json:{error:'Synthetic temporary refusal'}});else await route.continue();});

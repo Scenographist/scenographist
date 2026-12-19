@@ -1,0 +1,8 @@
+{
+  "provenance": { "source": "owner-export", "exportedBy": "repository owner", "exportedAt": "2026-12-19T09:00:00Z", "method": "Synthetic fixture: typed by hand for the test" },
+  "branch": "main",
+  "requiredChecks": [
+    { "check": "design-coverage", "required": false, "mechanism": "none" },
+    { "check": "ci-gate", "required": true, "mechanism": "ruleset" }
+  ]
+}

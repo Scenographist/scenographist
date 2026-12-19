@@ -52,8 +52,30 @@ export function ExperienceHelp({ plan, zoneId = null, stopId = null, avSaved = f
   const title = useId(), searchId = useId(), resultsId = useId();
   const next = helpTopic(nextExperienceStep({ plan, zoneId, stopId }));
   const results = query.trim() ? searchExperienceHelp(query) : null;
+  // A control disabled only while a planning write settles (its panel is
+  // aria-busy) is about to be usable: the scene can show the new plan before the
+  // write's reply clears the busy state. Wait for that instead of reporting it
+  // unavailable, and move focus only if the designer has not moved it since.
+  const waiting = useRef<MutationObserver | null>(null);
+  useEffect(() => () => waiting.current?.disconnect(), []);
   const show = (topic: HelpTopic, trigger: HTMLElement) => {
+    waiting.current?.disconnect(); waiting.current = null;
     const control = topic.control ? findControl(topic.control) : null;
+    const busy = control?.matches(':disabled') ? control.closest<HTMLElement>('[aria-busy="true"]') : null;
+    if (busy) {
+      setNotice(`Saving the plan. Focus moves to “${topic.control}” when it is ready.`);
+      const observer = waiting.current = new MutationObserver(() => {
+        if (busy.getAttribute('aria-busy') === 'true') return;
+        observer.disconnect();
+        if (waiting.current !== observer) return;
+        waiting.current = null;
+        if (document.activeElement === trigger) show(topic, trigger);
+        else setNotice('');
+      });
+      observer.observe(busy, { attributes: true, attributeFilter: ['aria-busy'] });
+      trigger.focus();
+      return;
+    }
     if (!control || control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true') {
       setNotice(`“${topic.control}” is not available right now. ${!plan ? 'Choose a Planning preset first.' : !plan.zones.length ? 'Place a zone first.' : ''}`.trim());
       trigger.focus();
