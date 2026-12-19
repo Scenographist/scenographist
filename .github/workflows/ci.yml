@@ -60,6 +60,8 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install --require-hashes -r scripts/ci/lint-requirements.txt
       - run: node --test scripts/ci/*.test.mjs
+      # Intelligence evidence adapters (SCENO-INT, docs/intelligence/): offline fixtures, no npm dependencies.
+      - run: node --test scripts/intelligence/*.test.mjs
       - run: node scripts/ci/action-pins.mjs
       # Every pull request: a spec that opens /draw but is not selected for
       # draw-input.yml (whose paths would miss it) fails here.
