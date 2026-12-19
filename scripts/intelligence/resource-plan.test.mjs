@@ -172,6 +172,19 @@ test('the production reader fails closed on what it cannot read', () => {
   for (const n of ['INTEL_DB', 'STAGE_ONLY', 'INTEL_REVIEWER_SIGNING_KEY']) assert.ok(vars.names.includes(n), n);
   assert.ok(!vars.names.includes('shared'));
   assert.equal(err(() => readProductionSources(reads({ 'wrangler.toml': '[secrets]\nrequired = "X"\n' }), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE');
+  // Regression: inline and dotted forms of vars and secrets were skipped silently; they now stop the check.
+  for (const text of [
+    'name = "w"\nvars = { INLINE_VAR = "x" }\n',
+    '[env.staging]\nvars = { ENV_INLINE = "x" }\n',
+    'vars.DOTTED_VAR = "x"\n',
+    '[env.staging]\nvars.ENV_DOTTED = "x"\n',
+    'secrets = { required = ["INLINE_SECRET"] }\n',
+    'secrets.required = ["DOTTED_SECRET"]\n',
+    '"vars" = { Q = "x" }\n',
+  ]) assert.equal(err(() => readProductionSources(reads({ 'wrangler.toml': text }), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE', text);
+  // Regression: an environment named vars or secrets was read as a vars or secrets table.
+  assert.deepEqual(readProductionSources(reads({ 'wrangler.toml': '[env.vars]\nname = "worker-in-env-vars"\n' }), ['wrangler.toml']).names, ['worker-in-env-vars']);
+  assert.deepEqual(readProductionSources(reads({ 'wrangler.toml': '[env.secrets]\nname = "wsec"\nrequired = ["A"]\n' }), ['wrangler.toml']).names, ['wsec']);
   for (const text of [
     'name = """multi\nline"""',
     'name = "open',

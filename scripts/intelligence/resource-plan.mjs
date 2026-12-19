@@ -263,7 +263,7 @@ export function readWranglerEntries(source, label, code = 'PRODUCTION_SOURCE_UNR
       const ok = NAME_LIST_KEYS.has(last) ? Array.isArray(parsed) : typeof parsed === 'string';
       if (!ok) throw new ResourcePlanError(code, `${where}: ${last} must be ${NAME_LIST_KEYS.has(last) ? 'a list of strings' : 'a plain string'}`);
     }
-    pairs.push({ table, key: last, value: parsed, line: i + 1 });
+    pairs.push({ table, key: last, rawKey, value: parsed, line: i + 1 });
   }
   return entries;
 }
@@ -313,11 +313,18 @@ export function readProductionSources(readText, paths) {
     const own = { names: new Set(), ids: new Set() };
     if (/(^|\/)wrangler\.toml$/.test(path)) {
       kind = 'wrangler';
-      for (const { table, key, value, line } of readWranglerPairs(text, path)) {
-        const leaf = table.split('.').at(-1);
+      for (const { table, key, rawKey, value, line } of readWranglerPairs(text, path)) {
         // A [vars] key is a binding name in the production Worker's env; so is each [secrets] required name.
-        if (leaf === 'vars') own.names.add(key);
-        else if (leaf === 'secrets' && key === 'required') {
+        // Only the header forms are read: `vars = { ... }`, `vars.X = ...`, `secrets = { ... }` and
+        // `secrets.required = [...]` in the root or an [env.<name>] table stop the check instead of being dropped.
+        const envOrRoot = table === '' || /^env\.[^.]+$/.test(table);
+        const segments = rawKey.replace(/^["']|["']$/g, '').split('.');
+        if (envOrRoot && (segments[0] === 'vars' || segments[0] === 'secrets'))
+          throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: ${rawKey} is ${segments[0]} written inline or as a dotted key; only [${segments[0]}] and [env.<name>.${segments[0]}] tables are read`);
+        const isVars = table === 'vars' || /^env\.[^.]+\.vars$/.test(table);
+        const isSecrets = table === 'secrets' || /^env\.[^.]+\.secrets$/.test(table);
+        if (isVars) own.names.add(key);
+        else if (isSecrets && key === 'required') {
           if (!Array.isArray(value)) throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: secrets.required must be a list of strings`);
           value.forEach((v) => own.names.add(v));
         } else if (NAME_KEYS.has(key)) own.names.add(value);
