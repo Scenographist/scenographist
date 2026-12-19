@@ -182,13 +182,27 @@ An array of `{ keyId, identity, algorithm: "Ed25519", publicKey, status }`.
 is `active` or `revoked`. A key id is never reused. The registry holds no
 private key.
 
-It is stored in the D1 table `ingestion_public_keys` of the intelligence
-metadata database (`sceno-intel-metadata`; `publicKeyRegistry` in
+It is stored in the D1 table `ingestion_public_keys` of its own database,
+`sceno-intel-keys` (`publicKeyRegistry` in
 [resource-plan.json](resource-plan.json)), one row per key. The matrix
 resource is `public-key-registry`: only the owner adds (`write`) or revokes
-key rows, after an interactive Access sign-in (R-19, `human-interactive`).
-No machine identity can write it (A-138 to A-145), and the lint fails a
-matrix that lets one (I-06, M-94 to M-100). The ingestion Worker reads the
+key rows (R-19, `human-interactive`). No machine identity holds a rule on it
+(A-138 to A-145), and the lint fails a matrix that grants one, or drops the
+owner's `write` or `revoke` (I-06, M-94 to M-100, M-103).
+
+What is enforced where: the matrix gives no machine identity a write rule on
+`public-key-registry` (lint I-06), which is policy. A D1 binding covers the
+whole database and cannot be made read-only, so the registry has a database
+of its own, `sceno-intel-keys`, bound by the Worker only as `INTEL_KEYS` and
+declared read-only: the Worker runs only `SELECT` through it, and #599 owns a
+static test that fails on any other statement through `INTEL_KEYS`. The
+Worker's read-write binding `INTEL_DB` reaches `sceno-intel-metadata` only,
+so a bug or an injection in the batch write path cannot touch keys. The
+residual risk is a Worker code bug that writes through `INTEL_KEYS`; #599's
+static test and code review cover it. The owner writes key rows
+interactively, in the D1 console after a dashboard sign-in.
+
+The ingestion Worker reads the
 table and may cache it per isolate for at most
 `keyManagement.maxRegistryCacheSeconds` (60) seconds.
 

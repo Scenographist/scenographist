@@ -75,7 +75,7 @@ export const FINDING_CODES = [
   'duplicate-resource-id', 'duplicate-binding',
   'authority-resource-mismatch',
   'queue-without-dlq', 'unbounded-retries',
-  'key-registry-missing', 'key-registry-database-unknown', 'key-registry-writer-not-owner', 'key-registry-cache-unbounded',
+  'key-registry-missing', 'key-registry-database-unknown', 'key-registry-writer-not-owner', 'key-registry-cache-unbounded', 'key-registry-writable-binding',
   'dlq-retention-invalid', 'dlq-metrics-binding-invalid', 'dlq-unmonitored',
   'owner-alert-invalid',
   'secret-value-present', 'unknown-identity', 'secret-holder-not-permitted',
@@ -152,7 +152,11 @@ const NAME_KEYS = new Set(['name', 'binding', 'database_name', 'bucket_name', 'p
 const NAME_LIST_KEYS = new Set(['new_classes', 'new_sqlite_classes', 'deleted_classes', 'routes']);
 /** wrangler keys whose values identify an account or a resource. */
 const ID_KEYS = new Set(['account_id', 'database_id', 'preview_database_id', 'namespace_id', 'id', 'preview_id', 'store_id', 'certificate_id', 'service_id']);
-const TRACKED = new Set([...NAME_KEYS, ...NAME_LIST_KEYS, ...ID_KEYS]);
+/** send_email keys that name an email address; read so that none hides in an inline table. allowed_* are lists. */
+const ADDRESS_KEYS = new Set(['destination_address']);
+const ADDRESS_LIST_KEYS = new Set(['allowed_destination_addresses', 'allowed_sender_addresses']);
+const LIST_KEYS = new Set([...NAME_LIST_KEYS, ...ADDRESS_LIST_KEYS]);
+const TRACKED = new Set([...NAME_KEYS, ...NAME_LIST_KEYS, ...ID_KEYS, ...ADDRESS_KEYS, ...ADDRESS_LIST_KEYS]);
 
 /** Removes a trailing comment and reports the bracket depth change, reading quotes. */
 function scanLine(text) {
@@ -285,8 +289,8 @@ export function readWranglerEntries(source, label, code = 'PRODUCTION_SOURCE_UNR
       throw new ResourcePlanError(code, `${where}: ${last} has a value that is not read (${error.message})`);
     }
     if (TRACKED.has(last)) {
-      const ok = NAME_LIST_KEYS.has(last) ? Array.isArray(parsed) : typeof parsed === 'string';
-      if (!ok) throw new ResourcePlanError(code, `${where}: ${last} must be ${NAME_LIST_KEYS.has(last) ? 'a list of strings' : 'a plain string'}`);
+      const ok = LIST_KEYS.has(last) ? Array.isArray(parsed) : typeof parsed === 'string';
+      if (!ok) throw new ResourcePlanError(code, `${where}: ${last} must be ${LIST_KEYS.has(last) ? 'a list of strings' : 'a plain string'}`);
     }
     pairs.push({ table, key: last, rawKey, raw: value, value: parsed, line: i + 1 });
   }
@@ -452,6 +456,20 @@ export function isBoundedCron(expression) {
   return day.split(',').some((d) => month.split(',').some((m) => Number(d) <= MONTH_DAYS[Number(m) - 1]));
 }
 
+/** The interval of a daily cron, in days. */
+export const DAILY_CRON_INTERVAL_DAYS = 1;
+
+/**
+ * True for a cron that runs exactly once a day: a fixed minute (0-59) and hour
+ * (0-23), then `* * *`. Read conservatively: lists, ranges, steps, a named day
+ * or any restriction of day, month or weekday count as not daily.
+ */
+export function isDailyCron(expression) {
+  if (typeof expression !== 'string') return false;
+  const m = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(expression);
+  return Boolean(m) && Number(m[1]) <= 59 && Number(m[2]) <= 23;
+}
+
 /** Integer micro-units, so sums do not depend on floating-point order. */
 const micros = (amount) => Math.round(amount * 1e6);
 
@@ -472,7 +490,7 @@ export function planResources(plan) {
   return out;
 }
 
-const EXPECTED_AUTHORITY = { worker: ['ingestion-endpoint'], d1: ['metadata-store'], r2: ['object-store', 'quarantine'], queue: ['queue'], dlq: ['dlq'] };
+const EXPECTED_AUTHORITY = { worker: ['ingestion-endpoint'], d1: ['metadata-store', KEY_REGISTRY_RESOURCE], r2: ['object-store', 'quarantine'], queue: ['queue'], dlq: ['dlq'] };
 const PLAN_STEP_EXTRAS = ['budget', 'secrets', 'crons', 'kill-switch'];
 
 /**
@@ -586,6 +604,13 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
       f('authority-resource-mismatch', `${r.path}/authorityResource`, `a ${r.kind} must map to ${EXPECTED_AUTHORITY[r.kind].join(' or ')} of the authority matrix, found ${JSON.stringify(declared)}`);
   }
 
+  // --- D1 bindings: read-only is a declaration that must name its enforcement; read-write carries none.
+  list(plan.databases).forEach((d, i) => {
+    if (!isObject(d)) return;
+    if (d.bindingUse === 'read-write' && d.bindingEnforcement !== null && d.bindingEnforcement !== undefined) f('key-registry-writable-binding', `/databases/${i}/bindingEnforcement`, 'a read-write binding declares no read-only enforcement');
+    if (d.authorityResource === KEY_REGISTRY_RESOURCE && plan.publicKeyRegistry?.database !== d.id) f('key-registry-writable-binding', `/databases/${i}/authorityResource`, `${JSON.stringify(d.id)} maps to ${KEY_REGISTRY_RESOURCE} but is not the registry's database`);
+  });
+
   // --- Exposure.
   if (plan.worker?.workersDev === true) f('worker-public-url', '/worker/workersDev', 'a workers.dev URL is reachable without Access');
   if (plan.worker?.previewUrls === true) f('worker-public-url', '/worker/previewUrls', 'preview URLs are reachable without Access');
@@ -626,9 +651,11 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     if (!isObject(mon)) return f('dlq-unmonitored', `${path}/monitoring`, 'nothing records the depth and oldest-message age of the dead-letter queue, so messages would expire unseen');
     if (!cronExpressions.has(mon.cron)) f('dlq-unmonitored', `${path}/monitoring/cron`, `${JSON.stringify(mon.cron)} is not a cron of the plan`);
     if (!d1Ids.has(mon.database)) f('dlq-unmonitored', `${path}/monitoring/database`, `${JSON.stringify(mon.database)} is not a D1 database of the plan`);
-    for (const need of ['backlog-count', 'oldest-message-age-seconds']) if (!list(mon.records).includes(need)) f('dlq-unmonitored', `${path}/monitoring/records`, `the status row records ${need}`);
+    if (!isDailyCron(mon.cron)) f('dlq-unmonitored', `${path}/monitoring/cron`, `${JSON.stringify(mon.cron)} is not a once-a-day schedule (a fixed minute and hour, then * * *)`);
+    for (const need of ['backlog-count', 'oldest-message-age-seconds', 'recorded-at']) if (!list(mon.records).includes(need)) f('dlq-unmonitored', `${path}/monitoring/records`, `the status row records ${need}`);
     const warn = mon.expiryWarningDays;
-    if (!Number.isInteger(warn) || warn < 1 || (retentionOk && warn >= days)) f('dlq-unmonitored', `${path}/monitoring/expiryWarningDays`, `the expiry warning is a whole number of days from 1 to below the retention (${JSON.stringify(days)}), found ${JSON.stringify(warn)}`);
+    // A message first seen just after one daily run is seen again at most one day later: the warning plus that day must come before expiry.
+    if (!Number.isInteger(warn) || warn < 1 || (retentionOk && warn + DAILY_CRON_INTERVAL_DAYS >= days)) f('dlq-unmonitored', `${path}/monitoring/expiryWarningDays`, `the expiry warning plus the ${DAILY_CRON_INTERVAL_DAYS}-day cron interval must be below the retention (${JSON.stringify(days)} days), found ${JSON.stringify(warn)}`);
     if (alertId === undefined || mon.alert !== alertId) f('dlq-unmonitored', `${path}/monitoring/alert`, `the expiry warning goes to the owner alert ${JSON.stringify(alertId ?? null)}, found ${JSON.stringify(mon.alert)}`);
   });
 
@@ -650,6 +677,23 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   if (!isObject(reg)) f('key-registry-missing', '/publicKeyRegistry', 'the plan does not say where the ingestion public keys live, or who may change them');
   else {
     if (!d1Ids.has(reg.database)) f('key-registry-database-unknown', '/publicKeyRegistry/database', `${JSON.stringify(reg.database)} is not a D1 database of the plan`);
+    else {
+      // A D1 binding covers the whole database and cannot be made read-only: the registry needs a database of its
+      // own, bound only by a binding declared read-only (SELECT only), with a named test that enforces it.
+      const i = list(plan.databases).findIndex((d) => d?.id === reg.database);
+      const db = plan.databases[i];
+      const at = `/databases/${i}`;
+      if (db.bindingUse !== 'read-only') f('key-registry-writable-binding', `${at}/bindingUse`, `the registry database is bound ${JSON.stringify(db.bindingUse)}; its only binding is read-only`);
+      const e = db.bindingEnforcement;
+      if (!isObject(e) || e.allowedStatements !== 'select' || !Number.isInteger(e.enforcedBy) || typeof e.enforcement !== 'string' || e.enforcement.trim() === '')
+        f('key-registry-writable-binding', `${at}/bindingEnforcement`, 'the read-only binding of the registry needs a declared SELECT-only enforcement and the issue that tests it');
+      if (db.authorityResource !== KEY_REGISTRY_RESOURCE) f('key-registry-writable-binding', `${at}/authorityResource`, `the registry database holds only the registry (${KEY_REGISTRY_RESOURCE}), found ${JSON.stringify(db.authorityResource)}`);
+      list(plan.databases).forEach((other, j) => {
+        if (j === i || !isObject(other)) return;
+        const same = (typeof other.name === 'string' && other.name.toLowerCase() === str(db.name).toLowerCase()) || (typeof other.databaseId === 'string' && other.databaseId === db.databaseId);
+        if (same) f('key-registry-writable-binding', `/databases/${j}`, `${JSON.stringify(other.binding)} binds the registry's database too; no other binding reaches it`);
+      });
+    }
     if (reg.authorityResource !== KEY_REGISTRY_RESOURCE || !matrixResources.has(reg.authorityResource))
       f('authority-resource-mismatch', '/publicKeyRegistry/authorityResource', `the registry maps to ${KEY_REGISTRY_RESOURCE} of the authority matrix, found ${JSON.stringify(reg.authorityResource)}`);
     const writers = list(reg.writers);
@@ -844,6 +888,13 @@ function finish(findings, costs) {
 /** Keys of the example file compared with the plan, and keys it may carry besides. */
 const COMPARED_KEYS = new Set(['name', 'main', 'account_id', 'workers_dev', 'preview_urls', 'binding', 'database_name', 'database_id', 'bucket_name', 'queue', 'max_batch_size', 'max_batch_timeout', 'max_retries', 'dead_letter_queue', 'crons', 'destination_address']);
 const EXTRA_KEYS = new Set(['compatibility_date', 'compatibility_flags', 'migrations_dir', 'routes']);
+/** Where wrangler reads each extra key, and the shape its value must have. */
+const EXTRA_KEY_RULES = {
+  compatibility_date: { tables: [''], ok: (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && isUtcTime(`${v}T00:00:00Z`), shape: 'a real date YYYY-MM-DD' },
+  compatibility_flags: { tables: [''], ok: (v) => Array.isArray(v) && v.length <= 16 && v.every((x) => /^[a-z][a-z0-9_]{0,63}$/.test(x)), shape: 'a list of at most 16 flag names (a-z, 0-9, _)' },
+  migrations_dir: { tables: ['d1_databases'], ok: (v) => typeof v === 'string' && v.length <= 200 && isRepositoryPath(v) && /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(v), shape: 'a relative repository path' },
+  routes: { tables: [''], ok: (v) => Array.isArray(v) && v.length === 0, shape: 'empty: the example has no routes' },
+};
 
 /** One table entry as text: its table and its compared keys, sorted, so a key is matched only inside the table it belongs to. */
 function entryText(table, pairs) {
@@ -897,8 +948,14 @@ function checkExample(plan, source, f) {
         if ((key === 'account_id' || key === 'database_id') && typeof value === 'string' && !isSafePlaceholder(value)) f('placeholder-real-looking', where, `${key} ${JSON.stringify(value)} ${placeholderProblem(value)}`);
         if (key === 'destination_address' && value !== OWNER_ALERT_PLACEHOLDER) f('placeholder-real-looking', where, `destination_address stays ${JSON.stringify(OWNER_ALERT_PLACEHOLDER)}; the owner's address never enters the repository`);
       } else if (EXTRA_KEYS.has(key)) {
-        if (key === 'routes' && !(Array.isArray(value) && value.length === 0)) f('example-config-drift', where, 'the example declares routes; it has none');
+        const rule = EXTRA_KEY_RULES[key];
+        if (!rule.tables.includes(table)) f('example-config-drift', where, `${key} is read by wrangler only in ${rule.tables.map((t) => (t ? `[[${t}]]` : 'the top level')).join(', ')}, not in [${table}]`);
+        else if (!rule.ok(value)) f('example-config-drift', where, `${key} must be ${rule.shape}`);
       } else f('example-config-drift', where, `the example sets ${key}, which the plan does not describe`);
+    }
+    if (table === 'send_email') {
+      if (!pairs.some((p) => p.key === 'destination_address')) f('owner-alert-invalid', `/exampleConfig#L${line}`, 'a send_email binding without destination_address can send to any verified address');
+      for (const p of pairs) if (ADDRESS_LIST_KEYS.has(p.key)) f('owner-alert-invalid', `/exampleConfig#L${p.line}`, `${p.key} widens the owner alert beyond its one destination address`);
     }
     if (compared.length) actual.push(entryText(table, compared));
     else if (table !== '' && !pairs.some((p) => EXTRA_KEYS.has(p.key))) f('example-config-drift', `/exampleConfig#L${line}`, `the table [${table}] holds nothing the plan describes`);

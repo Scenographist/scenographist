@@ -72,7 +72,8 @@ const DECISION_MUTATING_ACTIONS = ACTIONS.filter((a) => a !== 'read' && a !== 'r
 /** Owner-controlled resources (I-06, I-07): the only actions any other identity may hold on each. */
 const OWNER_CONTROLLED = { 'kill-switch': ['read', 'engage'], dlq: ['read'], 'gpu-budget': ['read', 'consume'], provisioning: [], spending: [], 'authority-matrix': [], 'public-key-registry': [] };
 /**
- * The public key registry (D1 table ingestion_public_keys, #598, #599): only
+ * The public key registry (D1 table ingestion_public_keys in its own database
+ * sceno-intel-keys, bound read-only by declaration; #598, #599): only
  * the owner adds (write) or revokes key rows, in person (I-06). No machine
  * identity holds anything on it; the ingestion service reads it.
  */

@@ -68,9 +68,10 @@ values or account ids are recorded.
 The ingestion service (#599 to #602) is a component, not an identity. It
 writes D1, R2 and the queues only as the effect of a post the matrix allows.
 No identity has a direct write rule on `metadata-store`, `object-store`,
-`queue` or `dlq`. The public key registry is a table in the same D1
-database but its own resource, `public-key-registry`: only the owner writes
-it, in person (R-19), and the service only reads it.
+`queue` or `dlq`. The public key registry is its own resource,
+`public-key-registry`, in its own D1 database: only the owner writes it, in
+person (R-19), and the service only reads it, through a binding declared
+read-only (SELECT only, tested by #599).
 
 ## Who may post to ingestion
 
@@ -131,11 +132,11 @@ plus skew) after its timestamp, so a replay inside the window is caught and
 one after it is expired.
 
 **Keys.** The public halves live in the public key registry: the D1 table
-`ingestion_public_keys` in the intelligence metadata database
-(`sceno-intel-metadata`, [resource-plan.json](resource-plan.json)
-`publicKeyRegistry`). Only the owner adds or revokes key rows, after an
-interactive Access sign-in (R-19, resource `public-key-registry`); no machine
-identity can write it (A-138 to A-145; lint I-06, M-94 to M-100). Rotation:
+`ingestion_public_keys` in its own database `sceno-intel-keys`
+([resource-plan.json](resource-plan.json) `publicKeyRegistry`). Only the
+owner adds or revokes key rows (R-19, resource `public-key-registry`); no
+machine identity holds a rule on it (A-138 to A-145; lint I-06, M-94 to
+M-100, M-103). What is enforced where: the matrix gives no machine identity a write rule on `public-key-registry` (lint I-06), which is policy. A D1 binding covers the whole database and cannot be made read-only, so the registry has a database of its own, `sceno-intel-keys`, bound by the Worker only as `INTEL_KEYS` and declared read-only: the Worker runs only `SELECT` through it, and #599 owns a static test that fails on any other statement through `INTEL_KEYS`. The Worker's read-write binding `INTEL_DB` reaches `sceno-intel-metadata` only, so a bug or an injection in the batch write path cannot touch keys. The residual risk is a Worker code bug that writes through `INTEL_KEYS`; #599's static test and code review cover it. The owner writes key rows interactively, in the D1 console after a dashboard sign-in. Rotation:
 the owner adds a new key id as active, the client moves to it, then the owner
 marks the old key id revoked. The ingestion Worker reads the registry and may
 cache it per isolate for at most 60 seconds (`maxRegistryCacheSeconds`), so a

@@ -30,20 +30,37 @@
       "binding": "INTEL_DB",
       "name": "sceno-intel-metadata",
       "databaseId": "REPLACE_WITH_INTEL_D1_DATABASE_ID",
+      "bindingUse": "read-write",
+      "bindingEnforcement": null,
       "authorityResource": "metadata-store",
       "owningIssue": 600,
-      "purpose": "Batch and event metadata, provenance, state transitions, the outbox, nonces, the kill switch row, the public key registry (table ingestion_public_keys) and the dead-letter status row (table dlq_status)."
+      "purpose": "Batch and event metadata, provenance, state transitions, the outbox, nonces, the kill switch row and the dead-letter status row (table dlq_status). Written by the ingestion Worker through INTEL_DB. It holds no key."
+    },
+    {
+      "id": "d1-keys",
+      "binding": "INTEL_KEYS",
+      "name": "sceno-intel-keys",
+      "databaseId": "REPLACE_WITH_INTEL_KEYS_D1_DATABASE_ID",
+      "bindingUse": "read-only",
+      "bindingEnforcement": {
+        "allowedStatements": "select",
+        "enforcedBy": 599,
+        "enforcement": "A D1 binding cannot be made read-only, so the Worker only runs SELECT through INTEL_KEYS. #599 adds a static test that fails on any statement other than SELECT through INTEL_KEYS (prepare, exec or batch). The owner writes rows interactively in the D1 console after a dashboard sign-in."
+      },
+      "authorityResource": "public-key-registry",
+      "owningIssue": 599,
+      "purpose": "The public key registry only: table ingestion_public_keys. A database of its own, so no read-write binding of the Worker reaches it, and a bug or injection in the batch write path cannot touch keys."
     }
   ],
   "publicKeyRegistry": {
-    "database": "d1-metadata",
+    "database": "d1-keys",
     "table": "ingestion_public_keys",
     "rowSchema": "schemas/intelligence/ingestion-public-keys.schema.json",
     "authorityResource": "public-key-registry",
     "writers": ["owner"],
     "maxCacheSeconds": 60,
     "owningIssue": 599,
-    "purpose": "The public halves of the collector and reviewer ingestion keys, one row per key id, in sceno-intel-metadata. Only the owner adds or revokes rows, after an interactive Access sign-in (authority rule R-19); no machine identity can write it. The ingestion Worker reads it and may cache it per isolate for at most 60 seconds, so a revoked key is refused within 60 seconds. Public keys are configuration, not secrets."
+    "purpose": "The public halves of the collector and reviewer ingestion keys, one row per key id, in its own database sceno-intel-keys. Only the owner adds or revokes rows, in the D1 console after an interactive dashboard sign-in (authority rule R-19); the Worker binds it read-only by declaration (INTEL_KEYS, SELECT only, tested by #599), and no machine identity holds a write rule on it. The ingestion Worker reads it and may cache it per isolate for at most 60 seconds, so a revoked key is refused within 60 seconds. Public keys are configuration, not secrets."
   },
   "buckets": [
     {
@@ -225,6 +242,14 @@
         ]
       },
       {
+        "resource": "d1-keys",
+        "kind": "unknown",
+        "reason": "No D1 storage or row price is recorded in the repository.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 10, "unit": "rows stored", "note": "A few key rows, read by the Worker at most once a minute per isolate. Not measured." }
+        ]
+      },
+      {
         "resource": "r2-objects",
         "kind": "unknown",
         "reason": "No R2 storage or operation price is recorded in the repository.",
@@ -273,7 +298,7 @@
         ]
       }
     ],
-    "unknownResources": ["access", "d1-metadata", "dlq-processing", "owner-alert", "queue-processing", "r2-objects", "r2-quarantine", "worker"],
+    "unknownResources": ["access", "d1-keys", "d1-metadata", "dlq-processing", "owner-alert", "queue-processing", "r2-objects", "r2-quarantine", "worker"],
     "ownerMustConfirm": [
       "Which account holds the stack, and its current Workers plan.",
       "Workers: price per request and per CPU time, and any included allowance on that plan.",
@@ -300,7 +325,7 @@
     "approver": "owner",
     "steps": [
       { "id": "provision-worker", "action": "provision", "resources": ["worker"], "status": "not-approved", "approval": null },
-      { "id": "provision-d1", "action": "provision", "resources": ["d1-metadata"], "status": "not-approved", "approval": null },
+      { "id": "provision-d1", "action": "provision", "resources": ["d1-metadata", "d1-keys"], "status": "not-approved", "approval": null },
       { "id": "provision-r2", "action": "provision", "resources": ["r2-objects", "r2-quarantine"], "status": "not-approved", "approval": null },
       { "id": "provision-queues", "action": "provision", "resources": ["queue-processing", "dlq-processing"], "status": "not-approved", "approval": null },
       { "id": "provision-access", "action": "provision", "resources": ["access"], "status": "not-approved", "approval": null },

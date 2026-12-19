@@ -71,7 +71,7 @@
     { "id": "authority-matrix", "class": "control", "description": "This file." },
     { "id": "external-network", "class": "external", "description": "Any network destination outside the components above." },
     { "id": "unredacted-input", "class": "transient", "description": "Collected bytes before the redaction step of #587 has run. Held only in the collector's memory; never written to quarantine, a store, a queue, R2, D1 or the network, by anyone." },
-    { "id": "public-key-registry", "class": "control", "description": "The public halves of the ingestion signing keys: D1 table ingestion_public_keys in sceno-intel-metadata (#598, #599). Only the owner adds or revokes key rows, after an interactive sign-in; the ingestion service reads it and caches it per isolate for at most maxRegistryCacheSeconds." }
+    { "id": "public-key-registry", "class": "control", "description": "The public halves of the ingestion signing keys: D1 table ingestion_public_keys in its own database sceno-intel-keys (#598, #599). Only the owner adds or revokes key rows, in the D1 console after an interactive sign-in; the ingestion service binds it read-only by declaration (SELECT only, tested by #599), reads it and caches it per isolate for at most maxRegistryCacheSeconds." }
   ],
   "actions": [
     { "id": "read", "class": "read", "description": "Read content or metadata." },
@@ -224,7 +224,7 @@
         "rotation": "Add a new key id for the identity as active, switch the client to it, then mark the old key id revoked. Two active keys per identity at most during rotation; the verifier refuses a registry with more.",
         "maxActiveKeysPerIdentity": 2,
         "maxRegistryCacheSeconds": 60,
-        "revocation": "The owner marks the key id revoked in the public key registry (D1 table ingestion_public_keys, rule R-19). The Worker caches the registry per isolate for at most maxRegistryCacheSeconds (60), so a revoked key is refused within 60 seconds, whatever the timestamp. Key ids are never reused."
+        "revocation": "The owner marks the key id revoked in the public key registry (D1 table ingestion_public_keys in sceno-intel-keys, rule R-19). The Worker caches the registry per isolate for at most maxRegistryCacheSeconds (60), so a revoked key is refused within 60 seconds, whatever the timestamp. Key ids are never reused."
       }
     },
     "replay": {

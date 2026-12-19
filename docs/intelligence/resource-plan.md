@@ -23,7 +23,8 @@ database, bucket, queue, binding, secret or id with it. All names start with
 | Plan id | Kind | Name | Binding | Authority resource | Issue |
 |---|---|---|---|---|---|
 | `worker` | Worker | `sceno-intel-ingest` | – | `ingestion-endpoint` | #599 |
-| `d1-metadata` | D1 | `sceno-intel-metadata` | `INTEL_DB` | `metadata-store` | #600 |
+| `d1-metadata` | D1 | `sceno-intel-metadata` | `INTEL_DB` (read-write) | `metadata-store` | #600 |
+| `d1-keys` | D1 | `sceno-intel-keys` | `INTEL_KEYS` (read-only, SELECT only) | `public-key-registry` | #599 |
 | `r2-objects` | R2, private | `sceno-intel-objects` | `INTEL_OBJECTS` | `object-store` | #602 |
 | `r2-quarantine` | R2, private | `sceno-intel-quarantine` | `INTEL_QUARANTINE` | `quarantine` | #599 |
 | `queue-processing` | Queue | `sceno-intel-processing` | `INTEL_QUEUE` | `queue` | #601 |
@@ -31,9 +32,8 @@ database, bucket, queue, binding, secret or id with it. All names start with
 | `owner-alert` | Email send binding | – | `INTEL_OWNER_ALERT` | – | #601 |
 | `access` | Access application | `sceno-intel-access` | – | – | #599 |
 
-The public key registry is not a separate resource: it is the table
-`ingestion_public_keys` in `sceno-intel-metadata` (authority resource
-`public-key-registry`).
+The public key registry is the only table of `sceno-intel-keys`
+(`ingestion_public_keys`, authority resource `public-key-registry`).
 
 **Account.** Unknown. Which Cloudflare account holds the stack is an owner
 decision. A separate account from production is preferred. The plan holds the
@@ -69,7 +69,9 @@ older than the queue's retention is deleted, so:
   oldest message's age, with the time it recorded them, to the `dlq_status`
   row in `sceno-intel-metadata`, which the owner reads. Messages older than
   10 days (`expiryWarningDays`), 4 days before they would be deleted, raise an
-  owner alert, at most once a day.
+  owner alert, at most once a day. The checker requires the cron to be daily
+  and the warning plus that one-day interval to be below the retention, so a
+  message is flagged at least once before it expires.
 
 **Owner alert.** A Cloudflare `send_email` binding, `INTEL_OWNER_ALERT`,
 restricted with `destination_address` to one verified address that the
@@ -102,12 +104,25 @@ holder's machine, in its key store. The Worker holds no secret: the public
 halves of the signing keys and the Access audience are configuration.
 
 **Public key registry.** The public halves of the collector and reviewer
-signing keys live in the D1 table `ingestion_public_keys` of
-`sceno-intel-metadata` (`publicKeyRegistry`), one row per key id
-(`schemas/intelligence/ingestion-public-keys.schema.json`). Only the owner
-adds or revokes rows, after an interactive Access sign-in (authority rule
-R-19 on `public-key-registry`); no machine identity can write it. The
-ingestion Worker reads the table and may cache it per isolate for at most 60
+signing keys live in the D1 table `ingestion_public_keys` of its own
+database `sceno-intel-keys` (`publicKeyRegistry`, plan id `d1-keys`), one row
+per key id (`schemas/intelligence/ingestion-public-keys.schema.json`). Only
+the owner adds or revokes rows (authority rule R-19 on
+`public-key-registry`).
+
+What is enforced where: the matrix gives no machine identity a write rule on
+`public-key-registry` (lint I-06), which is policy. A D1 binding covers the
+whole database and cannot be made read-only, so the registry has a database
+of its own, `sceno-intel-keys`, bound by the Worker only as `INTEL_KEYS` and
+declared read-only: the Worker runs only `SELECT` through it, and #599 owns a
+static test that fails on any other statement through `INTEL_KEYS`. The
+Worker's read-write binding `INTEL_DB` reaches `sceno-intel-metadata` only,
+so a bug or an injection in the batch write path cannot touch keys. The
+residual risk is a Worker code bug that writes through `INTEL_KEYS`; #599's
+static test and code review cover it. The owner writes key rows
+interactively, in the D1 console after a dashboard sign-in.
+
+The ingestion Worker reads the table and may cache it per isolate for at most 60
 seconds (`maxCacheSeconds`, the matrix's `maxRegistryCacheSeconds`), so a
 revoked key is refused within 60 seconds. A `[vars]` value or a bundled file
 was not chosen: revoking a key would then need a redeploy.
@@ -163,6 +178,7 @@ Workers AI models only, which this stack does not use. So every budget line is
 |---|---|---|
 | `worker` | unknown | 2,000 requests a day |
 | `d1-metadata` | unknown | 1 GB stored; 50,000 rows written a day |
+| `d1-keys` | unknown | about 10 key rows, read at most once a minute per isolate |
 | `r2-objects` | unknown | 10 GB stored |
 | `r2-quarantine` | unknown | 2 GB stored |
 | `queue-processing` | unknown | 5,000 messages a day |
@@ -297,11 +313,12 @@ added to the list, with a test, before the check passes again.
 | `key-registry-missing` | The plan does not declare `publicKeyRegistry`. |
 | `key-registry-database-unknown` | The registry's `database` is not a D1 database of the plan. |
 | `key-registry-writer-not-owner` | `writers` is not exactly `["owner"]` (a human), or the authority matrix grants `write` or `revoke` on `public-key-registry` to anyone but the owner. |
+| `key-registry-writable-binding` | The registry's database is bound other than read-only, its read-only binding names no SELECT-only enforcement and testing issue, it also holds another authority resource, another plan database shares its name or id, a read-write binding declares a read-only enforcement, or a database maps to `public-key-registry` without being the registry's. |
 | `key-registry-cache-unbounded` | `maxCacheSeconds` is not a whole number from 1 to 60 (and to the matrix's `maxRegistryCacheSeconds`). |
 | `dlq-retention-invalid` | A dead-letter queue's `messageRetentionDays` is not a whole number from 1 to 14. |
 | `dlq-metrics-binding-invalid` | A dead-letter queue has no metrics binding, the binding is not `metrics-only` with `send` and `sendBatch` forbidden, it reuses a queue's producer binding, or the dead-letter queue is also declared as a queue a writer sends to. |
-| `dlq-unmonitored` | No daily status: `monitoring` is missing, names a cron or D1 database the plan does not declare, does not record the depth and the oldest message's age, warns on a day that is not from 1 to below the retention, or does not alert the owner alert. |
-| `owner-alert-invalid` | No owner alert; it may send to other recipients or carry payloads; it is not used for the dead-letter warning and the kill switch; or the dead-letter warning may be sent more than once a day. |
+| `dlq-unmonitored` | No daily status: `monitoring` is missing; its cron is not in the plan or is not daily (read conservatively: a fixed minute and hour, then `* * *`); its D1 database is not in the plan; it does not record the depth, the oldest message's age and `recorded-at`; `expiryWarningDays` is below 1, or the warning plus the 1-day cron interval is not below the retention; or it does not alert the owner alert. |
+| `owner-alert-invalid` | No owner alert; it may send to other recipients or carry payloads; it is not used for the dead-letter warning and the kill switch; or the dead-letter warning may be sent more than once a day. In the example file: a `[[send_email]]` entry without `destination_address`, or with `allowed_destination_addresses` or `allowed_sender_addresses`. |
 | `secret-value-present` | A field or string looks like a secret value. |
 | `unknown-identity` | A holder, Access include or kill-switch entry is not an identity of the matrix. |
 | `secret-holder-not-permitted` | A human or an untrusted identity holds a secret. |
@@ -318,7 +335,7 @@ added to the list, with a test, before the check passes again.
 | `kill-switch-engage-not-authorized`, `kill-switch-release-not-owner` | An engager the matrix does not grant, or a machine engager whose signed `engageRequestKind` (`kill-switch`) is not an ingestion kind it may post; a releaser other than the owner. |
 | `approval-without-record`, `approval-inconsistent`, `approval-step-missing`, `approval-step-invalid` | See the approval procedure; every resource needs a provision step, and spend and secrets need their steps. |
 | `placeholder-real-looking` | The owner alert's destination address (plan `destinationAddress`, example `destination_address`) is anything but `REPLACE_WITH_OWNER_ALERT_ADDRESS`. An account id, database id or hostname is not a `REPLACE_WITH_...` placeholder, or the placeholder carries a UUID, a 32-hex id, a run of more than 7 hexadecimal characters, more than 8 characters in total in `_`-separated segments made only of 0-9 and A-F, or more than 4 digits. The last two stop an id split into short chunks. Checked in the plan and in the example file. |
-| `example-config-drift` | The example file differs from the plan, adds a key, a route or an environment table, or cannot be read. Keys are compared inside their table entry, so a binding moved to another table, or swapped between two buckets, is drift. |
+| `example-config-drift` | The example file differs from the plan, adds a key, a route or an environment table, or cannot be read (an address key such as `destination_address` inside an inline table cannot be read). `compatibility_date` (a real `YYYY-MM-DD`) and `compatibility_flags` (flag names) are accepted only at the top level, and `migrations_dir` (a relative repository path) only in a `[[d1_databases]]` entry; anywhere else, or in another shape, they are drift. Keys are compared inside their table entry, so a binding moved to another table, or swapped between two buckets, is drift. |
 
 ## The example configuration
 
@@ -326,8 +343,8 @@ added to the list, with a test, before the check passes again.
 a Wrangler file, so the owner can see it in the familiar form. It cannot
 deploy:
 
-- `account_id`, `database_id` and the owner alert's `destination_address`
-  are placeholders;
+- `account_id`, both `database_id` values and the owner alert's
+  `destination_address` are placeholders;
 - `main` names a file that does not exist yet;
 - no `workers.dev`, no preview URLs, no routes, no environment tables.
 

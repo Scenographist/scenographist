@@ -64,12 +64,23 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "binding", "name", "databaseId", "authorityResource", "owningIssue", "purpose"],
+        "required": ["id", "binding", "name", "databaseId", "bindingUse", "bindingEnforcement", "authorityResource", "owningIssue", "purpose"],
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "binding": { "$ref": "#/$defs/binding" },
           "name": { "$ref": "#/$defs/resourceName" },
           "databaseId": { "$ref": "#/$defs/placeholder" },
+          "bindingUse": { "description": "A D1 binding covers the whole database and cannot be made read-only. read-only is a declaration the owning issue enforces with a static test (bindingEnforcement).", "enum": ["read-write", "read-only"] },
+          "bindingEnforcement": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["allowedStatements", "enforcedBy", "enforcement"],
+            "properties": {
+              "allowedStatements": { "enum": ["select", "any"] },
+              "enforcedBy": { "$ref": "#/$defs/issue" },
+              "enforcement": { "$ref": "#/$defs/text" }
+            }
+          },
           "authorityResource": { "$ref": "#/$defs/id" },
           "owningIssue": { "$ref": "#/$defs/issue" },
           "purpose": { "$ref": "#/$defs/text" }

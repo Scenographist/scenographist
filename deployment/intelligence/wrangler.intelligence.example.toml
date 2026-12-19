@@ -2,7 +2,7 @@
 #
 # Local description of the separate intelligence stack in
 # docs/intelligence/resource-plan.json. It provisions nothing and cannot deploy:
-#   - account_id, database_id and the owner alert's destination_address are
+#   - account_id, both database_id values and the owner alert's destination_address are
 #     REPLACE_WITH_... placeholders, not ids or addresses;
 #   - main names intelligence-worker/src/index.ts, which does not exist yet (#599);
 #   - workers_dev and preview_urls are false and there are no routes.
@@ -31,6 +31,14 @@ binding = "INTEL_DB"
 database_name = "sceno-intel-metadata"
 database_id = "REPLACE_WITH_INTEL_D1_DATABASE_ID"
 migrations_dir = "intelligence-worker/migrations"
+
+# The public key registry, in a database of its own. Read-only by declaration:
+# a D1 binding cannot be made read-only, so the Worker runs only SELECT through
+# INTEL_KEYS (#599 tests this). The owner writes key rows in the D1 console.
+[[d1_databases]]
+binding = "INTEL_KEYS"
+database_name = "sceno-intel-keys"
+database_id = "REPLACE_WITH_INTEL_KEYS_D1_DATABASE_ID"
 
 [[r2_buckets]]
 binding = "INTEL_OBJECTS"
