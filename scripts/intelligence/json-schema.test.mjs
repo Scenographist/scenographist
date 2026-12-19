@@ -62,15 +62,29 @@ test('arrays: items, prefixItems, minItems, maxItems, uniqueItems', () => {
   assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: { type: 'integer' } }, ['a', 1, 'x']), ['/2:type']);
 });
 
-test('arrays: a hole in a sparse array is not a JSON value, at its index (regression: forEach skipped holes)', () => {
+test('arrays: a sparse array, or one with other properties, is not a JSON value, reported once at the array', () => {
+  // Regression: forEach skipped holes; then walking every index made `length = 1e9` exhaust memory.
   const list = { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 };
-  const hole = new Array(1);
-  assert.deepEqual(validate(list, hole).errors, [{ path: '/0', keyword: 'type', message: 'is not a JSON value (a hole in a sparse array)' }]);
-  assert.deepEqual(keywords(list, [, 1]), ['/0:type']);
-  assert.deepEqual(keywords(list, [1, , 3]), ['/1:type']);
-  assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: false }, new Array(1)), ['/0:type']);
-  assert.deepEqual(keywords({ type: 'array', items: { type: 'integer' }, uniqueItems: true }, [, , 1]), ['/0:type', '/1:type']);
-  // An explicit undefined is reported the same way.
+  const SPARSE = 'is not a JSON value (a sparse array or an array with other properties)';
+  assert.deepEqual(validate(list, new Array(1)).errors, [{ path: '', keyword: 'type', message: SPARSE }]);
+  assert.deepEqual(keywords(list, [, 1]), [':type']);
+  assert.deepEqual(keywords(list, [1, , 3]), [':type']);
+  assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: false }, new Array(1)), [':type']);
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'integer' }, uniqueItems: true }, [, , 1]), [':type']);
+  const extra = [1];
+  extra.foo = NaN;
+  assert.deepEqual(keywords(list, extra), [':type']);
+  const huge = [];
+  huge.length = 1e9;
+  const started = process.hrtime.bigint();
+  assert.deepEqual(keywords(list, huge), [':type']);
+  assert.ok(process.hrtime.bigint() - started < 1_000_000_000n, 'answered without walking the length');
+  // Nested under an enum or a uniqueItems list, it neither matches nor throws.
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'array', items: { type: 'integer' } }, enum: [[[1]]] }, [new Array(1)]), [':enum', '/0:type']);
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'array', items: { type: 'integer' } }, uniqueItems: true }, [new Array(1), new Array(1)]), ['/0:type', '/1:type']);
+  assert.throws(() => canonicalJson([, 1]), /sparse array/);
+  assert.throws(() => canonicalJson(extra), /other properties/);
+  // An explicit undefined is reported at its index.
   assert.deepEqual(keywords(list, [undefined]), ['/0:type']);
 });
 

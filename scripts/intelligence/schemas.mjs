@@ -30,7 +30,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { checkSchema, validate as validateSchema } from './json-schema.mjs';
+import { checkSchema, isDenseArray, validate as validateSchema } from './json-schema.mjs';
 
 /** The record kinds, in the order of docs/intelligence/schemas.md. Same list as the ingestion kinds of the authority matrix. */
 export const KINDS = Object.freeze(['test-events', 'browser-receipt', 'manifest', 'domain-receipt', 'repair', 'admission', 'generation']);
@@ -201,13 +201,10 @@ export function canonicalJson(value) {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
-    // map skips holes and join prints them as nothing, so [ , 1] would digest like [1]: refuse a hole.
-    const items = [];
-    for (let i = 0; i < value.length; i++) {
-      if (!Object.hasOwn(value, i)) throw new TypeError('canonicalJson: hole in a sparse array');
-      items.push(canonicalJson(value[i]));
-    }
-    return `[${items.join(',')}]`;
+    // map skips holes and join prints them as nothing, so [ , 1] would digest like [1], and other
+    // properties would be dropped: refuse both, before anything scales with `length`.
+    if (!isDenseArray(value)) throw new TypeError('canonicalJson: hole in a sparse array, or an array with other properties');
+    return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
   }
   if (isPlainObject(value)) {
     const keys = Object.keys(value).sort(cmpCodePoints);
@@ -260,11 +257,11 @@ export function kindOf(document) {
 // Structural phase.
 
 /**
- * [key, value] pairs of an array or plain object. An array yields every index
- * 0..length-1, holes included (as undefined), so no walk skips one; the schema
- * phase reports a hole as WRONG_TYPE.
+ * [key, value] pairs of an array or plain object. A sparse array, or one with
+ * properties other than its indexes, yields nothing: the schema phase reports it
+ * once as WRONG_TYPE, and nothing here scales with its `length`.
  */
-const children = (value) => (Array.isArray(value) ? Array.from(value, (v, i) => [String(i), v]) : Object.entries(value));
+const children = (value) => (Array.isArray(value) ? (isDenseArray(value) ? value.map((v, i) => [String(i), v]) : []) : Object.entries(value));
 
 function nonFinitePaths(value, path, depth, out) {
   if (typeof value === 'number' && !Number.isFinite(value)) out.push(path);

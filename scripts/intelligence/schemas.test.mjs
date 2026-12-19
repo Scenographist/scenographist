@@ -458,12 +458,12 @@ test('redaction: whole markers pass in titles, a broken marker is MALFORMED_REDA
   assert.deepEqual(codes(validate('test-events', nested)), ['REDACTED_STRUCTURED_FIELD', 'WRONG_TYPE']);
 });
 
-test('a hole in a sparse array is WRONG_TYPE at its index, validate never throws on one, and it has no digest', () => {
+test('a sparse array is WRONG_TYPE at the array, validate never throws or walks its length, and it has no digest', () => {
   // Regression: holes were skipped, so evidence = new Array(1) validated as [] and digested like [].
   const verified = all.repair.golden.find((c) => c.name === 'golden-verified.json').doc;
   const hole = clone(verified);
   hole.verification.evidence = new Array(1);
-  assert.deepEqual(validate('repair', hole), [{ code: 'WRONG_TYPE', path: '/verification/evidence/0', message: 'is not a JSON value (a hole in a sparse array)' }]);
+  assert.deepEqual(validate('repair', hole), [{ code: 'WRONG_TYPE', path: '/verification/evidence', message: 'is not a JSON value (a sparse array or an array with other properties)' }]);
   assert.throws(() => recordDigest(hole), /hole in a sparse array/);
   const empty = clone(verified);
   empty.verification.evidence = [];
@@ -473,8 +473,21 @@ test('a hole in a sparse array is WRONG_TYPE at its index, validate never throws
   const titles = clone(g);
   titles.events[0].titlePath = [, 'x'];
   assert.deepEqual(codes(validate('test-events', titles)), ['WRONG_TYPE']);
-  assert.ok(validate('test-events', titles).some((e) => e.path === '/events/0/titlePath/0'));
-  // Every array of every golden: a hole appended to it is WRONG_TYPE at that index, never a throw.
+  assert.ok(validate('test-events', titles).some((e) => e.path === '/events/0/titlePath'));
+  // Regression: a huge length was walked index by index until the heap ran out.
+  const huge = clone(verified);
+  huge.verification.evidence = [];
+  huge.verification.evidence.length = 1e9;
+  assert.deepEqual(codes(validate('repair', huge)), ['WRONG_TYPE']);
+  assert.throws(() => recordDigest(huge), /sparse array/);
+  // Regression: NaN or a lone surrogate in a non-index property was dropped, so the record validated and digested like the clean one.
+  for (const bad of [NaN, '\ud800', '[REDACTED:x']) {
+    const extra = clone(verified);
+    extra.verification.evidence.foo = bad;
+    assert.ok(codes(validate('repair', extra)).includes('WRONG_TYPE'), String(bad));
+    assert.throws(() => recordDigest(extra), /other properties/);
+  }
+  // Every array of every golden: a hole appended to it is WRONG_TYPE at that array, never a throw.
   let arrays = 0;
   for (const kind of KINDS)
     for (const c of all[kind].golden) {
@@ -487,7 +500,7 @@ test('a hole in a sparse array is WRONG_TYPE at its index, validate never throws
           target.length += 1;
           let errors;
           assert.doesNotThrow(() => (errors = validate(kind, doc)), `${kind} ${c.name} ${path}`);
-          assert.ok(errors.some((e) => e.code === 'WRONG_TYPE' && e.path === `${path}/${target.length - 1}`), `${kind} ${c.name} ${path}`);
+          assert.ok(errors.some((e) => e.code === 'WRONG_TYPE' && e.path === path), `${kind} ${c.name} ${path}`);
           v.forEach((x, i) => visitArrays(x, `${path}/${i}`));
         } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) visitArrays(x, `${path}/${k}`);
       };

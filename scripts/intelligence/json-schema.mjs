@@ -61,10 +61,26 @@ const isPlainObject = (v) => {
 };
 const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 
-/** JSON text with object keys sorted at every depth; used for equality and for stable output. */
+/**
+ * True when an array's own keys are exactly its indexes 0..length-1 (plus
+ * `length`): no hole and no other property. JSON.parse only makes such arrays.
+ * The cost follows the properties present, not `length`, so `a.length = 1e9`
+ * on an empty array is answered at once.
+ */
+export function isDenseArray(value) {
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== value.length + 1) return false;
+  for (let i = 0; i < value.length; i++) if (keys[i] !== String(i)) return false;
+  return true;
+}
+
+/** JSON text with object keys sorted at every depth; used for equality and for stable output. Throws on a sparse array. */
 export function canonicalJson(value, indent) {
   const sort = (v) => {
-    if (Array.isArray(v)) return Array.from(v, sort); // Array.from visits holes (as undefined); map would keep them
+    if (Array.isArray(v)) {
+      if (!isDenseArray(v)) throw new TypeError('canonicalJson: a sparse array or an array with other properties');
+      return v.map(sort);
+    }
     if (isPlainObject(v)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
     return v;
   };
@@ -200,13 +216,18 @@ function visit(root, schema, value, path, errors) {
   const fail = (keyword, message) => errors.push({ path, keyword, message });
   const actual = typeOf(value);
   if (actual === null) return fail('type', 'is not a JSON value');
+  // A hole or a non-index property is not JSON. One error, and the array is not walked:
+  // its length may be huge while almost nothing is in it.
+  if (actual === 'array' && !isDenseArray(value)) return fail('type', 'is not a JSON value (a sparse array or an array with other properties)');
   if ('$ref' in schema) visit(root, resolveRef(root, schema.$ref, path), value, path, errors);
   if ('type' in schema) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
     if (!types.some((t) => matchesType(t, value))) fail('type', `must be ${types.join(' or ')}, found ${actual}`);
   }
-  if ('const' in schema && canonicalJson(value) !== canonicalJson(schema.const)) fail('const', `must be ${JSON.stringify(schema.const)}`);
-  if ('enum' in schema && !schema.enum.some((e) => canonicalJson(e) === canonicalJson(value))) fail('enum', `must be one of ${JSON.stringify(schema.enum)}`);
+  // canonicalJson throws on a sparse array nested in the value; that value matches no const or enum.
+  const text = ('const' in schema || 'enum' in schema) ? (() => { try { return canonicalJson(value); } catch { return null; } })() : null;
+  if ('const' in schema && text !== canonicalJson(schema.const)) fail('const', `must be ${JSON.stringify(schema.const)}`);
+  if ('enum' in schema && !schema.enum.some((e) => canonicalJson(e) === text)) fail('enum', `must be one of ${JSON.stringify(schema.enum)}`);
 
   if (actual === 'object' && schema.additionalProperties === false) {
     const properties = schema.properties ?? {};
@@ -218,20 +239,20 @@ function visit(root, schema, value, path, errors) {
   }
   if (actual === 'array') {
     const prefix = schema.prefixItems ?? [];
-    // Every index, not forEach: a hole in a sparse array is not a JSON value and must be reported.
+    // The array is dense here (checked above), so every index holds an item.
     for (let i = 0; i < value.length; i++) {
       const item = value[i];
-      if (!Object.hasOwn(value, i)) errors.push({ path: `${path}/${i}`, keyword: 'type', message: 'is not a JSON value (a hole in a sparse array)' });
-      else if (i < prefix.length) visit(root, prefix[i], item, `${path}/${i}`, errors);
+      if (i < prefix.length) visit(root, prefix[i], item, `${path}/${i}`, errors);
       else if (schema.items === false) errors.push({ path: `${path}/${i}`, keyword: 'items', message: 'is beyond the last allowed item' });
       else if (schema.items) visit(root, schema.items, item, `${path}/${i}`, errors);
     }
     if ('minItems' in schema && value.length < schema.minItems) fail('minItems', `must have at least ${schema.minItems} item(s), found ${value.length}`);
     if ('maxItems' in schema && value.length > schema.maxItems) fail('maxItems', `must have at most ${schema.maxItems} item(s), found ${value.length}`);
     if (schema.uniqueItems === true) {
-      // Holes are reported above; compare the items that are there.
-      const items = value.filter(() => true);
-      if (new Set(items.map((v) => canonicalJson(v))).size !== items.length) fail('uniqueItems', 'must not repeat an item');
+      // An item that is not JSON (a nested sparse array) is reported by its own visit; skip the comparison then.
+      let texts = null;
+      try { texts = value.map((v) => canonicalJson(v)); } catch { texts = null; }
+      if (texts && new Set(texts).size !== texts.length) fail('uniqueItems', 'must not repeat an item');
     }
   }
   if (actual === 'string') {

@@ -52,7 +52,7 @@ assertValidRecord('test-events', doc);           // returns doc, or throws Recor
 | `ADMISSION_TRANSITIONS` | The admission state machine. |
 | `loadSchema(kind)` | The parsed schema, checked closed by `checkSchema`. |
 | `kindOf(document)` | The kind a document claims by its `schema` value (any version), or `null`. |
-| `canonicalJson(value)` | Canonical JSON text (below). Throws on a non-JSON value, including a hole in a sparse array. |
+| `canonicalJson(value)` | Canonical JSON text (below). Throws on a non-JSON value, including a sparse array or an array with other properties. |
 | `recordDigest(value)` | SHA-256 hex of `canonicalJson(value)`. |
 | `manifestDigest(manifest)` | Same as `recordDigest`; the manifest digest. |
 | `unsignedDigest(document)` | `recordDigest` of the document without its `signature` property. What an admission or generation signature covers. |
@@ -96,10 +96,13 @@ would turn it into U+FFFD, so two different titles would share one id, and
 reports it as `MALFORMED_STRING`. This holds for every kind, so any record
 that validates has a `recordDigest`.
 
-**Arrays.** Every index from 0 to `length - 1` is checked, so a hole in a
-sparse array (`new Array(1)`, `[, 'x']`) is `WRONG_TYPE` at its index, not
-skipped. `canonicalJson` refuses a hole rather than dropping it, so a holey
-array never digests like a shorter one.
+**Arrays.** An array is JSON only when its own properties are exactly its
+indexes 0 to `length - 1`. A sparse array (`new Array(1)`, `[, 'x']`, or an
+empty array whose `length` was set to 1e9) and an array with any other
+property (`list.foo = NaN`) are `WRONG_TYPE` once, at the array itself, and
+are not walked, so the cost follows the data present, not `length`.
+`canonicalJson` refuses both rather than dropping anything, so such an array
+never digests like another record.
 
 **Parsed input.** `validate` takes an already-parsed JSON value and never
 parses text. A string (JSON text or not), a `Buffer` or any other non-plain
@@ -164,7 +167,7 @@ no structural error, so a document gets either kind of error, not both.
 | `UNKNOWN_SCHEMA_VERSION` | envelope | `schema` is not this kind's v1 constant. |
 | `UNKNOWN_FIELD` | schema | An object has an undeclared property. The name is shown only if it is a plain identifier. |
 | `MISSING_FIELD` | schema | A required property is absent. |
-| `WRONG_TYPE` | schema | Wrong JSON type, or not a JSON value (including a hole in a sparse array). |
+| `WRONG_TYPE` | schema | Wrong JSON type, or not a JSON value (including a sparse array or an array with other properties, reported at the array). |
 | `INVALID_VALUE` | schema | A const, enum, pattern, length, range or size rule fails. |
 | `NON_FINITE_NUMBER` | schema | NaN or an infinity. JSON text `1e999` parses to Infinity. |
 | `MALFORMED_STRING` | schema | A string or property name has a lone UTF-16 surrogate. JSON text `"\ud800"` parses to one. A bad property name is reported at its object. |
