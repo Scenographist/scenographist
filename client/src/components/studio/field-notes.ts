@@ -1,0 +1,74 @@
+/**
+ * Field mode draft notes (#156). A draft is the person's text about one scene
+ * object, kept in this browser as they type. It is not a review comment and is
+ * never posted on its own: posting goes through the existing saved-take review
+ * handoff. Nothing here writes the scene.
+ */
+import { useCallback, useEffect, useState } from "react";
+
+export const FIELD_NOTES_KEY = "scenographist.field-notes";
+export type FieldNotes = Record<string, string>;
+
+type ReadStore = Pick<Storage, "getItem"> | undefined;
+type WriteStore = Pick<Storage, "setItem" | "removeItem"> | undefined;
+
+function safeStorage(): Storage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+const storeKey = (sceneId: string) => `${FIELD_NOTES_KEY}.${sceneId}`;
+
+/** Drafts for one scene, by object id. Missing, blocked or malformed storage reads as none. */
+export function readFieldNotes(sceneId: string, storage: ReadStore = safeStorage()): FieldNotes {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(storeKey(sceneId)) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== ""));
+  } catch {
+    return {};
+  }
+}
+
+/** Returns the next drafts; an empty text removes that object's draft. */
+export function withFieldNote(notes: FieldNotes, objectId: string, text: string): FieldNotes {
+  const next = { ...notes };
+  if (text.trim()) next[objectId] = text;
+  else delete next[objectId];
+  return next;
+}
+
+export function storeFieldNotes(sceneId: string, notes: FieldNotes, storage: WriteStore = safeStorage()) {
+  try {
+    if (Object.keys(notes).length) storage?.setItem(storeKey(sceneId), JSON.stringify(notes));
+    else storage?.removeItem(storeKey(sceneId));
+  } catch {
+    // Private windows and blocked storage keep drafts for this visit only.
+  }
+}
+
+/** Appends a measured distance to a draft on its own line. */
+export function attachToNote(text: string, line: string) {
+  return text.trim() ? `${text.replace(/\s+$/, "")}\n${line}` : line;
+}
+
+/** Drafts for the scene, stored as they change. */
+export function useFieldNotes(sceneId: string | undefined) {
+  const [state, setState] = useState<{ sceneId?: string; notes: FieldNotes }>(() => ({ sceneId, notes: sceneId ? readFieldNotes(sceneId) : {} }));
+  useEffect(() => {
+    if (state.sceneId !== sceneId) setState({ sceneId, notes: sceneId ? readFieldNotes(sceneId) : {} });
+  }, [sceneId, state.sceneId]);
+  const notes = state.sceneId === sceneId ? state.notes : {};
+  const setNote = useCallback((objectId: string, text: string) => {
+    setState(current => {
+      if (!current.sceneId) return current;
+      const next = withFieldNote(current.notes, objectId, text);
+      storeFieldNotes(current.sceneId, next);
+      return { ...current, notes: next };
+    });
+  }, []);
+  return [notes, setNote] as const;
+}

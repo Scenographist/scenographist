@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import type { SceneCreation } from '../../shared/scene-creation';
+import { sampleObjects, type SceneCreation } from '../../shared/scene-creation';
 import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
@@ -17,6 +17,13 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   let receipt = await lookup();
   if (receipt && receipt.request !== encoded) throw new ApiError(409, 'Creation request changed; retry the original request or start a new scene');
   if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId);
+  // A sample is laid out before anything is written, so one that does not fit
+  // the requested bounds is refused with no receipt, project or scene.
+  let objects: Scene['objects'] = [];
+  if (input.sample) {
+    try { objects = sampleObjects(input.sample, input.bounds); }
+    catch (e) { throw new ApiError(422, e instanceof Error ? e.message : 'The sample could not be laid out'); }
+  }
   if (!receipt) {
     await env.DB.prepare('INSERT OR IGNORE INTO scene_creations(user_id,request_id,request,project_id,scene_id,take_id,created_at) VALUES(?,?,?,?,?,?,?)')
       .bind(userId, input.requestId, encoded, input.project.kind === 'existing' ? input.project.id : projectId(), sceneId(), takeId(), now()).run();
@@ -25,7 +32,7 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   }
   if (!receipt.completed) {
     const scene: Scene = { id: receipt.scene_id, projectId: receipt.project_id, title: input.title,
-      discipline: input.discipline, bounds: input.bounds, objects: [], revision: 0,
+      discipline: input.discipline, bounds: input.bounds, objects, revision: 0,
       settings: { takes: { currentTakeId: receipt.take_id, approvedTakeId: null, camera: defaultTakeCamera(input.bounds) } } };
     // Each conditional write also checks completion inside the transaction. A
     // concurrent replay cannot overwrite edits or resurrect a deleted scene.

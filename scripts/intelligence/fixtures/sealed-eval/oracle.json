@@ -1,0 +1,14 @@
+{
+  "schema": "sceno.intelligence.sealed-eval/v1",
+  "kind": "oracle",
+  "suiteDigest": "355e48ce58a25b945781ef9d01364803d7fce0a3c227a7ac4f60b782a763fa86",
+  "canary": "SCENO-CANARY-5f1c0d9e2a7b4c6e8d3f1a2b3c4d5e6f",
+  "answers": {
+    "t1": "shared/playback/ticks.ts",
+    "t2": [
+      "shared/playback/score.ts",
+      "shared/playback/engine.ts"
+    ],
+    "t3": "705600000"
+  }
+}

@@ -10,6 +10,7 @@
  */
 import type { Scene } from "../../../shared/scene";
 import { displayUnitsFor } from "../../../shared/units";
+import { fileUnits } from "../../../shared/export/file-units";
 import { drawnObjects } from "./geometry";
 import { EXPORT_TARGETS } from "./targets";
 
@@ -19,45 +20,6 @@ const MESH_WRITERS = new Set([
   "models-fbx",
   "models-usdz",
   "engine-lods",
-]);
-
-/**
- * Output units per writer, as each writer states them in its file (see
- * docs/handoff-packages.md). Drawings and their schedules follow the scene's
- * display units; copied files keep whatever the provider or capture stored.
- */
-const WRITER_UNITS: Record<string, string> = {
-  "usd-previs": "centimetres, Y up",
-  "usd-cameras-lights": "centimetres, Y up",
-  "dxf-stage": "metres, Z up",
-  "dxf-bim": "metres, Z up",
-  ifc: "metres, Z up",
-  "stage-mvr": "millimetres, Z up",
-  "glb-engine": "metres, Y up",
-  "engine-collision": "metres, Y up",
-  "engine-manifest": "metres, Y up",
-  schedule: "metres",
-  "build-sheet-cut-lists": "millimetres",
-  "scene-materials": "no lengths",
-  "experience-plan": "metres, X/Z plan (Y up)",
-  "experience-power-av": "metres and watts",
-  models: "as generated (not rescaled)",
-  "models-fbx": "as generated (not rescaled)",
-  "models-usdz": "as generated (not rescaled)",
-  "engine-lods": "as generated (not rescaled)",
-  "world-splat": "as captured (not rescaled)",
-};
-/** Writers whose files differ in units (#140 experience packs, #216). */
-const PATH_UNITS: Record<string, string> = {
-  "experience/graphics-schedule.csv": "metres and degrees",
-  "experience/visitor-route.csv": "metres, square metres and seconds",
-  "bim/opening-schedule.csv": "metres and degrees",
-};
-const DRAWING_PATHS = new Set(["experience/stand-drawing.pdf", "bim/plan.pdf"]);
-const DRAWING_WRITERS = new Set([
-  "stage-drawings",
-  "film-plan",
-  "film-shotlist",
 ]);
 
 export type ReadinessFileState =
@@ -111,10 +73,7 @@ export interface ReadinessInput {
 export function packageReadiness(input: ReadinessInput) {
   const { pkg, scene, files } = input;
   const display = displayUnitsFor(scene);
-  const unitsOf = (writer: string, path: string) =>
-    DRAWING_WRITERS.has(writer) || DRAWING_PATHS.has(path)
-      ? `${display === "imperial" ? "feet and inches" : "metres"} (scene display units)`
-      : (PATH_UNITS[path] ?? WRITER_UNITS[writer] ?? "not stated by the writer");
+  const unitsOf = (writer: string, path: string) => fileUnits(writer, path, display);
   const rows = files.map((f) => {
     const fidelity =
       MESH_WRITERS.has(f.writer) || f.fidelity !== "exact"

@@ -93,6 +93,8 @@ it("rejects unsupported and oversized reference batches before uploading any fil
   const client = new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({projectId:"upload-fixture"}));
+  // #353: without a brief the sheet opens on creation; the brief is one step away.
+  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   const field = screen.getByLabelText(/Reference images/);
   expect(field.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
   fireEvent.change(field,{target:{files:[new File(["png"],"good.png",{type:"image/png"}),new File(["GIF89a"],"bad.gif",{type:"image/gif"})]}});
@@ -146,6 +148,8 @@ it.each([{}, { key: "" }, { key: 42 }])("refuses a malformed reference receipt %
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "receipt-fixture" }));
+  // #353: without a brief the sheet opens on creation; the brief is one step away.
+  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [new File(["png"], "first.png", { type: "image/png" })] } });
   expect((await screen.findByRole("alert")).textContent).toContain("missing asset receipt");
   expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("0/6");
@@ -358,6 +362,8 @@ it("shows a live word count, fills a sample, clears it and starts only a ready b
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "word-count" }));
+  // #353: without a brief the sheet opens on creation; the brief is one step away.
+  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   const field = screen.getByLabelText("Design brief or script page");
   const help = screen.getByTestId("brief-readiness");
   expect(field.getAttribute("aria-describedby")).toBe(help.id);

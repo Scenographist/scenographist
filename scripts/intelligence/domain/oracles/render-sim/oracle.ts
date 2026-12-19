@@ -1,0 +1,310 @@
+// SCENO-INT-39 (#619): rendering and simulation oracle receipt.
+//
+// Renders small hand-built scenes with the CPU reference rasterizer
+// (native/render/raster.ts) and walks the games-lens capsule
+// (shared/lens/games/collision.ts), then compares every answer with the
+// closed-form or independently written reference in reference.mjs at the
+// tolerance fixed in tolerances.mjs. The simulation section checks the
+// integrator library itself: no general physics integrator exists in the
+// product at this revision, so that binding is recorded as not run.
+// Product functions are passed in, so tests can substitute wrong versions.
+//
+// Usage: node --import tsx scripts/intelligence/domain/oracles/render-sim/oracle.ts [--out file]
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import * as raster from '../../../../../native/render/raster';
+import type { ResolvedScene, Triangle } from '../../../../../native/render/scene';
+import * as collision from '../../../../../shared/lens/games/collision';
+import {
+  EXPECTED_ORDER, INTEGRATORS, oscillator, observedOrder,
+  refFloorPoint, refFloorRadiance, refPlanTimeOfImpact, refProject, refRectPixels, refStratifiedFraction,
+} from './reference.mjs';
+import { REQUIRED_NOT_RUN, TOLERANCES, TOLERANCE_TABLE_VERSION } from './tolerances.mjs';
+import { verdictOf } from './validate.mjs';
+
+export const SCHEMA = 'scenographist.render-sim-oracle/1';
+export const ROOT = resolve(import.meta.dirname, '../../../../..');
+const DIR = 'scripts/intelligence/domain/oracles/render-sim';
+
+export const SUBJECT_FILES = ['native/render/raster.ts', 'native/render/math.ts', 'shared/lens/games/collision.ts', 'shared/lens/geometry.ts', 'shared/scene.ts'];
+export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`];
+
+export interface Product {
+  rasterize: typeof raster.rasterize;
+  projectPoint: typeof raster.projectPoint;
+  stepCapsule: typeof collision.stepCapsule;
+  surfaceHeight: typeof collision.surfaceHeight;
+}
+export const PRODUCT: Product = { rasterize: raster.rasterize, projectPoint: raster.projectPoint, stepCapsule: collision.stepCapsule, surfaceHeight: collision.surfaceHeight };
+
+type Vec3 = [number, number, number];
+type Value = number | string;
+export interface Measurement { id: string; quantity: string; unit: string; inputs: Record<string, Value>; expected: Value; actual: Value; tolerance: number; verdict: 'pass' | 'fail' }
+
+// --- Scene construction -----------------------------------------------------------------------
+
+interface Mat { base: Vec3; unlit: boolean }
+/** A quad as two triangles sharing the a-c diagonal. */
+function quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, instance: number, material: number, normal: Vec3): Triangle[] {
+  const uv: Triangle['uv'] = [[0, 0], [1, 0], [1, 1]];
+  return [{ p: [a, b, c], uv, normal, instance, material }, { p: [a, c, d], uv, normal, instance, material }];
+}
+function scene(triangles: Triangle[], materials: Mat[], lights: ResolvedScene['lights'] = []): ResolvedScene {
+  const instances = [...new Set(triangles.map((t) => t.instance))].sort((a, b) => a - b).map((i) => ({ id: `i${i}`, name: `oracle-${i}`, proxy: false }));
+  return {
+    takeId: 'oracle', takeDigest: 'oracle',
+    instances,
+    materials: materials.map((m, i) => ({ id: `m${i}`, version: 1, base: m.base, unlit: m.unlit, texture: null })),
+    lights, triangles, unitConversions: 0,
+  };
+}
+/** Screen-facing rectangle at depth d in front of a camera at the origin looking down -Z. */
+const wall = (x0: number, x1: number, y0: number, y1: number, d: number, inst: number, mat: number) =>
+  quad([x0, y0, -d], [x1, y0, -d], [x1, y1, -d], [x0, y1, -d], inst, mat, [0, 0, 1]);
+const FRONT = { id: 'front', revision: 1, position: [0, 0, 0] as Vec3, target: [0, 0, -1] as Vec3, verticalFovDeg: 90, near: 0.05 };
+const WHITE: Mat = { base: [1, 1, 1], unlit: true };
+
+// --- Cases ------------------------------------------------------------------------------------
+
+function caseList(p: Product) {
+  const out: Measurement[] = [];
+  const add = (id: string, quantity: string, inputs: Record<string, Value>, expected: Value, actual: () => Value) => {
+    const { unit, tolerance } = TOLERANCES[quantity as keyof typeof TOLERANCES];
+    let a: Value;
+    try { a = actual(); } catch (e) { a = `threw: ${(e as Error).name}`; }
+    if (typeof a === 'number' && !Number.isFinite(a)) a = `non-finite: ${String(a)}`;
+    out.push({ id, quantity, unit, inputs, expected, actual: a, tolerance, verdict: verdictOf({ unit, expected, actual: a, tolerance }) });
+  };
+  const S = 64;
+  const countId = (r: raster.RasterResult, inst: number) => r.ids.reduce((n, v) => n + (v === inst ? 1 : 0), 0);
+
+  // Projection of an off-axis camera, corners of a unit box and a point behind the camera.
+  const cam = { id: 'oblique', revision: 1, position: [1.3, 1.7, 4.2] as Vec3, target: [0.2, 0.9, -0.5] as Vec3, verticalFovDeg: 50, near: 0.1 };
+  const corners: Vec3[] = [];
+  for (const x of [-0.5, 0.5]) for (const y of [0, 1]) for (const z of [-0.5, 0.5]) corners.push([x, y, z]);
+  corners.forEach((c, i) => {
+    const e = refProject(cam, 320, 180, c)!;
+    add(`projection.corner${i}.x`, 'projection.px', { x: c[0], y: c[1], z: c[2] }, e[0], () => p.projectPoint(cam, 320, 180, c)![0]);
+    add(`projection.corner${i}.y`, 'projection.px', { x: c[0], y: c[1], z: c[2] }, e[1], () => p.projectPoint(cam, 320, 180, c)![1]);
+    add(`projection.corner${i}.depth`, 'projection.depth', { x: c[0], y: c[1], z: c[2] }, e[2], () => p.projectPoint(cam, 320, 180, c)![2]);
+  });
+  add('projection.behind', 'projection.side', { x: 3, y: 2.5, z: 9 }, 'behind', () => (p.projectPoint(cam, 320, 180, [3, 2.5, 9]) === null ? 'behind' : 'front'));
+
+  // Coverage of rectangles whose edges sit on whole or quarter pixels (never on a pixel centre): x = 32 + 16·X, y = 32 - 16·Y.
+  for (const [x0, x1, y0, y1] of [[-1, 0.75, -0.5, 1], [-0.390625, 0.234375, -1.140625, 0.078125], [0.546875, 3, -3, -0.671875]]) {
+    const a = refProject(FRONT, S, S, [x0, y1, -2])!, b = refProject(FRONT, S, S, [x1, y0, -2])!;
+    const exp = refRectPixels(a[0], b[0], a[1], b[1], S, S);
+    add(`coverage.rect.${x0}.${x1}.${y0}.${y1}`, 'coverage.pixels', { x0, x1, y0, y1, depth: 2 }, exp,
+      () => countId(p.rasterize(scene(wall(x0, x1, y0, y1, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 1, seed: 1 }), 0));
+  }
+
+  // Fill rule: the quad's diagonal runs through pixel centres; no pixel inside may be lost.
+  {
+    const x0 = -1, x1 = 1, y0 = -1, y1 = 1; // screen 16..48 both ways; diagonal y = x passes every centre (i+0.5, i+0.5)
+    add('fill.diagonal-through-centres', 'fill.crack-pixels', { x0, x1, y0, y1 }, 0, () => {
+      const r = p.rasterize(scene(wall(x0, x1, y0, y1, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 1, seed: 1 });
+      let holes = 0;
+      for (let y = 17; y < 47; y++) for (let x = 17; x < 47; x++) if (r.ids[y * S + x] !== 0) holes++;
+      return holes;
+    });
+    // Two separate quads sharing a vertical edge that runs through pixel centres (x = 32.5).
+    add('fill.shared-edge-no-gap', 'fill.crack-pixels', { edgeX: 0.03125 }, 0, () => {
+      const left = wall(-1, 0.03125, -1, 1, 2, 0, 0), right = wall(0.03125, 1, -1, 1, 2, 1, 0);
+      const rr = p.rasterize(scene([...left, ...right], [WHITE]), FRONT, { width: S, height: S, samples: 1, seed: 1 });
+      let gaps = 0;
+      for (let y = 17; y < 47; y++) for (let x = 17; x < 47; x++) if (rr.ids[y * S + x] < 0) gaps++;
+      return gaps;
+    });
+  }
+
+  // Depth: nearer wins whatever the order; an exact tie keeps the first submitted.
+  for (const order of ['near-first', 'far-first'] as const) {
+    const near = wall(-0.5, 0.5, -0.5, 0.5, 2, 0, 0), far = wall(-1, 1, -1, 1, 4, 1, 0);
+    const tris = order === 'near-first' ? [...near, ...far] : [...far, ...near];
+    add(`depth.${order}`, 'depth.winner', { order }, 'i0',
+      () => `i${p.rasterize(scene(tris, [WHITE]), FRONT, { width: S, height: S, samples: 1, seed: 1 }).ids[32 * S + 32]}`);
+  }
+  add('depth.tie-first-submitted', 'depth.winner', { rule: 'strictly-nearer-replaces' }, 'i0',
+    () => `i${p.rasterize(scene([...wall(-1, 1, -1, 1, 2, 0, 0), ...wall(-1, 1, -1, 1, 2, 1, 0)], [WHITE]), FRONT, { width: S, height: S, samples: 1, seed: 1 }).ids[32 * S + 32]}`);
+
+  // Stratified antialiasing: a vertical edge at x = 32 + 16·X.
+  const bg = raster.RENDER_DEFAULTS.background[0];
+  for (const seed of [1, 7, 12345]) {
+    // edge at 10.25 px: X = (10.25 - 32) / 16
+    const X = (10.25 - 32) / 16, f = 1 - refStratifiedFraction(0.25, 4);
+    add(`coverage.stratified-exact.seed${seed}`, 'coverage.stratified-exact', { edgePx: 10.25, samples: 16, seed }, bg * (1 - f) + f,
+      () => p.rasterize(scene(wall(X, 9, -9, 9, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 16, seed }).linear[(32 * S + 10) * 3]);
+    const X2 = (10.4 - 32) / 16;
+    add(`coverage.stratified-bound.seed${seed}`, 'coverage.stratified-bound', { edgePx: 10.4, samples: 16, seed }, 0.6,
+      () => (p.rasterize(scene(wall(X2, 9, -9, 9, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 16, seed }).linear[(32 * S + 10) * 3] - bg) / (1 - bg));
+  }
+
+  // Furnace: a view filled by unlit white is exactly 1 everywhere; ambient-only grey is albedo x ambient.
+  add('furnace.unlit-white', 'furnace.unlit-max-error', { samples: 16 }, 0, () => {
+    const r = p.rasterize(scene(wall(-9, 9, -9, 9, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 16, seed: 3 });
+    return r.linear.reduce((m, v) => Math.max(m, Math.abs(v - 1)), 0);
+  });
+  for (const albedo of [0.5, 0.18]) {
+    add(`furnace.ambient.${albedo}`, 'furnace.ambient-ratio', { albedo, ambient: 0.08 }, 1, () => {
+      const r = p.rasterize(scene(wall(-9, 9, -9, 9, 2, 0, 0), [{ base: [albedo, albedo, albedo], unlit: false }]), FRONT, { width: S, height: S, samples: 4, seed: 3, ambient: 0.08 });
+      return r.linear.reduce((w, v) => { const q = v / (albedo * 0.08); return Math.abs(q - 1) > Math.abs(w - 1) ? q : w; }, 1);
+    });
+  }
+
+  // Lambert floor under a point light: per-pixel ratio, inverse square and the albedo identity.
+  const floor = (albedo: number) => scene(quad([-20, 0, -20], [20, 0, -20], [20, 0, 20], [-20, 0, 20], 0, 0, [0, 1, 0]), [{ base: [albedo, albedo, albedo], unlit: false }],
+    [{ id: 'l', revision: 1, position: [0.4, 2, -0.3], color: [1, 1, 1], intensityCd: 50 }]);
+  const down = { id: 'down', revision: 1, position: [0, 3, 2.5] as Vec3, target: [0, 0, 0] as Vec3, verticalFovDeg: 60, near: 0.05 };
+  const FW = 96, FH = 64, albedo = 0.6;
+  const lit = (() => { try { return p.rasterize(floor(albedo), down, { width: FW, height: FH, samples: 1, seed: 1, ambient: 0.08 }); } catch { return null; } })();
+  for (let y = 4; y < FH; y += 12) for (let x = 4; x < FW; x += 12) {
+    const P = refFloorPoint(down, FW, FH, x + 0.5, y + 0.5);
+    if (!P) continue;
+    const e = refFloorRadiance({ albedo, ambient: 0.08, exposure: 1, light: { position: [0.4, 2, -0.3], color: 1, intensityCd: 50 }, point: P });
+    add(`radiance.floor.${x}.${y}`, 'radiance.ratio', { px: x, py: y, albedo }, 1, () => lit!.linear[(y * FW + x) * 3] / e);
+  }
+  {
+    // A light straight above the pixel at the image centre, at heights h and 2h: direct term ratio is exactly 4.
+    const centre = refFloorPoint(down, FW, FH, FW / 2 + 0.5, FH / 2 + 0.5)!;
+    const direct = (h: number) => {
+      const sc = floor(albedo); sc.lights[0].position = [centre[0], h, centre[2]];
+      const r = p.rasterize(sc, down, { width: FW, height: FH, samples: 1, seed: 1, ambient: 0 });
+      return r.linear[((FH / 2) * FW + FW / 2) * 3];
+    };
+    add('energy.inverse-square.h1-h2', 'energy.inverse-square', { h: 1.5 }, 4, () => direct(1.5) / direct(3));
+    // pi x radiance / irradiance = albedo: the reflected exitance never exceeds the incident light.
+    add('energy.lambert-albedo', 'energy.lambert-albedo', { albedo, h: 1.5 }, albedo, () => (Math.PI * direct(1.5)) / (50 / (1.5 * 1.5)));
+  }
+
+  // Simulation library: convergence order and exact energy behaviour on a closed-form oscillator.
+  const osc = oscillator(2), s0 = { x: 1, v: 0 };
+  for (const [name, n] of [['explicit-euler', 256], ['semi-implicit-euler', 256], ['rk4', 32]] as const)
+    add(`sim.order.${name}`, 'sim.order', { omega: 2, T: 2, n }, EXPECTED_ORDER[name], () => observedOrder(INTEGRATORS[name], osc, s0, 2, n).order);
+  {
+    const w = 2, dt = 0.05, n = 200;
+    add('sim.energy.explicit-euler-growth', 'sim.energy-ratio', { omega: w, dt, n }, (1 + w * w * dt * dt) ** n, () => {
+      let s = s0; for (let i = 0; i < n; i++) s = INTEGRATORS['explicit-euler'](s, dt, osc.accel);
+      return osc.energy(s.x, s.v) / osc.energy(s0.x, s0.v);
+    });
+    add('sim.energy.semi-implicit-modified', 'sim.energy-ratio', { omega: w, dt, n: 10_000 }, 1, () => {
+      const H = (s: { x: number; v: number }) => 0.5 * s.v * s.v + 0.5 * w * w * s.x * s.x - 0.5 * w * w * dt * s.x * s.v;
+      let s = s0, worst = 1; for (let i = 0; i < 10_000; i++) { s = INTEGRATORS['semi-implicit-euler'](s, dt, osc.accel); const r = H(s) / H(s0); if (Math.abs(r - 1) > Math.abs(worst - 1)) worst = r; }
+      return worst;
+    });
+  }
+
+  // Walk-mode collision against a thin wall, a low box and a ramp (defaults from the games schema).
+  const M = { capsuleRadius: 0.35, capsuleHeight: 1.8, stepHeight: 0.45 };
+  const box = (id: string, shape: 'box' | 'wedge', x: number, y: number, z: number, width: number, height: number, depth: number) =>
+    ({ objectId: id, shape, position: { x, y, z }, rotation: { x: 0, y: 0, z: 0 }, size: { width, height, depth }, visualOnly: false });
+  const wallC = box('wall', 'box', 0, 1.5, -2, 4, 3, 0.2);
+  const expanded = { minX: -2 - M.capsuleRadius, maxX: 2 + M.capsuleRadius, minZ: -2.1 - M.capsuleRadius, maxZ: -1.9 + M.capsuleRadius };
+  for (const dz of [-1.5, -1.7, -1.6]) {
+    const start = { x: 0, y: 0, z: 0 }, d = { x: 0, z: dz };
+    const toi = refPlanTimeOfImpact(start, d, expanded);
+    const exp = toi === null || toi >= 1 ? 'accepted' : 'refused';
+    add(`collision.wall.dz${dz}`, 'collision.outcome', { dz }, exp, () => {
+      const r = p.stepCapsule(start, d, [wallC], M);
+      return r === start ? 'refused' : 'accepted';
+    });
+  }
+  {
+    // From touching the wall's near face, the smallest accepted step lands beyond it: thickness + 2 x radius.
+    const start = { x: 0, y: 0, z: -1.9 + M.capsuleRadius };
+    add('collision.tunnel-threshold', 'collision.tunnel-threshold', { thickness: 0.2, radius: M.capsuleRadius }, 0.2 + 2 * M.capsuleRadius, () => {
+      let lo = 0.01, hi = 20;
+      if (p.stepCapsule(start, { x: 0, z: -lo }, [wallC], M) !== start) return lo;
+      for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (p.stepCapsule(start, { x: 0, z: -mid }, [wallC], M) === start) lo = mid; else hi = mid; }
+      return hi;
+    });
+  }
+  add('collision.step-up', 'collision.ground-height', { top: 0.2, stepHeight: M.stepHeight }, 0.2,
+    () => p.stepCapsule({ x: 0, y: 0, z: 0 }, { x: 0, z: -1 }, [box('kerb', 'box', 0, 0.1, -1, 2, 0.2, 2)], M).y);
+  add('collision.too-tall', 'collision.outcome', { top: 0.5, stepHeight: M.stepHeight }, 'refused', () => {
+    const s = { x: 0, y: 0, z: 0 };
+    return p.stepCapsule(s, { x: 0, z: -1 }, [box('riser', 'box', 0, 0.25, -1, 2, 0.5, 2)], M) === s ? 'refused' : 'accepted';
+  });
+  for (const z of [-1.5, 0, 1]) {
+    // Ramp 4 m deep rising 1 m along local +Z, centred at the origin: height = (z + 2) / 4.
+    add(`collision.ramp.z${z}`, 'collision.ground-height', { z }, (z + 2) / 4, () => p.surfaceHeight(box('ramp', 'wedge', 0, 0.5, 0, 2, 1, 4), 0, z) ?? Number.NaN);
+  }
+  return out;
+}
+
+export interface Finding { id: string; severity: 'info' | 'low' | 'medium'; statement: string }
+/** Derived from the measurements, not asserted: the tunnelling threshold against the schema's speed limits. */
+function findingsOf(ms: Measurement[], p: Product): Finding[] {
+  const out: Finding[] = [];
+  // Probe: a rectangle whose four edges all lie on pixel centres. Inclusive coverage alone cannot decide
+  // those pixels; a top-left rule would. Count rows and columns that come out partly covered.
+  try {
+    const S = 64, r = p.rasterize(scene(wall(-0.40625, 0.21875, -1.15625, 0.09375, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 1, seed: 1 });
+    const inclusive = refRectPixels(25.5, 35.5, 30.5, 50.5, S, S);
+    let got = 0; for (let i = 0; i < r.ids.length; i++) if (r.ids[i] === 0) got++;
+    if (got !== inclusive) out.push({
+      id: 'no-tie-break-fill-rule', severity: 'info',
+      statement: `With every edge exactly on pixel centres, the CPU reference covered ${got} pixels where inclusive edges give ${inclusive} ` +
+        'and a top-left rule would give a different but consistent count: rounding decides each centre pixel, so a centre-aligned edge can come out ragged. ' +
+        'Shared edges show no cracks (fill.* cases). Matters only if a GPU renderer is compared pixel-exact on centre-aligned edges; the visual tolerance band absorbs it.',
+    });
+  } catch { /* the measurements already record a throwing rasterizer */ }
+  const t = ms.find((m) => m.id === 'collision.tunnel-threshold');
+  if (!t || t.verdict !== 'pass') return out;
+  const perFrameDefault = 6 * 0.1, perFrameMax = 100 * 0.1, r = 0.35;
+  return [...out, {
+    id: 'discrete-collision-tunnelling',
+    severity: 'low',
+    statement: `stepCapsule tests only the destination, so a step of at least wall thickness + 2 x radius passes through the wall (measured ${t.actual} m for a 0.2 m wall). ` +
+      `The walk loop caps a frame at 0.1 s: the default 6 m/s moves at most ${perFrameDefault.toFixed(1)} m, below the ${(2 * r).toFixed(1)} m floor of any threshold, so default settings cannot tunnel. ` +
+      `The schema allows runSpeed up to 100 m/s (${perFrameMax} m a frame), which passes through any wall thinner than ${(perFrameMax - 2 * r).toFixed(2)} m.`,
+  }];
+}
+
+const sha256 = (path: string) => createHash('sha256').update(readFileSync(resolve(ROOT, path))).digest('hex');
+
+export function buildOracleReceipt(opts: { product?: Product; revision?: string; dirtyFiles?: string[] } = {}) {
+  const measurements = caseList(opts.product ?? PRODUCT);
+  const failed = measurements.filter((m) => m.verdict === 'fail').length;
+  return {
+    schema: SCHEMA,
+    domain: 'oracle-render',
+    toleranceTable: TOLERANCE_TABLE_VERSION,
+    revision: opts.revision ?? null,
+    dirtyFiles: opts.dirtyFiles ?? [],
+    subject: SUBJECT_FILES.map((path) => ({ path, sha256: sha256(path) })),
+    checker: CHECKER_FILES.map((path) => ({ path, sha256: sha256(path) })),
+    reference: { path: `${DIR}/reference.mjs`, importsProductCode: false },
+    deviceClass: 'cpu-reference',
+    evidenceKind: 'fixture',
+    measurements,
+    findings: findingsOf(measurements, opts.product ?? PRODUCT),
+    summary: { total: measurements.length, passed: measurements.length - failed, failed },
+    verdict: failed === 0 ? 'pass' : 'fail',
+    notRun: [
+      { area: 'gpu-renderer', reason: 'GPU_RENDERERS in native/render/backend.ts is empty at this revision; only the CPU reference renders.' },
+      { area: 'shader-validation', reason: 'No shader source exists in the repository to compile or validate.' },
+      { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
+      { area: 'continuous-collision', reason: 'stepCapsule is discrete by design; the tunnelling threshold is measured and reported as a finding, not fixed here.' },
+      { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
+    ],
+  };
+}
+export type OracleReceipt = ReturnType<typeof buildOracleReceipt>;
+export { REQUIRED_NOT_RUN };
+
+const git = (args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const outAt = process.argv.indexOf('--out');
+  const dirty = git(['status', '--porcelain', '--', ...SUBJECT_FILES, ...CHECKER_FILES]).split('\n').filter(Boolean).map((l) => l.slice(3));
+  const receipt = buildOracleReceipt({ revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty });
+  const text = `${JSON.stringify(receipt, null, 2)}\n`;
+  if (outAt > 0) {
+    writeFileSync(process.argv[outAt + 1], text);
+    console.log(`${relative(process.cwd(), process.argv[outAt + 1])}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
+  } else process.stdout.write(text);
+  process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+}

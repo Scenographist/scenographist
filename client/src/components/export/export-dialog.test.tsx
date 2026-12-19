@@ -52,8 +52,9 @@ it("asks what is being handed off, then shows the planned files with fidelity, w
         })
       : new Response("{}", { status: 404 }),
   );
-  expect(screen.getByText("Previs pack")).toBeTruthy();
-  expect(screen.getByText("Engine pack")).toBeTruthy();
+  // Destination first (#140): one-word choices, Stage recommended for a stage scene.
+  expect(screen.getByRole("radio", { name: "Stage, recommended" }).getAttribute("aria-checked")).toBe("true");
+  for (const name of ["Engine", "Previs", "BIM"]) expect(screen.getByRole("radio", { name })).toBeTruthy();
   fireEvent.click(screen.getByTestId("pack-bim"));
   await waitFor(() => expect(screen.getByText("bim/scene.ifc")).toBeTruthy());
   expect(screen.getByText("visual only")).toBeTruthy();
@@ -136,7 +137,7 @@ it("retries a failed export with the chosen package and options", async () => {
     return Response.json({ status: url.endsWith("package-1") ? "failed" : "succeeded", error: url.endsWith("package-1") ? "Writer interrupted" : null, files: [] });
   });
   fireEvent.click(screen.getByTestId("pack-engine"));
-  fireEvent.change(screen.getByLabelText("Engine", { exact: true }), { target: { value: "ue5" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Engine" }), { target: { value: "ue5" } });
   await screen.findByTestId("export-file-tree");
   fireEvent.click(screen.getByRole("button", { name: "Export" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry export" }));
@@ -219,11 +220,13 @@ it("re-plans when an option changes and puts the options in the curl body", asyn
     }
     return new Response("{}", { status: 404 });
   });
+  // The recommended Stage destination is planned on open; Engine re-plans.
+  await waitFor(() => expect(plans).toEqual([{ kind: "stage", options: {} }]));
   fireEvent.click(screen.getByTestId("pack-engine"));
   await screen.findByTestId("export-file-tree");
-  expect(plans).toEqual([{ kind: "engine", options: { target: "godot4" } }]);
+  await waitFor(() => expect(plans).toEqual([{ kind: "stage", options: {} }, { kind: "engine", options: { target: "godot4" } }]));
   fireEvent.change(screen.getByLabelText("Blockout objects"), { target: { value: "omit" } });
-  await waitFor(() => expect(plans).toHaveLength(2));
+  await waitFor(() => expect(plans).toHaveLength(3));
   fireEvent.change(screen.getByLabelText("LODs"), { target: { value: "lod0-2" } });
   fireEvent.change(screen.getByLabelText("Texture limit"), { target: { value: "2048" } });
   fireEvent.click(screen.getByLabelText("Collision meshes"));

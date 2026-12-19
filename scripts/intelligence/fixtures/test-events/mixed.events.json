@@ -1,0 +1,171 @@
+{
+  "schema": "sceno.intelligence.test-events/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "suite": "client",
+  "run": {
+    "id": "123456789",
+    "attempt": 2,
+    "job": "validate"
+  },
+  "counts": {
+    "files": 6,
+    "assertions": 11,
+    "passed": 5,
+    "skipped": 3,
+    "todo": 1,
+    "assertionFailures": 1,
+    "setupFailures": 3,
+    "setupBlocked": 1
+  },
+  "files": [
+    {
+      "file": "client/src/fixture/after-all.test.ts",
+      "outcome": "setup-failure"
+    },
+    {
+      "file": "client/src/fixture/before-all.test.ts",
+      "outcome": "setup-failure"
+    },
+    {
+      "file": "client/src/fixture/describe-skip.test.ts",
+      "outcome": "skipped"
+    },
+    {
+      "file": "client/src/fixture/import-error.test.ts",
+      "outcome": "setup-failure"
+    },
+    {
+      "file": "client/src/fixture/mixed.test.ts",
+      "outcome": "failed"
+    },
+    {
+      "file": "client/src/fixture/same-title.test.ts",
+      "outcome": "passed"
+    }
+  ],
+  "events": [
+    {
+      "id": "a_1eee4fe49975dea7cd91909fe836a7e4",
+      "file": "client/src/fixture/after-all.test.ts",
+      "titlePath": [
+        "ran"
+      ],
+      "occurrence": 1,
+      "outcome": "passed",
+      "durationMs": 1
+    },
+    {
+      "id": "a_1e98ada6e33c0d93b7cc8eefecb041d3",
+      "file": "client/src/fixture/before-all.test.ts",
+      "titlePath": [
+        "one"
+      ],
+      "occurrence": 1,
+      "outcome": "setup-blocked",
+      "durationMs": null
+    },
+    {
+      "id": "a_0e7a8686cb14d57ffff17d0555d447ca",
+      "file": "client/src/fixture/describe-skip.test.ts",
+      "titlePath": [
+        "off",
+        "b"
+      ],
+      "occurrence": 1,
+      "outcome": "skipped",
+      "durationMs": null
+    },
+    {
+      "id": "a_155decbea81ec27cdcf8e4e1ab906da3",
+      "file": "client/src/fixture/describe-skip.test.ts",
+      "titlePath": [
+        "off",
+        "a"
+      ],
+      "occurrence": 1,
+      "outcome": "skipped",
+      "durationMs": null
+    },
+    {
+      "id": "a_1ea7499194b5c6e107ab638bcd2f86cc",
+      "file": "client/src/fixture/mixed.test.ts",
+      "titlePath": [
+        "group",
+        "inner",
+        "passes"
+      ],
+      "occurrence": 1,
+      "outcome": "passed",
+      "durationMs": 0
+    },
+    {
+      "id": "a_2ab3e7f7093e2ba2f224e60ccf09d819",
+      "file": "client/src/fixture/mixed.test.ts",
+      "titlePath": [
+        "group",
+        "later"
+      ],
+      "occurrence": 1,
+      "outcome": "todo",
+      "durationMs": null
+    },
+    {
+      "id": "a_4e6e045d0e4b110624b4acc0ca8618e8",
+      "file": "client/src/fixture/mixed.test.ts",
+      "titlePath": [
+        "group",
+        "passes"
+      ],
+      "occurrence": 1,
+      "outcome": "passed",
+      "durationMs": 1
+    },
+    {
+      "id": "a_8be4bf4a1c5df47cf0f5fe35377bf879",
+      "file": "client/src/fixture/mixed.test.ts",
+      "titlePath": [
+        "group",
+        "fails"
+      ],
+      "occurrence": 1,
+      "outcome": "assertion-failure",
+      "durationMs": 5
+    },
+    {
+      "id": "a_eee45d0936011ee489f4d9bf79343d3e",
+      "file": "client/src/fixture/mixed.test.ts",
+      "titlePath": [
+        "group",
+        "skipped"
+      ],
+      "occurrence": 1,
+      "outcome": "skipped",
+      "durationMs": null
+    },
+    {
+      "id": "a_142864fcbd9eeb2a78d2fa8bb8cb88d0",
+      "file": "client/src/fixture/same-title.test.ts",
+      "titlePath": [
+        "same"
+      ],
+      "occurrence": 2,
+      "outcome": "passed",
+      "durationMs": 0
+    },
+    {
+      "id": "a_cd74e3b00acd414bde930349ea9d91f7",
+      "file": "client/src/fixture/same-title.test.ts",
+      "titlePath": [
+        "same"
+      ],
+      "occurrence": 1,
+      "outcome": "passed",
+      "durationMs": 1
+    }
+  ],
+  "check": {
+    "ok": true,
+    "problems": []
+  }
+}

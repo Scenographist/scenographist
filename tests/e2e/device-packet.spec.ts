@@ -179,9 +179,18 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
     if (!/^(files-filter|apps-category|settings-section|field-chooser|field-object)-?/.test(a.id)) continue; // checked below, in their own state
     if (!page.url().endsWith(manifest.routes[a.route])) await page.goto(manifest.routes[a.route]);
     const n = name(a.expected);
-    if (a.id.startsWith('files-filter-')) await expect(page.getByRole('tablist', { name: 'File type' }).getByRole('tab', { name: n, exact: true })).toBeVisible();
-    else if (a.id.startsWith('apps-category-')) await expect(page.getByRole('group', { name: 'App categories' }).getByRole('button', { name: n, exact: true })).toBeVisible();
-    else if (a.id.startsWith('settings-section-')) await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    // #154: file types and app categories are radios in one Filters sheet; on a
+    // phone the Settings sections open from the Section chooser.
+    const sheet = page.getByRole('dialog', { name: 'Filters' });
+    if (a.id.startsWith('files-filter-') || a.id.startsWith('apps-category-')) {
+      if (!(await sheet.isVisible())) await page.getByTestId(a.id.startsWith('files-') ? 'files-filters-open' : 'apps-filters-open').click();
+      const group = a.id.startsWith('files-') ? 'File type' : 'App categories';
+      await expect(sheet.getByRole('radiogroup', { name: group }).getByRole('radio', { name: n, exact: true })).toBeVisible();
+    } else if (a.id.startsWith('settings-section-')) {
+      const chooser = page.getByTestId('settings-section-chooser');
+      if (await chooser.isVisible() && (await chooser.getAttribute('aria-expanded')) !== 'true') await chooser.click();
+      await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    }
     else if (a.id === 'field-chooser') {
       await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).click();
       await expect(page.getByRole('dialog', { name: n })).toBeVisible();
@@ -196,7 +205,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   const nav = page.getByRole('navigation', { name: 'Field actions' });
   await expect(nav.getByRole('button', { name: 'Select Q', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toHaveAttribute('aria-pressed', 'false');
-  await expect(nav.getByRole('button', { name: 'Comment ⇧J', exact: true })).toBeDisabled();
+  await expect(nav.getByRole('button', { name: 'Note N', exact: true })).toBeDisabled();
   await expect(nav.getByRole('button', { name: 'More ⇧M', exact: true })).toBeVisible();
   const region = page.getByRole('region', { name: 'Field selection' });
   await expect(region).toHaveText('No object selected');
@@ -209,7 +218,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   await expect(page.getByRole('dialog', { name: 'Measure scene distance' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toBeFocused(); // focus returns to the opening action
-  for (const id of ['field-action-select', 'field-action-measure', 'field-action-comment', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
+  for (const id of ['field-action-select', 'field-action-measure', 'field-action-note', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
 
   // Session 05's Studio rows, at desktop width (a phone shows the outliner behind its switch).
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -189,3 +189,25 @@ it("mints a new Idempotency-Key when the author changes before Retry (#138)", as
   rerender(view("Designer B"));
   expect(await send()).not.toBe(first);
 });
+
+it("keeps one status region mounted from idle through posting and refusal, so the first update is announced (#147 R4)", async () => {
+  const { reviewStops } = await import("@shared/review-stops");
+  const { StopComment } = await import("./stop-comment");
+  const stops = reviewStops(scene);
+  let refuse!: (e: Error) => void;
+  const onPost = vi.fn(() => new Promise<void>((_, reject) => { refuse = reject; }));
+  render(<StopComment stops={stops} disabled={false} onPost={onPost} selectedId="stop-immersive" />);
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
+  fireEvent.change(screen.getByLabelText("Comment on journey stop"), { target: { value: "Synthetic note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment on stop" }));
+  await waitFor(() => expect(status.textContent).toBe("Posting to Stop 2 · Immersive room / Exit"));
+  expect(screen.getByRole("status")).toBe(status);
+  refuse(new Error("Synthetic refusal"));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Not posted · Retry posts to Stop 2 · Immersive room / Exit");
+  fireEvent.change(screen.getByLabelText("Comment on journey stop"), { target: { value: "" } });
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("");
+});

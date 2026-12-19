@@ -5,21 +5,34 @@ Refs #156, #137, #158, #147.
 Field mode is an explicit client-only layout of the existing Studio. Open a
 scene and choose **Field mode**, or press **Shift+B**. The URL gains `field=1`;
 reloading keeps the choice. Nothing is written to the scene to select a layout.
-**Full Studio** / **Shift+B** removes that parameter and returns focus to the
-entry button. Other URL parameters, full Studio and anonymous review remain
+**Back to Studio** (header), **Full Studio** (More) or **Shift+B** removes that
+parameter and returns focus to the entry button. Other URL parameters, full Studio and anonymous review remain
 available. The development-only field-mode prototype remains a separate demo.
 
-The existing shell, tokens and components are reused. The real viewport occupies
-the remaining space; its toolbar is below it in portrait and beside it on short
-landscape screens. Selection includes the object's provenance and saving or
-reconnection status. Secondary tools scroll inside a dismissible bottom sheet.
+The existing shell, tokens and components are reused. Since the Session 1 design
+pass, Field is one full-width canvas with a **Plan / 3D** switch on it (V, or the
+palette), a slim header with Back to Studio, the scene name and the saved state
+(text plus a mark), the selection strip (name, size, provenance, **Dimensions**)
+and the thumb actions **Select, Measure, Note and More**; they sit below the
+canvas in portrait and beside it on short landscape screens. Secondary tools are
+in one temporary bottom sheet, More. Field draws no Scene dock, JSON, generation
+panel or shortcut legend; the dock state is left as it was (including the PR
+#540 case of Viewport with the dock open) and comes back on Back to Studio.
+
+The view (shared with Guided's Plan/3D), measurement, draft notes, selection and
+3D camera live on the Studio page, so closing a sheet, rotating or going Back
+keeps them. Back shows a dismissible "Back from Field" notice naming what was
+kept, and focus returns to the control that opened Field.
 
 | Action | Keyboard alternative | Closing / focus |
 | --- | --- | --- |
 | Select in the canvas | Q or O opens the real outliner; Tab and Enter select a row | Escape or selecting a row returns to Select |
 | Measure two picked scene points | M opens shared unit-aware coordinate inputs | Enter on Measure coordinates or Escape returns to Measure |
-| Comment on the selected object | Shift+J opens the saved-take handoff | Escape returns to Comment |
-| More tools / Plan or 3D view | Shift+M; Tab to the view selector and tools; palette also lists both views | Escape returns to More |
+| Note on the selected object | N opens the Note sheet; the draft is kept on this device as you type; Attach adds the last measurement | Escape, Save draft or swipe down returns to Note; the draft stays |
+| Post a note / comment on a saved take | Shift+J, or Post to review in Note, opens the saved-take handoff | Escape returns to Note |
+| Plan or 3D | V, the switch on the canvas, or the palette | Focus stays on the switch |
+| Dimensions of the selection | Dimensions in the selection strip, or I | Escape returns to Dimensions (I: to More) |
+| More tools (Undo/Redo, Find object, saved-take comment, Takes, Share, Export, Full Studio, inspector) | Shift+M; Tab through the tools | Escape returns to More |
 | Inspect selection | I opens More with the first inspector input focused | Escape returns to More; an in-flight edit keeps a focus target in the sheet |
 | Takes, sharing and export | Tab/Enter in More; existing Studio shortcuts remain available | Closing returns to the captured opener; More handoffs return to More |
 | Full Studio | Shift+B; W/E/R or 1–4 also return to their full Studio tool/mode | Focus returns to Field mode |
@@ -37,7 +50,10 @@ the scene's display preference. Measuring, switching layouts or changing display
 preferences does not write object geometry. A geometry change clears the local
 measurement. These distances are not certified site measurements.
 
-Comment is an explicit handoff to **existing saved-take review**, not a second
+A Field **draft note** is text in this browser only (`localStorage`, per scene
+and object), marked "Draft · not posted · kept on this device". It is not a
+review comment and is not stored with the take: the API has no draft store.
+Posting is an explicit handoff to **existing saved-take review**, not a second
 local comment store. It checks the selected immutable take for the visible
 object, displays its saved name/revision/provenance, and requires an explicit
 Create link action. A missing/hidden object, failed lookup or absent take blocks

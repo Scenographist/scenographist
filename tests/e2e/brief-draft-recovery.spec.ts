@@ -3,6 +3,7 @@ import { buildSync } from 'esbuild';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { authSlot, fixtureOwner } from './fixture-auth';
 import { breakdownRequestFromDraft, type BriefDraft } from '../../shared/brief-draft';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #134 acceptance at the application boundary, without product UI (the First
 // project frames await owner sign-off). The merged typed client
@@ -105,6 +106,7 @@ test('a draft with every optional field empty submits the exact body today\'s Ne
     await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'synthetic: not sent to a model' }) });
   });
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
   // Ctrl/⌘+Enter on the dashboard opens New scene and starts the breakdown.
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
@@ -197,6 +199,7 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   // Tab one: the shipped Brief, typed with the original project selected.
   const tabA = await openClient(context);
   countDrafts(tabA);
+  await openBrief(tabA);
   const briefA = tabA.getByRole('region', { name: 'Brief' });
   await briefA.getByRole('combobox', { name: 'Project' }).selectOption(original);
   await briefA.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
@@ -216,6 +219,7 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   const tabB = await context.newPage();
   countDrafts(tabB);
   await tabB.goto('/dashboard');
+  await openBrief(tabB);
   const briefB = tabB.getByRole('region', { name: 'Brief' });
   await expect(briefB.getByRole('textbox', { name: 'Brief' })).toHaveValue(''); // opening a tab restores nothing
   await briefB.getByRole('combobox', { name: 'Project' }).selectOption(other);
@@ -226,8 +230,8 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   await briefB.getByRole('combobox', { name: 'Project' }).selectOption(original);
   expect(await load(tabB, original)).toMatchObject({ projectId: original, version: 1, brief: BRIEF, references: [{ key: firstKey, status: 'ready' }] });
 
-  // Sign out from the sidebar in tab two: tab one's session is gone too.
-  await tabB.getByTestId('button-user-menu').click();
+  // Sign out from More › Account (#149, formerly the sidebar) in tab two: tab one's session is gone too.
+  await tabB.getByTestId('button-more').click();
   await tabB.getByTestId('menu-signout').click();
   await expect(tabB).toHaveURL(/\/$/);
   const status = () => tabA.evaluate((p) => fetch(`/api/projects/${p}/brief-draft`, { credentials: 'include' }).then((r) => r.status), original);
@@ -261,6 +265,7 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   // with a project chosen saves nothing, and switching projects loads nothing.
   // The dashboard reopens with an empty Brief beside a saved two-reference draft.
   await tabA.reload();
+  await openBrief(tabA);
   await expect(tabA.getByRole('region', { name: 'Brief' }).getByRole('textbox', { name: 'Brief' })).toHaveValue('');
   await context.close();
 });

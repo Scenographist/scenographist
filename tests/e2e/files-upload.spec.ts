@@ -12,7 +12,7 @@ const photo = (marker: string) => ({
 
 async function expectNothingOffScreen(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const id of ['button-upload', 'button-take-photo', 'tab-all', 'tab-images', 'tab-documents', 'tab-cad', 'button-view-grid', 'button-view-list', 'select-files-project']) {
+  for (const id of ['button-upload', 'button-take-photo', 'files-filters-open', 'button-view-grid', 'button-view-list', 'select-files-project']) {
     const box = (await page.getByTestId(id).boundingBox())!;
     const width = page.viewportSize()!.width;
     expect(box.x, id).toBeGreaterThanOrEqual(0);
