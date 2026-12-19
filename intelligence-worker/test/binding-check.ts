@@ -33,12 +33,31 @@ const ENV_FORMS = [
 ];
 const ENV_CALLERS = /(?:^|[^\w$.])(?:registryFor|depsFor|alertOwner)\($/;
 
+/**
+ * Syntax the name scan cannot see through: an identifier spelled with a
+ * Unicode escape (`INTEL\u005fKEYS` is the identifier INTEL_KEYS), and the
+ * `any` type, which erases the KeysBinding brand.
+ */
+function syntaxFindings(name: string, text: string): string[] {
+  const file = ts.createSourceFile('check.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) && node.getText(file) !== ts.idText(node as ts.Identifier)) {
+      out.push(`${name}: identifier written with an escape: ${ts.idText(node as ts.Identifier)}`);
+    }
+    if (node.kind === ts.SyntaxKind.AnyKeyword) out.push(`${name}: the any type erases the KeysBinding brand`);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
+
 /** Findings for one file under src/ (its path relative to src/): an empty list means it passes. */
 export function bindingFindings(name: string, text: string): string[] {
   // Only .ts sources may sit under src/: anything else could be bundled without being scanned.
   if (!name.endsWith('.ts') || /\.(?:m|c)ts$/.test(name)) return [`${name}: not a .ts source, so not scanned`];
   const src = withoutComments(text);
-  const findings: string[] = [];
+  const findings: string[] = syntaxFindings(name, text);
   for (const m of src.matchAll(/\benv\b/g)) {
     const at = m.index!;
     const after = src.slice(at);

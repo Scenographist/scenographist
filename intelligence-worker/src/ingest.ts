@@ -268,11 +268,12 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
         return refuse(503, 'store-unavailable', { batchId });
       }
       log({ event: changed ? 'kill-switch-engaged' : 'kill-switch-already-engaged', keyId, batchId, reasonCode });
-      ownerAlert = 'none';
+      // 'pending' until a read shows nothing is pending or a send is marked: a failure anywhere answers pending.
+      ownerAlert = 'pending';
       try {
         const engagement = await ownerAlertPending(deps.db);
-        if (engagement !== null) {
-          ownerAlert = 'pending';
+        if (engagement === null) ownerAlert = 'none';
+        else {
           await deps.alertOwner('kill-switch-engaged', { batches: 1 });
           await markOwnerAlerted(deps.db, engagement);
           ownerAlert = 'sent';

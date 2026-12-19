@@ -28,8 +28,10 @@ export interface R2Like {
 declare const rawKeysBinding: unique symbol;
 /**
  * The raw INTEL_KEYS binding as the Worker's Env declares it: a type with no
- * methods, so tsc refuses any direct prepare/exec/batch on it, however it is
- * named. Only readOnlyD1 accepts it.
+ * methods, so tsc refuses any direct prepare/exec/batch on it under any name,
+ * as long as the value is not widened (to `any`, or by a cast). The static
+ * check refuses `any` and escaped identifiers in src/. Only readOnlyD1
+ * accepts it.
  */
 export interface KeysBinding {
   readonly [rawKeysBinding]: never;

@@ -367,6 +367,12 @@ test('the owner alert is not lost: an engage that committed but failed, a failed
   assert.equal((await body(await d.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH }))).ownerAlert, 'none');
   assert.equal((await body(await d.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS }))).ownerAlert, undefined);
 
+  // An unreadable alert state after the engage is pending, never none.
+  const u = rig();
+  u.env.INTEL_DB.failOn = /^SELECT engaged, alerted, engagement FROM kill_switch/;
+  const ur = await u.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH });
+  assert.deepEqual([ur.status, (await body(ur)).ownerAlert, u.engaged(), u.alerts], [202, 'pending', true, []]);
+
   // A mark lands only on the engagement it was sent for: while A sends, the owner releases and B re-engages.
   const e = rig();
   e.deps.alertOwner = async (code) => {
@@ -509,6 +515,16 @@ test('the key table refuses rows that would make the Worker refuse the whole reg
   ]) assert.throws(() => keys.sqlite.exec(sql), Error, why);
   for (let i = count(keys, 'ingestion_public_keys'); i < 64; i++) insert(row, `reviewer-${i}`, 'reviewer', 'Ed25519', pk(), 'revoked')();
   assert.throws(insert(row, 'reviewer-x', 'reviewer', 'Ed25519', pk(), 'revoked'), /at most 64 keys/);
+
+  // The cap is for the table's lifetime; keys-prune.sql is the owner's reviewed way out.
+  const prune = read('intelligence-worker/keys-prune.sql');
+  const trigger = (sql: string) => sql.slice(sql.indexOf('CREATE TRIGGER ingestion_public_keys_no_delete'), sql.indexOf('END;', sql.indexOf('CREATE TRIGGER ingestion_public_keys_no_delete')) + 4);
+  assert.equal(trigger(prune), trigger(read('intelligence-worker/keys-schema.sql')), 'the prune script recreates the trigger exactly');
+  const active = keys.sqlite.prepare("SELECT key_id FROM ingestion_public_keys WHERE status = 'active' ORDER BY key_id").all();
+  keys.sqlite.exec(prune);
+  assert.deepEqual(keys.sqlite.prepare('SELECT key_id FROM ingestion_public_keys ORDER BY key_id').all(), active, 'only active keys remain');
+  assert.throws(insert("DELETE FROM ingestion_public_keys WHERE key_id = 'collector-c'"), /never deleted/, 'the trigger is back');
+  insert(row, 'reviewer-y', 'reviewer', 'Ed25519', pk(), 'revoked')();
 });
 
 test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT', () => {
@@ -556,6 +572,10 @@ test('the static check fails on the bypasses it is meant to catch', () => {
     "const s = 'a//'; const t = env['INTEL_KEYS'];",
     "const a = '/*'; const t = env['INTEL_KEYS']; const b = '*/';",
     'const myregistryFor = (x: unknown) => x; myregistryFor(env);',
+    // A Unicode escape spells INTEL_KEYS without the text INTEL_KEYS; any erases the brand.
+    "const k: any = env.INTEL\\u005fKEYS; k.prepare('DELETE FROM ingestion_public_keys');",
+    "const k = env.INTEL\\u{5f}KEYS;",
+    'const k = env.INTEL_DB as any;',
   ]) assert.notDeepEqual(bindingFindings('index.ts', inject(code)), [], code);
   for (const name of ['helper.js', 'sub/helper.mjs', 'view.tsx', 'x.mts']) assert.notDeepEqual(bindingFindings(name, 'export {};'), [], name);
   assert.deepEqual(bindingFindings('sub/helper.ts', 'export const x = 1;'), []);

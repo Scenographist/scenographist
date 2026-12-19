@@ -89,8 +89,10 @@ reason. No input text is echoed, in the response or in the batch row.
 9. A validated `kill-switch` batch sets the switch engaged. If the row says
    this engagement has not been alerted yet, the owner is alerted and the row
    is marked, for that engagement only, after the send returns. The reviewer's
-   answer carries `ownerAlert`: `sent`, `pending` (not sent yet: post again)
-   or `none` (already sent).
+   answer carries `ownerAlert`: `sent`, `none` (already sent for this
+   engagement), or `pending`: it may not have been sent (the send failed, or
+   its record or the state read did), so post again; that is safe and may send
+   a second email (at least once).
 
 The API never releases the kill switch, never deletes anything, never moves a
 batch out of quarantine and never queues it. Those are #600 (metadata and
@@ -111,7 +113,8 @@ Worker reaches the binding only through `readOnlyD1`, which refuses anything
 other than one statement starting with `SELECT`, with no `;` and no comment.
 `Env` declares the binding as `KeysBinding`, a type with no methods that only
 `readOnlyD1` accepts, so `tsc` (in `npm run check`) refuses any direct use of it
-however it is named; the test file holds two `@ts-expect-error` uses that keep
+under any name, as long as the value is not widened; the static check refuses
+`any` and identifiers written with Unicode escapes in `src/`; the test file holds two `@ts-expect-error` uses that keep
 this true. The tests also check that:
 - `INTEL_KEYS` is named in `src/` (recursively, string literals included, so
   `env['INTEL_KEYS']` counts) only in the `Env` type, in the one
@@ -171,9 +174,14 @@ should name the two variables.
   at most 2 active keys per identity), and the revocation rules (only `status`
   changes, and only to `revoked`; no row is deleted; an insert that reuses a key
   id or public key is refused before conflict resolution, so `INSERT OR
-  REPLACE` cannot remove a revoked row). One case still passes: a public key
-  that is 32 valid bytes but not a point Ed25519 can import. In a rotation,
-  revoke the old key before adding a third. Apply the file with
+  REPLACE` cannot remove a revoked row). Every row these rules accept imports
+  (Ed25519 raw import does not validate the point). In a rotation,
+  revoke the old key before adding a third. The 64-row cap is for the table's
+  lifetime, revoked rows included; when it is reached, the owner runs the
+  reviewed `intelligence-worker/keys-prune.sql`, which deletes revoked rows and
+  recreates the no-delete trigger exactly (a test checks both). Any change to a
+  trigger on this table is owner-only and is always a reviewed SQL file like
+  that one. Apply the file with
   `wrangler d1 execute sceno-intel-keys --remote --file
   intelligence-worker/keys-schema.sql`: the trigger bodies need a client that
   sends `BEGIN … END` whole, which the dashboard console was not checked for.
@@ -236,6 +244,8 @@ Mutation checks run during development:
 - Keeping digit segments outside arrays fails the path test.
 - Dropping the 64-row trigger or the NUL check fails the key-table test.
 - Letting `env` appear in any form fails the static test.
+- Answering `none` before the state read, dropping the escape or `any`
+  check, or a prune script whose trigger differs, each fails a test.
 - Marking an alert without its engagement, allowing reactivation, allowing a
   reused key, or stripping comments with a regular expression each fails a
   test. Declaring `INTEL_KEYS` as a plain D1 database fails `tsc`.
