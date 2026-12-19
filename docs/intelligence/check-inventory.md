@@ -53,6 +53,10 @@ are not in the tree. For each candidate the inventory says:
 does not repeat that as a fact about this revision: a document is not the
 setting.
 
+The export must be for `main`, the branch #457 proposes to protect. An export
+for another branch is recorded with its provenance, but every candidate stays
+`unknown` with the reason `The owner export is for branch <name>, not main.`
+
 The owner can supply an export with `--settings <file>`
 (`check-inventory-settings.schema.json`):
 
@@ -77,7 +81,7 @@ enforcement statuses in it are `unknown`.
 ```
 node scripts/intelligence/check-inventory.mjs <tree> --revision <40-hex sha>
   [--git-objects | --asserted-revision] [--claims <file>] [--settings <file>]
-  [--generated-at <ISO time>] [--out <file>] [--no-import] [--strict]
+  [--generated-at <ISO time>] [--out <file>] [--import | --no-import] [--strict]
 ```
 
 The inventory goes to standard output, or to `--out`. A one-line summary goes
@@ -99,7 +103,7 @@ The committed baseline was made with:
 
 ```
 node scripts/intelligence/check-inventory.mjs . \
-  --revision 9f0cde63ad632c58d2c03a0cfa8896b4de8438ce --git-objects \
+  --revision 9f0cde63ad632c58d2c03a0cfa8896b4de8438ce --git-objects --import \
   --claims docs/intelligence/check-inventory.9f0cde6.claims.json \
   --out docs/intelligence/check-inventory.9f0cde6.json
 ```
@@ -123,6 +127,8 @@ A finding is data. The inventory is still written.
 | `TEST_GAP_STALE` | `NOT_RUN_BY_CI` lists a file that is run or is gone. |
 | `JOB_TIMEOUT_MISSING` | A job has no `timeout-minutes`. |
 | `REQUIRED_CHECK_CANDIDATE_ABSENT` | No job reports a check #457 proposes to require. |
+| `REQUIRED_CHECK_NAME_AMBIGUOUS` | More than one job reports a candidate's check name, for example a `pull_request_target` job named `ci-gate`. A required check of that name is satisfied by whichever job reports, so one can stand in for the other. |
+| `D1_DIR_UNEXPECTED_FILE` | A file in a D1 migrations directory that is not a `.sql` file directly in it. wrangler does not apply it, so it is named here and not counted. |
 | `REQUIRED_CHECK_PATH_FILTERED` | A candidate's workflow is path-filtered. A required check a path filter skips stays pending. |
 
 The baseline has no findings. Seven test files are unrun, and all seven are in
@@ -139,15 +145,15 @@ An error stops the run. Nothing is written. The message starts with the code.
 | `TREE_UNREADABLE` | The directory does not exist, or the commit is not in the Git objects. |
 | `NO_WORKFLOWS` | No workflow file under `.github/workflows/`. |
 | `WORKFLOW_UNPARSEABLE` | A workflow uses YAML outside the subset. The message has the file, the line and the reader's own code. |
-| `WORKFLOW_SHAPE` | A workflow parses but is not shaped as expected: a step with neither or both of `uses` and `run`, `runs-on` as a mapping, no `jobs`. |
+| `WORKFLOW_SHAPE` | A workflow parses but is not shaped as expected: a step with neither or both of `uses` and `run`, `runs-on` as a mapping, no `jobs`, a job with both `uses` and `steps`, `needs` naming a job the workflow does not have, or a `timeout-minutes` that is not a positive number or exactly one `${{ }}` expression (`30m`, `0`, `-5` and `true` stop the run). |
 | `GATE_TABLE_UNREADABLE` | `ALWAYS` or `ROUTED` cannot be read, or a job is in both. |
 | `GATE_TABLE_MISMATCH` | Importing the gate module and reading its source text give different lists. |
 | `TEST_GAP_UNREADABLE` | `NOT_RUN_BY_CI` cannot be read. |
 | `PACKAGE_JSON_UNREADABLE` | `package.json` is not JSON, or its `scripts` are not strings. |
-| `WRANGLER_UNREADABLE` | `wrangler.toml` has a line this reader cannot place, a multi-line string, a migration without a tag, or a migration key it does not read. |
-| `CLAIMS_UNREADABLE`, `CLAIMS_INVALID`, `CLAIM_DUPLICATE_ISSUE` | The claims file cannot be read, does not match its schema, or claims one issue twice. |
-| `SETTINGS_UNREADABLE`, `SETTINGS_INVALID`, `SETTINGS_PROVENANCE_MISSING` | The settings file cannot be read, does not match its schema, or states enforcement without a complete provenance. |
-| `BAD_GENERATED_AT` | `--generated-at` is not an ISO time ending in `Z`. |
+| `WRANGLER_UNREADABLE` | `wrangler.toml` has a line this reader cannot place, a multi-line string, a migration without a tag, or a migration key it does not read; `migrations` or `d1_databases` is written inline (`migrations = [ { ... } ]`) or as a single `[table]` in the root or an `[env.<name>]` table; or `wrangler.json` or `wrangler.jsonc` is in the tree. Wrangler accepts all of these, and this reader reads none of them, so it stops instead of reporting no migrations. |
+| `CLAIMS_UNREADABLE`, `CLAIMS_INVALID`, `CLAIM_DUPLICATE_ISSUE` | The claims file cannot be read, does not match its schema, has a key twice in one object, or claims one issue twice. |
+| `SETTINGS_UNREADABLE`, `SETTINGS_INVALID`, `SETTINGS_PROVENANCE_MISSING` | The settings file cannot be read, does not match its schema, has a key twice in one object, has an `exportedAt` that is not a real time, or states enforcement without a complete provenance. |
+| `BAD_GENERATED_AT` | `--generated-at` is not a real UTC time in the form `2026-12-19T00:00:00Z` (`2026-13-45T25:61:61Z` is refused). |
 | `OUTPUT_INVALID` | The generated inventory does not match its own schema. This is a defect in the generator. |
 | `USAGE` | An unknown option or a missing argument. |
 
@@ -170,8 +176,13 @@ The two lists are read twice: the module text of the inspected tree is imported
 from a `data:` URL, and the same text is read as a literal list without running
 it. If both work they must agree (`GATE_TABLE_MISMATCH` otherwise). If the
 import fails, the literal reading is used and `source` says `static-parse`.
-`--no-import` skips the import. Importing runs the top level of those two
-modules. Use `--no-import` on a tree you do not trust.
+Importing runs the top level of those two modules, which is code from the
+inspected tree. So the default depends on the mode. With `--git-objects` (any
+commit, possibly someone else's) nothing is imported unless `--import` is
+given. Reading a directory imports by default; `--no-import` turns that off.
+Use `--no-import` on a directory you do not trust. The committed baseline was
+made with `--git-objects --import`, because the baseline commit is the pinned,
+reviewed `main` commit and the import adds the cross-check.
 
 ## The committed baseline and its test
 
@@ -206,6 +217,16 @@ reason, at this pull request's head, test 3 skips the `ci.yml` entry, `actions`,
 `requiredChecks`, `gate`, `tests` and `findings`, and compares the other seven
 workflow entries, `migrations`, `claims` and the revision.
 
+**What this evidence does not cover after merge.** Test 2 needs the baseline
+commit in the clone. `workflow-lint` fetches two commits, so once `main` moves
+past `9f0cde6` test 2 is skipped in CI and runs only in a full clone. Test 3
+never again compares `ci.yml`, `actions`, `requiredChecks`, `gate`, `tests` or
+`findings`, because this pull request changes their inputs. After merge, CI
+re-checks only `migrations`, `claims`, the revision and the seven unchanged
+workflow entries, and only until those inputs change too. The committed file is
+a record of the baseline. It is not a running check of later trees: for that,
+generate a new inventory at the commit in question.
+
 To record a new baseline, generate a new file named after the new commit. Do
 not overwrite the old one.
 
@@ -228,11 +249,17 @@ not overwrite the old one.
 - **Reported check names.** A candidate matches a job by its `name` or its id.
   A matrix job reports one check per slot with a suffix; `matrix: true` marks
   those.
+- **Not checked.** `container` and `services` images are listed under
+  `otherKeys` only; their pins are not checked. A typo in a key name (for
+  example `timeout_minutes`) is listed in `otherKeys`, and the job then also
+  has `JOB_TIMEOUT_MISSING`.
 - **Composite actions** under `.github/actions/` are checked for pins by
   `action-pins.mjs` when they exist, but are not listed as workflows.
 - **`wrangler.toml`.** Only `[[d1_databases]]` (`migrations_dir`) and
   `[[migrations]]` tables are read, for the default environment and each
-  `[env.<name>]`. `renamed_classes` and `transferred_classes` stop the run.
+  `[env.<name>]`. The inline forms, `renamed_classes`, `transferred_classes`
+  and `wrangler.json`/`wrangler.jsonc` stop the run. D1 files are the `.sql`
+  files directly in each migrations directory; other files there are findings.
   Whether a migration was applied to any database is not known from the tree.
 - **The generator's own rules.** Test coverage is computed with the
   test-discovery functions of the checkout the generator runs from, applied to

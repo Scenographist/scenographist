@@ -22,7 +22,7 @@
 // Usage:
 //   node scripts/intelligence/check-inventory.mjs <tree> --revision <40-hex sha>
 //     [--git-objects | --asserted-revision] [--claims <file>] [--settings <file>]
-//     [--generated-at <ISO time>] [--out <file>] [--no-import] [--strict]
+//     [--generated-at <ISO time>] [--out <file>] [--import | --no-import] [--strict]
 // Exit status: 0 written; 1 `--strict` and there are findings; 2 an error.
 //
 // No npm dependencies: workflow-lint runs the tests without `npm ci`.
@@ -49,6 +49,10 @@ export const GATE_JOB = 'ci-gate';
 export const GATE_MODULE = 'scripts/ci/gate.mjs';
 export const DISCOVERY_MODULE = 'scripts/ci/test-discovery.mjs';
 export const WRANGLER = 'wrangler.toml';
+/** Wrangler configuration files this reader does not read. One in the tree stops the run. */
+export const WRANGLER_UNREAD = ['wrangler.json', 'wrangler.jsonc'];
+/** The branch #457 proposes to protect. An owner export for another branch decides nothing about it. */
+export const PROTECTED_BRANCH = 'main';
 /** The checks #457 proposes to require on main. Whether they are required is not in the tree. */
 export const REQUIRED_CHECK_CANDIDATES = ['ci-gate', 'design-coverage', 'experience-geometry'];
 export const UNKNOWN_SETTINGS_REASON = 'Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.';
@@ -58,6 +62,7 @@ export const UNKNOWN_CLAIMS_REASON = 'No --claims input was given. Claims are ne
 export const FINDING_CODES = [
   'ACTION_NOT_PINNED',
   'ACTION_PIN_PROBLEM',
+  'D1_DIR_UNEXPECTED_FILE',
   'GATE_JOB_ABSENT',
   'GATE_JOB_NOT_IN_TABLE',
   'GATE_NEEDS_MISMATCH',
@@ -66,6 +71,7 @@ export const FINDING_CODES = [
   'GATE_WORKFLOW_ABSENT',
   'JOB_TIMEOUT_MISSING',
   'REQUIRED_CHECK_CANDIDATE_ABSENT',
+  'REQUIRED_CHECK_NAME_AMBIGUOUS',
   'REQUIRED_CHECK_PATH_FILTERED',
   'TEST_GAP_STALE',
   'TEST_NOT_RUN',
@@ -106,7 +112,17 @@ export class InventoryError extends Error {
 }
 
 const REVISION = /^[0-9a-f]{40}$/;
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/;
+/** An ISO time in UTC that names a real instant: 2026-13-45T25:61:61Z has the shape but is no time. */
+export function isIsoTime(text) {
+  const m = typeof text === 'string' ? ISO_TIME.exec(text) : null;
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day && hour < 24 && minute < 60 && second < 60;
+}
+/** A timeout that is one GitHub expression and nothing else. */
+const EXPRESSION = /^\$\{\{(?:(?!\}\})[\s\S])*\}\}$/;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -318,8 +334,11 @@ function jobEntry(id, body, file, pathFiltered) {
   if (isPlainObject(runsOn)) throw new InventoryError('WORKFLOW_SHAPE', `${where}.runs-on as a mapping (group, labels) is not read`);
   runsOn = stringList(runsOn, `${where}.runs-on`);
   if (!runsOn.length && reusable === null) throw new InventoryError('WORKFLOW_SHAPE', `${where} has no runs-on`);
+  if (reusable !== null && Object.hasOwn(body, 'steps')) throw new InventoryError('WORKFLOW_SHAPE', `${where} has both \`uses\` (a reusable workflow) and \`steps\``);
   const timeout = body['timeout-minutes'] ?? null;
-  if (timeout !== null && typeof timeout !== 'number' && typeof timeout !== 'string') throw new InventoryError('WORKFLOW_SHAPE', `${where}.timeout-minutes must be a number or an expression`);
+  // A positive number of minutes, or one ${{ }} expression. "30m", 0, -5 or true is not a timeout GitHub runs with.
+  const timeoutOk = (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0) || (typeof timeout === 'string' && EXPRESSION.test(timeout));
+  if (timeout !== null && !timeoutOk) throw new InventoryError('WORKFLOW_SHAPE', `${where}.timeout-minutes must be a positive number of minutes or one \${{ }} expression, found ${JSON.stringify(timeout)}`);
   const condition = body.if ?? null;
   if (isPlainObject(condition) || Array.isArray(condition)) throw new InventoryError('WORKFLOW_SHAPE', `${where}.if must be a scalar`);
   const strategy = body.strategy ?? null;
@@ -366,6 +385,11 @@ export function readWorkflow(path, bytes) {
   if (!isPlainObject(doc.jobs) || !Object.keys(doc.jobs).length) throw new InventoryError('WORKFLOW_SHAPE', `${path}: \`jobs\` must be a mapping with at least one job`);
   if (doc.name !== undefined && typeof doc.name !== 'string') throw new InventoryError('WORKFLOW_SHAPE', `${path}: \`name\` must be a string`);
   const on = triggers(doc.on, path);
+  for (const [id, body] of Object.entries(doc.jobs)) {
+    for (const need of isPlainObject(body) ? stringList(body.needs, `${path}: jobs.${id}.needs`) : []) {
+      if (!Object.hasOwn(doc.jobs, need)) throw new InventoryError('WORKFLOW_SHAPE', `${path}: jobs.${id}.needs names ${JSON.stringify(need)}, which is not a job of the workflow`);
+    }
+  }
   const pathFiltered = on.some((t) => t.paths.length > 0 || t.pathsIgnore.length > 0);
   return {
     path,
@@ -425,6 +449,8 @@ async function exportedLists(source, names, { importModules, mismatch, unreadabl
 // wrangler.toml: only the tables this inventory needs.
 
 const CLASS_LISTS = new Set(['new_classes', 'new_sqlite_classes', 'deleted_classes']);
+/** The keys that declare what this inventory records; any form of them but [[...]] tables is refused. */
+const DECLARING_KEYS = new Set(['migrations', 'd1_databases']);
 
 function tomlString(text, where) {
   const m = /^(?:"([^"\\]*)"|'([^']*)')$/.exec(text);
@@ -478,6 +504,7 @@ export function readWrangler(source) {
       const env = /^env\.([A-Za-z0-9_-]+)\./.exec(table)?.[1] ?? 'default';
       const leaf = table.replace(/^env\.[A-Za-z0-9_-]+\./, '');
       current = null;
+      if (header[1] === '[' && DECLARING_KEYS.has(leaf)) throw new InventoryError('WRANGLER_UNREADABLE', `${where}: [${table}] as a single table is not read (only [[${leaf}]] tables are)`);
       if (header[1] === '[[' && leaf === 'migrations') {
         current = { kind: 'durable', entry: { environment: env, order: durable.filter((d) => d.environment === env).length + 1, tag: null, classes: [] } };
         durable.push(current.entry);
@@ -500,6 +527,10 @@ export function readWrangler(source) {
     }
     if (depth < 0) throw new InventoryError('WRANGLER_UNREADABLE', `${where}: unbalanced brackets`);
     const key = pair[1].replace(/^"|"$/g, '');
+    // `migrations = [ { ... } ]` or `d1_databases = [ { ... } ]` in the root or an [env.<name>] table is
+    // the inline form of the tables above. It is not read, so it stops the run instead of being dropped.
+    if (current === null && DECLARING_KEYS.has(key) && (table === '' || /^env\.[A-Za-z0-9_-]+$/.test(table)))
+      throw new InventoryError('WRANGLER_UNREADABLE', `${where}: ${key} written as \`${key} = ...\` is not read (only [[${table ? `${table}.` : ''}${key}]] tables are)`);
     if (current?.kind === 'durable') {
       if (key === 'tag') current.entry.tag = tomlString(value.trim(), where);
       else if (CLASS_LISTS.has(key)) current.entry.classes.push({ kind: key, names: tomlStringArray(value.trim(), where) });
@@ -519,13 +550,47 @@ export function readWrangler(source) {
 // ---------------------------------------------------------------------------
 // Inputs: claims and the owner's settings export.
 
+/**
+ * The first object key that occurs twice in one object of a JSON text, or null.
+ * JSON.parse keeps the last value silently; an input that says two things is refused instead.
+ * Call it only on text JSON.parse accepted.
+ */
+export function duplicateJsonKey(text) {
+  const stack = [];
+  let expectKey = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      const top = stack.at(-1);
+      if (top instanceof Set && expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1));
+        if (top.has(key)) return key;
+        top.add(key);
+        expectKey = false;
+      }
+      i = j;
+    } else if (ch === '{') {
+      stack.push(new Set());
+      expectKey = true;
+    } else if (ch === '[') stack.push(null);
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') expectKey = stack.at(-1) instanceof Set;
+  }
+  return null;
+}
+
 function parseInput(raw, schemaPath, codes, label) {
   let data;
+  const text = Buffer.from(raw).toString('utf8');
   try {
-    data = JSON.parse(Buffer.from(raw).toString('utf8'));
+    data = JSON.parse(text);
   } catch (error) {
     throw new InventoryError(codes.unreadable, `${label} is not JSON (${error.message})`);
   }
+  const duplicate = duplicateJsonKey(text);
+  if (duplicate !== null) throw new InventoryError(codes.invalid, `${label}: the key ${JSON.stringify(duplicate)} occurs twice in one object`);
   return { data, check: () => {
     try {
       assertValid(readSchema(schemaPath), data, label);
@@ -558,6 +623,7 @@ export function readSettings(raw) {
   if (!isPlainObject(p) || ['source', 'exportedBy', 'exportedAt', 'method'].some((k) => typeof p[k] !== 'string' || p[k].trim() === ''))
     throw new InventoryError('SETTINGS_PROVENANCE_MISSING', 'the settings input states enforcement without a complete provenance (source, exportedBy, exportedAt, method)');
   check();
+  if (!isIsoTime(p.exportedAt)) throw new InventoryError('SETTINGS_INVALID', `settings input: provenance.exportedAt ${JSON.stringify(p.exportedAt)} is not a real UTC time`);
   const seen = new Set();
   for (const row of data.requiredChecks) {
     if (seen.has(row.check)) throw new InventoryError('SETTINGS_INVALID', `settings input: check ${JSON.stringify(row.check)} is listed twice`);
@@ -589,7 +655,7 @@ export function readSettings(raw) {
  */
 export async function generateInventory({ tree, revision, binding = 'asserted', claims = null, settings = null, generatedAt = null, importModules = true }) {
   if (!REVISION.test(revision ?? '')) throw new InventoryError('BAD_REVISION', `revision must be a full 40-character lowercase commit id, found ${JSON.stringify(revision ?? null)}`);
-  if (generatedAt !== null && !ISO_TIME.test(generatedAt)) throw new InventoryError('BAD_GENERATED_AT', `generatedAt must look like 2026-12-19T00:00:00Z, found ${JSON.stringify(generatedAt)}`);
+  if (generatedAt !== null && !isIsoTime(generatedAt)) throw new InventoryError('BAD_GENERATED_AT', `generatedAt must look like 2026-12-19T00:00:00Z, found ${JSON.stringify(generatedAt)}`);
   const findings = [];
   const finding = (code, subject, message) => findings.push({ code, subject, message });
 
@@ -658,15 +724,18 @@ export async function generateInventory({ tree, revision, binding = 'asserted', 
 
   // Required-check candidates (#457). Enforcement is a repository setting.
   const settingsSection = readSettings(settings);
-  const supplied = new Map((settingsSection.requiredChecks ?? []).map((row) => [row.check, row]));
+  // An export for another branch says nothing about the branch the candidates would protect.
+  const forBranch = settingsSection.status === 'owner-supplied' && settingsSection.branch === PROTECTED_BRANCH;
+  const supplied = new Map((forBranch ? settingsSection.requiredChecks : []).map((row) => [row.check, row]));
   const candidates = REQUIRED_CHECK_CANDIDATES.map((check) => {
     const jobs = workflows.flatMap((w) => w.jobs.filter((j) => (j.name ?? j.id) === check || j.id === check).map((j) => ({ workflow: w.path, job: j.id, reportedName: j.name ?? j.id, matrix: j.matrix, workflowPathFiltered: w.pathFiltered, events: w.triggers.map((t) => t.event) })));
     if (!jobs.length) finding('REQUIRED_CHECK_CANDIDATE_ABSENT', check, `no job in the tree reports the check ${check}, which #457 proposes to require`);
+    if (jobs.length > 1) finding('REQUIRED_CHECK_NAME_AMBIGUOUS', check, `${jobs.length} jobs report the check name ${check} (${jobs.map((j) => `${j.workflow}#${j.job}`).join(', ')}); a required check of that name is satisfied by whichever reports, so one of them can stand in for the other`);
     for (const j of jobs) if (j.workflowPathFiltered) finding('REQUIRED_CHECK_PATH_FILTERED', check, `${j.workflow} is path-filtered: a required check a path filter skips stays pending`);
     const row = supplied.get(check);
     const enforcement = row
       ? { status: row.required ? 'required' : 'not-required', mechanism: row.mechanism, basis: 'owner-export' }
-      : { status: 'unknown', reason: settingsSection.status === 'unknown' ? UNKNOWN_SETTINGS_REASON : 'The owner export does not list this check.' };
+      : { status: 'unknown', reason: settingsSection.status === 'unknown' ? UNKNOWN_SETTINGS_REASON : !forBranch ? `The owner export is for branch ${settingsSection.branch}, not ${PROTECTED_BRANCH}.` : 'The owner export does not list this check.' };
     return { check, proposedBy: 457, present: jobs.length > 0, jobs, enforcement };
   });
   const requiredChecks = { candidates, settings: settingsSection, inputDigest: workflowDigest };
@@ -725,9 +794,16 @@ export async function generateInventory({ tree, revision, binding = 'asserted', 
 
   // Migrations.
   const migrationRec = recorder(tree);
+  for (const other of WRANGLER_UNREAD) {
+    if (migrationRec.read(other) !== null) throw new InventoryError('WRANGLER_UNREADABLE', `${other} is in the tree; this reader reads only ${WRANGLER}, so its migrations would be missing`);
+  }
   const wranglerSource = migrationRec.text(WRANGLER);
   const declared = wranglerSource === null ? { directories: [], durableObjects: [] } : readWrangler(wranglerSource);
-  const d1Files = tree.paths.filter((p) => declared.directories.some((dir) => p.startsWith(`${dir}/`))).map((path) => {
+  // wrangler applies the .sql files directly in a migrations directory. Anything else there is named, not counted.
+  const underDir = tree.paths.filter((p) => declared.directories.some((dir) => p.startsWith(`${dir}/`)));
+  const isMigration = (p) => declared.directories.some((dir) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/') && p.endsWith('.sql'));
+  for (const path of underDir.filter((p) => !isMigration(p))) finding('D1_DIR_UNEXPECTED_FILE', path, 'a file in a D1 migrations directory that is not a .sql file directly in it; wrangler does not apply it and the inventory does not count it');
+  const d1Files = underDir.filter(isMigration).map((path) => {
     const bytes = migrationRec.read(path);
     return { path, name: path.slice(path.lastIndexOf('/') + 1), bytes: bytes.length, sha256: sha256(bytes) };
   });
@@ -798,19 +874,23 @@ export function compareInventories(committed, current) {
 // ---------------------------------------------------------------------------
 // Command line.
 
-const USAGE = 'usage: node scripts/intelligence/check-inventory.mjs <tree> --revision <40-hex sha> [--git-objects | --asserted-revision] [--claims <file>] [--settings <file>] [--generated-at <ISO time>] [--out <file>] [--no-import] [--strict]';
+const USAGE = 'usage: node scripts/intelligence/check-inventory.mjs <tree> --revision <40-hex sha> [--git-objects | --asserted-revision] [--claims <file>] [--settings <file>] [--generated-at <ISO time>] [--out <file>] [--import | --no-import] [--strict]';
 
 /** Parses the command line. Throws USAGE on anything it does not know. */
 export function parseArgs(argv) {
-  const options = { tree: null, revision: null, gitObjects: false, asserted: false, claims: null, settings: null, generatedAt: null, out: null, importModules: true, strict: false };
+  const options = { tree: null, revision: null, gitObjects: false, asserted: false, claims: null, settings: null, generatedAt: null, out: null, importModules: null, strict: false };
   const valued = { '--revision': 'revision', '--claims': 'claims', '--settings': 'settings', '--generated-at': 'generatedAt', '--out': 'out' };
-  const flags = { '--git-objects': ['gitObjects', true], '--asserted-revision': ['asserted', true], '--no-import': ['importModules', false], '--strict': ['strict', true] };
+  const flags = { '--git-objects': ['gitObjects', true], '--asserted-revision': ['asserted', true], '--import': ['importModules', true], '--no-import': ['importModules', false], '--strict': ['strict', true] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (Object.hasOwn(valued, arg)) {
       if (i + 1 >= argv.length) throw new InventoryError('USAGE', `${arg} needs a value`);
       options[valued[arg]] = argv[++i];
-    } else if (Object.hasOwn(flags, arg)) options[flags[arg][0]] = flags[arg][1];
+    } else if (Object.hasOwn(flags, arg)) {
+      const [key, value] = flags[arg];
+      if (key === 'importModules' && options.importModules !== null && options.importModules !== value) throw new InventoryError('USAGE', '--import and --no-import exclude each other');
+      options[key] = value;
+    }
     else if (arg.startsWith('-')) throw new InventoryError('USAGE', `unknown option ${arg}`);
     else if (options.tree === null) options.tree = arg;
     else throw new InventoryError('USAGE', `unexpected argument ${arg}`);
@@ -818,6 +898,9 @@ export function parseArgs(argv) {
   if (options.tree === null) throw new InventoryError('USAGE', 'the tree path is missing');
   if (options.revision === null) throw new InventoryError('BAD_REVISION', '--revision is required');
   if (options.gitObjects && options.asserted) throw new InventoryError('USAGE', '--git-objects and --asserted-revision exclude each other');
+  // Importing runs code of the inspected tree. A commit read from Git objects may be anyone's,
+  // so with --git-objects nothing is imported unless --import asks for it.
+  if (options.importModules === null) options.importModules = !options.gitObjects;
   return options;
 }
 

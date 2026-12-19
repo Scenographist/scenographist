@@ -259,6 +259,7 @@
             "enum": [
               "ACTION_NOT_PINNED",
               "ACTION_PIN_PROBLEM",
+              "D1_DIR_UNEXPECTED_FILE",
               "GATE_JOB_ABSENT",
               "GATE_JOB_NOT_IN_TABLE",
               "GATE_NEEDS_MISMATCH",
@@ -267,6 +268,7 @@
               "GATE_WORKFLOW_ABSENT",
               "JOB_TIMEOUT_MISSING",
               "REQUIRED_CHECK_CANDIDATE_ABSENT",
+              "REQUIRED_CHECK_NAME_AMBIGUOUS",
               "REQUIRED_CHECK_PATH_FILTERED",
               "TEST_GAP_STALE",
               "TEST_NOT_RUN"
@@ -326,7 +328,14 @@
         "name": { "type": ["string", "null"] },
         "needs": { "$ref": "#/$defs/names" },
         "if": { "type": ["string", "null"] },
-        "timeoutMinutes": { "description": "A number, an expression, or null when the job sets none.", "type": ["number", "string", "null"] },
+        "timeoutMinutes": {
+          "description": "A positive number of minutes, one ${{ }} expression, or null when the job sets none.",
+          "oneOf": [
+            { "type": "number", "exclusiveMinimum": 0 },
+            { "type": "string", "pattern": "^\\$\\{\\{(?:(?!\\}\\})[\\s\\S])*\\}\\}$" },
+            { "type": "null" }
+          ]
+        },
         "runsOn": { "$ref": "#/$defs/strings" },
         "matrix": { "type": "boolean" },
         "permissions": { "$ref": "#/$defs/permissions" },

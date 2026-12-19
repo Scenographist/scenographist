@@ -5,7 +5,8 @@
 // Supported keywords: type (one name or a list; `integer` and `null`
 // included), const, enum, properties, required, additionalProperties (only
 // `false`), items, prefixItems, minItems, maxItems, uniqueItems, pattern,
-// minLength, maxLength, minimum, maximum, oneOf, anyOf, $ref to `#` or
+// minLength, maxLength, minimum, maximum, exclusiveMinimum, oneOf, anyOf,
+// $ref to `#` or
 // `#/$defs/<name>`, $defs. Annotations: $schema, $id, $comment, title,
 // description.
 //
@@ -13,6 +14,10 @@
 //   - UNSUPPORTED_KEYWORD: any other keyword, so a schema is never silently
 //     under-enforced;
 //   - OPEN_OBJECT: an object schema without `additionalProperties: false`;
+//   - OPEN_ARRAY: a schema that allows arrays without saying what may be in
+//     them: no `items`, or `prefixItems` without `items` (an open tail);
+//   - REF_CYCLE: a $ref that reaches itself without reading into the value
+//     (through $ref, oneOf or anyOf only), which would never end;
 //   - UNCONSTRAINED_SCHEMA: a schema with none of type, const, enum, $ref,
 //     oneOf, anyOf (it would accept anything), or a boolean schema;
 //   - BAD_SCHEMA: a keyword whose value has the wrong shape;
@@ -23,7 +28,7 @@
 const ANNOTATIONS = new Set(['$schema', '$id', '$comment', 'title', 'description']);
 const KEYWORDS = new Set([
   ...ANNOTATIONS, '$defs', '$ref', 'type', 'const', 'enum', 'properties', 'required', 'additionalProperties', 'items', 'prefixItems',
-  'minItems', 'maxItems', 'uniqueItems', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'oneOf', 'anyOf',
+  'minItems', 'maxItems', 'uniqueItems', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'oneOf', 'anyOf',
 ]);
 const TYPES = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null']);
 const CONSTRAINING = ['type', 'const', 'enum', '$ref', 'oneOf', 'anyOf'];
@@ -126,7 +131,7 @@ function checkNode(root, schema, path) {
     } else checkNode(root, schema.items, `${path}/items`);
   }
   for (const key of ['minItems', 'maxItems', 'minLength', 'maxLength']) if (key in schema && !isCount(schema[key])) throw bad(key, 'must be a non-negative integer');
-  for (const key of ['minimum', 'maximum']) if (key in schema && typeOf(schema[key]) !== 'number') throw bad(key, 'must be a number');
+  for (const key of ['minimum', 'maximum', 'exclusiveMinimum']) if (key in schema && typeOf(schema[key]) !== 'number') throw bad(key, 'must be a number');
   if ('uniqueItems' in schema && typeof schema.uniqueItems !== 'boolean') throw bad('uniqueItems', 'must be true or false');
   if ('pattern' in schema) {
     if (typeof schema.pattern !== 'string') throw bad('pattern', 'must be a string');
@@ -141,6 +146,12 @@ function checkNode(root, schema, path) {
     if (!Array.isArray(schema[key]) || !schema[key].length) throw bad(key, 'must be a non-empty list of schemas');
     schema[key].forEach((s, i) => checkNode(root, s, `${path}/${key}/${i}`));
   }
+  if (types?.includes('array') || 'prefixItems' in schema || 'items' in schema) {
+    // An array schema must say what every item may be: `items` as a schema,
+    // or a tuple closed with `items: false`. Otherwise anything nests inside.
+    if (!('items' in schema)) throw new SchemaError('OPEN_ARRAY', path, 'prefixItems' in schema ? 'prefixItems without items leaves the tail open; add `items: false` or an items schema' : 'an array schema must set items (or prefixItems with items: false)');
+    if (!types?.includes('array')) throw bad('type', 'a schema with items or prefixItems must list the type array');
+  }
   if ('$defs' in schema) {
     if (schema !== root) throw bad('$defs', 'is only supported at the root of the schema');
     if (!isPlainObject(schema.$defs)) throw bad('$defs', 'must be an object');
@@ -150,10 +161,33 @@ function checkNode(root, schema, path) {
 
 const checked = new WeakSet();
 
+/** The $ref targets a schema reaches while still at the same value: through $ref, oneOf and anyOf. */
+function sameValueRefs(schema, out = []) {
+  if (!isPlainObject(schema)) return out;
+  if (typeof schema.$ref === 'string') out.push(schema.$ref);
+  for (const key of ['oneOf', 'anyOf']) for (const s of schema[key] ?? []) sameValueRefs(s, out);
+  return out;
+}
+
+/** Throws REF_CYCLE when a $ref can reach itself without reading into the value. */
+function checkRefCycles(root) {
+  const state = new Map();
+  const visitRef = (ref, trail) => {
+    if (state.get(ref) === 'done') return;
+    if (state.get(ref) === 'open') throw new SchemaError('REF_CYCLE', '#', `${[...trail, ref].join(' -> ')} refers back to itself without reading into the value`);
+    state.set(ref, 'open');
+    for (const next of sameValueRefs(resolveRef(root, ref, ref))) visitRef(next, [...trail, ref]);
+    state.set(ref, 'done');
+  };
+  for (const ref of sameValueRefs(root)) visitRef(ref, ['#']);
+  for (const name of Object.keys(root.$defs ?? {})) visitRef(`#/$defs/${name}`, []);
+}
+
 /** Throws a SchemaError unless every part of the schema is implemented and closed. */
 export function checkSchema(schema) {
   if (isPlainObject(schema) && checked.has(schema)) return;
   checkNode(schema, schema, '#');
+  checkRefCycles(schema);
   checked.add(schema);
 }
 
@@ -202,6 +236,7 @@ function visit(root, schema, value, path, errors) {
   if (actual === 'number') {
     if ('minimum' in schema && value < schema.minimum) fail('minimum', `must be at least ${schema.minimum}`);
     if ('maximum' in schema && value > schema.maximum) fail('maximum', `must be at most ${schema.maximum}`);
+    if ('exclusiveMinimum' in schema && value <= schema.exclusiveMinimum) fail('exclusiveMinimum', `must be more than ${schema.exclusiveMinimum}`);
   }
   for (const key of ['oneOf', 'anyOf']) {
     if (!(key in schema)) continue;

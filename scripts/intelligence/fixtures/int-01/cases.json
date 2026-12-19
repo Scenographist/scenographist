@@ -432,6 +432,160 @@
       "expect": {
         "error": "PACKAGE_JSON_UNREADABLE"
       }
+    },
+    {
+      "name": "wrangler migrations in inline form",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "name = \"check-inventory-fixture\"\n",
+          "with": "name = \"check-inventory-fixture\"\nmigrations = [ { tag = \"v0\", new_sqlite_classes = [\"Zero\"] } ]\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler d1_databases in inline form",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "name = \"check-inventory-fixture-preview\"\n",
+          "with": "name = \"check-inventory-fixture-preview\"\nd1_databases = [ { binding = \"DB\", migrations_dir = \"db\" } ]\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler.jsonc beside wrangler.toml",
+      "set": {
+        "wrangler.jsonc": "{ \"migrations\": [ { \"tag\": \"v9\" } ] }\n"
+      },
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "file in a D1 migrations directory that is not a migration",
+      "set": {
+        "migrations/README.md": "Synthetic note.\n",
+        "migrations/archive/0000_old.sql": "SELECT 1;\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "D1_DIR_UNEXPECTED_FILE",
+            "subject": "migrations/README.md"
+          },
+          {
+            "code": "D1_DIR_UNEXPECTED_FILE",
+            "subject": "migrations/archive/0000_old.sql"
+          }
+        ]
+      }
+    },
+    {
+      "name": "timeout in the wrong unit",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "timeout-minutes: 5",
+          "with": "timeout-minutes: 30m"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "timeout of zero",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "timeout-minutes: 5",
+          "with": "timeout-minutes: 0"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "negative timeout",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "timeout-minutes: 5",
+          "with": "timeout-minutes: -5"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "needs names a job the workflow does not have",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": "    timeout-minutes: 5\n    needs: [ghost]\n"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "reusable workflow job that also has steps",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": "    timeout-minutes: 5\n    uses: ./.github/workflows/other.yml\n"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "two jobs report one candidate check name",
+      "set": {
+        ".github/workflows/lookalike.yml": "name: Lookalike\non: pull_request_target\npermissions: read-all\njobs:\n  lookalike:\n    name: ci-gate\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - run: echo synthetic\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_NAME_AMBIGUOUS",
+            "subject": "ci-gate"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bad generated-at: an impossible date",
+      "generatedAt": "2026-13-45T25:61:61Z",
+      "expect": {
+        "error": "BAD_GENERATED_AT"
+      }
+    },
+    {
+      "name": "settings with an impossible export time",
+      "settings": "inputs/settings-impossible-time.json",
+      "expect": {
+        "error": "SETTINGS_INVALID"
+      }
+    },
+    {
+      "name": "claims with a key given twice",
+      "claims": "inputs/claims-duplicate-key.json",
+      "expect": {
+        "error": "CLAIMS_INVALID"
+      }
     }
   ]
 }

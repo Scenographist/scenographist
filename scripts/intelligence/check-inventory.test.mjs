@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CLAIMS_SCHEMA_PATH, ERROR_CODES, FINDING_CODES, InventoryError, REQUIRED_CHECK_CANDIDATES, SCHEMA_ID, SCHEMA_PATH, SCHEMA_VERSION, SETTINGS_SCHEMA_PATH,
-  classifyUses, compareInventories, directoryTree, generateInventory, gitObjectTree, memoryTree, overlayTree, parseArgs, readClaims, readSettings, readWrangler, run, serializeInventory, staticStringList,
+  classifyUses, compareInventories, directoryTree, duplicateJsonKey, isIsoTime, generateInventory, gitObjectTree, memoryTree, overlayTree, parseArgs, readClaims, readSettings, readWrangler, run, serializeInventory, staticStringList,
 } from './check-inventory.mjs';
 import { checkSchema, validate } from './json-schema.mjs';
 
@@ -317,7 +317,31 @@ test('inputs: readClaims, readSettings and readWrangler name what is wrong', () 
   assert.equal(withChange((s) => { s.requiredChecks[0] = { check: 'x', required: false, mechanism: 'ruleset' }; }), 'SETTINGS_INVALID');
   assert.equal(withChange((s) => { s.token = 'x'; }), 'SETTINGS_INVALID');
 
+  assert.equal(withChange((s) => { s.provenance.exportedAt = '2026-99-99T99:99:99Z'; }), 'SETTINGS_INVALID');
+  assert.equal(withChange((s) => { s.provenance.exportedAt = '2026-02-29T00:00:00Z'; }), 'SETTINGS_INVALID');
+  assert.equal(withChange((s) => { s.provenance.exportedAt = '2028-02-29T23:59:59.5Z'; }), null);
+
+  // Duplicate keys: JSON.parse would keep the last value; the input is refused instead.
+  assert.equal(code(() => readClaims('{"claims": [{"issue": 1, "issue": 581, "session": "S", "baseSha": "' + 'a'.repeat(40) + '", "branch": "b", "scope": "s"}]}')), 'CLAIMS_INVALID');
+  assert.equal(code(() => readClaims('{"claims": [], "claims": []}')), 'CLAIMS_INVALID');
+  assert.equal(code(() => readSettings(readFileSync(join(fixtures, 'inputs/settings.json'), 'utf8').replace('"branch": "main"', '"branch": "develop", "branch": "main"'))), 'SETTINGS_INVALID');
+  assert.equal(duplicateJsonKey('{"a": {"b": 1}, "b": [{"a": 1, "c": "a\\"b"}, {"a": 2}], "c": "\\"a\\""}'), null);
+  assert.equal(duplicateJsonKey('{"a": [{"x": 1}], "b": {"x": 1, "y": {}, "x": 2}}'), 'x');
+  assert.equal(duplicateJsonKey('{"a\\u0062": 1, "ab": 2}'), 'ab');
+
   assert.deepEqual(readWrangler('name = "x"\n'), { directories: [], durableObjects: [] });
+  // Inline forms of the tables this reader reads, in the root or an [env.<name>] table, stop the run (regression: they were dropped).
+  for (const source of [
+    'name = "x"\nmigrations = [ { tag = "v1", new_sqlite_classes = ["A"] } ]\n',
+    'name = "x"\nd1_databases = [ { binding = "DB", migrations_dir = "db" } ]\n',
+    '"migrations" = [\n  { tag = "v1" },\n]\n',
+    '[env.staging]\nname = "x"\nd1_databases = [ { binding = "DB" } ]\n',
+    '[migrations]\ntag = "v1"\n',
+    '[env.staging.d1_databases]\nbinding = "DB"\n',
+    'env.staging.migrations = []\n',
+  ]) assert.equal(code(() => readWrangler(source)), 'WRANGLER_UNREADABLE', source);
+  // The same key names inside other tables are not migrations and are not read.
+  assert.deepEqual(readWrangler('[[unsafe.bindings]]\nmigrations = "not wrangler migrations"\n'), { directories: [], durableObjects: [] });
   assert.deepEqual(readWrangler('[[d1_databases]]\nbinding = "DB"\n\n[[env.a.d1_databases]]\nmigrations_dir = "./db/migrations/"\n').directories, ['db/migrations', 'migrations']);
   for (const source of ['[[migrations]]\ntag = """v1"""\n', '[[migrations]]\ntag = v1\n', '[[migrations]]\ntag = "v1"\nnew_classes = "A"\n', '[[migrations]]\ntag = "v1"\nnew_classes = ["A"\n', 'not toml at all\n', '[[migrations]]\ntag = "a\\"b"\n', 'x = "open\n'])
     assert.equal(code(() => readWrangler(source)), 'WRANGLER_UNREADABLE', source);
@@ -359,6 +383,12 @@ test('command line: arguments, exit status and output', async () => {
   assert.deepEqual(await status(tree, '--revision', FIXTURE_REVISION, '--settings', join(fixtures, 'inputs/settings-no-provenance.json')), [2, '', 'SETTINGS_PROVENANCE_MISSING']);
   assert.deepEqual(await status(tree, '--revision', FIXTURE_REVISION, '--generated-at', 'now'), [2, '', 'BAD_GENERATED_AT']);
   assert.equal(parseArgs([tree, '--revision', FIXTURE_REVISION, '--no-import']).importModules, false);
+  // Importing runs the inspected tree's code: the default for --git-objects is not to.
+  assert.equal(parseArgs([tree, '--revision', FIXTURE_REVISION]).importModules, true);
+  assert.equal(parseArgs([tree, '--revision', FIXTURE_REVISION, '--git-objects']).importModules, false);
+  assert.equal(parseArgs([tree, '--revision', FIXTURE_REVISION, '--git-objects', '--import']).importModules, true);
+  assert.deepEqual(await status(tree, '--revision', FIXTURE_REVISION, '--import', '--no-import'), [2, '', 'USAGE']);
+  assert.deepEqual(await status(tree, '--revision', FIXTURE_REVISION, '--generated-at', '2026-13-45T25:61:61Z'), [2, '', 'BAD_GENERATED_AT']);
 
   // As a process: stdout is the inventory alone, and --out writes the same bytes.
   const dir = mkdtempSync(join(tmpdir(), 'check-inventory-'));
@@ -392,9 +422,12 @@ test('revision binding: Git objects, a verified work tree, and a work tree that 
     const head = git('rev-parse', 'HEAD');
     const expected = serializeInventory(await generateInventory({ tree: positiveTree(), revision: head, binding: 'git-objects' }));
 
-    const fromObjects = await run([dir, '--revision', head, '--git-objects']);
+    const fromObjects = await run([dir, '--revision', head, '--git-objects', '--import']);
     assert.equal(fromObjects.status, 0, fromObjects.stderr);
     assert.equal(fromObjects.stdout, expected);
+    // Without --import, a commit read from Git objects runs none of its own code: the lists come from source text.
+    const notImported = await run([dir, '--revision', head, '--git-objects']);
+    assert.equal(notImported.stdout, expected.replaceAll('"source": "import"', '"source": "static-parse"'));
     const verified = await run([dir, '--revision', head]);
     assert.equal(JSON.parse(verified.stdout).revision.binding, 'worktree-verified');
     assert.equal(verified.stdout, expected.replace('"binding": "git-objects"', '"binding": "worktree-verified"'));
@@ -410,7 +443,7 @@ test('revision binding: Git objects, a verified work tree, and a work tree that 
     assert.equal(dirty.status, 2);
     assert.match(dirty.stderr, /REVISION_MISMATCH: the work tree has 1 changed tracked file/);
     // Git objects ignore the work tree: still the committed bytes.
-    assert.equal((await run([dir, '--revision', head, '--git-objects'])).stdout, expected);
+    assert.equal((await run([dir, '--revision', head, '--git-objects', '--import'])).stdout, expected);
     // Saying so explicitly reads the changed file and records that nothing checked the revision.
     const asserted = JSON.parse((await run([dir, '--revision', head, '--asserted-revision'])).stdout);
     assert.equal(asserted.revision.binding, 'asserted');
@@ -494,8 +527,43 @@ test('the committed baseline inventory is byte for byte what the generator reads
     t.skip(`the baseline commit ${BASELINE} is not in this clone's Git objects`);
     return;
   }
-  const regenerated = await generateInventory({ tree, revision: BASELINE, binding: 'git-objects', claims: readFileSync(join(root, COMMITTED_CLAIMS)) });
+  const regenerated = await generateInventory({ tree, revision: BASELINE, binding: 'git-objects', importModules: true, claims: readFileSync(join(root, COMMITTED_CLAIMS)) });
   assert.equal(serializeInventory(regenerated), readFileSync(join(root, COMMITTED), 'utf8'));
+});
+
+test('timeout-minutes: a positive number or one expression; anything else stops the run (regression: "30m", -5 and 0 were accepted)', async () => {
+  const withTimeout = (value) => generateInventory({ tree: caseTree({ name: 't', replace: [{ path: '.github/workflows/experience-geometry.yml', find: 'timeout-minutes: 5', with: `timeout-minutes: ${value}` }] }), revision: FIXTURE_REVISION });
+  for (const value of ['30m', '-5', '0', '0.0', 'true', "'10'", '"${{ a }} ${{ b }}"', '"x ${{ a }}"']) {
+    const error = await rejection(withTimeout(value));
+    assert.equal(error?.code, 'WORKFLOW_SHAPE', `timeout-minutes: ${value} must be refused, got ${error ? error.message : 'an inventory'}`);
+    assert.match(error.message, /timeout-minutes must be a positive number of minutes or one \$\{\{ \}\} expression/);
+  }
+  // Infinity is not even read by the YAML subset.
+  assert.equal((await rejection(withTimeout('.inf')))?.code, 'WORKFLOW_UNPARSEABLE');
+  for (const [value, recorded] of [['10', 10], ['0.5', 0.5], ['"${{ inputs.minutes }}"', '${{ inputs.minutes }}']]) {
+    const inventory = await withTimeout(value);
+    assert.equal(inventory.workflows.find((w) => w.path.endsWith('experience-geometry.yml')).jobs[0].timeoutMinutes, recorded, value);
+  }
+  // The schema says the same, so an inventory edited after the fact is refused too.
+  const inventory = await positive();
+  for (const bad of [0, -5, '30m', true]) {
+    const copy = structuredClone(inventory);
+    copy.workflows[0].jobs[0].timeoutMinutes = bad;
+    assert.equal(validate(schema, copy).valid, false, JSON.stringify(bad));
+  }
+});
+
+test('ISO times must name a real instant', () => {
+  for (const ok of ['2026-12-19T00:00:00Z', '2028-02-29T23:59:59.999Z']) assert.equal(isIsoTime(ok), true, ok);
+  for (const bad of ['2026-99-99T99:99:99Z', '2026-13-45T25:61:61Z', '2026-02-29T00:00:00Z', '2026-12-19T24:00:00Z', '2026-12-19 00:00:00Z', '2026-12-19T00:00:00+01:00', null]) assert.equal(isIsoTime(bad), false, String(bad));
+});
+
+test('an owner export for another branch decides nothing about the candidates', async () => {
+  const exported = json(join(fixtures, 'inputs/settings.json'));
+  exported.branch = 'develop';
+  const inventory = await positive({ settings: JSON.stringify(exported) });
+  assert.equal(inventory.requiredChecks.settings.branch, 'develop');
+  for (const candidate of inventory.requiredChecks.candidates) assert.deepEqual(candidate.enforcement, { status: 'unknown', reason: 'The owner export is for branch develop, not main.' }, candidate.check);
 });
 
 test('fixtures are synthetic and the fixture tree holds no file with a test name', () => {

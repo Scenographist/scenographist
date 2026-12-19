@@ -11,7 +11,7 @@ const refused = (schema, code) => assert.throws(() => checkSchema(schema), (erro
 test('type: every name, lists of names, integer and null', () => {
   const samples = { object: {}, array: [], string: 'a', number: 1.5, integer: 3, boolean: false, null: null };
   for (const [type, value] of Object.entries(samples)) {
-    const schema = type === 'object' ? { type, additionalProperties: false } : { type };
+    const schema = type === 'object' ? { type, additionalProperties: false } : type === 'array' ? { type, items: { type: 'integer' } } : { type };
     assert.deepEqual(keywords(schema, value), [], type);
     for (const [other, wrong] of Object.entries(samples)) {
       if (other === type || (type === 'number' && other === 'integer')) continue;
@@ -97,7 +97,7 @@ test('$ref: local definitions, the root, and recursion', () => {
 });
 
 test('fail closed: an unimplemented keyword is refused by name, wherever it sits', () => {
-  for (const keyword of ['format', 'patternProperties', 'allOf', 'not', 'if', 'then', 'else', 'dependentRequired', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'contains', 'propertyNames', 'minProperties', 'maxProperties', 'unevaluatedProperties', 'default', 'examples', 'definitions', 'nullable', '$anchor', '$dynamicRef']) {
+  for (const keyword of ['format', 'patternProperties', 'allOf', 'not', 'if', 'then', 'else', 'dependentRequired', 'exclusiveMaximum', 'multipleOf', 'contains', 'propertyNames', 'minProperties', 'maxProperties', 'unevaluatedProperties', 'default', 'examples', 'definitions', 'nullable', '$anchor', '$dynamicRef']) {
     const error = (() => {
       try {
         checkSchema({ type: 'string', [keyword]: true });
@@ -145,6 +145,45 @@ test('fail closed: schemas that constrain nothing, bad keyword values and bad re
   refused({ $ref: 'https://example.invalid/other.json' }, 'UNSUPPORTED_REF');
   refused({ $ref: '#/properties/a' }, 'UNSUPPORTED_REF');
   refused({ $ref: '#/$defs/missing', $defs: {} }, 'UNRESOLVED_REF');
+});
+
+test('fail closed: an array schema must say what its items may be (regression: items-less arrays let anything nest)', () => {
+  // Each of these accepted [{ evil: 1 }] before: an array with no items schema is open at every depth below it.
+  refused({ type: 'array' }, 'OPEN_ARRAY');
+  refused({ type: ['array', 'null'] }, 'OPEN_ARRAY');
+  refused({ type: 'array', minItems: 1, uniqueItems: true }, 'OPEN_ARRAY');
+  refused({ type: 'array', prefixItems: [{ type: 'string' }] }, 'OPEN_ARRAY');
+  refused(closed({ list: { type: 'array' } }), 'OPEN_ARRAY');
+  refused({ type: 'array', items: { type: 'array' } }, 'OPEN_ARRAY');
+  refused({ oneOf: [{ type: 'null' }, { type: 'array' }] }, 'OPEN_ARRAY');
+  refused({ $ref: '#/$defs/a', $defs: { a: { type: 'array' } } }, 'OPEN_ARRAY');
+  refused({ $defs: { unused: { type: 'array' } }, type: 'string' }, 'OPEN_ARRAY');
+  // items or prefixItems on a schema that does not allow arrays is a mistake, not a constraint.
+  refused({ type: 'string', items: { type: 'string' } }, 'BAD_SCHEMA');
+  // Closed forms are accepted, and enforce their items.
+  checkSchema({ type: 'array', items: { type: 'string' } });
+  checkSchema({ type: 'array', prefixItems: [{ type: 'string' }], items: false });
+  checkSchema({ type: 'array', prefixItems: [{ type: 'string' }], items: { type: 'integer' } });
+  assert.deepEqual(keywords({ type: ['array', 'null'], items: closed({}) }, [{ evil: 1 }]), ['/0:additionalProperties']);
+  assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: false }, ['a', { evil: 1 }]), ['/1:items']);
+});
+
+test('fail closed: a $ref cycle that reads nothing is refused by name, not by stack overflow', () => {
+  refused({ $defs: { a: { $ref: '#/$defs/a' } }, $ref: '#/$defs/a' }, 'REF_CYCLE');
+  refused({ $defs: { a: { $ref: '#/$defs/b' }, b: { anyOf: [{ type: 'null' }, { $ref: '#/$defs/a' }] } }, type: 'string' }, 'REF_CYCLE');
+  refused({ oneOf: [{ type: 'null' }, { $ref: '#' }] }, 'REF_CYCLE');
+  assert.throws(() => validate({ $defs: { a: { $ref: '#/$defs/a' } }, $ref: '#/$defs/a' }, 1), { name: 'SchemaError', code: 'REF_CYCLE' });
+  // Recursion that reads into the value (an item, a property) ends, and is accepted.
+  checkSchema({ type: 'array', items: { $ref: '#' } });
+  checkSchema({ $defs: { node: closed({ next: { anyOf: [{ type: 'null' }, { $ref: '#/$defs/node' }] } }) }, $ref: '#/$defs/node' });
+});
+
+test('exclusiveMinimum: a number strictly above the bound', () => {
+  const positive = { type: 'number', exclusiveMinimum: 0 };
+  assert.deepEqual(keywords(positive, 0.5), []);
+  assert.deepEqual(keywords(positive, 0), [':exclusiveMinimum']);
+  assert.deepEqual(keywords(positive, -5), [':exclusiveMinimum']);
+  refused({ type: 'number', exclusiveMinimum: '0' }, 'BAD_SCHEMA');
 });
 
 test('assertValid names the label and carries every error; canonicalJson sorts keys at every depth', () => {

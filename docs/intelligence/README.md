@@ -52,6 +52,8 @@ and a new version, with the old schema file kept while documents of it exist.
 |---|---|
 | `UNSUPPORTED_KEYWORD` | The schema uses a keyword the validator does not implement. |
 | `OPEN_OBJECT` | An object schema lacks `additionalProperties: false`. |
+| `OPEN_ARRAY` | A schema that allows arrays has no `items`, or has `prefixItems` without `items` (an open tail). Close a tuple with `items: false`. |
+| `REF_CYCLE` | A `$ref` reaches itself through `$ref`, `oneOf` or `anyOf` without reading into the value. Recursion through `items` or `properties` is fine. |
 | `UNCONSTRAINED_SCHEMA` | A schema has none of `type`, `const`, `enum`, `$ref`, `oneOf`, `anyOf`, or is a boolean. |
 | `BAD_SCHEMA` | A keyword has a value of the wrong shape. |
 | `UNSUPPORTED_REF`, `UNRESOLVED_REF` | A `$ref` is not `#` or `#/$defs/<name>`, or names nothing. |
@@ -60,7 +62,8 @@ and a new version, with the old schema file kept while documents of it exist.
 Implemented keywords: `type` (a name or a list, with `integer` and `null`),
 `const`, `enum`, `properties`, `required`, `additionalProperties: false`,
 `items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`, `pattern`,
-`minLength`, `maxLength`, `minimum`, `maximum`, `oneOf`, `anyOf`, `$ref`,
+`minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `oneOf`,
+`anyOf`, `$ref`,
 `$defs`. Annotations: `$schema`, `$id`, `$comment`, `title`, `description`. To
 use another keyword, implement it in `json-schema.mjs` with tests first.
 `format` is not implemented: use `pattern`.
