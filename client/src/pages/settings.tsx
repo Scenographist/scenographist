@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import {
@@ -19,6 +19,7 @@ import {
   Box,
   Users,
   Check,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -48,6 +49,7 @@ import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
+import { useShortcut } from "@/lib/shortcuts";
 import {
   BILLING_UNAVAILABLE_MESSAGE,
   currentTier,
@@ -128,12 +130,33 @@ const plans: Array<{ id: PlanTier; name: string; description: string; icon: type
 ];
 
 
+/** Each section is also a palette command (⌘K), so the chooser has a keyboard alternative. */
+function SectionCommand({ id, label, run }: { id: SettingsTab; label: string; run: (id: SettingsTab) => void }) {
+  const latest = useRef(run);
+  latest.current = run;
+  const go = useRef(() => latest.current(id)).current;
+  useShortcut({ id: `settings-section-${id}`, key: "", label: `Settings: ${label}`, group: "Settings", run: go });
+  return null;
+}
+
 export default function SettingsPage() {
   const [, setLocation] = useLocation();
   const { theme, setTheme } = useTheme();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
   const [open, setOpen] = useState(true);
+  // Below 640 px the sections sit behind a labelled Section chooser (#154).
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const sectionsId = useId();
+  const activeIndex = tabs.findIndex((tab) => tab.id === activeTab);
+  const chooseSection = (id: SettingsTab) => {
+    setActiveTab(id);
+    if (chooserOpen) {
+      setChooserOpen(false);
+      chooser.current?.focus();
+    }
+  };
   
   const [wrapLongLines, setWrapLongLines] = useState(false);
   const [showConversationPreviews, setShowConversationPreviews] = useState(true);
@@ -671,7 +694,15 @@ export default function SettingsPage() {
       <DialogContent 
         className="max-w-3xl max-h-[80vh] p-0 gap-0 flex flex-col sm:flex-row overflow-hidden [&>button]:hidden"
         data-testid="settings-modal"
+        onEscapeKeyDown={(event) => {
+          // Esc first closes the open Section chooser and returns focus to it.
+          if (!chooserOpen) return;
+          event.preventDefault();
+          setChooserOpen(false);
+          chooser.current?.focus();
+        }}
       >
+        {tabs.map((tab) => <SectionCommand key={tab.id} id={tab.id} label={tab.label} run={chooseSection} />)}
         <div className="sm:w-56 border-b sm:border-b-0 sm:border-r bg-muted/30 p-3 sm:p-4 shrink-0">
           <DialogHeader className="mb-3 sm:mb-6">
             <DialogTitle className="font-serif text-2xl px-2">Settings</DialogTitle>
@@ -679,22 +710,49 @@ export default function SettingsPage() {
               Configure your account, appearance, behavior, and data preferences
             </DialogDescription>
           </DialogHeader>
-          {/* Two columns on phones so every section is visible at 320 px,
-              rather than a strip that scrolls with no sign that it does (#154). */}
-          <nav aria-label="Settings sections" className="grid grid-cols-2 gap-1 sm:block sm:space-y-1">
+          {/* On phones a labelled Section chooser names the current section and
+              opens the full list; at 640 px and wider the list is always shown.
+              Nothing runs past a 320 px screen and the current section is
+              always named on screen (#154). */}
+          <Button
+            ref={chooser}
+            variant="outline"
+            className="sm:hidden w-full h-auto min-h-11 justify-between gap-2 font-mono text-xs"
+            aria-expanded={chooserOpen}
+            aria-controls={sectionsId}
+            onClick={() => setChooserOpen((value) => !value)}
+            data-testid="settings-section-chooser"
+          >
+            <span className="flex min-w-0 flex-col items-start text-left">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Section</span>
+              <span className="truncate max-w-full text-foreground">{tabs[activeIndex].label}</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              {activeIndex + 1} of {tabs.length}
+              <ChevronDown className={`h-4 w-4 transition-transform ${chooserOpen ? "rotate-180" : ""}`} aria-hidden />
+            </span>
+          </Button>
+          <nav
+            id={sectionsId}
+            aria-label="Settings sections"
+            className={`${chooserOpen ? "grid" : "hidden"} mt-2 grid-cols-1 gap-1 sm:mt-0 sm:block sm:space-y-1`}
+          >
             {tabs.map((tab) => {
               const Icon = tab.icon;
+              const current = activeTab === tab.id;
               return (
                 <Button
                   key={tab.id}
-                  variant={activeTab === tab.id ? "secondary" : "ghost"}
-                  className="w-full min-w-0 h-auto min-h-9 whitespace-normal text-left justify-start gap-2"
-                  aria-current={activeTab === tab.id ? "page" : undefined}
-                  onClick={() => setActiveTab(tab.id)}
+                  variant={current ? "secondary" : "ghost"}
+                  className="w-full min-w-0 h-auto min-h-11 sm:min-h-9 whitespace-normal text-left justify-start gap-2"
+                  aria-current={current ? "page" : undefined}
+                  onClick={() => chooseSection(tab.id)}
                   data-testid={`tab-${tab.id}`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
-                  {tab.label}
+                  <span className="flex-1 min-w-0">{tab.label}</span>
+                  {/* The current section is named in words, not by colour alone. */}
+                  {current && <span className="sm:hidden font-mono text-[11px] text-muted-foreground" aria-hidden>Current</span>}
                 </Button>
               );
             })}
