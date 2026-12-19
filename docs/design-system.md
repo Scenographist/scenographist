@@ -121,6 +121,7 @@ every-artboard certification.
 | Fixture symbol, seat-heatmap legend, budget bar | `client/src/components/ui/fixture-symbol.tsx`, `seat-legend.tsx`, `budget-bar.tsx` |
 | Package file row and badges (Built in / Add-on / Soon / Desktop only) | `client/src/components/ui/package-file-row.tsx` |
 | Job status chips and status-bar toasts (18 px above the status bar) | `client/src/components/ui/job-status.tsx` |
+| Filters button with count, removable chips with undo, one Filters sheet (`F`) (#154) | `client/src/components/ui/filter-bar.tsx` |
 | Shortcut registry, key formatting, overlay groups | `client/src/lib/shortcuts.ts` |
 | Shell: rail, breadcrumb workspace chooser, More, workspace commands | `client/src/components/app-sidebar.tsx`, `client/src/components/app-shell-nav.tsx`, `client/src/lib/workspaces.ts` |
 | Command palette and shortcuts overlay (`⌘K`, `?`) | `client/src/components/command-palette.tsx`, mounted in `client/src/App.tsx` |

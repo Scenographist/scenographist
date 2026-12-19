@@ -366,9 +366,9 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 
 | ID | Page (manifest route) | Control | DOM today (name, role, state) |
 | --- | --- | --- | --- |
-| `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | "File type" tablist, 320–390 px | All / Images / Docs / 3D & CAD, tab, selected when active, one of 4 |
-| `apps-category-all` · `-images` · `-videos` · `-cad` | `apps` | "App categories" group | All / Images / Videos / 3D & CAD, button, pressed when active |
-| `settings-section-account` · `-appearance` · `-behavior` · `-data` | `settings` | "Settings sections" navigation | Account / Appearance / Behavior / Data Controls, button, current page when active |
+| `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | Filters sheet, "File type" radio group, 320–390 px | All / Images / Docs / 3D & CAD, radio button, checked when active, one of 4 |
+| `apps-category-all` · `-images` · `-videos` · `-cad` | `apps` | Filters sheet, "App categories" radio group | All / Images / Videos / 3D & CAD, radio button, checked when active, one of 4 |
+| `settings-section-account` · `-appearance` · `-behavior` · `-data` | `settings` | Section chooser (phones), "Settings sections" navigation | Account / Appearance / Behavior / Data Controls, button, current page when active |
 | `field-chooser` | `fieldDirect` | Field actions › Select | Choose an object, dialog |
 | `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
 | `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |

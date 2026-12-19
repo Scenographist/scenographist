@@ -61,6 +61,26 @@ test('help stays a closed summary without a plan, explains a missing preset, and
   expect(writes).toEqual([`/api/scenes/${scene.id}/ops`]);
 });
 
+test('help waits for the preset write to settle before focusing Draw zone, instead of calling it unavailable', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const scene = await emptyScene(page);
+  // The live scene shows the new plan before the write's own reply arrives;
+  // hold that reply so the in-between state is long enough to act in.
+  await page.route('**/ops', async route => { const response = await route.fetch(); await new Promise(done => setTimeout(done, 2500)); await route.fulfill({ response }); });
+  await page.goto(`/studio/${scene.id}`);
+  await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).click();
+  await page.getByLabel('Planning preset').selectOption('experiential');
+  await expect(help(page)).toHaveAttribute('open', '');
+  const draw = page.getByRole('button', { name: 'Draw zone', exact: true });
+  await expect(draw).toBeDisabled();
+  await help(page).getByRole('group', { name: 'Next step' }).getByRole('button', { name: 'Show control for Place your first zone' }).press('Enter');
+  await expect(help(page).getByRole('status')).toHaveText('Saving the plan. Focus moves to “Draw zone” when it is ready.');
+  await expect(draw).toBeFocused();
+  await expect(draw).toHaveAttribute('aria-pressed', 'false');
+  await expect(help(page).getByRole('status')).toHaveCount(0);
+});
+
 // 200% zoom keeps 720 CSS px of width. At 720×450 (a 1440×900 screen) the Studio
 // dock leaves the Viewport region 0 px tall with or without help (shell layout,
 // reported to its owner), so the zoom case uses a taller window.

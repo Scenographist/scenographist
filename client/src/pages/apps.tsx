@@ -1,15 +1,16 @@
 import { useState } from "react";
-import { Search, LayoutGrid, Image as ImageIcon, Video, Box, ExternalLink } from "lucide-react";
+import { Search, LayoutGrid } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConnectDirectory } from "@/components/connect/directory";
+import { FilterBar } from "@/components/ui/filter-bar";
 
 const categories = [
-  { id: "all", name: "All", icon: LayoutGrid },
-  { id: "images", name: "Images", icon: ImageIcon },
-  { id: "video", name: "Videos", icon: Video },
-  { id: "cad", name: "3D & CAD", icon: Box },
+  { id: "all", name: "All" },
+  { id: "images", name: "Images" },
+  { id: "video", name: "Videos" },
+  { id: "cad", name: "3D & CAD" },
 ];
 
 export default function AppsPage() {
@@ -65,27 +66,24 @@ export default function AppsPage() {
         </div>
 
         <div className="space-y-6">
-          {/* Wraps instead of scrolling with a hidden scrollbar, so no category
-              is off-screen at 320 px (#154). */}
-          <div className="flex flex-wrap items-center gap-2 pb-2" role="group" aria-label="App categories">
-            {categories.map((category) => {
-              const Icon = category.icon;
-              return (
-                <Button
-                  key={category.id}
-                  variant="outline"
-                  aria-pressed={activeCategory === category.id}
-                  className={`rounded-md gap-2 px-4 sm:px-6 h-10 ${
-                    activeCategory === category.id ? "border-primary bg-primary/10 text-primary" : "border-transparent text-muted-foreground"
-                  }`}
-                  onClick={() => setActiveCategory(category.id)}
-                >
-                  <Icon className="h-4 w-4" />
-                  {category.name}
-                </Button>
-              );
-            })}
-          </div>
+          {/* One Filters button with a removable chip, the same pattern as Files,
+              instead of a strip of category buttons (#154). No apps are listed
+              yet, so the choices carry no counts. */}
+          <FilterBar
+            groups={[{
+              id: "category",
+              label: "Category",
+              groupLabel: "App categories",
+              options: categories.map(({ id, name }) => ({ value: id, label: name })),
+              value: activeCategory,
+              defaultValue: "all",
+              onChange: setActiveCategory,
+            }]}
+            applyLabel="Show apps"
+            shortcutId="apps-filters"
+            shortcutGroup="Apps"
+            testId="apps-filters"
+          />
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {/* Empty state or placeholders could go here, user said don't add apps yet */}
