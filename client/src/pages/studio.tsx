@@ -70,7 +70,9 @@ import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { closeSheetEntry } from "@/lib/sheet-history";
-import { StudioGuide, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
+import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
+import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
+import { readStudioWorkspace, storeStudioWorkspace, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -102,12 +104,34 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
-  const [guided,setGuided]=useState(false);
-  const changeGuidance=useCallback((enabled:boolean)=>{
-    setGuided(enabled);
-    if(enabled)setDockOpen(false);
-    else requestAnimationFrame(()=>modeButtons.current[mode]?.focus({preventScroll:true}));
-  },[mode,setDockOpen]);
+  // #5: new users start in Guided; a stored choice is never reset by Studio.
+  // The switch changes only which controls show: selection, tool, mode, camera,
+  // take, dock and undo history all stay on this page and carry over.
+  const [workspace,setWorkspace]=useState<StudioWorkspace>(readStudioWorkspace);
+  const guided=workspace==='guided';
+  const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  const guidedButton=useRef<HTMLButtonElement>(null);
+  const modeRef=useRef(mode);
+  modeRef.current=mode;
+  const reopenCamera=useCallback(()=>{
+    // The next viewport opens at the last perspective pose (Viewport reads
+    // goTo when it mounts), so a layout switch keeps the camera.
+    if(pose.current)setGoTo({...pose.current,key:`layout-${Date.now()}`});
+  },[]);
+  const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
+    storeStudioWorkspace(next);
+    setWorkspace(next);
+    reopenCamera();
+    if(focus===null)return;
+    requestAnimationFrame(()=>{
+      if(focus)focus();
+      else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
+    });
+  },[reopenCamera]);
+  const changeGuidance=useCallback((enabled:boolean)=>applyWorkspace(enabled?'guided':'advanced'),[applyWorkspace]);
+  const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
+  const [walkRequested,setWalkRequested]=useState<string|null>(null);
+  const walkDone=useCallback(()=>setWalkRequested(null),[]);
   const dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
@@ -293,7 +317,11 @@ export default function Studio() {
           key: ["o", "i", "v"][i],
           run: () => {
             if (fieldMode) setFieldPanel(name === "Outliner" ? "select" : name === "Inspector" ? "inspect" : null);
-            else setMobilePanel(name);
+            else {
+              setMobilePanel(name);
+              // Outliner and Inspector are Advanced panels (#5).
+              if (guided && name !== "Viewport") applyWorkspace("advanced");
+            }
           },
         }),
       ),
@@ -302,7 +330,12 @@ export default function Studio() {
           id: `studio-mode-${value}`,
           label: `Studio: ${value}`,
           key: String(i + 1),
-          run: () => { if (fieldMode) setFieldMode(false); changeMode(value); },
+          run: () => {
+            if (fieldMode) setFieldMode(false);
+            // Modes are Advanced controls: the key opens Advanced in that mode.
+            if (guided) { setMode(value); applyWorkspace("advanced"); }
+            else changeMode(value);
+          },
         }),
       ),
       ...tools.map((value, i) =>
@@ -334,7 +367,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode]);
+  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace]);
   useStudioShortcuts({
     scene,
     selected,
@@ -604,6 +637,8 @@ export default function Studio() {
           refused={query.refused}
           onDismissRefused={query.dismissRefused}
           onNewScene={() => openNewScene({ projectId: scene.projectId })}
+          goTo={goTo}
+          onCamera={(p) => (pose.current = p)}
         />
         </div>
       ) : (
@@ -690,7 +725,7 @@ export default function Studio() {
     </div>
   );
   return (
-    <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode ? 'overflow-y-auto' : ''}`}>
+    <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode && !guided ? 'overflow-y-auto' : ''}`}>
       {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
         onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
@@ -698,6 +733,34 @@ export default function Studio() {
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
         saveMessage={query.pending ? "Saving…" : query.connection !== "live" ? "Reconnecting…" : undefined} refused={query.refused?.message}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
+      /> : guided ? <GuidedStudio
+        scene={scene} selected={selected} tool={tool} mobile={mobile}
+        onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
+        history={query} connection={query.connection} refusedMessage={query.refused?.message}
+        refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
+          onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
+        view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        onWorkspace={(value) => applyWorkspace(value)}
+        onNext={(action) => {
+          if (action.id === "walk") {
+            setMode("Blockout");
+            setMobilePanel("Viewport");
+            applyWorkspace("advanced");
+            setWalkRequested(scene.id);
+          } else if (action.id === "export") openExport();
+        }}
+        tools={{
+          onRehearse: () => { applyWorkspace("advanced", null); openRehearsal(); },
+          onExport: openExport,
+          onShare: openShare,
+          onTakes: () => setTakesOpen(true),
+          onField: () => setFieldMode(true),
+          onNewScene: () => openNewScene({ projectId: scene.projectId }),
+          onDraw: () => { setMode("Blockout"); setMobilePanel("Viewport"); applyWorkspace("advanced"); },
+        }}
+        placeKeyAvailable={!buildSheetFor}
+        guidedRef={guidedButton}
+        walkAvailable={scene.discipline === "game" && !walkRequested}
       /> : <>
       {header}
       <div className="flex flex-wrap items-center gap-1 border-b p-2">
@@ -718,6 +781,7 @@ export default function Studio() {
             size="sm"
             key={t}
             variant={tool === t ? "secondary" : "ghost"}
+            aria-pressed={tool === t}
             onClick={() => setTool(t)}
             className="capitalize"
           >
@@ -728,6 +792,7 @@ export default function Studio() {
           </Button>
         ))}
         <SceneHistoryControls history={query} />
+        <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
         {id && query.connection !== "live" && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
@@ -739,7 +804,6 @@ export default function Studio() {
           </span>
         )}
       </div>
-      {!fieldMode && <StudioGuide enabled={guided} onGuidanceChange={changeGuidance} scene={scene} selected={selected} onPlace={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onWalk={() => { setDockOpen(false);changeMode("Blockout"); setMobilePanel("Viewport"); }} onRehearse={openRehearsal} onExport={openExport} />}
       {/* Wrapped mobile chrome must not collapse the workspace to zero and let
           the dock cover drawing controls. Full Studio scrolls at short sizes;
           opt-in Field mode retains its separate viewport-first layout. */}
@@ -903,6 +967,7 @@ export default function Studio() {
         )}
       </div>
       </>}
+      <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}
         open={takesOpen}

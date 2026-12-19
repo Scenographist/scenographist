@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import { expertWorkspace } from './expert-workspace';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { rendererInfo } from './renderer-info';
@@ -77,7 +78,7 @@ test('the scene read helper names a 401, a 429 and a wrong scene, and leaves an 
 // The real fixture runs against the local server; afterwards its scene reads
 // are answered with an injected refusal, which `read` must report by category.
 test('the fixture read refuses an injected 401 instead of returning it as a scene', async ({ browser }) => {
-  const context = await browser.newContext();
+  const context = await expertWorkspace(await browser.newContext());
   const marker = 'SYNTHETIC-BODY-MARKER';
   let refuse = false, intercepted = 0;
   const request = new Proxy(context.request, {
@@ -124,7 +125,7 @@ async function close(page: Page) {
 }
 
 test('real opt-in Studio gives the canvas 60% of screen height and keeps primary hit areas on screen', async ({ browser }, info) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }));
   try {
     const page = await context.newPage();const f = await fixture(context);const measurements = [];
     await page.goto(`/studio/${f.scene.id}`);
@@ -248,7 +249,7 @@ test('field measurement follows imperial display and the inspector stays editabl
 });
 
 test('touch Plan picking mirrors selection and measures actual points without editing geometry',async({browser},info)=>{
-  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+  const context=await expertWorkspace(await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'}));
   try {
     const page=await context.newPage();const f=await fixture(context);await page.goto(`/studio/${f.scene.id}?field=1`);
     await action(page,'More').tap();await page.getByLabel('Field view').selectOption('plan');await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).tap();await expect(action(page,'More')).toBeFocused();
@@ -299,7 +300,7 @@ const noAxeViolations = async (page: Page, info: Parameters<Parameters<typeof te
 for (const input of ['touch', 'keyboard'] as const) test(`${input}: More stays open with the selection and an uncommitted inspector draft across 390×844 → 844×390 → 390×844; Escape returns focus`, async ({ browser }, info) => {
   test.setTimeout(120_000);
   const touch = input === 'touch';
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' }));
   try {
     const page = await context.newPage();const f = await fixture(context);const errors: string[] = [];page.on('pageerror', e => errors.push(e.message));
     const press = async (control: Locator) => touch ? await control.tap() : await key(control);
@@ -360,7 +361,7 @@ for (const input of ['touch', 'keyboard'] as const) test(`${input}: More stays o
 
 test('enlarged text in 844×390 keeps the field canvas at least half the field width and every action reachable', async ({ browser }, info) => {
   test.setTimeout(120_000);
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }));
   try {
     const page = await context.newPage();const f = await fixture(context);
     // Text-only enlargement as a browser's font-size preference applies it (rem),
@@ -473,7 +474,7 @@ test('Back closes an open field sheet and stays in Studio; after any other close
   // 76 in 9 s locally and was refused (429) in CI, so each part gets its own
   // context and fixture owner (its own budget), never a raised limit.
   const part = async (run: (s: { page: Page, f: Awaited<ReturnType<typeof fixture>>, project: string, studio: string, fresh: () => Promise<void>, path: () => string }) => Promise<void>) => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }));
     try {
       const page = await context.newPage();const f = await fixture(context);
       const project = (await (await context.request.get(`/api/scenes/${f.scene.id}`)).json()).projectId as string;
@@ -530,7 +531,7 @@ test('Back closes an open field sheet and stays in Studio; after any other close
 
 test('short portrait keeps the bottom bar, selection names its generation state, and Share keeps focus and its input in view', async ({ browser }) => {
   test.setTimeout(150_000);
-  const context = await browser.newContext({ viewport: { width: 390, height: 460 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 460 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }));
   try {
     const page = await context.newPage();const f = await fixture(context);
     // Browser chrome can leave a portrait phone under 500px tall: only landscape gets the side rail.
@@ -565,7 +566,7 @@ test('short portrait keeps the bottom bar, selection names its generation state,
 
 test('a stale sheet entry reached by Forward or left by a reload is skipped, so one Back still leaves Studio', async ({ browser }) => {
   test.setTimeout(120_000);
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }));
   // Plain-http LAN origins (device fallback) have no crypto.randomUUID.
   await context.addInitScript(() => { Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true }); });
   try {
@@ -592,7 +593,7 @@ test('Share for review offers the same controls in 844×390 landscape as in 390�
   test.setTimeout(150_000);
   const seen: Record<string, string[]> = {};
   for (const [width, height] of [[390, 460], [844, 390]] as const) {
-    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    const context = await expertWorkspace(await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }));
     try {
       const page = await context.newPage();const f = await fixture(context);
       await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();

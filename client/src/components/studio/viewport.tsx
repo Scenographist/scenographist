@@ -123,6 +123,11 @@ interface Props {
   ) => void;
   /** Point-to-point measurement in canonical scene metres. */
   onDistanceMeasured?: (metres: number | null) => void;
+  /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
+  contextLostHint?: string;
+  /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
+   * selection bar along the bottom edge. */
+  minimalReadouts?: boolean;
 }
 export function Viewport({
   scene,
@@ -153,6 +158,8 @@ export function Viewport({
   explode = 0,
   onDoubleSelect,
   worldLayout,
+  contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
+  minimalReadouts = false,
 }: Props) {
   useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
@@ -1070,12 +1077,19 @@ export function Viewport({
       ownedPartMaterials.forEach((material) => material.dispose());
       viewportBridge.registerCapture(null);
       // A lens view override is temporary; keep the orbit the user left.
-      if (!viewportBridge.get().view)
+      if (!viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
           ...(plan ? { zoom: camera.zoom } : {}),
         } as typeof cameraState.current;
+        // The throttled reports can miss the last orbit step; a layout switch
+        // (Guided and Advanced, #5) restores the camera from this final pose.
+        latest.current.onCamera?.({
+          position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+          target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+        });
+      }
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -1183,7 +1197,7 @@ export function Viewport({
           data-testid="viewport-context-lost"
         >
           <p>The 3D view stopped after a graphics reset.</p>
-          <p>The outliner and inspector still edit the scene. Your scene is safe.</p>
+          <p>{contextLostHint}</p>
           <button
             type="button"
             className="inline-flex min-h-9 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
@@ -1200,13 +1214,13 @@ export function Viewport({
           </button>
         </div>
       )}
-      <div className="absolute bottom-3 left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1">
-        <p>{stats}</p>
-        <p>
+      <div className={`absolute ${minimalReadouts ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+        {!minimalReadouts && <p>{stats}</p>}
+        {!minimalReadouts && <p>
           {plan
             ? "Plan · 1 m grid, 5 m majors"
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
-        </p>
+        </p>}
         {plan && bar > 0 && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).

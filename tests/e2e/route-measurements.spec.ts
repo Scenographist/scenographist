@@ -9,6 +9,7 @@
  * Optional: ROUTE_SAMPLES (default 3), ROUTE_PROFILE (constrained-4g | unthrottled).
  */
 import { expect, test, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
+import { expertWorkspace } from './expert-workspace';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -159,7 +160,7 @@ const longTaskProbe = () => {
 };
 
 async function newOwnerContext(browser: Browser) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 1440, height: 900 } }));
   await fixtureOwner(context, GROUP);
   return context;
 }
@@ -175,6 +176,7 @@ async function newSampleContext(browser: Browser, baseURL: string) {
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
     args: ['--enable-unsafe-swiftshader'],
   });
+  await expertWorkspace(context);
   await fixtureOwner(context, GROUP);
   return { context, close: async () => { await context.close(); await rm(dir, { recursive: true, force: true }); } };
 }
