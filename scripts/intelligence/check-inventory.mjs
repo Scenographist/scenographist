@@ -126,6 +126,21 @@ export function isIsoTime(text) {
 }
 /** A timeout that is one GitHub expression and nothing else. */
 const EXPRESSION = /^\$\{\{\s*(?!\}\})\S(?:(?!\}\})[\s\S])*\}\}$/;
+/** A job name with a `${{ }}` expression in it is evaluated by GitHub, so it is not a fixed check name. */
+const HAS_EXPRESSION = /\$\{\{/;
+
+/**
+ * The check names GitHub reports for a job whose own name is `name ?? id` but whose shape adds to it: a matrix
+ * adds ` (<matrix values>)` per leg; a reusable-workflow call reports `<name> / <called job>` for each job of
+ * the called workflow (read from the tree when the call is local, `<called job>` otherwise).
+ */
+function reportedCheckNames(job, workflows) {
+  const base = `${job.name ?? job.id}${job.matrix ? ' (…)' : ''}`;
+  if (job.reusableWorkflow === null) return [base];
+  const local = job.reusableWorkflow.startsWith('./') ? workflows.find((w) => w.path === job.reusableWorkflow.slice(2)) : null;
+  if (!local || !local.jobs.length) return [`${base} / <called job>`];
+  return local.jobs.map((c) => `${base} / ${c.name ?? c.id}${c.matrix ? ' (…)' : ''}`);
+}
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -793,10 +808,31 @@ export async function generateInventory({ tree, revision, binding = 'asserted', 
   const supplied = new Map((forBranch ? settingsSection.requiredChecks : []).map((row) => [row.check, row]));
   const candidates = REQUIRED_CHECK_CANDIDATES.map((check) => {
     // GitHub reports a job's check under its name (its id when it has none); a job whose id matches but whose
-    // name differs never reports `check`, so it does not make the candidate present.
-    for (const w of workflows) for (const j of w.jobs) if (j.id === check && (j.name ?? j.id) !== check)
-      finding('REQUIRED_CHECK_NAME_MISMATCH', check, `${w.path}#${j.id} has the id ${check} but reports the check name ${JSON.stringify(j.name)}, so a required check ${check} would never be reported by it`);
-    const jobs = workflows.flatMap((w) => w.jobs.filter((j) => (j.name ?? j.id) === check).map((j) => ({ workflow: w.path, job: j.id, reportedName: j.name ?? j.id, matrix: j.matrix, workflowPathFiltered: w.pathFiltered, events: w.triggers.map((t) => t.event) })));
+    // name differs never reports `check`, so it does not make the candidate present. Nor does a job whose name
+    // matches but whose shape changes the reported name: a matrix job reports one check per leg with a suffix,
+    // and a reusable-workflow call reports `<name> / <called job>` for each job of the called workflow.
+    const matched = [];
+    for (const w of workflows) for (const j of w.jobs) {
+      const reported = j.name ?? j.id;
+      if (reported !== check) {
+        if (j.id !== check) continue;
+        const why = HAS_EXPRESSION.test(j.name)
+          ? `its name ${JSON.stringify(j.name)} is an expression, so the check name is whatever it evaluates to and not a fixed ${check}`
+          : `it reports the check name ${JSON.stringify(j.name)}`;
+        finding('REQUIRED_CHECK_NAME_MISMATCH', check, `${w.path}#${j.id} has the id ${check} but ${why}, so a required check ${check} would never be reported by it`);
+        continue;
+      }
+      if (j.matrix || j.reusableWorkflow !== null) {
+        const shapes = [];
+        if (j.matrix) shapes.push('a matrix job');
+        if (j.reusableWorkflow !== null) shapes.push(`a call of the reusable workflow ${j.reusableWorkflow}`);
+        const names = reportedCheckNames(j, workflows).map((n) => JSON.stringify(n)).join(', ');
+        finding('REQUIRED_CHECK_NAME_MISMATCH', check, `${w.path}#${j.id} is named ${check} but is ${shapes.join(' and ')}, so GitHub reports ${names}, never ${check}, and a required check ${check} would never be reported by it`);
+        continue;
+      }
+      matched.push({ w, j });
+    }
+    const jobs = matched.map(({ w, j }) => ({ workflow: w.path, job: j.id, reportedName: j.name ?? j.id, matrix: j.matrix, workflowPathFiltered: w.pathFiltered, events: w.triggers.map((t) => t.event) }));
     if (!jobs.length) finding('REQUIRED_CHECK_CANDIDATE_ABSENT', check, `no job in the tree reports the check ${check}, which #457 proposes to require`);
     if (jobs.length > 1) finding('REQUIRED_CHECK_NAME_AMBIGUOUS', check, `${jobs.length} jobs report the check name ${check} (${jobs.map((j) => `${j.workflow}#${j.job}`).join(', ')}); a required check of that name is satisfied by whichever reports, so one of them can stand in for the other`);
     for (const j of jobs) if (j.workflowPathFiltered) finding('REQUIRED_CHECK_PATH_FILTERED', check, `${j.workflow} is path-filtered: a required check a path filter skips stays pending`);
