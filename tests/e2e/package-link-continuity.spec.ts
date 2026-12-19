@@ -29,6 +29,7 @@ test('a copied file link opens in a fresh tab as the same bytes and name as the 
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-engine').click();
+  await dialog.getByText('Check files', { exact: true }).click();
   await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
   const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
   await dialog.getByRole('button', { name: 'Export', exact: true }).click();

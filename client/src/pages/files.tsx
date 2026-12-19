@@ -265,7 +265,7 @@ export default function FilesPage() {
     if (!window.confirm(`Delete ${file.name}? This can't be undone.`)) return;
     const res = await fetch(file.url, { method: "DELETE", credentials: "include" });
     if (res.ok || res.status === 404) {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", file.projectId, "files"] });
+      void refreshFiles(file.projectId);
       toast({ title: "File deleted", description: file.name });
     } else {
       toast({ title: "Could not delete the file", description: `${res.status}. Try again.`, variant: "destructive" });

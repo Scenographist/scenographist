@@ -30,7 +30,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
-import { sceneCreationSchema } from "@shared/scene-creation";
+import { FREE_SAMPLES, sceneCreationSchema } from "@shared/scene-creation";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -43,6 +43,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
+import { CreationPanel, InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -104,6 +105,8 @@ export interface NewSceneInput {
   discipline?: Discipline;
   referenceKeys?: string[];
   startBreakdown?: boolean;
+  /** #362: the start the Scenes page chose (Try a sample or Start blank). */
+  start?: CreationStart;
 }
 /** Select value for the project that newProject describes, before it exists. */
 export const NEW_PROJECT = "new";
@@ -165,8 +168,9 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
         <SheetHeader>
           <SheetTitle>New scene</SheetTitle>
           <SheetDescription>
-            Brief → Breakdown → Confirm. No scene objects are saved before
-            confirmation.
+            One sheet from Projects, Scenes and Studio. Start blank or try a
+            sample, both free, or write a brief. Nothing is saved until you
+            create or confirm.
           </SheetDescription>
         </SheetHeader>
         {input && input.accountId===accountId &&
@@ -208,12 +212,29 @@ function BreakdownFlow({
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
   const { message: brief, setMessage: setBrief } = parameters;
-  const { data: projects = [] } = useQuery<Project[]>({
+  const projectsQuery = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
+  const projects = projectsQuery.data ?? [];
+  // #353: without a brief the sheet opens on the shared creation view (Start
+  // blank / Try a sample). A supplied brief, or an unacknowledged free draft,
+  // keeps the Brief → Breakdown → Confirm flow.
+  const [mode, setMode] = useState<"create" | "brief">(() =>
+    initial.brief !== undefined || initial.startBreakdown || freeRequest ? "brief" : "create");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
+  const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
+  const sceneNameTouched = useRef(false);
+  const [failures, setFailures] = useState(0);
+  const [failure, setFailure] = useState<{ at: Date; lost: boolean } | null>(null);
   const [projectId, setProjectId] = useState(
       initial.projectId ?? NEW_PROJECT,
     ),
+    destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
+    // Bumped on every explicit destination pick, so choosing the project that
+    // is already the default still restores its saved brief run.
+    [destinationPicks, setDestinationPicks] = useState(0),
     [discipline, setDiscipline] = useState<Discipline>(
       initial.discipline ?? "stage",
     ),
@@ -268,6 +289,16 @@ function BreakdownFlow({
       throw e;
     }
   }, [projectId, initial.newProject, newProjectTitle]);
+  // #353: with several projects the most recent one is the selected
+  // destination until the user changes it; a zero-project account gets a new
+  // project proposed together with the scene.
+  useEffect(() => {
+    if (mode !== "create" || destinationTouched.current) return;
+    const list = projectsQuery.data;
+    if (list?.length && (projectId === NEW_PROJECT || !list.some(p => p.id === projectId))) setProjectId(list[0].id);
+  }, [mode, projectsQuery.data, projectId]);
+  // A confirmed-empty account always creates the project with the scene.
+  const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
   const storageKey = `breakdown-draft:${projectId}`;
   // A create that lands after the sheet was closed or moved on is still a
   // quoted run of its project: record it so choosing that project restores it
@@ -460,6 +491,9 @@ function BreakdownFlow({
   }, [initial.startBreakdown, start, priceReady, brief, freeRequest, assistance.isError, assistance.isSuccess, assistanceAvailable]);
   useEffect(() => {
     if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
+    // The creation view's own default destination never pulls the user into a
+    // brief run; an entry's project or the user's choice does.
+    if (modeRef.current === "create" && !destinationTouched.current) return;
     const id = sessionStorage.getItem(storageKey);
     if (!id) return;
     let active = true;
@@ -467,6 +501,9 @@ function BreakdownFlow({
       .then((r) => r.json())
       .then((b: Breakdown) => {
         if (active && b.status !== "confirmed") {
+          // Reopening a pending brief run restores its step (#6, #353),
+          // even from the creation view: it is never charged twice.
+          setMode("brief");
           setBreakdown(b);
           setBrief(b.brief);
           setDiscipline(b.discipline);
@@ -478,7 +515,7 @@ function BreakdownFlow({
     return () => {
       active = false;
     };
-  }, [projectId, storageKey, initial.startBreakdown]);
+  }, [projectId, storageKey, initial.startBreakdown, destinationPicks]);
   useEffect(() => {
     if (breakdown?.status !== "working") return;
     const timer = setInterval(() => {
@@ -534,34 +571,55 @@ function BreakdownFlow({
     run: confirm,
     enabled: () => step === 2 && !busy && breakdown?.status === "draft",
   });
-  const empty = async () => {
-    if (!pendingCreation && (!projectId || (projectId === NEW_PROJECT && !newProjectTitle.trim()))) {
-      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
+  // One guard for click, Enter and a rapid double submit: one request at a time.
+  const sending = useRef(false);
+  /**
+   * The one free creation operation (#353): Projects, Scenes, Studio and the
+   * Brief footer all send POST /api/scenes/create. The request is stored
+   * before it is sent, so a lost acknowledgement retries the same request id
+   * (no duplicate) and Cancel before sending writes nothing.
+   */
+  const empty = async (start: CreationStart = "blank") => {
+    if (sending.current) return;
+    if (!pendingCreation && (!destinationId || (destinationId === NEW_PROJECT && !newProjectTitle.trim()))) {
+      setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
+    sending.current = true;
     setBusy(true);
     setError("");
     try {
-      const spatial = projects.find(project => project.id === projectId)?.spatialConstraints;
+      const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
       const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
+      const title = mode === "create" ? sceneName.trim() : brief.trim().slice(0, 80);
       const request = pendingCreation ?? sceneCreationSchema.parse({
         requestId: crypto.randomUUID(),
-        project: projectId === NEW_PROJECT
+        project: destinationId === NEW_PROJECT
           ? { kind: "new", title: newProjectTitle.trim(), category: initial.newProject?.category ?? "stage-design" }
-          : { kind: "existing", id: projectId },
-        title: brief.trim().slice(0, 80) || "Untitled scene",
+          : { kind: "existing", id: destinationId },
+        title: title || "Untitled scene",
         discipline,
         bounds: fixed ? dimensions : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
+        ...(start !== "blank" ? { sample: start } : {}),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
       sessionStorage.setItem(creationKey, JSON.stringify(request));
       setPendingCreation(request);
-      const res = await apiRequest(
-        "POST",
-        "/api/scenes/create",
-        request,
-      );
+      let res: Response;
+      try {
+        res = await apiRequest("POST", "/api/scenes/create", request);
+      } catch (e) {
+        // A refusal the server answered for certain (4xx other than a lost
+        // reply) never committed: drop the stored request and keep the
+        // choices in the form, instead of offering a retry that cannot pass.
+        const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
+        if (status === 400 || status === 422) {
+          sessionStorage.removeItem(creationKey);
+          setPendingCreation(null);
+        }
+        throw e;
+      }
       const scene = (await res.json()) as Scene;
       sessionStorage.removeItem(creationKey);
       setPendingCreation(null);
@@ -572,9 +630,28 @@ function BreakdownFlow({
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
-      setError(`Creation was not acknowledged. Retry the same request to recover its scene. ${e instanceof Error ? errorText(e.message) : "Could not create scene"}`);
+      if (!mounted.current) return;
+      const reason = e instanceof Error ? errorText(e.message) : "Could not create scene";
+      const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
+      if (status === 400 || status === 422) {
+        // A certain refusal cleared the stored request; the form is back, so
+        // the next attempt starts a fresh Retry once / Create again sequence.
+        setFailures(0);
+        setFailure(null);
+        setError(reason);
+        return;
+      }
+      // No reply, or a 5xx (a gateway can answer after the Worker committed):
+      // the scene may exist, so only a 4xx counts as "not created".
+      const lost = !(status >= 400 && status < 500);
+      setFailures(n => n + 1);
+      setFailure({ at: new Date(), lost });
+      setError(lost
+        ? `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}`
+        : reason);
     } finally {
-      setBusy(false);
+      sending.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
   const upload = async (files: File[]) => {
@@ -664,15 +741,58 @@ function BreakdownFlow({
     });
   };
   if (pendingCreation) return (
-    <div className="py-5 space-y-4 text-sm">
-      <p role="status">Recover creation: {pendingCreation.title}. Retrying uses the original project, discipline and dimensions without creating duplicates or using credits.</p>
-      {error && <p role="alert">{error}</p>}
-      <Button disabled={busy} onClick={() => void empty()}>{busy ? "Recovering scene…" : "Retry original creation"}</Button>
-      <p className="text-muted-foreground">You can close this sheet and recover here later. A lost response may mean the scene was already saved.</p>
-      <p className="text-muted-foreground">Starting a different scene leaves any earlier saved scene in Projects. It does not cancel or delete it.</p>
-      <Button variant="outline" disabled={busy} onClick={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");void queryClient.invalidateQueries({queryKey:["/api/projects"]});}}>Start a different scene</Button>
-    </div>
+    <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={failure} failures={failures}
+      busy={busy} error={error} onRetry={() => void empty()}
+      onStartOver={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");setFailures(0);setFailure(null);void queryClient.invalidateQueries({queryKey:["/api/projects"]});}} />
   );
+  if (mode === "create") {
+    const destination: DestinationState = projectsQuery.data
+      ? projectsQuery.data.length ? { state: "chosen", projects: projectsQuery.data } : { state: "empty" }
+      : projectsQuery.isError
+        ? { state: "failed", retry: () => void projectsQuery.refetch(), retrying: projectsQuery.isFetching }
+        : { state: "loading" };
+    return (
+      <CreationPanel
+        destination={destination}
+        projectId={destinationId}
+        onProjectChange={(id) => { destinationTouched.current = true; setProjectId(id); setDestinationPicks(n => n + 1); }}
+        projectName={newProjectTitle}
+        onProjectNameChange={setNewProjectTitle}
+        sceneName={sceneName}
+        onSceneNameChange={(name) => { sceneNameTouched.current = true; setSceneName(name); }}
+        start={creationStart}
+        onStartChange={(start) => {
+          setCreationStart(start);
+          if (!sceneNameTouched.current) setSceneName(start === "blank" ? "Scene 1" : FREE_SAMPLES[start].label);
+        }}
+        discipline={discipline}
+        onDisciplineChange={setDiscipline}
+        unitsLabel={units === "imperial" ? "feet and inches" : "metres"}
+        sizeFields={<>
+          <label className="flex gap-2 items-center min-h-11 sm:min-h-0">
+            <input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} />
+            Set scene size
+          </label>
+          {fixed && (
+            <div className="grid grid-cols-3 gap-3">
+              {(["width", "depth", "height"] as const).map((axis) => (
+                <label key={axis}>
+                  {axis} ({units === "imperial" ? "ft & in" : "m"})
+                  <LengthInput aria-label={`Scene ${axis}`} min={0.1} value={dimensions[axis]} onCommit={v => setDimensions({ ...dimensions, [axis]: v })} />
+                </label>
+              ))}
+            </div>
+          )}
+          {!fixed && <p className="text-muted-foreground text-xs">Size · {formatLength(24, units)} × {formatLength(18, units)} × {formatLength(12, units)}, or the project venue when it has one.</p>}
+        </>}
+        busy={busy}
+        error={error}
+        onCreate={() => void empty(creationStart)}
+        onCancel={onClose}
+        onWriteBrief={() => { setError(""); setMode("brief"); }}
+      />
+    );
+  }
   return (
     <div className="py-5 space-y-5 text-xs font-mono">
       <nav className="flex gap-6 border-b pb-3" aria-label="New scene steps">

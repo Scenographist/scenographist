@@ -1,4 +1,5 @@
 import { recordedAssistance } from './recorded-assistance';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -50,6 +51,7 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
 
   // Normal entry: the Dashboard brief opens the New scene sheet.
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
@@ -129,6 +131,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   let creates = 0;
   page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/breakdowns') creates++; });
   await page.goto('/dashboard');
+  await openBrief(page);
   // Wait for the account's project, so the sheet keeps the draft under it.
   await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
@@ -149,10 +152,12 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
 
   // A reload closes the sheet; the Dashboard's New scene reopens the saved draft.
   await page.reload();
+  await openBrief(page);
   await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   expect(await page.evaluate((key) => sessionStorage.getItem(key), `breakdown-draft:${project.id}`)).toBe(breakdownId);
-  // The Dashboard's New scene (not the header link, which opens the sheet without a project).
-  await page.getByRole('button', { name: 'New scene', exact: true }).and(page.locator(':not([data-testid="button-new-scene-header"])')).click();
+  // The Dashboard's own start (not the header link, which opens the sheet
+  // without a project): with no scene yet (#362) that is Start blank.
+  await page.getByTestId('first-run').getByRole('button', { name: /^Start blank/ }).click();
   await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('3');
   expect(Number.parseFloat(await page.getByLabel('width 1', { exact: true }).inputValue())).toBeCloseTo(2.5, 3);
   await expect(page.getByText('4 elements', { exact: true })).toBeVisible();
@@ -171,7 +176,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   expect(creates).toBe(1);
 });
 
-test('the header New scene opens the sheet on its Brief step from the Dashboard, Studio and /projects/new', async ({ page, context }) => {
+test('the header New scene opens the creation sheet, whose Brief step is one choice away, from the Dashboard and /projects/new', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'header-new-scene');
   const dialog = page.getByRole('dialog', { name: 'New scene' });
@@ -179,6 +184,10 @@ test('the header New scene opens the sheet on its Brief step from the Dashboard,
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Scenes' })).toBeVisible();
   await page.getByTestId('button-new-scene-header').click();
+  // #353: the sheet opens on Start blank / Try a sample; the brief is under More options.
+  await expect(dialog.getByTestId('creation-panel')).toBeVisible();
+  await dialog.getByText('More options').click();
+  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
   await expect(brief).toBeVisible();
   // #6: the relocated whole-scene controls and the no-model empty scene are on the Brief step.
   await expect(dialog.getByText('Advanced · whole-scene parameters')).toBeVisible();
@@ -187,5 +196,8 @@ test('the header New scene opens the sheet on its Brief step from the Dashboard,
   await expect(dialog).toHaveCount(0);
   await page.goto('/projects/new');
   await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(dialog.getByTestId('creation-panel')).toBeVisible();
+  await dialog.getByText('More options').click();
+  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
   await expect(brief).toBeVisible();
 });

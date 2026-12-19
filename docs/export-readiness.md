@@ -1,7 +1,7 @@
 # Package readiness (#140)
 
 `GET /api/exports/:id/readiness` is a read-only report on one handoff package.
-The Export dialog shows it under the file list once the package stops writing.
+The Export sheet shows it under the file list once the package stops writing.
 It is owner only and returns 404 to anyone else, like the other package routes.
 
 ## What it reads
@@ -99,3 +99,45 @@ Export files have no expiry or R2 lifecycle rule yet. A file reads `expired` onl
   - an expired file (the R2 object removed after writing);
   - owner-only access, and that the route writes nothing.
 - `client/src/components/export/package-readiness.test.tsx` covers the panel's ready, failed and expired states and the retry of a failed read.
+
+## Export sheet (#140)
+
+The Export sheet asks for the destination first. Stage, Engine, Previs and BIM
+are one-word choices, and the scene's discipline marks one as recommended and
+preselects it (stage → Stage, film → Previs, game → Engine, architecture and
+interior → BIM). ← → (and Home/End) move the choice and re-plan. The default
+view then shows four lines only:
+
+- **Recipient.** Packages are downloaded by their owner and sent to no one, so
+  this reads "Not named". No recipient is stored.
+- **Take.** The live scene and its revision, frozen when Export runs. The sheet
+  sends no `takeId`.
+- **Count.** The plan's files, exact and visual-only, the scene's objects, and
+  how many objects the options exclude.
+- **Blocking.** Exactly one reason or "None". The order is: a plan the server
+  refused, a pack with nothing to write, then an exclusion not yet confirmed.
+
+**Check files** holds the units paragraph, the pack description, the plan notes,
+the file table with each file's units (`shared/export/file-units.ts`, the same
+table the readiness report uses), size and exact/visual-only geometry, and the
+targets. **Options** holds the engine target, the pack options and Copy as curl.
+
+When an option leaves objects out, the sheet names them and their parts
+(`shared/export/omitted.ts`, the same function the Worker drops them with) and
+states the consequence, outside Check files. Export stays disabled until the
+user chooses **Keep excluded** or **Include them**. A different set of excluded
+objects asks again.
+
+After Export, **Delivery** lists three separate states. *Produced* is the
+package status: a failed or cancelled package reads "Not produced", is partial
+and is not offered as a ZIP. *Independently validated* and *Opened in a named
+receiver* always read "not yet" here. The app runs no separate checker and
+hears from no receiving application, and readiness is the app's own check. The
+scene box is labelled a measurable box, not verified fabrication geometry.
+
+The re-export path stays. Back keeps the destination, options and exclusion
+choice, and Retry export and Export again resend the same request. The last
+package written whole in the open sheet stays available as **Show package …**
+after a later package fails or is cancelled. Focus moves to Retry export when a
+package fails. Closing the sheet still starts a fresh handoff next time, as
+before.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/select";
 import { categoryInfo, chatTypeInfo } from "@shared/schema";
 import type { Project, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { useShortcut } from "@/lib/shortcuts";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -49,6 +51,13 @@ export default function Projects() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
+  useShortcut({
+    id: "projects-new-scene",
+    label: "Projects: new scene (free)",
+    key: "n",
+    run: useCallback(() => openNewScene(), []),
+    enabled: useCallback(() => !document.querySelector('[role="dialog"]'), []),
+  });
   const { data: projects = [], isLoading, isError, refetch } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
@@ -117,12 +126,13 @@ export default function Projects() {
               Manage and organize your scenography projects
             </p>
           </div>
-          <Link href="/projects/new">
-            <Button className="gap-2" data-testid="button-new-project">
-              <Plus className="h-4 w-4" />
-              New Project
-            </Button>
-          </Link>
+          {/* #353: the same free creation sheet as Scenes and Studio, opened
+              over Projects (N). A first scene starts its project. */}
+          <Button className="gap-2 h-11 sm:h-9" data-testid="button-new-project" onClick={() => openNewScene()}>
+            <Plus className="h-4 w-4" />
+            New scene
+            <kbd className="ml-1 text-xs opacity-70" aria-hidden>N</kbd>
+          </Button>
         </div>
 
         <div className="flex flex-col sm:flex-row gap-4">
@@ -189,15 +199,13 @@ export default function Projects() {
             <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
               <Search className="h-8 w-8 text-muted-foreground" />
             </div>
-            <h3 className="text-lg font-medium mb-2">No projects found</h3>
+            <h3 className="text-lg font-medium mb-2">{projects.length === 0 ? "No projects yet" : "No projects found"}</h3>
             <p className="text-muted-foreground mb-4">
               {projects.length === 0
-                ? "Create your first project to get started"
+                ? "A first scene starts its project. Start blank or try a sample, both free."
                 : "Try adjusting your search or filters"}
             </p>
-            <Link href="/projects/new">
-              <Button>Create New Project</Button>
-            </Link>
+            <Button className="h-11 sm:h-9" onClick={() => openNewScene()}>New scene · free</Button>
           </div>
         ) : viewMode === "grid" ? (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

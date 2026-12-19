@@ -250,6 +250,8 @@ for (const viewport of [
       page.getByRole("dialog", { name: "Export", exact: true }),
     ).toBeVisible();
     await page.getByTestId("pack-stage").click();
+    // File detail sits under Check files in the Export sheet (#140).
+    await page.getByText("Check files", { exact: true }).click();
     await expect(page.getByTestId("export-file-tree")).toBeVisible();
     await audit(page, `export-${viewport.width}`);
     await page.keyboard.press("Escape");

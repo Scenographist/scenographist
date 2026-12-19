@@ -202,7 +202,7 @@ test('a refused comment stays on its stop while the walkthrough moves, and Retry
     await r.submit.click();
     await expect(r.page.getByRole('heading', { name: 'Comments · 1 open', exact: true })).toBeVisible();
     expect((await stored(second, f.token)).map(t => [t.stopId, t.stop?.number, t.body])).toEqual([['stop-immersive', 2, 'Written for stop two']]);
-    await expect(target).toHaveCount(0);
+    await expect(target).toHaveText('');
     // With nothing unsent, the composer follows the walkthrough again.
     await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await r.page.keyboard.press('1');

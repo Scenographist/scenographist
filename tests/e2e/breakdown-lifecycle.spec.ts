@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
+import { briefDestinationKnown } from './brief-destination';
 
 // #6 request lifecycle through the normal Dashboard entry. The e2e Worker has no
 // AI binding. A recorded draft is seeded in the local D1, under the project the
@@ -51,9 +52,10 @@ async function recordCreates(page: Page, context: BrowserContext, fallThrough = 
 }
 async function briefFromDashboard(page: Page, brief: string, projectId?: string) {
   await page.goto('/dashboard');
+  // #514: Start waits for the project list; with no projects it names a new one.
+  await briefDestinationKnown(page);
   if (projectId) {
-    // The Brief's default project depends on whether GET /api/projects has
-    // loaded (none: the sheet creates one; loaded: the most recent). Choose it.
+    // Choose the project explicitly rather than rely on the most recent.
     const project = page.getByRole('region', { name: 'Brief' }).getByRole('combobox', { name: 'Project' });
     await expect(project.locator(`option[value="${projectId}"]`)).toHaveCount(1);
     await project.selectOption(projectId);
@@ -83,6 +85,8 @@ test('a pending breakdown survives backing out: the response lands once and reop
   // In-app re-entry: the sheet asks for a project; the run's project restores it.
   await page.getByRole('link', { name: 'New scene' }).first().click();
   await expect(dialog).toBeVisible();
+  // #353: the destination is changed from the creation view.
+  await dialog.getByRole('button', { name: 'Change' }).click();
   await page.getByRole('combobox', { name: 'Project' }).selectOption(creates.projects[0]);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   expect(creates.posts).toBe(1);
@@ -109,7 +113,12 @@ test('a pending breakdown keeps its project when the user moves to another proje
   await expect.poll(() => creates.landed, { timeout: 30_000 }).toBe(1);
 
   await page.getByRole('link', { name: 'New scene' }).first().click();
+  // #353: change the destination in the creation view, then open the brief.
+  const dialog = page.getByRole('dialog', { name: 'New scene' });
+  await dialog.getByRole('button', { name: 'Change' }).click();
   await page.getByRole('combobox', { name: 'Project' }).selectOption(other.id);
+  await dialog.getByText('More options').click();
+  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
   await expect(page.getByRole('textbox', { name: 'Brief' }).last()).toBeVisible();
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveCount(0);
   const stored = await (await context.request.get(`/api/breakdowns/${creates.ids[0]}`)).json() as { projectId: string };
