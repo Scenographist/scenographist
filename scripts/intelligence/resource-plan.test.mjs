@@ -181,6 +181,16 @@ test('the production reader fails closed on what it cannot read', () => {
     'secrets = { required = ["INLINE_SECRET"] }\n',
     'secrets.required = ["DOTTED_SECRET"]\n',
     '"vars" = { Q = "x" }\n',
+    // Regression: env.<name>.vars and secrets reached through [env], dotted keys, inline env or subtables.
+    'name = "w"\nenv.staging.vars.FOO = "x"\n',
+    'name = "w"\n[env]\nstaging.vars.FOO = "x"\n',
+    'name = "w"\n[env]\nstaging = { vars = { FOO = "x" } }\n',
+    'name = "w"\nenv = { staging = { vars = { FOO = "x" } } }\n',
+    'name = "w"\n[env.staging]\nlimits = { "v\\u0061rs" = { FOO = "x" } }\n',
+    'name = "w"\nenv.staging.secrets.required = ["SEC"]\n',
+    'name = "w"\n[vars]\nFOO.a = "1"\n',
+    'name = "w"\n[vars.FOO]\na = "1"\n',
+    'name = "w"\n[env.p.vars.FOO]\na = "1"\n',
   ]) assert.equal(err(() => readProductionSources(reads({ 'wrangler.toml': text }), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE', text);
   // Regression: an environment named vars or secrets was read as a vars or secrets table.
   assert.deepEqual(readProductionSources(reads({ 'wrangler.toml': '[env.vars]\nname = "worker-in-env-vars"\n' }), ['wrangler.toml']).names, ['worker-in-env-vars']);

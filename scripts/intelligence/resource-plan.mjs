@@ -174,6 +174,18 @@ function decodeTomlQuoted(literal, where, code) {
   });
 }
 
+/** Keys that open an environment, a vars table or a secrets table. */
+const SCOPE_KEYS = new Set(['env', 'vars', 'secrets']);
+
+/** True when an inline value sets one of `keys` at any depth, bare, quoted, escaped or as part of a dotted key. */
+function setsInlineKey(value, keys, where, code = 'PRODUCTION_SOURCE_UNREADABLE') {
+  const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (literal) => {
+    const inner = decodeTomlQuoted(literal, where, code);
+    return keys.has(inner) ? inner : '""';
+  });
+  return [...keys].some((k) => new RegExp(`(?:^|[{,.\\s])${k}\\s*[.=]`).test(unquoted));
+}
+
 function parseTomlValue(raw) {
   const v = raw.trim();
   let m = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
@@ -263,7 +275,7 @@ export function readWranglerEntries(source, label, code = 'PRODUCTION_SOURCE_UNR
       const ok = NAME_LIST_KEYS.has(last) ? Array.isArray(parsed) : typeof parsed === 'string';
       if (!ok) throw new ResourcePlanError(code, `${where}: ${last} must be ${NAME_LIST_KEYS.has(last) ? 'a list of strings' : 'a plain string'}`);
     }
-    pairs.push({ table, key: last, rawKey, value: parsed, line: i + 1 });
+    pairs.push({ table, key: last, rawKey, raw: value, value: parsed, line: i + 1 });
   }
   return entries;
 }
@@ -313,14 +325,18 @@ export function readProductionSources(readText, paths) {
     const own = { names: new Set(), ids: new Set() };
     if (/(^|\/)wrangler\.toml$/.test(path)) {
       kind = 'wrangler';
-      for (const { table, key, rawKey, value, line } of readWranglerPairs(text, path)) {
+      for (const { table, key, rawKey, raw, value, line } of readWranglerPairs(text, path)) {
         // A [vars] key is a binding name in the production Worker's env; so is each [secrets] required name.
         // Only the header forms are read: `vars = { ... }`, `vars.X = ...`, `secrets = { ... }` and
         // `secrets.required = [...]` in the root or an [env.<name>] table stop the check instead of being dropped.
-        const envOrRoot = table === '' || /^env\.[^.]+$/.test(table);
-        const segments = rawKey.replace(/^["']|["']$/g, '').split('.');
-        if (envOrRoot && (segments[0] === 'vars' || segments[0] === 'secrets'))
-          throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: ${rawKey} is ${segments[0]} written inline or as a dotted key; only [${segments[0]}] and [env.<name>.${segments[0]}] tables are read`);
+        // Closed side: production files use none of these, and each could hide a var, secret or environment.
+        if (/^(?:env\.[^.]+\.)?(?:vars|secrets)\./.test(table)) throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: [${table}] is a table inside vars or secrets, which is not read`);
+        if (table === 'env') throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: keys directly in [env] are not read; only [env.<name>] tables are`);
+        if (rawKey !== key) throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: the dotted or quoted key ${rawKey} is not read in a production file`);
+        if (['vars', 'secrets', 'env'].includes(key) && (table === '' || /^env\.[^.]+$/.test(table)))
+          throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: ${key} written inline is not read; only [${key === 'env' ? 'env.<name>' : `${key}] and [env.<name>.${key}`}] tables are`);
+        if (/\{/.test(raw) && setsInlineKey(raw, SCOPE_KEYS, `${path}:${line}`))
+          throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: ${key} is an inline table that sets env, vars or secrets, which is not read`);
         const isVars = table === 'vars' || /^env\.[^.]+\.vars$/.test(table);
         const isSecrets = table === 'secrets' || /^env\.[^.]+\.secrets$/.test(table);
         if (isVars) own.names.add(key);

@@ -180,10 +180,13 @@ Exit 2: an input could not be read.
 Production names are read from the tree when the check runs: every name,
 binding and id in `wrangler.toml` and `cloudflare-pages/wrangler.toml`, the
 keys of every `[vars]` and `[env.<name>.vars]` table and the names in every
-`[secrets]` and `[env.<name>.secrets]` `required` list there (an inline or
-dotted `vars` or `secrets` stops the check with
-`PRODUCTION_SOURCE_UNREADABLE` rather than being skipped), the field names of `Env` in
-`worker/env.ts` and the keys of `.dev.vars.example`. No
+`[secrets]` and `[env.<name>.secrets]` `required` list there. Any other
+form that could hide a var, a secret or an environment stops the check with
+`PRODUCTION_SOURCE_UNREADABLE` rather than being skipped: a dotted or quoted
+key, keys directly in `[env]`, an inline `env`, `vars` or `secrets` (or an
+inline table that sets one at any depth), and a table inside `vars` or
+`secrets`. The production files use none of these. Also read: the field
+names of `Env` in `worker/env.ts` and the keys of `.dev.vars.example`. No
 production name is written into the checker.
 
 The list of those files is fixed in the checker (`PRODUCTION_SOURCES`), as is
