@@ -165,6 +165,9 @@ test('authorize denies everything with a matrix that is not valid', () => {
 test('isSafeRelativePath accepts plain relative paths only', () => {
   for (const p of ['a', 'run-1/attempt-2/junit.xml', 'a.b_c-d/e']) assert.equal(isSafeRelativePath(p), true, p);
   for (const p of ['', '/a', 'a/', 'a//b', '.', '..', 'a/./b', 'a/../b', '../a', 'a\\b', 'C:/a', 'a\u0000b', 'a b', 'a/%2e%2e/b', 'x'.repeat(513), 'é', null, 7]) assert.equal(isSafeRelativePath(p), false, String(p));
+  // Segments that end with a dot are refused: Windows strips trailing dots, so their meaning depends on the OS.
+  for (const p of ['...', 'a/.../b', 'x.', 'run-1/attempt-1./junit.xml', 'a/b..']) assert.equal(isSafeRelativePath(p), false, p);
+  for (const p of ['.hidden', 'a/.b/c', 'a..b']) assert.equal(isSafeRelativePath(p), true, p);
 });
 
 test('authorization and ingestion scope agree for every identity and kind', () => {
@@ -228,6 +231,38 @@ for (const m of mutations.cases) {
     for (const c of authorization.cases.filter((x) => x.expected.allow)) assert.deepEqual(authorize(c.input, mutated), { allow: false, reason: 'invalid-matrix' }, `${m.id} must fail closed (${c.id})`);
   });
 }
+
+test('lint judges guarded resources by resource, not by verb: the review repros fail lint and fail closed', () => {
+  const attack = (identity, actions, resources) => ({ id: 'R-90', identity, actions, resources, conditions: [], threats: ['T-08'], rationale: 'attack' });
+  const cases = [
+    { rule: attack('reviewer', ['write'], ['ingestion-endpoint']), expect: 'I-09', input: { identity: 'reviewer', action: 'write', resource: 'ingestion-endpoint', context: { kind: 'test-events', killSwitch: { engaged: true } } } },
+    { rule: attack('reviewer', ['upload'], ['ingestion-endpoint']), expect: 'I-09', input: { identity: 'reviewer', action: 'upload', resource: 'ingestion-endpoint', context: { kind: 'test-events', killSwitch: { engaged: false } } } },
+    { rule: attack('reviewer', ['upload'], ['quarantine']), expect: 'I-03', input: { identity: 'reviewer', action: 'upload', resource: 'quarantine', context: { target: { root: '/', path: '../../home/x/.bashrc' } } } },
+    { rule: attack('reviewer', ['write'], ['local-install']), expect: 'I-03', input: { identity: 'reviewer', action: 'write', resource: 'local-install', context: { item: { tags: [], state: 'rejected', revoked: true, executable: false }, killSwitch: { engaged: true } } } },
+  ];
+  for (const c of cases) {
+    const m = clone(matrix);
+    m.rules.push(c.rule);
+    const result = lintMatrix(m);
+    assert.equal(result.ok, false, JSON.stringify(c.rule));
+    assert.ok(result.violations.some((v) => v.invariant === c.expect), `${JSON.stringify(c.rule)}: ${JSON.stringify(result.violations)}`);
+    assert.deepEqual(authorize(c.input, m), { allow: false, reason: 'invalid-matrix' });
+    assert.equal(authorize(c.input).allow, false, 'the committed matrix denies it too');
+  }
+  // Every action on every guarded resource by every identity: the lint accepts exactly the committed grants (with their conditions), nothing else.
+  const guarded = ['ingestion-endpoint', 'quarantine', 'local-install', 'admission-decision', 'generation'];
+  const committedPairs = new Set(matrix.rules.flatMap((r) => r.actions.flatMap((a) => r.resources.map((res) => `${r.identity} ${a} ${res}`))));
+  for (const identity of IDENTITIES) {
+    for (const action of ACTIONS) {
+      for (const resource of guarded) {
+        if (committedPairs.has(`${identity} ${action} ${resource}`)) continue;
+        const m = clone(matrix);
+        m.rules.push({ id: 'R-90', identity, actions: [action], resources: [resource], conditions: [...CONDITION_IDS], threats: ['T-08'], rationale: 'probe' });
+        assert.equal(lintMatrix(m).ok, false, `${identity} ${action} ${resource} with every condition must fail lint`);
+      }
+    }
+  }
+});
 
 test('every invariant has at least one mutation that breaks it', () => {
   for (const id of [...INVARIANT_IDS, 'SCHEMA']) assert.ok(mutations.cases.some((m) => m.expect.includes(id)), `${id} has no mutation fixture`);

@@ -2568,6 +2568,171 @@
         "allow": false,
         "reason": "no-matching-rule"
       }
+    },
+    {
+      "id": "A-93",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The item names its producer with a different letter case (Reviewer), so not-producer-of-item would compare unequal names; producedBy must be a matrix identity exactly.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "Reviewer",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "malformed-input"
+      }
+    },
+    {
+      "id": "A-94",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The item names an invented producer (nobody); producedBy must be a matrix identity exactly.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "nobody",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "malformed-input"
+      }
+    },
+    {
+      "id": "A-95",
+      "threats": [
+        "T-06"
+      ],
+      "description": "The receipt names an invented signer; receipt.signer must be a matrix identity exactly.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer-2",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "malformed-input"
+      }
+    },
+    {
+      "id": "A-96",
+      "threats": [
+        "T-01"
+      ],
+      "description": "An artifact member path has an all-dots segment (...), whose meaning depends on the OS.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-1001/.../junit.json"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-97",
+      "threats": [
+        "T-01"
+      ],
+      "description": "An artifact member path has a segment with a trailing dot, which Windows strips.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-1001/attempt-1./junit.json"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
     }
   ]
 }

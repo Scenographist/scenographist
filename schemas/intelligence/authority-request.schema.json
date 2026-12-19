@@ -22,7 +22,7 @@
             "id": { "type": "string", "minLength": 1, "maxLength": 200 },
             "kind": { "enum": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation"] },
             "digest": { "$ref": "#/$defs/digest" },
-            "producedBy": { "$ref": "#/$defs/name" },
+            "producedBy": { "$ref": "#/$defs/identity" },
             "state": { "enum": ["quarantined", "pending-review", "approved", "rejected"] },
             "revoked": { "type": "boolean" },
             "revocationEpoch": { "type": "integer", "minimum": 0 },
@@ -35,7 +35,7 @@
           "additionalProperties": false,
           "required": ["signer", "subjectDigest"],
           "properties": {
-            "signer": { "$ref": "#/$defs/name" },
+            "signer": { "$ref": "#/$defs/identity" },
             "subjectDigest": { "$ref": "#/$defs/digest" }
           }
         },
@@ -77,6 +77,7 @@
   },
   "$defs": {
     "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "identity": { "description": "One of the matrix identities exactly. A misspelt or invented name is refused (malformed-input), so not-producer-of-item and receipt-bound can never be satisfied by a name that is not an identity.", "enum": ["producer", "collector", "reviewer", "local-agent", "owner"] },
     "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
   }
 }

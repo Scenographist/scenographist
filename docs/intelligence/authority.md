@@ -66,8 +66,8 @@ Context fields (all optional; a rule that needs one fails without it):
 | Field | Used by |
 |---|---|
 | `item.{id, kind, digest, producedBy, state, revoked, revocationEpoch, tags, executable}` | Most conditions. `tags` is required when `item` is given. `digest` is `sha256:<64 hex>`. P-03 and P-04 treat an item whose `executable` is missing (or no item at all) as executable, so install, execute and local-agent reads need `executable: false`. |
-| `receipt.{signer, subjectDigest}` | `receipt-bound`, `reviewer-signed` |
-| `target.{root, path}` | `path-within-quarantine` |
+| `receipt.{signer, subjectDigest}` | `receipt-bound`, `reviewer-signed`. `signer`, like `item.producedBy`, must be one of the five identity names exactly; any other name (`Reviewer`, `nobody`) gives `malformed-input`. |
+| `target.{root, path}` | `path-within-quarantine`. A path segment that ends with a dot (`.`, `..`, `...`, `name.`) is refused, because Windows strips trailing dots and the collector's OS is not fixed. |
 | `kind` | `kind-in-scope` |
 | `gpu.{requestedSeconds, usedSeconds}` | `within-gpu-budget` |
 | `killSwitch.engaged` | `kill-switch-released`, P-05. Missing counts as engaged. |
@@ -80,6 +80,16 @@ Context fields (all optional; a rule that needs one fails without it):
 Returns `{ ok, violations: [{ invariant, message }] }`. `invariant` is
 `SCHEMA` when the matrix does not match its schema, otherwise one of I-01 to
 I-10. Run it on any proposed matrix before use.
+
+The lint judges the sensitive resources by resource, not by verb. For
+`ingestion-endpoint`, `quarantine`, `local-install`, `admission-decision`
+and `generation` it holds a whitelist of (identity, action, required
+conditions). A rule granting any other action on one of them, by any
+identity, fails the lint, so a new verb (`write` or `upload` instead of
+`post`) cannot bypass a check. `kill-switch`, `dlq`, `gpu-budget`,
+`provisioning`, `spending` and `authority-matrix` are checked the same way
+(I-06), and `metadata-store`, `object-store` and `queue` allow only `read`
+(I-09).
 
 ## Ingestion interface for #599
 

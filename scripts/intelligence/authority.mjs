@@ -67,6 +67,57 @@ const OWNER_CONTROLLED = { 'kill-switch': ['read', 'engage'], dlq: ['read'], 'gp
 /** Stores written only by the ingestion service as the effect of an allowed post; no identity writes them directly. */
 const SERVICE_WRITTEN_STORES = ['metadata-store', 'object-store', 'queue'];
 const GENERATION_USE_CONDITIONS = ['item-approved', 'item-not-revoked', 'reviewer-signed'];
+const DECISION_CONDITIONS = ['not-producer-of-item', 'receipt-bound'];
+/** Resources whose content is evidence before review: any action on them but read produces evidence (I-01). */
+const EVIDENCE_RESOURCES = ['ci-artifact', 'sidecar-event', 'manifest', 'quarantine'];
+/**
+ * Guarded resources: judged by resource, not by verb. For each, the only
+ * (identity, action) pairs any rule may grant, with the conditions that rule
+ * must carry. Every other action on the resource, by any identity, is a lint
+ * violation of the named invariant. A new verb therefore cannot slip past a
+ * check that looked only at 'write' or 'post'.
+ */
+const RESOURCE_GUARDS = {
+  'ingestion-endpoint': {
+    invariant: 'I-09',
+    allowed: [
+      { identity: 'collector', action: 'post', conditions: ['kind-in-scope'] },
+      { identity: 'reviewer', action: 'post', conditions: ['kind-in-scope'] },
+    ],
+  },
+  quarantine: {
+    invariant: 'I-03',
+    allowed: [
+      { identity: 'collector', action: 'write', conditions: ['path-within-quarantine'] },
+      { identity: 'reviewer', action: 'read', conditions: [] },
+    ],
+  },
+  'local-install': {
+    invariant: 'I-03',
+    allowed: [
+      { identity: 'collector', action: 'install', conditions: GENERATION_USE_CONDITIONS },
+      { identity: 'local-agent', action: 'read', conditions: GENERATION_USE_CONDITIONS },
+    ],
+  },
+  'admission-decision': {
+    invariant: 'I-01',
+    allowed: [
+      { identity: 'reviewer', action: 'sign', conditions: DECISION_CONDITIONS },
+      { identity: 'reviewer', action: 'revoke', conditions: [] },
+      { identity: 'owner', action: 'revoke', conditions: ['human-interactive'] },
+    ],
+  },
+  generation: {
+    invariant: 'I-01',
+    allowed: [
+      { identity: 'reviewer', action: 'sign', conditions: DECISION_CONDITIONS },
+      { identity: 'reviewer', action: 'revoke', conditions: [] },
+      { identity: 'owner', action: 'revoke', conditions: ['human-interactive'] },
+      { identity: 'collector', action: 'read', conditions: GENERATION_USE_CONDITIONS },
+      { identity: 'local-agent', action: 'read', conditions: GENERATION_USE_CONDITIONS },
+    ],
+  },
+};
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
@@ -74,7 +125,8 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
 /** True when `path` is a relative path of safe segments: no traversal, no absolute path, no backslash, colon or NUL. */
 export function isSafeRelativePath(path) {
   if (typeof path !== 'string' || path.length === 0 || path.length > 512) return false;
-  return path.split('/').every((seg) => SAFE_SEGMENT.test(seg) && seg !== '.' && seg !== '..');
+  // A segment that ends with a dot ('.', '..', '...', 'name.') is refused: Windows strips trailing dots, so its meaning depends on the OS.
+  return path.split('/').every((seg) => SAFE_SEGMENT.test(seg) && !seg.endsWith('.'));
 }
 
 /** Conditions of allow rules. Each reads the request context; a missing field makes it false. */
@@ -200,10 +252,22 @@ export function lintMatrix(matrix) {
   const mitigated = new Set([...rules, ...prohibitions, ...matrix.invariants].flatMap((x) => x.threats));
   for (const t of threatIds) if (!mitigated.has(t)) v('I-10', `threat ${t} has no rule, prohibition or invariant that mitigates it`);
 
+  // Resource guards (I-01, I-03, I-09): judged by resource, whatever the verb.
+  for (const r of rules) {
+    for (const { action, resource } of pairs(r)) {
+      const guard = RESOURCE_GUARDS[resource];
+      if (!guard) continue;
+      const entry = guard.allowed.find((a) => a.identity === r.identity && a.action === action);
+      if (!entry) v(guard.invariant, `${r.id} grants ${r.identity} ${action} on ${resource}; only ${guard.allowed.map((a) => `${a.identity} ${a.action}`).join(', ')} may act on it`);
+      else if (!hasAll(r.conditions, entry.conditions)) v(guard.invariant, `${r.id} grants ${r.identity} ${action} on ${resource} without ${entry.conditions.join(', ')}`);
+    }
+  }
+
   // I-01: separation of duties. Every action on a decision that can create or
   // change it counts as admitting: anything but read and revoke (withdrawing a
-  // decision never admits anything).
-  const produces = (id) => rulesOf(id).some((r) => grants(r, ['upload'], ['ci-artifact', 'sidecar-event', 'manifest']) || grants(r, ['write'], ['quarantine'])) || Boolean(writerOf(id)?.kinds.some((k) => EVIDENCE_KINDS.includes(k)));
+  // decision never admits anything). Every action but read on an evidence
+  // resource, and any ingestion scope with an evidence kind, counts as producing.
+  const produces = (id) => rulesOf(id).some((r) => grants(r, ACTIONS.filter((a) => a !== 'read'), EVIDENCE_RESOURCES)) || Boolean(writerOf(id)?.kinds.some((k) => EVIDENCE_KINDS.includes(k)));
   const admits = (id) => rulesOf(id).some((r) => grants(r, DECISION_MUTATING_ACTIONS, DECISION_RESOURCES)) || Boolean(writerOf(id)?.kinds.some((k) => DECISION_KINDS.includes(k)));
   for (const id of identityIds) if (produces(id) && admits(id)) v('I-01', `${id} both produces evidence and admits it`);
   for (const r of rules) {
@@ -227,9 +291,8 @@ export function lintMatrix(matrix) {
   for (const r of rulesOf('collector')) for (const p of pairs(r)) if (!collectorAllowed(p, r.conditions)) v('I-03', `${r.id} grants collector ${p.action} on ${p.resource}`);
   for (const r of rules) {
     if (r.actions.includes('execute')) v('I-03', `${r.id} grants execute to ${r.identity}`);
-    if (grants(r, ['write'], ['quarantine']) && !r.conditions.includes('path-within-quarantine')) v('I-03', `${r.id} writes quarantine without path-within-quarantine`);
-    if (r.identity !== 'producer' && grants(r, ['upload', 'write', 'post', 'sign', 'install', 'change', 'egress'], GITHUB_RESOURCES)) v('I-03', `${r.id} grants ${r.identity} a write on a GitHub resource`);
-    if (grants(r, ['install'], ['local-install']) && !hasAll(r.conditions, GENERATION_USE_CONDITIONS)) v('I-03', `${r.id} installs without item-approved, item-not-revoked and reviewer-signed`);
+    if (r.identity !== 'producer' && grants(r, ACTIONS.filter((a) => a !== 'read'), GITHUB_RESOURCES)) v('I-03', `${r.id} grants ${r.identity} more than read on a GitHub resource`);
+    if (r.actions.includes('install') && r.resources.some((res) => res !== 'local-install')) v('I-03', `${r.id} grants install on a resource other than local-install`);
   }
 
   // I-04: the local agent only reads approved generations and uses GPU within budget.
@@ -285,12 +348,15 @@ export function lintMatrix(matrix) {
   }
 
   // I-09: ingestion scope and replay parameters.
-  const posters = [...new Set(rules.filter((r) => grants(r, ['post'], ['ingestion-endpoint'])).map((r) => r.identity))];
+  // Any action but read on the endpoint counts as posting, whatever the verb.
+  const posters = [...new Set(rules.filter((r) => grants(r, ACTIONS.filter((a) => a !== 'read'), ['ingestion-endpoint'])).map((r) => r.identity))];
   const writerIds = writers.map((w) => w.identity);
   if (new Set(writerIds).size !== writerIds.length) v('I-09', 'an identity is listed twice as an ingestion writer');
   if (!sameSet(posters, [...new Set(writerIds)])) v('I-09', `identities with a post rule (${posters.join(', ') || 'none'}) differ from ingestion writers (${writerIds.join(', ') || 'none'})`);
-  for (const r of rules) if (grants(r, ['post'], ['ingestion-endpoint']) && !r.conditions.includes('kind-in-scope')) v('I-09', `${r.id} posts without kind-in-scope`);
-  for (const r of rules) for (const { action, resource } of pairs(r)) if (SERVICE_WRITTEN_STORES.includes(resource) && action !== 'read') v('I-09', `${r.id} grants ${r.identity} ${action} on ${resource}; only the ingestion service writes it, as the effect of an allowed post`);  if (!sameSet(ingestion.kinds, INGESTION_KINDS)) v('I-09', `ingestion kinds must be exactly ${INGESTION_KINDS.join(', ')}`);
+  for (const r of rules) if (r.resources.includes('ingestion-endpoint') && !r.conditions.includes('kind-in-scope')) v('I-09', `${r.id} acts on the ingestion endpoint without kind-in-scope`);
+  for (const r of rules) if (r.actions.includes('post') && r.resources.some((res) => res !== 'ingestion-endpoint')) v('I-09', `${r.id} grants post on a resource other than the ingestion endpoint`);
+  for (const r of rules) for (const { action, resource } of pairs(r)) if (SERVICE_WRITTEN_STORES.includes(resource) && action !== 'read') v('I-09', `${r.id} grants ${r.identity} ${action} on ${resource}; only the ingestion service writes it, as the effect of an allowed post`);
+  if (!sameSet(ingestion.kinds, INGESTION_KINDS)) v('I-09', `ingestion kinds must be exactly ${INGESTION_KINDS.join(', ')}`);
   for (const w of writers) {
     if (!['collector', 'reviewer'].includes(w.identity)) v('I-09', `${w.identity} may not be an ingestion writer`);
     const own = w.identity === 'collector' ? EVIDENCE_KINDS : w.identity === 'reviewer' ? DECISION_KINDS : [];
