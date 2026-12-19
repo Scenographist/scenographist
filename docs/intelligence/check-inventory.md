@@ -129,7 +129,7 @@ A finding is data. The inventory is still written.
 | `REQUIRED_CHECK_CANDIDATE_ABSENT` | No job reports a check #457 proposes to require. |
 | `REQUIRED_CHECK_NAME_AMBIGUOUS` | More than one job reports a candidate's check name, for example a `pull_request_target` job named `ci-gate`. A required check of that name is satisfied by whichever job reports, so one can stand in for the other. |
 | `D1_DIR_UNEXPECTED_FILE` | A file in a D1 migrations directory that is not a `.sql` file directly in it. wrangler does not apply it, so it is named here and not counted. |
-| `REQUIRED_CHECK_NAME_MISMATCH` | A job has a candidate's id or name, but GitHub would report a different check name for it: its `name` differs or is an expression, it has a matrix (one check per leg, `<name> (…)`), or it calls a reusable workflow (`<name> / <called job>`). The job never reports the candidate and does not make it present; the message names what GitHub would report. |
+| `REQUIRED_CHECK_NAME_MISMATCH` | A job has a candidate's id or name, but GitHub would report a different check name for it: its `name` differs or is an expression, it has a matrix (one check per leg, `<name> (…)`), or it calls a reusable workflow (`<name> / <called job>`, chained through nested calls). An expression in a reported name is shown as `<expression>`. The job never reports the candidate and does not make it present; the message names what GitHub would report. |
 | `REQUIRED_CHECK_PATH_FILTERED` | A candidate's workflow is path-filtered. A required check a path filter skips stays pending. |
 
 The baseline has no findings. Seven test files are unrun, and all seven are in
