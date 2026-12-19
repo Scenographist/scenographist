@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/authority-matrix-v1",
+  "title": "Authority matrix of the intelligence identities (SCENO-INT-02, #582)",
+  "description": "Default deny. Allow rules name an identity, actions, resources and conditions; prohibitions deny whatever the rules say. The invariants are checked by lintMatrix in scripts/intelligence/authority.mjs, not by this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "matrixVersion", "issue", "revision", "threatModel", "defaultDecision", "identities", "resources", "actions", "conditions", "rules", "prohibitions", "gpuBudget", "threats", "invariants", "ingestion"],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "const": "https://scenographist.invalid/intelligence/authority-matrix-v1" },
+        "version": { "const": 1 }
+      }
+    },
+    "matrixVersion": { "type": "integer", "minimum": 1 },
+    "issue": { "const": 582 },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "threatModel": { "const": "docs/intelligence/threat-model.md" },
+    "defaultDecision": { "const": "deny" },
+    "identities": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "trust", "credentialClass", "runsOn", "description"],
+        "properties": {
+          "id": { "$ref": "#/$defs/name" },
+          "kind": { "enum": ["machine", "human"] },
+          "trust": { "enum": ["untrusted", "limited", "decision", "root"] },
+          "credentialClass": { "$ref": "#/$defs/text" },
+          "runsOn": { "$ref": "#/$defs/text" },
+          "description": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "class", "description"],
+        "properties": {
+          "id": { "$ref": "#/$defs/name" },
+          "class": { "enum": ["github", "store", "decision", "local", "production", "control", "external", "transient"] },
+          "description": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "class", "description"],
+        "properties": {
+          "id": { "$ref": "#/$defs/name" },
+          "class": { "enum": ["read", "write", "decide", "execute", "control"] },
+          "description": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "conditions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "description"],
+        "properties": {
+          "id": { "enum": ["path-within-quarantine", "kind-in-scope", "not-producer-of-item", "receipt-bound", "reviewer-signed", "item-approved", "item-not-revoked", "within-gpu-budget", "kill-switch-released", "human-interactive", "in-memory-before-redaction", "redaction-applied"] },
+          "description": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "identity", "actions", "resources", "conditions", "threats", "rationale"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^R-[0-9]{2,3}$" },
+          "identity": { "$ref": "#/$defs/name" },
+          "actions": { "$ref": "#/$defs/names" },
+          "resources": { "$ref": "#/$defs/names" },
+          "conditions": { "type": "array", "uniqueItems": true, "maxItems": 16, "items": { "$ref": "#/$defs/name" } },
+          "threats": { "$ref": "#/$defs/threatIds" },
+          "rationale": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "prohibitions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "when", "identities", "actions", "threats", "rationale"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^P-[0-9]{2,3}$" },
+          "when": { "enum": ["item-tagged-customer-data", "instruction-from-content", "item-executable", "kill-switch-not-released", "input-unredacted"] },
+          "identities": { "$ref": "#/$defs/names" },
+          "actions": { "$ref": "#/$defs/names" },
+          "threats": { "$ref": "#/$defs/threatIds" },
+          "rationale": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "gpuBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "perRequestMaxSeconds", "perWindowMaxSeconds", "windowSeconds", "status", "note"],
+      "properties": {
+        "unit": { "const": "seconds" },
+        "perRequestMaxSeconds": { "type": "integer", "minimum": 0, "maximum": 86400 },
+        "perWindowMaxSeconds": { "type": "integer", "minimum": 0, "maximum": 604800 },
+        "windowSeconds": { "type": "integer", "minimum": 1, "maximum": 604800 },
+        "status": { "const": "declared" },
+        "note": { "$ref": "#/$defs/text" }
+      }
+    },
+    "threats": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 99,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "class", "title", "owningIssues"],
+        "properties": {
+          "id": { "$ref": "#/$defs/threatId" },
+          "class": { "enum": ["malicious-asset", "prompt-injection", "forged-receipt", "customer-data", "gpu-exhaustion", "privilege-escalation", "stale-knowledge", "credential-misuse"] },
+          "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "owningIssues": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "statement", "threats"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^I-[0-9]{2}$" },
+          "statement": { "$ref": "#/$defs/text" },
+          "threats": { "$ref": "#/$defs/threatIds" }
+        }
+      }
+    },
+    "ingestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "kinds", "writers", "nonWriters", "maxBodyBytes", "authentication", "replay", "responses"],
+      "properties": {
+        "endpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["method", "pathPrefix"],
+          "properties": {
+            "method": { "const": "POST" },
+            "pathPrefix": { "type": "string", "pattern": "^/[a-z0-9/-]*/$" }
+          }
+        },
+        "kinds": { "$ref": "#/$defs/kinds" },
+        "writers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["identity", "kinds", "neverKinds", "rationale"],
+            "properties": {
+              "identity": { "$ref": "#/$defs/name" },
+              "kinds": { "$ref": "#/$defs/kinds" },
+              "neverKinds": { "type": "array", "uniqueItems": true, "maxItems": 7, "items": { "$ref": "#/$defs/kind" } },
+              "rationale": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "nonWriters": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["identity", "reason"],
+            "properties": {
+              "identity": { "$ref": "#/$defs/name" },
+              "reason": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "maxBodyBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "authentication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scheme", "algorithm", "canonicalRequest", "canonicalSeparator", "headers", "keyIdPattern", "noncePattern", "timestampPattern", "publicKeyEncoding", "signatureEncoding", "outerLayer", "keyManagement"],
+          "properties": {
+            "scheme": { "const": "sceno-ed25519-v1" },
+            "algorithm": { "const": "Ed25519" },
+            "canonicalRequest": {
+              "type": "array",
+              "prefixItems": [
+                { "const": "scheme" }, { "const": "method" }, { "const": "path" }, { "const": "body-sha256" },
+                { "const": "timestamp" }, { "const": "nonce" }, { "const": "key-id" }
+              ],
+              "items": false,
+              "minItems": 7
+            },
+            "canonicalSeparator": { "const": "\n" },
+            "headers": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["keyId", "timestamp", "nonce", "contentSha256", "signature"],
+              "properties": {
+                "keyId": { "const": "x-sceno-key-id" },
+                "timestamp": { "const": "x-sceno-timestamp" },
+                "nonce": { "const": "x-sceno-nonce" },
+                "contentSha256": { "const": "x-sceno-content-sha256" },
+                "signature": { "const": "x-sceno-signature" }
+              }
+            },
+            "keyIdPattern": { "const": "^[a-z][a-z0-9-]{2,63}$" },
+            "noncePattern": { "const": "^[A-Za-z0-9_-]{22,64}$" },
+            "timestampPattern": { "const": "^[0-9]{1,12}$" },
+            "publicKeyEncoding": { "$ref": "#/$defs/text" },
+            "signatureEncoding": { "$ref": "#/$defs/text" },
+            "outerLayer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["mechanism", "required", "status", "reason"],
+              "properties": {
+                "mechanism": { "const": "cloudflare-access-service-token" },
+                "required": { "const": false },
+                "status": { "const": "unknown" },
+                "reason": { "$ref": "#/$defs/text" }
+              }
+            },
+            "keyManagement": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reason", "rotation", "revocation", "maxActiveKeysPerIdentity"],
+              "properties": {
+                "status": { "const": "unknown" },
+                "maxActiveKeysPerIdentity": { "type": "integer", "minimum": 1, "maximum": 2 },
+                "reason": { "$ref": "#/$defs/text" },
+                "rotation": { "$ref": "#/$defs/text" },
+                "revocation": { "$ref": "#/$defs/text" }
+              }
+            }
+          }
+        },
+        "replay": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["windowSeconds", "maxFutureSkewSeconds", "nonceScope", "nonceRetentionSeconds"],
+          "properties": {
+            "windowSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+            "maxFutureSkewSeconds": { "type": "integer", "minimum": 0, "maximum": 3600 },
+            "nonceScope": { "const": "key-id" },
+            "nonceRetentionSeconds": { "type": "integer", "minimum": 1, "maximum": 7200 }
+          }
+        },
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "status", "retry"],
+            "properties": {
+              "reason": { "$ref": "#/$defs/name" },
+              "status": { "type": "integer", "minimum": 200, "maximum": 599 },
+              "retry": { "enum": ["no", "after-fix", "re-sign", "same-request-later"] }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "names": { "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
+    "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "threatId": { "type": "string", "pattern": "^T-[0-9]{2}$" },
+    "threatIds": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "$ref": "#/$defs/threatId" } },
+    "kind": { "enum": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation"] },
+    "kinds": { "type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true, "items": { "$ref": "#/$defs/kind" } }
+  }
+}
