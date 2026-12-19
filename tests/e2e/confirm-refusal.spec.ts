@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { briefDestinationKnown } from './brief-destination';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #6 (S04 handoff): a stale New scene sheet confirms a breakdown that another
 // session already confirmed and whose scene was then deleted. The Worker's 409
@@ -140,6 +140,7 @@ test('closing the sheet after a refusal and opening another project shows no sta
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const other = await (await context.request.post('/api/projects', { data: { title: 'Second synthetic room', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   await page.goto('/dashboard');
+  await openBrief(page);
   const brief = page.getByRole('region', { name: 'Brief' });
   await brief.getByRole('combobox', { name: 'Project' }).selectOption(other.id);
   await brief.getByRole('textbox', { name: 'Brief' }).fill('A second synthetic brief');

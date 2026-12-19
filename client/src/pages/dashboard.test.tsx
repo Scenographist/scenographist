@@ -66,9 +66,23 @@ const key = (k: string, target: EventTarget = document.body, init: KeyboardEvent
     target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }));
   });
 
+/** #362: the brief is From brief, one of the starts; open it as a person would. */
+async function openBrief() {
+  fireEvent.click(await screen.findByTestId("button-from-brief"));
+  return screen.getByTestId("input-brief") as HTMLTextAreaElement;
+}
+/** #362: every card sits under All scenes (N), folded below Resume and Recent. */
+async function openAllScenes() {
+  const all = (await screen.findByTestId("all-scenes")) as HTMLDetailsElement;
+  if (!all.open) fireEvent.click(within(all).getByText(/^All scenes/));
+  await waitFor(() => expect(all.open).toBe(true));
+  return all;
+}
+
 it("shows the handoff formats on each card in API order, or a dash when none", async () => {
   serve(fourScenes);
   renderDashboard();
+  await openAllScenes();
   const terrace = await screen.findByTestId("scene-card-c");
   expect(within(terrace).getByTestId("handoff-formats").textContent).toBe("Handed off · IFC4 · CSV");
   expect(within(screen.getByTestId("scene-card-a")).getByTestId("handoff-formats").textContent).toBe("Handed off · —");
@@ -97,7 +111,7 @@ it("counts filtered scenes and clears filters with the button, the no-match mess
   fireEvent.change(screen.getByLabelText("Handoff formats"), { target: { value: "IFC4" } });
   expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
   // X is ignored while typing in the brief, even with a filter active.
-  key("x", screen.getByTestId("input-brief"));
+  key("x", await openBrief());
   expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
   key("x");
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
@@ -112,13 +126,22 @@ it("counts a single scene in the singular", async () => {
   expect(screen.getByTestId("scene-count").textContent).toBe("1 of 1 scene");
 });
 
-it("lists the five stages in order on first run and keeps New scene", async () => {
+it("offers a newcomer Try a sample first, then Start blank and From brief, with the five stages beside the task", async () => {
   serve([]);
-  const opened = vi.fn();
-  window.addEventListener("scenographist:new-scene", opened);
+  const { opened, stop } = recordOpens();
   renderDashboard();
   const firstRun = await screen.findByTestId("first-run");
-  const items = within(within(firstRun).getByRole("list", { name: "Scene stages" })).getAllByRole("listitem");
+  expect(screen.getByTestId("scenes-status").textContent).toBe("No scenes yet · nothing unsaved");
+  const sample = within(firstRun).getByRole("button", { name: /^Try a sample/ });
+  // Initial focus is the primary start, so Enter opens it.
+  await waitFor(() => expect(document.activeElement).toBe(sample));
+  expect(sample.className).toContain("bg-primary");
+  for (const name of [/^Start blank/, /from brief/i]) expect(within(firstRun).getByRole("button", { name }).className).not.toContain("bg-primary");
+  // Zero counters, usage and filters are folded into Scene options.
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+  expect(screen.queryByLabelText("Filter by discipline")).toBeNull();
+  expect(screen.getByTestId("scene-options").textContent).toContain("folded while empty");
+  const items = within(within(firstRun).getByRole("list", { name: "Scene stages" })).getAllByRole("listitem", { hidden: true });
   expect(items.map((li) => li.textContent?.slice(0, 12))).toEqual([
     expect.stringContaining("Brief"),
     expect.stringContaining("Blockout"),
@@ -126,22 +149,104 @@ it("lists the five stages in order on first run and keeps New scene", async () =
     expect.stringContaining("Lit"),
     expect.stringContaining("Handed off"),
   ]);
-  expect(within(firstRun).getByText("No scenes yet. Write a brief above to start the first one.")).toBeTruthy();
-  fireEvent.click(within(firstRun).getByRole("button", { name: "New scene" }));
-  expect(opened).toHaveBeenCalledTimes(1);
-  window.removeEventListener("scenographist:new-scene", opened);
+  expect(within(screen.getByTestId("beside-this-step")).getByTestId("beside-spend").textContent).toContain("Spend on this path · 0 credits");
+  fireEvent.click(sample);
+  fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
+  expect(opened).toEqual([{ projectId: "p1", start: "three-room" }, { projectId: "p1", start: "blank" }]);
+  stop();
+});
+
+it("shows a returning artist Resume on the last saved scene, then New scene, four recent rows and All scenes", async () => {
+  const many = Array.from({ length: 12 }, (_, i) =>
+    scene({ id: `m${i}`, title: `Scene ${i}`, updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(), stage: i === 10 ? "handed_off" : "blockout" }),
+  );
+  serve(many);
+  const { opened, stop } = recordOpens();
+  renderDashboard();
+  const resume = await screen.findByTestId("resume");
+  expect(within(resume).getByRole("heading", { name: "Scene 11" })).toBeTruthy();
+  expect(within(resume).getByTestId("resume-saved").textContent).toMatch(/^Saved .+ · Studio$/);
+  expect(within(resume).getByRole("img").getAttribute("aria-label")).toBe("Plan footprint 10.0 m by 8.0 m");
+  const link = within(resume).getByRole("link", { name: /^Resume/ });
+  expect(link.getAttribute("href")).toBe("/studio/m11");
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  const rows = within(screen.getByTestId("recent-scenes")).getAllByRole("listitem");
+  expect(rows.map((r) => r.querySelector("a > span")?.textContent)).toEqual(["Scene 10", "Scene 9", "Scene 8", "Scene 7"]);
+  expect(rows[0].textContent).toContain("Handed off");
+  expect(rows[0].textContent).not.toContain("not handed off");
+  expect(rows[1].textContent).toContain("Blockout · not handed off");
+  expect(within(screen.getByTestId("all-scenes")).getByText("All scenes (12)")).toBeTruthy();
+  expect(screen.getByTestId("scenes-status").textContent).toMatch(/^12 scenes · last saved/);
+  fireEvent.click(within(resume).getByRole("button", { name: /^New scene/ }));
+  key("n");
+  key("b");
+  expect(opened).toEqual([{ projectId: "p1" }, { projectId: "p1" }, { projectId: "p1", start: "blank" }]);
+  key("f");
+  expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
+  expect(screen.getByTestId("button-from-brief").getAttribute("aria-expanded")).toBe("true");
+  stop();
+});
+
+it("states the brief's price before it runs, and continues free when assisted breakdown is unavailable", async () => {
+  serve([]);
+  renderDashboard();
+  const choice = await screen.findByTestId("start-brief");
+  // The capability probe 404s in this stub: unknown never enables paid work.
+  await waitFor(() => expect(within(choice).getByTestId("brief-start-price").textContent).toContain("Assisted breakdown unavailable here"));
+  expect(within(choice).getByTestId("brief-start-price").textContent).toContain("Continue free: the brief is kept and you write its rows by hand · 0 credits");
+  const toggle = within(choice).getByRole("button", { name: /Continue free from brief/ });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
+  fireEvent.change(brief, { target: { value: longBrief } });
+  // Closing only folds it away: the text is kept.
+  fireEvent.click(within(choice).getByRole("button", { name: /Close brief/ }));
+  expect(screen.queryByRole("region", { name: "Brief" })).toBeNull();
+  fireEvent.click(within(choice).getByRole("button", { name: /from brief/i }));
+  expect(brief.value).toBe(longBrief);
 });
 
 it("shows a loading status, then a load failure that R retries", async () => {
   const calls = serve("fail");
   renderDashboard();
   expect(screen.getByRole("status", { name: "Loading scenes" })).toBeTruthy();
-  const alert = await screen.findByText(/Scenes could not be loaded/);
+  const alert = await screen.findByTestId("scenes-failed");
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(alert.textContent).toContain("Scenes did not load");
+  expect(alert.textContent).toContain("No scene was deleted");
   expect(alert.textContent).toContain("Database unavailable");
+  expect(screen.getByTestId("scenes-status").textContent).toBe("List not loaded");
   const before = calls.filter((c) => c === "/api/dashboard/scenes").length;
   key("r");
   await waitFor(() => expect(calls.filter((c) => c === "/api/dashboard/scenes").length).toBe(before + 1));
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("keeps the last listed scene and New scene open when the list fails, and Retry restores Resume in place", async () => {
+  localStorage.clear();
+  serve(fourScenes);
+  const first = renderDashboard();
+  await screen.findByTestId("resume");
+  first.unmount();
+  const calls = serve("fail");
+  const { opened, stop } = recordOpens();
+  renderDashboard();
+  const failed = await screen.findByTestId("scenes-failed");
+  expect(within(failed).getByRole("link", { name: "Open Opera stage" }).getAttribute("href")).toBe("/studio/a");
+  fireEvent.click(within(failed).getByRole("button", { name: /^New scene/ }));
+  expect(opened).toEqual([{ projectId: "p1" }]);
+  // The brief opens from the failed state too, and survives the retry.
+  fireEvent.click(within(failed).getByRole("button", { name: /From brief/ }));
+  const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
+  fireEvent.change(brief, { target: { value: longBrief } });
+  serve(fourScenes, calls);
+  fireEvent.click(within(failed).getByRole("button", { name: /^Retry/ }));
+  expect(await screen.findByTestId("resume")).toBeTruthy();
+  expect(screen.queryByTestId("scenes-failed")).toBeNull();
+  expect(screen.getByTestId("input-brief")).toBe(brief);
+  expect(brief.value).toBe(longBrief);
+  stop();
+  localStorage.clear();
 });
 
 it("does not retry with R while the scene list loaded", async () => {
@@ -155,20 +260,23 @@ it("does not retry with R while the scene list loaded", async () => {
   expect(count()).toBe(before);
 });
 
-it("focuses the brief with N, lets n be typed there, and starts with ⌘⏎ only when ready", async () => {
+it("opens the brief with F, lets f and n be typed there, and starts with ⌘⏎ only when ready", async () => {
   serve(fourScenes);
   const opened: unknown[] = [];
   const listener = (e: Event) => opened.push((e as CustomEvent).detail);
   window.addEventListener("scenographist:new-scene", listener);
   renderDashboard();
-  await screen.findByTestId("scene-card-a");
+  await screen.findByTestId("resume");
+  expect(screen.queryByRole("region", { name: "Brief" })).toBeNull();
+  key("f");
   const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
-  expect(screen.getByTestId("brief-keys").textContent).toBe("N to focus · ⌘⏎ to start");
-  key("n");
-  expect(document.activeElement).toBe(brief);
+  await waitFor(() => expect(document.activeElement).toBe(brief));
+  expect(screen.getByTestId("brief-keys").textContent).toBe("F to open · ⌘⏎ to start");
   key("x", brief);
   key("n", brief);
+  key("f", brief);
   expect(document.activeElement).toBe(brief);
+  expect(opened).toHaveLength(0);
 
   fireEvent.keyDown(brief, { key: "Enter", metaKey: true });
   expect(opened).toHaveLength(0);
@@ -184,7 +292,7 @@ function Registered() {
   return <ul aria-label="Registered">{commands.map((c) => <li key={c.id}>{`${c.key}|${c.label}`}</li>)}</ul>;
 }
 
-it("registers N, X and R with labels and opens the New scene sheet without a duplicate key", async () => {
+it("registers N, B, F, X and R with labels and opens the New scene sheet without a duplicate key", async () => {
   serve(fourScenes);
   renderDashboard(
     <>
@@ -192,24 +300,28 @@ it("registers N, X and R with labels and opens the New scene sheet without a dup
       <Registered />
     </>,
   );
-  await screen.findByTestId("scene-card-a");
+  await screen.findByTestId("resume");
   const registered = within(screen.getByRole("list", { name: "Registered" })).getAllByRole("listitem").map((li) => li.textContent);
   expect(registered).toEqual(
     expect.arrayContaining([
-      "n|Dashboard: write a brief",
+      "n|Scenes: new scene (free)",
+      "b|Scenes: start blank (free)",
+      "f|Scenes: from brief",
+      "|Scenes: try a sample (free)",
+      "|Scenes: resume the last saved scene",
       "x|Dashboard: clear filters",
       "r|Dashboard: retry loading scenes or projects",
       "p|Dashboard: choose the brief's project",
       "|Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
     ]),
   );
-  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "A bare black-box stage for a two-hander with one table and two chairs." } });
+  fireEvent.change(await openBrief(), { target: { value: "A bare black-box stage for a two-hander with one table and two chairs." } });
   fireEvent.click(screen.getByTestId("button-start-breakdown"));
   expect(await screen.findByRole("dialog")).toBeTruthy();
   const after = Array.from(document.querySelectorAll('[aria-label="Registered"] li')).map((li) => li.textContent);
   expect(after).toContain("mod+enter|Draft blockout");
   // Letter keys are off while the sheet is open over the dashboard.
-  key("n");
+  key("f");
   expect(document.activeElement).not.toBe(screen.getByTestId("input-brief"));
 });
 
@@ -240,7 +352,7 @@ it("creates no project when a first-run brief fails its check or the sheet is cl
   const calls: string[] = [];
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
-  await screen.findByTestId("input-brief");
+  await openBrief();
   // Start waits until the server confirms there is no project (#514).
   await screen.findByTestId("input-new-project-name");
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
@@ -258,7 +370,7 @@ it("creates the first project once, just before the breakdown is sent", async ()
   const calls: string[] = [];
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
-  await screen.findByTestId("input-brief");
+  await openBrief();
   await screen.findByTestId("input-new-project-name");
   fireEvent.change(screen.getByTestId("input-brief"), {
     target: { value: "A bare black-box stage for a two-hander with one table and two chairs." },
@@ -311,7 +423,7 @@ it("keeps typing open while projects load, blocks click and ⌘↵ alike, then s
   api.answer = [{ id: "p1", title: "Orbital Opera" }, { id: "p2", title: "Mirror pavilion" }];
   const { opened, stop } = recordOpens();
   renderDashboard();
-  const brief = (await screen.findByTestId("input-brief")) as HTMLTextAreaElement;
+  const brief = await openBrief();
   fireEvent.change(brief, { target: { value: longBrief } });
   expect(destination().dataset.state).toBe("loading");
   expect(destination().textContent).toContain("Loading projects · no project assumed");
@@ -345,7 +457,7 @@ it("picks no project after a load failure, and Retry or R reloads in place witho
   api.answer = "fail";
   const { opened, stop } = recordOpens();
   renderDashboard();
-  const brief = (await screen.findByTestId("input-brief")) as HTMLTextAreaElement;
+  const brief = await openBrief();
   fireEvent.change(brief, { target: { value: longBrief } });
   await waitFor(() => expect(destination().dataset.state).toBe("failed"));
   expect(within(destination()).getByRole("alert").textContent).toContain("Couldn't load projects");
@@ -379,7 +491,7 @@ it("names a new project only after the list is confirmed empty, and needs a name
   const api = serveProjects();
   const { opened, stop } = recordOpens();
   renderDashboard();
-  const brief = (await screen.findByTestId("input-brief")) as HTMLTextAreaElement;
+  const brief = await openBrief();
   const name = (await screen.findByTestId("input-new-project-name")) as HTMLInputElement;
   expect(destination().textContent).toContain("No projects yet · confirmed");
   fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms" } });
@@ -410,6 +522,7 @@ it("keeps an explicit project when the list reloads, and asks again when it was 
       <Dashboard />
     </QueryClientProvider>,
   );
+  await openBrief();
   const select = (await screen.findByRole("combobox", { name: "Project" })) as HTMLSelectElement;
   fireEvent.change(select, { target: { value: "p2" } });
   expect(destination().textContent).toContain("chosen");
@@ -441,8 +554,8 @@ it("opens one flow on a rapid double submit, by click or by ⌘↵, and P reache
   api.answer = [{ id: "p1", title: "Orbital Opera" }];
   const { opened, stop } = recordOpens();
   renderDashboard();
+  const brief = await openBrief();
   await waitFor(() => expect(destination().dataset.state).toBe("chosen"));
-  const brief = screen.getByTestId("input-brief");
   fireEvent.change(brief, { target: { value: longBrief } });
   fireEvent.click(startButton());
   fireEvent.click(startButton());

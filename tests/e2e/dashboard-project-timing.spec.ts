@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openBrief } from './brief-destination';
 import { fixtureOwner } from './fixture-auth';
 
 // #514: the dashboard Brief starts only into a known destination. The real
@@ -31,6 +32,7 @@ test('a held project list blocks click and keyboard alike, then the brief starts
   const writes = recordWrites(page);
   try {
     await page.goto('/dashboard');
+    await openBrief(page);
     const region = page.getByRole('region', { name: 'Brief', exact: true });
     const brief = region.getByRole('textbox', { name: 'Brief', exact: true });
     const line = region.getByTestId('brief-destination');
@@ -86,6 +88,7 @@ for (const width of [1440, 390]) {
       : route.continue(), { times: 1 });
     const writes = recordWrites(page);
     await page.goto('/dashboard');
+    await openBrief(page);
     const region = page.getByRole('region', { name: 'Brief', exact: true });
     const brief = region.getByRole('textbox', { name: 'Brief', exact: true });
     const line = region.getByTestId('brief-destination');
@@ -124,6 +127,7 @@ test('a confirmed empty list names the new project before the action, and cancel
   expect(await (await context.request.get('/api/projects')).json()).toEqual([]);
   const writes = recordWrites(page);
   await page.goto('/dashboard');
+  await openBrief(page);
   const region = page.getByRole('region', { name: 'Brief', exact: true });
   const brief = region.getByRole('textbox', { name: 'Brief', exact: true });
   const line = region.getByTestId('brief-destination');

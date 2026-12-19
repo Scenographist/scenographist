@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { fixtureOwner } from './fixture-auth';
 // @ts-expect-error plain ESM helper without type declarations
 import { SCHEMA, validate, score } from '../../scripts/study/score.mjs';
-import { briefDestinationKnown } from './brief-destination';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 
 test.skip(process.env.STUDY_DRY_RUN !== '1', 'opt-in: STUDY_DRY_RUN=1');
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -48,6 +48,8 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
 
   // Start event: the dashboard Brief field is enabled. Every time below is measured from here.
   await page.goto('/dashboard');
+  // #362: the Brief is From brief, one of the Scenes starts.
+  await openBrief(page);
   const brief = page.getByRole('textbox', { name: 'Brief' });
   await expect(brief).toBeEnabled();
   // One session clock on the observer's side: the page's own clock restarts on every navigation.

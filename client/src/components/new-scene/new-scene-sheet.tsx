@@ -105,6 +105,8 @@ export interface NewSceneInput {
   discipline?: Discipline;
   referenceKeys?: string[];
   startBreakdown?: boolean;
+  /** #362: the start the Scenes page chose (Try a sample or Start blank). */
+  start?: CreationStart;
 }
 /** Select value for the project that newProject describes, before it exists. */
 export const NEW_PROJECT = "new";
@@ -221,8 +223,8 @@ function BreakdownFlow({
     initial.brief !== undefined || initial.startBreakdown || freeRequest ? "brief" : "create");
   const modeRef = useRef(mode);
   modeRef.current = mode;
-  const [creationStart, setCreationStart] = useState<CreationStart>("blank");
-  const [sceneName, setSceneName] = useState("Scene 1");
+  const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
+  const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
   const sceneNameTouched = useRef(false);
   const [failures, setFailures] = useState(0);
   const [failure, setFailure] = useState<{ at: Date; lost: boolean } | null>(null);

@@ -12,10 +12,11 @@ for (const entry of ['dashboard','projects','studio'] as const) test(`fresh ${en
   else {
     const firstRun=page.getByTestId('first-run');
     await expect(firstRun).toBeVisible();
-    // Both entry points are intentional once the empty scene list arrives.
+    // Both entry points are intentional once the empty scene list arrives:
+    // the header's New scene and, on Scenes (#362), Start blank beside Try a sample.
     // Scope the first-run action instead of racing the async list response.
-    await expect(page.getByRole('button',{name:'New scene',exact:true})).toHaveCount(2);
-    await firstRun.getByRole('button',{name:'New scene',exact:true}).click();
+    await expect(page.getByTestId('button-new-scene-header')).toBeVisible();
+    await firstRun.getByRole('button',{name:/^Start blank/}).click();
   }
   const sheet = page.getByRole('dialog',{name:'New scene'});
   await expect(sheet).toBeVisible();

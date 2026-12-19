@@ -30,7 +30,8 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   const entries: [string, () => Promise<void>][] = [
     ['Projects button', async () => { await page.goto('/projects'); await page.getByRole('button', { name: 'New scene · free' }).click(); }],
     ['Projects N', async () => { await page.goto('/projects'); await page.getByRole('button', { name: 'New scene · free' }).waitFor(); await page.keyboard.press('n'); }],
-    ['Scenes', async () => { await page.goto('/dashboard'); await page.getByTestId('first-run').getByRole('button', { name: 'New scene', exact: true }).click(); }],
+    // #362: a newcomer's Scenes page offers Start blank beside Try a sample.
+    ['Scenes', async () => { await page.goto('/dashboard'); await page.getByTestId('first-run').getByRole('button', { name: /^Start blank/ }).click(); }],
     ['Studio', async () => { await page.goto('/studio'); await page.getByRole('button', { name: 'Create project and scene · 0 credits' }).click(); }],
   ];
   for (const [name, enter] of entries) {

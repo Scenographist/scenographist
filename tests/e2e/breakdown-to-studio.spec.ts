@@ -1,5 +1,5 @@
 import { recordedAssistance } from './recorded-assistance';
-import { briefDestinationKnown } from './brief-destination';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -131,6 +131,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   let creates = 0;
   page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/breakdowns') creates++; });
   await page.goto('/dashboard');
+  await openBrief(page);
   // Wait for the account's project, so the sheet keeps the draft under it.
   await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
@@ -151,10 +152,12 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
 
   // A reload closes the sheet; the Dashboard's New scene reopens the saved draft.
   await page.reload();
+  await openBrief(page);
   await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   expect(await page.evaluate((key) => sessionStorage.getItem(key), `breakdown-draft:${project.id}`)).toBe(breakdownId);
-  // The Dashboard's New scene (not the header link, which opens the sheet without a project).
-  await page.getByRole('button', { name: 'New scene', exact: true }).and(page.locator(':not([data-testid="button-new-scene-header"])')).click();
+  // The Dashboard's own start (not the header link, which opens the sheet
+  // without a project): with no scene yet (#362) that is Start blank.
+  await page.getByTestId('first-run').getByRole('button', { name: /^Start blank/ }).click();
   await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('3');
   expect(Number.parseFloat(await page.getByLabel('width 1', { exact: true }).inputValue())).toBeCloseTo(2.5, 3);
   await expect(page.getByText('4 elements', { exact: true })).toBeVisible();
