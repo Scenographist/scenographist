@@ -23,7 +23,7 @@
 // unverifiable artifact.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BoundedInputError, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
@@ -48,6 +48,9 @@ export const DOWNLOAD_HOSTS = Object.freeze(['.blob.core.windows.net', '.actions
  * credentials over pull-request content, so it is not trusted.
  */
 export const TRUSTED_EVENTS = Object.freeze(['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule']);
+
+/** Trusted events that run only code already on a branch of the repository, not a pull request's. */
+export const REPOSITORY_EVENTS = Object.freeze(['push', 'workflow_dispatch', 'schedule']);
 
 export const OUTCOMES = Object.freeze(['verified', 'unbound', 'untrusted', 'refused', 'missing']);
 
@@ -232,7 +235,11 @@ export function trustOf(run) {
   const reasons = [];
   if (run.headRepository !== run.repository) reasons.push('fork');
   if (!TRUSTED_EVENTS.includes(run.event)) reasons.push('untrusted-event');
-  return { trusted: reasons.length === 0, event: run.event, headRepository: run.headRepository, reasons };
+  // Code a pull-request author controls ran in this run: true for pull_request
+  // and merge_group as well. Such a run's own outputs cannot be the source of
+  // `expect`; see docs/intelligence/collector.md, "Where expect comes from".
+  const pullRequestCode = reasons.length > 0 || !REPOSITORY_EVENTS.includes(run.event);
+  return { trusted: reasons.length === 0, event: run.event, headRepository: run.headRepository, pullRequestCode, reasons };
 }
 
 async function listArtifacts(transport, req) {
@@ -351,8 +358,17 @@ async function collectArtifact(transport, req, run, trust, raw) {
   const files = [];
   for (const e of entries) {
     const kept = storable(e.path, e.data);
-    members.push({ path: e.path, size: e.data.length, sha256: sha256(e.data), stored: !!kept?.text, ...(kept?.refused ? { refused: kept.refused } : {}) });
-    if (kept?.text !== undefined) files.push({ path: e.path, text: kept.text });
+    const stored = kept?.text !== undefined;
+    members.push({
+      path: e.path,
+      size: e.data.length,
+      sha256: sha256(e.data),
+      stored,
+      // What was written is redacted text, so it has its own digest (#599, #602).
+      ...(stored ? { storedSha256: sha256(Buffer.from(kept.text, 'utf8')) } : {}),
+      ...(kept?.refused ? { refused: kept.refused } : {}),
+    });
+    if (stored) files.push({ path: e.path, text: kept.text });
   }
 
   // Unbound: nothing to bind against. A manifest the caller expected but the zip lacks is a refusal.
@@ -395,7 +411,12 @@ export async function collectRun(transport, request) {
   for (const name of Object.keys(req.expect).sort()) {
     if (!seen.has(name)) artifacts.push({ artifact: { name }, outcome: 'missing', problems: ['not-listed'], members: [], files: [] });
   }
-  artifacts.sort((a, b) => (a.artifact.name < b.artifact.name ? -1 : a.artifact.name > b.artifact.name ? 1 : 0));
+  // By name; refusals without a usable name last, in listing order.
+  const key = (a) => (a.artifact.name == null ? [1, ''] : [0, a.artifact.name]);
+  artifacts.sort((a, b) => {
+    const [x, y] = [key(a), key(b)];
+    return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0);
+  });
   return { schema: SCHEMA, repository: req.repository, run, trust, artifacts };
 }
 
@@ -428,29 +449,73 @@ function writeFileDurable(path, text) {
   }
 }
 
+/** fsync a directory so a rename into it survives a crash; not every platform allows it. */
+function fsyncDir(dir) {
+  let fd;
+  try {
+    fd = openSync(dir, 'r');
+    fsyncSync(fd);
+  } catch {
+    // EISDIR / EPERM on platforms without directory fsync.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** The run-level record: every artifact's outcome, including refusals that have no usable name. */
+export function runRecordOf(collection) {
+  return {
+    schema: SCHEMA,
+    repository: collection.repository,
+    run: collection.run,
+    trust: collection.trust,
+    artifacts: collection.artifacts.map((a) => ({ name: a.artifact.name ?? null, outcome: a.outcome, problems: a.problems })),
+  };
+}
+
 /**
- * Writes <outDir>/<runId>/<attempt>/<artifact>/record.json and the redacted
- * files under files/. Each artifact directory is built under a temporary name
- * and renamed into place; an existing directory is never overwritten.
- * Returns the paths written, relative to outDir.
+ * Writes one run attempt as a whole, or not at all:
+ *   <outDir>/<runId>/<attempt>/_run.json             runRecordOf(collection)
+ *   <outDir>/<runId>/<attempt>/<artifact>/record.json recordOf(collection, a)
+ *   <outDir>/<runId>/<attempt>/<artifact>/files/…     redacted members
+ * ("_run.json" cannot clash with an artifact, whose name starts with a letter
+ * or digit.) Everything is built under a temporary name. The attempt directory
+ * is then claimed with an exclusive mkdir, so a second collector of the same
+ * attempt fails with already-collected instead of replacing it, and the build
+ * is renamed over that empty claim. Returns the paths written, relative to outDir.
  */
 export function writeCollection(outDir, collection) {
+  const runDir = join(outDir, collection.run.id);
+  const attempt = String(collection.run.attempt);
+  const target = join(runDir, attempt);
+  const rel = (...p) => join(collection.run.id, attempt, ...p);
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  const tmp = join(runDir, `.${attempt}.${randomBytes(6).toString('hex')}.tmp`);
   const written = [];
-  for (const a of collection.artifacts) {
-    if (!a.artifact.name) continue;
-    const rel = join(collection.run.id, String(collection.run.attempt), a.artifact.name);
-    const target = join(outDir, rel);
-    if (existsSync(target)) fail('already-collected', rel);
-    const tmp = join(dirname(target), `.${a.artifact.name}.${randomBytes(6).toString('hex')}.tmp`);
+  let claimed = false;
+  try {
+    writeFileDurable(join(tmp, '_run.json'), JSON.stringify(runRecordOf(collection), null, 2) + '\n');
+    written.push(rel('_run.json'));
+    for (const a of collection.artifacts) {
+      if (!a.artifact.name) continue;
+      writeFileDurable(join(tmp, a.artifact.name, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
+      for (const f of a.files) writeFileDurable(join(tmp, a.artifact.name, 'files', f.path), f.text);
+      written.push(rel(a.artifact.name));
+    }
     try {
-      writeFileDurable(join(tmp, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
-      for (const f of a.files) writeFileDurable(join(tmp, 'files', f.path), f.text);
-      renameSync(tmp, target);
+      mkdirSync(target, { mode: 0o700 });
     } catch (e) {
-      rmSync(tmp, { recursive: true, force: true });
+      if (e.code === 'EEXIST') fail('already-collected', rel());
       throw e;
     }
-    written.push(rel);
+    claimed = true;
+    // rename(2) replaces an empty directory: here, only the claim made above.
+    renameSync(tmp, target);
+    fsyncDir(runDir);
+  } catch (e) {
+    rmSync(tmp, { recursive: true, force: true });
+    if (claimed && existsSync(target) && readdirSync(target).length === 0) rmSync(target, { recursive: true, force: true });
+    throw e;
   }
   return written;
 }

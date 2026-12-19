@@ -206,7 +206,7 @@ test('a trusted run with a bound manifest is verified', async () => {
   const api = fakeApi({ artifacts: [{ bytes }] });
   const c = await collectRun(transportFor(api), request(expectFor(manifest)));
   assert.equal(c.schema, SCHEMA);
-  assert.deepEqual(c.trust, { trusted: true, event: 'push', headRepository: REPO, reasons: [] });
+  assert.deepEqual(c.trust, { trusted: true, event: 'push', headRepository: REPO, pullRequestCode: false, reasons: [] });
   assert.equal(c.run.workflowPath, WORKFLOW, 'ref suffix dropped');
   const [a] = c.artifacts;
   assert.equal(a.outcome, 'verified');
@@ -239,10 +239,16 @@ test('the persisted files are redacted and carry no secret', async () => {
   const c = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request(expectFor(manifest)));
   const out = tmp();
   try {
-    assert.deepEqual(writeCollection(out, c), [join(RUN_ID, '1', NAME)]);
+    assert.deepEqual(writeCollection(out, c), [join(RUN_ID, '1', '_run.json'), join(RUN_ID, '1', NAME)]);
     const base = join(out, RUN_ID, '1', NAME);
-    const files = allFiles(out).map((f) => f.slice(base.length + 1)).sort();
-    assert.deepEqual(files, ['files/events.jsonl', 'files/logs/run.txt', 'files/manifest.json', 'files/report.json', 'record.json']);
+    const files = allFiles(join(out, RUN_ID)).map((f) => f.slice(join(out, RUN_ID, '1').length + 1)).sort();
+    assert.deepEqual(files, ['_run.json', ...['files/events.jsonl', 'files/logs/run.txt', 'files/manifest.json', 'files/report.json', 'record.json'].map((f) => join(NAME, f))]);
+    // Each stored file carries the digest of what was written, not of the original.
+    for (const m of c.artifacts[0].members.filter((x) => x.stored)) {
+      assert.equal(sha256(readFileSync(join(base, 'files', m.path))), m.storedSha256, m.path);
+      if (m.path !== 'manifest.json') assert.notEqual(m.storedSha256, m.sha256, `${m.path} was redacted`);
+    }
+    assert.ok(c.artifacts[0].members.filter((x) => !x.stored).every((x) => !('storedSha256' in x)));
     for (const f of allFiles(out)) {
       const text = readFileSync(f, 'utf8');
       for (const s of [GH_TOKEN, AWS_KEY, 'k'.repeat(24), API_TOKEN, 'sig=SIGNED']) assert.ok(!text.includes(s), `${f} holds a secret`);
@@ -421,8 +427,13 @@ test('CI24-5: fork and pull_request_target runs are never verified', async () =>
     assert.equal(c.trust.trusted, false);
     assert.deepEqual(c.trust.reasons, reasons);
     assert.equal(c.artifacts[0].outcome, 'untrusted');
+    assert.equal(c.trust.pullRequestCode, true);
   }
   assert.equal(trustOf({ repository: REPO, headRepository: REPO, event: 'push' }).trusted, true);
+  // Same-repository pull requests are trusted events, but pull-request code ran:
+  // consumers must know that `expect` cannot come from such a run itself.
+  for (const event of ['pull_request', 'merge_group']) assert.deepEqual(trustOf({ repository: REPO, headRepository: REPO, event }), { trusted: true, event, headRepository: REPO, pullRequestCode: true, reasons: [] });
+  for (const event of ['push', 'workflow_dispatch', 'schedule']) assert.equal(trustOf({ repository: REPO, headRepository: REPO, event }).pullRequestCode, false);
 });
 
 test('the redirect is followed only to https storage hosts', async () => {
@@ -493,6 +504,14 @@ test('CI24-6: traversal, symlinks, executables and bombs in the zip are refused'
 });
 
 // ---------------------------------------------------------------- CI24 8: secrets
+
+test('an empty text member is stored, with its digest', async () => {
+  const bytes = zip([{ path: 'empty.txt', data: Buffer.alloc(0) }]);
+  const c = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request());
+  const empty = sha256(Buffer.alloc(0));
+  assert.deepEqual(c.artifacts[0].members, [{ path: 'empty.txt', size: 0, sha256: empty, stored: true, storedSha256: empty }]);
+  assert.deepEqual(c.artifacts[0].files, [{ path: 'empty.txt', text: '' }]);
+});
 
 test('CI24-8: members that cannot be redacted safely are not stored', async () => {
   assert.equal(storable('a.png', Buffer.from([0x89, 0x50])), null);
@@ -579,19 +598,44 @@ test('requests are checked before any call', () => {
 
 // ---------------------------------------------------------------- persistence
 
-test('a collected artifact is never overwritten, and a failed write leaves nothing', async () => {
+test('a run attempt is written whole or not at all, and never overwritten', async () => {
   const { bytes } = artifactZip({ members: MEMBERS });
-  const c = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request());
+  const c = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }, { bytes, name: 'second' }] })), request());
+  const out = tmp();
+  const snapshot = () => allFiles(out).map((f) => [f, readFileSync(f, 'utf8')]);
+  try {
+    writeCollection(out, c);
+    const before = snapshot();
+    assert.throws(() => writeCollection(out, c), { code: 'already-collected' });
+    assert.deepEqual(snapshot(), before);
+    // A failure in the second artifact leaves neither artifact of that attempt.
+    const broken = { ...c, run: { ...c.run, attempt: 2 }, artifacts: [c.artifacts[0], { ...c.artifacts[1], files: [{ path: 'a', text: 'x' }, { path: 'a/b', text: 'y' }] }] };
+    assert.throws(() => writeCollection(out, broken));
+    assert.deepEqual(readdirSync(join(out, RUN_ID)).sort(), ['1'], 'no attempt 2 and no temporary directory');
+    // A collector that has only claimed the attempt (an empty directory) is not replaced.
+    const raced = { ...c, run: { ...c.run, attempt: 3 } };
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(join(out, RUN_ID, '3'));
+    assert.throws(() => writeCollection(out, raced), { code: 'already-collected' });
+    assert.deepEqual(readdirSync(join(out, RUN_ID, '3')), []);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('refusals without a usable name are kept in the run record', async () => {
+  const { bytes } = artifactZip({ members: MEMBERS });
+  const api = fakeApi({ artifacts: [{ bytes }, { bytes, name: '../bad' }] });
+  const c = await collectRun(transportFor(api), request());
   const out = tmp();
   try {
     writeCollection(out, c);
-    const before = allFiles(out).map((f) => [f, readFileSync(f, 'utf8')]);
-    assert.throws(() => writeCollection(out, c), { code: 'already-collected' });
-    assert.deepEqual(allFiles(out).map((f) => [f, readFileSync(f, 'utf8')]), before);
-    // A file path that cannot be created fails the whole artifact.
-    const broken = { ...c, run: { ...c.run, attempt: 2 }, artifacts: [{ ...c.artifacts[0], files: [{ path: 'a', text: 'x' }, { path: 'a/b', text: 'y' }] }] };
-    assert.throws(() => writeCollection(out, broken));
-    assert.deepEqual(readdirSync(join(out, RUN_ID, '2')), [], 'no temporary directory left');
+    const run = JSON.parse(readFileSync(join(out, RUN_ID, '1', '_run.json'), 'utf8'));
+    assert.deepEqual(run.artifacts, [
+      { name: NAME, outcome: 'unbound', problems: ['no-trusted-manifest'] },
+      { name: null, outcome: 'refused', problems: ['metadata-mismatch'] },
+    ]);
+    assert.deepEqual(run.trust, c.trust);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

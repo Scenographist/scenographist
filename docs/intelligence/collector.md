@@ -34,6 +34,28 @@ Nothing inside a downloaded zip is a source of truth, including its own
 | Members | the manifest, byte for byte, in memory | `refused`, `missing-member` / `member-mismatch` / `extra-member` |
 | Provenance | head repository equals the repository; event is `push`, `pull_request`, `merge_group`, `workflow_dispatch` or `schedule` | `untrusted`, `fork` / `untrusted-event` |
 
+### Where `expect` comes from
+
+`verified` means the artifact matches the manifest digest the caller supplied,
+so it means only as much as that digest's source.
+
+In a `pull_request` or `merge_group` run, the code that builds the manifest and
+publishes its digest (#588) is the pull request's own code. If the caller reads
+`expect` from that same run (a job output, step summary, check run or
+artifact), the pull-request author controls both the manifest and its digest.
+`verified` then means only "internally consistent".
+
+`expect` must therefore come from a channel the run's own code cannot write:
+- the caller's own record of an earlier verified run;
+- a job defined by the workflow file at a protected base commit and kept apart
+  from the pull request's code (#582);
+- or the person running the collector.
+
+The run record says which runs need this care. `trust.pullRequestCode` is
+`true` for every event except `push`, `workflow_dispatch` and `schedule`, and
+for any fork. Consumers should keep `trust.event` and `trust.pullRequestCode`
+with every record they ingest (#599).
+
 ## Outcomes
 
 Each artifact gets exactly one outcome. Only `verified` may count as a pass.
@@ -84,11 +106,19 @@ The token needs only `actions: read`.
 
 ## What is persisted
 
-`writeCollection(outDir, collection)` writes
-`<outDir>/<run>/<attempt>/<artifact>/`:
-- `record.json`: run, trust, artifact, outcome, problems, and every member's
-  path, size and SHA-256, with `stored` and, when refused, the #587 code;
-- `files/<member>`, redacted:
+`writeCollection(outDir, collection)` writes one run attempt,
+`<outDir>/<run>/<attempt>/`, whole or not at all:
+- `_run.json`: run, trust, and every artifact's name, outcome and problems.
+  This includes refusals with no usable name (`name: null`), which have no
+  directory of their own. The leading `_` cannot clash with an artifact name.
+- `<artifact>/record.json`: run, trust, artifact, outcome, problems, and for
+  every member:
+  - path, size and SHA-256 of the original bytes;
+  - `stored`;
+  - when stored, `storedSha256`, the SHA-256 of the redacted file actually
+    written, so ingestion (#599, #602) can check each file it receives;
+  - when refused, the #587 code;
+- `<artifact>/files/<member>`, redacted:
   - `.jsonl` through `prepareJsonl`;
   - `.json` through `redactValue` and `assertNoSecrets`;
   - `.txt` and `.log` through `redactString` and `assertNoSecrets`.
@@ -100,10 +130,17 @@ not stored either.
 Hashes are of the original bytes, so they still match the manifest. The
 stored files are the redacted text, so they do not.
 
-Each artifact directory is built under a temporary name and renamed into
-place. Files are `0600`, directories `0700`, and every file is fsynced. An
-existing artifact directory is never overwritten (`already-collected`). If a
-write fails, the temporary directory is removed.
+The whole attempt is built under a temporary name next to it:
+1. The attempt directory is claimed with an exclusive `mkdir`. Two collectors
+   of the same attempt cannot both succeed; the second gets
+   `already-collected`.
+2. The build is renamed over that empty claim.
+3. The parent directory is fsynced.
+
+`rename(2)` replaces only an empty directory, and here that is the claim made
+in step 1. Files are `0600`, directories `0700`, and every file is fsynced. If
+any write fails, the temporary directory and the claim are removed, and
+nothing of that attempt remains.
 
 ## Tests
 
@@ -131,12 +168,19 @@ Of the CI24 tests (#597, [list](https://github.com/Scenographist/scenographist/i
 Cases 9 and 10 (idempotent re-collection, re-run attempts) belong to #596.
 `already-collected` is the guard they will build on.
 
-**Mutation check, run locally on 19 December 2026.** Each of 46 guards was
-removed in turn, and each removal turned at least one test red. The guards
-include the token header, the redirect modes, the host, scheme, port and user
-checks, the size cap, the digest, manifest, identity, member, provenance and
-duplicate checks, redaction, the file mode, overwrite protection, cleanup and
-paging.
+**Mutation check, run locally on 19 December 2026.** 51 guards were removed
+in turn, and 50 of them turned at least one test red. The guards include:
+- the token header, the redirect modes, and the host, scheme, port and user
+  checks;
+- the size cap and the digest checks;
+- the manifest, identity, member, provenance and duplicate checks;
+- redaction, `storedSha256` and `pullRequestCode`;
+- the file mode, the exclusive claim, temporary-directory cleanup and paging.
+
+The survivor is removing the claim directory when the rename fails after a
+successful claim. That needs a file-system fault to reach. Without it, a failed
+rename would leave an empty claim, and the attempt would read as
+`already-collected`, which fails closed.
 
 ## Limitations and unknowns
 
