@@ -22,7 +22,7 @@
     "routes": [],
     "authorityResource": "ingestion-endpoint",
     "owningIssue": 599,
-    "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is proposed by #599 and does not exist yet."
+    "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is intelligence-worker/src/index.ts (#599); it is tested locally and never deployed from the repository."
   },
   "databases": [
     {

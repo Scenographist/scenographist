@@ -388,7 +388,10 @@ test('the example file matches the plan exactly and holds only placeholders', ()
   assert.equal(pairs.find((p) => p.key === 'account_id').value, 'REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID');
   assert.equal(pairs.find((p) => p.key === 'database_id').value, 'REPLACE_WITH_INTEL_D1_DATABASE_ID');
   assert.equal(pairs.find((p) => p.key === 'workers_dev').value, false);
-  assert.ok(!existsSync(join(root, plan.worker.main)), 'the example points at an entry file that does not exist yet (#599), so it cannot build');
+  // The entry file exists since #599. The example still cannot deploy: every id above is a placeholder and there is no route.
+  assert.ok(existsSync(join(root, plan.worker.main)), 'the example points at the #599 entry file');
+  assert.deepEqual(pairs.find((p) => p.key === 'routes').value, []);
+  assert.equal(pairs.find((p) => p.key === 'preview_urls').value, false);
   assert.ok(expectedExamplePairs(plan).includes('[queues.consumers] dead_letter_queue="sceno-intel-processing-dlq", max_batch_size=10, max_batch_timeout=5, max_retries=3, queue="sceno-intel-processing"'));
   assert.ok(expectedExamplePairs(plan).includes('[queues.producers] binding="INTEL_DLQ_METRICS", queue="sceno-intel-processing-dlq"'));
   assert.ok(expectedExamplePairs(plan).includes(`[send_email] destination_address=${JSON.stringify(OWNER_ALERT_PLACEHOLDER)}, name="INTEL_OWNER_ALERT"`));
@@ -416,7 +419,9 @@ test('nothing deploys or reads the example: wrangler does not find it by name an
   ];
   for (const file of files) {
     const text = readText(file);
-    assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence|intelligence-worker/, file);
+    assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence/, file);
+    // #599's local tests and type check may name intelligence-worker; no line that names it may run wrangler or pass a --config.
+    for (const line of text.split('\n')) if (/intelligence-worker/.test(line)) assert.doesNotMatch(line, /\bwrangler\b|--config/, `${file}: ${line.trim()}`);
   }
 });
 

@@ -1,0 +1,188 @@
+# Ingestion API (SCENO-INT-19, #599)
+
+The authenticated entry point of the intelligence stack: `POST /v1/batches/<kind>`.
+It accepts signed batches from the collector and the reviewer only, verifies
+them, keeps the bytes in quarantine and records each batch once.
+
+- Code: `intelligence-worker/src/` (`index.ts` Worker entry, `ingest.ts` the
+  handler, `verify.ts` the WebCrypto signature check, `stores.ts` D1 and R2).
+- Tables: `intelligence-worker/migrations/0001_ingestion.sql` (INTEL_DB) and
+  `intelligence-worker/keys-schema.sql` (INTEL_KEYS, created by the owner).
+- Tests: `npm run test:intelligence-worker` (local emulation) and
+  `tsc -p tsconfig.intelligence-worker.json` (part of `npm run check`).
+- Plan and bindings: `docs/intelligence/resource-plan.json` (#598). Signing and
+  reasons: `docs/intelligence/authority.md` (#582). Records: `schemas.md` (#583).
+  Parsing and redaction: `bounded-input.md` (#587).
+
+Nothing here is deployed or provisioned. The example Wrangler file cannot
+deploy (placeholder ids, no route), and no workflow or script runs Wrangler on
+this Worker.
+
+## Contract
+
+Versioned as `sceno.intelligence.ingestion/v1`. Every response body is JSON
+with `contract` set to that value, and `cache-control: no-store`.
+
+**Request.** `POST /v1/batches/<kind>`, one of the eight kinds of #583. The body
+is JSONL (#587 rules: UTF-8, no BOM, LF line ends, no blank line, one JSON
+object per line) of records of that kind, at most 1 MiB (`maxBodyBytes`). A
+`kill-switch` batch holds exactly one record. The five `x-sceno-*` headers sign
+the request as `authority.md` describes. The signed path is the URL path plus
+any query string, so a request with a query string is refused as
+`unknown-path`.
+
+**Accepted** (`202`, or `200` with `duplicate: true` for a body seen before):
+
+```json
+{ "contract": "sceno.intelligence.ingestion/v1", "batchId": "<sha256 of the body>", "kind": "test-events", "state": "validated", "records": 1, "duplicate": false }
+```
+
+**Refused**: `{ "contract": "…", "error": "<code>" }`, with extra fields only
+where the table says so.
+
+| Status | `error` | When | Client should |
+|---|---|---|---|
+| 400 | `malformed-request` | A signing header is missing or not in its format. | Fix the client. |
+| 401 | `unauthorized` | Unknown, revoked or non-writer key, expired or future timestamp, body digest mismatch, bad signature. One body for all of them; the log keeps the reason (#582 threat model). | Re-sign once if the clock was off; otherwise stop. |
+| 403 | `wrong-scope` | The signature is valid, but the identity may not post this kind. | Stop. |
+| 404 | `unknown-path` | Not `/v1/batches/<known kind>`, or a query string. | Fix the client. |
+| 405 | `method-not-allowed` | Not `POST`. | Fix the client. |
+| 409 | `replayed-nonce` | This key already used this nonce. | Re-sign with a new nonce. If the earlier attempt may have succeeded, the retry answers `duplicate`. |
+| 413 | `body-too-large` | Over 1 MiB, by `Content-Length` or while reading. The rest of the body is not read. | Split the batch. |
+| 422 | `invalid-batch` | The body is not strict JSONL, is empty, holds secret residue, or a record fails its schema. Extra: `batchId`, `kind`, `state: "rejected"`, `problems`. | Fix the producer. Re-posting the same body answers the same. |
+| 500 | `invalid-configuration` | The key registry or the matrix config is invalid. | Wait for the owner. |
+| 503 | `nonce-store-unavailable` | The nonce claim failed. | Retry with a new nonce. |
+| 503 | `kill-switch-engaged` | The kill switch is engaged (or its row is missing) and the kind is not `kill-switch`. | Wait for the owner to release it. |
+| 503 | `store-unavailable` | The key registry, D1 or R2 could not be read or written. | Retry with a new nonce. |
+
+`problems` is a list of at most 50 `{ line, code, path }`. `line` counts from 1
+(0 for the whole batch), `code` is a closed code (#587 bounded input,
+`secret-residue`, `empty-batch`, `one-record-only` or a #583 record error), and
+`path` is a JSON pointer from the schema. No input text is echoed. A
+`secret-residue` problem has an empty path, because the path would be built
+from the record's own keys.
+
+## Order of work
+
+1. Read the body under `maxBodyBytes` and stop at the first byte over.
+2. Load the key registry from `INTEL_KEYS`, at most 60 s old.
+3. Verify the request (`verify.ts`): the same checks, order and reasons as
+   `verifyIngestionRequest` of #582. The nonce is claimed last, so a refused
+   request never uses one.
+4. Read the kill switch. Engaged refuses every kind except `kill-switch`.
+5. If a batch row with the same body hash and kind exists, answer it again
+   (`duplicate: true`) and write nothing.
+6. Put the bytes into `INTEL_QUARANTINE` at `batches/<kind>/<batchId>.jsonl`,
+   as `application/octet-stream`, with metadata `kind`, `keyId`, `identity`,
+   `receivedAt` and `contract`.
+7. Parse strictly, check every record for secret residue (#587) and validate
+   it (#583).
+8. Insert the batch row, `validated` or `rejected`, once.
+9. A validated `kill-switch` batch sets the switch engaged and alerts the owner.
+
+The API never releases the kill switch, never deletes anything, never moves a
+batch out of quarantine and never queues it. Those are #600 (metadata and
+outbox), #601 (queue) and #602 (objects and retention).
+
+## Storage
+
+| Where | What | Written by |
+|---|---|---|
+| `INTEL_DB.ingestion_nonces` | `(key_id, nonce)` primary key, `expires_at` = timestamp + 330 s. | The claim, as one `INSERT … ON CONFLICT DO NOTHING`. One changed row means `claimed`; none means `seen`. |
+| `INTEL_DB.kill_switch` | One row, `id = 1`. It starts engaged; a missing row counts as engaged. | The API sets `engaged = 1` only. The owner releases. |
+| `INTEL_DB.ingestion_batches` | `(batch_id, kind)` primary key: `state`, `record_count`, `problems`, `key_id`, `identity`, `nonce`, `received_at`, `quarantine_key`. | Insert once; a conflict reads the first row back. |
+| `INTEL_QUARANTINE` | The body bytes, content-addressed. | Put once (`head` first). |
+| `INTEL_KEYS.ingestion_public_keys` | `key_id`, `identity`, `algorithm`, `public_key`, `status`. | The owner only, in the D1 console. |
+
+**INTEL_KEYS is read-only.** A D1 binding cannot be made read-only (#598). The
+Worker reaches the binding only through `readOnlyD1`, which refuses anything
+other than one statement starting with `SELECT`, with no `;` and no comment.
+The tests also check that:
+- every use of `INTEL_KEYS` in `src/` is wrapped in `readOnlyD1`;
+- only the registry `SELECT` reaches the emulated key database;
+- no source names `INTEL_OBJECTS`, `INTEL_QUEUE` or `INTEL_DLQ_METRICS`.
+
+**Idempotency.** The batch id is the SHA-256 of the body. Posting the same body
+again, with a new nonce, answers the first row with `duplicate: true` and writes
+nothing new. For a validated `kill-switch` batch, a repeat engages the switch
+again without alerting a second time, so a retry after a failed engage can't be
+answered as done while the switch is still released.
+
+## Owner alert
+
+The alert carries codes and counts only. It is sent through
+`INTEL_OWNER_ALERT` (`send_email`, with the recipient fixed by the binding),
+from `INTEL_ALERT_FROM` to `INTEL_ALERT_TO`. Those two addresses are
+configuration set at provisioning and are not in the repository or the plan
+yet. Until the binding and both addresses exist, the alert is logged as
+`owner-alert-not-configured` and skipped, never faked. **For #598:** the plan
+should name the two variables.
+
+## Failure handling
+
+- Every store error answers 503 and leaves no batch row without its bytes. The
+  quarantine put comes first, then the row.
+- A crash between the put and the row leaves one quarantine object with no row.
+  The next post of the same body writes the row. Without a repost, the object
+  stays until #602's retention report finds it.
+- A crash after the nonce claim uses up that nonce only. The client re-signs.
+- An invalid registry gives `invalid-configuration` on every request until the
+  owner fixes it. A registry load failure is not cached.
+
+## Rollback
+
+The PR adds only new files, plus four edits: the `ci.yml` step, the
+`package.json` scripts, the narrowed resource-plan guards and the plan wording.
+Reverting the PR removes all of it. Nothing is deployed, so nothing needs to
+be undone in an account. If the Worker is ever deployed, roll back with
+Wrangler on the deployed version only. The migration creates tables only and
+seeds the switch as engaged, so it is safe to leave in place.
+
+## Tests and evidence
+
+`npm run test:intelligence-worker` (20 tests, Node 22, no network):
+- **`verify.test.ts`**
+  - All 33 cases of `fixtures/int-02/ingestion.json` give the same decision
+    from the WebCrypto port as from `verifyIngestionRequest` of #582, and the
+    fixture's expected answer.
+  - The nonce is claimed once and last.
+  - A claim answer other than `claimed` or `seen` fails closed.
+  - Malformed registries are refused.
+  - base64url decoding is strict.
+- **`ingest.test.ts`**, on D1 emulated with `node:sqlite` running the real
+  migration SQL, and R2 emulated in memory:
+  - acceptance;
+  - idempotent repeats;
+  - replay, and two concurrent copies (one accepted, one 409);
+  - the generic 401;
+  - scope, method, path and size refusals, including a streamed body cut off at
+    the limit;
+  - rejected batches with codes only;
+  - secret residue not echoed;
+  - the kill switch (starts engaged; reviewer engage accepted while engaged;
+    malformed engage requests refused);
+  - key revocation honoured within 60 s;
+  - D1, R2 and key-store outages;
+  - the read-only guard and the static binding checks;
+  - the Worker entry.
+
+Mutation checks run during development:
+- A `DELETE` through `env.INTEL_KEYS` outside `readOnlyD1` fails the static
+  test.
+- Changing the nonce insert to `DO UPDATE` fails the replay test.
+
+## Limitations
+
+- **Bundling.** `schemas.mjs`, `authority.mjs` and `redact.mjs` read files with
+  `node:fs`. The Worker imports `schemas.mjs`, `bounded-input.mjs` and
+  `redact.mjs`, and the tests run them under Node. A Worker bundle will need
+  those reads replaced by JSON imports first. No build is authorized now, so
+  this is left for the deploy step, with the owner.
+- **Emulation, not workerd.** D1 is `node:sqlite` (the same SQLite engine), and
+  R2 is a map. Real D1 latency, size limits and transaction behaviour are not
+  exercised.
+- **Access.** Cloudflare Access is the outer layer (#598) and is not checked
+  here. The signed request is checked on every call either way.
+- **Clock.** The Worker's clock is trusted for the replay window.
+- **No `nonce` cleanup.** Expired nonce rows are deleted by the daily cron
+  (#600/#601), not here.
