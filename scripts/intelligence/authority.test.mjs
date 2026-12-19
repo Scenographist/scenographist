@@ -393,7 +393,28 @@ function buildCase(c, pairs, now) {
   return request;
 }
 
-const nonceStore = (mode) => (mode === 'throws' ? () => { throw new Error('store down'); } : () => mode === 'seen');
+// A case's nonceSeen (unseen, seen or throws) maps to a claimNonce that answers 'claimed', 'seen' or throws;
+// with async, the same answers as a resolved or rejected promise, as a D1-backed store gives them.
+function nonceStore(mode, async = false) {
+  if (mode === 'throws') return async ? () => Promise.reject(new Error('store down')) : () => { throw new Error('store down'); };
+  const answer = mode === 'seen' ? 'seen' : 'claimed';
+  return async ? () => Promise.resolve(answer) : () => answer;
+}
+
+/** An in-memory claim store: atomic in one thread, like a unique key. `async` answers with promises. */
+function claimStore({ async = false } = {}) {
+  const claims = new Map();
+  const calls = [];
+  const claimNonce = (keyId, nonce, expiresAt) => {
+    calls.push([keyId, nonce, expiresAt]);
+    const k = `${keyId}\n${nonce}`;
+    const answer = claims.has(k) ? 'seen' : (claims.set(k, expiresAt), 'claimed');
+    return async ? Promise.resolve(answer) : answer;
+  };
+  return { claimNonce, claims, calls };
+}
+
+const accepts = { claimNonce: () => 'claimed' };
 
 test('ingestion fixtures are well formed', () => {
   const ids = ingestion.cases.map((c) => c.id);
@@ -410,68 +431,128 @@ test('ingestion fixtures are well formed', () => {
   assert.ok(ingestion.cases.some((c) => c.send?.path && c.sign.path !== c.send.path && c.expected.reason === 'bad-signature'), 'signature over a different path');
 });
 
-test('ingestion fixtures: every case gives its expected decision', () => {
+test('ingestion fixtures: every case gives its expected decision', async () => {
   const base = keyring();
   const now = ingestion.now;
-  for (const c of ingestion.cases) {
+  for (const async of [false, true]) for (const c of ingestion.cases) {
     const { pairs, publicKeys } = c.registryPatch ? keyring(c.registryPatch) : base;
     const request = buildCase(c, pairs, now);
     const calls = [];
-    const store = nonceStore(c.nonceSeen ?? 'unseen');
-    const d = verifyIngestionRequest({ request, now, nonceSeen: (k, n) => (calls.push([k, n]), store(k, n)), publicKeys });
+    const store = nonceStore(c.nonceSeen ?? 'unseen', async);
+    const d = await verifyIngestionRequest({ request, now, claimNonce: (k, n, e) => (calls.push([k, n, e]), store(k, n, e)), publicKeys });
     const picked = Object.fromEntries(Object.keys(c.expected).map((k) => [k, d[k]]));
-    assert.deepEqual(picked, c.expected, `${c.id} (${c.threats.join(', ')}): ${c.description}`);
+    assert.deepEqual(picked, c.expected, `${c.id} (${c.threats.join(', ')}, async=${async}): ${c.description}`);
     if (d.allow) {
       assert.equal(d.keyId, request.headers['x-sceno-key-id']);
-      assert.equal(d.nonceExpiresAt, now + matrix.ingestion.replay.nonceRetentionSeconds);
+      const { windowSeconds, maxFutureSkewSeconds, nonceRetentionSeconds } = matrix.ingestion.replay;
+      assert.equal(d.nonceExpiresAt, Number(request.headers['x-sceno-timestamp']) + windowSeconds + maxFutureSkewSeconds);
+      // Kept from its timestamp for window + skew, within the retention the lint requires; a replay after it is expired.
+      assert.ok(d.nonceExpiresAt - Number(request.headers['x-sceno-timestamp']) <= nonceRetentionSeconds, `${c.id}: within the retention`);
+      assert.deepEqual(calls, [[d.keyId, request.headers['x-sceno-nonce'], d.nonceExpiresAt]]);
     } else {
       assert.deepEqual(Object.keys(d).sort(), ['allow', 'reason', 'status'], `${c.id}: a deny says no more than its reason`);
     }
-    // The nonce store is only consulted for a request that is otherwise valid.
-    assert.equal(calls.length > 0, ['accepted', 'replayed-nonce', 'nonce-store-unavailable'].includes(c.expected.reason), `${c.id}: nonce store consulted`);
+    // The nonce is claimed once, and only for a request that is otherwise valid.
+    assert.equal(calls.length, ['accepted', 'replayed-nonce', 'nonce-store-unavailable'].includes(c.expected.reason) ? 1 : 0, `${c.id}: nonce claimed`);
   }
 });
 
-test('ingestion: the same request verifies the same way on a second run with new keys', () => {
+test('ingestion: the same request verifies the same way on a second run with new keys', async () => {
   for (let i = 0; i < 2; i++) {
     const { pairs, publicKeys } = keyring();
     const c = ingestion.cases.find((x) => x.id === 'N-01');
-    assert.equal(verifyIngestionRequest({ request: buildCase(c, pairs, ingestion.now), now: ingestion.now, nonceSeen: () => false, publicKeys }).reason, 'accepted');
+    assert.equal((await verifyIngestionRequest({ request: buildCase(c, pairs, ingestion.now), now: ingestion.now, ...accepts, publicKeys })).reason, 'accepted');
   }
 });
 
-test('ingestion: invalid configuration is refused with 500', () => {
+test('ingestion: invalid configuration is refused with 500', async () => {
   const { pairs, publicKeys } = keyring();
   const request = buildCase(ingestion.cases.find((x) => x.id === 'N-01'), pairs, ingestion.now);
-  const base = { request, now: ingestion.now, nonceSeen: () => false, publicKeys };
+  const base = { request, now: ingestion.now, ...accepts, publicKeys };
   const cfg = { allow: false, reason: 'invalid-configuration', status: 500 };
-  assert.deepEqual(verifyIngestionRequest(), cfg);
-  assert.deepEqual(verifyIngestionRequest({ ...base, now: 1.5 }), cfg);
-  assert.deepEqual(verifyIngestionRequest({ ...base, now: -1 }), cfg);
-  assert.deepEqual(verifyIngestionRequest({ ...base, nonceSeen: undefined }), cfg);
-  assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: undefined }), cfg);
-  assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: [...publicKeys, publicKeys[0]] }), cfg, 'duplicate key id');
-  assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k) => ({ ...k, privateKey: 'x' })) }), cfg, 'unknown field');
+  assert.deepEqual(await verifyIngestionRequest(), cfg);
+  assert.deepEqual(await verifyIngestionRequest({ ...base, now: 1.5 }), cfg);
+  assert.deepEqual(await verifyIngestionRequest({ ...base, now: -1 }), cfg);
+  assert.deepEqual(await verifyIngestionRequest({ ...base, claimNonce: undefined }), cfg);
+  assert.deepEqual(await verifyIngestionRequest({ ...base, publicKeys: undefined }), cfg);
+  assert.deepEqual(await verifyIngestionRequest({ ...base, publicKeys: [...publicKeys, publicKeys[0]] }), cfg, 'duplicate key id');
+  assert.deepEqual(await verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k) => ({ ...k, privateKey: 'x' })) }), cfg, 'unknown field');
   for (const [i, j] of [[0, 1], [0, 2], [2, 3]]) {
     // The same public key under two key ids: same identity (active and revoked), or two identities.
-    assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k, n) => (n === j ? { ...k, publicKey: publicKeys[i].publicKey } : k)) }), cfg, `public key of ${publicKeys[i].keyId} reused by ${publicKeys[j].keyId}`);
+    assert.deepEqual(await verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k, n) => (n === j ? { ...k, publicKey: publicKeys[i].publicKey } : k)) }), cfg, `public key of ${publicKeys[i].keyId} reused by ${publicKeys[j].keyId}`);
   }
   const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const alias = (k) => k.slice(0, -1) + B64[B64.indexOf(k.at(-1)) ^ 1]; // same 32 bytes, unused low bit set
-  assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k, i) => (i ? k : { ...k, publicKey: alias(k.publicKey) })) }), cfg, 'non-canonical key encoding');
-  assert.deepEqual(verifyIngestionRequest({ ...base, matrix: { ...clone(matrix), defaultDecision: 'allow' } }), cfg);
-  assert.deepEqual(verifyIngestionRequest({ ...base, nonceSeen: () => 'no' }), { allow: false, reason: 'nonce-store-unavailable', status: 503 });
-  assert.equal(verifyIngestionRequest(base).reason, 'accepted');
+  assert.deepEqual(await verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k, i) => (i ? k : { ...k, publicKey: alias(k.publicKey) })) }), cfg, 'non-canonical key encoding');
+  assert.deepEqual(await verifyIngestionRequest({ ...base, matrix: { ...clone(matrix), defaultDecision: 'allow' } }), cfg);
+  assert.equal((await verifyIngestionRequest(base)).reason, 'accepted');
 });
 
-test('ingestion: malformed requests are refused with 400', () => {
+test('ingestion: malformed requests are refused with 400', async () => {
   const { pairs, publicKeys } = keyring();
   const good = buildCase(ingestion.cases.find((x) => x.id === 'N-01'), pairs, ingestion.now);
   const bad = [null, [], { ...good, headers: null }, { ...good, body: 7 }, { ...good, body: undefined }, { ...good, method: 1 },
     { ...good, headers: { ...good.headers, 'x-sceno-timestamp': '1e9' } }, { ...good, headers: { ...good.headers, 'x-sceno-timestamp': '-1' } },
     { ...good, headers: { ...good.headers, 'x-sceno-key-id': 'Collector-K1' } }, { ...good, headers: { ...good.headers, 'x-sceno-content-sha256': 'A'.repeat(64) } },
     { ...good, headers: { ...good.headers, 'x-sceno-signature': good.headers['x-sceno-signature'] + '=' } }, { ...good, headers: { ...good.headers, 'x-sceno-nonce': 7 } }];
-  for (const request of bad) assert.equal(verifyIngestionRequest({ request, now: ingestion.now, nonceSeen: () => false, publicKeys }).reason, 'malformed-request', JSON.stringify(request)?.slice(0, 80));
+  for (const request of bad) assert.equal((await verifyIngestionRequest({ request, now: ingestion.now, ...accepts, publicKeys })).reason, 'malformed-request', JSON.stringify(request)?.slice(0, 80));
+});
+
+test('ingestion: claimNonce is atomic check-and-record, awaited, and called last', async () => {
+  const { pairs, publicKeys } = keyring();
+  const now = ingestion.now;
+  const n01 = ingestion.cases.find((x) => x.id === 'N-01');
+  const { windowSeconds, maxFutureSkewSeconds } = matrix.ingestion.replay;
+  for (const async of [false, true]) {
+    // Two copies of one signed request against one store: the first is accepted, the second replayed, also when checked together.
+    const store = claimStore({ async });
+    const request = buildCase(n01, pairs, now);
+    const [first, second] = await Promise.all([verifyIngestionRequest({ request, now, claimNonce: store.claimNonce, publicKeys }), verifyIngestionRequest({ request: clone(request), now, claimNonce: store.claimNonce, publicKeys })]);
+    assert.equal(first.reason, 'accepted', `async=${async}`);
+    assert.deepEqual(second, { allow: false, reason: 'replayed-nonce', status: 409 }, `async=${async}`);
+    const expiresAt = now + n01.sign.timestampOffset + windowSeconds + maxFutureSkewSeconds;
+    assert.equal(first.nonceExpiresAt, expiresAt);
+    assert.deepEqual(store.calls, [['collector-k1', n01.sign.nonce, expiresAt], ['collector-k1', n01.sign.nonce, expiresAt]]);
+
+    // A rejected request (bad signature) does not consume the nonce: the genuine request after it is accepted.
+    const fresh = claimStore({ async });
+    const forged = buildCase({ ...n01, send: { tamperSignature: true } }, pairs, now);
+    assert.equal((await verifyIngestionRequest({ request: forged, now, claimNonce: fresh.claimNonce, publicKeys })).reason, 'bad-signature');
+    assert.equal(fresh.calls.length, 0);
+    assert.equal((await verifyIngestionRequest({ request: buildCase(n01, pairs, now), now, claimNonce: fresh.claimNonce, publicKeys })).reason, 'accepted');
+  }
+
+  // expiresAt follows the request's timestamp, inside the retention the lint requires.
+  const old = claimStore();
+  const late = buildCase({ ...n01, sign: { ...n01.sign, timestampOffset: -windowSeconds } }, pairs, now);
+  assert.equal((await verifyIngestionRequest({ request: late, now, claimNonce: old.claimNonce, publicKeys })).nonceExpiresAt, now + maxFutureSkewSeconds);
+  assert.deepEqual(old.calls[0][2], now + maxFutureSkewSeconds);
+  // After expiresAt the same request is expired, so forgetting the nonce then is safe.
+  assert.equal((await verifyIngestionRequest({ request: late, now: now + maxFutureSkewSeconds + 1, claimNonce: () => 'claimed', publicKeys })).reason, 'expired');
+
+  // Answers: sync or resolved 'claimed' / 'seen' are honoured; anything else, a throw or a rejection is 503.
+  const request = buildCase(n01, pairs, now);
+  const run = (claimNonce) => verifyIngestionRequest({ request, now, claimNonce, publicKeys });
+  const unavailable = { allow: false, reason: 'nonce-store-unavailable', status: 503 };
+  assert.equal((await run(() => 'claimed')).reason, 'accepted');
+  assert.equal((await run(async () => 'claimed')).reason, 'accepted');
+  assert.equal((await run(() => Promise.resolve('claimed'))).reason, 'accepted');
+  assert.equal((await run(() => 'seen')).reason, 'replayed-nonce');
+  assert.equal((await run(() => Promise.resolve('seen'))).reason, 'replayed-nonce');
+  assert.deepEqual(await run(() => { throw new Error('store down'); }), unavailable);
+  assert.deepEqual(await run(() => Promise.reject(new Error('store down'))), unavailable);
+  assert.deepEqual(await run(async () => { throw new Error('store down'); }), unavailable);
+  for (const junk of [true, false, undefined, null, 'no', 'Claimed', 1, {}, ['claimed'], { then: 'claimed' }]) {
+    assert.deepEqual(await run(() => junk), unavailable, `sync ${JSON.stringify(junk)}`);
+    assert.deepEqual(await run(async () => junk), unavailable, `async ${JSON.stringify(junk)}`);
+  }
+});
+
+test('ingestion: verifyIngestionRequest returns a promise and never rejects', async () => {
+  const p = verifyIngestionRequest();
+  assert.ok(p instanceof Promise);
+  assert.deepEqual(await p, { allow: false, reason: 'invalid-configuration', status: 500 });
+  assert.deepEqual(await verifyIngestionRequest(null), { allow: false, reason: 'invalid-configuration', status: 500 });
 });
 
 test('ingestion: the canonical string and the encoding verify with WebCrypto as a Worker would', async () => {
