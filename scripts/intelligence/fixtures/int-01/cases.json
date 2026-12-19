@@ -586,6 +586,105 @@
       "expect": {
         "error": "CLAIMS_INVALID"
       }
+    },
+    {
+      "name": "wrangler migrations nested in an inline env table",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "name = \"check-inventory-fixture\"\n",
+          "with": "name = \"check-inventory-fixture\"\nenv = { staging = { migrations = [ { tag = \"s1\", new_classes = [\"Zero\"] } ] } }\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler d1_databases inline under an [env] table",
+      "set": {
+        "db/0001_extra.sql": "SELECT 1;\n"
+      },
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "[env.preview]\n",
+          "with": "[env]\nstaging = { d1_databases = [ { binding = \"DB\", migrations_dir = \"db\" } ] }\n\n[env.preview]\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migrations_dir given twice",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "migrations_dir = \"migrations\"\n",
+          "with": "migrations_dir = \"migrations\"\nmigrations_dir = \"db\"\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migrations_dir outside the tree",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "migrations_dir = \"migrations\"\n",
+          "with": "migrations_dir = \"../outside\"\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "needs names the job itself",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": "    timeout-minutes: 5\n    needs: [experience-geometry]\n"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "two jobs that need each other",
+      "set": {
+        ".github/workflows/cycle.yml": "name: Cycle\non: push\njobs:\n  a:\n    needs: b\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - run: echo a\n  b:\n    needs: a\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - run: echo b\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "candidate job id with a different reported name",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  design-coverage:\n",
+          "with": "  design-coverage:\n    name: other\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "design-coverage"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "design-coverage"
+          }
+        ]
+      }
     }
   ]
 }

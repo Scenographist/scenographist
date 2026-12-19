@@ -339,7 +339,25 @@ test('inputs: readClaims, readSettings and readWrangler name what is wrong', () 
     '[migrations]\ntag = "v1"\n',
     '[env.staging.d1_databases]\nbinding = "DB"\n',
     'env.staging.migrations = []\n',
+    // Nested inline tables that wrangler reads as env.staging (regression: they were dropped with no error).
+    'name = "x"\nenv = { staging = { migrations = [ { tag = "s1", new_classes = ["A"] } ] } }\n',
+    'name = "x"\n[env]\nstaging = { d1_databases = [ { binding = "DB", migrations_dir = "db" } ] }\n',
+    'env = { staging = { "migrations" = [] } }\n',
+    "env = { 'staging' = { 'd1_databases' = [] } }\n",
+    'env = { staging.migrations = [] }\n',
+    'env = {\n  staging = {\n    migrations = [ { tag = "s1" } ]\n  }\n}\n',
+    '[env]\nstaging = { name = "s", d1_databases = [] }\n',
+    // TOML refuses a key set twice; a migrations_dir must stay inside the tree.
+    '[[d1_databases]]\nbinding = "DB"\nmigrations_dir = "a"\nmigrations_dir = "b"\n',
+    '[[d1_databases]]\nmigrations_dir = "../outside"\n',
+    '[[d1_databases]]\nmigrations_dir = "/abs"\n',
+    '[[d1_databases]]\nmigrations_dir = "db/../../x"\n',
+    'name = "a"\nname = "b"\n',
   ]) assert.equal(code(() => readWrangler(source)), 'WRANGLER_UNREADABLE', source);
+  // The key names inside a string, or an inline table without them, are not refused.
+  assert.deepEqual(readWrangler('name = "migrations = x"\n[vars]\nA = { b = "d1_databases" }\nenv_note = { migrations_note = 1 }\n'), { directories: [], durableObjects: [] });
+  // A key may repeat in different tables, including two elements of one [[...]] list.
+  assert.equal(readWrangler('[[migrations]]\ntag = "a"\n[[migrations]]\ntag = "b"\n').durableObjects.length, 2);
   // The same key names inside other tables are not migrations and are not read.
   assert.deepEqual(readWrangler('[[unsafe.bindings]]\nmigrations = "not wrangler migrations"\n'), { directories: [], durableObjects: [] });
   assert.deepEqual(readWrangler('[[d1_databases]]\nbinding = "DB"\n\n[[env.a.d1_databases]]\nmigrations_dir = "./db/migrations/"\n').directories, ['db/migrations', 'migrations']);
@@ -533,7 +551,7 @@ test('the committed baseline inventory is byte for byte what the generator reads
 
 test('timeout-minutes: a positive number or one expression; anything else stops the run (regression: "30m", -5 and 0 were accepted)', async () => {
   const withTimeout = (value) => generateInventory({ tree: caseTree({ name: 't', replace: [{ path: '.github/workflows/experience-geometry.yml', find: 'timeout-minutes: 5', with: `timeout-minutes: ${value}` }] }), revision: FIXTURE_REVISION });
-  for (const value of ['30m', '-5', '0', '0.0', 'true', "'10'", '"${{ a }} ${{ b }}"', '"x ${{ a }}"']) {
+  for (const value of ['30m', '-5', '0', '0.0', 'true', "'10'", '"${{ a }} ${{ b }}"', '"x ${{ a }}"', '"${{ }}"', '"${{}}"', '"${{   }}"']) {
     const error = await rejection(withTimeout(value));
     assert.equal(error?.code, 'WORKFLOW_SHAPE', `timeout-minutes: ${value} must be refused, got ${error ? error.message : 'an inventory'}`);
     assert.match(error.message, /timeout-minutes must be a positive number of minutes or one \$\{\{ \}\} expression/);
@@ -546,7 +564,7 @@ test('timeout-minutes: a positive number or one expression; anything else stops 
   }
   // The schema says the same, so an inventory edited after the fact is refused too.
   const inventory = await positive();
-  for (const bad of [0, -5, '30m', true]) {
+  for (const bad of [0, -5, '30m', true, '${{ }}', '${{}}']) {
     const copy = structuredClone(inventory);
     copy.workflows[0].jobs[0].timeoutMinutes = bad;
     assert.equal(validate(schema, copy).valid, false, JSON.stringify(bad));
@@ -554,7 +572,9 @@ test('timeout-minutes: a positive number or one expression; anything else stops 
 });
 
 test('ISO times must name a real instant', () => {
-  for (const ok of ['2026-12-19T00:00:00Z', '2028-02-29T23:59:59.999Z']) assert.equal(isIsoTime(ok), true, ok);
+  // Years 0000-0099 are real years too (regression: Date.UTC read them as 1900-1999 and refused them).
+  for (const ok of ['2026-12-19T00:00:00Z', '2028-02-29T23:59:59.999Z', '0050-06-01T00:00:00Z', '0004-02-29T00:00:00Z', '0000-01-01T00:00:00Z']) assert.equal(isIsoTime(ok), true, ok);
+  assert.equal(isIsoTime('0099-02-29T00:00:00Z'), false);
   for (const bad of ['2026-99-99T99:99:99Z', '2026-13-45T25:61:61Z', '2026-02-29T00:00:00Z', '2026-12-19T24:00:00Z', '2026-12-19 00:00:00Z', '2026-12-19T00:00:00+01:00', null]) assert.equal(isIsoTime(bad), false, String(bad));
 });
 

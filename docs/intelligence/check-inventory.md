@@ -129,6 +129,7 @@ A finding is data. The inventory is still written.
 | `REQUIRED_CHECK_CANDIDATE_ABSENT` | No job reports a check #457 proposes to require. |
 | `REQUIRED_CHECK_NAME_AMBIGUOUS` | More than one job reports a candidate's check name, for example a `pull_request_target` job named `ci-gate`. A required check of that name is satisfied by whichever job reports, so one can stand in for the other. |
 | `D1_DIR_UNEXPECTED_FILE` | A file in a D1 migrations directory that is not a `.sql` file directly in it. wrangler does not apply it, so it is named here and not counted. |
+| `REQUIRED_CHECK_NAME_MISMATCH` | A job has a candidate's id but a different `name`. GitHub reports the check under the name, so this job never reports the candidate and does not make it present. |
 | `REQUIRED_CHECK_PATH_FILTERED` | A candidate's workflow is path-filtered. A required check a path filter skips stays pending. |
 
 The baseline has no findings. Seven test files are unrun, and all seven are in
@@ -145,12 +146,12 @@ An error stops the run. Nothing is written. The message starts with the code.
 | `TREE_UNREADABLE` | The directory does not exist, or the commit is not in the Git objects. |
 | `NO_WORKFLOWS` | No workflow file under `.github/workflows/`. |
 | `WORKFLOW_UNPARSEABLE` | A workflow uses YAML outside the subset. The message has the file, the line and the reader's own code. |
-| `WORKFLOW_SHAPE` | A workflow parses but is not shaped as expected: a step with neither or both of `uses` and `run`, `runs-on` as a mapping, no `jobs`, a job with both `uses` and `steps`, `needs` naming a job the workflow does not have, or a `timeout-minutes` that is not a positive number or exactly one `${{ }}` expression (`30m`, `0`, `-5` and `true` stop the run). |
+| `WORKFLOW_SHAPE` | A workflow parses but is not shaped as expected: a step with neither or both of `uses` and `run`, `runs-on` as a mapping, no `jobs`, a job with both `uses` and `steps`, `needs` naming a job the workflow does not have, a job that needs itself or a cycle of `needs` (GitHub refuses both), or a `timeout-minutes` that is not a positive number or exactly one non-empty `${{ }}` expression (`30m`, `0`, `-5`, `true` and `${{ }}` stop the run). |
 | `GATE_TABLE_UNREADABLE` | `ALWAYS` or `ROUTED` cannot be read, or a job is in both. |
 | `GATE_TABLE_MISMATCH` | Importing the gate module and reading its source text give different lists. |
 | `TEST_GAP_UNREADABLE` | `NOT_RUN_BY_CI` cannot be read. |
 | `PACKAGE_JSON_UNREADABLE` | `package.json` is not JSON, or its `scripts` are not strings. |
-| `WRANGLER_UNREADABLE` | `wrangler.toml` has a line this reader cannot place, a multi-line string, a migration without a tag, or a migration key it does not read; `migrations` or `d1_databases` is written inline (`migrations = [ { ... } ]`) or as a single `[table]` in the root or an `[env.<name>]` table; or `wrangler.json` or `wrangler.jsonc` is in the tree. Wrangler accepts all of these, and this reader reads none of them, so it stops instead of reporting no migrations. |
+| `WRANGLER_UNREADABLE` | `wrangler.toml` has a line this reader cannot place, a multi-line string, a migration without a tag, or a migration key it does not read; `migrations` or `d1_databases` is written inline (`migrations = [ { ... } ]`) or as a single `[table]` in the root or an `[env.<name>]` table, or nested in an inline table at any depth (`env = { staging = { migrations = [...] } }`, or `staging = { d1_databases = [...] }` under `[env]`); a key set twice in one table; a `migrations_dir` that is absolute or leaves the tree (`../outside`); or `wrangler.json` or `wrangler.jsonc` is in the tree. Wrangler accepts the inline and JSON forms, and this reader reads none of them, so it stops instead of reporting no migrations. TOML refuses a key set twice, and a directory outside the tree cannot be inventoried. An inline value anywhere outside a `[[migrations]]` or `[[d1_databases]]` table that sets a key named `migrations` or `d1_databases` is refused even when wrangler would not read it; that errs on the closed side. |
 | `CLAIMS_UNREADABLE`, `CLAIMS_INVALID`, `CLAIM_DUPLICATE_ISSUE` | The claims file cannot be read, does not match its schema, has a key twice in one object, or claims one issue twice. |
 | `SETTINGS_UNREADABLE`, `SETTINGS_INVALID`, `SETTINGS_PROVENANCE_MISSING` | The settings file cannot be read, does not match its schema, has a key twice in one object, has an `exportedAt` that is not a real time, or states enforcement without a complete provenance. |
 | `BAD_GENERATED_AT` | `--generated-at` is not a real UTC time in the form `2026-12-19T00:00:00Z` (`2026-13-45T25:61:61Z` is refused). |
@@ -246,10 +247,13 @@ not overwrite the old one.
   does not know whether an `if:` or a path filter lets a step run, and it does
   not see tests started from inside another program. Playwright specs are not
   counted as test files there.
-- **Reported check names.** A candidate matches a job by its `name` or its id.
+- **Reported check names.** A candidate matches a job by the name GitHub
+  reports: its `name`, or its id when it has no `name`. A job whose id matches
+  but whose `name` differs gives `REQUIRED_CHECK_NAME_MISMATCH`. A `name` that
+  is an expression is not evaluated, so it matches only its literal text.
   A matrix job reports one check per slot with a suffix; `matrix: true` marks
   those.
-- **Not checked.** `container` and `services` images are listed under
+- **Not checked.** Step-level `timeout-minutes` is not read. `container` and `services` images are listed under
   `otherKeys` only; their pins are not checked. A typo in a key name (for
   example `timeout_minutes`) is listed in `otherKeys`, and the job then also
   has `JOB_TIMEOUT_MISSING`.
@@ -257,7 +261,7 @@ not overwrite the old one.
   `action-pins.mjs` when they exist, but are not listed as workflows.
 - **`wrangler.toml`.** Only `[[d1_databases]]` (`migrations_dir`) and
   `[[migrations]]` tables are read, for the default environment and each
-  `[env.<name>]`. The inline forms, `renamed_classes`, `transferred_classes`
+  `[env.<name>]`. The inline forms (also nested inside an inline table), `renamed_classes`, `transferred_classes`
   and `wrangler.json`/`wrangler.jsonc` stop the run. D1 files are the `.sql`
   files directly in each migrations directory; other files there are findings.
   Whether a migration was applied to any database is not known from the tree.

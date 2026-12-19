@@ -269,6 +269,7 @@
               "JOB_TIMEOUT_MISSING",
               "REQUIRED_CHECK_CANDIDATE_ABSENT",
               "REQUIRED_CHECK_NAME_AMBIGUOUS",
+              "REQUIRED_CHECK_NAME_MISMATCH",
               "REQUIRED_CHECK_PATH_FILTERED",
               "TEST_GAP_STALE",
               "TEST_NOT_RUN"
@@ -332,7 +333,7 @@
           "description": "A positive number of minutes, one ${{ }} expression, or null when the job sets none.",
           "oneOf": [
             { "type": "number", "exclusiveMinimum": 0 },
-            { "type": "string", "pattern": "^\\$\\{\\{(?:(?!\\}\\})[\\s\\S])*\\}\\}$" },
+            { "type": "string", "pattern": "^\\$\\{\\{\\s*(?!\\}\\})\\S(?:(?!\\}\\})[\\s\\S])*\\}\\}$" },
             { "type": "null" }
           ]
         },

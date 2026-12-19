@@ -72,6 +72,7 @@ export const FINDING_CODES = [
   'JOB_TIMEOUT_MISSING',
   'REQUIRED_CHECK_CANDIDATE_ABSENT',
   'REQUIRED_CHECK_NAME_AMBIGUOUS',
+  'REQUIRED_CHECK_NAME_MISMATCH',
   'REQUIRED_CHECK_PATH_FILTERED',
   'TEST_GAP_STALE',
   'TEST_NOT_RUN',
@@ -118,11 +119,13 @@ export function isIsoTime(text) {
   const m = typeof text === 'string' ? ISO_TIME.exec(text) : null;
   if (!m) return false;
   const [year, month, day, hour, minute, second] = m.slice(1).map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  const date = new Date(Date.UTC(2000, 0, 1));
+  // Date.UTC maps years 0-99 to 1900-1999; setUTCFullYear does not.
+  date.setUTCFullYear(year, month - 1, day);
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day && hour < 24 && minute < 60 && second < 60;
 }
 /** A timeout that is one GitHub expression and nothing else. */
-const EXPRESSION = /^\$\{\{(?:(?!\}\})[\s\S])*\}\}$/;
+const EXPRESSION = /^\$\{\{\s*(?!\}\})\S(?:(?!\}\})[\s\S])*\}\}$/;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -390,6 +393,17 @@ export function readWorkflow(path, bytes) {
       if (!Object.hasOwn(doc.jobs, need)) throw new InventoryError('WORKFLOW_SHAPE', `${path}: jobs.${id}.needs names ${JSON.stringify(need)}, which is not a job of the workflow`);
     }
   }
+  // GitHub refuses a job that needs itself, or jobs that need each other through any chain.
+  const state = new Map();
+  const visit = (id, chain) => {
+    if (state.get(id) === 'done') return;
+    if (state.get(id) === 'open') throw new InventoryError('WORKFLOW_SHAPE', `${path}: jobs.needs form a cycle: ${[...chain.slice(chain.indexOf(id)), id].join(' -> ')}`);
+    state.set(id, 'open');
+    const body = doc.jobs[id];
+    for (const need of isPlainObject(body) ? stringList(body.needs, `${path}: jobs.${id}.needs`) : []) visit(need, [...chain, id]);
+    state.set(id, 'done');
+  };
+  for (const id of Object.keys(doc.jobs)) visit(id, []);
   const pathFiltered = on.some((t) => t.paths.length > 0 || t.pathsIgnore.length > 0);
   return {
     path,
@@ -465,6 +479,27 @@ function tomlStringArray(text, where) {
   return items.map((item) => tomlString(item, where));
 }
 
+/**
+ * True when a value written inline (an inline table or list) sets `migrations` or
+ * `d1_databases` at any depth, as in `env = { staging = { migrations = [ ... ] } }`.
+ * Quoted keys count; any other string is blanked first, so `name = "migrations = x"` does not.
+ */
+function declaresInline(value) {
+  const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (literal) => {
+    const inner = literal.slice(1, -1);
+    return DECLARING_KEYS.has(inner) ? inner : '""';
+  });
+  return /(?:^|[{,.\s])(?:migrations|d1_databases)\s*=/.test(unquoted);
+}
+
+/** A D1 migrations_dir as a tree path, or WRANGLER_UNREADABLE when it leaves the tree. */
+function migrationsDir(text, where) {
+  const dir = tomlString(text, where).replace(/^\.\//, '').replace(/\/+$/, '');
+  if (dir === '' || dir.startsWith('/') || /^[A-Za-z]:/.test(dir) || dir.split('/').some((part) => part === '..' || part === '.' || part === ''))
+    throw new InventoryError('WRANGLER_UNREADABLE', `${where}: migrations_dir ${JSON.stringify(text)} is not a path inside the tree`);
+  return dir;
+}
+
 /** Removes a trailing comment and reports the bracket depth left open, reading quotes. */
 function tomlScan(text) {
   let depth = 0;
@@ -491,6 +526,8 @@ export function readWrangler(source) {
   const durable = [];
   let table = '';
   let current = null;
+  // TOML refuses a key set twice in one table; wrangler would refuse the file, so this reader does too.
+  let keys = new Set();
   const lines = source.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const where = `${WRANGLER}:${i + 1}`;
@@ -501,6 +538,7 @@ export function readWrangler(source) {
     const header = /^\s*(\[\[?)\s*([A-Za-z0-9_.-]+)\s*(\]\]?)$/.exec(text);
     if (header && header[1].length === header[3].length) {
       table = header[2];
+      keys = new Set();
       const env = /^env\.([A-Za-z0-9_-]+)\./.exec(table)?.[1] ?? 'default';
       const leaf = table.replace(/^env\.[A-Za-z0-9_-]+\./, '');
       current = null;
@@ -527,16 +565,22 @@ export function readWrangler(source) {
     }
     if (depth < 0) throw new InventoryError('WRANGLER_UNREADABLE', `${where}: unbalanced brackets`);
     const key = pair[1].replace(/^"|"$/g, '');
+    if (keys.has(key)) throw new InventoryError('WRANGLER_UNREADABLE', `${where}: the key ${JSON.stringify(key)} is set twice in ${table ? `[${table}]` : 'the root table'}`);
+    keys.add(key);
     // `migrations = [ { ... } ]` or `d1_databases = [ { ... } ]` in the root or an [env.<name>] table is
     // the inline form of the tables above. It is not read, so it stops the run instead of being dropped.
     if (current === null && DECLARING_KEYS.has(key) && (table === '' || /^env\.[A-Za-z0-9_-]+$/.test(table)))
       throw new InventoryError('WRANGLER_UNREADABLE', `${where}: ${key} written as \`${key} = ...\` is not read (only [[${table ? `${table}.` : ''}${key}]] tables are)`);
+    // The same keys nested in an inline table, such as `env = { staging = { migrations = [...] } }` in the root
+    // or `staging = { d1_databases = [...] }` under [env], are what wrangler reads as env.staging. Refused too.
+    if (current === null && declaresInline(value))
+      throw new InventoryError('WRANGLER_UNREADABLE', `${where}: ${key} is an inline value that sets migrations or d1_databases; only [[...migrations]] and [[...d1_databases]] tables are read`);
     if (current?.kind === 'durable') {
       if (key === 'tag') current.entry.tag = tomlString(value.trim(), where);
       else if (CLASS_LISTS.has(key)) current.entry.classes.push({ kind: key, names: tomlStringArray(value.trim(), where) });
       else throw new InventoryError('WRANGLER_UNREADABLE', `${where}: migration key ${JSON.stringify(key)} is not read (only tag, new_classes, new_sqlite_classes and deleted_classes are)`);
     } else if (current?.kind === 'd1' && key === 'migrations_dir') {
-      current.database.dir = tomlString(value.trim(), where).replace(/^\.\//, '').replace(/\/+$/, '');
+      current.database.dir = migrationsDir(value.trim(), where);
     }
   }
   for (const entry of durable) {
@@ -728,7 +772,11 @@ export async function generateInventory({ tree, revision, binding = 'asserted', 
   const forBranch = settingsSection.status === 'owner-supplied' && settingsSection.branch === PROTECTED_BRANCH;
   const supplied = new Map((forBranch ? settingsSection.requiredChecks : []).map((row) => [row.check, row]));
   const candidates = REQUIRED_CHECK_CANDIDATES.map((check) => {
-    const jobs = workflows.flatMap((w) => w.jobs.filter((j) => (j.name ?? j.id) === check || j.id === check).map((j) => ({ workflow: w.path, job: j.id, reportedName: j.name ?? j.id, matrix: j.matrix, workflowPathFiltered: w.pathFiltered, events: w.triggers.map((t) => t.event) })));
+    // GitHub reports a job's check under its name (its id when it has none); a job whose id matches but whose
+    // name differs never reports `check`, so it does not make the candidate present.
+    for (const w of workflows) for (const j of w.jobs) if (j.id === check && (j.name ?? j.id) !== check)
+      finding('REQUIRED_CHECK_NAME_MISMATCH', check, `${w.path}#${j.id} has the id ${check} but reports the check name ${JSON.stringify(j.name)}, so a required check ${check} would never be reported by it`);
+    const jobs = workflows.flatMap((w) => w.jobs.filter((j) => (j.name ?? j.id) === check).map((j) => ({ workflow: w.path, job: j.id, reportedName: j.name ?? j.id, matrix: j.matrix, workflowPathFiltered: w.pathFiltered, events: w.triggers.map((t) => t.event) })));
     if (!jobs.length) finding('REQUIRED_CHECK_CANDIDATE_ABSENT', check, `no job in the tree reports the check ${check}, which #457 proposes to require`);
     if (jobs.length > 1) finding('REQUIRED_CHECK_NAME_AMBIGUOUS', check, `${jobs.length} jobs report the check name ${check} (${jobs.map((j) => `${j.workflow}#${j.job}`).join(', ')}); a required check of that name is satisfied by whichever reports, so one of them can stand in for the other`);
     for (const j of jobs) if (j.workflowPathFiltered) finding('REQUIRED_CHECK_PATH_FILTERED', check, `${j.workflow} is path-filtered: a required check a path filter skips stays pending`);
